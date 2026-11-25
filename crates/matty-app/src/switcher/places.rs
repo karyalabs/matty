@@ -367,9 +367,9 @@ fn match_rank(query: &str, place: &Place) -> Option<u8> {
         .note
         .as_deref()
         .and_then(|note| matches(query, note))
-        .filter(|rank| *rank < 2)
+        .filter(|rank| *rank < 3)
         // and ranks below a row whose own name matches as well.
-        .map(|rank| rank + 1);
+        .map(|rank| rank.max(1) + 1);
     std::iter::once(keys.name.as_str())
         .chain(keys.handle.as_deref())
         .filter_map(|text| matches(query, text))
@@ -377,24 +377,27 @@ fn match_rank(query: &str, place: &Place) -> Option<u8> {
         .min()
 }
 
-/// How well `query` finds `text`, both lowercase: 0 when the text or a
-/// word in it starts with it, 1 when it holds it, 2 when it holds its
-/// letters in order, as the palette's own filter allows; `None` when it
-/// does not.
+/// How well `query` finds `text`, both lowercase: 0 when it is the whole
+/// text, so a typed username opens that person's direct message before a
+/// group message that starts with it; 1 when the text or a word in it
+/// starts with it, 2 when it holds it, 3 when it holds its letters in
+/// order, as the palette's own filter allows; `None` when it does not.
 fn matches(query: &str, text: &str) -> Option<u8> {
     let word_start = text
         .split(|c: char| !c.is_alphanumeric())
         .any(|word| word.starts_with(query));
-    if text.starts_with(query) || word_start {
+    if text == query {
         Some(0)
-    } else if text.contains(query) {
+    } else if text.starts_with(query) || word_start {
         Some(1)
+    } else if text.contains(query) {
+        Some(2)
     } else {
         let mut chars = text.chars();
         query
             .chars()
             .all(|wanted| chars.any(|c| c == wanted))
-            .then_some(2)
+            .then_some(3)
     }
 }
 
@@ -583,6 +586,9 @@ mod tests {
         // The username finds the direct message.
         let (items, _) = super::items(&shown(), &elsewhere(), "ada", false);
         assert_eq!(items[0].value.as_ref(), "dm");
+        // A whole name beats a longer one that starts with it, such as a
+        // group message's list of usernames.
+        assert!(matches("ada", "ada") < matches("ada", "ada, alan, barbara"));
     }
 
     #[test]
