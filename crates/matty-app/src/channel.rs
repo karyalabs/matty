@@ -7113,6 +7113,7 @@ mod tests {
             tag: None,
             email: None,
             last_active: None,
+            full_name: None,
         };
         let shown = |format, query: &str| {
             people_suggestions(std::iter::once(&profile(format)), query, 8)
@@ -7273,6 +7274,7 @@ mod tests {
             tag: None,
             email: None,
             last_active: None,
+            full_name: None,
         };
         let model = ChannelModel {
             purpose: None,

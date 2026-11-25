@@ -5436,6 +5436,7 @@ mod tests {
                         tag: None,
                         email: None,
                         last_active: None,
+                        full_name: None,
                     }],
                     cx,
                 );

@@ -2647,6 +2647,13 @@ impl Live {
             tag: crate::profile::AuthorTag::of(user),
             email: (!user.email.is_empty()).then(|| user.email.clone().into()),
             last_active,
+            full_name: Some(
+                format!("{} {}", user.first_name, user.last_name)
+                    .trim()
+                    .to_string(),
+            )
+            .filter(|name| !name.is_empty())
+            .map(Into::into),
         }
     }
 

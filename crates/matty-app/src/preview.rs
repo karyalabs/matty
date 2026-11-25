@@ -1813,6 +1813,7 @@ pub fn profiles() -> Vec<UserProfile> {
         tag: None,
         email: Some(format!("{username}@example.com").into()),
         last_active: None,
+        full_name: Some(display_name.into()),
     };
     vec![
         profile(
