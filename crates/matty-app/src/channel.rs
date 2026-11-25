@@ -728,6 +728,8 @@ pub struct ChannelModel {
     pub muted: bool,
     /// The channel purpose, shown in the empty state.
     pub purpose: Option<SharedString>,
+    /// Who made a channel and when, for the top of its history (#1147).
+    pub created: Option<SharedString>,
     /// A direct message's other person: the header shows their custom
     /// status and local time (#221).
     pub person: Option<Box<crate::profile::UserProfile>>,
@@ -2626,6 +2628,22 @@ impl ChannelView {
                 .child(label)
         };
         let mut actions = Vec::new();
+        let favorite = channel.favorite;
+        actions.push(
+            action(
+                "channel.intro.favorite",
+                LucideIcon::Star,
+                if favorite {
+                    t!("chan-remove-favorite")
+                } else {
+                    t!("chan-add-favorite")
+                },
+            )
+            .on_click(cx.listener(move |_, _, _, cx| {
+                cx.emit(ChannelEvent::ToggleFavorite(!favorite));
+            }))
+            .into_any_element(),
+        );
         if group || (!direct && channel.rights.members) {
             actions.push(
                 action(
@@ -2681,6 +2699,14 @@ impl ChannelView {
                     )
                     .child(channel.name.clone()),
             )
+            .when_some(channel.created.clone().filter(|_| !direct), |intro, created| {
+                intro.child(
+                    div()
+                        .type_style(style::META, &theme)
+                        .text_color(theme.colors.muted_foreground)
+                        .child(created),
+                )
+            })
             .child(
                 div()
                     .type_style(style::UI, &theme)
@@ -2838,6 +2864,7 @@ impl ChannelView {
         if let Some(model) = self.model.as_mut().map(Rc::make_mut) {
             model.header = details.header;
             model.purpose = details.purpose;
+            model.created = details.created;
             model.members = details.members;
             model.pinned = details.pinned;
             let menu_changed = model.rights != details.rights;
@@ -7278,6 +7305,7 @@ mod tests {
         };
         let model = ChannelModel {
             purpose: None,
+            created: None,
             person: None,
             offline: false,
             archived: false,
@@ -7353,6 +7381,7 @@ mod tests {
         };
         let model = ChannelModel {
             purpose: None,
+            created: None,
             person: None,
             offline: true,
             archived: false,
@@ -7467,6 +7496,7 @@ mod tests {
         };
         let model = ChannelModel {
             purpose: None,
+            created: None,
             person: None,
             offline: false,
             archived: false,
@@ -7560,6 +7590,7 @@ mod tests {
         });
         let model = ChannelModel {
             purpose: None,
+            created: None,
             person: None,
             offline: false,
             archived: false,
@@ -7638,6 +7669,7 @@ mod tests {
             archived: false,
             deactivated: false,
             purpose: None,
+            created: None,
             person: None,
             loading: false,
             max_post_size: DEFAULT_MAX_POST_SIZE,
@@ -7694,6 +7726,7 @@ mod tests {
     fn removing_a_post_changes_only_its_rows() {
         let mut channel = ChannelModel {
             purpose: None,
+            created: None,
             person: None,
             offline: false,
             archived: false,
@@ -7804,6 +7837,7 @@ mod tests {
         };
         let channel = ChannelModel {
             purpose: None,
+            created: None,
             person: None,
             offline: false,
             archived: false,
@@ -7885,6 +7919,7 @@ mod tests {
             archived: false,
             deactivated: false,
             purpose: None,
+            created: None,
             person: None,
             loading: false,
             max_post_size: DEFAULT_MAX_POST_SIZE,

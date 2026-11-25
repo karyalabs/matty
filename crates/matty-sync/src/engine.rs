@@ -5435,6 +5435,10 @@ impl Engine {
                     // A reaction's tooltip names everyone who reacted.
                     ids.extend(posts.iter().flat_map(reactors));
                 }
+                // A channel's intro names who made it.
+                ChangeSet::Channel { channel, .. } if !channel.creator_id.is_empty() => {
+                    ids.insert(channel.creator_id.clone());
+                }
                 // Found files name who posted them.
                 ChangeSet::Search { posts, files, .. } => {
                     ids.extend(posts.iter().map(|post| post.user_id.clone()));

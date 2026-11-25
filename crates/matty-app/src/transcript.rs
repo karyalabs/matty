@@ -192,6 +192,7 @@ pub fn channel_model(
         favorite: false,
         muted: row.muted,
         purpose: None,
+        created: None,
         person: None,
         loading: posts.is_none(),
         posts: rows,

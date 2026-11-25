@@ -236,6 +236,8 @@ struct Members {
 pub struct Details {
     pub header: Option<SharedString>,
     pub purpose: Option<SharedString>,
+    /// See [`crate::channel::ChannelModel::created`].
+    pub created: Option<SharedString>,
     pub members: usize,
     pub pinned: usize,
     /// See [`crate::channel::ChannelModel::rights`].
@@ -1174,6 +1176,7 @@ impl Live {
             .is_some_and(|user| user.delete_at != 0);
         model.header = details.header;
         model.purpose = details.purpose;
+        model.created = details.created;
         model.members = details.members;
         model.pinned = details.pinned;
         model.typing = self.typing_names();
@@ -1367,6 +1370,33 @@ impl Live {
         }
     }
 
+    /// "Public channel created by ada on November 22, 2026.", as the top
+    /// of a channel's history says in Mattermost; without the name until
+    /// the creator's profile is known.
+    fn created_line(&self, channel: &matty_api::models::Channel) -> Option<SharedString> {
+        let private = match channel.kind.as_str() {
+            "O" => false,
+            "P" => true,
+            _ => return None,
+        };
+        let date = jiff::Timestamp::from_millisecond(channel.create_at)
+            .ok()
+            .filter(|_| channel.create_at > 0)?
+            .to_zoned(self.zone.clone())
+            .strftime("%B %-d, %Y")
+            .to_string();
+        let creator = self
+            .users
+            .get(&channel.creator_id)
+            .map(|user| crate::transcript::display_name_as(user, self.names));
+        Some(match (private, creator) {
+            (false, Some(name)) => crate::t!("chan-created-public-by", name = name, date = date),
+            (true, Some(name)) => crate::t!("chan-created-private-by", name = name, date = date),
+            (false, None) => crate::t!("chan-created-public", date = date),
+            (true, None) => crate::t!("chan-created-private", date = date),
+        })
+    }
+
     /// The header, purpose and counts as far as they are known; until the
     /// counts come, pins are those among the loaded posts.
     fn details(&self, pinned_loaded: usize) -> Details {
@@ -1376,6 +1406,7 @@ impl Live {
         Details {
             header: self.channel.as_ref().and_then(|c| text(&c.header)),
             purpose: self.channel.as_ref().and_then(|c| text(&c.purpose)),
+            created: self.channel.as_ref().and_then(|c| self.created_line(c)),
             // With no server (`matty --offline` and the web demo) no counts
             // come: the people the pane lists are the best count there is.
             members: match &self.stats {
@@ -6246,6 +6277,7 @@ mod tests {
             Some(Details {
                 header: Some("Ship it".into()),
                 purpose: None,
+                created: None,
                 members: 0,
                 pinned: 1,
                 rights: crate::channel::ChannelRights::default(),
