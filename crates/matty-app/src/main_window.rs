@@ -3833,6 +3833,15 @@ impl MainWindow {
             RightPaneEvent::Acknowledge { post, acknowledged } => {
                 self.acknowledge(post, *acknowledged, cx)
             }
+            RightPaneEvent::SuggestAuthors(term) => {
+                if let Some(live) = &self.live {
+                    live.send(matty_sync::Command::SuggestPeople {
+                        term: term.to_string(),
+                        team_id: live.team().map(str::to_string),
+                        channel_id: None,
+                    });
+                }
+            }
             RightPaneEvent::SuggestPeople(term) => {
                 if let Some(live) = &self.live {
                     live.send(matty_sync::Command::SuggestPeople {

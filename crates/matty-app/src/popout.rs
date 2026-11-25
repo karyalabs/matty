@@ -1623,6 +1623,11 @@ impl PopOutView {
                     ..Default::default()
                 }))
             }
+            RightPaneEvent::SuggestAuthors(term) => matty_sync::Command::SuggestPeople {
+                term: term.to_string(),
+                team_id: live.team().map(str::to_string),
+                channel_id: None,
+            },
             RightPaneEvent::SuggestPeople(term) => matty_sync::Command::SuggestPeople {
                 term: term.to_string(),
                 team_id: live.team().map(str::to_string),

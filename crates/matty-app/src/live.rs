@@ -1781,6 +1781,7 @@ impl Live {
                 (
                     user.username.clone().into(),
                     crate::transcript::display_name(user).into(),
+                    user.id.clone().into(),
                 )
             })
             .collect();
