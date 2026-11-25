@@ -370,9 +370,13 @@ fn match_rank(query: &str, place: &Place) -> Option<u8> {
         .filter(|rank| *rank < 3)
         // and ranks below a row whose own name matches as well.
         .map(|rank| rank.max(1) + 1);
+    // A group message's name lists everyone in it, so a person's name
+    // finds their direct message before the groups they are in.
+    let group = u8::from(matches!(place.row.kind, ChannelKind::Group { .. }));
     std::iter::once(keys.name.as_str())
         .chain(keys.handle.as_deref())
         .filter_map(|text| matches(query, text))
+        .map(|rank| if rank == 0 { rank } else { rank + group })
         .chain(team)
         .min()
 }
@@ -589,6 +593,20 @@ mod tests {
         // A whole name beats a longer one that starts with it, such as a
         // group message's list of usernames.
         assert!(matches("ada", "ada") < matches("ada", "ada, alan, barbara"));
+        let place = |row: &ChannelRow| Place::new(row, row.id.clone(), "".into(), None, 0);
+        let direct = ChannelRow::new(
+            "dm",
+            "ada.lovelace",
+            ChannelKind::Direct {
+                presence: Presence::Online,
+            },
+        );
+        let group = ChannelRow::new(
+            "gm",
+            "ada.lovelace, alan.allen",
+            ChannelKind::Group { members: 2 },
+        );
+        assert!(match_rank("ada", &place(&direct)) < match_rank("ada", &place(&group)));
     }
 
     #[test]
