@@ -499,6 +499,16 @@ pub(crate) fn has_my_reaction(post: &Post, emoji: &str) -> bool {
         .any(|reaction| reaction.emoji == emoji && reaction.mine)
 }
 
+/// A sidebar category as the channel name menu's Move to sees it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MoveTarget {
+    pub id: SharedString,
+    pub name: SharedString,
+    pub kind: crate::sidebar::CategoryKind,
+    /// The ids of the channels in it.
+    pub channels: Vec<SharedString>,
+}
+
 /// One post, already formatted for display: sync does the time zone and
 /// Markdown rewriting, the view only draws.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1245,6 +1255,10 @@ pub enum ChannelEvent {
     SetMuted(bool),
     /// Copy the channel's link from its name's menu (#1020).
     CopyChannelLink,
+    /// Move the channel to another sidebar category from its name's menu.
+    MoveToCategory(SharedString),
+    /// Move the channel to a new sidebar category, named in a dialog.
+    NewCategory,
     /// The user chose View profile on someone's profile card (#212).
     ViewProfile(UserProfile),
     /// "Add to channel" on someone's profile card (#212).
@@ -1447,6 +1461,9 @@ pub struct ChannelView {
     menu: Entity<MenuState>,
     /// The channel name's menu: rename, header, purpose, leave.
     header_menu: Entity<MenuState>,
+    /// The sidebar's categories, for the name menu's Move to: each one's
+    /// id, name, kind and channels.
+    categories: Vec<MoveTarget>,
     edit: Entity<ChannelEditView>,
     notifications: Entity<NotificationsView>,
     add_members: Entity<AddMembersView>,
@@ -2046,6 +2063,7 @@ impl ChannelView {
             composer,
             menu,
             header_menu,
+            categories: Vec::new(),
             edit,
             notifications,
             add_members,
@@ -4375,6 +4393,54 @@ impl ChannelView {
 
     /// Rebuilds the channel name's menu for `model`: conversations with
     /// people cannot be renamed or left.
+    /// Takes the sidebar's categories for the name menu's Move to.
+    pub fn set_categories(&mut self, categories: Vec<MoveTarget>, cx: &mut Context<Self>) {
+        if self.categories != categories {
+            self.categories = categories;
+            self.rebuild_header_menu(cx);
+        }
+    }
+
+    /// Move to: the categories the channel may join, then a new one, as
+    /// the sidebar row's menu offers them.
+    fn move_to_menu(&self, model: &ChannelModel, cx: &mut Context<Self>) -> Option<MenuItem> {
+        let view = cx.weak_entity();
+        let emit = |id: String, label: SharedString, event: ChannelEvent| {
+            let view = view.clone();
+            MenuItem::new(SharedString::from(id), label).on_click(move |_, _, cx| {
+                view.update(cx, |_, cx| cx.emit(event.clone())).ok();
+            })
+        };
+        if self.categories.is_empty() {
+            return None;
+        }
+        let mut items: Vec<MenuItem> = self
+            .categories
+            .iter()
+            .filter(|target| target.kind.takes(&model.kind) && !target.channels.contains(&model.id))
+            .map(|target| {
+                emit(
+                    format!("channel.menu.move.{}", target.id),
+                    target.name.clone(),
+                    ChannelEvent::MoveToCategory(target.id.clone()),
+                )
+            })
+            .collect();
+        if !items.is_empty() {
+            items.push(MenuItem::separator());
+        }
+        items.push(emit(
+            "channel.menu.move.new".into(),
+            t!("sidebar-new-category"),
+            ChannelEvent::NewCategory,
+        ));
+        Some(MenuItem::submenu(
+            "channel.menu.move",
+            t!("sidebar-move-to"),
+            items,
+        ))
+    }
+
     fn refresh_header_menu(&mut self, model: Option<&ChannelModel>, cx: &mut Context<Self>) {
         let view = cx.weak_entity();
         let edit = |id: &'static str, label: SharedString, field: ChannelField| {
@@ -4423,6 +4489,10 @@ impl ChannelView {
                 t!("chan-copy-link"),
                 ChannelEvent::CopyChannelLink,
             ),
+        ];
+        // As in Mattermost, right after the first block.
+        items.extend(model.and_then(|model| self.move_to_menu(model, cx)));
+        items.extend([
             MenuItem::separator(),
             MenuItem::new("channel.menu.notifications", t!("chan-menu-notifications")).on_click(
                 move |_, window, cx| {
@@ -4432,7 +4502,7 @@ impl ChannelView {
                 },
             ),
             MenuItem::separator(),
-        ];
+        ]);
         // Anyone in a conversation may set its header.
         if !is_channel || rights.edit {
             items.push(edit(

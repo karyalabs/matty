@@ -2567,12 +2567,11 @@ impl Live {
     }
 
     /// A category's channels in the order its sorting asks for, as the web
-    /// app's `makeSortChannels` puts them: by recent activity, newest first;
-    /// alphabetically by the name the sidebar shows; or as the user placed
-    /// them (`manual`, and the server default).
+    /// app puts them: by recent activity, newest first; alphabetically by
+    /// the name the sidebar shows; or as the user placed them (`manual`).
     fn sorted<'a>(&self, section: &'a SidebarSection) -> Vec<&'a SidebarChannel> {
         let mut channels: Vec<&SidebarChannel> = section.channels.iter().collect();
-        match section.sorting.as_str() {
+        match effective_sorting(section) {
             "recent" => channels.sort_by_key(|channel| std::cmp::Reverse(channel.active_at)),
             "alpha" => {
                 channels.sort_by_cached_key(|channel| self.sidebar_name(channel).to_lowercase())
@@ -4064,7 +4063,7 @@ impl Live {
                     Category::new(section.id.clone(), section.display_name.clone(), rows);
                 category.collapsed = section.collapsed;
                 category.kind = crate::sidebar::CategoryKind::from_server(&section.kind);
-                category.sorting = crate::sidebar::Sorting::from_server(&section.sorting);
+                category.sorting = crate::sidebar::Sorting::from_server(effective_sorting(section));
                 category.muted = section.muted;
                 category
             })
@@ -4498,6 +4497,17 @@ fn sign_in_error(error: &ApiError) -> SignInFailure {
     SignInFailure::Message(message.into())
 }
 
+/// The sorting a category's channels follow. The server's default (an
+/// empty `sorting`) reads as the web app reads it: newest first for direct
+/// messages, A to Z for every other category.
+fn effective_sorting(section: &SidebarSection) -> &str {
+    match section.sorting.as_str() {
+        "" if section.kind == "direct_messages" => "recent",
+        "" => "alpha",
+        sorting => sorting,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -4563,7 +4573,8 @@ mod tests {
             id: id.into(),
             kind: "custom".into(),
             display_name: id.to_uppercase(),
-            sorting: String::new(),
+            // Kept in the order given; the server default sorts A to Z.
+            sorting: "manual".into(),
             collapsed: false,
             muted: false,
             channels,
@@ -5097,7 +5108,11 @@ mod tests {
             let categories = live.categories(&[section]);
             assert_eq!(
                 categories[0].sorting,
-                crate::sidebar::Sorting::from_server(sorting)
+                crate::sidebar::Sorting::from_server(if sorting.is_empty() {
+                    "recent"
+                } else {
+                    sorting
+                })
             );
             categories[0]
                 .rows
@@ -5108,9 +5123,24 @@ mod tests {
         // Newest activity first, as the web app sorts Direct messages.
         assert_eq!(names("recent"), ["me (you)", "ada", "zoe"]);
         assert_eq!(names("alpha"), ["ada", "me (you)", "zoe"]);
-        // Manual, and the server default, keep the category's own order.
+        // Manual keeps the category's own order; the server default is
+        // newest first for direct messages, A to Z elsewhere.
         assert_eq!(names("manual"), ["zoe", "me (you)", "ada"]);
-        assert_eq!(names(""), ["zoe", "me (you)", "ada"]);
+        assert_eq!(names(""), ["me (you)", "ada", "zoe"]);
+        let channels = SidebarSection {
+            kind: "custom".into(),
+            sorting: String::new(),
+            ..section(
+                "social",
+                vec![channel("random", "O", 0, 0), channel("music", "O", 0, 0)],
+            )
+        };
+        let rows: Vec<_> = live.categories(&[channels])[0]
+            .rows
+            .iter()
+            .map(|row| row.name.to_string())
+            .collect();
+        assert_eq!(rows, ["music", "random"]);
     }
 
     /// Unreads gathers unread channels newest first, keeps the one opened

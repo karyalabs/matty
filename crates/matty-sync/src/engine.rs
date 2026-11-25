@@ -2761,9 +2761,25 @@ impl Engine {
                     category_id,
                 }) => {
                     if let Some(mut category) = sidebar::category(&tx, &category_id)? {
+                        let team_id = category.team_id.clone();
                         category.channel_ids.retain(|id| *id != channel_id);
-                        category.channel_ids.insert(0, channel_id);
+                        category.channel_ids.insert(0, channel_id.clone());
                         writes.push(category_write(self.me.as_deref(), category));
+                        // The server leaves the channel where it was too
+                        // when it moves into a built-in category, so the
+                        // one it leaves is written without it, as the web
+                        // app does.
+                        for id in sidebar::category_order(&tx, &team_id)? {
+                            if id == category_id {
+                                continue;
+                            }
+                            if let Some(mut other) = sidebar::category(&tx, &id)?
+                                && other.channel_ids.contains(&channel_id)
+                            {
+                                other.channel_ids.retain(|other| *other != channel_id);
+                                writes.push(category_write(self.me.as_deref(), other));
+                            }
+                        }
                     }
                 }
                 Message::Command(Command::MoveCategory { category_id, up }) => {

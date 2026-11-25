@@ -967,6 +967,19 @@ impl MainWindow {
                         this.copy_channel_link(&id, cx);
                     }
                 }
+                ChannelEvent::MoveToCategory(category_id) => {
+                    if let (Some(id), Some(live)) = (this.selected_channel.clone(), &this.live) {
+                        live.send(matty_sync::Command::MoveToCategory {
+                            channel_id: id.to_string(),
+                            category_id: category_id.to_string(),
+                        });
+                    }
+                }
+                ChannelEvent::NewCategory => {
+                    let channel_id = this.selected_channel.clone();
+                    this.categories
+                        .update(cx, |dialogs, cx| dialogs.create(channel_id, window, cx));
+                }
                 ChannelEvent::SwapPanes => this.swap_panes(window, cx),
                 ChannelEvent::ClosePane => this.close_main_pane(window, cx),
                 ChannelEvent::OpenDirect { user_id, .. } => {
@@ -2574,6 +2587,18 @@ impl MainWindow {
             // An unchanged sidebar leaves the switcher and the `~` lists as
             // they are: presence and unread events repeat a lot (#787).
             if changed {
+                let targets = model
+                    .categories
+                    .iter()
+                    .map(|category| crate::channel::MoveTarget {
+                        id: category.id.clone(),
+                        name: category.name.clone(),
+                        kind: category.kind,
+                        channels: category.rows.iter().map(|row| row.id.clone()).collect(),
+                    })
+                    .collect();
+                self.channel
+                    .update(cx, |channel, cx| channel.set_categories(targets, cx));
                 self.switcher
                     .update(cx, |switcher, cx| switcher.set_model(&model, cx));
                 // `~` completes from the sidebar's channels in both composers.
