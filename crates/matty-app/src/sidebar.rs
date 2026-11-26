@@ -1660,7 +1660,9 @@ impl SidebarView {
                     .flex()
                     .items_center()
                     .gap(theme.space(1.))
-                    .children(toggle.map(|toggle| crate::chrome::exclude_from_drag(div()).child(toggle)))
+                    .children(
+                        toggle.map(|toggle| crate::chrome::exclude_from_drag(div()).child(toggle)),
+                    )
                     .child(
                         crate::chrome::exclude_from_drag(div())
                             .flex_1()
