@@ -3937,6 +3937,10 @@ impl MainWindow {
             }
             RightPaneEvent::AddToChannel(profile) => self.pick_channel_for(profile, window),
             RightPaneEvent::OpenChannelFiles => self.show_channel_files(cx),
+            RightPaneEvent::CopyChannelLink(id) => self.copy_channel_link(id, cx),
+            RightPaneEvent::OpenChannelNotifications => self
+                .channel
+                .update(cx, |view, cx| view.open_notifications(window, cx)),
             RightPaneEvent::AddMembers => self
                 .channel
                 .update(cx, |view, cx| view.open_add_members(window, cx)),

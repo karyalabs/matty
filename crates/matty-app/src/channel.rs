@@ -4755,7 +4755,7 @@ impl ChannelView {
         dialog("channel.add-members", &handle, popup, window, cx)
     }
 
-    fn open_notifications(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn open_notifications(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(model) = self.model.as_ref() else {
             return;
         };
