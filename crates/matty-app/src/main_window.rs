@@ -122,8 +122,13 @@ fn banner_text(state: &ConnectionState, queued: usize) -> Option<(SharedString, 
             "You're offline. Matty shows what it has and sends when you're back.".into(),
             true,
         ),
-        ConnectionState::Demo => (
+        ConnectionState::Demo if cfg!(target_family = "wasm") => (
             "This is a demo workspace with sample data. Nothing you do here leaves your browser."
+                .into(),
+            false,
+        ),
+        ConnectionState::Demo => (
+            "This is a demo workspace with sample data. Nothing you do here leaves this device."
                 .into(),
             false,
         ),
@@ -5095,7 +5100,9 @@ impl MainWindow {
             .type_style(style::UI, &theme)
             .text_color(foreground)
             .child(icon)
-            .child(text)
+            // A phone is narrower than the sentence: it ends in an ellipsis
+            // instead of running off both edges.
+            .child(div().min_w_0().truncate().child(text))
             .when(matches!(state, ConnectionState::Demo), |row| {
                 row.child(
                     Button::new("banner.connect")
