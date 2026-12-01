@@ -161,7 +161,8 @@ impl MainWindow {
         };
         let clock = crate::settings::ClockFormat::current(cx);
         let zone = crate::clock::zone();
-        let today = crate::clock::now().date();
+        let now = crate::clock::now();
+        let today = now.date();
         let drafts = all
             .into_iter()
             .filter_map(|(key, kept)| {
@@ -173,7 +174,9 @@ impl MainWindow {
                     channel_name,
                     thread_root,
                     body: kept.text,
-                    updated: format!("{day} {}", clock.format(minutes)).into(),
+                    // As Mattermost's Drafts says it: "6 days ago".
+                    updated: crate::threads::ago(kept.update_at, &now)
+                        .unwrap_or_else(|| format!("{day} {}", clock.format(minutes)).into()),
                 })
             })
             .collect::<Vec<_>>();
