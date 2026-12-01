@@ -282,6 +282,7 @@ impl Switcher {
             self.refresh(cx);
         }
         self.handle.open(window, cx);
+        crate::perf::switcher_opened();
         // The field takes focus in the frame that mounts the dialog, after
         // the dialog has put focus on itself, so typing that follows Cmd+K
         // at once reaches the field however long that frame takes. Focusing
@@ -353,21 +354,25 @@ impl Switcher {
         cx: &mut App,
     ) {
         // Direct messages lead with the person's avatar and presence (#135).
-        let people: Vec<(SharedString, SharedString, Presence)> = model
+        let people: Vec<(SharedString, SharedString, Presence, SharedString)> = model
             .categories
             .iter()
             .flat_map(|category| category.rows.iter())
             .filter_map(|row| match row.kind {
-                ChannelKind::Direct { presence } => {
-                    Some((row.id.clone(), row.name.clone(), presence))
-                }
+                ChannelKind::Direct { presence } => Some((
+                    row.id.clone(),
+                    row.name.clone(),
+                    presence,
+                    row.person.clone().unwrap_or_default(),
+                )),
                 _ => None,
             })
             .collect();
         command.update(cx, |state, cx| {
             state.set_leading(
                 move |item, _, cx| {
-                    let (id, name, presence) = people.iter().find(|(id, ..)| *id == item.value)?;
+                    let (id, name, presence, person) =
+                        people.iter().find(|(id, ..)| *id == item.value)?;
                     let theme = UiTheme::read(cx);
                     let slot = style::scaled(theme, 18.);
                     let initial: String = name.chars().take(1).collect();
@@ -377,15 +382,22 @@ impl Switcher {
                             .size(slot)
                             .flex_shrink_0()
                             .child(
-                                Avatar::new(gpui_kit::ElementId::Name(
-                                    format!("switcher.avatar.{id}").into(),
-                                ))
-                                .size(AvatarSize::Sm)
-                                .fallback(initial)
-                                .aria_label(name.clone())
-                                .status(style::avatar_status(*presence, &style::Palette::read(cx)))
-                                .status_size(style::scaled(theme, 6.))
-                                .ring_color(theme.colors.popover)
+                                crate::avatars::with_picture(
+                                    Avatar::new(gpui_kit::ElementId::Name(
+                                        format!("switcher.avatar.{id}").into(),
+                                    ))
+                                    .size(AvatarSize::Sm)
+                                    .fallback(initial)
+                                    .aria_label(name.clone())
+                                    .status(style::avatar_status(
+                                        *presence,
+                                        &style::Palette::read(cx),
+                                    ))
+                                    .status_size(style::scaled(theme, 6.))
+                                    .ring_color(theme.colors.popover),
+                                    person,
+                                    cx,
+                                )
                                 .w(slot)
                                 .h(slot)
                                 .text_size(theme.text(9.)),

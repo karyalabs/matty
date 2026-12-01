@@ -220,11 +220,12 @@ pub struct SearchModel {
     pub all_teams: Option<bool>,
 }
 
-/// What search's `in:` and `from:` suggest: (handle, shown name) pairs.
+/// What search's `in:` and `from:` suggest: channels as (handle, shown
+/// name) pairs, people as (handle, shown name, user id) for their picture.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SearchHints {
     pub channels: Vec<(SharedString, SharedString)>,
-    pub people: Vec<(SharedString, SharedString)>,
+    pub people: Vec<(SharedString, SharedString, SharedString)>,
     /// Today in the user's time zone, for the dates `on:`, `before:` and
     /// `after:` suggest (#207).
     pub today: Option<jiff::civil::Date>,
@@ -237,6 +238,8 @@ struct Suggestion {
     insert: SharedString,
     label: SharedString,
     detail: SharedString,
+    /// The person a `from:` suggestion names, for their picture.
+    user_id: Option<SharedString>,
 }
 
 /// Where the highlight lands after one arrow press among `count` rows:
@@ -293,6 +296,7 @@ fn date_suggestions(prefix: &str, typed: &str, today: jiff::civil::Date) -> Vec<
                     insert: format!("{prefix}{iso}").into(),
                     label: label.into(),
                     detail: date.strftime("%B %-d").to_string().into(),
+                    user_id: None,
                 }
             })
         })
@@ -315,26 +319,42 @@ fn suggestions(query: &str, hints: &SearchHints) -> Vec<Suggestion> {
     {
         return date_suggestions(prefix, typed, today);
     }
-    let (prefix, typed, options) = if let Some(typed) = word.strip_prefix("from:") {
-        ("from:", typed.trim_start_matches('@'), &hints.people)
+    let (prefix, typed, options): (_, _, Vec<_>) = if let Some(typed) = word.strip_prefix("from:") {
+        (
+            "from:",
+            typed.trim_start_matches('@'),
+            hints
+                .people
+                .iter()
+                .map(|(handle, shown, id)| (handle, shown, Some(id)))
+                .collect(),
+        )
     } else if let Some(typed) = word.strip_prefix("in:") {
-        ("in:", typed.trim_start_matches('~'), &hints.channels)
+        (
+            "in:",
+            typed.trim_start_matches('~'),
+            hints
+                .channels
+                .iter()
+                .map(|(handle, shown)| (handle, shown, None))
+                .collect(),
+        )
     } else {
         return Vec::new();
     };
     let typed = typed.to_lowercase();
     options
-        .iter()
-        .filter(|(handle, shown)| {
+        .into_iter()
+        .filter(|(handle, shown, _)| {
             handle.to_lowercase().starts_with(&typed)
                 || shown
                     .to_lowercase()
                     .split_whitespace()
                     .any(|part| part.starts_with(&typed))
         })
-        .filter(|(handle, _)| handle.as_ref() != typed)
+        .filter(|(handle, _, _)| handle.as_ref() != typed)
         .take(SUGGESTIONS)
-        .map(|(handle, shown)| Suggestion {
+        .map(|(handle, shown, user_id)| Suggestion {
             insert: format!("{prefix}{handle}").into(),
             label: shown.clone(),
             detail: if prefix == "from:" {
@@ -342,8 +362,19 @@ fn suggestions(query: &str, hints: &SearchHints) -> Vec<Suggestion> {
             } else {
                 format!("~{handle}").into()
             },
+            user_id: user_id.cloned(),
         })
         .collect()
+}
+
+/// The name typed after `from:` in `query`'s last word, which the server
+/// can suggest more people for than Matty has seen.
+fn typed_author(query: &str) -> Option<&str> {
+    if query.ends_with(char::is_whitespace) {
+        return None;
+    }
+    let word = query.rsplit(char::is_whitespace).next()?;
+    Some(word.strip_prefix("from:")?.trim_start_matches('@'))
 }
 
 /// What the pane shows.
@@ -412,6 +443,9 @@ pub enum RightPaneEvent {
     /// The reply composer typed `@` and this much of a name; sync asks
     /// the server and [`RightPaneView::set_suggested`] takes the answer.
     SuggestPeople(SharedString),
+    /// Asks the server for people on the team whose name starts with this,
+    /// for search's `from:`.
+    SuggestAuthors(SharedString),
     /// Message menu actions on a thread post, as in the channel (#213).
     CopyLink(SharedString),
     SetSaved {
@@ -477,6 +511,10 @@ pub enum RightPaneEvent {
     /// The user discarded a reply the server never got; the row is
     /// already gone and sync drops it from the outbox (#195).
     Discard(SharedString),
+    /// The user opened the thread under a listed root post.
+    OpenThread(SharedString),
+    /// The user went back from a thread to the listing it was opened from.
+    Back,
     /// The user toggled following the thread under `root`.
     ToggleFollow {
         root: SharedString,
@@ -600,6 +638,8 @@ pub struct RightPaneView {
     profiles: Vec<UserProfile>,
     /// What the server said about names typed after `@` in a reply.
     people: crate::channel::PeopleAsk,
+    /// The server's people for the name typed after search's `from:`.
+    authors: crate::channel::PeopleAsk,
     /// The channels `~` can complete in a reply.
     directory: std::sync::Arc<[crate::sidebar::ChannelRow]>,
     /// Who is typing a reply in the thread (#137).
@@ -625,6 +665,9 @@ pub struct RightPaneView {
     /// another channel's list shows unfiltered.
     member_filter: Entity<InputState>,
     member_filter_channel: SharedString,
+    /// The listing a thread was opened from, by its root, for the thread
+    /// header's Back button, as in Mattermost.
+    back: Option<(SharedString, RightPaneContent)>,
     /// The saved, pinned or mentions listing has yet to come from sync.
     loading: bool,
     /// The reply box takes the caret once the thread is on screen: a thread
@@ -1130,6 +1173,11 @@ impl RightPaneView {
                     }
                     InputEvent::Change => {
                         let query = input.read(cx).value().to_string();
+                        let term =
+                            typed_author(&query).and_then(|typed| this.authors.ask('@', typed));
+                        if let Some(term) = term {
+                            cx.emit(RightPaneEvent::SuggestAuthors(term.into()));
+                        }
                         this.suggestions = suggestions(&query, &this.hints);
                         this.suggestion_at = None;
                         cx.notify();
@@ -1153,6 +1201,7 @@ impl RightPaneView {
             me: me.into(),
             profiles: Vec::new(),
             people: crate::channel::PeopleAsk::default(),
+            authors: crate::channel::PeopleAsk::default(),
             directory: std::sync::Arc::default(),
             typing: Vec::new(),
             draft_len: 0,
@@ -1167,6 +1216,7 @@ impl RightPaneView {
             search,
             member_filter,
             member_filter_channel: SharedString::default(),
+            back: None,
             loading: false,
             focus_reply: false,
             hints: SearchHints::default(),
@@ -2178,6 +2228,19 @@ impl RightPaneView {
 
     pub fn set_content(&mut self, content: Option<RightPaneContent>, cx: &mut Context<Self>) {
         self.loading = false;
+        // Back stays while the thread opened from a listing loads and
+        // shows, and goes with anything else.
+        let keep_back = match &content {
+            None => true,
+            Some(RightPaneContent::Thread(thread)) => self
+                .back
+                .as_ref()
+                .is_some_and(|(root, _)| *root == thread.root.id),
+            Some(_) => false,
+        };
+        if !keep_back {
+            self.back = None;
+        }
         let rows = match &content {
             Some(RightPaneContent::Thread(thread)) => thread.replies.len() + THREAD_HEAD,
             _ => 0,
@@ -2934,6 +2997,21 @@ impl RightPaneView {
         crate::chrome::frame("pane.header", self.chrome, header, window, cx)
     }
 
+    /// Opens the thread under a listed root, remembering the listing for
+    /// the thread's Back button.
+    fn open_listed_thread(&mut self, root: SharedString, cx: &mut Context<Self>) {
+        self.back = self.content.clone().map(|content| (root.clone(), content));
+        cx.emit(RightPaneEvent::OpenThread(root));
+    }
+
+    /// Back from a thread to the listing it was opened from.
+    fn go_back(&mut self, cx: &mut Context<Self>) {
+        if let Some((_, listing)) = self.back.take() {
+            self.set_content(Some(listing), cx);
+            cx.emit(RightPaneEvent::Back);
+        }
+    }
+
     /// Whether the pane shows in the channel's place.
     pub fn set_expanded(&mut self, expanded: bool, cx: &mut Context<Self>) {
         if self.expanded != expanded {
@@ -2965,6 +3043,8 @@ impl RightPaneView {
             }
             _ => None,
         };
+        let has_back = self.back.is_some()
+            && matches!(&self.content, Some(RightPaneContent::Thread(_)) | None);
         let action = |id: &'static str, label: SharedString, glyph: LucideIcon| {
             Button::new(id)
                 .variant(ButtonVariant::Ghost)
@@ -2993,6 +3073,15 @@ impl RightPaneView {
                     .items_baseline()
                     .gap(theme.space(2.))
                     .min_w_0()
+                    .when(has_back, |row| {
+                        row.child(style::tipped(
+                            "right-pane.back.tip",
+                            t!("pane-back"),
+                            action("right-pane.back", t!("pane-back"), LucideIcon::ArrowLeft)
+                                .ml(-theme.space(2.))
+                                .on_click(cx.listener(|this, _, _, cx| this.go_back(cx))),
+                        ))
+                    })
                     .child(
                         div()
                             .type_style(style::TITLE, &theme)
@@ -3086,6 +3175,27 @@ impl RightPaneView {
         people: Vec<UserProfile>,
         cx: &mut Context<Self>,
     ) {
+        if self.authors.answer(&term, people.clone()) {
+            for person in &people {
+                if !self
+                    .hints
+                    .people
+                    .iter()
+                    .any(|(handle, ..)| *handle == person.username)
+                {
+                    self.hints.people.push((
+                        person.username.clone(),
+                        person.display_name.clone(),
+                        person.user_id.clone(),
+                    ));
+                }
+            }
+            self.hints.people.sort();
+            let query = self.search.read(cx).value().to_string();
+            self.suggestions = suggestions(&query, &self.hints);
+            self.suggestion_at = None;
+            cx.notify();
+        }
         if self.people.answer(&term, people) {
             let suggestions = self.reply_suggestions('@', &term, cx);
             self.composer
@@ -3943,6 +4053,94 @@ impl RightPaneView {
 
     /// Saved, pinned and mention listings: each post under a caption with
     /// its channel and a Jump link, separated by hairlines.
+    /// Under a listed root with replies: how many, opening its thread
+    /// with a way back, and Follow, as Mattermost's lists show them.
+    fn listed_replies(
+        root: &SharedString,
+        summary: &crate::channel::ReplySummary,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let theme = UiTheme::read(cx).clone();
+        let (open_root, follow_root) = (root.clone(), root.clone());
+        let following = summary.following;
+        div()
+            .pl(scaled(&theme, metrics::GUTTER) + theme.space(8.))
+            .pr(theme.space(4.))
+            .flex()
+            .items_center()
+            .gap(theme.space(2.))
+            .child(
+                Button::new(gpui_kit::ElementId::Name(
+                    format!("listed.{root}.replies").into(),
+                ))
+                .variant(ButtonVariant::Ghost)
+                .size(ButtonSize::Xs)
+                .aria_label(t!("chan-replies", count = summary.count))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(theme.space(1.))
+                        .text_color(theme.colors.link())
+                        .child(
+                            lucide(LucideIcon::MessageSquare)
+                                .size(scaled(&theme, metrics::ICON_SMALL))
+                                .text_color(theme.colors.link()),
+                        )
+                        .child(t!("chan-replies", count = summary.count)),
+                )
+                .on_click(
+                    cx.listener(move |this, _, _, cx| {
+                        this.open_listed_thread(open_root.clone(), cx)
+                    }),
+                ),
+            )
+            .child(
+                Button::new(gpui_kit::ElementId::Name(
+                    format!("listed.{root}.follow").into(),
+                ))
+                .variant(ButtonVariant::Ghost)
+                .size(ButtonSize::Xs)
+                .label(if following {
+                    t!("chan-following")
+                } else {
+                    t!("chan-follow")
+                })
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.set_listed_following(&follow_root, !following, cx);
+                    cx.emit(RightPaneEvent::ToggleFollow {
+                        root: follow_root.clone(),
+                        following: !following,
+                    });
+                })),
+            )
+    }
+
+    /// Shows a listed root as followed or not at once; the server has the
+    /// last word the next time the listing loads.
+    fn set_listed_following(&mut self, root: &str, following: bool, cx: &mut Context<Self>) {
+        let posts: &mut [ListedPost] = match self.content.as_mut() {
+            Some(RightPaneContent::Search(model)) => &mut model.results,
+            Some(
+                RightPaneContent::Pinned { posts, .. }
+                | RightPaneContent::Saved(posts)
+                | RightPaneContent::Mentions(posts)
+                | RightPaneContent::Unreads(posts)
+                | RightPaneContent::EditHistory(posts),
+            ) => posts,
+            _ => return,
+        };
+        for listed in posts
+            .iter_mut()
+            .filter(|listed| listed.post.id.as_ref() == root)
+        {
+            if let Some(summary) = listed.post.replies.as_mut() {
+                summary.following = following;
+            }
+        }
+        cx.notify();
+    }
+
     fn listing(
         &self,
         id: &'static str,
@@ -4034,6 +4232,12 @@ impl RightPaneView {
                         self.presence_of(&item.post.author),
                         cx,
                     ))
+                    .children(
+                        item.post
+                            .replies
+                            .as_ref()
+                            .map(|summary| Self::listed_replies(&item.post.id, summary, cx)),
+                    )
             }))
             // `Some(loading)` when another page may follow.
             .when_some(more, |list, loading| {
@@ -4217,6 +4421,21 @@ impl RightPaneView {
                                 .items_center()
                                 .gap(theme.space(2.))
                                 .min_w_0()
+                                .when_some(suggestion.user_id.clone(), |row, user_id| {
+                                    let initial: String =
+                                        suggestion.label.chars().take(1).collect();
+                                    row.child(crate::avatars::with_picture(
+                                        Avatar::new(gpui_kit::ElementId::Name(
+                                            format!("right-pane.search.suggestion.{index}.avatar")
+                                                .into(),
+                                        ))
+                                        .size(AvatarSize::Sm)
+                                        .fallback(initial)
+                                        .aria_label(suggestion.label.clone()),
+                                        &user_id,
+                                        cx,
+                                    ))
+                                })
                                 .child(div().truncate().child(suggestion.label.clone()))
                                 .child(
                                     div()
@@ -5056,8 +5275,8 @@ mod tests {
                 ("random".into(), "Random".into()),
             ],
             people: vec![
-                ("ada".into(), "Ada Lovelace".into()),
-                ("alan".into(), "Alan Turing".into()),
+                ("ada".into(), "Ada Lovelace".into(), "u1".into()),
+                ("alan".into(), "Alan Turing".into(), "u2".into()),
             ],
             today: None,
         };
@@ -5075,6 +5294,9 @@ mod tests {
         assert!(inserts("from:ada ").is_empty());
         assert!(inserts("lunch").is_empty());
         assert!(inserts("in:random").is_empty());
+        assert_eq!(typed_author("deploy from:@ad"), Some("ad"));
+        assert_eq!(typed_author("from:ada "), None);
+        assert_eq!(typed_author("in:ra"), None);
     }
 
     #[test]
@@ -5214,6 +5436,7 @@ mod tests {
                         tag: None,
                         email: None,
                         last_active: None,
+                        full_name: None,
                     }],
                     cx,
                 );

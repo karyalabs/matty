@@ -66,6 +66,9 @@ pub struct Live {
     /// The channel on screen and its latest posts snapshot.
     open: Option<ChannelRow>,
     posts: Option<Arc<[matty_api::models::Post]>>,
+    /// The channel asked for at launch, before the sidebar has its row
+    /// ([`Self::open_early`]), and what sync has sent of it so far.
+    early: Option<Early>,
     max_post_size: Option<usize>,
     /// The thread in the right pane: its root, and its posts once sync
     /// has published them (root first).
@@ -236,6 +239,8 @@ struct Members {
 pub struct Details {
     pub header: Option<SharedString>,
     pub purpose: Option<SharedString>,
+    /// See [`crate::channel::ChannelModel::created`].
+    pub created: Option<SharedString>,
     pub members: usize,
     pub pinned: usize,
     /// See [`crate::channel::ChannelModel::rights`].
@@ -372,6 +377,9 @@ pub struct Update {
     pub admins: Option<Vec<SharedString>>,
     /// The people Add members offers for the open channel (#208).
     pub addable: Option<Vec<UserProfile>>,
+    /// The teams the open group message may become a channel in, as
+    /// (id, name).
+    pub convert_teams: Option<Vec<(SharedString, SharedString)>>,
     /// The files Channel files lists, when they came or changed (#208).
     pub channel_files: Option<Vec<crate::right_pane::FoundFile>>,
     /// The shown team's public channels, for Browse channels.
@@ -568,7 +576,7 @@ fn notification_preview(message: &str, files: usize) -> String {
 #[derive(Debug, PartialEq)]
 pub enum ChannelUpdate {
     /// Show this model, as on opening a channel; resets the scroll.
-    Replace(ChannelModel),
+    Replace(Box<ChannelModel>),
     /// Patch the posts on screen and keep the scroll.
     Patch {
         removed: Vec<SharedString>,
@@ -780,6 +788,17 @@ fn patch(old: &[Post], new: &[Post]) -> Option<ChannelUpdate> {
     })
 }
 
+/// The channel the window will open at launch, opened in sync before its
+/// sidebar row is known (#791): its cached posts, row and counts wait
+/// here, so the frame that draws the first sidebar draws the messages too.
+#[derive(Default)]
+struct Early {
+    channel_id: String,
+    posts: Option<Arc<[matty_api::models::Post]>>,
+    channel: Option<(Arc<Channel>, Option<Arc<ChannelMember>>)>,
+    stats: Option<Arc<ChannelStats>>,
+}
+
 impl Live {
     /// Starts sync over the database at `path` and returns it with the
     /// change sets to apply.
@@ -837,6 +856,7 @@ impl Live {
                 users: HashMap::new(),
                 open: None,
                 posts: None,
+                early: None,
                 max_post_size: None,
                 thread: None,
                 thread_pages: (false, false),
@@ -999,6 +1019,17 @@ impl Live {
                 channel_id: old.id.to_string(),
             });
         }
+        let early = self.early.take();
+        let early = match early {
+            Some(early) if early.channel_id == row.id.as_ref() => Some(early),
+            Some(early) => {
+                self.send(Command::CloseChannel {
+                    channel_id: early.channel_id,
+                });
+                None
+            }
+            None => None,
+        };
         self.send(Command::OpenChannel {
             channel_id: row.id.to_string(),
         });
@@ -1022,8 +1053,57 @@ impl Live {
             .filter(|channel| channel.unreads.is_unread() && channel.last_viewed_at > 0)
             .map(|channel| channel.last_viewed_at);
         self.shown_unread = None;
+        if let Some(early) = early {
+            self.posts = early.posts;
+            if let Some((channel, member)) = early.channel {
+                self.channel = Some(channel);
+                self.member = member;
+            }
+            self.stats = early.stats;
+        }
         self.open = Some(row);
         self.channel_model().expect("a channel is open")
+    }
+
+    /// Opens `channel_id` in sync before the sidebar that lists it has
+    /// come, as at launch, where the window knows the channel it opened on
+    /// last time (#791). Sync sends its cached posts in the same batch as
+    /// the cached sidebar, or before it; [`Self::open`] for that channel
+    /// shows them at once, with no round trip to sync between the frame
+    /// that draws the sidebar and the one that draws the messages. Opening
+    /// another channel instead closes this one.
+    pub fn open_early(&mut self, channel_id: String) {
+        if self.open.is_some() || self.early.is_some() {
+            return;
+        }
+        self.send(Command::OpenChannel {
+            channel_id: channel_id.clone(),
+        });
+        self.early = Some(Early {
+            channel_id,
+            ..Early::default()
+        });
+    }
+
+    /// Keeps what sync sent of the channel [`Self::open_early`] asked
+    /// for, until the window opens it. `true` when `change` was that.
+    fn keep_early(&mut self, change: &ChangeSet) -> bool {
+        let Some(early) = &mut self.early else {
+            return false;
+        };
+        match change {
+            ChangeSet::Posts { channel_id, posts } if *channel_id == early.channel_id => {
+                early.posts = Some(posts.clone());
+            }
+            ChangeSet::Channel { channel, member } if channel.id == early.channel_id => {
+                early.channel = Some((channel.clone(), member.clone()));
+            }
+            ChangeSet::Stats(stats) if stats.channel_id == early.channel_id => {
+                early.stats = Some(stats.clone());
+            }
+            _ => return false,
+        }
+        true
     }
 
     /// The open channel's view change for the latest posts: the first
@@ -1072,7 +1152,7 @@ impl Live {
             .as_deref()
             .and_then(|old| patch(old, &model.posts));
         self.shown = Some(model.posts.clone());
-        Some(update.unwrap_or(ChannelUpdate::Replace(model)))
+        Some(update.unwrap_or_else(|| ChannelUpdate::Replace(Box::new(model))))
     }
 
     /// Takes the user's own `notify_props` from `user`. Other fetches of
@@ -1174,6 +1254,7 @@ impl Live {
             .is_some_and(|user| user.delete_at != 0);
         model.header = details.header;
         model.purpose = details.purpose;
+        model.created = details.created;
         model.members = details.members;
         model.pinned = details.pinned;
         model.typing = self.typing_names();
@@ -1367,6 +1448,33 @@ impl Live {
         }
     }
 
+    /// "Public channel created by ada on November 22, 2026.", as the top
+    /// of a channel's history says in Mattermost; without the name until
+    /// the creator's profile is known.
+    fn created_line(&self, channel: &matty_api::models::Channel) -> Option<SharedString> {
+        let private = match channel.kind.as_str() {
+            "O" => false,
+            "P" => true,
+            _ => return None,
+        };
+        let date = jiff::Timestamp::from_millisecond(channel.create_at)
+            .ok()
+            .filter(|_| channel.create_at > 0)?
+            .to_zoned(self.zone.clone())
+            .strftime("%B %-d, %Y")
+            .to_string();
+        let creator = self
+            .users
+            .get(&channel.creator_id)
+            .map(|user| crate::transcript::display_name_as(user, self.names));
+        Some(match (private, creator) {
+            (false, Some(name)) => crate::t!("chan-created-public-by", name = name, date = date),
+            (true, Some(name)) => crate::t!("chan-created-private-by", name = name, date = date),
+            (false, None) => crate::t!("chan-created-public", date = date),
+            (true, None) => crate::t!("chan-created-private", date = date),
+        })
+    }
+
     /// The header, purpose and counts as far as they are known; until the
     /// counts come, pins are those among the loaded posts.
     fn details(&self, pinned_loaded: usize) -> Details {
@@ -1376,6 +1484,7 @@ impl Live {
         Details {
             header: self.channel.as_ref().and_then(|c| text(&c.header)),
             purpose: self.channel.as_ref().and_then(|c| text(&c.purpose)),
+            created: self.channel.as_ref().and_then(|c| self.created_line(c)),
             // With no server (`matty --offline` and the web demo) no counts
             // come: the people the pane lists are the best count there is.
             members: match &self.stats {
@@ -1494,7 +1603,11 @@ impl Live {
                 "manage_private_channel_properties",
             ),
             archive: either("delete_public_channel", "delete_private_channel"),
-            convert: public && may("convert_public_channel_to_private"),
+            convert: if public {
+                may("convert_public_channel_to_private")
+            } else {
+                may("convert_private_channel_to_public")
+            },
             unarchive: may("manage_team"),
         }
     }
@@ -1781,6 +1894,7 @@ impl Live {
                 (
                     user.username.clone().into(),
                     crate::transcript::display_name(user).into(),
+                    user.id.clone().into(),
                 )
             })
             .collect();
@@ -1972,7 +2086,7 @@ impl Live {
             .map(|post| crate::right_pane::ListedPost {
                 channel_id: post.channel_id.clone().into(),
                 channel_name: self.listed_place(post),
-                post: crate::transcript::listed_post(post, &self.users, &viewer),
+                post: crate::transcript::listed_with_replies(post, &self.users, &viewer),
             })
             .collect();
         let listing = listing.clone();
@@ -2411,7 +2525,8 @@ impl Live {
                 .iter()
                 .flat_map(|posts| posts.iter())
                 .map(|post| {
-                    let mut listed = crate::transcript::listed_post(post, &self.users, &viewer);
+                    let mut listed =
+                        crate::transcript::listed_with_replies(post, &self.users, &viewer);
                     listed.own_mentions = listed.own_mentions.with_marks(marks.iter().cloned());
                     crate::right_pane::ListedPost {
                         channel_id: post.channel_id.clone().into(),
@@ -2566,12 +2681,11 @@ impl Live {
     }
 
     /// A category's channels in the order its sorting asks for, as the web
-    /// app's `makeSortChannels` puts them: by recent activity, newest first;
-    /// alphabetically by the name the sidebar shows; or as the user placed
-    /// them (`manual`, and the server default).
+    /// app puts them: by recent activity, newest first; alphabetically by
+    /// the name the sidebar shows; or as the user placed them (`manual`).
     fn sorted<'a>(&self, section: &'a SidebarSection) -> Vec<&'a SidebarChannel> {
         let mut channels: Vec<&SidebarChannel> = section.channels.iter().collect();
-        match section.sorting.as_str() {
+        match effective_sorting(section) {
             "recent" => channels.sort_by_key(|channel| std::cmp::Reverse(channel.active_at)),
             "alpha" => {
                 channels.sort_by_cached_key(|channel| self.sidebar_name(channel).to_lowercase())
@@ -2646,6 +2760,13 @@ impl Live {
             tag: crate::profile::AuthorTag::of(user),
             email: (!user.email.is_empty()).then(|| user.email.clone().into()),
             last_active,
+            full_name: Some(
+                format!("{} {}", user.first_name, user.last_name)
+                    .trim()
+                    .to_string(),
+            )
+            .filter(|name| !name.is_empty())
+            .map(Into::into),
         }
     }
 
@@ -2755,6 +2876,9 @@ impl Live {
     /// Folds in one change set.
     pub fn apply(&mut self, change: &ChangeSet) -> Update {
         let mut update = Update::default();
+        if self.keep_early(change) {
+            return update;
+        }
         if self.apply_extra(change, &mut update) || self.apply_membership(change, &mut update) {
             return update;
         }
@@ -3430,6 +3554,26 @@ impl Live {
                 update.refused = Some(crate::t!("chan-public-link-failed", error = said));
             }
             ChangeSet::Failed(matty_sync::CommandError::Server {
+                action: "change channel privacy",
+                error,
+                ..
+            }) => {
+                let said = error
+                    .rsplit_once(" (")
+                    .map_or(error.as_str(), |(said, _)| said);
+                update.refused = Some(crate::t!("chan-privacy-failed", error = said));
+            }
+            ChangeSet::Failed(matty_sync::CommandError::Server {
+                action: "convert the group message",
+                error,
+                ..
+            }) => {
+                let said = error
+                    .rsplit_once(" (")
+                    .map_or(error.as_str(), |(said, _)| said);
+                update.refused = Some(crate::t!("chan-convert-group-failed", error = said));
+            }
+            ChangeSet::Failed(matty_sync::CommandError::Server {
                 action: "unarchive channel",
                 error,
                 ..
@@ -3456,9 +3600,29 @@ impl Live {
                 self.channel = Some(channel.clone());
                 // Archived or restored while open (#965): the composer
                 // and its note swap.
-                if was_archived.is_some_and(|was| was != (channel.delete_at != 0)) {
+                let archive_changed =
+                    was_archived.is_some_and(|was| was != (channel.delete_at != 0));
+                if archive_changed {
                     self.archived.remove(channel.id.as_str());
-                    // A posts patch would leave the composer as it was.
+                }
+                // Made public or private while open: the header's icon and
+                // the intro follow.
+                let kind = match channel.kind.as_str() {
+                    "O" => Some(ChannelKind::Public),
+                    "P" => Some(ChannelKind::Private),
+                    _ => None,
+                };
+                let kind_changed = match (kind, self.open.as_mut()) {
+                    (Some(kind), Some(open)) if open.kind != kind => {
+                        open.kind = kind;
+                        open.name = channel.display_name.clone().into();
+                        true
+                    }
+                    _ => false,
+                };
+                if archive_changed || kind_changed {
+                    // A posts patch would leave the composer and header as
+                    // they were.
                     self.shown = None;
                     update.channel = self.channel_update();
                 }
@@ -3559,6 +3723,18 @@ impl Live {
                     icon: team.last_team_icon_update,
                     link: self.invite_link(&team.invite_id),
                 });
+            }
+            ChangeSet::CommonTeams {
+                channel_id,
+                team_ids,
+            } if self.is_open(channel_id) => {
+                update.convert_teams = Some(
+                    team_ids
+                        .iter()
+                        .filter_map(|id| self.teams.iter().find(|team| &team.id == id))
+                        .map(|team| (team.id.clone().into(), team.display_name.clone().into()))
+                        .collect(),
+                );
             }
             ChangeSet::NonMembers { channel_id, users } if self.is_open(channel_id) => {
                 for user in users.iter() {
@@ -4063,7 +4239,7 @@ impl Live {
                     Category::new(section.id.clone(), section.display_name.clone(), rows);
                 category.collapsed = section.collapsed;
                 category.kind = crate::sidebar::CategoryKind::from_server(&section.kind);
-                category.sorting = crate::sidebar::Sorting::from_server(&section.sorting);
+                category.sorting = crate::sidebar::Sorting::from_server(effective_sorting(section));
                 category.muted = section.muted;
                 category
             })
@@ -4497,6 +4673,17 @@ fn sign_in_error(error: &ApiError) -> SignInFailure {
     SignInFailure::Message(message.into())
 }
 
+/// The sorting a category's channels follow. The server's default (an
+/// empty `sorting`) reads as the web app reads it: newest first for direct
+/// messages, A to Z for every other category.
+fn effective_sorting(section: &SidebarSection) -> &str {
+    match section.sorting.as_str() {
+        "" if section.kind == "direct_messages" => "recent",
+        "" => "alpha",
+        sorting => sorting,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -4562,7 +4749,8 @@ mod tests {
             id: id.into(),
             kind: "custom".into(),
             display_name: id.to_uppercase(),
-            sorting: String::new(),
+            // Kept in the order given; the server default sorts A to Z.
+            sorting: "manual".into(),
             collapsed: false,
             muted: false,
             channels,
@@ -5096,7 +5284,11 @@ mod tests {
             let categories = live.categories(&[section]);
             assert_eq!(
                 categories[0].sorting,
-                crate::sidebar::Sorting::from_server(sorting)
+                crate::sidebar::Sorting::from_server(if sorting.is_empty() {
+                    "recent"
+                } else {
+                    sorting
+                })
             );
             categories[0]
                 .rows
@@ -5107,9 +5299,24 @@ mod tests {
         // Newest activity first, as the web app sorts Direct messages.
         assert_eq!(names("recent"), ["me (you)", "ada", "zoe"]);
         assert_eq!(names("alpha"), ["ada", "me (you)", "zoe"]);
-        // Manual, and the server default, keep the category's own order.
+        // Manual keeps the category's own order; the server default is
+        // newest first for direct messages, A to Z elsewhere.
         assert_eq!(names("manual"), ["zoe", "me (you)", "ada"]);
-        assert_eq!(names(""), ["zoe", "me (you)", "ada"]);
+        assert_eq!(names(""), ["me (you)", "ada", "zoe"]);
+        let channels = SidebarSection {
+            kind: "custom".into(),
+            sorting: String::new(),
+            ..section(
+                "social",
+                vec![channel("random", "O", 0, 0), channel("music", "O", 0, 0)],
+            )
+        };
+        let rows: Vec<_> = live.categories(&[channels])[0]
+            .rows
+            .iter()
+            .map(|row| row.name.to_string())
+            .collect();
+        assert_eq!(rows, ["music", "random"]);
     }
 
     /// Unreads gathers unread channels newest first, keeps the one opened
@@ -6045,12 +6252,8 @@ mod tests {
         };
         let roles = |roles: Vec<matty_api::models::Role>| ChangeSet::Roles(Arc::from(roles));
         live.apply(&member("channel_user", false));
-        // Until the server says what the roles grant, it decides; only a
-        // public channel can be made private.
-        let unknown = ChannelRights {
-            convert: false,
-            ..ChannelRights::default()
-        };
+        // Until the server says what the roles grant, it decides.
+        let unknown = ChannelRights::default();
         assert_eq!(live.details(0).rights, unknown);
         live.apply(&roles(vec![
             role(
@@ -6154,6 +6357,41 @@ mod tests {
     }
 
     #[test]
+    fn the_launch_channel_opens_with_the_posts_sync_sent_before_its_row() {
+        let mut live = live();
+        live.open_early("c1".into());
+        let posts = ChangeSet::Posts {
+            channel_id: "c1".into(),
+            posts: Arc::from(vec![matty_api::models::Post {
+                id: "p1".into(),
+                user_id: "ada".into(),
+                message: "hello".into(),
+                ..Default::default()
+            }]),
+        };
+        assert_eq!(live.apply(&posts).channel, None);
+        let model = live.open(ChannelRow::new("c1", "town", ChannelKind::Public));
+        assert!(!model.loading);
+        assert_eq!(model.posts.len(), 1);
+    }
+
+    #[test]
+    fn opening_another_channel_than_the_launch_one_drops_it() {
+        let mut live = live();
+        live.open_early("c1".into());
+        live.apply(&ChangeSet::Posts {
+            channel_id: "c1".into(),
+            posts: Arc::from(vec![matty_api::models::Post {
+                id: "p1".into(),
+                ..Default::default()
+            }]),
+        });
+        let model = live.open(ChannelRow::new("c2", "other", ChannelKind::Public));
+        assert!(model.loading);
+        assert!(live.early.is_none());
+    }
+
+    #[test]
     fn a_failed_send_reads_not_sent_until_it_goes_again() {
         let mut live = live();
         live.open(ChannelRow::new("c1", "town", ChannelKind::Public));
@@ -6207,6 +6445,7 @@ mod tests {
             Some(Details {
                 header: Some("Ship it".into()),
                 purpose: None,
+                created: None,
                 members: 0,
                 pinned: 1,
                 rights: crate::channel::ChannelRights::default(),

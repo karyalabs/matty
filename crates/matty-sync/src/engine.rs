@@ -622,6 +622,25 @@ pub enum Command {
         /// The channel.
         channel_id: String,
     },
+    /// Makes a private channel public; the channel comes back in
+    /// [`ChangeSet::Channel`](crate::ChangeSet::Channel).
+    ConvertToPublic {
+        /// The channel.
+        channel_id: String,
+    },
+    /// Turns a group message into a private channel in `team_id`; the
+    /// channel comes back in [`ChangeSet::Channel`](crate::ChangeSet::Channel)
+    /// and the server moves it to the team's sidebar.
+    ConvertGroup {
+        /// The group message.
+        channel_id: String,
+        /// The team it joins.
+        team_id: String,
+        /// The URL handle.
+        name: String,
+        /// The name people see.
+        display_name: String,
+    },
     /// Lists the team's public channels with their member counts, for
     /// Browse channels; [`ChangeSet::Directory`](crate::ChangeSet::Directory)
     /// answers.
@@ -1036,6 +1055,13 @@ pub enum Command {
         /// The channel.
         channel_id: String,
     },
+    /// Finds the teams everyone in a group message is in, where it may
+    /// become a private channel;
+    /// [`ChangeSet::CommonTeams`](crate::ChangeSet::CommonTeams) answers.
+    CommonTeams {
+        /// The group message.
+        channel_id: String,
+    },
     /// Loads a channel's files for Channel files (#208);
     /// [`ChangeSet::ChannelFiles`](crate::ChangeSet::ChannelFiles) answers.
     ChannelFiles {
@@ -1446,6 +1472,19 @@ impl std::fmt::Debug for Command {
                 .debug_struct("UnarchiveChannel")
                 .field("channel_id", channel_id)
                 .finish(),
+            Self::ConvertGroup {
+                channel_id,
+                team_id,
+                ..
+            } => f
+                .debug_struct("ConvertGroup")
+                .field("channel_id", channel_id)
+                .field("team_id", team_id)
+                .finish(),
+            Self::ConvertToPublic { channel_id } => f
+                .debug_struct("ConvertToPublic")
+                .field("channel_id", channel_id)
+                .finish(),
             Self::ConvertToPrivate { channel_id } => f
                 .debug_struct("ConvertToPrivate")
                 .field("channel_id", channel_id)
@@ -1547,6 +1586,10 @@ impl std::fmt::Debug for Command {
                 .debug_struct("SetChannelNotifications")
                 .field("channel_id", channel_id)
                 .field("props", props)
+                .finish(),
+            Self::CommonTeams { channel_id } => f
+                .debug_struct("CommonTeams")
+                .field("channel_id", channel_id)
                 .finish(),
             Self::TeamNonMembers { team_id } => f
                 .debug_struct("TeamNonMembers")
@@ -2638,6 +2681,25 @@ impl Engine {
                 Message::Command(Command::UnarchiveChannel { channel_id }) => {
                     writes.push(Write::Unarchive { channel_id });
                 }
+                Message::Command(Command::ConvertGroup {
+                    channel_id,
+                    team_id,
+                    name,
+                    display_name,
+                }) => {
+                    writes.push(Write::ConvertGroup {
+                        channel_id,
+                        team_id,
+                        name,
+                        display_name,
+                    });
+                }
+                Message::Command(Command::ConvertToPublic { channel_id }) => {
+                    writes.push(Write::Privacy {
+                        channel_id,
+                        private: false,
+                    });
+                }
                 Message::Command(Command::ConvertToPrivate { channel_id }) => {
                     writes.push(Write::Privacy {
                         channel_id,
@@ -2761,9 +2823,25 @@ impl Engine {
                     category_id,
                 }) => {
                     if let Some(mut category) = sidebar::category(&tx, &category_id)? {
+                        let team_id = category.team_id.clone();
                         category.channel_ids.retain(|id| *id != channel_id);
-                        category.channel_ids.insert(0, channel_id);
+                        category.channel_ids.insert(0, channel_id.clone());
                         writes.push(category_write(self.me.as_deref(), category));
+                        // The server leaves the channel where it was too
+                        // when it moves into a built-in category, so the
+                        // one it leaves is written without it, as the web
+                        // app does.
+                        for id in sidebar::category_order(&tx, &team_id)? {
+                            if id == category_id {
+                                continue;
+                            }
+                            if let Some(mut other) = sidebar::category(&tx, &id)?
+                                && other.channel_ids.contains(&channel_id)
+                            {
+                                other.channel_ids.retain(|other| *other != channel_id);
+                                writes.push(category_write(self.me.as_deref(), other));
+                            }
+                        }
                     }
                 }
                 Message::Command(Command::MoveCategory { category_id, up }) => {
@@ -2854,6 +2932,9 @@ impl Engine {
                 }),
                 Message::Command(Command::SetChannelNotifications { channel_id, props }) => {
                     writes.push(Write::Notify { channel_id, props });
+                }
+                Message::Command(Command::CommonTeams { channel_id }) => {
+                    writes.push(Write::CommonTeams { channel_id });
                 }
                 Message::Command(Command::TeamNonMembers { team_id }) => {
                     writes.push(Write::TeamNonMembers { team_id });
@@ -4688,20 +4769,28 @@ impl Engine {
             Loaded::Search {
                 terms,
                 page,
-                posts,
+                mut posts,
                 more,
                 files,
-            } => dirty.direct.push(ChangeSet::Search {
-                terms,
-                page,
-                posts: Arc::from(posts),
-                more,
-                files: Arc::from(files),
-            }),
-            Loaded::Listing { listing, posts } => dirty.direct.push(ChangeSet::Listing {
-                listing,
-                posts: Arc::from(posts),
-            }),
+            } => {
+                // Search leaves out whether the user follows a root's
+                // thread; the cache knows (Follow under the result).
+                posts::with_followed_threads(self.store.conn(), &mut posts)?;
+                dirty.direct.push(ChangeSet::Search {
+                    terms,
+                    page,
+                    posts: Arc::from(posts),
+                    more,
+                    files: Arc::from(files),
+                })
+            }
+            Loaded::Listing { listing, mut posts } => {
+                posts::with_followed_threads(self.store.conn(), &mut posts)?;
+                dirty.direct.push(ChangeSet::Listing {
+                    listing,
+                    posts: Arc::from(posts),
+                })
+            }
             Loaded::People { team_id, users } => {
                 sidebar::upsert_users(self.store.conn(), &users)?;
                 dirty.direct.push(ChangeSet::People {
@@ -4760,6 +4849,15 @@ impl Engine {
                 dirty.direct.push(ChangeSet::AccessTokens {
                     created: created.map(Arc::new),
                     tokens: Arc::from(tokens),
+                });
+            }
+            Loaded::CommonTeams {
+                channel_id,
+                team_ids,
+            } => {
+                dirty.direct.push(ChangeSet::CommonTeams {
+                    channel_id,
+                    team_ids: Arc::from(team_ids),
                 });
             }
             Loaded::NonMembers { channel_id, users } => {
@@ -4822,7 +4920,9 @@ impl Engine {
             }
             Loaded::Channel { channel, member } => {
                 let tx = self.store.write()?;
-                sidebar::upsert_channels(&tx, std::slice::from_ref(&*channel))?;
+                // A group message made a channel leaves every team's
+                // messages section.
+                let was_direct = sidebar::upsert_channels(&tx, std::slice::from_ref(&*channel))?;
                 if let Some(member) = member {
                     sidebar::upsert_channel_members(&tx, std::slice::from_ref(&*member))?;
                 }
@@ -4830,7 +4930,7 @@ impl Engine {
                 // A new channel lands in a category the server picked: for
                 // a direct or group message, the messages category of
                 // every team.
-                if channel.team_id.is_empty() {
+                if channel.team_id.is_empty() || was_direct {
                     for team_id in cached_team_ids(self.store.conn())? {
                         self.fetch(Fetch::Categories(team_id));
                     }
@@ -5411,6 +5511,10 @@ impl Engine {
                     // A reaction's tooltip names everyone who reacted.
                     ids.extend(posts.iter().flat_map(reactors));
                 }
+                // A channel's intro names who made it.
+                ChangeSet::Channel { channel, .. } if !channel.creator_id.is_empty() => {
+                    ids.insert(channel.creator_id.clone());
+                }
                 // Found files name who posted them.
                 ChangeSet::Search { posts, files, .. } => {
                     ids.extend(posts.iter().map(|post| post.user_id.clone()));
@@ -5673,6 +5777,7 @@ fn cached_listing(conn: &Db, listing: crate::Listing) -> Result<ChangeSet, Store
         }
     };
     found.sort_by(|a, b| (b.create_at, &b.id).cmp(&(a.create_at, &a.id)));
+    posts::with_followed_threads(conn, &mut found)?;
     Ok(ChangeSet::Listing {
         listing,
         posts: Arc::from(found),
@@ -5751,7 +5856,7 @@ fn cached_search(
     };
     let searched = !words.is_empty() || from.is_some() || channel.is_some();
     let per_page = SEARCH_PAGE as usize;
-    let found = if searched {
+    let mut found = if searched {
         posts::find(conn, team_id, page as usize * per_page, per_page, |post| {
             let text = post.message.to_lowercase();
             from.as_ref().is_none_or(|id| post.user_id == *id)
@@ -5762,6 +5867,7 @@ fn cached_search(
     } else {
         Vec::new()
     };
+    posts::with_followed_threads(conn, &mut found)?;
     Ok(ChangeSet::Search {
         terms,
         page,

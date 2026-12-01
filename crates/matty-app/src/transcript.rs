@@ -192,6 +192,7 @@ pub fn channel_model(
         favorite: false,
         muted: row.muted,
         purpose: None,
+        created: None,
         person: None,
         loading: posts.is_none(),
         posts: rows,
@@ -694,6 +695,22 @@ pub fn listed_post(post: &ApiPost, users: &HashMap<String, User>, viewer: &Viewe
     )
 }
 
+/// [`listed_post`] for Saved, mentions and search, with a root's reply
+/// count and Follow under it while collapsed reply threads are on, as
+/// Mattermost's lists show them.
+pub fn listed_with_replies(
+    post: &ApiPost,
+    users: &HashMap<String, User>,
+    viewer: &Viewer<'_>,
+) -> Post {
+    let mut listed = listed_post(post, users, viewer);
+    if viewer.collapsed_threads && post.root_id.is_empty() && post.reply_count > 0 {
+        let today = viewer.now.to_zoned(viewer.zone.clone()).date();
+        listed.replies = Some(reply_summary(post, users, viewer, today));
+    }
+    listed
+}
+
 /// A followed thread as the Threads view lists it (#124): its root post,
 /// and a summary of its replies from the server's thread record.
 pub fn thread_row(
@@ -705,10 +722,16 @@ pub fn thread_row(
 ) -> crate::threads::ThreadRow {
     let today = viewer.now.to_zoned(viewer.zone.clone()).date();
     let (last_time, last_day, _) = when(thread.last_reply_at, viewer.zone, today);
-    let people: Vec<&User> = thread
-        .participants
-        .iter()
-        .rev()
+    // Mattermost's Threads list leads with the root's author, who need not
+    // have replied, then whoever replied last.
+    let people: Vec<&User> = std::iter::once(&root.user_id)
+        .chain(
+            thread
+                .participants
+                .iter()
+                .rev()
+                .filter(|id| **id != root.user_id),
+        )
         .filter_map(|id| users.get(id))
         .take(3)
         .collect();
@@ -1445,6 +1468,26 @@ mod tests {
         assert_eq!(model.posts[5].thread_root(), "old");
         assert_eq!(model.posts[0].thread_root(), "root");
         assert!(model.posts.iter().all(|p| p.replies.is_none()));
+    }
+
+    /// Like Mattermost's Threads list, a row's faces start with the root's
+    /// author even when they never replied.
+    #[test]
+    fn a_thread_row_leads_with_the_roots_author() {
+        let zone = TimeZone::UTC;
+        let thread = matty_sync::ThreadSummary {
+            id: "root".into(),
+            channel_id: "c1".into(),
+            reply_count: 3,
+            last_reply_at: NOON,
+            last_viewed_at: 0,
+            unread_replies: 0,
+            unread_mentions: 0,
+            participants: vec!["lena".into(), "sam".into(), "jonas".into()],
+        };
+        let root = post("root", "sam", NOON, "Lunch at 12?");
+        let row = thread_row(&thread, &root, "town".into(), &people(), &viewer(&zone));
+        assert_eq!(row.summary.participant_ids, ["sam", "jonas", "lena"]);
     }
 
     /// #123, collapsed reply threads on: replies stay in their thread and a
