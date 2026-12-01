@@ -1638,7 +1638,7 @@ impl MainWindow {
             right_drawer: DrawerHandle::new(false),
             right_drawer_shown: false,
             sidebar_drawer: DrawerHandle::new(false),
-            sidebar_drawer_open: false,
+            sidebar_drawer_open: crate::preview::sidebar_open(),
             sidebar_peek: false,
             peek_hover: PeekHover::default(),
             peek_hide: None,
