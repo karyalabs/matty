@@ -122,8 +122,13 @@ fn banner_text(state: &ConnectionState, queued: usize) -> Option<(SharedString, 
             "You're offline. Matty shows what it has and sends when you're back.".into(),
             true,
         ),
-        ConnectionState::Demo => (
+        ConnectionState::Demo if cfg!(target_family = "wasm") => (
             "This is a demo workspace with sample data. Nothing you do here leaves your browser."
+                .into(),
+            false,
+        ),
+        ConnectionState::Demo => (
+            "This is a demo workspace with sample data. Nothing you do here leaves this device."
                 .into(),
             false,
         ),
@@ -1662,7 +1667,7 @@ impl MainWindow {
             right_drawer: DrawerHandle::new(false),
             right_drawer_shown: false,
             sidebar_drawer: DrawerHandle::new(false),
-            sidebar_drawer_open: false,
+            sidebar_drawer_open: crate::preview::sidebar_open(),
             sidebar_peek: false,
             peek_hover: PeekHover::default(),
             peek_hide: None,
@@ -5135,7 +5140,9 @@ impl MainWindow {
             .type_style(style::UI, &theme)
             .text_color(foreground)
             .child(icon)
-            .child(text)
+            // A phone is narrower than the sentence: it ends in an ellipsis
+            // instead of running off both edges.
+            .child(div().min_w_0().truncate().child(text))
             .when(matches!(state, ConnectionState::Demo), |row| {
                 row.child(
                     Button::new("banner.connect")
@@ -6129,10 +6136,19 @@ impl Render for MainWindow {
             .text_color(theme.colors.foreground)
             .font_family(theme.fonts.body.clone())
             .type_style(style::UI, &theme)
+            // On a phone the content stays clear of the status bar, the
+            // notch, the home indicator and the keyboard.
+            .when(gpui_kit::is_mobile(), |root| {
+                let insets = window.insets().effective();
+                root.pt(insets.top)
+                    .pr(insets.right)
+                    .pb(insets.bottom)
+                    .pl(insets.left)
+            })
             // Signed in, the sidebar and the pane headers are the window's
             // top edge (spec §1); the sign-in card keeps a bar for the
-            // window controls.
-            .children(self.login.is_some().then(|| self.title_bar()))
+            // window controls, which a phone has none of.
+            .children((self.login.is_some() && !gpui_kit::is_mobile()).then(|| self.title_bar()))
             .children(announcement)
             .children(banner)
             .child(match &self.login {

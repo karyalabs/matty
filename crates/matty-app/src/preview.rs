@@ -564,6 +564,12 @@ fn thread_actions() -> Vec<crate::interactive::ActionCard> {
     ]
 }
 
+/// `MATTY_PREVIEW=sidebar` opens a narrow window with the sidebar drawer
+/// out, for phone screenshots.
+pub fn sidebar_open() -> bool {
+    value().as_deref() == Some("sidebar")
+}
+
 /// `MATTY_PREVIEW=thread-actions` opens Build Bot's thread, whose replies
 /// carry buttons (#211); `MATTY_PREVIEW=dialog` also opens the
 /// integration's dialog over it.

@@ -169,6 +169,15 @@ pub fn run() {
     run_with_links(Vec::new());
 }
 
+/// [`run`] over a sample workspace `matty-demo` wrote (the web demo's
+/// `demo.sqlite`) instead of a saved account: nothing connects. For
+/// screenshots and simulator runs without a server.
+#[cfg(not(target_family = "wasm"))]
+pub fn run_demo(snapshot: &'static [u8]) {
+    let _ = DEMO_SNAPSHOT.set(snapshot);
+    run_with_links(Vec::new());
+}
+
 /// [`run`], then handles `links` (a `mattermost://` or `matty://` URL given
 /// on the command line) as if the OS had opened them. Links the OS opens
 /// later arrive the same way, and so do later launches' links, through
@@ -180,7 +189,12 @@ pub fn run_with_links(links: Vec<String>) {
         let _ = links_tx.try_send(link);
     }
     instance::listen(links_tx.clone());
+    // GPUI Kit compiles its platform re-export out on iOS and Android, so a
+    // mobile build opens GPUI's own platform.
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
     let app = gpui_kit::platform::application().with_assets(LucideAssetSource);
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    let app = gpui_platform::application().with_assets(LucideAssetSource);
     // macOS calls this for a URL-scheme open, at launch or while running.
     app.on_open_urls(move |urls| {
         for url in urls {

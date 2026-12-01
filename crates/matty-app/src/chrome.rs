@@ -96,22 +96,27 @@ pub fn leading(chrome: PaneChrome, window: &Window, cx: &App) -> Option<AnyEleme
             .when(chrome.sidebar_hidden, |group| {
                 group.child(toggle(chrome, cx))
             })
-            .child(nav_button(
-                "chrome.back",
-                "Back",
-                LucideIcon::ChevronLeft,
-                Box::new(HistoryBack),
-                chrome.back,
-                cx,
-            ))
-            .child(nav_button(
-                "chrome.forward",
-                "Forward",
-                LucideIcon::ChevronRight,
-                Box::new(HistoryForward),
-                chrome.forward,
-                cx,
-            ))
+            // A phone header has no room for history buttons, and no
+            // pointer or keyboard that goes back and forward.
+            .when(!gpui_kit::is_mobile(), |group| {
+                group
+                    .child(nav_button(
+                        "chrome.back",
+                        "Back",
+                        LucideIcon::ChevronLeft,
+                        Box::new(HistoryBack),
+                        chrome.back,
+                        cx,
+                    ))
+                    .child(nav_button(
+                        "chrome.forward",
+                        "Forward",
+                        LucideIcon::ChevronRight,
+                        Box::new(HistoryForward),
+                        chrome.forward,
+                        cx,
+                    ))
+            })
             .into_any_element(),
     )
 }

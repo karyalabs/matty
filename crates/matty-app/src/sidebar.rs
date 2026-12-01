@@ -1477,14 +1477,17 @@ impl SidebarView {
                     .text_left()
                     .child(t!("sidebar-jump")),
             )
-            .child(
-                crate::ui::kbd::Kbd::new(match platform {
-                    crate::actions::Platform::MacOs => "⌘K",     // i18n-ignore
-                    crate::actions::Platform::Other => "Ctrl K", // i18n-ignore
-                })
-                .bg(theme.colors.sidebar_accent)
-                .text_color(quiet),
-            );
+            // A phone has no keyboard to press it with.
+            .when(!gpui_kit::is_mobile(), |button| {
+                button.child(
+                    crate::ui::kbd::Kbd::new(match platform {
+                        crate::actions::Platform::MacOs => "⌘K",     // i18n-ignore
+                        crate::actions::Platform::Other => "Ctrl K", // i18n-ignore
+                    })
+                    .bg(theme.colors.sidebar_accent)
+                    .text_color(quiet),
+                )
+            });
         // The unread filter as a visible toggle (it was the Unreads row and
         // a section menu item; docs/specs/sidebar-places-and-switching.md §4).
         let on = self.unreads_only;
