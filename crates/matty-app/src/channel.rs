@@ -302,6 +302,8 @@ pub(crate) fn post_editor(
         .flex_col()
         .gap(theme.space(2.))
         .pt(theme.space(1.))
+        // The composer's formatting row, as Mattermost's edit box has.
+        .children(format_bar::format_row(composer, cx))
         .child(
             Composer::new(composer)
                 .max_height(cap)
