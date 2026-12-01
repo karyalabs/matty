@@ -71,9 +71,10 @@ pub(super) fn forward(path: &Path, link: &str) -> bool {
 
 pub(super) fn listen(path: &Path, links: async_channel::Sender<String>) -> io::Result<()> {
     let rt = runtime()?;
+    let name = pipe_name(path);
     let mut pipe = {
         let _entered = rt.enter();
-        security::create_pipe(&pipe_name(path))?
+        security::create_pipe(&name, true)?
     };
     std::thread::Builder::new()
         .name("matty-instance".into())
@@ -81,11 +82,18 @@ pub(super) fn listen(path: &Path, links: async_channel::Sender<String>) -> io::R
             let result = rt.block_on(async {
                 loop {
                     pipe.connect().await?;
-                    let _ = timeout(IO_TIMEOUT, receive(&mut pipe, &links)).await;
+                    // One instance reused through `disconnect` lost the next
+                    // client on the Windows CI runner, so each client gets a
+                    // fresh instance, as Tokio's own examples do. The next one
+                    // opens before this one closes, so the name is never free
+                    // for another process to take.
+                    let mut connected =
+                        std::mem::replace(&mut pipe, security::create_pipe(&name, false)?);
+                    let _ = timeout(IO_TIMEOUT, receive(&mut connected, &links)).await;
+                    drop(connected);
                     if links.is_closed() {
                         return Ok::<_, io::Error>(());
                     }
-                    pipe.disconnect()?;
                 }
             });
             if let Err(error) = result {
@@ -175,7 +183,9 @@ mod security {
         }
     }
 
-    pub(super) fn create_pipe(name: &str) -> io::Result<NamedPipeServer> {
+    /// Only the first instance claims the name; later ones serve the next
+    /// client once the current one is done.
+    pub(super) fn create_pipe(name: &str, first: bool) -> io::Result<NamedPipeServer> {
         let sddl = with_current_user(|sid| {
             let mut text = PWSTR::null();
             // SAFETY: the SID is borrowed from the live token buffer.
@@ -206,8 +216,8 @@ mod security {
                 ..Default::default()
             };
             ServerOptions::new()
-                .first_pipe_instance(true)
-                .max_instances(1)
+                .first_pipe_instance(first)
+                .max_instances(2)
                 .reject_remote_clients(true)
                 .create_with_security_attributes_raw(name, (&raw mut attrs).cast())
         }
