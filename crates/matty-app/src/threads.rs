@@ -610,7 +610,11 @@ impl ThreadsView {
                                     .type_style(style::META, &theme)
                                     .text_color(theme.colors.muted_foreground)
                                     .group_hover(ROW_GROUP, |style| style.invisible())
-                                    .child(row.summary.last_reply_label(clock)),
+                                    .child(last_reply_ago(
+                                        &row.summary,
+                                        &crate::clock::now(),
+                                        clock,
+                                    )),
                             ),
                     )
                     .child(
@@ -710,6 +714,49 @@ fn replies_label(summary: &ReplySummary) -> SharedString {
     }
 }
 
+/// When a thread last moved, the way Mattermost's Threads list says it:
+/// "5 minutes ago", "yesterday", "last week". Falls back to the reply
+/// footer's time or day when the moment is unknown.
+fn last_reply_ago(summary: &ReplySummary, now: &jiff::Zoned, clock: ClockFormat) -> SharedString {
+    ago(summary.last_at, now).unwrap_or_else(|| summary.last_reply_label(clock))
+}
+
+/// How long before `now` the moment `millis` (Unix milliseconds) was, as
+/// Mattermost's lists say it: "now", "5 minutes ago", "yesterday", "last
+/// week". `None` when the moment is unknown.
+pub(crate) fn ago(millis: i64, now: &jiff::Zoned) -> Option<SharedString> {
+    if millis <= 0 {
+        return None;
+    }
+    let at = jiff::Timestamp::from_millisecond(millis).ok()?;
+    let seconds = now.timestamp().as_second() - at.as_second();
+    if seconds < 60 {
+        return Some(t!("threads-ago-now"));
+    }
+    if seconds < 60 * 60 {
+        return Some(t!("threads-ago-minutes", count = seconds / 60));
+    }
+    if seconds < 24 * 60 * 60 {
+        return Some(t!("threads-ago-hours", count = seconds / (60 * 60)));
+    }
+    let then = at.to_zoned(now.time_zone().clone()).date();
+    let days = i64::from(
+        now.date()
+            .since(then)
+            .map(|span| span.get_days())
+            .unwrap_or_default(),
+    );
+    Some(if days < 7 {
+        t!("threads-ago-days", count = days.max(1))
+    } else if days < 30 {
+        t!("threads-ago-weeks", count = days / 7)
+    } else if days < 365 {
+        t!("threads-ago-months", count = (days / 30).max(1))
+    } else {
+        t!("threads-ago-years", count = days / 365)
+    })
+}
+
 /// The first line of a Markdown body as plain text, for a list row.
 fn snippet(body: &str) -> String {
     let line = body
@@ -717,7 +764,9 @@ fn snippet(body: &str) -> String {
         .map(str::trim)
         .find(|line| !line.is_empty() && !line.starts_with("```"))
         .unwrap_or("");
-    line.replace(['*', '`', '_', '>', '#'], "")
+    // Rendered as the message would be, so entities read as characters and
+    // HTML stays text, as in Mattermost.
+    crate::channel::plain_text(line).trim().to_string()
 }
 
 impl Render for ThreadsView {
@@ -796,6 +845,34 @@ mod tests {
     use super::*;
     use std::cell::RefCell;
     use std::rc::Rc;
+
+    #[test]
+    fn rows_say_how_long_ago_the_thread_moved() {
+        let now: jiff::Zoned = "2026-12-01T12:00:00+00:00[UTC]".parse().unwrap();
+        let ago = |at: &str| {
+            let at: jiff::Zoned = at.parse().unwrap();
+            let summary = ReplySummary {
+                count: 1,
+                last_time: 0,
+                last_day: "Monday".into(),
+                last_at: at.timestamp().as_millisecond(),
+                participants: Vec::new(),
+                participant_ids: Vec::new(),
+                following: true,
+                unread_replies: 0,
+                unread_mentions: 0,
+            };
+            last_reply_ago(&summary, &now, ClockFormat::TwentyFourHour).to_string()
+        };
+        assert_eq!(ago("2026-12-01T11:59:30+00:00[UTC]"), "now");
+        assert_eq!(ago("2026-12-01T11:55:00+00:00[UTC]"), "5 minutes ago");
+        assert_eq!(ago("2026-12-01T09:00:00+00:00[UTC]"), "3 hours ago");
+        assert_eq!(ago("2026-11-30T09:00:00+00:00[UTC]"), "yesterday");
+        assert_eq!(ago("2026-11-27T09:00:00+00:00[UTC]"), "4 days ago");
+        assert_eq!(ago("2026-11-22T09:00:00+00:00[UTC]"), "last week");
+        assert_eq!(ago("2026-11-10T09:00:00+00:00[UTC]"), "3 weeks ago");
+        assert_eq!(ago("2026-09-01T09:00:00+00:00[UTC]"), "3 months ago");
+    }
 
     /// #122: a list that ends short of the server's threads asks for the
     /// next page once, shows its progress, and after a failure waits for
@@ -905,5 +982,11 @@ mod tests {
         );
         assert_eq!(snippet("```rust\nlet x = 1;\n```"), "let x = 1;");
         assert_eq!(snippet(""), "");
+        assert_eq!(snippet("> quoted"), "quoted");
+        assert_eq!(
+            snippet("<b>HTML is shown as text</b> & entities &amp; &lt;"),
+            "<b>HTML is shown as text</b> & entities & <"
+        );
+        assert_eq!(snippet("# Heading with a_b"), "Heading with a_b");
     }
 }

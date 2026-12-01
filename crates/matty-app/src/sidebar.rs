@@ -626,6 +626,8 @@ pub enum SidebarEvent {
     BrowseChannels,
     /// "Create channel" from the sidebar's plus menu.
     CreateChannel,
+    /// "Invite people…" from the sidebar's plus menu, to the team shown.
+    InvitePeople,
     /// "Mark as read" from a row's menu or its peek card; the row is
     /// already clear.
     MarkRead(SharedString),
@@ -744,24 +746,36 @@ impl SidebarView {
                         "sidebar.new-message",
                         t!("sidebar-new-message"),
                         SidebarEvent::NewMessage,
-                    ),
+                    )
+                    .icon(LucideIcon::SquarePen),
                     MenuItem::separator(),
                     item(
                         "sidebar.browse-channels",
                         t!("sidebar-browse-channels"),
                         SidebarEvent::BrowseChannels,
-                    ),
+                    )
+                    .icon(LucideIcon::Globe),
                     item(
                         "sidebar.create-channel",
                         t!("sidebar-create-channel"),
                         SidebarEvent::CreateChannel,
-                    ),
+                    )
+                    .icon(LucideIcon::Plus),
                     MenuItem::separator(),
                     item(
                         "sidebar.create-category",
                         t!("sidebar-create-category"),
                         SidebarEvent::NewCategory { channel_id: None },
-                    ),
+                    )
+                    .icon(LucideIcon::FolderPlus),
+                    // As in Mattermost's plus menu, besides the team menu's.
+                    MenuItem::separator(),
+                    item(
+                        "sidebar.invite-people",
+                        t!("teams-invite"),
+                        SidebarEvent::InvitePeople,
+                    )
+                    .icon(LucideIcon::UserPlus),
                 ],
                 cx,
             )
@@ -971,6 +985,7 @@ impl SidebarView {
                 t!("sidebar-leave-channel"),
                 SidebarEvent::Leave(row.id.clone()),
             )
+            .destructive()
         });
         items
     }
@@ -1194,11 +1209,14 @@ impl SidebarView {
         );
         if custom {
             items.push(MenuItem::separator());
-            items.push(emit(
-                "sidebar.category.delete",
-                t!("sidebar-delete-category"),
-                SidebarEvent::DeleteCategory { id, name },
-            ));
+            items.push(
+                emit(
+                    "sidebar.category.delete",
+                    t!("sidebar-delete-category"),
+                    SidebarEvent::DeleteCategory { id, name },
+                )
+                .destructive(),
+            );
         }
         self.row_menu.update(cx, |menu, cx| {
             menu.set_items(items, cx);

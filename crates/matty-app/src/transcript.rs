@@ -250,6 +250,7 @@ fn reply_summary(
         count: usize::try_from(root.reply_count).unwrap_or(0),
         last_time,
         last_day,
+        last_at: root.last_reply_at.max(root.create_at),
         participants: people
             .iter()
             .map(|user| display_name_as(user, viewer.names).into())
@@ -345,6 +346,9 @@ fn display_post(
         _ => post.message.clone().into(),
     };
     Post {
+        author_status: known
+            .filter(|_| !from_system && webhook_name(post).is_none())
+            .and_then(crate::custom_status::StatusLine::of),
         webhook: crate::webhooks::Webhook::of(post),
         tag: if post.kind == "system_auto_responder" {
             Some(crate::profile::AuthorTag::AutoReply)
@@ -450,6 +454,7 @@ fn system_post(
     Post {
         webhook: None,
         tag: None,
+        author_status: None,
         created_ms: 0,
         id: post.id.clone().into(),
         author: SharedString::default(),
@@ -758,6 +763,7 @@ pub fn thread_row(
             count: usize::try_from(thread.reply_count).unwrap_or(0),
             last_time,
             last_day,
+            last_at: thread.last_reply_at,
             participants,
             participant_ids,
             following: true,

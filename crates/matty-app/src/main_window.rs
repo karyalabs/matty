@@ -274,6 +274,8 @@ pub struct MainWindow {
     notify_props: Option<std::collections::HashMap<String, String>>,
     /// The server was told this device's time zone this session (#1016).
     zone_checked: bool,
+    /// A test notification was asked for this session.
+    test_notification_sent: bool,
     /// Whether the user may choose collapsed reply threads, and whether
     /// they are on (#157).
     collapsed_threads: Option<(bool, bool)>,
@@ -962,6 +964,16 @@ impl MainWindow {
                 ChannelEvent::OpenPinned => this.show_pinned(cx),
                 ChannelEvent::OpenEditHistory(post) => this.show_edit_history(post, cx),
                 ChannelEvent::OpenInfo => this.show_channel_info(cx),
+                ChannelEvent::SetCustomStatus => this
+                    .account
+                    .update(cx, |account, cx| account.open_status(window, cx)),
+                ChannelEvent::ManageMembers => {
+                    this.show_channel_info(cx);
+                    if let Some(id) = this.selected_channel.clone() {
+                        this.right_pane
+                            .update(cx, |pane, cx| pane.manage_members(id, cx));
+                    }
+                }
                 ChannelEvent::SetMuted(muted) => {
                     if let Some(id) = this.selected_channel.clone() {
                         this.set_muted(id, *muted, cx);
@@ -1378,6 +1390,22 @@ impl MainWindow {
                     SidebarEvent::BrowseChannels => return this.browse_channels(window, cx),
                     SidebarEvent::NewMessage => return this.new_message(window, cx),
                     SidebarEvent::CreateChannel => return this.open_create_channel(window, cx),
+                    SidebarEvent::InvitePeople => {
+                        let team = this.current_team(cx).and_then(|id| {
+                            let teams = this.teams_model.read(cx);
+                            let name = teams
+                                .teams()
+                                .iter()
+                                .find(|team| team.id == id)?
+                                .name
+                                .clone();
+                            Some((id, name))
+                        });
+                        if let Some((id, name)) = team {
+                            this.invite_to_team(id, name, window, cx);
+                        }
+                        return;
+                    }
                     SidebarEvent::Peek(id) => {
                         if crate::preview::enabled() {
                             let posts = crate::preview::channel(id)
@@ -1609,6 +1637,7 @@ impl MainWindow {
             badge: matty_notify::Badge::Clear,
             notify_props: preview_props,
             zone_checked: false,
+            test_notification_sent: false,
             collapsed_threads: crate::preview::enabled().then_some((true, true)),
             account_chose_names: false,
             browse,
@@ -2644,6 +2673,9 @@ impl MainWindow {
                     .update(cx, |channel, cx| channel.set_categories(targets, cx));
                 self.switcher
                     .update(cx, |switcher, cx| switcher.set_model(&model, cx));
+                // Drafts names their channels from the sidebar, and counts
+                // only the team's.
+                self.refresh_drafts(cx);
                 // `~` completes from the sidebar's channels in both composers.
                 let directory: std::sync::Arc<[_]> = model
                     .categories
@@ -3220,6 +3252,9 @@ impl MainWindow {
     /// Shows the unsent messages in place of the channel.
     fn show_drafts(&mut self, cx: &mut Context<Self>) {
         self.drafts_open = true;
+        // The list names each draft's channel, which the sidebar may not
+        // have known when the draft was last listed (at launch, say).
+        self.refresh_drafts(cx);
         self.refresh_scheduled(cx);
         if std::mem::take(&mut self.threads_open) {
             self.leave_thread();
@@ -3312,6 +3347,7 @@ impl MainWindow {
         match event {
             DirectoryEvent::Join(id) => self.join_channel(id.clone(), window, cx),
             DirectoryEvent::Open(id) => self.open_channel(id.clone(), window, cx),
+            DirectoryEvent::OpenCreate => self.open_create_channel(window, cx),
             DirectoryEvent::Message(profile) => self.message(profile, window, cx),
             DirectoryEvent::MessageGroup(people) => self.message_group(people, window, cx),
             DirectoryEvent::Create {
@@ -3923,6 +3959,10 @@ impl MainWindow {
             }
             RightPaneEvent::AddToChannel(profile) => self.pick_channel_for(profile, window),
             RightPaneEvent::OpenChannelFiles => self.show_channel_files(cx),
+            RightPaneEvent::CopyChannelLink(id) => self.copy_channel_link(id, cx),
+            RightPaneEvent::OpenChannelNotifications => self
+                .channel
+                .update(cx, |view, cx| view.open_notifications(window, cx)),
             RightPaneEvent::AddMembers => self
                 .channel
                 .update(cx, |view, cx| view.open_add_members(window, cx)),

@@ -249,6 +249,48 @@ pub(crate) fn waiting_items(
     ]
 }
 
+/// The picture beside an `@` suggestion, from the channel's people; `~`
+/// and `/` rows and the group mentions keep their icon.
+fn suggestion_leading(
+    people: gpui_kit::WeakEntity<ChannelView>,
+) -> impl Fn(&ComposerSuggestion, &mut Window, &mut App) -> Option<gpui_kit::AnyElement> + 'static {
+    move |suggestion, _, cx| {
+        // Groups and @here, @channel and @all show their icon.
+        if suggestion.icon.is_some() {
+            None
+        } else if let Some(username) = suggestion.value.strip_prefix('@') {
+            let initial: String = suggestion.label.chars().take(1).collect();
+            let user_id = people
+                .upgrade()
+                .and_then(|view| {
+                    view.read(cx)
+                        .model
+                        .iter()
+                        .flat_map(|model| model.profiles.iter())
+                        .find(|profile| profile.username.as_ref() == username)
+                        .map(|profile| profile.user_id.clone())
+                })
+                .unwrap_or_default();
+            Some(
+                crate::avatars::with_picture(
+                    Avatar::new(gpui_kit::ElementId::Name(
+                        format!("suggest.{username}").into(),
+                    ))
+                    .size(AvatarSize::Sm)
+                    .fallback(initial),
+                    &user_id,
+                    cx,
+                )
+                .into_any_element(),
+            )
+        } else if suggestion.value.starts_with(['~', '/']) {
+            None
+        } else {
+            Some(div().child(suggestion.value.clone()).into_any_element())
+        }
+    }
+}
+
 /// A composer holding `body` to edit a post in place: the format
 /// shortcuts apply and Escape runs `cancel`.
 pub(crate) fn edit_composer(
@@ -302,6 +344,8 @@ pub(crate) fn post_editor(
         .flex_col()
         .gap(theme.space(2.))
         .pt(theme.space(1.))
+        // The composer's formatting row, as Mattermost's edit box has.
+        .children(format_bar::format_row(composer, cx))
         .child(
             Composer::new(composer)
                 .max_height(cap)
@@ -570,6 +614,9 @@ pub struct Post {
     /// reply" on the server's out-of-office reply for them
     /// (`system_auto_responder`), "Bot" for a bot or webhook, "Guest".
     pub tag: Option<crate::profile::AuthorTag>,
+    /// The author's custom status, whose emoji follows their name as in
+    /// Mattermost.
+    pub author_status: Option<crate::custom_status::StatusLine>,
 }
 
 /// When "Remind me" brings a post back, as the webapp offers it.
@@ -655,6 +702,9 @@ pub struct ReplySummary {
     /// The day divider label of the last reply ("Today", "Yesterday", a
     /// date); only a reply from today shows its time.
     pub last_day: SharedString,
+    /// When the newest reply was posted, in Unix milliseconds; 0 when
+    /// unknown.
+    pub last_at: i64,
     /// Display names of the people who replied, newest first, at most three.
     pub participants: Vec<SharedString>,
     /// Their user ids, in the same order, for their pictures.
@@ -1252,6 +1302,11 @@ pub enum ChannelEvent {
     /// The user asked for the channel info pane (header info button or the
     /// members count).
     OpenInfo,
+    /// The user picked "Manage members": the info pane opens with its
+    /// members list in manage mode, as Mattermost's does.
+    ManageMembers,
+    /// The user picked "Update your status" on one of their posts.
+    SetCustomStatus,
     /// The user starred or unstarred the channel; the header shows it.
     ToggleFavorite(bool),
     /// Mute or unmute the channel from its name's menu (#1020).
@@ -1899,41 +1954,7 @@ impl ChannelView {
             });
             // People get their avatar, emoji their glyph; channels keep the
             // suggestion's icon.
-            state.set_suggestion_leading(move |suggestion, _, cx| {
-                // Groups and @here, @channel and @all show their icon.
-                if suggestion.icon.is_some() {
-                    None
-                } else if let Some(username) = suggestion.value.strip_prefix('@') {
-                    let initial: String = suggestion.label.chars().take(1).collect();
-                    let user_id = people
-                        .upgrade()
-                        .and_then(|view| {
-                            view.read(cx)
-                                .model
-                                .iter()
-                                .flat_map(|model| model.profiles.iter())
-                                .find(|profile| profile.username.as_ref() == username)
-                                .map(|profile| profile.user_id.clone())
-                        })
-                        .unwrap_or_default();
-                    Some(
-                        crate::avatars::with_picture(
-                            Avatar::new(gpui_kit::ElementId::Name(
-                                format!("suggest.{username}").into(),
-                            ))
-                            .size(AvatarSize::Sm)
-                            .fallback(initial),
-                            &user_id,
-                            cx,
-                        )
-                        .into_any_element(),
-                    )
-                } else if suggestion.value.starts_with(['~', '/']) {
-                    None
-                } else {
-                    Some(div().child(suggestion.value.clone()).into_any_element())
-                }
-            });
+            state.set_suggestion_leading(suggestion_leading(people));
             state
         });
         crate::updater::watch_composer(&composer, cx);
@@ -3584,6 +3605,7 @@ impl ChannelView {
         let post = Post {
             webhook: None,
             tag: None,
+            author_status: None,
             created_ms: 0,
             id: format!("pending-{}", self.pending_seq).into(),
             author: self.me.clone(),
@@ -3687,13 +3709,22 @@ impl ChannelView {
             window,
             cx,
         );
+        let people = cx.weak_entity();
+        composer.update(cx, |state, _| {
+            state.set_suggestion_leading(suggestion_leading(people))
+        });
         let subscription = cx.subscribe_in(
             &composer,
             window,
-            |this, _, event: &ComposerEvent, window, cx| {
-                if let ComposerEvent::Submit(text) = event {
-                    this.save_edit(text.clone(), window, cx);
+            |this, composer, event: &ComposerEvent, window, cx| match event {
+                ComposerEvent::Submit(text) => this.save_edit(text.clone(), window, cx),
+                // `@`, `~` and `:` complete here as in the message box, from
+                // what the channel already knows.
+                ComposerEvent::Autocomplete { trigger, query } if *trigger != '/' => {
+                    let suggestions = this.suggestions(*trigger, query, cx);
+                    composer.update(cx, |composer, cx| composer.set_suggestions(suggestions, cx));
                 }
+                _ => {}
             },
         );
         let row = self.rows.iter().position(|row| match row {
@@ -4310,11 +4341,16 @@ impl ChannelView {
         items.extend(copy_items);
         if deletable(post, away, delete_others) {
             let delete_id = id.clone();
-            items.push(act(
-                "delete",
-                t!("chan-delete-menu"),
-                Box::new(move |this, window, cx| this.ask_delete(delete_id.clone(), window, cx)),
-            ));
+            items.push(
+                act(
+                    "delete",
+                    t!("chan-delete-menu"),
+                    Box::new(move |this, window, cx| {
+                        this.ask_delete(delete_id.clone(), window, cx)
+                    }),
+                )
+                .destructive(),
+            );
         }
         items
     }
@@ -4623,9 +4659,17 @@ impl ChannelView {
                         }),
                 );
             }
+            if rights.members || rights.roles {
+                items.push(emit(
+                    "channel.menu.manage-members",
+                    t!("chan-menu-manage-members"),
+                    ChannelEvent::ManageMembers,
+                ));
+            }
             let leave = self.leave.clone();
             items.push(
                 MenuItem::new("channel.menu.leave", t!("chan-menu-leave"))
+                    .destructive()
                     .on_click(move |_, window, cx| leave.open(window, cx)),
             );
             let convert = rights
@@ -4651,6 +4695,7 @@ impl ChannelView {
                 let archive = self.archive.clone();
                 items.push(
                     MenuItem::new("channel.menu.archive", t!("chan-menu-archive"))
+                        .destructive()
                         .on_click(move |_, window, cx| archive.open(window, cx)),
                 );
             }
@@ -4752,7 +4797,7 @@ impl ChannelView {
         dialog("channel.add-members", &handle, popup, window, cx)
     }
 
-    fn open_notifications(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn open_notifications(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(model) = self.model.as_ref() else {
             return;
         };
@@ -5167,8 +5212,12 @@ impl ChannelView {
                     .when(
                         channel.header.is_none()
                             && !channel.archived
-                            && matches!(channel.kind, ChannelKind::Public | ChannelKind::Private)
-                            && channel.rights.edit,
+                            && match channel.kind {
+                                ChannelKind::Public | ChannelKind::Private => channel.rights.edit,
+                                // Anyone in a group message may set its header.
+                                ChannelKind::Group { .. } => true,
+                                ChannelKind::Direct { .. } => false,
+                            },
                         |row| {
                             row.child(
                                 Button::new("channel.add-header")
@@ -5437,16 +5486,57 @@ impl ChannelView {
             })
             .child(name.clone());
         let popover = Self::profile_popover(id, "author", name, trigger, profile, card, cx);
-        Some(match tag {
-            Some(tag) => div()
+        let status = post_row::author_status("post", post, cx);
+        if tag.is_none() && status.is_none() {
+            return Some(popover);
+        }
+        Some(
+            div()
                 .flex()
                 .items_center()
                 .gap(UiTheme::read(cx).space(1.5))
                 .child(popover)
-                .child(crate::profile::author_tag(tag, cx))
+                .children(status)
+                .children(tag.map(|tag| crate::profile::author_tag(tag, cx)))
                 .into_any_element(),
-            None => popover,
+        )
+    }
+
+    /// "Update your status" beside your own name, which the row shows
+    /// while hovered when you have no custom status, as Mattermost does.
+    fn update_status_button(
+        id: &SharedString,
+        view: gpui_kit::WeakEntity<Self>,
+        cx: &App,
+    ) -> gpui_kit::AnyElement {
+        let theme = UiTheme::read(cx).clone();
+        let label = t!("chan-update-status");
+        Button::new(gpui_kit::ElementId::Name(
+            format!("post.{id}.update-status").into(),
+        ))
+        .variant(ButtonVariant::Secondary)
+        .size(ButtonSize::Xs)
+        .flex_shrink_0()
+        .aria_label(label.clone())
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(theme.space(1.))
+                .type_style(style::META, &theme)
+                .child(
+                    lucide(LucideIcon::FaceSlightlySmilingPlus)
+                        .size(scaled(&theme, metrics::ICON_SMALL))
+                        .text_color(theme.colors.muted_foreground),
+                )
+                .child(label),
+        )
+        .on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            view.update(cx, |_, cx| cx.emit(ChannelEvent::SetCustomStatus))
+                .ok();
         })
+        .into_any_element()
     }
 
     /// `trigger` wrapped in the author's profile card: resting on it opens
@@ -5583,6 +5673,13 @@ impl ChannelView {
                 reactable: true,
             },
             cx,
+        )
+        .when(
+            post.mine && post.author_status.is_none() && post.webhook.is_none(),
+            |row| {
+                let (view, id) = (view.clone(), id.clone());
+                row.author_hover_with(move |_, cx| Self::update_status_button(&id, view, cx))
+            },
         )
         .on_gutter_click({
             let (view, id) = (view.clone(), id.clone());
@@ -5876,8 +5973,9 @@ impl ChannelView {
                     .text_color(theme.colors.muted_foreground)
                     .child(t!(
                         "chan-last-reply",
-                        when = summary
-                            .last_reply_label(ClockFormat::current(cx))
+                        // "Last reply last week", as Mattermost says it.
+                        when = crate::threads::ago(summary.last_at, &crate::clock::now())
+                            .unwrap_or_else(|| summary.last_reply_label(ClockFormat::current(cx)))
                             .to_string()
                     )),
             )
@@ -6731,6 +6829,7 @@ fn person_details(person: &crate::profile::UserProfile, cx: &App) -> Option<gpui
     Some(
         div()
             .min_w_0()
+            .overflow_hidden()
             .flex()
             .items_center()
             .gap(theme.space(3.))
@@ -6766,7 +6865,9 @@ fn person_details(person: &crate::profile::UserProfile, cx: &App) -> Option<gpui
                     .child(t!("chan-local-time", time = time.to_string()))
             }))
             .children(
-                last_online.map(|label| div().flex_shrink_0().whitespace_nowrap().child(label)),
+                // Gives way first when the bar is narrow, rather than
+                // running under the buttons on the right.
+                last_online.map(|label| div().min_w_0().truncate().child(label)),
             ),
     )
 }
@@ -6973,21 +7074,36 @@ fn people_suggestions<'a>(
     query: &str,
     limit: usize,
 ) -> Vec<ComposerSuggestion> {
-    profiles
+    // As in Mattermost: a username, or a word of the name, that starts
+    // with what was typed; "a" finds ada and Alan, not ivan.konrad.
+    let starts_a_word = |text: &str| {
+        text.to_lowercase()
+            .split(|c: char| c.is_whitespace() || matches!(c, '.' | '-' | '_'))
+            .any(|word| word.starts_with(query))
+    };
+    let (by_username, by_name): (Vec<_>, Vec<_>) = profiles
         .filter(|profile| {
             profile.username.to_lowercase().starts_with(query)
-                || profile.display_name.to_lowercase().contains(query)
+                || starts_a_word(&profile.display_name)
+                || profile.full_name.as_deref().is_some_and(starts_a_word)
         })
+        .partition(|profile| profile.username.to_lowercase().starts_with(query));
+    by_username
+        .into_iter()
+        .chain(by_name)
         .take(limit)
         .map(|profile| {
             let suggestion = ComposerSuggestion::new(
                 format!("@{}", profile.username),
                 profile.display_name.clone(),
             );
-            if profile.display_name == profile.username {
-                suggestion
-            } else {
+            if profile.display_name != profile.username {
                 suggestion.description(format!("@{}", profile.username))
+            } else if let Some(full_name) = &profile.full_name {
+                // Names show as usernames: the full name says who it is.
+                suggestion.description(full_name.clone())
+            } else {
+                suggestion
             }
         })
         .collect()
@@ -7301,6 +7417,25 @@ mod tests {
         );
         // A name the format hides no longer matches.
         assert!(shown(NameFormat::Username, "love").is_empty());
+        // Only the start of a word counts: "a" is not ivan.konrad's.
+        let ivan = UserProfile {
+            username: "ivan.konrad".into(),
+            display_name: "ivan.konrad".into(),
+            ..profile(NameFormat::Username)
+        };
+        assert!(people_suggestions(std::iter::once(&ivan), "a", 8).is_empty());
+        assert_eq!(
+            people_suggestions(std::iter::once(&ivan), "kon", 8).len(),
+            1
+        );
+        // Shown by username, the full name says who it is, and matches.
+        let named = UserProfile {
+            full_name: Some("Ada Lovelace".into()),
+            ..profile(NameFormat::Username)
+        };
+        let found = people_suggestions(std::iter::once(&named), "love", 8);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].description, Some("Ada Lovelace".into()));
     }
 
     #[test]
@@ -7348,6 +7483,7 @@ mod tests {
         Post {
             webhook: None,
             tag: None,
+            author_status: None,
             created_ms: 0,
             id: id.into(),
             author: "a".into(),

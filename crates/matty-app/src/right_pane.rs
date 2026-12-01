@@ -553,6 +553,10 @@ pub enum RightPaneEvent {
     },
     /// "Files" in the channel info (#208).
     OpenChannelFiles,
+    /// "Copy link" in the channel info: the channel's address.
+    CopyChannelLink(SharedString),
+    /// "Notifications" in the channel info: the channel's preferences.
+    OpenChannelNotifications,
     /// "Add members" in the channel info (#208).
     AddMembers,
     /// The user clicked a link or an entity chip in a message (#103).
@@ -665,6 +669,9 @@ pub struct RightPaneView {
     /// another channel's list shows unfiltered.
     member_filter: Entity<InputState>,
     member_filter_channel: SharedString,
+    /// The channel whose member list shows each person's role menu, after
+    /// Manage in Channel info, as Mattermost's members pane has it.
+    managing_members: Option<SharedString>,
     /// The listing a thread was opened from, by its root, for the thread
     /// header's Back button, as in Mattermost.
     back: Option<(SharedString, RightPaneContent)>,
@@ -1216,6 +1223,7 @@ impl RightPaneView {
             search,
             member_filter,
             member_filter_channel: SharedString::default(),
+            managing_members: None,
             back: None,
             loading: false,
             focus_reply: false,
@@ -1543,6 +1551,7 @@ impl RightPaneView {
         let reply = Post {
             webhook: None,
             tag: None,
+            author_status: None,
             created_ms: 0,
             id: format!("{root}-pending-{seq}").into(),
             author: me.clone(),
@@ -1941,10 +1950,14 @@ impl RightPaneView {
         let subscription = cx.subscribe_in(
             &composer,
             window,
-            |this, _, event: &ComposerEvent, window, cx| {
-                if let ComposerEvent::Submit(text) = event {
-                    this.save_edit(text.clone(), window, cx);
+            |this, composer, event: &ComposerEvent, window, cx| match event {
+                ComposerEvent::Submit(text) => this.save_edit(text.clone(), window, cx),
+                // `@`, `~` and `:` complete here as in the reply box.
+                ComposerEvent::Autocomplete { trigger, query } if *trigger != '/' => {
+                    let suggestions = this.reply_suggestions(*trigger, query, cx);
+                    composer.update(cx, |composer, cx| composer.set_suggestions(suggestions, cx));
                 }
+                _ => {}
             },
         );
         self.editing = Some(ReplyEdit {
@@ -2224,6 +2237,12 @@ impl RightPaneView {
             cx.notify();
         }
         cx.emit(RightPaneEvent::Search(query));
+    }
+
+    /// Puts channel `id`'s members list in manage mode.
+    pub fn manage_members(&mut self, id: SharedString, cx: &mut Context<Self>) {
+        self.managing_members = Some(id);
+        cx.notify();
     }
 
     pub fn set_content(&mut self, content: Option<RightPaneContent>, cx: &mut Context<Self>) {
@@ -2951,15 +2970,15 @@ impl RightPaneView {
         if own_sent {
             let (delete_view, delete_id) = (view.clone(), post.id.clone());
             items.push(
-                MenuItem::new("thread.context.delete", t!("pane-delete")).on_click(
-                    move |_, window, cx| {
+                MenuItem::new("thread.context.delete", t!("pane-delete"))
+                    .destructive()
+                    .on_click(move |_, window, cx| {
                         delete_view
                             .update(cx, |this, cx| {
                                 this.ask_discard(delete_id.clone(), window, cx)
                             })
                             .ok();
-                    },
-                ),
+                    }),
             );
         }
         let (edit_view, edit_id) = (view.clone(), post.id.clone());
@@ -4570,24 +4589,71 @@ impl RightPaneView {
         let (favorite_id, mute_id) = (channel_id.clone(), channel_id.clone());
         let (favorite, is_muted) = (channel.favorite, channel.muted);
         let leave = self.leave.clone();
+        // A direct message is about its other person, as Mattermost's
+        // info shows them: picture, name and position.
+        let person = match channel.kind {
+            ChannelKind::Direct { .. } => channel.person.as_deref().cloned(),
+            _ => None,
+        };
+        let direct = person.is_some();
+        let palette = Palette::read(cx);
         let about = div()
             .flex()
             .flex_col()
             .gap(theme.space(2.))
-            .child(
+            .children(person.map(|person| {
+                let initial: String = person.display_name.chars().take(1).collect();
                 div()
                     .flex()
                     .items_center()
-                    .gap(theme.space(1.5))
-                    .type_style(style::TITLE, &theme)
-                    .text_color(theme.colors.foreground)
-                    .children(kind_icon.map(|glyph| {
-                        lucide(glyph)
-                            .size(scaled(&theme, metrics::ICON))
-                            .text_color(muted)
-                    }))
-                    .child(channel.name.clone()),
-            )
+                    .gap(theme.space(3.))
+                    .child(crate::avatars::with_picture(
+                        Avatar::new("info.person.avatar")
+                            .size(AvatarSize::Lg)
+                            .fallback(initial)
+                            .aria_label(person.display_name.clone())
+                            .status(style::avatar_status(person.presence, &palette))
+                            .ring_color(theme.colors.background),
+                        &person.user_id,
+                        cx,
+                    ))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .child(
+                                div()
+                                    .truncate()
+                                    .type_style(style::TITLE, &theme)
+                                    .text_color(theme.colors.foreground)
+                                    .child(person.display_name.clone()),
+                            )
+                            .children(person.position.clone().map(|position| {
+                                div()
+                                    .truncate()
+                                    .type_style(style::UI, &theme)
+                                    .text_color(muted)
+                                    .child(position)
+                            })),
+                    )
+            }))
+            .when(!direct, |about| {
+                about.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(theme.space(1.5))
+                        .type_style(style::TITLE, &theme)
+                        .text_color(theme.colors.foreground)
+                        .children(kind_icon.map(|glyph| {
+                            lucide(glyph)
+                                .size(scaled(&theme, metrics::ICON))
+                                .text_color(muted)
+                        }))
+                        .child(channel.name.clone()),
+                )
+            })
             .children(channel.purpose.clone().map(|text| {
                 div()
                     .type_style(style::BODY, &theme)
@@ -4595,10 +4661,23 @@ impl RightPaneView {
                     .child(text)
             }))
             .children(channel.header.clone().map(|text| {
-                div()
-                    .type_style(style::UI, &theme)
-                    .text_color(muted)
-                    .child(text)
+                // Rendered, as Mattermost shows it, not its Markdown source.
+                let link_view = cx.weak_entity();
+                div().type_style(style::UI, &theme).text_color(muted).child(
+                    crate::links::markdown_body(
+                        "info.header.body",
+                        &text,
+                        &[],
+                        move |url, _, cx| {
+                            let url = url.clone();
+                            link_view
+                                .update(cx, |this, cx| this.open_post_link(url, cx))
+                                .ok();
+                        },
+                        None,
+                        cx,
+                    ),
+                )
             }));
         let actions = div()
             .flex()
@@ -4660,7 +4739,32 @@ impl RightPaneView {
             .child(
                 chip("info.files", t!("pane-files"), LucideIcon::Paperclip, false)
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(RightPaneEvent::OpenChannelFiles))),
-            );
+            )
+            // As in Mattermost's channel info: its notification preferences
+            // and its link.
+            .child(
+                chip(
+                    "info.notifications",
+                    t!("pane-notifications"),
+                    LucideIcon::BellRing,
+                    false,
+                )
+                .on_click(
+                    cx.listener(|_, _, _, cx| cx.emit(RightPaneEvent::OpenChannelNotifications)),
+                ),
+            )
+            .child({
+                let channel_id = channel_id.clone();
+                chip(
+                    "info.copy-link",
+                    t!("pane-copy-link"),
+                    LucideIcon::Link,
+                    false,
+                )
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    cx.emit(RightPaneEvent::CopyChannelLink(channel_id.clone()))
+                }))
+            });
         // Leaving sits on its own line, away from the toggles.
         let actions = div()
             .flex()
@@ -4698,6 +4802,9 @@ impl RightPaneView {
         let view = cx.entity().downgrade();
         let me = self.me.clone();
         let can_manage = channel.rights.roles;
+        let manageable = is_channel && (can_manage || manage_members);
+        let managing = manageable && self.managing_members.as_ref() == Some(&channel.id);
+        let manage_channel = channel.id.clone();
         // As in Mattermost: channel admins first, then everyone else, each
         // A to Z, narrowed by the member search.
         let typed = self.member_filter.read(cx).value().trim().to_lowercase();
@@ -4739,29 +4846,59 @@ impl RightPaneView {
                     .child(label(
                         t!("pane-members", count = channel.members).to_string(),
                     ))
-                    .when(add_members, |row| {
-                        row.child(
-                            Button::new("info.members.add")
-                                .variant(ButtonVariant::Ghost)
-                                .size(ButtonSize::Xs)
-                                .aria_label(t!("pane-add-members"))
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap(theme.space(1.))
-                                        .child(
-                                            lucide(LucideIcon::UserPlus)
-                                                .size(scaled(&theme, metrics::ICON_SMALL))
-                                                .text_color(theme.colors.foreground),
-                                        )
-                                        .child(t!("pane-add")),
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(theme.space(1.))
+                            .when(manageable, |row| {
+                                row.child(
+                                    Button::new("info.members.manage")
+                                        .variant(if managing {
+                                            ButtonVariant::Secondary
+                                        } else {
+                                            ButtonVariant::Ghost
+                                        })
+                                        .size(ButtonSize::Xs)
+                                        .label(if managing {
+                                            t!("pane-manage-done")
+                                        } else {
+                                            t!("pane-manage")
+                                        })
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.managing_members = if managing {
+                                                None
+                                            } else {
+                                                Some(manage_channel.clone())
+                                            };
+                                            cx.notify();
+                                        })),
                                 )
-                                .on_click(
-                                    cx.listener(|_, _, _, cx| cx.emit(RightPaneEvent::AddMembers)),
-                                ),
-                        )
-                    }),
+                            })
+                            .when(add_members, |row| {
+                                row.child(
+                                    Button::new("info.members.add")
+                                        .variant(ButtonVariant::Ghost)
+                                        .size(ButtonSize::Xs)
+                                        .aria_label(t!("pane-add-members"))
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap(theme.space(1.))
+                                                .child(
+                                                    lucide(LucideIcon::UserPlus)
+                                                        .size(scaled(&theme, metrics::ICON_SMALL))
+                                                        .text_color(theme.colors.foreground),
+                                                )
+                                                .child(t!("pane-add")),
+                                        )
+                                        .on_click(cx.listener(|_, _, _, cx| {
+                                            cx.emit(RightPaneEvent::AddMembers)
+                                        })),
+                                )
+                            }),
+                    ),
             )
             .when(is_channel, |members| {
                 members.child(
@@ -4777,7 +4914,7 @@ impl RightPaneView {
                         let others = profile.display_name != me;
                         let roles = can_manage && others;
                         let removable = manage_members && others;
-                        Self::member_row(profile, admin, roles, removable, &view, cx)
+                        Self::member_row(profile, admin, (roles, removable), managing, &view, cx)
                             .into_any_element()
                     })
                     .collect();
@@ -4811,7 +4948,7 @@ impl RightPaneView {
             .p(theme.space(4.))
             .child(about)
             .child(actions)
-            .child(members)
+            .when(!direct, |pane| pane.child(members))
     }
 
     /// One member: avatar with presence, name and handle, opening the
@@ -4845,14 +4982,14 @@ impl RightPaneView {
         }
         if removable {
             items.push(
-                MenuItem::new("info.member.remove", t!("pane-remove-member")).on_click(
-                    move |_, _, cx| {
+                MenuItem::new("info.member.remove", t!("pane-remove-member"))
+                    .destructive()
+                    .on_click(move |_, _, cx| {
                         let event = RightPaneEvent::RemoveMember {
                             user_id: user_id.clone(),
                         };
                         view.update(cx, |_, cx| cx.emit(event)).ok();
-                    },
-                ),
+                    }),
             );
         }
         items
@@ -4864,8 +5001,8 @@ impl RightPaneView {
     fn member_row(
         profile: &UserProfile,
         admin: bool,
-        roles: bool,
-        removable: bool,
+        (roles, removable): (bool, bool),
+        managing: bool,
         view: &gpui_kit::WeakEntity<Self>,
         cx: &App,
     ) -> impl IntoElement + use<> {
@@ -4882,6 +5019,7 @@ impl RightPaneView {
         ))
         .offset(px(4.))
         .trigger_with(move |_, _, cx| {
+            let (role_view, role_profile) = (menu_view.clone(), menu_profile.clone());
             let (menu_view, menu_profile) = (menu_view.clone(), menu_profile.clone());
             div()
                 .id(gpui_kit::ElementId::Name(
@@ -4946,7 +5084,60 @@ impl RightPaneView {
                         .text_color(theme.colors.muted_foreground)
                         .child(format!("@{}", row_profile.username)),
                 )
-                .when(admin, |row| {
+                .when(managing && (roles || removable), |row| {
+                    let (menu_view, menu_profile) = (role_view, role_profile);
+                    // The row's own press opens the profile card; the role
+                    // button keeps its press to itself.
+                    row.child(div().flex_1()).child(
+                        div()
+                            .flex_shrink_0()
+                            .on_mouse_down(gpui_kit::MouseButton::Left, |_, _, cx| {
+                                cx.stop_propagation()
+                            })
+                            .child(
+                                Button::new(gpui_kit::ElementId::Name(
+                                    format!("info.member.{}.role", row_profile.username).into(),
+                                ))
+                                .variant(ButtonVariant::Ghost)
+                                .size(ButtonSize::Xs)
+                                .flex_shrink_0()
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(theme.space(1.))
+                                        .child(if admin {
+                                            t!("pane-admin")
+                                        } else {
+                                            t!("pane-member")
+                                        })
+                                        .child(
+                                            lucide(LucideIcon::ChevronDown)
+                                                .size(scaled(&theme, metrics::ICON_SMALL))
+                                                .text_color(theme.colors.muted_foreground),
+                                        ),
+                                )
+                                .on_click(
+                                    move |event: &gpui_kit::ClickEvent, window, cx| {
+                                        cx.stop_propagation();
+                                        let items = Self::member_items(
+                                            &menu_view,
+                                            &menu_profile,
+                                            admin,
+                                            (roles, removable),
+                                        );
+                                        let at = event.position();
+                                        menu_view
+                                            .update(cx, |this, cx| {
+                                                this.open_menu(items, at, window, cx)
+                                            })
+                                            .ok();
+                                    },
+                                ),
+                            ),
+                    )
+                })
+                .when(admin && !(managing && (roles || removable)), |row| {
                     row.child(
                         Badge::new(t!("pane-admin"))
                             .variant(BadgeVariant::Secondary)
@@ -5339,6 +5530,7 @@ mod tests {
         Post {
             webhook: None,
             tag: None,
+            author_status: None,
             created_ms: 0,
             id: id.to_string().into(),
             author: "Ada".into(),

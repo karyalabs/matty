@@ -3554,6 +3554,16 @@ impl Live {
                 update.refused = Some(crate::t!("chan-public-link-failed", error = said));
             }
             ChangeSet::Failed(matty_sync::CommandError::Server {
+                action: "send a test notification",
+                error,
+                ..
+            }) => {
+                let said = error
+                    .rsplit_once(" (")
+                    .map_or(error.as_str(), |(said, _)| said);
+                update.refused = Some(crate::t!("prefs-test-notification-failed", error = said));
+            }
+            ChangeSet::Failed(matty_sync::CommandError::Server {
                 action: "change channel privacy",
                 error,
                 ..
@@ -5817,6 +5827,7 @@ mod tests {
         Post {
             webhook: None,
             tag: None,
+            author_status: None,
             created_ms: 0,
             id: id.into(),
             author: "a".into(),
