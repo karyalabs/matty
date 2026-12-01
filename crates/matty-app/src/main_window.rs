@@ -6089,10 +6089,19 @@ impl Render for MainWindow {
             .text_color(theme.colors.foreground)
             .font_family(theme.fonts.body.clone())
             .type_style(style::UI, &theme)
+            // On a phone the content stays clear of the status bar, the
+            // notch, the home indicator and the keyboard.
+            .when(gpui_kit::is_mobile(), |root| {
+                let insets = window.insets().effective();
+                root.pt(insets.top)
+                    .pr(insets.right)
+                    .pb(insets.bottom)
+                    .pl(insets.left)
+            })
             // Signed in, the sidebar and the pane headers are the window's
             // top edge (spec §1); the sign-in card keeps a bar for the
-            // window controls.
-            .children(self.login.is_some().then(|| self.title_bar()))
+            // window controls, which a phone has none of.
+            .children((self.login.is_some() && !gpui_kit::is_mobile()).then(|| self.title_bar()))
             .children(announcement)
             .children(banner)
             .child(match &self.login {
