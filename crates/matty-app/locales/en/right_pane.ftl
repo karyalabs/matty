@@ -128,7 +128,6 @@ pane-muted = Muted
 pane-pinned-count = { $count } pinned
 pane-leave = Leave
 pane-notifications = Notifications
-pane-copy-link = Copy link
 pane-leave-channel = Leave channel
 pane-members = Members · { $count }
 pane-add-members = Add members
