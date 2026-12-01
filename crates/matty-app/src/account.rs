@@ -90,7 +90,7 @@ fn with_presence_mark(item: MenuItem, presence: Presence) -> MenuItem {
             Presence::Away => (LucideIcon::Clock, palette.sidebar_away),
             Presence::Dnd => (LucideIcon::CircleMinus, palette.sidebar_dnd),
             Presence::Offline | Presence::OutOfOffice => {
-                (LucideIcon::Circle, theme.colors.muted_foreground.into())
+                (LucideIcon::Circle, theme.colors.muted_foreground)
             }
         };
         lucide(glyph)

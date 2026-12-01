@@ -374,6 +374,9 @@ pub struct Update {
     pub admins: Option<Vec<SharedString>>,
     /// The people Add members offers for the open channel (#208).
     pub addable: Option<Vec<UserProfile>>,
+    /// The teams the open group message may become a channel in, as
+    /// (id, name).
+    pub convert_teams: Option<Vec<(SharedString, SharedString)>>,
     /// The files Channel files lists, when they came or changed (#208).
     pub channel_files: Option<Vec<crate::right_pane::FoundFile>>,
     /// The shown team's public channels, for Browse channels.
@@ -570,7 +573,7 @@ fn notification_preview(message: &str, files: usize) -> String {
 #[derive(Debug, PartialEq)]
 pub enum ChannelUpdate {
     /// Show this model, as on opening a channel; resets the scroll.
-    Replace(ChannelModel),
+    Replace(Box<ChannelModel>),
     /// Patch the posts on screen and keep the scroll.
     Patch {
         removed: Vec<SharedString>,
@@ -1074,7 +1077,7 @@ impl Live {
             .as_deref()
             .and_then(|old| patch(old, &model.posts));
         self.shown = Some(model.posts.clone());
-        Some(update.unwrap_or(ChannelUpdate::Replace(model)))
+        Some(update.unwrap_or_else(|| ChannelUpdate::Replace(Box::new(model))))
     }
 
     /// Takes the user's own `notify_props` from `user`. Other fetches of
@@ -3469,6 +3472,16 @@ impl Live {
                 update.refused = Some(crate::t!("chan-public-link-failed", error = said));
             }
             ChangeSet::Failed(matty_sync::CommandError::Server {
+                action: "convert the group message",
+                error,
+                ..
+            }) => {
+                let said = error
+                    .rsplit_once(" (")
+                    .map_or(error.as_str(), |(said, _)| said);
+                update.refused = Some(crate::t!("chan-convert-group-failed", error = said));
+            }
+            ChangeSet::Failed(matty_sync::CommandError::Server {
                 action: "unarchive channel",
                 error,
                 ..
@@ -3598,6 +3611,18 @@ impl Live {
                     icon: team.last_team_icon_update,
                     link: self.invite_link(&team.invite_id),
                 });
+            }
+            ChangeSet::CommonTeams {
+                channel_id,
+                team_ids,
+            } if self.is_open(channel_id) => {
+                update.convert_teams = Some(
+                    team_ids
+                        .iter()
+                        .filter_map(|id| self.teams.iter().find(|team| &team.id == id))
+                        .map(|team| (team.id.clone().into(), team.display_name.clone().into()))
+                        .collect(),
+                );
             }
             ChangeSet::NonMembers { channel_id, users } if self.is_open(channel_id) => {
                 for user in users.iter() {

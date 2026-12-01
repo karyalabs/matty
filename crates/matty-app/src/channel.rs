@@ -1332,6 +1332,18 @@ pub enum ChannelEvent {
     Unarchive,
     /// "Convert to private channel" was confirmed (#208).
     ConvertToPrivate,
+    /// The user named the private channel this group message becomes,
+    /// in `team_id`.
+    ConvertGroup {
+        name: SharedString,
+        team_id: SharedString,
+    },
+    /// Convert to private channel opened; it wants the teams everyone in
+    /// the group message is in.
+    FindCommonTeams,
+    /// "Close direct/group message" from the header menu; the sidebar
+    /// row's Close conversation does the same.
+    Close,
     /// The user saved the channel's notification preferences; `muted`
     /// is the mute switch from the same dialog.
     SetNotifications {
@@ -1956,7 +1968,16 @@ impl ChannelView {
                 },
             ),
             cx.subscribe(&edit, |this, _, event: &ChannelEditEvent, cx| {
-                let ChannelEditEvent::Save { field, value } = event;
+                let ChannelEditEvent::Save { field, value, team } = event;
+                if *field == ChannelField::ConvertGroup {
+                    if let Some(team_id) = team.clone() {
+                        cx.emit(ChannelEvent::ConvertGroup {
+                            name: value.clone(),
+                            team_id,
+                        });
+                    }
+                    return;
+                }
                 this.apply_edit(*field, value.clone(), cx);
             }),
             cx.subscribe(&add_members, |this, _, event: &AddMembersEvent, cx| {
@@ -2699,14 +2720,17 @@ impl ChannelView {
                     )
                     .child(channel.name.clone()),
             )
-            .when_some(channel.created.clone().filter(|_| !direct), |intro, created| {
-                intro.child(
-                    div()
-                        .type_style(style::META, &theme)
-                        .text_color(theme.colors.muted_foreground)
-                        .child(created),
-                )
-            })
+            .when_some(
+                channel.created.clone().filter(|_| !direct),
+                |intro, created| {
+                    intro.child(
+                        div()
+                            .type_style(style::META, &theme)
+                            .text_color(theme.colors.muted_foreground)
+                            .child(created),
+                    )
+                },
+            )
             .child(
                 div()
                     .type_style(style::UI, &theme)
@@ -4550,6 +4574,27 @@ impl ChannelView {
                 ),
             );
         }
+        if model.is_some_and(|m| matches!(m.kind, ChannelKind::Group { .. })) {
+            items.push(MenuItem::separator());
+            items.push(edit(
+                "channel.menu.convert-group",
+                t!("chan-menu-convert-group"),
+                ChannelField::ConvertGroup,
+            ));
+        }
+        if let Some(model) = model.filter(|_| !is_channel) {
+            let group = matches!(model.kind, ChannelKind::Group { .. });
+            items.push(MenuItem::separator());
+            items.push(emit(
+                "channel.menu.close",
+                if group {
+                    t!("chan-menu-close-group")
+                } else {
+                    t!("chan-menu-close-direct")
+                },
+                ChannelEvent::Close,
+            ));
+        }
         if is_channel {
             if rights.edit {
                 items.push(edit(
@@ -4616,9 +4661,13 @@ impl ChannelView {
             ChannelField::Name => model.name.to_string(),
             ChannelField::Header => model.header.clone().unwrap_or_default().to_string(),
             ChannelField::Purpose => model.purpose.clone().unwrap_or_default().to_string(),
+            ChannelField::ConvertGroup => String::new(),
         };
         self.edit
             .update(cx, |edit, cx| edit.open(field, &current, window, cx));
+        if field == ChannelField::ConvertGroup {
+            cx.emit(ChannelEvent::FindCommonTeams);
+        }
     }
 
     /// Opens Add members. Connected, it lists who the server says is not
@@ -4653,6 +4702,17 @@ impl ChannelView {
         if asks {
             cx.emit(ChannelEvent::FindNonMembers);
         }
+    }
+
+    /// The teams Convert to private channel offers, as (id, name).
+    pub fn set_convert_teams(
+        &mut self,
+        teams: Vec<(SharedString, SharedString)>,
+        current: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
+        self.edit
+            .update(cx, |edit, cx| edit.set_teams(teams, current, cx));
     }
 
     /// Who Add members offers, as the server found them (#208).
@@ -4730,6 +4790,7 @@ impl ChannelView {
                 model.purpose = optional;
                 ChannelEvent::SetPurpose(value)
             }
+            ChannelField::ConvertGroup => return,
         };
         cx.notify();
         cx.emit(event);

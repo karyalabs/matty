@@ -622,6 +622,19 @@ pub enum Command {
         /// The channel.
         channel_id: String,
     },
+    /// Turns a group message into a private channel in `team_id`; the
+    /// channel comes back in [`ChangeSet::Channel`](crate::ChangeSet::Channel)
+    /// and the server moves it to the team's sidebar.
+    ConvertGroup {
+        /// The group message.
+        channel_id: String,
+        /// The team it joins.
+        team_id: String,
+        /// The URL handle.
+        name: String,
+        /// The name people see.
+        display_name: String,
+    },
     /// Lists the team's public channels with their member counts, for
     /// Browse channels; [`ChangeSet::Directory`](crate::ChangeSet::Directory)
     /// answers.
@@ -1036,6 +1049,13 @@ pub enum Command {
         /// The channel.
         channel_id: String,
     },
+    /// Finds the teams everyone in a group message is in, where it may
+    /// become a private channel;
+    /// [`ChangeSet::CommonTeams`](crate::ChangeSet::CommonTeams) answers.
+    CommonTeams {
+        /// The group message.
+        channel_id: String,
+    },
     /// Loads a channel's files for Channel files (#208);
     /// [`ChangeSet::ChannelFiles`](crate::ChangeSet::ChannelFiles) answers.
     ChannelFiles {
@@ -1446,6 +1466,15 @@ impl std::fmt::Debug for Command {
                 .debug_struct("UnarchiveChannel")
                 .field("channel_id", channel_id)
                 .finish(),
+            Self::ConvertGroup {
+                channel_id,
+                team_id,
+                ..
+            } => f
+                .debug_struct("ConvertGroup")
+                .field("channel_id", channel_id)
+                .field("team_id", team_id)
+                .finish(),
             Self::ConvertToPrivate { channel_id } => f
                 .debug_struct("ConvertToPrivate")
                 .field("channel_id", channel_id)
@@ -1547,6 +1576,10 @@ impl std::fmt::Debug for Command {
                 .debug_struct("SetChannelNotifications")
                 .field("channel_id", channel_id)
                 .field("props", props)
+                .finish(),
+            Self::CommonTeams { channel_id } => f
+                .debug_struct("CommonTeams")
+                .field("channel_id", channel_id)
                 .finish(),
             Self::TeamNonMembers { team_id } => f
                 .debug_struct("TeamNonMembers")
@@ -2638,6 +2671,19 @@ impl Engine {
                 Message::Command(Command::UnarchiveChannel { channel_id }) => {
                     writes.push(Write::Unarchive { channel_id });
                 }
+                Message::Command(Command::ConvertGroup {
+                    channel_id,
+                    team_id,
+                    name,
+                    display_name,
+                }) => {
+                    writes.push(Write::ConvertGroup {
+                        channel_id,
+                        team_id,
+                        name,
+                        display_name,
+                    });
+                }
                 Message::Command(Command::ConvertToPrivate { channel_id }) => {
                     writes.push(Write::Privacy {
                         channel_id,
@@ -2870,6 +2916,9 @@ impl Engine {
                 }),
                 Message::Command(Command::SetChannelNotifications { channel_id, props }) => {
                     writes.push(Write::Notify { channel_id, props });
+                }
+                Message::Command(Command::CommonTeams { channel_id }) => {
+                    writes.push(Write::CommonTeams { channel_id });
                 }
                 Message::Command(Command::TeamNonMembers { team_id }) => {
                     writes.push(Write::TeamNonMembers { team_id });
@@ -4786,6 +4835,15 @@ impl Engine {
                     tokens: Arc::from(tokens),
                 });
             }
+            Loaded::CommonTeams {
+                channel_id,
+                team_ids,
+            } => {
+                dirty.direct.push(ChangeSet::CommonTeams {
+                    channel_id,
+                    team_ids: Arc::from(team_ids),
+                });
+            }
             Loaded::NonMembers { channel_id, users } => {
                 sidebar::upsert_users(self.store.conn(), &users)?;
                 dirty.direct.push(ChangeSet::NonMembers {
@@ -4846,7 +4904,9 @@ impl Engine {
             }
             Loaded::Channel { channel, member } => {
                 let tx = self.store.write()?;
-                sidebar::upsert_channels(&tx, std::slice::from_ref(&*channel))?;
+                // A group message made a channel leaves every team's
+                // messages section.
+                let was_direct = sidebar::upsert_channels(&tx, std::slice::from_ref(&*channel))?;
                 if let Some(member) = member {
                     sidebar::upsert_channel_members(&tx, std::slice::from_ref(&*member))?;
                 }
@@ -4854,7 +4914,7 @@ impl Engine {
                 // A new channel lands in a category the server picked: for
                 // a direct or group message, the messages category of
                 // every team.
-                if channel.team_id.is_empty() {
+                if channel.team_id.is_empty() || was_direct {
                     for team_id in cached_team_ids(self.store.conn())? {
                         self.fetch(Fetch::Categories(team_id));
                     }

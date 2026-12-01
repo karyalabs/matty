@@ -1218,6 +1218,28 @@ impl MainWindow {
                         });
                     }
                 }
+                ChannelEvent::FindCommonTeams => {
+                    if let (Some(live), Some(id)) = (&this.live, &this.selected_channel) {
+                        live.send(matty_sync::Command::CommonTeams {
+                            channel_id: id.to_string(),
+                        });
+                    }
+                }
+                ChannelEvent::ConvertGroup { name, team_id } => {
+                    if let (Some(live), Some(id)) = (&this.live, &this.selected_channel) {
+                        live.send(matty_sync::Command::ConvertGroup {
+                            channel_id: id.to_string(),
+                            team_id: team_id.to_string(),
+                            name: crate::directory::channel_handle(name),
+                            display_name: name.to_string(),
+                        });
+                    }
+                }
+                ChannelEvent::Close => {
+                    if let Some(id) = this.selected_channel.clone() {
+                        this.close_direct(id, window, cx);
+                    }
+                }
                 // Sync picks these up in later changes; the view already
                 // shows the change.
                 ChannelEvent::Upload { id, name, source } => {
@@ -2516,6 +2538,15 @@ impl MainWindow {
             self.right_pane
                 .update(cx, |pane, cx| pane.set_suggested(term, people, cx));
         }
+        if let Some(teams) = update.convert_teams {
+            let current = self
+                .live
+                .as_ref()
+                .and_then(|live| live.team().map(str::to_owned));
+            self.channel.update(cx, |view, cx| {
+                view.set_convert_teams(teams, current.as_deref(), cx)
+            });
+        }
         if let Some(people) = update.addable {
             self.channel
                 .update(cx, |view, cx| view.set_addable(people, cx));
@@ -2630,7 +2661,7 @@ impl MainWindow {
         match update.channel {
             Some(ChannelUpdate::Replace(model)) => self
                 .channel
-                .update(cx, |view, cx| view.set_model(Some(model), window, cx)),
+                .update(cx, |view, cx| view.set_model(Some(*model), window, cx)),
             Some(ChannelUpdate::Patch {
                 removed,
                 prepended,
