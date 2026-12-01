@@ -5442,25 +5442,35 @@ impl ChannelView {
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.edit_channel(ChannelField::Header, window, cx)
                                     }))
+                                    // Pencil and words, right to left and
+                                    // wrapping in a one-line box: when the
+                                    // words don't fit they wrap out of
+                                    // sight and the pencil stays, rather
+                                    // than truncating to a lone "…".
                                     .child(
                                         div()
                                             .flex()
+                                            .flex_row_reverse()
+                                            .flex_wrap()
+                                            .justify_end()
                                             .items_center()
                                             .gap(theme.space(1.))
                                             .min_w_0()
+                                            .h(scaled(&theme, metrics::ICON_SMALL + 6.))
+                                            .overflow_hidden()
                                             .type_style(style::UI, &theme)
                                             .text_color(muted)
-                                            .child(
-                                                div()
-                                                    .min_w_0()
-                                                    .truncate()
-                                                    .child(t!("chan-add-header")),
-                                            )
                                             .child(
                                                 lucide(LucideIcon::Pencil)
                                                     .flex_shrink_0()
                                                     .size(scaled(&theme, metrics::ICON_SMALL))
                                                     .text_color(muted),
+                                            )
+                                            .child(
+                                                div()
+                                                    .flex_shrink_0()
+                                                    .whitespace_nowrap()
+                                                    .child(t!("chan-add-header")),
                                             ),
                                     ),
                             )
