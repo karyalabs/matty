@@ -5140,10 +5140,10 @@ impl ChannelView {
                 if model.name == value && url.is_none() {
                     return;
                 }
-                if let (Some(url), Some(link)) = (&url, &model.link) {
-                    if let Some((prefix, _)) = link.rsplit_once('/') {
-                        model.link = Some(format!("{prefix}/{url}").into());
-                    }
+                if let (Some(url), Some(link)) = (&url, &model.link)
+                    && let Some((prefix, _)) = link.rsplit_once('/')
+                {
+                    model.link = Some(format!("{prefix}/{url}").into());
                 }
                 model.name = value.clone();
                 ChannelEvent::Rename { name: value, url }
