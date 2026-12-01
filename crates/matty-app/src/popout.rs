@@ -1518,6 +1518,7 @@ impl PopOutView {
                 user_ids: people.iter().map(|p| p.user_id.to_string()).collect(),
             },
             ChannelEvent::ConvertToPrivate => matty_sync::Command::ConvertToPrivate { channel_id },
+            ChannelEvent::ConvertToPublic => matty_sync::Command::ConvertToPublic { channel_id },
             ChannelEvent::ConvertGroup { name, team_id } => matty_sync::Command::ConvertGroup {
                 channel_id,
                 team_id: team_id.to_string(),

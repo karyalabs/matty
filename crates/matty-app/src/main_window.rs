@@ -1225,6 +1225,13 @@ impl MainWindow {
                         });
                     }
                 }
+                ChannelEvent::ConvertToPublic => {
+                    if let (Some(live), Some(id)) = (&this.live, &this.selected_channel) {
+                        live.send(matty_sync::Command::ConvertToPublic {
+                            channel_id: id.to_string(),
+                        });
+                    }
+                }
                 ChannelEvent::ConvertGroup { name, team_id } => {
                     if let (Some(live), Some(id)) = (&this.live, &this.selected_channel) {
                         live.send(matty_sync::Command::ConvertGroup {

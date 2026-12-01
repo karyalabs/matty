@@ -622,6 +622,12 @@ pub enum Command {
         /// The channel.
         channel_id: String,
     },
+    /// Makes a private channel public; the channel comes back in
+    /// [`ChangeSet::Channel`](crate::ChangeSet::Channel).
+    ConvertToPublic {
+        /// The channel.
+        channel_id: String,
+    },
     /// Turns a group message into a private channel in `team_id`; the
     /// channel comes back in [`ChangeSet::Channel`](crate::ChangeSet::Channel)
     /// and the server moves it to the team's sidebar.
@@ -1474,6 +1480,10 @@ impl std::fmt::Debug for Command {
                 .debug_struct("ConvertGroup")
                 .field("channel_id", channel_id)
                 .field("team_id", team_id)
+                .finish(),
+            Self::ConvertToPublic { channel_id } => f
+                .debug_struct("ConvertToPublic")
+                .field("channel_id", channel_id)
                 .finish(),
             Self::ConvertToPrivate { channel_id } => f
                 .debug_struct("ConvertToPrivate")
@@ -2682,6 +2692,12 @@ impl Engine {
                         team_id,
                         name,
                         display_name,
+                    });
+                }
+                Message::Command(Command::ConvertToPublic { channel_id }) => {
+                    writes.push(Write::Privacy {
+                        channel_id,
+                        private: false,
                     });
                 }
                 Message::Command(Command::ConvertToPrivate { channel_id }) => {

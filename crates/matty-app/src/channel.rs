@@ -682,7 +682,8 @@ pub struct ChannelRights {
     pub edit: bool,
     /// Archive it: `delete_public_channel` or `delete_private_channel`.
     pub archive: bool,
-    /// Make a public channel private: `convert_public_channel_to_private`.
+    /// Make a public channel private (`convert_public_channel_to_private`)
+    /// or a private one public (`convert_private_channel_to_public`).
     pub convert: bool,
     /// Unarchive it: `manage_team`, as the server asks (#965).
     pub unarchive: bool,
@@ -1332,6 +1333,8 @@ pub enum ChannelEvent {
     Unarchive,
     /// "Convert to private channel" was confirmed (#208).
     ConvertToPrivate,
+    /// "Convert to public channel" was confirmed.
+    ConvertToPublic,
     /// The user named the private channel this group message becomes,
     /// in `team_id`.
     ConvertGroup {
@@ -4625,14 +4628,22 @@ impl ChannelView {
                 MenuItem::new("channel.menu.leave", t!("chan-menu-leave"))
                     .on_click(move |_, window, cx| leave.open(window, cx)),
             );
-            let convert = rights.convert && model.is_some_and(|m| m.kind == ChannelKind::Public);
-            if convert || rights.archive {
+            let convert = rights
+                .convert
+                .then(|| model.map(|m| m.kind.clone()))
+                .flatten();
+            if convert.is_some() || rights.archive {
                 items.push(MenuItem::separator());
             }
-            if convert {
+            if let Some(kind) = convert {
                 let convert = self.convert.clone();
+                let label = if kind == ChannelKind::Private {
+                    t!("chan-menu-convert-public")
+                } else {
+                    t!("chan-menu-convert")
+                };
                 items.push(
-                    MenuItem::new("channel.menu.convert", t!("chan-menu-convert"))
+                    MenuItem::new("channel.menu.convert", label)
                         .on_click(move |_, window, cx| convert.open(window, cx)),
                 );
             }
@@ -4909,14 +4920,33 @@ impl ChannelView {
     }
 
     fn convert_dialog(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let name = self.channel_label();
+        let name = self.channel_label().to_string();
+        let to_public = self
+            .model
+            .as_ref()
+            .is_some_and(|model| model.kind == ChannelKind::Private);
+        let (title, description, confirm, event) = if to_public {
+            (
+                t!("chan-convert-public-title", name = name),
+                t!("chan-convert-public-description"),
+                t!("chan-convert-public"),
+                ChannelEvent::ConvertToPublic,
+            )
+        } else {
+            (
+                t!("chan-convert-title", name = name),
+                t!("chan-convert-description"),
+                t!("chan-convert"),
+                ChannelEvent::ConvertToPrivate,
+            )
+        };
         self.confirm_dialog(
             "channel.convert",
             &self.convert.clone(),
-            t!("chan-convert-title", name = name.to_string()),
-            t!("chan-convert-description"),
-            t!("chan-convert"),
-            ChannelEvent::ConvertToPrivate,
+            title,
+            description,
+            confirm,
+            event,
             window,
             cx,
         )

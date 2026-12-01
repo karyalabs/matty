@@ -1528,7 +1528,11 @@ impl Live {
                 "manage_private_channel_properties",
             ),
             archive: either("delete_public_channel", "delete_private_channel"),
-            convert: public && may("convert_public_channel_to_private"),
+            convert: if public {
+                may("convert_public_channel_to_private")
+            } else {
+                may("convert_private_channel_to_public")
+            },
             unarchive: may("manage_team"),
         }
     }
@@ -3472,6 +3476,16 @@ impl Live {
                 update.refused = Some(crate::t!("chan-public-link-failed", error = said));
             }
             ChangeSet::Failed(matty_sync::CommandError::Server {
+                action: "change channel privacy",
+                error,
+                ..
+            }) => {
+                let said = error
+                    .rsplit_once(" (")
+                    .map_or(error.as_str(), |(said, _)| said);
+                update.refused = Some(crate::t!("chan-privacy-failed", error = said));
+            }
+            ChangeSet::Failed(matty_sync::CommandError::Server {
                 action: "convert the group message",
                 error,
                 ..
@@ -3508,9 +3522,29 @@ impl Live {
                 self.channel = Some(channel.clone());
                 // Archived or restored while open (#965): the composer
                 // and its note swap.
-                if was_archived.is_some_and(|was| was != (channel.delete_at != 0)) {
+                let archive_changed =
+                    was_archived.is_some_and(|was| was != (channel.delete_at != 0));
+                if archive_changed {
                     self.archived.remove(channel.id.as_str());
-                    // A posts patch would leave the composer as it was.
+                }
+                // Made public or private while open: the header's icon and
+                // the intro follow.
+                let kind = match channel.kind.as_str() {
+                    "O" => Some(ChannelKind::Public),
+                    "P" => Some(ChannelKind::Private),
+                    _ => None,
+                };
+                let kind_changed = match (kind, self.open.as_mut()) {
+                    (Some(kind), Some(open)) if open.kind != kind => {
+                        open.kind = kind;
+                        open.name = channel.display_name.clone().into();
+                        true
+                    }
+                    _ => false,
+                };
+                if archive_changed || kind_changed {
+                    // A posts patch would leave the composer and header as
+                    // they were.
                     self.shown = None;
                     update.channel = self.channel_update();
                 }
@@ -6140,12 +6174,8 @@ mod tests {
         };
         let roles = |roles: Vec<matty_api::models::Role>| ChangeSet::Roles(Arc::from(roles));
         live.apply(&member("channel_user", false));
-        // Until the server says what the roles grant, it decides; only a
-        // public channel can be made private.
-        let unknown = ChannelRights {
-            convert: false,
-            ..ChannelRights::default()
-        };
+        // Until the server says what the roles grant, it decides.
+        let unknown = ChannelRights::default();
         assert_eq!(live.details(0).rights, unknown);
         live.apply(&roles(vec![
             role(
