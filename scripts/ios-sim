@@ -1,31 +1,37 @@
 #!/usr/bin/env bash
-# Spike (mobile exploration): builds Matty for the iOS simulator on a Mac
-# with Xcode, wraps it in an app bundle and, with --run, installs and opens
-# it in the booted simulator.
+# Builds Matty for the iOS simulator on a Mac with Xcode and wraps it in an
+# app bundle. With --run it installs and opens it in a simulator; with
+# --screenshot PATH it also waits for the first frames and saves a picture
+# of the screen, then shuts the simulator down (CI uses this).
 #
-#   scripts/ios-sim [--run] [extra cargo arguments]
+#   scripts/ios-sim [--run | --screenshot PATH] [extra cargo arguments]
+#
+# The iPhone build uses only what upstream GPUI maintains (its iOS platform),
+# plain cargo and a hand-written Info.plist: no Xcode project to keep in step.
 #
 # Until a gpuicn release gates `app::run` on iOS, the build takes gpuicn from
-# that change's branch. Metal shaders compile at run time (runtime_shaders).
+# that change's commit (karyalabs/gpuicn#232); MATTY_GPUICN_REV overrides it.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
 
-run=false
-if [[ "${1:-}" == "--run" ]]; then
-	run=true
-	shift
-fi
+mode=build
+shot=""
+case "${1:-}" in
+--run) mode=run; shift ;;
+--screenshot) mode=screenshot; shot="$2"; shift 2 ;;
+esac
 
 target=aarch64-apple-ios-sim
-gpuicn_branch="${MATTY_GPUICN_BRANCH:-claude/project-thread-eu6857}"
+bundle_id=dev.karyalabs.matty.spike
+gpuicn_rev="${MATTY_GPUICN_REV:-5b396e11badd7199ffa934b2d08d8f35c5e269e3}"
 rustup target add "$target" >/dev/null
 
 IPHONEOS_DEPLOYMENT_TARGET=17.0 cargo build -p matty --target "$target" \
 	--features matty-app/runtime_shaders \
 	--config "patch.crates-io.gpuicn.git=\"https://github.com/karyalabs/gpuicn\"" \
-	--config "patch.crates-io.gpuicn.branch=\"$gpuicn_branch\"" \
+	--config "patch.crates-io.gpuicn.rev=\"$gpuicn_rev\"" \
 	"$@"
 
 app="$root/target/ios-sim/Matty.app"
@@ -36,7 +42,52 @@ cp "$root/packaging/ios/Info.plist" "$app/Info.plist"
 codesign --force --sign - "$app"
 echo "Built $app"
 
-if $run; then
-	xcrun simctl install booted "$app"
-	xcrun simctl launch --console-pty booted dev.karyalabs.matty.spike
+[[ "$mode" == build ]] && exit 0
+
+# The newest available iPhone simulator, created on the newest iOS runtime
+# when none exists yet.
+device="$(xcrun simctl list devices available --json | python3 -c '
+import json, sys
+devices = json.load(sys.stdin)["devices"]
+phones = [
+    d for runtime, list_ in sorted(devices.items()) if "iOS" in runtime
+    for d in list_ if d["name"].startswith("iPhone")
+]
+print(phones[-1]["udid"] if phones else "")
+')"
+if [[ -z "$device" ]]; then
+	runtime="$(xcrun simctl list runtimes --json | python3 -c '
+import json, sys
+runtimes = [r for r in json.load(sys.stdin)["runtimes"] if r["platform"] == "iOS" and r["isAvailable"]]
+print(runtimes[-1]["identifier"] if runtimes else "")
+')"
+	if [[ -z "$runtime" ]]; then
+		echo "error: no iOS simulator runtime is installed (Xcode > Settings > Components)" >&2
+		exit 1
+	fi
+	device="$(xcrun simctl create "Matty iPhone" com.apple.CoreSimulator.SimDeviceType.iPhone-16 "$runtime")"
+fi
+echo "Simulator: $device"
+xcrun simctl bootstatus "$device" -b >/dev/null
+xcrun simctl install "$device" "$app"
+
+if [[ "$mode" == run ]]; then
+	xcrun simctl launch --console-pty "$device" "$bundle_id"
+	exit 0
+fi
+
+log="$(dirname "$shot")/matty-ios.log"
+mkdir -p "$(dirname "$shot")"
+xcrun simctl launch --terminate-running-process \
+	--stdout="$log" --stderr="$log" "$device" "$bundle_id"
+# Fonts, the theme and the first window take a few seconds in a debug build.
+sleep 20
+xcrun simctl io "$device" screenshot "$shot"
+running="$(xcrun simctl spawn "$device" launchctl list | grep -c "$bundle_id" || true)"
+xcrun simctl terminate "$device" "$bundle_id" || true
+xcrun simctl shutdown "$device" || true
+echo "Screenshot: $shot"
+if [[ "$running" == 0 ]]; then
+	echo "error: Matty was no longer running after 20 seconds; see $log" >&2
+	exit 1
 fi
