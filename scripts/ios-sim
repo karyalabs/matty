@@ -44,7 +44,7 @@ echo "Built $app"
 
 [[ "$mode" == build ]] && exit 0
 
-# The newest available iPhone simulator, created on the newest iOS runtime
+# The newest available plain iPhone simulator, created on the newest iOS runtime
 # when none exists yet.
 device="$(xcrun simctl list devices available --json | python3 -c '
 import json, sys
@@ -53,6 +53,11 @@ phones = [
     d for runtime, list_ in sorted(devices.items()) if "iOS" in runtime
     for d in list_ if d["name"].startswith("iPhone")
 ]
+# A plain phone ("iPhone 17", "iPhone 17 Pro") over folding or two-screen
+# models, which add a second display.
+import re
+plain = [d for d in phones if re.fullmatch(r"iPhone \d+( Pro)?", d["name"])]
+phones = plain or phones
 print(phones[-1]["udid"] if phones else "")
 print(phones[-1]["name"] if phones else "", file=sys.stderr)
 ')"
