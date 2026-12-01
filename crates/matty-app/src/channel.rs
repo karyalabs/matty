@@ -5161,6 +5161,49 @@ impl ChannelView {
                             .header
                             .clone()
                             .map(|text| self.header_text(&channel.id, text, muted, cx)),
+                    )
+                    // As in Mattermost: an empty header invites one, for
+                    // people who may set it.
+                    .when(
+                        channel.header.is_none()
+                            && !channel.archived
+                            && matches!(channel.kind, ChannelKind::Public | ChannelKind::Private)
+                            && channel.rights.edit,
+                        |row| {
+                            row.child(
+                                Button::new("channel.add-header")
+                                    .variant(ButtonVariant::Ghost)
+                                    .size(ButtonSize::Sm)
+                                    .min_w_0()
+                                    .flex_shrink(1.)
+                                    .overflow_hidden()
+                                    .aria_label(t!("chan-add-header"))
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.edit_channel(ChannelField::Header, window, cx)
+                                    }))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap(theme.space(1.))
+                                            .min_w_0()
+                                            .type_style(style::UI, &theme)
+                                            .text_color(muted)
+                                            .child(
+                                                div()
+                                                    .min_w_0()
+                                                    .truncate()
+                                                    .child(t!("chan-add-header")),
+                                            )
+                                            .child(
+                                                lucide(LucideIcon::Pencil)
+                                                    .flex_shrink_0()
+                                                    .size(scaled(&theme, metrics::ICON_SMALL))
+                                                    .text_color(muted),
+                                            ),
+                                    ),
+                            )
+                        },
                     ),
             )
             .child(

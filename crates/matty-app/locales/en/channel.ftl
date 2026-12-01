@@ -154,6 +154,8 @@ chan-pinned-tip = Pinned messages
 chan-pinned-count = { $count } pinned messages
 chan-info = Channel info
 chan-header = Channel header
+# In the header bar when a channel has none, as in Mattermost.
+chan-add-header = Add a channel header
 chan-swap-panes = Swap panes
 chan-close-pane = Close pane
 chan-local-time = { $time } local time
