@@ -93,7 +93,9 @@ pub fn leading(chrome: PaneChrome, window: &Window, cx: &App) -> Option<AnyEleme
             .pl(inset)
             // Docked, the sidebar's own header carries the toggle, so the
             // button that pins a peeked sidebar stays under the pointer.
-            .when(chrome.sidebar_hidden, |group| group.child(toggle(chrome, cx)))
+            .when(chrome.sidebar_hidden, |group| {
+                group.child(toggle(chrome, cx))
+            })
             .child(nav_button(
                 "chrome.back",
                 "Back",
