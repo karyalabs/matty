@@ -82,7 +82,16 @@ xcrun simctl launch --terminate-running-process \
 	--stdout="$log" --stderr="$log" "$device" "$bundle_id"
 # Fonts, the theme and the first window take a few seconds in a debug build.
 sleep 20
-xcrun simctl io "$device" screenshot "$shot"
+# Newer simulators list more than one display and refuse to pick one; take
+# the one marked "(primary)".
+if ! out="$(xcrun simctl io "$device" screenshot "$shot" 2>&1)"; then
+	display="$(sed -nE 's/.*--display=([0-9]+) +[^ ]+ \(primary\).*/\1/p' <<<"$out" | head -1)"
+	if [[ -z "$display" ]]; then
+		echo "$out" >&2
+		exit 1
+	fi
+	xcrun simctl io "$device" screenshot --display="$display" "$shot"
+fi
 running="$(xcrun simctl spawn "$device" launchctl list | grep -c "$bundle_id" || true)"
 xcrun simctl terminate "$device" "$bundle_id" || true
 xcrun simctl shutdown "$device" || true

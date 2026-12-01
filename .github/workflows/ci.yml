@@ -508,6 +508,20 @@ jobs:
         id: simulator
         continue-on-error: true
         run: scripts/ios-sim --screenshot "$RUNNER_TEMP/ios/matty-ios.png"
+      # Spike: the app's output and a small copy of the screenshot in the log,
+      # readable where artifact downloads are not.
+      - if: always() && steps.simulator.outcome != 'skipped'
+        continue-on-error: true
+        run: |
+          echo "::group::Matty's output in the simulator"
+          tail -n 200 "$RUNNER_TEMP/ios/matty-ios.log" || true
+          echo "::endgroup::"
+          if [ -f "$RUNNER_TEMP/ios/matty-ios.png" ]; then
+            sips -Z 640 "$RUNNER_TEMP/ios/matty-ios.png" --out "$RUNNER_TEMP/ios-small.png" >/dev/null
+            echo "::group::Screenshot, base64 PNG"
+            base64 -i "$RUNNER_TEMP/ios-small.png"
+            echo "::endgroup::"
+          fi
       - if: always() && steps.simulator.outcome != 'skipped'
         uses: actions/upload-artifact@v4
         with:
