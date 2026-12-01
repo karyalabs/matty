@@ -9,9 +9,6 @@
 #
 # The iPhone build uses only what upstream GPUI maintains (its iOS platform),
 # plain cargo and a hand-written Info.plist: no Xcode project to keep in step.
-#
-# Until a gpuicn release gates `app::run` on iOS, the build takes gpuicn from
-# that change's commit (karyalabs/gpuicn#232); MATTY_GPUICN_REV overrides it.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -26,13 +23,10 @@ esac
 
 target=aarch64-apple-ios-sim
 bundle_id=dev.karyalabs.matty.spike
-gpuicn_rev="${MATTY_GPUICN_REV:-577401cdced2326da265ecf03cc258e7db773528}"
 rustup target add "$target" >/dev/null
 
 IPHONEOS_DEPLOYMENT_TARGET=17.0 cargo build -p matty --target "$target" \
 	--features matty-app/runtime_shaders \
-	--config "patch.crates-io.gpuicn.git=\"https://github.com/karyalabs/gpuicn\"" \
-	--config "patch.crates-io.gpuicn.rev=\"$gpuicn_rev\"" \
 	"$@"
 
 app="$root/target/ios-sim/Matty.app"
