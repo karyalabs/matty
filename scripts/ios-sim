@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Builds Matty for the iOS simulator on a Mac with Xcode and wraps it in an
 # app bundle. With --run it installs and opens it in a simulator; with
-# --screenshot PATH it also waits for the first frames and saves a picture
-# of the screen, then shuts the simulator down (CI uses this).
+# --screenshot PATH it also opens the demo workspace, waits for the first
+# frames and saves a picture of the screen, then shuts the simulator down (CI uses this).
 #
 #   scripts/ios-sim [--run | --screenshot PATH] [extra cargo arguments]
 #
@@ -39,6 +39,8 @@ rm -rf "$app"
 mkdir -p "$app"
 cp "$root/target/$target/debug/matty" "$app/matty"
 cp "$root/packaging/ios/Info.plist" "$app/Info.plist"
+# The web demo's made-up workspace, for runs without a server (--demo).
+cp "$root/crates/matty-web/demo/demo.sqlite" "$app/demo.sqlite"
 codesign --force --sign - "$app"
 echo "Built $app"
 
@@ -84,8 +86,11 @@ fi
 
 log="$(dirname "$shot")/matty-ios.log"
 mkdir -p "$(dirname "$shot")"
+# The screenshot opens the made-up demo workspace, so it shows the signed-in
+# layout without a server or anyone's data.
+container="$(xcrun simctl get_app_container "$device" "$bundle_id" app)"
 xcrun simctl launch --terminate-running-process \
-	--stdout="$log" --stderr="$log" "$device" "$bundle_id"
+	--stdout="$log" --stderr="$log" "$device" "$bundle_id" --demo "$container/demo.sqlite"
 # Fonts, the theme and the first window take a few seconds in a debug build.
 sleep 20
 # Newer simulators list more than one display and refuse to pick one; take

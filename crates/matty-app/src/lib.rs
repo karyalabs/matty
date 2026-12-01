@@ -169,6 +169,15 @@ pub fn run() {
     run_with_links(Vec::new());
 }
 
+/// [`run`] over a sample workspace `matty-demo` wrote (the web demo's
+/// `demo.sqlite`) instead of a saved account: nothing connects. For
+/// screenshots and simulator runs without a server.
+#[cfg(not(target_family = "wasm"))]
+pub fn run_demo(snapshot: &'static [u8]) {
+    let _ = DEMO_SNAPSHOT.set(snapshot);
+    run_with_links(Vec::new());
+}
+
 /// [`run`], then handles `links` (a `mattermost://` or `matty://` URL given
 /// on the command line) as if the OS had opened them. Links the OS opens
 /// later arrive the same way, and so do later launches' links, through
