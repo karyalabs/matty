@@ -153,6 +153,8 @@ mod tests {
 
     #[test]
     fn a_second_launch_hands_its_link_to_the_first() {
+        // A refused hand-off says why only in a warning.
+        tracing_subscriber::fmt().with_test_writer().try_init().ok();
         let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
         let path = dir.path().join("Matty").join("matty.sock");
         assert!(
