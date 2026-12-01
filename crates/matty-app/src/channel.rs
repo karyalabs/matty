@@ -1302,6 +1302,9 @@ pub enum ChannelEvent {
     /// The user asked for the channel info pane (header info button or the
     /// members count).
     OpenInfo,
+    /// The user picked "Manage members": the info pane opens with its
+    /// members list in manage mode, as Mattermost's does.
+    ManageMembers,
     /// The user starred or unstarred the channel; the header shows it.
     ToggleFavorite(bool),
     /// Mute or unmute the channel from its name's menu (#1020).
@@ -4336,11 +4339,16 @@ impl ChannelView {
         items.extend(copy_items);
         if deletable(post, away, delete_others) {
             let delete_id = id.clone();
-            items.push(act(
-                "delete",
-                t!("chan-delete-menu"),
-                Box::new(move |this, window, cx| this.ask_delete(delete_id.clone(), window, cx)),
-            ));
+            items.push(
+                act(
+                    "delete",
+                    t!("chan-delete-menu"),
+                    Box::new(move |this, window, cx| {
+                        this.ask_delete(delete_id.clone(), window, cx)
+                    }),
+                )
+                .destructive(),
+            );
         }
         items
     }
@@ -4649,9 +4657,17 @@ impl ChannelView {
                         }),
                 );
             }
+            if rights.members || rights.roles {
+                items.push(emit(
+                    "channel.menu.manage-members",
+                    t!("chan-menu-manage-members"),
+                    ChannelEvent::ManageMembers,
+                ));
+            }
             let leave = self.leave.clone();
             items.push(
                 MenuItem::new("channel.menu.leave", t!("chan-menu-leave"))
+                    .destructive()
                     .on_click(move |_, window, cx| leave.open(window, cx)),
             );
             let convert = rights
@@ -4677,6 +4693,7 @@ impl ChannelView {
                 let archive = self.archive.clone();
                 items.push(
                     MenuItem::new("channel.menu.archive", t!("chan-menu-archive"))
+                        .destructive()
                         .on_click(move |_, window, cx| archive.open(window, cx)),
                 );
             }
