@@ -2,7 +2,8 @@
 # Builds Matty for the iOS simulator on a Mac with Xcode and wraps it in an
 # app bundle. With --run it installs and opens it in a simulator; with
 # --screenshot PATH it also opens the demo workspace, waits for the first
-# frames and saves a picture of the screen, then shuts the simulator down (CI uses this).
+# frames, saves a picture of the screen and shuts the simulator down (CI
+# uses this).
 #
 #   scripts/ios-sim [--run | --screenshot PATH] [extra cargo arguments]
 #
