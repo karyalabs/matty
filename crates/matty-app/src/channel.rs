@@ -210,6 +210,25 @@ pub(crate) fn now_ms() -> i64 {
     jiff::Timestamp::now().as_millisecond()
 }
 
+/// The single key [`ChannelView::selection_key`] gives a message menu item,
+/// shown beside it as the web app's menu does; the open menu runs the item
+/// when it is pressed.
+pub(crate) fn menu_key(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "reply" => "r",
+        "edit" => "e",
+        "delete" => "delete",
+        "forward" => "f",
+        "follow" => "t",
+        "unread" => "u",
+        "save" => "s",
+        "pin" => "p",
+        "copy" => "c",
+        "copy-link" => "l",
+        _ => return None,
+    })
+}
+
 /// [`editable`] under the server's limit, now.
 pub(crate) fn editable_now(post: &Post, cx: &App) -> bool {
     editable(
@@ -686,6 +705,10 @@ pub struct Post {
     /// The thread under this post, when it has one, for the reply footer
     /// (Collapsed Reply Threads, PLAN §4.4).
     pub replies: Option<ReplySummary>,
+    /// Whether the user follows a root post nobody has answered yet, under
+    /// collapsed reply threads: its menu offers Follow message, as the
+    /// webapp's does.
+    pub follow_message: Option<bool>,
     /// The root post's id when this post is a reply; empty for a root.
     pub root_id: SharedString,
     /// What a reply answers, drawn above it in the channel while collapsed
@@ -711,6 +734,20 @@ pub struct Post {
     /// The author's custom status, whose emoji follows their name as in
     /// Mattermost.
     pub author_status: Option<crate::custom_status::StatusLine>,
+    /// A burn-on-read message (licensed servers): hidden until the reader
+    /// reveals it, then gone once its time runs out.
+    pub burn: Option<Burn>,
+}
+
+/// Where a burn-on-read message stands for the viewer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Burn {
+    /// Not revealed yet: its words stay hidden.
+    Concealed,
+    /// Revealed: it burns for the viewer at this time, in milliseconds.
+    Revealed { expire_at: i64 },
+    /// The viewer sent it.
+    Mine,
 }
 
 /// When "Remind me" brings a post back, as the webapp offers it.
@@ -834,6 +871,38 @@ pub struct ChannelRights {
     /// Leave it. Nobody may leave a team's default channel, Town Square,
     /// and the server refuses to archive or convert it too.
     pub leave: bool,
+    /// The user may not post here: a moderated, read-only channel takes
+    /// `create_post` from its members' role, and the composer gives way
+    /// to a note, as Mattermost's does.
+    pub read_only: bool,
+    /// Move a thread from here to another channel: the server's Move
+    /// Thread feature is on (it needs a license) and lets this user move
+    /// threads out of this kind of channel.
+    pub move_thread: bool,
+    /// Nobody but admins may react here: a moderated channel took
+    /// `add_reaction` from its members' role.
+    pub no_reactions: bool,
+    /// @channel, @all and @here notify nobody here (moderation took
+    /// `use_channel_mentions`), so sending them asks nothing.
+    pub no_channel_mentions: bool,
+    /// Group mentions notify nobody here (`use_group_mentions`).
+    pub no_group_mentions: bool,
+    /// Report messages to the team's content reviewers ("Quarantine for
+    /// Review"): the server has content flagging on for this team.
+    pub flag: bool,
+}
+
+/// What the post menus may offer beyond the user's own posts.
+#[derive(Clone, Copy, Debug, Default)]
+struct PostRights {
+    /// Delete other people's posts.
+    delete_others: bool,
+    /// Move a thread to another channel.
+    move_thread: bool,
+    /// React to posts.
+    react: bool,
+    /// Report posts for review.
+    flag: bool,
 }
 
 impl ChannelRights {
@@ -846,6 +915,12 @@ impl ChannelRights {
         convert: false,
         unarchive: false,
         leave: false,
+        read_only: false,
+        move_thread: false,
+        no_reactions: false,
+        no_channel_mentions: false,
+        no_group_mentions: false,
+        flag: false,
     };
 }
 
@@ -859,6 +934,12 @@ impl Default for ChannelRights {
             convert: true,
             unarchive: true,
             leave: true,
+            read_only: false,
+            move_thread: false,
+            no_reactions: false,
+            no_channel_mentions: false,
+            no_group_mentions: false,
+            flag: false,
         }
     }
 }
@@ -924,6 +1005,10 @@ pub struct ChannelModel {
     /// A direct message with a deactivated person (#993): it reads, and
     /// the composer gives way to a note, as when archived.
     pub deactivated: bool,
+    /// The channel's banner under its header: its text and CSS color.
+    pub banner: Option<(SharedString, SharedString)>,
+    /// Shared with other servers: the header marks it, as Mattermost does.
+    pub shared: bool,
 }
 
 /// When a channel notifies, per surface; `Default` follows the account
@@ -1404,6 +1489,8 @@ pub enum ChannelEvent {
         unfurl: bool,
         /// The priority the user picked, as the server allows it (#220).
         priority: Option<matty_api::models::PostPriority>,
+        /// A burn-on-read message.
+        burn: bool,
     },
     /// The user scheduled the composer's text and these uploads for `at`
     /// (ms since the epoch) (#220); the composer is already clear.
@@ -1453,6 +1540,8 @@ pub enum ChannelEvent {
     /// "Open in browser" on a post Matty cannot draw: the window opens its
     /// permalink (#104).
     OpenInBrowser(SharedString),
+    /// Reveal, burn now, or drop a burn-on-read post.
+    Burn(crate::burn::BurnRequest),
     /// The transcript showed its top row and wants an older page; sync
     /// answers with `prepend_posts` and `set_history`. Fired once per page:
     /// the view marks itself loading until one of those arrives.
@@ -1501,6 +1590,8 @@ pub enum ChannelEvent {
     NewCategory,
     /// The user chose View profile on someone's profile card (#212).
     ViewProfile(UserProfile),
+    /// A profile card opened: load the person's custom attributes.
+    ProfileShown(SharedString),
     /// "Add to channel" on someone's profile card (#212).
     AddToChannel(UserProfile),
     /// The user chose Message on someone's profile card.
@@ -1545,9 +1636,16 @@ pub enum ChannelEvent {
     },
     /// The user wants to forward `post` to another channel (#213).
     Forward(SharedString),
+    /// The user wants to move `post`'s thread to another channel, as
+    /// licensed servers allow.
+    MoveThread(SharedString),
+    /// The user wants to report `post` to the team's content reviewers.
+    Flag(crate::flag::FlagTarget),
     /// The user pressed an interactive message's button or picked from its
     /// menu (#211).
     PostAction(crate::interactive::ActionChoice),
+    /// Take the link preview off the user's own post.
+    RemoveLinkPreview(SharedString),
     /// A slash command needs the server or the window (#210).
     Slash(crate::slash::Request),
     /// The user acknowledged a post that asked for it, or took it back
@@ -1603,6 +1701,8 @@ pub enum ChannelEvent {
     AddMembers(Vec<UserProfile>),
     /// Add members wants a user group's people (#1069).
     GroupMembers(String),
+    /// Add members found nobody: open Invite people for the team.
+    InvitePeople,
     /// "Add members" on a group message, whose members are fixed: the
     /// window opens New message with these, the other members, ticked, so
     /// the user starts a bigger group, as the web app does.
@@ -1718,6 +1818,8 @@ pub struct ChannelView {
     model: Option<Rc<ChannelModel>>,
     rows: Rc<Vec<Row>>,
     list: Entity<MessageListState>,
+    /// Redraws revealed burn-on-read posts' countdowns.
+    burn_ticker: crate::burn::Ticker,
     /// The messages, drawn as a view of their own so that typing, which
     /// redraws the composer and this view, does not lay them out again.
     /// Made at the first render, when this view's entity exists.
@@ -1846,6 +1948,8 @@ pub struct ChannelView {
     slash: crate::slash::Slash,
     /// The priority the next post goes with (#220).
     priority: crate::priority::Choice,
+    /// The next post is a burn-on-read message.
+    burn: bool,
     /// Picks a custom time for "Schedule message" (#220).
     schedule_dialog: Entity<crate::scheduled::ScheduleDialog>,
     /// Picks the time for "Remind me → Custom…" (#1021).
@@ -1918,6 +2022,12 @@ impl PostHost for ChannelView {
         self.picker_edits = edits && self.picker_open;
     }
 
+    fn may_react(&self) -> bool {
+        self.model
+            .as_ref()
+            .is_none_or(|model| !model.rights.no_reactions)
+    }
+
     fn post_menu_open(&self, cx: &App) -> bool {
         // A post's reaction picker counts too: its button's tooltip would
         // sit over it.
@@ -1950,7 +2060,7 @@ impl PostHost for ChannelView {
             return;
         };
         self.select_post(&id, window, cx);
-        let delete_others = self.model.as_ref().is_some_and(|model| model.delete_others);
+        let delete_others = self.post_rights();
         let mut items = post_row::link_items(&cx.entity().downgrade(), &url);
         items.extend(Self::context_items_for(&post, self.away, delete_others, cx));
         self.open_menu(items, at, window, cx);
@@ -1976,7 +2086,7 @@ impl PostHost for ChannelView {
             return;
         };
         self.select_post(&id, window, cx);
-        let delete_others = self.model.as_ref().is_some_and(|model| model.delete_others);
+        let delete_others = self.post_rights();
         let mut items = post_row::file_items(&cx.entity().downgrade(), &file, &post.files, cx);
         items.extend(Self::context_items_for(&post, self.away, delete_others, cx));
         self.open_menu(items, at, window, cx);
@@ -1984,6 +2094,17 @@ impl PostHost for ChannelView {
 
     fn open_in_browser(&mut self, post: SharedString, cx: &mut Context<Self>) {
         cx.emit(ChannelEvent::OpenInBrowser(post));
+    }
+
+    fn reveal_post(&mut self, id: SharedString, cx: &mut Context<Self>) {
+        cx.emit(ChannelEvent::Burn(crate::burn::BurnRequest::Reveal(id)));
+    }
+
+    fn burn_post_now(&mut self, post: SharedString, mine: bool, cx: &mut Context<Self>) {
+        cx.emit(ChannelEvent::Burn(crate::burn::BurnRequest::Now {
+            post,
+            mine,
+        }));
     }
 
     fn open_post_image(
@@ -2008,6 +2129,13 @@ impl PostHost for ChannelView {
 
     fn acknowledge_post(&mut self, post: SharedString, acknowledged: bool, cx: &mut Context<Self>) {
         self.acknowledge(post, acknowledged, cx);
+    }
+
+    fn remove_link_preview(&mut self, post: SharedString, cx: &mut Context<Self>) {
+        let key = "remove link preview"; // i18n-ignore: an offline key
+        if !self.refused_offline(key, cx) {
+            cx.emit(ChannelEvent::RemoveLinkPreview(post));
+        }
     }
 
     fn run_post_action(
@@ -2269,6 +2397,10 @@ impl ChannelView {
                     cx.emit(ChannelEvent::GroupMembers(group_id.clone()));
                     return;
                 }
+                if *event == AddMembersEvent::InviteToTeamInstead {
+                    cx.emit(ChannelEvent::InvitePeople);
+                    return;
+                }
                 let AddMembersEvent::Add(people) = event else {
                     return;
                 };
@@ -2367,6 +2499,7 @@ impl ChannelView {
         ];
         let mut this = Self {
             chrome: Default::default(),
+            burn_ticker: Default::default(),
             model: None,
             rows: Rc::new(rows),
             list,
@@ -2432,6 +2565,7 @@ impl ChannelView {
             apps_menu: cx.new(|cx| MenuState::new([], cx)),
             slash: Default::default(),
             priority: crate::preview::composer_priority(),
+            burn: false,
             schedule_dialog,
             remind_dialog,
             remind_post: None,
@@ -2539,6 +2673,7 @@ impl ChannelView {
             self.slash.reset();
         }
         self.model = model.map(Rc::new);
+        self.watch_burns(cx);
         self.index_profiles();
         self.apply_pending_jump(cx);
         if let Some(id) = add_members {
@@ -2747,7 +2882,68 @@ impl ChannelView {
         self.offline
     }
 
+    fn revealed_burns(&self) -> Vec<(SharedString, i64)> {
+        self.model
+            .as_ref()
+            .map(|model| crate::burn::revealed(&model.posts))
+            .unwrap_or_default()
+    }
+
+    /// Redraws the rows that count down: the list keeps each row's last
+    /// drawing until it is remeasured.
+    fn redraw_burns(&mut self, cx: &mut Context<Self>) {
+        let Some(model) = self.model.as_ref() else {
+            return;
+        };
+        let rows: Vec<usize> = self
+            .rows
+            .iter()
+            .enumerate()
+            .filter_map(|(at, row)| match row {
+                Row::Post(index) => model
+                    .posts
+                    .get(*index)
+                    .is_some_and(|post| matches!(post.burn, Some(Burn::Revealed { .. })))
+                    .then_some(at),
+                _ => None,
+            })
+            .collect();
+        self.list.update(cx, |list, cx| {
+            for row in rows {
+                list.remeasure_items(row..row + 1, cx);
+            }
+        });
+        cx.notify();
+    }
+
+    fn watch_burns(&mut self, cx: &mut Context<Self>) {
+        let counting = self.revealed_burns();
+        self.burn_ticker.watch(
+            &counting,
+            cx,
+            |this| &mut this.burn_ticker,
+            Self::revealed_burns,
+            Self::redraw_burns,
+            |_, id, cx| cx.emit(ChannelEvent::Burn(crate::burn::BurnRequest::Expired(id))),
+        );
+    }
+
     /// The post `id` in the model.
+    fn post_rights(&self) -> PostRights {
+        self.model.as_ref().map_or_else(
+            || PostRights {
+                react: true,
+                ..PostRights::default()
+            },
+            |model| PostRights {
+                delete_others: model.delete_others,
+                move_thread: model.rights.move_thread,
+                react: !model.rights.no_reactions,
+                flag: model.rights.flag,
+            },
+        )
+    }
+
     fn shown_post(&self, id: &str) -> Option<&Post> {
         self.model.as_ref()?.posts.iter().find(|post| post.id == id)
     }
@@ -3099,7 +3295,11 @@ impl ChannelView {
     /// Replaces a post the server changed (edit, reaction, pin) in place.
     pub fn update_post(&mut self, post: Post, cx: &mut Context<Self>) {
         let id = post.id.clone();
+        let counting = matches!(post.burn, Some(Burn::Revealed { .. }));
         self.mutate_post(&id, |current| *current = post, cx);
+        if counting {
+            self.watch_burns(cx);
+        }
     }
 
     /// Removes a post the server deleted. Only its rows leave the list, so
@@ -3953,9 +4153,11 @@ impl ChannelView {
             return;
         };
         let priority = self.take_priority(cx);
+        let burn = std::mem::take(&mut self.burn) && self.may_burn(cx);
         self.pending_seq += 1;
         let last = model.posts.last();
         let post = Post {
+            burn: burn.then_some(Burn::Mine),
             webhook: None,
             tag: None,
             author_status: None,
@@ -3979,6 +4181,7 @@ impl ChannelView {
             pinned: false,
             status: PostStatus::Pending,
             replies: None,
+            follow_message: None,
             root_id: "".into(),
             reply_to: None,
             files,
@@ -4010,6 +4213,7 @@ impl ChannelView {
             files: file_ids,
             unfurl,
             priority,
+            burn,
         });
     }
 
@@ -4359,6 +4563,9 @@ impl ChannelView {
     }
 
     fn toggle_reaction(&mut self, id: SharedString, emoji: SharedString, cx: &mut Context<Self>) {
+        if !self.may_react() {
+            return;
+        }
         let mine = self.shown_post(&id).is_some_and(|post| {
             post.reactions
                 .iter()
@@ -4532,7 +4739,7 @@ impl ChannelView {
         let Some(post) = self.shown_post(id).cloned() else {
             return;
         };
-        let delete_others = self.model.as_ref().is_some_and(|model| model.delete_others);
+        let delete_others = self.post_rights();
         let items = match menu {
             PostMenu::More => Self::more_items_for(&post, self.away, delete_others, cx),
             PostMenu::Context => Self::context_items_for(&post, self.away, delete_others, cx),
@@ -4545,17 +4752,21 @@ impl ChannelView {
     fn more_items_for(
         post: &Post,
         away: bool,
-        delete_others: bool,
+        rights: PostRights,
         cx: &Context<Self>,
     ) -> Vec<MenuItem> {
         let view = cx.entity().downgrade();
         let id = post.id.clone();
         let act = |name: &'static str, label: SharedString, run: MenuAction| {
             let view = view.clone();
-            MenuItem::new(
+            let item = MenuItem::new(
                 gpui_kit::ElementId::Name(format!("post.menu.{name}").into()),
                 label,
-            )
+            );
+            match menu_key(name) {
+                Some(key) => item.shortcut(key),
+                None => item,
+            }
             .on_click(move |_, window, cx| {
                 view.update(cx, |this, cx| run(this, window, cx)).ok();
             })
@@ -4628,15 +4839,18 @@ impl ChannelView {
             t!("chan-forward"),
             Box::new(move |_, _, cx| cx.emit(ChannelEvent::Forward(forward_id.clone()))),
         )];
-        if let Some(replies) = &post.replies {
+        let follow_label = match (&post.replies, post.follow_message) {
+            (Some(replies), _) if replies.following => Some(t!("chan-unfollow-thread")),
+            (Some(_), _) => Some(t!("chan-follow-thread")),
+            (None, Some(true)) => Some(t!("chan-unfollow-message")),
+            (None, Some(false)) => Some(t!("chan-follow-message")),
+            (None, None) => None,
+        };
+        if let Some(label) = follow_label {
             let follow_id = id.clone();
             items.push(act(
                 "follow",
-                if replies.following {
-                    t!("chan-unfollow-thread")
-                } else {
-                    t!("chan-follow-thread")
-                },
+                label,
                 Box::new(move |this, _, cx| this.toggle_follow(follow_id.clone(), cx)),
             ));
         }
@@ -4712,15 +4926,23 @@ impl ChannelView {
                     Box::new(move |this, _, cx| this.toggle_pin(id.clone(), cx)),
                 )
             },
-            {
-                let id = id.clone();
-                act(
-                    "copy-link",
-                    t!("chan-copy-link"),
-                    Box::new(move |_, _, cx| cx.emit(ChannelEvent::CopyLink(id.clone()))),
-                )
-            },
         ]);
+        if rights.move_thread && post.kind == PostKind::Regular {
+            let id = id.clone();
+            items.push(act(
+                "move",
+                t!("chan-move-thread"),
+                Box::new(move |_, _, cx| cx.emit(ChannelEvent::MoveThread(id.clone()))),
+            ));
+        }
+        items.extend([{
+            let id = id.clone();
+            act(
+                "copy-link",
+                t!("chan-copy-link"),
+                Box::new(move |_, _, cx| cx.emit(ChannelEvent::CopyLink(id.clone()))),
+            )
+        }]);
         let root = (!post.root_id.is_empty()).then_some(&post.root_id);
         items.extend(crate::apps::post_menu_items(
             &view,
@@ -4739,7 +4961,22 @@ impl ChannelView {
             ));
         }
         items.extend(copy_items);
-        if deletable(post, away, delete_others) {
+        if rights.flag && post.kind == PostKind::Regular && post.status == PostStatus::Sent {
+            let target = crate::flag::FlagTarget {
+                post: id.clone(),
+                author: post.author.clone(),
+                body: post.body.clone(),
+            };
+            items.push(
+                act(
+                    "flag",
+                    t!("chan-flag"),
+                    Box::new(move |_, _, cx| cx.emit(ChannelEvent::Flag(target.clone()))),
+                )
+                .destructive(),
+            );
+        }
+        if deletable(post, away, rights.delete_others) {
             let delete_id = id.clone();
             items.push(
                 act(
@@ -4760,21 +4997,25 @@ impl ChannelView {
     fn context_items_for(
         post: &Post,
         away: bool,
-        delete_others: bool,
+        rights: PostRights,
         cx: &Context<Self>,
     ) -> Vec<MenuItem> {
         // The server does not have it yet: nothing to reply to or react to.
         if post.status != PostStatus::Sent {
-            return Self::more_items_for(post, away, delete_others, cx);
+            return Self::more_items_for(post, away, rights, cx);
         }
         let view = cx.entity().downgrade();
         let id = post.id.clone();
         let act = |name: &'static str, label: SharedString, run: MenuAction| {
             let view = view.clone();
-            MenuItem::new(
+            let item = MenuItem::new(
                 gpui_kit::ElementId::Name(format!("post.context.{name}").into()),
                 label,
-            )
+            );
+            match menu_key(name) {
+                Some(key) => item.shortcut(key),
+                None => item,
+            }
             .on_click(move |_, window, cx| {
                 view.update(cx, |this, cx| run(this, window, cx)).ok();
             })
@@ -4796,7 +5037,8 @@ impl ChannelView {
                 }),
             ),
         ];
-        if crate::priority::Features::read(cx).can_react_anew(post.reactions.len()) {
+        if rights.react && crate::priority::Features::read(cx).can_react_anew(post.reactions.len())
+        {
             // The picker opens where the menu was, not at the composer.
             let view = view.clone();
             items.push(
@@ -4810,7 +5052,7 @@ impl ChannelView {
             );
         }
         items.push(MenuItem::separator());
-        items.extend(Self::more_items_for(post, away, delete_others, cx));
+        items.extend(Self::more_items_for(post, away, rights, cx));
         items
     }
 
@@ -5106,7 +5348,12 @@ impl ChannelView {
             .update(cx, |menu, cx| menu.set_items(items, cx));
     }
 
-    fn edit_channel(&mut self, field: ChannelField, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn edit_channel(
+        &mut self,
+        field: ChannelField,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(model) = self.model.as_ref() else {
             return;
         };
@@ -5337,6 +5584,66 @@ impl ChannelView {
         })
     }
 
+    /// The channel's banner (Enterprise Advanced) under its header: one
+    /// line in the admin's color, with black or white text, whichever
+    /// reads on it, as the official client draws it. Its links open.
+    fn banner(channel: &ChannelModel, cx: &mut Context<Self>) -> Option<gpui_kit::AnyElement> {
+        let (text, color) = channel.banner.as_ref()?;
+        let theme = UiTheme::read(cx).clone();
+        let background = crate::mattermost_theme::parse_color(color)?;
+        let luminance = 0.299 * background.r + 0.587 * background.g + 0.114 * background.b;
+        let foreground: gpui_kit::Hsla = if luminance > 0.5 {
+            gpui_kit::black()
+        } else {
+            gpui_kit::white()
+        };
+        let (plain, links) = crate::main_window::announcement_text(text);
+        let underline = gpui_kit::HighlightStyle {
+            underline: Some(gpui_kit::UnderlineStyle {
+                thickness: gpui_kit::px(1.),
+                color: Some(foreground),
+                wavy: false,
+            }),
+            ..Default::default()
+        };
+        let ranges: Vec<_> = links.iter().map(|(range, _)| range.clone()).collect();
+        let urls: Vec<SharedString> = links.into_iter().map(|(_, url)| url.into()).collect();
+        let view = cx.entity().downgrade();
+        let body = gpui_kit::InteractiveText::new(
+            "channel.banner.text",
+            gpui_kit::StyledText::new(plain)
+                .with_highlights(ranges.iter().map(|range| (range.clone(), underline))),
+        )
+        .on_click(ranges, move |index, _, cx| {
+            if let Some(url) = urls.get(index).cloned() {
+                view.update(cx, |_, cx| cx.emit(ChannelEvent::OpenLink(url)))
+                    .ok();
+            }
+        });
+        let full = text.clone();
+        Some(
+            div()
+                .id("channel.banner")
+                .flex_shrink_0()
+                .w_full()
+                .px(scaled(&theme, metrics::GUTTER))
+                .py(theme.space(1.5))
+                .flex()
+                .justify_center()
+                .bg(background)
+                .text_color(foreground)
+                .type_style(style::UI_STRONG, &theme)
+                .child(div().min_w_0().truncate().child(body))
+                .map(|banner| {
+                    use crate::ui::tooltip::AnchoredTooltip as _;
+                    banner.anchored_tooltip(move |_, cx| {
+                        crate::ui::tooltip::text_tooltip(full.clone(), cx)
+                    })
+                })
+                .into_any_element(),
+        )
+    }
+
     /// What an archived channel shows in place of the composer (#965):
     /// that it is archived, and Unarchive for those who may.
     fn archived_note(channel: &ChannelModel, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -5356,6 +5663,8 @@ impl ChannelView {
             .child(
                 lucide(if channel.archived {
                     LucideIcon::Archive
+                } else if channel.rights.read_only && !channel.deactivated {
+                    LucideIcon::Lock
                 } else {
                     LucideIcon::UserX
                 })
@@ -5370,6 +5679,8 @@ impl ChannelView {
                     .text_color(theme.colors.foreground)
                     .child(if channel.archived {
                         t!("chan-archived-note")
+                    } else if channel.rights.read_only && !channel.deactivated {
+                        t!("chan-read-only-note")
                     } else {
                         t!("chan-deactivated-note")
                     }),
@@ -5589,11 +5900,30 @@ impl ChannelView {
                                     .type_style(style::TITLE, &theme)
                                     .text_color(theme.colors.foreground)
                                     .children(person_avatar)
-                                    .children(kind_icon.map(|glyph| {
+                                    .children(kind_icon.filter(|_| !channel.shared).map(|glyph| {
                                         lucide(glyph)
                                             .size(scaled(&theme, metrics::ICON))
                                             .text_color(muted)
                                     }))
+                                    .when(channel.shared && kind_icon.is_some(), |title| {
+                                        use crate::ui::tooltip::AnchoredTooltip as _;
+                                        title.child(
+                                            div()
+                                                .id("channel.header.shared")
+                                                .flex()
+                                                .child(
+                                                    lucide(LucideIcon::Blend)
+                                                        .size(scaled(&theme, metrics::ICON))
+                                                        .text_color(muted),
+                                                )
+                                                .anchored_tooltip(|_, cx| {
+                                                    crate::ui::tooltip::text_tooltip(
+                                                        t!("chan-shared"),
+                                                        cx,
+                                                    )
+                                                }),
+                                        )
+                                    })
                                     .child(channel.name.clone())
                                     .children(person_tag)
                                     .child(
@@ -5896,8 +6226,14 @@ impl ChannelView {
         cx: &mut Context<Self>,
     ) -> gpui_kit::AnyElement {
         if let Some(webhook) = &post.webhook {
-            let id = format!("post.{id}.avatar").into();
-            return crate::webhooks::avatar(id, webhook, &post.author, cx);
+            let avatar_id = format!("post.{id}.avatar").into();
+            let avatar = crate::webhooks::avatar(avatar_id, webhook, &post.author, cx);
+            return match profile {
+                Some(profile) => {
+                    Self::webhook_popover(&id, "avatar", post, webhook, avatar, profile, card, cx)
+                }
+                None => avatar,
+            };
         }
         let initial: String = post.author.chars().take(1).collect();
         let avatar = crate::avatars::with_picture(
@@ -5941,13 +6277,26 @@ impl ChannelView {
         card: usize,
         cx: &mut Context<Self>,
     ) -> Option<gpui_kit::AnyElement> {
-        if post.webhook.is_some() {
+        if let Some(webhook) = &post.webhook {
+            let name = match profile {
+                Some(profile) => Self::webhook_popover(
+                    id,
+                    "author",
+                    post,
+                    webhook,
+                    post.author.clone(),
+                    profile,
+                    card,
+                    cx,
+                ),
+                None => post.author.clone().into_any_element(),
+            };
             return Some(
                 div()
                     .flex()
                     .items_center()
                     .gap(UiTheme::read(cx).space(1.5))
-                    .child(post.author.clone())
+                    .child(name)
                     .child(crate::profile::author_tag(
                         crate::profile::AuthorTag::Bot,
                         cx,
@@ -6020,6 +6369,41 @@ impl ChannelView {
         .into_any_element()
     }
 
+    /// `trigger` wrapped in a webhook post's card, which names the person
+    /// who made the integration (`profile`) rather than offering to message
+    /// them, as the webapp's does.
+    #[allow(clippy::too_many_arguments)]
+    fn webhook_popover(
+        id: &SharedString,
+        slot: &str,
+        post: &Post,
+        webhook: &crate::webhooks::Webhook,
+        trigger: impl IntoElement,
+        profile: &UserProfile,
+        card: usize,
+        _cx: &mut Context<Self>,
+    ) -> gpui_kit::AnyElement {
+        let (card_id, webhook, name, creator) = (
+            id.clone(),
+            webhook.clone(),
+            post.author.clone(),
+            profile.username.clone(),
+        );
+        let popover = hover_popover(
+            gpui_kit::ElementId::Name(format!("post.{id}.{slot}.{card}").into()),
+            post.author.clone(),
+        )
+        .trigger(trigger)
+        .content(move |_, cx| crate::webhooks::card(&card_id, &webhook, &name, &creator, cx));
+        div()
+            .id(gpui_kit::ElementId::Name(
+                format!("post.{id}.{slot}.click").into(),
+            ))
+            .on_click(|_, _, cx| cx.stop_propagation())
+            .child(popover)
+            .into_any_element()
+    }
+
     /// `trigger` wrapped in the author's profile card: resting on it opens
     /// the card, and a click or Enter pins it (gpuicn's hover popover,
     /// #118). `slot` keeps the avatar's card and the name's apart.
@@ -6040,8 +6424,13 @@ impl ChannelView {
         )
         .trigger(trigger)
         .content(move |_, cx| {
-            let (message_view, mention_view, view_view, add_view) =
-                (view.clone(), view.clone(), view.clone(), view.clone());
+            let (message_view, mention_view, view_view, add_view, status_view) = (
+                view.clone(),
+                view.clone(),
+                view.clone(),
+                view.clone(),
+                view.clone(),
+            );
             let (message_profile, mention_profile, view_profile, add_profile) = (
                 profile.clone(),
                 profile.clone(),
@@ -6049,6 +6438,13 @@ impl ChannelView {
                 profile.clone(),
             );
             let own = profile.own;
+            if profile.attributes.is_none() {
+                let (view, user_id) = (view.clone(), profile.user_id.clone());
+                cx.defer(move |cx| {
+                    view.update(cx, |_, cx| cx.emit(ChannelEvent::ProfileShown(user_id)))
+                        .ok();
+                });
+            }
             // Each action closes the card by giving it a fresh id.
             let close = |this: &mut Self, cx: &mut Context<Self>| {
                 this.profile_cards += 1;
@@ -6097,6 +6493,12 @@ impl ChannelView {
                             })
                             .ok();
                     })),
+                    on_set_status: own.then(|| -> crate::profile::ProfileAction {
+                        Box::new(move |window, cx| {
+                            status_view.update(cx, |this, cx| close(this, cx)).ok();
+                            window.dispatch_action(Box::new(crate::profile::SetStatus), cx);
+                        })
+                    }),
                     on_add_to_channel: (!own).then(|| -> crate::profile::ProfileAction {
                         Box::new(move |_, cx| {
                             let event = ChannelEvent::AddToChannel(add_profile.clone());
@@ -6128,7 +6530,7 @@ impl ChannelView {
         profile: Option<&UserProfile>,
         editor: Option<&crate::post_row::EditBox>,
         highlight: MessageHighlight,
-        (away, previews_collapsed, profile_card): (bool, bool, usize),
+        (away, previews_collapsed, profile_card, no_reactions): (bool, bool, usize, bool),
         menus: &crate::interactive::Menus,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
@@ -6154,7 +6556,7 @@ impl ChannelView {
                 editor,
                 above_body,
                 embeds: Some((menus, previews_collapsed)),
-                reactable: true,
+                reactable: !no_reactions,
             },
             cx,
         )
@@ -6482,10 +6884,13 @@ impl ChannelView {
     }
 
     fn toggle_follow(&mut self, id: SharedString, cx: &mut Context<Self>) {
-        let following_now = self
-            .shown_post(&id)
-            .and_then(|post| post.replies.as_ref())
-            .is_some_and(|summary| summary.following);
+        let following_now = self.shown_post(&id).is_some_and(|post| {
+            post.replies
+                .as_ref()
+                .map_or(post.follow_message == Some(true), |summary| {
+                    summary.following
+                })
+        });
         if self.refused_offline(
             if following_now {
                 "unfollow thread" // i18n-ignore: an offline key
@@ -6503,6 +6908,9 @@ impl ChannelView {
                 if let Some(summary) = post.replies.as_mut() {
                     summary.following = !summary.following;
                     following = Some(summary.following);
+                } else if let Some(follows) = post.follow_message.as_mut() {
+                    *follows = !*follows;
+                    following = Some(*follows);
                 }
             },
             cx,
@@ -6554,9 +6962,18 @@ impl ChannelView {
                     }
                     Some(Row::Post(post)) => {
                         let post = &channel.posts[*post];
-                        let profile = profiles
-                            .get(&post.author)
-                            .and_then(|&at| channel.profiles.get(at));
+                        // A webhook posts under its own name; its card
+                        // names the person who made it.
+                        let profile = if post.webhook.is_some() {
+                            channel
+                                .profiles
+                                .iter()
+                                .find(|profile| profile.user_id == post.author_id)
+                        } else {
+                            profiles
+                                .get(&post.author)
+                                .and_then(|&at| channel.profiles.get(at))
+                        };
                         view.update(cx, |this, cx| {
                             let editor = this
                                 .editing
@@ -6579,7 +6996,12 @@ impl ChannelView {
                                 profile,
                                 editor.as_ref(),
                                 highlight,
-                                (away, previews_collapsed, this.profile_cards),
+                                (
+                                    away,
+                                    previews_collapsed,
+                                    this.profile_cards,
+                                    !this.may_react(),
+                                ),
                                 &this.action_menus,
                                 cx,
                             )
@@ -6786,7 +7208,7 @@ impl ChannelView {
                 style::tipped_when(
                     !picker_open,
                     "composer.emoji.tip",
-                    t!("chan-emoji"),
+                    actions::tooltip_text(&t!("chan-emoji"), "Emoji picker"),
                     emoji_tool,
                 )
                 .into_any_element()
@@ -6840,11 +7262,26 @@ impl ChannelView {
                 this.previewing = !this.previewing;
                 cx.notify();
             }))
+            .on_action(
+                cx.listener(|this, _: &actions::ToggleEmojiPicker, window, cx| {
+                    let features = crate::priority::Features::read(cx);
+                    if features.no_emoji_picker && !features.gifs {
+                        return;
+                    }
+                    if this.picker_open {
+                        this.close_picker(window, cx);
+                    } else {
+                        this.open_picker(None, cx);
+                    }
+                }),
+            )
+            .on_action(|_: &actions::ToggleFormatting, _, cx| format_bar::toggle_format_bar(cx))
             .flex_shrink_0()
             .px(scaled(&theme, metrics::GUTTER))
             .pt(theme.space(1.))
             .children(self.scheduled_hint(cx))
             .children(self.priority_tag(cx))
+            .children(self.burn_tag(cx))
             .children(link_preview)
             .children(tray)
             .children(self.format_bar(cx))
@@ -6894,11 +7331,14 @@ impl ChannelView {
                     ))
                     .child(style::tipped(
                         "composer.formatting.tip",
-                        if format_bar {
-                            t!("chan-hide-formatting")
-                        } else {
-                            t!("chan-show-formatting")
-                        },
+                        actions::tooltip_text(
+                            &if format_bar {
+                                t!("chan-hide-formatting")
+                            } else {
+                                t!("chan-show-formatting")
+                            },
+                            "Formatting bar",
+                        ),
                         tool(
                             "composer.formatting",
                             if format_bar {
@@ -6942,6 +7382,7 @@ impl ChannelView {
                         ),
                     ))
                     .children(self.priority_button(cx))
+                    .children(self.burn_button(cx))
                     .child(div().flex_1())
                     .children(counter)
                     .children(self.schedule_button(cx))
@@ -7203,12 +7644,13 @@ impl Render for ChannelView {
                 let header = self.header(&channel, cx);
                 crate::chrome::frame("channel.header", self.chrome, header, window, cx)
             })
+            .children(Self::banner(&channel, cx))
             .when(self.bookmarks.read(cx).shows(&channel.id), |view| {
                 view.child(self.bookmarks.clone())
             })
             .child(div().flex_1().min_h_0().child(body))
             .map(|view| {
-                if channel.archived || channel.deactivated {
+                if channel.archived || channel.deactivated || channel.rights.read_only {
                     view.child(Self::archived_note(&channel, cx))
                 } else {
                     view.child(centered_row(
@@ -7924,6 +8366,7 @@ mod tests {
     #[test]
     fn at_suggestions_sit_under_mattermosts_headings() {
         let person = |name: &str| UserProfile {
+            attributes: None,
             user_id: name.into(),
             username: name.into(),
             display_name: name.into(),
@@ -7994,6 +8437,7 @@ mod tests {
             ..Default::default()
         };
         let profile = |format| UserProfile {
+            attributes: None,
             user_id: "u1".into(),
             username: "ada".into(),
             display_name: crate::transcript::display_name_as(&user, format).into(),
@@ -8095,6 +8539,7 @@ mod tests {
 
     fn post(id: &str, day: &str) -> Post {
         Post {
+            burn: None,
             webhook: None,
             tag: None,
             author_status: None,
@@ -8117,6 +8562,7 @@ mod tests {
             pinned: false,
             status: PostStatus::Sent,
             replies: None,
+            follow_message: None,
             root_id: "".into(),
             reply_to: None,
             files: vec![],
@@ -8179,6 +8625,7 @@ mod tests {
             crate::settings::SettingsStore::init(None, cx);
         });
         let person = |name: &str| UserProfile {
+            attributes: None,
             user_id: name.to_owned().into(),
             username: name.to_owned().into(),
             display_name: name.to_owned().into(),
@@ -8201,6 +8648,8 @@ mod tests {
             offline: false,
             archived: false,
             deactivated: false,
+            banner: None,
+            shared: false,
             loading: false,
             max_post_size: DEFAULT_MAX_POST_SIZE,
             profiles: vec![person("grace")],
@@ -8297,6 +8746,8 @@ mod tests {
             offline: false,
             archived: false,
             deactivated: false,
+            banner: None,
+            shared: false,
             loading: false,
             max_post_size: DEFAULT_MAX_POST_SIZE,
             profiles: vec![],
@@ -8392,6 +8843,8 @@ mod tests {
             offline: true,
             archived: false,
             deactivated: false,
+            banner: None,
+            shared: false,
             loading: false,
             max_post_size: DEFAULT_MAX_POST_SIZE,
             profiles: vec![],
@@ -8512,6 +8965,8 @@ mod tests {
             offline: false,
             archived: false,
             deactivated: false,
+            banner: None,
+            shared: false,
             loading: false,
             max_post_size: DEFAULT_MAX_POST_SIZE,
             profiles: vec![],
@@ -8609,6 +9064,8 @@ mod tests {
             offline: false,
             archived: false,
             deactivated: false,
+            banner: None,
+            shared: false,
             loading: false,
             max_post_size: DEFAULT_MAX_POST_SIZE,
             profiles: vec![],
@@ -8685,6 +9142,8 @@ mod tests {
             offline: false,
             archived: false,
             deactivated: false,
+            banner: None,
+            shared: false,
             purpose: None,
             created: None,
             person: None,
@@ -8751,6 +9210,8 @@ mod tests {
             offline: false,
             archived: false,
             deactivated: false,
+            banner: None,
+            shared: false,
             loading: false,
             max_post_size: DEFAULT_MAX_POST_SIZE,
             rights: crate::channel::ChannelRights {
@@ -8865,6 +9326,8 @@ mod tests {
             offline: false,
             archived: false,
             deactivated: false,
+            banner: None,
+            shared: false,
             loading: false,
             max_post_size: DEFAULT_MAX_POST_SIZE,
             profiles: vec![],
@@ -8944,6 +9407,8 @@ mod tests {
             offline: false,
             archived: false,
             deactivated: false,
+            banner: None,
+            shared: false,
             purpose: None,
             created: None,
             person: None,

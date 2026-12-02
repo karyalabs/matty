@@ -59,6 +59,11 @@ pub(crate) trait PostHost: Sized + 'static {
         at: Option<Point<Pixels>>,
         cx: &mut Context<Self>,
     );
+    /// Whether the user may react to posts here; a moderated channel can
+    /// take that away.
+    fn may_react(&self) -> bool {
+        true
+    }
     /// Whether the pane's post menu or a post's reaction picker is open,
     /// which hides the toolbar's tooltips so they don't sit over it.
     fn post_menu_open(&self, cx: &App) -> bool;
@@ -96,6 +101,11 @@ pub(crate) trait PostHost: Sized + 'static {
         window: &mut Window,
         cx: &mut Context<Self>,
     );
+    /// Reveals a burn-on-read post, which starts its countdown.
+    fn reveal_post(&mut self, id: SharedString, cx: &mut Context<Self>);
+    /// Asks to burn a burn-on-read post now: for the reader, or for
+    /// everyone when `mine`.
+    fn burn_post_now(&mut self, id: SharedString, mine: bool, cx: &mut Context<Self>);
     /// Opens a post the client can't draw in the browser.
     fn open_in_browser(&mut self, post: SharedString, cx: &mut Context<Self>);
     /// Opens the image viewer at a post's `index`th file image.
@@ -120,6 +130,8 @@ pub(crate) trait PostHost: Sized + 'static {
     fn run_post_action(&mut self, choice: ActionChoice, cx: &mut Context<Self>);
     /// Shows a quoted post in its channel.
     fn jump_to_post(&mut self, channel: SharedString, post: SharedString, cx: &mut Context<Self>);
+    /// Takes the link preview off the user's own post `post`.
+    fn remove_link_preview(&mut self, post: SharedString, cx: &mut Context<Self>);
     /// Collapses or expands a post's link previews.
     fn collapse_post_previews(
         &mut self,
@@ -301,6 +313,23 @@ pub(crate) fn post_message<H: PostHost>(
     }
     for marker in post_markers(post, &theme) {
         row = row.header_child(marker);
+    }
+    if let Some(burn) = post.burn {
+        let (burn_view, burn_id) = (view.clone(), id.clone());
+        let mine = burn == crate::channel::Burn::Mine;
+        if let Some(chip) = crate::burn::chip(
+            element_id::<H>(&id, "burn-chip"),
+            burn,
+            crate::channel::now_ms(),
+            move |_, cx| {
+                with(&burn_view, cx, |this, cx| {
+                    this.burn_post_now(burn_id.clone(), mine, cx)
+                })
+            },
+            cx,
+        ) {
+            row = row.header_child(chip);
+        }
     }
     if post.edited && !edited_in_text(post, cx) && parts.editor.is_none() {
         let (history, history_id) = (view.clone(), id.clone());
@@ -507,6 +536,17 @@ fn body<H: PostHost>(
     if let PostKind::Unsupported(_) = &post.kind {
         return unsupported_card(view, id, cx).into_any_element();
     }
+    if post.burn == Some(crate::channel::Burn::Concealed) {
+        let (view, reveal) = (view.clone(), id.clone());
+        return crate::burn::concealed(
+            element_id::<H>(id, "burn"),
+            element_id::<H>(id, "reveal"),
+            &post.author,
+            crate::priority::Features::read(cx).burn_on_read,
+            move |_, cx| with(&view, cx, |this, cx| this.reveal_post(reveal.clone(), cx)),
+            cx,
+        );
+    }
     let link_view = view.clone();
     let (menu_view, menu_id) = (view.clone(), id.clone());
     let link_menu: crate::links::LinkMenu = std::sync::Arc::new(move |url, at, window, cx| {
@@ -601,6 +641,14 @@ fn embeds<H: PostHost>(
     let (image_view, image_post) = (view.clone(), post.clone());
     let jump_view = view.clone();
     let action_view = view.clone();
+    let remove = (post.mine && post.status == crate::channel::PostStatus::Sent).then(|| {
+        let (remove_view, remove_id) = (view.clone(), id.clone());
+        Rc::new(move |_: &mut Window, cx: &mut App| {
+            with(&remove_view, cx, |this, cx| {
+                this.remove_link_preview(remove_id.clone(), cx)
+            })
+        }) as crate::embeds::RemoveHandler
+    });
     crate::embeds::post_embeds(
         &id,
         &post.embeds,
@@ -621,6 +669,7 @@ fn embeds<H: PostHost>(
                 this.jump_to_post(channel, post, cx)
             })
         }),
+        remove,
         (
             menus,
             Rc::new(move |choice, _, cx| {
@@ -667,6 +716,7 @@ pub(crate) fn hover_actions<H: PostHost>(
     let menu_open = view
         .upgrade()
         .is_some_and(|host| host.read(cx).post_menu_open(cx));
+    let may_react = view.upgrade().is_none_or(|host| host.read(cx).may_react());
     let ephemeral = post.status == PostStatus::Ephemeral;
     let sent = post.status == PostStatus::Sent;
     let tipped = |part: &str, label: SharedString, icon: LucideIcon, cx: &App| {
@@ -708,7 +758,8 @@ pub(crate) fn hover_actions<H: PostHost>(
         );
         let (react_view, react_id) = (view.clone(), id.clone());
         let selector = format!("{}.{id}.react", H::PREFIX);
-        let picker = crate::priority::Features::read(cx).can_react_anew(post.reactions.len());
+        let picker =
+            may_react && crate::priority::Features::read(cx).can_react_anew(post.reactions.len());
         actions = actions
             // Quick reactions add emoji the post may not have yet.
             .when(picker, |actions| actions.children(quick))

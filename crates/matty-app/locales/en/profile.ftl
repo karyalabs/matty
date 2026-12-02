@@ -13,12 +13,15 @@ profile-email-send = Email { $email }
 profile-message = Message
 profile-mention = Mention
 profile-message-yourself = Send yourself a message
+# On your own card when you have no custom status.
+profile-set-status = Set a status
 # The profile card's accessible name.
 profile-card-label = { $name }'s profile
 profile-view = View profile
 # Picks a channel for the person on the card to join.
 profile-add-to-channel = Add to channel
 profile-role-system-admin = System Admin
+profile-role-team-admin = Team Admin
 profile-role-channel-admin = Channel Admin
 profile-position = Position
 profile-time-zone = Time zone
@@ -35,6 +38,8 @@ profile-username-start = Start with a lowercase letter.
 profile-username-characters = Use lowercase letters, digits, '.', '-' or '_'.
 profile-email = Email
 profile-email-hint = Where notifications and password resets go.
+# The email of someone who signs in through GitLab, LDAP or another service.
+profile-email-sso = You sign in through { $service }, so your email can't be changed here. Email notifications go to this address.
 profile-email-confirm = Confirm the change with your current password.
 profile-email-invalid = Enter an email address, such as ada@example.com.
 profile-current-password = Current password
@@ -48,3 +53,5 @@ profile-picture-unreadable = Couldn't read that file.
 profile-cancel = Cancel
 profile-save = Save
 profile-save-failed = Couldn't save your profile: { $error }
+# The card a webhook post's name opens, naming who made the integration.
+webhook-made-by = This post was created by an integration from @{ $username }

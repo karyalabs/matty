@@ -68,16 +68,69 @@ const CHANNEL_WIDE_ASK_ABOVE: usize = 5;
 /// Whether `text` says @all, @channel or @here outside code, as the web
 /// app's `containsAtChannel` reads it.
 pub(crate) fn mentions_channel_wide(text: &str) -> bool {
+    outside_code(text).any(channel_wide_in)
+}
+
+/// The parts of `text` outside code fences and code spans.
+fn outside_code(text: &str) -> impl Iterator<Item = &str> {
     let mut in_fence = false;
-    text.lines().any(|line| {
-        if line.trim_start().starts_with("```") {
-            in_fence = !in_fence;
-            return false;
+    text.lines()
+        .filter(move |line| {
+            if line.trim_start().starts_with("```") {
+                in_fence = !in_fence;
+                return false;
+            }
+            !in_fence
+        })
+        .flat_map(|line| line.split('`').step_by(2))
+}
+
+/// The `@handles` in `text` outside code, lowercase and each once, as
+/// group mentions are written: letters, digits, `.`, `-` and `_`, less a
+/// sentence's closing dot.
+fn mentioned_handles(text: &str) -> Vec<String> {
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    let handle = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_');
+    let mut found: Vec<String> = Vec::new();
+    for part in outside_code(text) {
+        for (at, _) in part.match_indices('@') {
+            if part[..at].chars().next_back().is_some_and(word) {
+                continue;
+            }
+            let rest = &part[at + 1..];
+            let end = rest.find(|c: char| !handle(c)).unwrap_or(rest.len());
+            let name = rest[..end].trim_end_matches('.').to_lowercase();
+            if !name.is_empty() && !found.contains(&name) {
+                found.push(name);
+            }
         }
-        if in_fence {
-            return false;
-        }
-        line.split('`').step_by(2).any(channel_wide_in)
+    }
+    found
+}
+
+/// The groups `text` mentions, and how many people they have between
+/// them, when that is more than Mattermost sends without asking.
+fn groups_to_ask_about(
+    text: &str,
+    groups: &[matty_api::models::Group],
+) -> Option<(Vec<String>, i64)> {
+    let mentioned: Vec<&matty_api::models::Group> = mentioned_handles(text)
+        .iter()
+        .filter_map(|handle| {
+            groups
+                .iter()
+                .find(|group| group.name.eq_ignore_ascii_case(handle))
+        })
+        .collect();
+    let members: i64 = mentioned.iter().map(|group| group.member_count).sum();
+    (members > CHANNEL_WIDE_ASK_ABOVE as i64).then(|| {
+        (
+            mentioned
+                .iter()
+                .map(|group| format!("@{}", group.name))
+                .collect(),
+            members,
+        )
     })
 }
 
@@ -98,14 +151,28 @@ fn channel_wide_in(text: &str) -> bool {
 }
 
 impl ChannelView {
-    /// Whether sending `text` here first asks "Notify everyone?" (#960).
+    /// Whether sending `text` here first asks "Notify everyone?" (#960),
+    /// or, as the web app does, before a mention of groups with more than
+    /// five people between them.
     pub(super) fn asks_channel_wide(&self, text: &str, cx: &Context<Self>) -> bool {
-        Features::read(cx).confirm_channel_wide
-            && self
+        if !Features::read(cx).confirm_channel_wide {
+            return false;
+        }
+        let rights = self
+            .model
+            .as_ref()
+            .map(|channel| channel.rights)
+            .unwrap_or_default();
+        // Mentions moderation took away notify nobody, so there is nothing
+        // to confirm, as in the official client.
+        if mentions_channel_wide(text) && !rights.no_channel_mentions {
+            return self
                 .model
                 .as_ref()
-                .is_some_and(|channel| channel.members > CHANNEL_WIDE_ASK_ABOVE)
-            && mentions_channel_wide(text)
+                .is_some_and(|channel| channel.members > CHANNEL_WIDE_ASK_ABOVE);
+        }
+        !rights.no_group_mentions
+            && groups_to_ask_about(text, crate::user_groups::UserGroups::read(cx)).is_some()
     }
 
     pub(super) fn channel_wide_dialog(
@@ -123,12 +190,32 @@ impl ChannelView {
         use gpui_kit::{ParentElement as _, Styled as _, div};
         let theme = UiTheme::read(cx).clone();
         let members = self.model.as_ref().map_or(0, |channel| channel.members);
+        let groups = self
+            .held_send
+            .as_ref()
+            .filter(|text| !mentions_channel_wide(text))
+            .and_then(|text| groups_to_ask_about(text, crate::user_groups::UserGroups::read(cx)));
+        let (title, description) = match groups {
+            Some((names, people)) => (
+                t!(
+                    "chan-groups-title",
+                    count = names.len(),
+                    mention = names.first().cloned().unwrap_or_default()
+                ),
+                t!(
+                    "chan-groups-description",
+                    mentions = names.join(", "),
+                    count = people
+                ),
+            ),
+            None => (
+                t!("chan-wide-title"),
+                t!("chan-wide-description", count = members),
+            ),
+        };
         let popup = dialog_popup("channel.wide.popup", t!("chan-wide-label"), cx)
-            .child(dialog_title("channel.wide.title", cx).child(t!("chan-wide-title")))
-            .child(
-                dialog_description("channel.wide.description", cx)
-                    .child(t!("chan-wide-description", count = members)),
-            )
+            .child(dialog_title("channel.wide.title", cx).child(title))
+            .child(dialog_description("channel.wide.description", cx).child(description))
             .child(
                 div()
                     .flex()
@@ -203,6 +290,61 @@ impl ChannelView {
         )
     }
 
+    /// Whether the next message here may be burn-on-read: the server has
+    /// them, and this is not a message to oneself or to a bot, which the
+    /// server refuses.
+    pub(super) fn may_burn(&self, cx: &Context<Self>) -> bool {
+        Features::read(cx).burn_on_read.is_some()
+            && self.model.as_ref().is_some_and(|model| {
+                model.person.as_ref().is_none_or(|person| {
+                    !person.own && person.tag != Some(crate::profile::AuthorTag::Bot)
+                })
+            })
+    }
+
+    /// The composer's burn-on-read button.
+    pub(super) fn burn_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let secs = Features::read(cx).burn_on_read?;
+        if !self.may_burn(cx) {
+            return None;
+        }
+        let view = cx.entity().downgrade();
+        Some(crate::burn::composer_button(
+            "composer.burn",
+            self.burn,
+            secs,
+            move |_, cx| {
+                view.update(cx, |this, cx| {
+                    this.burn = !this.burn;
+                    cx.notify();
+                })
+                .ok();
+            },
+            cx,
+        ))
+    }
+
+    /// "BURN ON READ (5m)" above the composer while it is on.
+    pub(super) fn burn_tag(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let secs = Features::read(cx).burn_on_read?;
+        if !self.burn || !self.may_burn(cx) {
+            return None;
+        }
+        let view = cx.entity().downgrade();
+        Some(crate::burn::composer_tag(
+            "composer.burn.chosen",
+            secs,
+            move |_, cx| {
+                view.update(cx, |this, cx| {
+                    this.burn = false;
+                    cx.notify();
+                })
+                .ok();
+            },
+            cx,
+        ))
+    }
+
     /// The chosen priority above the composer, with its remove button.
     pub(super) fn priority_tag(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let view = cx.entity().downgrade();
@@ -222,7 +364,12 @@ impl ChannelView {
 
     /// "Schedule message" beside Send: the presets and "Custom time…".
     pub(super) fn schedule_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        // A scheduled post goes as a regular one.
+        if self.burn {
+            return None;
+        }
         let view = cx.entity().downgrade();
+        let teammate = self.model.as_ref().and_then(|model| model.person.clone());
         crate::scheduled::composer_button(
             "composer.schedule",
             self.can_send() && self.draft_len > 0,
@@ -238,6 +385,7 @@ impl ChannelView {
                         })
                         .ok();
                     },
+                    teammate.as_deref(),
                     cx,
                 );
                 view.update(cx, |this, cx| this.open_menu(items, at, window, cx))
@@ -325,6 +473,30 @@ mod tests {
         assert!(!mentions_channel_wide("mail ada@all.example"));
         assert!(!mentions_channel_wide("run `@channel` here"));
         assert!(!mentions_channel_wide("```\n@all\n```"));
+    }
+
+    #[test]
+    fn group_mentions_ask_past_five_people() {
+        let group = |name: &str, member_count| matty_api::models::Group {
+            name: name.into(),
+            member_count,
+            allow_reference: true,
+            ..Default::default()
+        };
+        let groups = [group("design-team", 4), group("qa.leads", 3)];
+        assert_eq!(groups_to_ask_about("hi @design-team", &groups), None);
+        assert_eq!(
+            groups_to_ask_about("@Design-Team and @qa.leads.", &groups),
+            Some((vec!["@design-team".into(), "@qa.leads".into()], 7))
+        );
+        assert_eq!(
+            groups_to_ask_about("`@design-team` @qa.leads @qa.leads", &groups),
+            None
+        );
+        assert_eq!(
+            groups_to_ask_about("ada@design-team.example", &groups),
+            None
+        );
     }
     use super::*;
     use crate::priority::Level;
@@ -501,7 +673,8 @@ mod tests {
                 list.set_rows(
                     vec![crate::scheduled::Row {
                         post,
-                        place: "#general".into(),
+                        place: "general".into(),
+                        direct: false,
                     }],
                     cx,
                 );

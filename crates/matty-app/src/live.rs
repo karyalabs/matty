@@ -50,6 +50,12 @@ pub struct Live {
     /// (a live status change leaves it out), in milliseconds since the
     /// epoch.
     last_active: HashMap<String, i64>,
+    /// People's custom profile attributes, once loaded for their profile.
+    attributes: HashMap<String, Arc<[matty_api::models::ProfileAttribute]>>,
+    /// The people whose attributes were asked for, so each is asked once.
+    asked_attributes: std::cell::RefCell<std::collections::HashSet<String>>,
+    /// The license shows custom profile attributes.
+    profile_attributes: bool,
     /// The user's own status is Out of office, which holds notifications
     /// back like Do not disturb; the presence dot shows it as offline.
     out_of_office: bool,
@@ -70,6 +76,14 @@ pub struct Live {
     /// ([`Self::open_early`]), and what sync has sent of it so far.
     early: Option<Early>,
     max_post_size: Option<usize>,
+    /// Move Thread's settings, when the server has it on.
+    move_threads: Option<matty_api::capabilities::MoveThreads>,
+    /// The server has content flagging (licensed); each team turns it on.
+    content_flagging: bool,
+    /// What reporting asks, by team; none where it is off.
+    flagging: HashMap<String, Option<Arc<matty_api::models::FlagConfig>>>,
+    /// Teams already asked about.
+    asked_flagging: std::cell::RefCell<std::collections::HashSet<String>>,
     /// The thread in the right pane: its root, and its posts once sync
     /// has published them (root first).
     thread: Option<(String, Option<Arc<[matty_api::models::Post]>>)>,
@@ -96,12 +110,27 @@ pub struct Live {
     /// Whether unread channels gather in an Unreads section (#966), from
     /// the user's `sidebar_settings/show_unread_section`.
     unread_section: bool,
+    /// The account's own Unreads choice, if it made one.
+    unread_section_chosen: Option<bool>,
+    /// The server's default for accounts that never chose
+    /// (`ExperimentalGroupUnreadChannels`).
+    unread_section_default: bool,
     /// The channel opened while unread: it stays in Unreads, read, until
     /// another opens, as in the web app.
     kept_unread: Option<SharedString>,
     /// Whether joins and leaves show (#967), from the user's
     /// `advanced_settings/join_leave`.
     join_leave: bool,
+    /// The account's own join/leave choice, if it made one.
+    join_leave_chosen: Option<bool>,
+    /// The server's default for accounts that never chose
+    /// (`EnableJoinLeaveMessageByDefault`).
+    join_leave_default: bool,
+    /// The server shows guest tags (not `HideGuestTags`).
+    guest_tags: bool,
+    /// Each team's admins, once asked for, for the Team Admin tag on
+    /// profile cards; an empty set while the answer is on its way.
+    team_admins: HashMap<String, std::collections::HashSet<String>>,
     /// How people's names read (#156), from settings.
     names: crate::settings::NameFormat,
     /// Not connected: an open channel with no posts may just not be saved
@@ -174,6 +203,10 @@ pub struct Live {
     /// were asked for (#208).
     team_roles: Option<HashMap<String, matty_api::models::TeamMember>>,
     asked_team_roles: bool,
+    /// The server's name, for the terms of service.
+    site_name: SharedString,
+    /// The license shows channel banners.
+    channel_banners: bool,
     /// Images from outside the server, in cards and inline, shared with
     /// the views (#159).
     remote_images: crate::remote_images::RemoteImages,
@@ -304,6 +337,14 @@ pub struct Update {
     pub remote_image: Option<String>,
     /// The user's signed-in sessions, for Security (#964).
     pub sessions: Option<std::sync::Arc<[matty_api::models::Session]>>,
+    /// The server's custom terms of service the user must accept before
+    /// going on, with the server's name; `Some(None)` once they have.
+    pub terms: Option<
+        Option<(
+            std::sync::Arc<matty_api::models::TermsOfService>,
+            SharedString,
+        )>,
+    >,
     /// Someone else removed you from a channel: its id, its name and theirs.
     pub removed_from: Option<(SharedString, SharedString, SharedString)>,
     /// How a password change went: `Ok`, or the server's reason.
@@ -377,6 +418,9 @@ pub struct Update {
     /// The people in the open channel's posts, or its members once they
     /// loaded.
     pub profiles: Option<Vec<UserProfile>>,
+    /// A person's profile once their custom attributes loaded, for the
+    /// right pane's profile.
+    pub profile_attributes: Option<UserProfile>,
     /// The ids of the open channel's admins, when its members loaded.
     pub admins: Option<Vec<SharedString>>,
     /// The people Add members offers for the open channel (#208).
@@ -900,6 +944,9 @@ impl Live {
                 switcher_rows: Default::default(),
                 presence: HashMap::new(),
                 last_active: HashMap::new(),
+                attributes: HashMap::new(),
+                asked_attributes: Default::default(),
+                profile_attributes: false,
                 out_of_office: false,
                 me: (account.user_id.clone(), account.username.clone()),
                 prefs: matty_notify::UserPrefs::from_props(&account.username, "", &HashMap::new()),
@@ -909,6 +956,10 @@ impl Live {
                 posts: None,
                 early: None,
                 max_post_size: None,
+                move_threads: None,
+                content_flagging: false,
+                flagging: HashMap::new(),
+                asked_flagging: Default::default(),
                 thread: None,
                 thread_pages: (false, false),
                 reply_roots: Arc::from([]),
@@ -918,9 +969,15 @@ impl Live {
                 link_previews: true,
                 dm_limit: DM_LIMIT,
                 unread_section: false,
+                unread_section_chosen: None,
+                unread_section_default: false,
                 kept_unread: None,
                 archived: HashMap::new(),
                 join_leave: true,
+                join_leave_chosen: None,
+                join_leave_default: true,
+                guest_tags: true,
+                team_admins: HashMap::new(),
                 names: crate::settings::NameFormat::default(),
                 offline: crate::offline(),
                 zone: crate::clock::zone(),
@@ -952,6 +1009,8 @@ impl Live {
                 asked_roles: std::collections::HashSet::new(),
                 team_roles: None,
                 asked_team_roles: false,
+                site_name: SharedString::default(),
+                channel_banners: false,
                 remote_images,
                 full_images: HashMap::new(),
                 avatars,
@@ -1275,6 +1334,7 @@ impl Live {
             collapsed_threads: self.threads_on.unwrap_or(false),
             names: self.names,
             join_leave: self.join_leave,
+            guest_tags: self.guest_tags,
         };
         let model =
             crate::transcript::channel_model(&row, Some(posts), &self.users, &viewer, None, &[]);
@@ -1293,6 +1353,7 @@ impl Live {
             collapsed_threads: self.threads_on.unwrap_or(false),
             names: self.names,
             join_leave: self.join_leave,
+            guest_tags: self.guest_tags,
         };
         let with_ephemeral = crate::interactive::with_ephemeral(
             self.posts.as_deref(),
@@ -1318,6 +1379,7 @@ impl Live {
             .as_ref()
             .and_then(|id| self.users.get(id.as_ref()))
             .is_some_and(|user| user.delete_at != 0);
+        model.banner = self.channel_banner();
         model.header = details.header;
         model.purpose = details.purpose;
         model.created = details.created;
@@ -1575,8 +1637,14 @@ impl Live {
     }
 
     /// The roles that decide what the user may do in the open channel:
-    /// their channel roles, `channel_user` (and `channel_admin`) from the
-    /// scheme, their team roles likewise, and their system roles.
+    /// their channel roles, their team roles with `team_user` (and
+    /// `team_admin`) from the scheme, and their system roles.
+    ///
+    /// A channel membership's roles already name its scheme's roles, and
+    /// a moderated channel's scheme has its own member role, so adding
+    /// `channel_user` too would grant what moderation took away (posting
+    /// in a read-only channel). Only a membership that names none falls
+    /// back to the default roles.
     fn role_names(&self) -> Vec<String> {
         let mut names: Vec<String> = Vec::new();
         let mut add = |name: &str| {
@@ -1585,9 +1653,11 @@ impl Live {
             }
         };
         if let Some(member) = &self.member {
-            add("channel_user");
-            if member.scheme_admin {
-                add("channel_admin");
+            if member.roles.trim().is_empty() {
+                add("channel_user");
+                if member.scheme_admin {
+                    add("channel_admin");
+                }
             }
             member.roles.split_whitespace().for_each(&mut add);
         }
@@ -1602,6 +1672,15 @@ impl Live {
             me.roles.split_whitespace().for_each(&mut add);
         }
         names
+    }
+
+    /// The open channel's team, once its channel loaded; empty for a
+    /// direct message.
+    fn open_team(&self) -> Option<&str> {
+        self.channel
+            .as_ref()
+            .map(|channel| channel.team_id.as_str())
+            .filter(|team| !team.is_empty())
     }
 
     /// The user's membership in the open channel's team, once known.
@@ -1642,7 +1721,12 @@ impl Live {
         let public = match self.open.as_ref().map(|row| &row.kind) {
             Some(ChannelKind::Public) => true,
             Some(ChannelKind::Private) => false,
-            _ => return crate::channel::ChannelRights::NONE,
+            _ => {
+                return crate::channel::ChannelRights {
+                    move_thread: self.may_move_threads(),
+                    ..crate::channel::ChannelRights::NONE
+                };
+            }
         };
         let names = self.role_names();
         let known = !self.is_system_admin()
@@ -1687,7 +1771,72 @@ impl Live {
                 },
             unarchive: may("manage_team"),
             leave: !default,
+            read_only: !may("create_post"),
+            move_thread: self.may_move_threads(),
+            no_reactions: !may("add_reaction"),
+            no_channel_mentions: !may("use_channel_mentions"),
+            no_group_mentions: !may("use_group_mentions"),
+            flag: self.may_flag(),
         }
+    }
+
+    /// The open channel's banner, when the license shows banners.
+    fn channel_banner(&self) -> Option<(SharedString, SharedString)> {
+        if !self.channel_banners {
+            return None;
+        }
+        let row = self.open.as_ref()?;
+        let channel = self
+            .channel
+            .as_ref()
+            .filter(|channel| channel.id == row.id.as_ref())?;
+        let (text, color) = channel.banner_info.as_ref()?.shown()?;
+        Some((text.to_owned().into(), color.to_owned().into()))
+    }
+
+    /// Whether people may report messages in the open channel: content
+    /// flagging is on for its team. Asks the server once per team.
+    fn may_flag(&self) -> bool {
+        self.flag_config().is_some()
+    }
+
+    /// What reporting a message in the open channel asks, when the
+    /// server has reporting on for its team.
+    pub fn flag_config(&self) -> Option<Arc<matty_api::models::FlagConfig>> {
+        if !self.content_flagging {
+            return None;
+        }
+        let team = self.open_team()?;
+        match self.flagging.get(team) {
+            Some(config) => config.clone(),
+            None => {
+                if self.asked_flagging.borrow_mut().insert(team.to_owned()) {
+                    self.send(Command::ContentFlagging {
+                        team_id: team.to_owned(),
+                    });
+                }
+                None
+            }
+        }
+    }
+
+    /// Whether Move Thread is on and lets the user move threads out of
+    /// the open channel, as the server would: their roles and email, and
+    /// the settings for private channels and conversations.
+    fn may_move_threads(&self) -> bool {
+        let (Some(settings), Some(row)) = (&self.move_threads, &self.open) else {
+            return false;
+        };
+        let from = match row.kind {
+            ChannelKind::Public => true,
+            ChannelKind::Private => settings.from_private,
+            ChannelKind::Direct { .. } => settings.from_direct,
+            ChannelKind::Group { .. } => settings.from_group,
+        };
+        from && self
+            .users
+            .get(&self.me.0)
+            .is_some_and(|me| settings.permits(&me.roles, &me.email))
     }
 
     /// A team's invite link from its invite id; none when the server left
@@ -1842,6 +1991,23 @@ impl Live {
                 .map(|id| SharedString::from(id.clone()))
                 .collect()
         })
+    }
+
+    /// Loads a person's custom profile attributes for their profile, once,
+    /// when the license has them; they come as [`Update::profiles`] and
+    /// [`Update::profile_attributes`].
+    pub fn want_profile_attributes(&self, user_id: &str) {
+        if self.profile_attributes
+            && !self.attributes.contains_key(user_id)
+            && self
+                .asked_attributes
+                .borrow_mut()
+                .insert(user_id.to_owned())
+        {
+            self.send(Command::ProfileAttributes {
+                user_id: user_id.to_owned(),
+            });
+        }
     }
 
     /// Loads the open channel's full member list for Channel info (#208);
@@ -2157,6 +2323,7 @@ impl Live {
             collapsed_threads: self.threads_on.unwrap_or(false),
             names: self.names,
             join_leave: self.join_leave,
+            guest_tags: self.guest_tags,
         };
         let mut listed: Vec<_> = posts
             .iter()
@@ -2400,6 +2567,7 @@ impl Live {
             collapsed_threads: self.threads_on.unwrap_or(false),
             names: self.names,
             join_leave: self.join_leave,
+            guest_tags: self.guest_tags,
         };
         let rows = threads
             .iter()
@@ -2437,6 +2605,7 @@ impl Live {
             collapsed_threads: self.threads_on.unwrap_or(false),
             names: self.names,
             join_leave: self.join_leave,
+            guest_tags: self.guest_tags,
         };
         let shown = |post| crate::transcript::listed_post(post, &self.users, &viewer);
         let mut model = crate::right_pane::ThreadModel {
@@ -2456,6 +2625,11 @@ impl Live {
             reply_count: usize::try_from(root.reply_count).unwrap_or(0),
             older: self.thread_pages.0,
             failed_older: self.thread_pages.1,
+            no_reactions: self
+                .open
+                .as_ref()
+                .is_some_and(|row| row.id == root.channel_id)
+                && self.rights().no_reactions,
         };
         for post in std::iter::once(&mut model.root).chain(model.replies.iter_mut()) {
             if self.failed.contains(post.id.as_ref()) {
@@ -2545,6 +2719,7 @@ impl Live {
             collapsed_threads: self.threads_on.unwrap_or(false),
             names: self.names,
             join_leave: self.join_leave,
+            guest_tags: self.guest_tags,
         };
         Some(
             files
@@ -2597,6 +2772,7 @@ impl Live {
             collapsed_threads: self.threads_on.unwrap_or(false),
             names: self.names,
             join_leave: self.join_leave,
+            guest_tags: self.guest_tags,
         };
         let files = self
             .search_files
@@ -2664,7 +2840,14 @@ impl Live {
                     .map_or(person.delete_at, |user| user.delete_at)
                     != 0
             });
-        deactivated.then(|| crate::t!("chan-deactivated-note"))
+        if deactivated {
+            return Some(crate::t!("chan-deactivated-note"));
+        }
+        let open = self
+            .open
+            .as_ref()
+            .is_some_and(|row| row.id.as_ref() == channel_id);
+        (open && self.rights().read_only).then(|| crate::t!("chan-read-only-note"))
     }
 
     /// A listed post's place as Mattermost heads it: "Thread in" before
@@ -2843,6 +3026,7 @@ impl Live {
                     && user.props.get("show_last_active").map(String::as_str) != Some("false")
             });
         UserProfile {
+            attributes: self.attributes.get(&user.id).cloned(),
             own: user.id == self.me.0,
             user_id: user.id.clone().into(),
             username: user.username.clone().into(),
@@ -2851,7 +3035,7 @@ impl Live {
             presence,
             status: crate::custom_status::StatusLine::of(user),
             time_zone: crate::profile::time_zone(&user.timezone),
-            tag: crate::profile::AuthorTag::of(user),
+            tag: crate::profile::AuthorTag::shown(user, self.guest_tags),
             email: (!user.email.is_empty()).then(|| user.email.clone().into()),
             last_active,
             full_name: Some(
@@ -2867,6 +3051,12 @@ impl Live {
                 .any(|role| role == "system_admin")
             {
                 Some(crate::profile::AdminRole::System)
+            } else if self
+                .open_team()
+                .and_then(|team| self.team_admins.get(team))
+                .is_some_and(|admins| admins.contains(&user.id))
+            {
+                Some(crate::profile::AdminRole::Team)
             } else if self
                 .members
                 .as_ref()
@@ -2983,6 +3173,18 @@ impl Live {
     }
 
     /// Folds in one change set.
+    /// Shows join and leave messages as the account chose, or as the
+    /// server's default where it never chose, redrawing on a change.
+    fn settle_join_leave(&mut self, update: &mut Update) {
+        let join_leave = self.join_leave_chosen.unwrap_or(self.join_leave_default);
+        if join_leave != self.join_leave {
+            self.join_leave = join_leave;
+            if self.posts.is_some() {
+                update.channel = self.channel_update();
+            }
+        }
+    }
+
     pub fn apply(&mut self, change: &ChangeSet) -> Update {
         let mut update = Update::default();
         if self.keep_early(change) {
@@ -3566,6 +3768,9 @@ impl Live {
                 update.offline_refused = Some(action);
             }
             ChangeSet::Sessions(sessions) => update.sessions = Some(sessions.clone()),
+            ChangeSet::Terms(terms) => {
+                update.terms = Some(terms.clone().map(|terms| (terms, self.site_name.clone())));
+            }
             ChangeSet::Gifs {
                 query,
                 offset,
@@ -3750,6 +3955,13 @@ impl Live {
                 update.refused = Some(crate::t!("profile-save-failed", error = said));
             }
             ChangeSet::Channel { channel, member } if self.is_open(&channel.id) => {
+                if !channel.team_id.is_empty() && !self.team_admins.contains_key(&channel.team_id) {
+                    self.team_admins
+                        .insert(channel.team_id.clone(), Default::default());
+                    self.send(Command::TeamAdmins {
+                        team_id: channel.team_id.clone(),
+                    });
+                }
                 let was_archived = self.channel.as_ref().map(|old| old.delete_at != 0);
                 self.channel = Some(channel.clone());
                 // Archived or restored while open (#965): the composer
@@ -3847,11 +4059,20 @@ impl Live {
                 let link = self.invite_link(invite_id);
                 update.team_invitees = Some((team_id.clone().into(), link, people));
             }
+            ChangeSet::TeamAdmins { team_id, admins } => {
+                self.team_admins
+                    .insert(team_id.clone(), admins.iter().cloned().collect());
+                if self.open_team() == Some(team_id.as_str()) {
+                    update.profiles = Some(self.profiles());
+                }
+            }
             ChangeSet::TeamPeople {
                 team_id,
                 users,
                 admins,
             } => {
+                self.team_admins
+                    .insert(team_id.clone(), admins.iter().cloned().collect());
                 for user in users.iter() {
                     self.avatars.learn(&user.id, user.last_picture_update);
                     self.users.insert(user.id.clone(), user.clone());
@@ -4076,6 +4297,23 @@ impl Live {
                     }
                 }
             }
+            ChangeSet::ProfileAttributes {
+                user_id,
+                attributes,
+            } => {
+                self.attributes.insert(user_id.clone(), attributes.clone());
+                if self.posts.is_some() {
+                    update.profiles = Some(self.profiles());
+                }
+                if self
+                    .thread
+                    .as_ref()
+                    .is_some_and(|(_, posts)| posts.is_some())
+                {
+                    update.thread = self.thread_model();
+                }
+                update.profile_attributes = self.users.get(user_id).map(|user| self.profile(user));
+            }
             ChangeSet::LinkPreview { url, graph } => {
                 update.link_preview = Some((
                     url.clone(),
@@ -4085,8 +4323,61 @@ impl Live {
                 ));
             }
             ChangeSet::Scheduled(posts) => update.scheduled = Some(posts.clone()),
+            ChangeSet::ContentFlagging { team_id, config } => {
+                self.flagging.insert(team_id.clone(), config.clone());
+                if self.open_team() == Some(team_id.as_str()) && self.posts.is_some() {
+                    update.channel = self.channel_update();
+                }
+            }
             ChangeSet::Config(capabilities) => {
                 self.max_post_size = Some(capabilities.max_post_size);
+                self.join_leave_default = capabilities.join_leave_default;
+                self.settle_join_leave(&mut update);
+                self.unread_section_default = capabilities.unread_section_default;
+                let unread_section = self
+                    .unread_section_chosen
+                    .unwrap_or(self.unread_section_default);
+                if unread_section != self.unread_section {
+                    self.unread_section = unread_section;
+                    update.categories = self.shown_categories();
+                }
+                self.profile_attributes = capabilities.profile_attributes;
+                if self.content_flagging != capabilities.content_flagging {
+                    self.content_flagging = capabilities.content_flagging;
+                    if self.posts.is_some() {
+                        update.channel = self.channel_update();
+                    }
+                }
+                if self.guest_tags == capabilities.hide_guest_tags {
+                    self.guest_tags = !capabilities.hide_guest_tags;
+                    if self.posts.is_some() {
+                        update.channel = self.channel_update();
+                    }
+                    update.thread = self.thread_model();
+                    update.categories = self.shown_categories();
+                }
+                if self.channel_banners != capabilities.channel_banners {
+                    self.channel_banners = capabilities.channel_banners;
+                    if self.posts.is_some() {
+                        update.channel = self.channel_update();
+                    }
+                }
+                self.site_name = capabilities
+                    .site_name
+                    .clone()
+                    .unwrap_or_else(|| "Mattermost".to_owned())
+                    .into();
+                // The official client checks on every start; so does this,
+                // and again whenever the config comes back.
+                if let Some(re_acceptance_days) = capabilities.custom_terms {
+                    self.send(Command::CheckTerms { re_acceptance_days });
+                }
+                if self.move_threads != capabilities.move_threads {
+                    self.move_threads = capabilities.move_threads.clone();
+                    if self.posts.is_some() {
+                        update.channel = self.channel_update();
+                    }
+                }
                 update.max_file_size = Some(capabilities.max_file_size);
                 update.features = Some(crate::priority::Features::of(capabilities));
                 update.help_links = Some(capabilities.help_links.clone());
@@ -4114,27 +4405,23 @@ impl Live {
             ChangeSet::AccountPreferences(preferences) => {
                 update.account_preferences = Some(preferences.clone());
                 let limit = dm_limit(preferences);
-                let unread_section = preferences.iter().any(|p| {
-                    p.category == "sidebar_settings"
-                        && p.name == "show_unread_section"
-                        && p.value == "true"
-                });
+                self.unread_section_chosen = preferences
+                    .iter()
+                    .find(|p| p.category == "sidebar_settings" && p.name == "show_unread_section")
+                    .map(|p| p.value == "true");
+                let unread_section = self
+                    .unread_section_chosen
+                    .unwrap_or(self.unread_section_default);
                 if limit != self.dm_limit || unread_section != self.unread_section {
                     self.dm_limit = limit;
                     self.unread_section = unread_section;
                     update.categories = self.shown_categories();
                 }
-                let join_leave = !preferences.iter().any(|p| {
-                    p.category == "advanced_settings"
-                        && p.name == "join_leave"
-                        && p.value == "false"
-                });
-                if join_leave != self.join_leave {
-                    self.join_leave = join_leave;
-                    if self.posts.is_some() {
-                        update.channel = self.channel_update();
-                    }
-                }
+                self.join_leave_chosen = preferences
+                    .iter()
+                    .find(|p| p.category == "advanced_settings" && p.name == "join_leave")
+                    .map(|p| p.value != "false");
+                self.settle_join_leave(&mut update);
             }
             ChangeSet::LinkPreviews(on) if *on != self.link_previews => {
                 self.link_previews = *on;
@@ -4236,6 +4523,27 @@ impl Live {
             categories: self.shown_categories(),
             ..Update::default()
         }
+    }
+
+    /// The public and private channels the user is in on `team_id`, by
+    /// name: what a guest invite can let someone into (#1275).
+    pub fn team_channels(&self, team_id: &str) -> Vec<crate::directory::GuestChannel> {
+        let mut channels: Vec<crate::directory::GuestChannel> = self
+            .sections
+            .get(team_id)
+            .into_iter()
+            .flat_map(|sections| sections.iter())
+            .flat_map(|section| section.channels.iter())
+            .filter(|channel| matches!(channel.kind.as_str(), "O" | "P"))
+            .map(|channel| crate::directory::GuestChannel {
+                id: channel.id.clone().into(),
+                name: channel.display_name.clone().into(),
+                private: channel.kind == "P",
+            })
+            .collect();
+        channels.sort_by_key(|channel| (channel.name.to_lowercase(), channel.id.clone()));
+        channels.dedup_by(|a, b| a.id == b.id);
+        channels
     }
 
     fn shown_categories(&self) -> Option<Vec<Category>> {
@@ -4384,7 +4692,9 @@ impl Live {
                             {
                                 row = row.status(status);
                             }
-                            row.tag = person.and_then(crate::profile::AuthorTag::of);
+                            row.tag = person.and_then(|person| {
+                                crate::profile::AuthorTag::shown(person, self.guest_tags)
+                            });
                             row.deactivated = person.is_some_and(|person| person.delete_at != 0);
                         }
                         if let Some(person) = &channel.dm_user {
@@ -4393,6 +4703,7 @@ impl Live {
                             // `~` mentions and links use the URL name.
                             row = row.handle(channel.name.clone());
                         }
+                        row.shared = channel.shared;
                         if channel.unreads.messages > 0 {
                             row = row.unread();
                         }
@@ -4540,14 +4851,34 @@ fn connection_state(state: &matty_api::ws::ConnectionState) -> ConnectionState {
 /// Checks `url` and reads how its server lets people sign in: `system/ping`
 /// first, then the client config. A server older than Matty supports is
 /// refused here, before anyone signs in.
-pub async fn check_server(url: String) -> Result<ServerCapabilities, String> {
+pub async fn check_server(
+    url: String,
+) -> Result<(ServerCapabilities, Option<Arc<gpui_kit::Image>>), String> {
     let address = url.clone();
     let answer = matty_sync::io::run(async move {
         let client = Client::new(&url).map_err(ProbeError::Ping)?;
-        client.probe().await
+        let capabilities = client.probe().await?;
+        // The sign-in page shows the brand image; without one the server
+        // answers 404 and the page keeps its welcome.
+        let brand = match capabilities.custom_brand {
+            Some(_) => match client
+                .get_bytes_query("brand/image", &[("t", "0".to_owned())], None)
+                .await
+            {
+                Ok(matty_api::Fetched::Fresh {
+                    bytes,
+                    content_type,
+                    ..
+                }) => image_format(&bytes, content_type.as_deref().unwrap_or_default())
+                    .map(|format| Arc::new(gpui_kit::Image::from_bytes(format, bytes))),
+                _ => None,
+            },
+            None => None,
+        };
+        Ok((capabilities, brand))
     });
     match answer.recv().await {
-        Ok(Ok(capabilities)) => supported(capabilities),
+        Ok(Ok((capabilities, brand))) => supported(capabilities).map(|caps| (caps, brand)),
         Ok(Err(error)) => Err(probe_error(&address, &error)),
         Err(_) => Err(STOPPED.into()),
     }
@@ -4643,7 +4974,11 @@ type ThreadList = (
 const STOPPED: &str = "Matty could not start its network thread. Quit and open it again.";
 
 /// What the sign-in card offers for the server at `server`.
-pub fn methods(capabilities: &ServerCapabilities, server: &str) -> SignInMethods {
+pub fn methods(
+    capabilities: &ServerCapabilities,
+    server: &str,
+    brand_image: Option<Arc<gpui_kit::Image>>,
+) -> SignInMethods {
     let sso = &capabilities.sso;
     let providers = [
         (sso.gitlab, SsoProvider::GitLab),
@@ -4676,6 +5011,22 @@ pub fn methods(capabilities: &ServerCapabilities, server: &str) -> SignInMethods
             .into_iter()
             .filter_map(|(on, provider)| on.then_some(provider))
             .collect(),
+        brand: capabilities
+            .custom_brand
+            .as_ref()
+            .map(|brand| crate::login::Brand {
+                image: brand_image.map(crate::login::BrandImage),
+                text: brand.text.clone().map(Into::into),
+            }),
+        title: capabilities.sign_in_title.clone().map(Into::into),
+        sso_names: [
+            (SsoProvider::GitLab, &sso.gitlab_name),
+            (SsoProvider::OpenId, &sso.openid_name),
+            (SsoProvider::Saml, &sso.saml_name),
+        ]
+        .into_iter()
+        .filter_map(|(provider, name)| Some((provider, name.clone()?.into())))
+        .collect(),
     }
 }
 
@@ -4921,6 +5272,7 @@ mod tests {
             last_post_at: 0,
             active_at: 0,
             last_viewed_at: 0,
+            shared: false,
         }
     }
 
@@ -5000,6 +5352,48 @@ mod tests {
         expected.extend(newest.iter().cloned());
         assert_eq!(shown(&with_unread, 20, Some("d5")), expected);
         assert_eq!(shown(&dms, 10_000, None).len(), 30);
+    }
+
+    #[test]
+    fn guests_can_be_invited_to_the_teams_channels_once_each() {
+        let mut live = live();
+        let _ = live.apply(&ChangeSet::Sidebar {
+            team_id: "t".into(),
+            sections: Arc::from([
+                section("favorites", vec![channel("b", "P", 0, 0)]),
+                section(
+                    "channels",
+                    vec![
+                        channel("b", "P", 0, 0),
+                        channel("a", "O", 0, 0),
+                        channel("d", "D", 0, 0),
+                        channel("g", "G", 0, 0),
+                    ],
+                ),
+            ]),
+        });
+        let channels = live.team_channels("t");
+        let names: Vec<_> = channels
+            .iter()
+            .map(|c| (c.id.as_ref(), c.private))
+            .collect();
+        assert_eq!(names, [("a", false), ("b", true)]);
+        assert!(live.team_channels("other").is_empty());
+    }
+
+    #[test]
+    fn join_and_leave_messages_follow_the_server_until_the_account_chooses() {
+        let mut live = live();
+        live.join_leave_default = false;
+        live.settle_join_leave(&mut Update::default());
+        assert!(!live.join_leave);
+        live.join_leave_chosen = Some(true);
+        live.settle_join_leave(&mut Update::default());
+        assert!(live.join_leave);
+        live.join_leave_default = true;
+        live.join_leave_chosen = Some(false);
+        live.settle_join_leave(&mut Update::default());
+        assert!(!live.join_leave);
     }
 
     #[test]
@@ -5995,6 +6389,7 @@ mod tests {
 
     fn shown(id: &str, body: &str) -> Post {
         Post {
+            burn: None,
             webhook: None,
             tag: None,
             author_status: None,
@@ -6017,6 +6412,7 @@ mod tests {
             pinned: false,
             status: crate::channel::PostStatus::Sent,
             replies: None,
+            follow_message: None,
             root_id: "".into(),
             reply_to: None,
             files: vec![],
@@ -6440,6 +6836,10 @@ mod tests {
             role(
                 "channel_user",
                 &[
+                    "create_post",
+                    "add_reaction",
+                    "use_channel_mentions",
+                    "use_group_mentions",
                     "manage_private_channel_members",
                     "manage_private_channel_properties",
                     "delete_public_channel",
@@ -6467,9 +6867,16 @@ mod tests {
             convert: false,
             unarchive: false,
             leave: true,
+            read_only: false,
+            move_thread: false,
+            no_reactions: false,
+            no_channel_mentions: false,
+            no_group_mentions: false,
+            flag: false,
         };
         assert_eq!(live.details(0).rights, member_rights);
-        live.apply(&member("channel_user", true));
+        // The server names the scheme's admin role on the membership.
+        live.apply(&member("channel_user channel_admin", true));
         assert_eq!(
             live.details(0).rights,
             ChannelRights {
@@ -6491,8 +6898,32 @@ mod tests {
                 convert: true,
                 unarchive: true,
                 leave: true,
+                read_only: false,
+                move_thread: false,
+                no_reactions: false,
+                no_channel_mentions: false,
+                no_group_mentions: false,
+                flag: false,
             }
         );
+        // A moderated channel: its scheme's member role has no
+        // create_post, and channel_user's grant does not leak in.
+        live.apply(&member("moderated_channel_user", false));
+        live.apply(&roles(vec![role(
+            "moderated_channel_user",
+            &["manage_public_channel_members"],
+        )]));
+        assert!(live.details(0).rights.read_only);
+        assert!(live.details(0).rights.no_reactions);
+        assert!(live.details(0).rights.no_channel_mentions);
+        assert_eq!(
+            live.closed_note("c1").as_deref(),
+            Some("This channel is read-only. Only members with permission can post here.")
+        );
+        live.apply(&member("channel_user", false));
+        assert!(!live.details(0).rights.read_only);
+        assert!(!live.details(0).rights.no_reactions);
+        assert_eq!(live.closed_note("c1"), None);
         live.apply(&ChangeSet::Users(Arc::from(vec![User {
             id: "me".into(),
             roles: "system_user system_admin".into(),
@@ -6506,6 +6937,39 @@ mod tests {
         let town = live.details(0).rights;
         assert!(!town.leave && !town.archive && !town.convert);
         assert!(town.edit && town.members);
+    }
+
+    #[test]
+    fn move_thread_follows_the_server_settings_and_the_channel_kind() {
+        let mut live = live();
+        live.apply(&ChangeSet::Users(Arc::from(vec![User {
+            id: "me".into(),
+            roles: "system_user".into(),
+            email: "ada@example.com".into(),
+            ..User::default()
+        }])));
+        live.open(ChannelRow::new("c1", "town", ChannelKind::Public));
+        // Off unless the server has it on.
+        assert!(!live.details(0).rights.move_thread);
+        live.move_threads = Some(matty_api::capabilities::MoveThreads {
+            allowed_email_domains: vec!["example.com".into()],
+            ..Default::default()
+        });
+        assert!(live.details(0).rights.move_thread);
+        live.open(ChannelRow::new("c2", "secret", ChannelKind::Private));
+        assert!(!live.details(0).rights.move_thread);
+        live.open(ChannelRow::new(
+            "d1",
+            "Ada",
+            ChannelKind::Group { members: 3 },
+        ));
+        assert!(!live.details(0).rights.move_thread);
+        if let Some(settings) = &mut live.move_threads {
+            settings.from_group = true;
+            settings.allowed_email_domains = vec!["elsewhere.test".into()];
+        }
+        // The user's address is outside the allowed domains.
+        assert!(!live.details(0).rights.move_thread);
     }
 
     #[test]

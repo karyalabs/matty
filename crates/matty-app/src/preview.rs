@@ -93,7 +93,8 @@ pub fn scheduled_rows() -> Vec<crate::scheduled::Row> {
         .iter()
         .map(|post| crate::scheduled::Row {
             post: post.clone(),
-            place: "#general".into(),
+            place: "general".into(),
+            direct: false,
         })
         .collect()
 }
@@ -111,6 +112,9 @@ pub fn scheduled_rows() -> Vec<crate::scheduled::Row> {
 pub fn login() -> Option<LoginModel> {
     let value = value()?;
     let methods = SignInMethods {
+        sso_names: Vec::new(),
+        brand: None,
+        title: None,
         password: true,
         ldap: value == "login-ldap",
         sso: vec![SsoProvider::GitLab, SsoProvider::Google],
@@ -489,6 +493,7 @@ fn repeat(posts: &[Post], count: usize) -> Vec<Post> {
         .map(|(index, post)| Post {
             id: format!("{}-{index}", post.id).into(),
             replies: None,
+            follow_message: None,
             ..post.clone()
         })
         .collect()
@@ -732,6 +737,7 @@ pub fn channel(id: &str) -> Option<ChannelModel> {
         .flat_map(|category| category.rows)
         .find(|row| row.id.as_ref() == id)?;
     let post = |id: &str, author: &str, time: &str, day: &str, body: &str| Post {
+        burn: None,
         webhook: None,
         tag: None,
         author_status: None,
@@ -759,6 +765,7 @@ pub fn channel(id: &str) -> Option<ChannelModel> {
         pinned: false,
         status: PostStatus::Sent,
         replies: None,
+        follow_message: None,
         root_id: "".into(),
         reply_to: None,
         files: vec![],
@@ -796,6 +803,7 @@ pub fn channel(id: &str) -> Option<ChannelModel> {
                     &["Lena Fischer", "Priya Nair", "Jonas Weber"],
                 ),
             ],
+            follow_message: None,
             replies: Some(ReplySummary {
                 count: 1,
                 last_time: hm("10:02"),
@@ -934,6 +942,7 @@ pub fn channel(id: &str) -> Option<ChannelModel> {
             )
         },
         Post {
+            follow_message: None,
             replies: Some(ReplySummary {
                 count: 3,
                 last_time: hm("08:13"),
@@ -970,6 +979,7 @@ pub fn channel(id: &str) -> Option<ChannelModel> {
                 reaction("🙏", 1, false, &["Priya Nair"]),
                 reaction("👍", 2, true, &["Arya", "Sam Okafor"]),
             ],
+            follow_message: None,
             replies: Some(ReplySummary {
                 count: 2,
                 last_time: hm("08:12"),
@@ -1143,6 +1153,8 @@ pub fn channel(id: &str) -> Option<ChannelModel> {
         offline: connection() == crate::main_window::ConnectionState::Offline,
         archived: false,
         deactivated: false,
+        banner: None,
+        shared: false,
         id: row.id.clone(),
         name: row.name.clone(),
         kind: row.kind.clone(),
@@ -1319,6 +1331,7 @@ fn activity(row: &ChannelRow) -> Vec<Post> {
         collapsed_threads: value().as_deref() != Some("crt-off"),
         names: crate::settings::NameFormat::default(),
         join_leave: true,
+        guest_tags: true,
     };
     crate::transcript::channel_model(row, Some(&posts), &users, &viewer, None, &[]).posts
 }
@@ -1480,6 +1493,7 @@ pub fn incoming(channel_id: &str) -> Vec<Post> {
         return vec![];
     }
     let post = |id: &str, author: &str, time: &str, body: &str| Post {
+        burn: None,
         webhook: None,
         tag: None,
         author_status: None,
@@ -1502,6 +1516,7 @@ pub fn incoming(channel_id: &str) -> Vec<Post> {
         pinned: false,
         status: PostStatus::Sent,
         replies: None,
+        follow_message: None,
         root_id: "".into(),
         reply_to: None,
         files: vec![],
@@ -1623,6 +1638,8 @@ pub fn empty_channel(
         offline: false,
         archived: false,
         deactivated: false,
+        banner: None,
+        shared: false,
         id,
         name,
         kind,
@@ -1823,6 +1840,7 @@ pub fn profiles() -> Vec<UserProfile> {
                    presence,
                    status: Option<(&str, &str)>,
                    time_zone: Option<&str>| UserProfile {
+        attributes: None,
         user_id: format!("u-{username}").into(),
         username: username.into(),
         display_name: display_name.into(),
@@ -1893,6 +1911,7 @@ pub fn drafts() -> DraftsModel {
             Draft {
                 channel_id: "design".into(),
                 channel_name: "design".into(),
+                direct: false,
                 thread_root: None,
                 body: "Proposal for the empty states: one icon in a tinted circle, a `title` line and **one** sentence, never a paragraph. Screens in the PR.".into(),
                 updated: "Today 10:12".into(),
@@ -1900,6 +1919,7 @@ pub fn drafts() -> DraftsModel {
             Draft {
                 channel_id: "general".into(),
                 channel_name: "general".into(),
+                direct: false,
                 thread_root: Some("p5".into()),
                 body: "Also added it to the README so nobody has to ask again.".into(),
                 updated: "Yesterday 17:03".into(),
@@ -2007,6 +2027,7 @@ pub fn thread(channel_id: &str, post_id: &str) -> Option<ThreadModel> {
         .find(|post| post.id.as_ref() == post_id)?
         .clone();
     let reply = |id: &str, author: &str, time: &str, body: &str, continues: bool| Post {
+        burn: None,
         webhook: None,
         tag: None,
         author_status: None,
@@ -2029,6 +2050,7 @@ pub fn thread(channel_id: &str, post_id: &str) -> Option<ThreadModel> {
         pinned: false,
         status: PostStatus::Sent,
         replies: None,
+        follow_message: None,
         root_id: "".into(),
         reply_to: None,
         files: vec![],
@@ -2102,6 +2124,7 @@ pub fn thread(channel_id: &str, post_id: &str) -> Option<ThreadModel> {
             reply_count: 3,
             older: false,
             failed_older: false,
+            no_reactions: false,
         });
     }
     Some(ThreadModel {
@@ -2145,6 +2168,7 @@ pub fn thread(channel_id: &str, post_id: &str) -> Option<ThreadModel> {
         reply_count: if post_id == "p5" { 12 } else { 3 },
         older: post_id == "p5",
         failed_older: false,
+        no_reactions: false,
     })
 }
 

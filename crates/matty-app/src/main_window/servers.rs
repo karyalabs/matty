@@ -447,6 +447,22 @@ impl MainWindow {
 
     /// Invite people (#962): the server's people not on `team`, a field
     /// for email invites, and the team's invite link once sync has them.
+    pub(super) fn invite_to_current_team(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let team = self.current_team(cx).and_then(|id| {
+            let teams = self.teams_model.read(cx);
+            let name = teams
+                .teams()
+                .iter()
+                .find(|team| team.id == id)?
+                .name
+                .clone();
+            Some((id, name))
+        });
+        if let Some((id, name)) = team {
+            self.invite_to_team(id, name, window, cx);
+        }
+    }
+
     pub(super) fn invite_to_team(
         &mut self,
         id: gpui_kit::SharedString,
@@ -455,9 +471,15 @@ impl MainWindow {
         cx: &mut Context<Self>,
     ) {
         let people = crate::preview::enabled().then(crate::preview::profiles);
+        let channels = self
+            .live
+            .as_ref()
+            .map(|live| live.team_channels(&id))
+            .unwrap_or_default();
         self.inviting_team = Some(id.clone());
-        self.team_invite_view
-            .update(cx, |view, cx| view.open_for_team(name, people, window, cx));
+        self.team_invite_view.update(cx, |view, cx| {
+            view.open_for_team(name, people, channels, window, cx)
+        });
         if let Some(live) = &self.live {
             live.send(matty_sync::Command::TeamNonMembers {
                 team_id: id.to_string(),
@@ -472,7 +494,12 @@ impl MainWindow {
         _: &mut Window,
         _: &mut Context<Self>,
     ) {
-        let crate::directory::AddMembersEvent::InviteToTeam { people, emails } = event else {
+        let crate::directory::AddMembersEvent::InviteToTeam {
+            people,
+            emails,
+            guest_channels,
+        } = event
+        else {
             return;
         };
         let (Some(live), Some(team_id)) = (&self.live, self.inviting_team.take()) else {
@@ -491,6 +518,7 @@ impl MainWindow {
             live.send(matty_sync::Command::InviteByEmail {
                 team_id: team_id.to_string(),
                 emails: emails.clone(),
+                guest_channels: guest_channels.clone(),
             });
         }
     }

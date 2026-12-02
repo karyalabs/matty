@@ -78,7 +78,7 @@ pub enum ConnectionState {
 /// An announcement's words for the banner, with where its links are: the
 /// banner is one line in the server's colors, so it keeps Markdown's links
 /// and drops the rest of the markup.
-fn announcement_text(text: &str) -> (String, Vec<(std::ops::Range<usize>, String)>) {
+pub(crate) fn announcement_text(text: &str) -> (String, Vec<(std::ops::Range<usize>, String)>) {
     static LINK: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(r"\[([^\]]+)\]\(([^)\s]+)\)|<?(https?://[^\s>]+[^\s>.,;:!?)])>?")
             .expect("a valid pattern")
@@ -228,7 +228,20 @@ mod style_editor;
 mod style_library;
 mod style_preview;
 mod teams;
+mod terms;
 mod triage;
+
+/// A thread the user is about to move, once the switcher picked where.
+#[derive(Clone, Debug)]
+struct MoveThread {
+    post: SharedString,
+    to: SharedString,
+    /// The destination's sidebar name.
+    name: SharedString,
+    /// Either side is private or a conversation, so who can read it
+    /// changes.
+    access_changes: bool,
+}
 
 pub struct MainWindow {
     settings: Entity<SettingsStore>,
@@ -419,6 +432,19 @@ pub struct MainWindow {
     /// "Forward to …" with an optional comment, once the switcher picked
     /// where (#213).
     forward: Entity<crate::forward::ForwardView>,
+    /// "Quarantine for Review": a reason and a comment for the content
+    /// reviewers.
+    flag: Entity<crate::flag::FlagView>,
+    /// "Delete Message Now?" for a burn-on-read post, and which post and
+    /// whether it is the user's own.
+    burn_dialog: DialogHandle,
+    burning: std::rc::Rc<std::cell::RefCell<Option<(SharedString, bool)>>>,
+    /// "Move thread to …?", for the post and the channel the switcher
+    /// picked, with that channel's name and whether access changes.
+    move_thread_dialog: DialogHandle,
+    /// The server's custom terms of service, until the user accepts them.
+    terms: Option<terms::PendingTerms>,
+    moving: std::rc::Rc<std::cell::RefCell<Option<MoveThread>>>,
     link_join_offer: Option<crate::links::JoinOffer>,
     /// A permalink's post to show once its channel, just joined, opens.
     link_jump: Option<(SharedString, SharedString)>,
@@ -607,6 +633,7 @@ impl MainWindow {
             pane
         });
         if crate::preview::enabled() {
+            crate::attachments::allow_svgs(true);
             cx.set_global(crate::priority::Features::all());
             cx.set_global(crate::scheduled::Scheduled(crate::preview::scheduled()));
             cx.set_global(crate::preview::avatars());
@@ -880,6 +907,9 @@ impl MainWindow {
                     }
                     DraftsEvent::Delete(draft) => this.drop_draft(draft, window, cx),
                     DraftsEvent::Send(draft) => this.send_draft(draft, window, cx),
+                    DraftsEvent::Schedule { draft, at } => {
+                        this.schedule_draft(draft, *at, window, cx)
+                    }
                 }
             },
         )
@@ -1003,7 +1033,15 @@ impl MainWindow {
                     this.open_direct(user_id.clone(), window, cx)
                 }
                 ChannelEvent::ViewProfile(profile) => {
+                    if let Some(live) = &this.live {
+                        live.want_profile_attributes(&profile.user_id);
+                    }
                     this.show_listing(RightPaneContent::Profile(profile.clone()), cx)
+                }
+                ChannelEvent::ProfileShown(user_id) => {
+                    if let Some(live) = &this.live {
+                        live.want_profile_attributes(user_id);
+                    }
                 }
                 ChannelEvent::AddToChannel(profile) => this.pick_channel_for(profile, window),
                 ChannelEvent::Schedule {
@@ -1028,6 +1066,7 @@ impl MainWindow {
                     files,
                     unfurl,
                     priority,
+                    burn,
                 } => {
                     if let (Some(live), Some(channel)) = (&mut this.live, &this.selected_channel) {
                         let (file_ids, local_files) = live.take_files(files);
@@ -1039,6 +1078,11 @@ impl MainWindow {
                             file_ids,
                             local_files,
                             props: crate::embeds::send_props(*unfurl),
+                            kind: if *burn {
+                                "burn_on_read".into()
+                            } else {
+                                String::new()
+                            },
                             priority: priority.clone().map(Box::new),
                         });
                     }
@@ -1187,6 +1231,7 @@ impl MainWindow {
                         live.find_non_members();
                     }
                 }
+                ChannelEvent::InvitePeople => this.invite_to_current_team(window, cx),
                 ChannelEvent::GroupMembers(group_id) => {
                     if let Some(live) = &this.live {
                         live.send(matty_sync::Command::GroupMembers {
@@ -1380,6 +1425,13 @@ impl MainWindow {
                     this.open_permalink(channel.clone(), post.clone(), window, cx);
                 }
                 ChannelEvent::Slash(request) => this.slash(request, window, cx),
+                ChannelEvent::RemoveLinkPreview(post) => {
+                    if let Some(live) = &this.live {
+                        live.send(matty_sync::Command::RemoveLinkPreview {
+                            post_id: post.to_string(),
+                        });
+                    }
+                }
                 ChannelEvent::PostAction(choice) => {
                     if let Some(live) = &mut this.live {
                         let update = live.run_post_action(choice);
@@ -1393,6 +1445,9 @@ impl MainWindow {
                     }
                 }
                 ChannelEvent::Forward(post) => this.start_forward(post.clone(), window, cx),
+                ChannelEvent::MoveThread(post) => this.start_move_thread(post.clone(), window, cx),
+                ChannelEvent::Flag(target) => this.start_flag(target.clone(), window, cx),
+                ChannelEvent::Burn(request) => this.burn_request(request, window, cx),
             },
         )
         .detach();
@@ -1419,22 +1474,7 @@ impl MainWindow {
                     SidebarEvent::BrowseChannels => return this.browse_channels(window, cx),
                     SidebarEvent::NewMessage => return this.new_message(window, cx),
                     SidebarEvent::CreateChannel => return this.open_create_channel(window, cx),
-                    SidebarEvent::InvitePeople => {
-                        let team = this.current_team(cx).and_then(|id| {
-                            let teams = this.teams_model.read(cx);
-                            let name = teams
-                                .teams()
-                                .iter()
-                                .find(|team| team.id == id)?
-                                .name
-                                .clone();
-                            Some((id, name))
-                        });
-                        if let Some((id, name)) = team {
-                            this.invite_to_team(id, name, window, cx);
-                        }
-                        return;
-                    }
+                    SidebarEvent::InvitePeople => return this.invite_to_current_team(window, cx),
                     SidebarEvent::Peek(id) => {
                         if crate::preview::enabled() {
                             let posts = crate::preview::channel(id)
@@ -1600,6 +1640,11 @@ impl MainWindow {
             },
         )
         .detach();
+        let flag = cx.new(|cx| crate::flag::FlagView::new(window, cx));
+        cx.subscribe(&flag, |this, _, event: &crate::flag::FlagEvent, cx| {
+            this.flag_post(event, cx)
+        })
+        .detach();
         let preview_props = crate::preview::enabled().then(crate::preview::notify_props);
         let keyword_input =
             |list: matty_notify::KeywordList, window: &mut Window, cx: &mut Context<Self>| {
@@ -1746,6 +1791,12 @@ impl MainWindow {
             web_path: None,
             link_join: DialogHandle::new(false),
             forward,
+            flag,
+            burn_dialog: DialogHandle::new(false),
+            burning: Default::default(),
+            move_thread_dialog: DialogHandle::new(false),
+            terms: None,
+            moving: Default::default(),
             link_join_offer: None,
             link_jump: None,
             login_server: None,
@@ -1898,6 +1949,8 @@ impl MainWindow {
             self.settings.read(cx).get().load_remote_images == RemoteImages::Ask,
         );
         self.live = Some(live);
+        // Another server's terms, if any, are its own to ask.
+        self.terms = None;
         crate::gifs::reset(cx);
         self.zone_checked = false;
         self.cache_limit_sent = None;
@@ -2189,6 +2242,7 @@ impl MainWindow {
             file_ids: Vec::new(),
             local_files: Vec::new(),
             props: crate::embeds::send_props(true),
+            kind: String::new(),
             priority: None,
         });
         let name = self.channel_name(to, cx);
@@ -2289,6 +2343,244 @@ impl MainWindow {
         let popup =
             dialog_popup("forward.popup", "Forward message", cx).child(self.forward.clone());
         dialog("forward", &handle, popup, window, cx)
+    }
+
+    /// Asks for a reason and a comment before reporting `target`.
+    fn start_flag(
+        &mut self,
+        target: crate::flag::FlagTarget,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(config) = self.live.as_ref().and_then(|live| live.flag_config()) else {
+            self.push_error(crate::t!("flag-unavailable").to_string(), cx);
+            return;
+        };
+        // After the menu has closed and handed focus back.
+        let flag = self.flag.clone();
+        window.on_next_frame(move |window, cx| {
+            flag.update(cx, |flag, cx| flag.open(target, config, window, cx));
+        });
+    }
+
+    fn flag_post(&mut self, event: &crate::flag::FlagEvent, cx: &mut Context<Self>) {
+        let Some(live) = &self.live else {
+            self.push_error(crate::t!("flag-offline").to_string(), cx);
+            return;
+        };
+        live.send(matty_sync::Command::FlagPost {
+            post_id: event.post.to_string(),
+            reason: event.reason.clone(),
+            comment: event.comment.clone(),
+        });
+        self.toasts.update(cx, |toasts, cx| {
+            toasts.push(
+                "flag",
+                Notice::new(crate::t!("flag-sent")).timeout(std::time::Duration::from_secs(4)),
+                cx,
+            );
+        });
+    }
+
+    fn flag_dialog(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let handle = self.flag.read(cx).handle().clone();
+        let popup =
+            dialog_popup("flag.popup", crate::t!("flag-title"), cx).child(self.flag.clone());
+        dialog("flag", &handle, popup, window, cx)
+    }
+
+    /// Moves `post`'s thread: the switcher picks where, among the shown
+    /// team's channels and conversations other than its own.
+    fn start_move_thread(
+        &mut self,
+        post: SharedString,
+        window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) {
+        let Some(from) = self
+            .live
+            .as_ref()
+            .and_then(|live| live.post_channel(&post))
+            .map(SharedString::from)
+        else {
+            return;
+        };
+        // After the menu has closed and handed focus back, so the
+        // switcher's field keeps it.
+        let switcher = self.switcher.clone();
+        window.on_next_frame(move |window, cx| {
+            switcher.update(cx, |switcher, cx| {
+                switcher.open_move_thread(post, from, window, cx)
+            });
+        });
+    }
+
+    /// Asks "Move thread to …?" once the switcher picked `to`.
+    fn ask_move_thread(
+        &mut self,
+        post: SharedString,
+        to: SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let kind = |id: &str| {
+            self.sidebar
+                .read(cx)
+                .model()
+                .categories
+                .iter()
+                .flat_map(|category| category.rows.iter())
+                .find(|row| row.id.as_ref() == id)
+                .map(|row| row.kind.clone())
+        };
+        let from = self.live.as_ref().and_then(|live| live.post_channel(&post));
+        let private = |kind: Option<crate::sidebar::ChannelKind>| {
+            !matches!(kind, Some(crate::sidebar::ChannelKind::Public))
+        };
+        let access_changes = private(kind(&to)) || from.is_none_or(|from| private(kind(&from)));
+        *self.moving.borrow_mut() = Some(MoveThread {
+            name: self.channel_name(&to, cx),
+            post,
+            to,
+            access_changes,
+        });
+        // After the switcher has closed and handed focus back.
+        let handle = self.move_thread_dialog.clone();
+        cx.spawn_in(window, async move |_, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(200))
+                .await;
+            cx.update(|window, cx| handle.open(window, cx)).ok();
+        })
+        .detach();
+    }
+
+    fn move_thread(&mut self, moving: MoveThread, cx: &mut Context<Self>) {
+        let Some(live) = &self.live else {
+            self.push_error(crate::t!("move-thread-offline").to_string(), cx);
+            return;
+        };
+        live.send(matty_sync::Command::MoveThread {
+            post_id: moving.post.to_string(),
+            channel_id: moving.to.to_string(),
+        });
+        self.toasts.update(cx, |toasts, cx| {
+            toasts.push(
+                "move-thread",
+                Notice::new(crate::t!(
+                    "move-thread-moved",
+                    name = moving.name.to_string()
+                ))
+                .timeout(std::time::Duration::from_secs(4)),
+                cx,
+            );
+        });
+    }
+
+    /// Reveals a burn-on-read post, asks before burning one now, or drops
+    /// one whose time ran out.
+    fn burn_request(
+        &mut self,
+        request: &crate::burn::BurnRequest,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::burn::BurnRequest;
+        match request {
+            BurnRequest::Reveal(post) => match &self.live {
+                Some(live) => live.send(matty_sync::Command::RevealPost {
+                    post_id: post.to_string(),
+                }),
+                None => self.push_error(crate::t!("burn-reveal-offline").to_string(), cx),
+            },
+            BurnRequest::Now { post, mine } => {
+                *self.burning.borrow_mut() = Some((post.clone(), *mine));
+                let handle = self.burn_dialog.clone();
+                window.on_next_frame(move |window, cx| handle.open(window, cx));
+                cx.notify();
+            }
+            BurnRequest::Expired(post) => {
+                if let Some(live) = &self.live {
+                    live.send(matty_sync::Command::ForgetPost {
+                        post_id: post.to_string(),
+                    });
+                }
+            }
+        }
+    }
+
+    fn burn_dialog(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let mine = self
+            .burning
+            .borrow()
+            .as_ref()
+            .is_some_and(|(_, mine)| *mine);
+        let burning = self.burning.clone();
+        let main = cx.entity().downgrade();
+        crate::ui::alert_dialog::alert_dialog(
+            "burn.dialog",
+            &self.burn_dialog,
+            settings_pages::confirm_popup(
+                "burn",
+                crate::t!("burn-confirm-title"),
+                if mine {
+                    crate::t!("burn-confirm-sender")
+                } else {
+                    crate::t!("burn-confirm-receiver")
+                },
+                crate::t!("burn-confirm"),
+                cx,
+            ),
+            window,
+            cx,
+        )
+        .on_ok(move |_, _, cx| {
+            if let Some((post, _)) = burning.borrow_mut().take() {
+                main.update(cx, |this, cx| match &this.live {
+                    Some(live) => live.send(matty_sync::Command::BurnPost {
+                        post_id: post.to_string(),
+                    }),
+                    None => this.say_offline("delete the message", cx),
+                })
+                .ok();
+            }
+            true
+        })
+    }
+
+    fn move_thread_dialog(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let (name, access_changes) = self
+            .moving
+            .borrow()
+            .as_ref()
+            .map(|moving| (moving.name.to_string(), moving.access_changes))
+            .unwrap_or_default();
+        let mut detail = crate::t!("move-thread-detail").to_string();
+        if access_changes {
+            detail = format!("{detail} {}", crate::t!("move-thread-access"));
+        }
+        let moving = self.moving.clone();
+        let main = cx.entity().downgrade();
+        crate::ui::alert_dialog::alert_dialog(
+            "move-thread.dialog",
+            &self.move_thread_dialog,
+            settings_pages::confirm_popup(
+                "move-thread",
+                crate::t!("move-thread-title", name = name),
+                detail.into(),
+                crate::t!("move-thread-confirm"),
+                cx,
+            ),
+            window,
+            cx,
+        )
+        .on_ok(move |_, _, cx| {
+            if let Some(moving) = moving.borrow_mut().take() {
+                main.update(cx, |this, cx| this.move_thread(moving, cx))
+                    .ok();
+            }
+            true
+        })
     }
 
     /// Marks the channel unread from `post` on, here and on the server.
@@ -2617,6 +2909,9 @@ impl MainWindow {
         if let Some(url) = update.remote_image.take() {
             crate::gifs::image_landed(&url, cx);
         }
+        if let Some(terms) = update.terms.take() {
+            self.set_terms(terms, cx);
+        }
         if let Some(sessions) = update.sessions.take() {
             self.security
                 .update(cx, |view, cx| view.set_sessions(sessions, cx));
@@ -2874,6 +3169,10 @@ impl MainWindow {
             self.channel.update(cx, |view, cx| {
                 view.set_notifications(muted, notifications, cx);
             });
+        }
+        if let Some(profile) = update.profile_attributes {
+            self.right_pane
+                .update(cx, |pane, cx| pane.refresh_profile(profile, cx));
         }
         if let Some(profiles) = update.profiles {
             self.right_pane
@@ -3145,14 +3444,14 @@ impl MainWindow {
                         let mut model = view.model().clone();
                         model.busy = false;
                         match checked {
-                            Ok(capabilities) => {
+                            Ok((capabilities, brand_image)) => {
                                 model.step = LoginStep::Methods {
                                     server_name: capabilities
                                         .site_name
                                         .clone()
                                         .unwrap_or_else(|| host(&url))
                                         .into(),
-                                    methods: crate::live::methods(&capabilities, &url),
+                                    methods: crate::live::methods(&capabilities, &url, brand_image),
                                 };
                                 model.error = None;
                             }
@@ -3278,6 +3577,9 @@ impl MainWindow {
                 model.step = LoginStep::Methods {
                     server_name: host(url).into(),
                     methods: SignInMethods {
+                        sso_names: Vec::new(),
+                        brand: None,
+                        title: None,
                         password: true,
                         ldap: false,
                         sso: vec![SsoProvider::GitLab],
@@ -4090,6 +4392,7 @@ impl MainWindow {
             }
             RightPaneEvent::OpenLink(url) => self.open_message_link(url.clone(), window, cx),
             RightPaneEvent::OpenInBrowser(post) => self.open_in_browser(post, cx),
+            RightPaneEvent::Burn(request) => self.burn_request(request, window, cx),
             RightPaneEvent::OpenPinned => self.show_pinned(cx),
             RightPaneEvent::OpenEditHistory(post) => self.show_edit_history(post, cx),
             RightPaneEvent::RestoreVersion { post, text } => {
@@ -4111,6 +4414,9 @@ impl MainWindow {
             RightPaneEvent::AddMembers => self
                 .channel
                 .update(cx, |view, cx| view.open_add_members(window, cx)),
+            RightPaneEvent::EditChannel(field) => self
+                .channel
+                .update(cx, |view, cx| view.edit_channel(*field, window, cx)),
             RightPaneEvent::RemoveMember { user_id } => {
                 if let Some((profiles, admins)) = self
                     .live
@@ -4134,7 +4440,15 @@ impl MainWindow {
                 self.open_direct(user_id.clone(), window, cx)
             }
             RightPaneEvent::ViewProfile(profile) => {
+                if let Some(live) = &self.live {
+                    live.want_profile_attributes(&profile.user_id);
+                }
                 self.show_listing(RightPaneContent::Profile(profile.clone()), cx)
+            }
+            RightPaneEvent::ProfileShown(user_id) => {
+                if let Some(live) = &self.live {
+                    live.want_profile_attributes(user_id);
+                }
             }
             RightPaneEvent::Mention(username) => {
                 let text = format!("@{username} ");
@@ -4206,6 +4520,7 @@ impl MainWindow {
                         file_ids,
                         local_files,
                         props: crate::embeds::send_props(*unfurl),
+                        kind: String::new(),
                         priority: None,
                     });
                 }
@@ -4303,6 +4618,13 @@ impl MainWindow {
                 }
             }
             RightPaneEvent::Slash(request) => self.slash(request, window, cx),
+            RightPaneEvent::RemoveLinkPreview(post) => {
+                if let Some(live) = &self.live {
+                    live.send(matty_sync::Command::RemoveLinkPreview {
+                        post_id: post.to_string(),
+                    });
+                }
+            }
             RightPaneEvent::PostAction(choice) => {
                 if let Some(live) = &mut self.live {
                     let update = live.run_post_action(choice);
@@ -5092,6 +5414,7 @@ impl MainWindow {
             crate::secrets::delete(&account);
         }
         self.live = None;
+        self.terms = None;
         self._live_task = None;
         self.selected_channel = None;
         self.sidebar.update(cx, |sidebar, cx| {
@@ -6175,6 +6498,12 @@ impl Render for MainWindow {
                     this.edit_profile(window, cx)
                 }),
             )
+            .on_action(
+                cx.listener(|this, _: &crate::profile::SetStatus, window, cx| {
+                    this.account
+                        .update(cx, |account, cx| account.open_status(window, cx))
+                }),
+            )
             .on_action(cx.listener(|this, _: &crate::chrome::PeekSidebar, _, cx| {
                 this.peek_hover(PeekPart::Toggle, true, cx)
             }))
@@ -6316,6 +6645,9 @@ impl Render for MainWindow {
             .children(announcement)
             .children(banner)
             .child(match &self.login {
+                None if self.terms.is_some() => self
+                    .terms_page(cx)
+                    .unwrap_or_else(|| div().into_any_element()),
                 Some(login) => div()
                     .flex_1()
                     .min_h_0()
@@ -6346,6 +6678,9 @@ impl Render for MainWindow {
             .child(self.directory_dialogs(window, cx))
             .child(self.link_join_dialog(window, cx))
             .child(self.forward_dialog(window, cx))
+            .child(self.flag_dialog(window, cx))
+            .child(self.burn_dialog(window, cx))
+            .child(self.move_thread_dialog(window, cx))
             .child(self.interactive_dialog.clone())
             .child(switcher_element)
             .child(self.toasts.clone())

@@ -64,8 +64,13 @@ pane-delete = Delete…
 
 pane-search-placeholder = Search messages
 pane-back = Back
+pane-back-search = Back to search results
+pane-back-saved = Back to saved messages
+pane-back-pinned = Back to pinned messages
+pane-back-mentions = Back to recent mentions
+pane-back-files = Back to channel files
 pane-search-empty = Search messages
-pane-search-empty-detail = Words, “exact phrases”, from:someone, in:channel, on:, before: or after: a date, -word to leave a word out, and depl* for words that start with depl.
+pane-search-empty-detail = Words, “exact phrases”, from:someone, in:channel, on:, before: or after: a date, -word to leave a word out, -from: or -in: to leave a person or channel out, and depl* for words that start with depl.
 pane-search-hint = from:name  in:channel  on:date  -word  “exact phrase”
 pane-searching = Searching for “{ $query }”…
 pane-search-count = { $count ->
@@ -131,6 +136,8 @@ pane-files-count = { $count ->
    *[other] { $count } files
 }
 pane-channel-id = ID: { $id }
+pane-add-purpose = Add a channel purpose
+pane-add-header = Add a channel header
 pane-leave = Leave
 pane-notifications = Notifications
 pane-leave-channel = Leave channel

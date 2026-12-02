@@ -207,6 +207,48 @@ impl Client {
             .map(|_| ())
     }
 
+    /// `POST posts/{post_id}/move`: moves the post's thread, root and
+    /// replies, to `channel_id` (Move Thread, licensed servers only).
+    pub async fn move_thread(&self, post_id: &str, channel_id: &str) -> Result<(), ApiError> {
+        self.post::<_, Value>(
+            &format!("posts/{post_id}/move"),
+            &json!({ "channel_id": channel_id }),
+        )
+        .await
+        .map(|_| ())
+    }
+
+    /// `GET content_flagging/team/{team_id}/status`: whether people may
+    /// report messages in the team's channels for review.
+    pub async fn content_flagging_on(&self, team_id: &str) -> Result<bool, ApiError> {
+        let status: Value = self
+            .get(&format!("content_flagging/team/{team_id}/status"))
+            .await?;
+        Ok(status["enabled"].as_bool().unwrap_or(false))
+    }
+
+    /// `GET content_flagging/flag/config`: the reasons to pick from, and
+    /// whether a comment is required.
+    pub async fn flag_config(&self) -> Result<crate::models::FlagConfig, ApiError> {
+        self.get("content_flagging/flag/config").await
+    }
+
+    /// `POST content_flagging/post/{post_id}/flag`: reports the post to
+    /// the team's content reviewers (Quarantine for Review).
+    pub async fn flag_post(
+        &self,
+        post_id: &str,
+        reason: &str,
+        comment: &str,
+    ) -> Result<(), ApiError> {
+        self.post::<_, Value>(
+            &format!("content_flagging/post/{post_id}/flag"),
+            &json!({ "reason": reason, "comment": comment }),
+        )
+        .await
+        .map(|_| ())
+    }
+
     /// `POST posts/{post_id}/unpin`.
     pub async fn unpin_post(&self, post_id: &str) -> Result<(), ApiError> {
         self.post::<_, Value>(&format!("posts/{post_id}/unpin"), &json!({}))
@@ -382,6 +424,26 @@ impl Client {
             &[
                 ("in_team", team_id.to_owned()),
                 ("active", "true".to_owned()),
+                ("page", page.to_string()),
+                ("per_page", per_page.to_string()),
+            ],
+        )
+        .await
+    }
+
+    /// `GET users?in_team=&team_roles=team_admin`: one page of a team's
+    /// admins, for the Team Admin tag on profile cards.
+    pub async fn team_admin_users(
+        &self,
+        team_id: &str,
+        page: u32,
+        per_page: u32,
+    ) -> Result<Vec<User>, ApiError> {
+        self.get_query(
+            "users",
+            &[
+                ("in_team", team_id.to_owned()),
+                ("team_roles", "team_admin".to_owned()),
                 ("page", page.to_string()),
                 ("per_page", per_page.to_string()),
             ],

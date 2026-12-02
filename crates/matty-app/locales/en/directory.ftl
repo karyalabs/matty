@@ -60,6 +60,7 @@ add-members-title = Add members
 add-members-description = They join #{ $channel } and see its history.
 add-members-loading = Loading…
 add-members-everyone-here = Everyone on the team is already here
+add-members-invite-to-team = Invite them to the team
 invite-title = Invite people to { $team }
 invite-description = They join { $team } and can find its public channels.
 invite-everyone-here = Everyone on the server is already on this team
@@ -68,6 +69,20 @@ invite-emails-placeholder = ada@example.com, sam@example.com
 invite-emails-hint = Separate addresses with commas. Each gets an email with a link to join.
 invite-copy-link = Copy invite link
 invite-link-copied = Invite link copied
+invite-as = Invite as
+invite-as-member = Member
+invite-as-guest = Guest
+invite-guest-description = Guests see only the channels you pick, and can't browse the rest of the team.
+invite-guest-search-channels = Search channels
+invite-guest-no-channels = You're in no channels to add guests to
+invite-guest-no-channel-matches = No channels match “{ $query }”
+invite-guest-emails-label = Guest emails
+invite-guest-emails-hint = Separate addresses with commas. Each gets an email with a link to join the channels ticked above.
+invite-guest-send = { $count ->
+        [0] Invite as guests
+        [one] Invite { $count } guest
+       *[other] Invite { $count } guests
+    }
 invite-send = { $count ->
         [0] Invite
         [one] Invite { $count }

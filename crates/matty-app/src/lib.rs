@@ -16,6 +16,7 @@ pub mod badge;
 pub mod bookmarks;
 #[cfg(target_family = "wasm")]
 mod browser_decode;
+pub mod burn;
 pub mod categories;
 pub mod channel;
 pub mod channel_settings;
@@ -36,6 +37,7 @@ pub mod emoji;
 pub mod emoji_manager;
 pub mod fd_limit;
 pub mod file_preview;
+pub mod flag;
 pub mod fonts;
 pub mod forward;
 pub mod gifs;

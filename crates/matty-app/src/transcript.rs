@@ -12,10 +12,13 @@ use matty_notify::MentionKeys;
 
 use crate::attachments::PostFile;
 use crate::channel::{
-    ChannelModel, DEFAULT_MAX_POST_SIZE, Post, PostKind, PostReaction, PostStatus,
+    Burn, ChannelModel, DEFAULT_MAX_POST_SIZE, Post, PostKind, PostReaction, PostStatus,
 };
 use crate::settings::NameFormat;
 use crate::sidebar::ChannelRow;
+
+/// A burn-on-read post's type.
+const BURN_ON_READ: &str = "burn_on_read";
 
 /// Posts by one person within this many milliseconds share a header.
 const GROUP_MS: i64 = 5 * 60 * 1000;
@@ -41,6 +44,9 @@ pub struct Viewer<'a> {
     /// Show joins and leaves (`advanced_settings/join_leave`, #967); the
     /// viewer's own always show, as in the web app.
     pub join_leave: bool,
+    /// Guests' names carry a GUEST tag unless the admin turned it off
+    /// (`HideGuestTags`).
+    pub guest_tags: bool,
 }
 
 /// The name Matty shows when the user has not chosen a format: nickname,
@@ -177,6 +183,7 @@ pub fn channel_model(
         if viewer.collapsed_threads && post.reply_count > 0 {
             shown.replies = Some(reply_summary(post, users, viewer, today));
         }
+        shown.follow_message = follow_message(post, viewer, ephemeral);
         rows.push(shown);
     }
     ChannelModel {
@@ -184,6 +191,8 @@ pub fn channel_model(
         offline: false,
         archived: false,
         deactivated: false,
+        banner: None,
+        shared: row.shared,
         id: row.id.clone(),
         name: row.name.clone(),
         kind: row.kind.clone(),
@@ -326,7 +335,18 @@ fn display_post(
         (Some(user), None) => display_name_as(user, viewer.names),
         (None, None) => "Someone".into(),
     };
-    let kind = if is_regular(&post.kind) || ephemeral {
+    let burn = (post.kind == BURN_ON_READ).then(|| {
+        if post.user_id == viewer.user_id {
+            Burn::Mine
+        } else if post.metadata.expire_at > 0 {
+            Burn::Revealed {
+                expire_at: post.metadata.expire_at,
+            }
+        } else {
+            Burn::Concealed
+        }
+    });
+    let kind = if is_regular(&post.kind) || ephemeral || burn.is_some() {
         PostKind::Regular
     } else if is_system(&post.kind) {
         PostKind::System { activity: false }
@@ -349,6 +369,7 @@ fn display_post(
         _ => post.message.clone().into(),
     };
     Post {
+        burn,
         author_status: known
             .filter(|_| !from_system && webhook_name(post).is_none())
             .and_then(crate::custom_status::StatusLine::of),
@@ -360,7 +381,7 @@ fn display_post(
         } else if from_system {
             None
         } else {
-            known.and_then(crate::profile::AuthorTag::of)
+            known.and_then(|user| crate::profile::AuthorTag::shown(user, viewer.guest_tags))
         },
         created_ms: post.create_at,
         id: post.id.clone().into(),
@@ -393,6 +414,7 @@ fn display_post(
             PostStatus::Sent
         },
         replies: None,
+        follow_message: None,
         root_id: post.root_id.clone().into(),
         reply_to: None,
         files: post
@@ -455,6 +477,7 @@ fn system_post(
     (time, day, date): (u16, SharedString, SharedString),
 ) -> Post {
     Post {
+        burn: None,
         webhook: None,
         tag: None,
         author_status: None,
@@ -477,6 +500,7 @@ fn system_post(
         pinned: false,
         status: PostStatus::Sent,
         replies: None,
+        follow_message: None,
         root_id: "".into(),
         reply_to: None,
         files: Vec::new(),
@@ -725,7 +749,21 @@ pub fn listed_with_replies(
         let today = viewer.now.to_zoned(viewer.zone.clone()).date();
         listed.replies = Some(reply_summary(post, users, viewer, today));
     }
+    listed.follow_message = follow_message(post, viewer, false);
     listed
+}
+
+/// Whether the user follows an unanswered root post, for its menu's Follow
+/// message under collapsed reply threads; `None` where the menu offers no
+/// follow: replies, answered roots (their footer's thread has it), system
+/// and ephemeral posts.
+fn follow_message(post: &ApiPost, viewer: &Viewer<'_>, ephemeral: bool) -> Option<bool> {
+    (viewer.collapsed_threads
+        && post.root_id.is_empty()
+        && post.reply_count == 0
+        && post.kind.is_empty()
+        && !ephemeral)
+        .then(|| post.is_following.unwrap_or(false))
 }
 
 /// A followed thread as the Threads view lists it (#124): its root post,
@@ -770,6 +808,7 @@ pub fn thread_row(
             reply_count: usize::try_from(thread.reply_count).unwrap_or(0),
             older: false,
             failed_older: false,
+            no_reactions: false,
         },
         summary: crate::channel::ReplySummary {
             count: usize::try_from(thread.reply_count).unwrap_or(0),
@@ -945,6 +984,7 @@ mod tests {
             collapsed_threads: false,
             names: NameFormat::default(),
             join_leave: true,
+            guest_tags: true,
         }
     }
 
@@ -1183,6 +1223,7 @@ mod tests {
         let row = ChannelRow::new("c1", "town", ChannelKind::Public);
         let hidden = Viewer {
             join_leave: false,
+            guest_tags: true,
             ..viewer(&zone)
         };
         let model = channel_model(&row, Some(&posts), &users, &hidden, None, &[]);

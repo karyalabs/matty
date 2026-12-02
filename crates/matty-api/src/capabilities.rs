@@ -83,7 +83,7 @@ impl CollapsedThreads {
 }
 
 /// SSO providers the server has turned on.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SsoProviders {
     /// GitLab.
     pub gitlab: bool,
@@ -95,11 +95,17 @@ pub struct SsoProviders {
     pub openid: bool,
     /// SAML 2.0.
     pub saml: bool,
+    /// What the admin named the GitLab button (`GitLabButtonText`).
+    pub gitlab_name: Option<String>,
+    /// What the admin named the OpenID Connect button (`OpenIdButtonText`).
+    pub openid_name: Option<String>,
+    /// What the admin named the SAML button (`SamlLoginButtonText`).
+    pub saml_name: Option<String>,
 }
 
 impl SsoProviders {
     /// Whether any SSO provider is on.
-    pub fn any(self) -> bool {
+    pub fn any(&self) -> bool {
         self.gitlab || self.google || self.office365 || self.openid || self.saml
     }
 }
@@ -152,6 +158,19 @@ pub struct ServerCapabilities {
     pub custom_emoji: bool,
     /// Link previews are on.
     pub link_previews: bool,
+    /// SVG files show as pictures (`EnableSVGs`); otherwise as files.
+    pub svgs: bool,
+    /// People may make their own user groups (`EnableCustomGroups`).
+    pub custom_groups: bool,
+    /// People can be invited as guests (`EnableGuestAccounts` with a
+    /// license that has `GuestAccounts`).
+    pub guest_invites: bool,
+    /// Join and leave messages show for an account that never chose
+    /// (`EnableJoinLeaveMessageByDefault`; on when the server is silent).
+    pub join_leave_default: bool,
+    /// Unread channels gather in an Unreads section for an account that
+    /// never chose (`ExperimentalGroupUnreadChannels` is `default_on`).
+    pub unread_section_default: bool,
     /// Drafts sync through the server.
     pub synced_drafts: bool,
     /// Message priority is on (`PostPriority`).
@@ -259,10 +278,99 @@ pub struct ServerCapabilities {
     /// `api.channel.bookmark.channel_bookmark.license.error` (recorded
     /// from 10.5, whose config still reports the flag on).
     pub channel_bookmarks: bool,
+    /// Channel banners show: they need Enterprise Advanced (or Entry,
+    /// which includes it).
+    pub channel_banners: bool,
+    /// Custom terms of service everyone must accept (a licensed feature),
+    /// with how many days an acceptance lasts; 0 is for ever.
+    pub custom_terms: Option<u64>,
+    /// Move Thread (the server's "Wrangler"): on behind the
+    /// `MoveThreadsEnabled` feature flag, and only with a license.
+    pub move_threads: Option<MoveThreads>,
+    /// Profiles show the custom attributes an admin defined (an
+    /// Enterprise license, as the official client decides).
+    pub profile_attributes: bool,
+    /// Burn-on-read messages are on (the `BurnOnRead` feature flag,
+    /// `EnableBurnOnRead` and an Enterprise Advanced license): how long a
+    /// revealed one lasts, in seconds.
+    pub burn_on_read: Option<u32>,
+    /// People may report messages for review (content flagging: the
+    /// `ContentFlagging` feature flag and an Enterprise Advanced license);
+    /// each team turns it on or off.
+    pub content_flagging: bool,
+    /// The admin turned guest tags off (`HideGuestTags`): guests' names
+    /// carry no GUEST tag.
+    pub hide_guest_tags: bool,
+    /// The sign-in page's custom branding (`EnableCustomBrand`): the
+    /// brand image and text in place of the welcome, as the official
+    /// client shows them.
+    pub custom_brand: Option<CustomBrand>,
+    /// The sign-in card's title in place of "Sign in"
+    /// (`CustomDescriptionText`).
+    pub sign_in_title: Option<String>,
     /// The server has a license.
     pub licensed: bool,
     /// The license tier, such as `professional` or `enterprise`.
     pub sku: Option<String>,
+}
+
+/// The sign-in page's custom branding.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CustomBrand {
+    /// The text under the brand image (`CustomBrandText`, Markdown).
+    pub text: Option<String>,
+}
+
+/// Who may move threads, and from where (`WranglerSettings`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MoveThreads {
+    /// System roles allowed to move threads; empty allows everyone. A
+    /// system admin always may.
+    pub permitted_roles: Vec<String>,
+    /// Email domains a mover's address must end in; empty allows any.
+    pub allowed_email_domains: Vec<String>,
+    /// Threads may move to a channel of another team.
+    pub to_another_team: bool,
+    /// Threads may move out of private channels.
+    pub from_private: bool,
+    /// Threads may move out of direct messages.
+    pub from_direct: bool,
+    /// Threads may move out of group messages.
+    pub from_group: bool,
+}
+
+impl MoveThreads {
+    /// Whether a user with these system `roles` and `email` may move
+    /// threads at all, as the server checks.
+    pub fn permits(&self, roles: &str, email: &str) -> bool {
+        let roles: Vec<&str> = roles.split_whitespace().collect();
+        if roles.contains(&"system_admin") {
+            return true;
+        }
+        let role_ok = self.permitted_roles.is_empty()
+            || self
+                .permitted_roles
+                .iter()
+                .any(|permitted| roles.contains(&permitted.as_str()));
+        let email = email.to_ascii_lowercase();
+        let domain_ok = self.allowed_email_domains.is_empty()
+            || self.allowed_email_domains.iter().any(|domain| {
+                let domain = domain.trim_start_matches('@').to_ascii_lowercase();
+                email.ends_with(&format!("@{domain}"))
+            });
+        role_ok && domain_ok
+    }
+}
+
+/// A comma-separated setting as its trimmed, non-empty parts.
+fn list(map: &OldFormat, key: &str) -> Vec<String> {
+    text(map, key)
+        .unwrap_or_default()
+        .split(',')
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .map(str::to_owned)
+        .collect()
 }
 
 /// The raw `format=old` payload: every value is a string.
@@ -372,6 +480,14 @@ fn text<'a>(map: &'a OldFormat, key: &str) -> Option<&'a str> {
         .filter(|value| !value.is_empty())
 }
 
+/// A setting's text when the admin set one.
+fn named(map: &OldFormat, key: &str) -> Option<String> {
+    text(map, key)
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(str::to_owned)
+}
+
 fn flag(map: &OldFormat, key: &str) -> bool {
     match map.get(key) {
         Some(serde_json::Value::String(value)) => value.eq_ignore_ascii_case("true"),
@@ -469,10 +585,21 @@ impl ServerCapabilities {
                 office365: flag(config, "EnableSignUpWithOffice365"),
                 openid: flag(config, "EnableSignUpWithOpenId"),
                 saml: flag(config, "EnableSaml"),
+                gitlab_name: named(config, "GitLabButtonText"),
+                openid_name: named(config, "OpenIdButtonText"),
+                saml_name: named(config, "SamlLoginButtonText"),
             },
             collapsed_threads,
             custom_emoji: flag(config, "EnableCustomEmoji"),
             link_previews: flag(config, "EnableLinkPreviews"),
+            svgs: flag(config, "EnableSVGs"),
+            custom_groups: flag(config, "EnableCustomGroups"),
+            guest_invites: licensed
+                && flag(license, "GuestAccounts")
+                && flag(config, "EnableGuestAccounts"),
+            join_leave_default: text(config, "EnableJoinLeaveMessageByDefault") != Some("false"),
+            unread_section_default: text(config, "ExperimentalGroupUnreadChannels")
+                == Some("default_on"),
             confirm_notifications_to_channel: flag(config, "EnableConfirmNotificationsToChannel"),
             email_notifications: flag(config, "SendEmailNotifications"),
             email_batching: flag(config, "EnableEmailBatching"),
@@ -552,6 +679,44 @@ impl ServerCapabilities {
                     Some(_) => flag(config, "FeatureFlagChannelBookmarks"),
                     None => version >= Version::new(10, 0, 0),
                 },
+            channel_banners: licensed
+                && matches!(text(license, "SkuShortName"), Some("advanced" | "entry")),
+            custom_brand: flag(config, "EnableCustomBrand").then(|| CustomBrand {
+                text: named(config, "CustomBrandText"),
+            }),
+            sign_in_title: named(config, "CustomDescriptionText"),
+            hide_guest_tags: flag(config, "HideGuestTags"),
+            burn_on_read: (licensed
+                && flag(config, "FeatureFlagBurnOnRead")
+                && flag(config, "EnableBurnOnRead")
+                && matches!(text(license, "SkuShortName"), Some("advanced" | "entry")))
+            .then(|| {
+                text(config, "BurnOnReadDurationSeconds")
+                    .and_then(|seconds| seconds.parse().ok())
+                    .unwrap_or(600)
+            }),
+            content_flagging: licensed
+                && flag(config, "FeatureFlagContentFlagging")
+                && matches!(text(license, "SkuShortName"), Some("advanced" | "entry")),
+            profile_attributes: licensed
+                && matches!(
+                    text(license, "SkuShortName"),
+                    Some("enterprise" | "E20" | "advanced" | "entry")
+                ),
+            custom_terms: (licensed
+                && flag(license, "CustomTermsOfService")
+                && flag(config, "EnableCustomTermsOfService"))
+            .then(|| number(config, "CustomTermsOfServiceReAcceptancePeriod").unwrap_or(0)),
+            move_threads: (licensed && flag(config, "FeatureFlagMoveThreadsEnabled")).then(|| {
+                MoveThreads {
+                    permitted_roles: list(config, "WranglerPermittedWranglerRoles"),
+                    allowed_email_domains: list(config, "WranglerAllowedEmailDomain"),
+                    to_another_team: flag(config, "WranglerMoveThreadToAnotherTeamEnable"),
+                    from_private: flag(config, "WranglerMoveThreadFromPrivateChannelEnable"),
+                    from_direct: flag(config, "WranglerMoveThreadFromDirectMessageChannelEnable"),
+                    from_group: flag(config, "WranglerMoveThreadFromGroupMessageChannelEnable"),
+                }
+            }),
             licensed,
             sku,
         })
@@ -607,6 +772,183 @@ mod tests {
             &load("license_client_enterprise.json"),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn profile_attributes_need_an_enterprise_license() {
+        let attributes = |sku: &str| {
+            let config = OldFormat::from([("Version".into(), serde_json::json!("10.11.0"))]);
+            let license = OldFormat::from([
+                ("IsLicensed".into(), serde_json::json!("true")),
+                ("SkuShortName".into(), serde_json::json!(sku)),
+            ]);
+            ServerCapabilities::from_old_format(&config, &license)
+                .unwrap()
+                .profile_attributes
+        };
+        assert!(attributes("enterprise") && attributes("E20") && attributes("advanced"));
+        assert!(!attributes("professional") && !team().profile_attributes);
+    }
+
+    #[test]
+    fn reporting_messages_needs_the_flag_and_enterprise_advanced() {
+        let read = |sku: &str, flag: &str| {
+            let config = OldFormat::from([
+                ("Version".into(), serde_json::json!("11.0.0")),
+                ("FeatureFlagContentFlagging".into(), serde_json::json!(flag)),
+            ]);
+            let license = OldFormat::from([
+                ("IsLicensed".into(), serde_json::json!("true")),
+                ("SkuShortName".into(), serde_json::json!(sku)),
+            ]);
+            ServerCapabilities::from_old_format(&config, &license)
+                .unwrap()
+                .content_flagging
+        };
+        assert!(read("advanced", "true") && read("entry", "true"));
+        assert!(!read("advanced", "false") && !read("enterprise", "true"));
+        assert!(!team().content_flagging);
+    }
+
+    #[test]
+    fn burn_on_read_needs_the_flag_the_setting_and_enterprise_advanced() {
+        let read = |sku: &str, enabled: &str| {
+            let config = OldFormat::from([
+                ("Version".into(), serde_json::json!("11.2.0")),
+                ("FeatureFlagBurnOnRead".into(), serde_json::json!("true")),
+                ("EnableBurnOnRead".into(), serde_json::json!(enabled)),
+                ("BurnOnReadDurationSeconds".into(), serde_json::json!("300")),
+            ]);
+            let license = OldFormat::from([
+                ("IsLicensed".into(), serde_json::json!("true")),
+                ("SkuShortName".into(), serde_json::json!(sku)),
+            ]);
+            ServerCapabilities::from_old_format(&config, &license)
+                .unwrap()
+                .burn_on_read
+        };
+        assert_eq!(read("advanced", "true"), Some(300));
+        assert_eq!(read("advanced", "false"), None);
+        assert_eq!(read("professional", "true"), None);
+        assert_eq!(team().burn_on_read, None);
+    }
+
+    #[test]
+    fn channel_banners_need_enterprise_advanced() {
+        let read = |sku: &str| {
+            let config = OldFormat::from([("Version".into(), serde_json::json!("10.11.0"))]);
+            let license = OldFormat::from([
+                ("IsLicensed".into(), serde_json::json!("true")),
+                ("SkuShortName".into(), serde_json::json!(sku)),
+            ]);
+            ServerCapabilities::from_old_format(&config, &license)
+                .unwrap()
+                .channel_banners
+        };
+        assert!(read("advanced") && read("entry"));
+        assert!(!read("enterprise") && !read("professional"));
+        assert!(!team().channel_banners);
+        let banner = |enabled: bool, text: &str, color: &str| crate::models::ChannelBanner {
+            enabled,
+            text: text.into(),
+            background_color: color.into(),
+        };
+        assert_eq!(
+            banner(true, "Internal only", "#dd4b39").shown(),
+            Some(("Internal only", "#dd4b39"))
+        );
+        assert_eq!(banner(false, "Internal only", "#dd4b39").shown(), None);
+        assert_eq!(banner(true, " ", "#dd4b39").shown(), None);
+        assert_eq!(banner(true, "Internal only", "").shown(), None);
+    }
+
+    #[test]
+    fn custom_terms_need_the_license_feature_and_the_setting() {
+        let read = |feature: &str, enabled: &str| {
+            let config = OldFormat::from([
+                ("Version".into(), serde_json::json!("10.5.0")),
+                (
+                    "EnableCustomTermsOfService".into(),
+                    serde_json::json!(enabled),
+                ),
+                (
+                    "CustomTermsOfServiceReAcceptancePeriod".into(),
+                    serde_json::json!("365"),
+                ),
+            ]);
+            let license = OldFormat::from([
+                ("IsLicensed".into(), serde_json::json!("true")),
+                ("CustomTermsOfService".into(), serde_json::json!(feature)),
+            ]);
+            ServerCapabilities::from_old_format(&config, &license)
+                .unwrap()
+                .custom_terms
+        };
+        assert_eq!(read("true", "true"), Some(365));
+        assert_eq!(read("false", "true"), None);
+        assert_eq!(read("true", "false"), None);
+        assert_eq!(team().custom_terms, None);
+    }
+
+    #[test]
+    fn guest_invites_need_the_license_feature_and_the_setting() {
+        let read = |licensed: &str, feature: &str, enabled: &str| {
+            let config = OldFormat::from([
+                ("Version".into(), serde_json::json!("10.5.0")),
+                ("EnableGuestAccounts".into(), serde_json::json!(enabled)),
+            ]);
+            let license = OldFormat::from([
+                ("IsLicensed".into(), serde_json::json!(licensed)),
+                ("GuestAccounts".into(), serde_json::json!(feature)),
+            ]);
+            ServerCapabilities::from_old_format(&config, &license)
+                .unwrap()
+                .guest_invites
+        };
+        assert!(read("true", "true", "true"));
+        assert!(!read("true", "true", "false"));
+        assert!(!read("true", "false", "true"));
+        assert!(!read("false", "true", "true"));
+        assert!(!team().guest_invites);
+    }
+
+    #[test]
+    fn move_thread_needs_the_flag_and_a_license_and_follows_the_settings() {
+        let read = |licensed: bool, pairs: &[(&str, &str)]| {
+            let mut config = OldFormat::from([("Version".into(), serde_json::json!("10.5.0"))]);
+            for (key, value) in pairs {
+                config.insert((*key).into(), serde_json::json!(value));
+            }
+            let license = OldFormat::from([(
+                "IsLicensed".into(),
+                serde_json::json!(if licensed { "true" } else { "false" }),
+            )]);
+            ServerCapabilities::from_old_format(&config, &license)
+                .unwrap()
+                .move_threads
+        };
+        let on = [
+            ("FeatureFlagMoveThreadsEnabled", "true"),
+            (
+                "WranglerPermittedWranglerRoles",
+                "system_user_manager, system_user",
+            ),
+            ("WranglerAllowedEmailDomain", "example.com"),
+            ("WranglerMoveThreadFromPrivateChannelEnable", "true"),
+        ];
+        assert_eq!(read(false, &on), None);
+        assert_eq!(read(true, &on[1..]), None);
+        let moves = read(true, &on).unwrap();
+        assert_eq!(
+            moves.permitted_roles,
+            ["system_user_manager", "system_user"]
+        );
+        assert!(moves.from_private && !moves.from_direct && !moves.to_another_team);
+        assert!(moves.permits("system_user", "ada@example.com"));
+        assert!(!moves.permits("system_user", "ada@elsewhere.test"));
+        assert!(!moves.permits("system_guest", "ada@example.com"));
+        assert!(moves.permits("system_user system_admin", "root@elsewhere.test"));
+        assert!(MoveThreads::default().permits("system_guest", ""));
     }
 
     #[test]
@@ -711,6 +1053,51 @@ mod tests {
     }
 
     #[test]
+    fn sign_in_buttons_take_the_admins_names() {
+        let base = load("config_client_team.json");
+        let license = load("license_client_unlicensed.json");
+        let mut config = base.clone();
+        config.insert("SamlLoginButtonText".into(), "Company SSO".into());
+        config.insert("GitLabButtonText".into(), "  ".into());
+        config.insert("OpenIdButtonText".into(), "Okta".into());
+        let sso = ServerCapabilities::from_old_format(&config, &license)
+            .unwrap()
+            .sso;
+        assert_eq!(sso.saml_name.as_deref(), Some("Company SSO"));
+        assert_eq!(sso.openid_name.as_deref(), Some("Okta"));
+        assert_eq!(sso.gitlab_name, None);
+        assert_eq!(team().sso.saml_name, None);
+    }
+
+    #[test]
+    fn the_sign_in_page_takes_the_custom_brand() {
+        let base = load("config_client_team.json");
+        let license = load("license_client_unlicensed.json");
+        let read = |pairs: &[(&str, &str)]| {
+            let mut config = base.clone();
+            for (key, value) in pairs {
+                config.insert((*key).into(), (*value).into());
+            }
+            ServerCapabilities::from_old_format(&config, &license).unwrap()
+        };
+        let branded = read(&[
+            ("EnableCustomBrand", "true"),
+            ("CustomBrandText", "Welcome to **Acme** chat"),
+            ("CustomDescriptionText", "Sign in to Acme"),
+        ]);
+        assert_eq!(
+            branded.custom_brand,
+            Some(CustomBrand {
+                text: Some("Welcome to **Acme** chat".into())
+            })
+        );
+        assert_eq!(branded.sign_in_title.as_deref(), Some("Sign in to Acme"));
+        let off = read(&[("CustomBrandText", "Welcome")]);
+        assert_eq!(off.custom_brand, None);
+        assert_eq!(team().sign_in_title, None);
+    }
+
+    #[test]
     fn each_gate_turns_on_and_off() {
         let base = load("config_client_team.json");
         let license = load("license_client_unlicensed.json");
@@ -720,7 +1107,7 @@ mod tests {
             ServerCapabilities::from_old_format(&config, &license).unwrap()
         };
         type Gate = fn(&ServerCapabilities) -> bool;
-        let cases: [(&str, Gate); 19] = [
+        let cases: [(&str, Gate); 22] = [
             ("EnableBotAccountCreation", |c| c.bot_accounts),
             ("EnableOutgoingWebhooks", |c| c.outgoing_webhooks),
             ("EnableIncomingWebhooks", |c| c.incoming_webhooks),
@@ -733,6 +1120,8 @@ mod tests {
             ("EnableSaml", |c| c.sso.saml),
             ("EnableCustomEmoji", |c| c.custom_emoji),
             ("EnableLinkPreviews", |c| c.link_previews),
+            ("EnableSVGs", |c| c.svgs),
+            ("EnableCustomGroups", |c| c.custom_groups),
             ("AllowSyncedDrafts", |c| c.synced_drafts),
             ("PostPriority", |c| c.post_priority),
             ("HasImageProxy", |c| c.image_proxy),
@@ -742,11 +1131,16 @@ mod tests {
                 c.teammate_name_display_locked
             }),
             ("EnableEmailInvitations", |c| c.email_invitations),
+            ("HideGuestTags", |c| c.hide_guest_tags),
         ];
         for (key, read) in cases {
             assert!(read(&gate(key, "true")), "{key} on");
             assert!(!read(&gate(key, "false")), "{key} off");
         }
+        assert!(gate("ExperimentalGroupUnreadChannels", "default_on").unread_section_default);
+        assert!(!gate("ExperimentalGroupUnreadChannels", "default_off").unread_section_default);
+        assert!(!gate("EnableJoinLeaveMessageByDefault", "false").join_leave_default);
+        assert!(gate("EnableJoinLeaveMessageByDefault", "true").join_leave_default);
         assert!(
             !gate("CollapsedThreads", "disabled")
                 .collapsed_threads

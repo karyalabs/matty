@@ -4,15 +4,17 @@
 
 use gpui_icons::{LucideIcon, lucide};
 use gpui_kit::{
-    App, Context, EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _,
+    App, AppContext as _, Context, EventEmitter, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
+    div, prelude::FluentBuilder as _,
 };
 
 use crate::style::{self, TypeStyleExt as _, metrics, scaled};
 use crate::t;
 use crate::ui::{
+    alert_dialog::{alert_dialog, alert_dialog_action, alert_dialog_cancel},
     button::{Button, ButtonSize, ButtonVariant},
+    dialog::{DialogHandle, dialog_description, dialog_popup, dialog_title},
     markdown::markdown,
     theme::UiTheme,
 };
@@ -22,6 +24,8 @@ use crate::ui::{
 pub struct Draft {
     pub channel_id: SharedString,
     pub channel_name: SharedString,
+    /// A direct or group message, which the card names as "To:".
+    pub direct: bool,
     /// The thread the draft replies in, when it is a reply.
     pub thread_root: Option<SharedString>,
     /// Markdown, as typed.
@@ -45,6 +49,8 @@ pub enum DraftsEvent {
     Send(Draft),
     /// Throw the draft away; the view already removed it.
     Delete(Draft),
+    /// Schedule the draft for `at` (ms); the view already removed it.
+    Schedule { draft: Draft, at: i64 },
 }
 
 pub struct DraftsView {
@@ -56,6 +62,21 @@ pub struct DraftsView {
     scheduled: Option<gpui_kit::Entity<crate::scheduled::ScheduledView>>,
     /// The Scheduled tab is on screen.
     scheduled_tab: bool,
+    /// Send and Delete ask first, as Mattermost's Drafts does.
+    confirm: DialogHandle,
+    confirming: Option<(Draft, Confirm)>,
+    /// Schedule's time picker, made on first use, and the draft it is for.
+    schedule: Option<(
+        gpui_kit::Entity<crate::scheduled::ScheduleDialog>,
+        gpui_kit::Subscription,
+    )>,
+    scheduling: Option<Draft>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Confirm {
+    Send,
+    Delete,
 }
 
 impl EventEmitter<DraftsEvent> for DraftsView {}
@@ -67,6 +88,10 @@ impl DraftsView {
             model,
             scheduled: None,
             scheduled_tab: false,
+            confirm: DialogHandle::new(false),
+            confirming: None,
+            schedule: None,
+            scheduling: None,
         }
     }
 
@@ -110,6 +135,101 @@ impl DraftsView {
     fn remove(&mut self, draft: &Draft, cx: &mut Context<Self>) {
         self.model.drafts.retain(|d| d != draft);
         cx.notify();
+    }
+
+    fn ask(&mut self, draft: Draft, confirm: Confirm, window: &mut Window, cx: &mut Context<Self>) {
+        self.confirming = Some((draft, confirm));
+        self.confirm.open(window, cx);
+        cx.notify();
+    }
+
+    /// Opens the time picker for `draft`, as Mattermost's "Schedule draft".
+    fn pick_time(&mut self, draft: Draft, window: &mut Window, cx: &mut Context<Self>) {
+        let dialog = match &self.schedule {
+            Some((dialog, _)) => dialog.clone(),
+            None => {
+                let dialog = cx.new(|cx| crate::scheduled::ScheduleDialog::new(window, cx));
+                let subscription = cx.subscribe(
+                    &dialog,
+                    |this: &mut Self, _, event: &crate::scheduled::ScheduleDialogEvent, cx| {
+                        let crate::scheduled::ScheduleDialogEvent::Confirm { at, .. } = event;
+                        if let Some(draft) = this.scheduling.take() {
+                            this.remove(&draft, cx);
+                            cx.emit(DraftsEvent::Schedule { draft, at: *at });
+                        }
+                    },
+                );
+                self.schedule = Some((dialog.clone(), subscription));
+                dialog
+            }
+        };
+        self.scheduling = Some(draft);
+        dialog.update(cx, |dialog, cx| dialog.open(None, None, window, cx));
+        cx.notify();
+    }
+
+    fn confirmed(&mut self, cx: &mut Context<Self>) {
+        let Some((draft, confirm)) = self.confirming.take() else {
+            return;
+        };
+        self.remove(&draft, cx);
+        cx.emit(match confirm {
+            Confirm::Send => DraftsEvent::Send(draft),
+            Confirm::Delete => DraftsEvent::Delete(draft),
+        });
+    }
+
+    /// "Delete draft" or "Send message now", naming where it goes.
+    fn confirm_dialog(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = UiTheme::read(cx).clone();
+        let (draft, confirm) = self
+            .confirming
+            .as_ref()
+            .map_or((None, Confirm::Delete), |(draft, confirm)| {
+                (Some(draft), *confirm)
+            });
+        let name = draft
+            .map(|draft| draft.channel_name.to_string())
+            .unwrap_or_default();
+        let (title, text, button, variant) = match confirm {
+            Confirm::Delete => (
+                t!("drafts-delete-title"),
+                t!("drafts-delete-text", name = name),
+                t!("drafts-delete-confirm"),
+                ButtonVariant::Destructive,
+            ),
+            Confirm::Send => (
+                t!("drafts-send-title"),
+                t!("drafts-send-text", name = name),
+                t!("drafts-send-confirm"),
+                ButtonVariant::Default,
+            ),
+        };
+        let popup = dialog_popup("drafts.confirm.popup", title.clone(), cx)
+            .child(dialog_title("drafts.confirm.title", cx).child(title))
+            .child(dialog_description("drafts.confirm.description", cx).child(text))
+            .child(
+                div()
+                    .flex()
+                    .justify_end()
+                    .gap(theme.space(2.))
+                    .pt(theme.space(2.))
+                    .child(
+                        alert_dialog_cancel("drafts.confirm.cancel")
+                            .variant(ButtonVariant::Outline)
+                            .label(t!("drafts-cancel")),
+                    )
+                    .child(
+                        alert_dialog_action("drafts.confirm.ok")
+                            .variant(variant)
+                            .label(button),
+                    ),
+            );
+        let view = cx.entity().downgrade();
+        alert_dialog("drafts.confirm", &self.confirm, popup, window, cx).on_ok(move |_, _, cx| {
+            view.update(cx, |this, cx| this.confirmed(cx)).ok();
+            true
+        })
     }
 
     /// Gives the view its part in the window's chrome.
@@ -193,14 +313,13 @@ impl DraftsView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
-        let channel = match draft.channel_name.as_ref() {
-            name if name.contains(' ') => name.to_string(),
-            name => format!("#{name}"),
-        };
-        let place = if draft.thread_root.is_some() {
-            t!("drafts-reply-in", channel = channel).to_string()
-        } else {
-            channel
+        let channel = draft.channel_name.to_string();
+        // As Mattermost's Drafts heads a card: "In:", "Thread in:", "To:".
+        let place = match (draft.direct, draft.thread_root.is_some()) {
+            (false, false) => t!("drafts-in", channel = channel),
+            (false, true) => t!("drafts-thread-in", channel = channel),
+            (true, false) => t!("drafts-to", channel = channel),
+            (true, true) => t!("drafts-thread-to", channel = channel),
         };
         let action = |id: String, label: SharedString, variant: ButtonVariant| {
             Button::new(gpui_kit::ElementId::Name(id.into()))
@@ -208,7 +327,9 @@ impl DraftsView {
                 .size(ButtonSize::Sm)
                 .label(label)
         };
-        let (open, send, delete) = (draft.clone(), draft.clone(), draft.clone());
+        let (open, send, delete, schedule) =
+            (draft.clone(), draft.clone(), draft.clone(), draft.clone());
+        let can_schedule = crate::priority::Features::read(cx).scheduled;
         div()
             .id(gpui_kit::ElementId::Name(format!("drafts.{index}").into()))
             .mx(scaled(&theme, metrics::GUTTER))
@@ -234,6 +355,8 @@ impl DraftsView {
                             .child(
                                 lucide(if draft.thread_root.is_some() {
                                     LucideIcon::MessageSquareReply
+                                } else if draft.direct {
+                                    LucideIcon::User
                                 } else {
                                     LucideIcon::Hash
                                 })
@@ -277,16 +400,31 @@ impl DraftsView {
                             ButtonVariant::Ghost,
                         )
                         .text_color(theme.colors.destructive)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.remove(&delete, cx);
-                            cx.emit(DraftsEvent::Delete(delete.clone()));
-                        })),
+                        .on_click(cx.listener(
+                            move |this, _, window, cx| {
+                                this.ask(delete.clone(), Confirm::Delete, window, cx);
+                            },
+                        )),
                     )
                     .child(
                         div()
                             .flex()
                             .items_center()
                             .gap(theme.space(2.))
+                            .when(can_schedule, |row| {
+                                row.child(
+                                    action(
+                                        format!("drafts.{index}.schedule"),
+                                        t!("drafts-schedule"),
+                                        ButtonVariant::Ghost,
+                                    )
+                                    .on_click(cx.listener(
+                                        move |this, _, window, cx| {
+                                            this.pick_time(schedule.clone(), window, cx)
+                                        },
+                                    )),
+                                )
+                            })
                             .child(
                                 action(
                                     format!("drafts.{index}.open"),
@@ -304,9 +442,8 @@ impl DraftsView {
                                     ButtonVariant::Default,
                                 )
                                 .on_click(cx.listener(
-                                    move |this, _, _, cx| {
-                                        this.remove(&send, cx);
-                                        cx.emit(DraftsEvent::Send(send.clone()));
+                                    move |this, _, window, cx| {
+                                        this.ask(send.clone(), Confirm::Send, window, cx);
                                     },
                                 )),
                             ),
@@ -334,6 +471,8 @@ impl Render for DraftsView {
             .flex()
             .flex_col()
             .bg(theme.colors.background)
+            .child(self.confirm_dialog(window, cx))
+            .children(self.schedule.as_ref().map(|(dialog, _)| dialog.clone()))
             .child({
                 let header = self.header(cx);
                 crate::chrome::frame("drafts.header", self.chrome, header, window, cx)

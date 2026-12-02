@@ -45,12 +45,15 @@ channel-notifications-mute = Mute channel
 channel-notifications-mute-detail = No notifications, and it fades in the sidebar.
 channel-notifications-desktop = Desktop notifications
 channel-notifications-mobile = Mobile notifications
+channel-notifications-mobile-same = Use the same notification settings as desktop
+channel-notifications-mobile-same-detail = Mobile push notifications here follow your desktop choices above.
 channel-notifications-ignore-everyone = Ignore @channel, @here and @all
 channel-notifications-ignore-everyone-detail = Mentions of everyone do not count as mentions here.
 channel-notifications-mentions-only = Mark unread for mentions only
 channel-notifications-mentions-only-detail = New messages do not bold the channel unless they mention you.
 channel-notifications-auto-follow = Follow all new threads
 channel-notifications-auto-follow-detail = New threads here show in Threads.
+channel-notifications-reset = Reset to default
 # A channel's notification level.
 notify-level-default = Use my default
 notify-level-all = All new messages

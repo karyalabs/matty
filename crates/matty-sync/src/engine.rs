@@ -407,6 +407,9 @@ pub enum Command {
         /// Message priority, for a root post on a server that has it
         /// (#220); `None` for a standard post. Boxed: few posts have one.
         priority: Option<Box<matty_api::models::PostPriority>>,
+        /// The post's type, such as `burn_on_read`; empty for a regular
+        /// message.
+        kind: String,
     },
     /// Sends a failed post again.
     Retry {
@@ -432,6 +435,12 @@ pub enum Command {
         /// The files it keeps, when the edit removed some; None leaves
         /// them alone. Ignored for a post still in the outbox.
         file_ids: Option<Vec<String>>,
+    },
+    /// Takes the link preview off the user's own sent post, as the
+    /// webapp's Remove link preview: the post's `remove_link_preview` prop.
+    RemoveLinkPreview {
+        /// The post.
+        post_id: String,
     },
     /// Deletes a sent post. A post waiting in the outbox is discarded, and
     /// one on its way is refused like [`Command::EditPost`].
@@ -914,6 +923,13 @@ pub enum Command {
         /// The team.
         team_id: String,
     },
+    /// The ids of a team's admins, for the Team Admin tag on profile
+    /// cards; [`ChangeSet::TeamAdmins`](crate::ChangeSet::TeamAdmins)
+    /// answers.
+    TeamAdmins {
+        /// The team.
+        team_id: String,
+    },
     /// A team's people and admins (#988);
     /// [`ChangeSet::TeamPeople`](crate::ChangeSet::TeamPeople) answers.
     TeamPeople {
@@ -946,6 +962,14 @@ pub enum Command {
         /// What to change.
         patch: matty_api::TeamPatch,
     },
+    /// Moves `post_id`'s thread to `channel_id`; the server's post
+    /// events move it here.
+    MoveThread {
+        /// The thread's root, or one of its replies.
+        post_id: String,
+        /// Where it goes.
+        channel_id: String,
+    },
     /// Replaces a team's invite link (#987); the team comes back in
     /// [`ChangeSet::TeamSettings`](crate::ChangeSet::TeamSettings).
     RegenerateInvite {
@@ -964,6 +988,22 @@ pub enum Command {
     /// The user's signed-in sessions (#964);
     /// [`ChangeSet::Sessions`](crate::ChangeSet::Sessions) answers.
     Sessions,
+    /// Whether the user still has to accept the server's custom terms of
+    /// service, which an acceptance older than `re_acceptance_days` (0:
+    /// never too old) needs again; [`ChangeSet::Terms`](crate::ChangeSet::Terms)
+    /// answers.
+    CheckTerms {
+        /// Days an acceptance lasts, from the server's config.
+        re_acceptance_days: u64,
+    },
+    /// Accepts or declines the terms `terms_id`;
+    /// [`ChangeSet::Terms`](crate::ChangeSet::Terms) answers `None`.
+    AnswerTerms {
+        /// The terms shown.
+        terms_id: String,
+        /// I Agree, or I Disagree.
+        accepted: bool,
+    },
     /// Signs one of the user's sessions out (#964); the sessions come back
     /// in [`ChangeSet::Sessions`](crate::ChangeSet::Sessions).
     RevokeSession {
@@ -1058,6 +1098,9 @@ pub enum Command {
         team_id: String,
         /// The addresses.
         emails: Vec<String>,
+        /// Invite them as guests of these channels (#1275); empty invites
+        /// them as members.
+        guest_channels: Vec<String>,
     },
     /// Adds people to a channel; the counts come back in
     /// [`ChangeSet::Stats`](crate::ChangeSet::Stats).
@@ -1092,6 +1135,47 @@ pub enum Command {
         team_id: String,
         /// The channel.
         channel_id: String,
+    },
+    /// Loads a person's custom profile attributes (Enterprise) for their
+    /// profile; [`ChangeSet::ProfileAttributes`](crate::ChangeSet::ProfileAttributes)
+    /// answers, with none when the server has none or refuses.
+    ProfileAttributes {
+        /// The person.
+        user_id: String,
+    },
+    /// Asks whether people may report messages in `team_id`'s channels;
+    /// [`ChangeSet::ContentFlagging`](crate::ChangeSet::ContentFlagging)
+    /// answers.
+    ContentFlagging {
+        /// The team.
+        team_id: String,
+    },
+    /// Reveals a burn-on-read post for the reader, which starts its
+    /// countdown; the post comes back with its words.
+    RevealPost {
+        /// The post.
+        post_id: String,
+    },
+    /// Burns a burn-on-read post now: for the reader, or for everyone
+    /// when the author asks.
+    BurnPost {
+        /// The post.
+        post_id: String,
+    },
+    /// Drops a burn-on-read post whose time ran out from the local copy;
+    /// the server already leaves it out.
+    ForgetPost {
+        /// The post.
+        post_id: String,
+    },
+    /// Reports `post_id` to the team's content reviewers.
+    FlagPost {
+        /// The message.
+        post_id: String,
+        /// One of the admin's reasons.
+        reason: String,
+        /// Why, in the reporter's words; may be empty.
+        comment: String,
     },
     /// Finds the teams everyone in a group message is in, where it may
     /// become a private channel;
@@ -1414,6 +1498,10 @@ impl std::fmt::Debug for Command {
                 .debug_struct("EditPost")
                 .field("post_id", post_id)
                 .finish_non_exhaustive(),
+            Self::RemoveLinkPreview { post_id } => f
+                .debug_struct("RemoveLinkPreview")
+                .field("post_id", post_id)
+                .finish(),
             Self::DeletePost { post_id } => f
                 .debug_struct("DeletePost")
                 .field("post_id", post_id)
@@ -1628,6 +1716,33 @@ impl std::fmt::Debug for Command {
                 .field("channel_id", channel_id)
                 .field("props", props)
                 .finish(),
+            Self::ProfileAttributes { user_id } => f
+                .debug_struct("ProfileAttributes")
+                .field("user_id", user_id)
+                .finish(),
+            Self::RevealPost { post_id } => f
+                .debug_struct("RevealPost")
+                .field("post_id", post_id)
+                .finish(),
+            Self::BurnPost { post_id } => f
+                .debug_struct("BurnPost")
+                .field("post_id", post_id)
+                .finish(),
+            Self::ForgetPost { post_id } => f
+                .debug_struct("ForgetPost")
+                .field("post_id", post_id)
+                .finish(),
+            Self::ContentFlagging { team_id } => f
+                .debug_struct("ContentFlagging")
+                .field("team_id", team_id)
+                .finish(),
+            Self::FlagPost {
+                post_id, reason, ..
+            } => f
+                .debug_struct("FlagPost")
+                .field("post_id", post_id)
+                .field("reason", reason)
+                .finish_non_exhaustive(),
             Self::CommonTeams { channel_id } => f
                 .debug_struct("CommonTeams")
                 .field("channel_id", channel_id)
@@ -1638,6 +1753,10 @@ impl std::fmt::Debug for Command {
                 .finish(),
             Self::TeamSettings { team_id } => f
                 .debug_struct("TeamSettings")
+                .field("team_id", team_id)
+                .finish(),
+            Self::TeamAdmins { team_id } => f
+                .debug_struct("TeamAdmins")
                 .field("team_id", team_id)
                 .finish(),
             Self::TeamPeople { team_id } => f
@@ -1664,6 +1783,14 @@ impl std::fmt::Debug for Command {
                 .field("team_id", team_id)
                 .field("patch", patch)
                 .finish(),
+            Self::MoveThread {
+                post_id,
+                channel_id,
+            } => f
+                .debug_struct("MoveThread")
+                .field("post_id", post_id)
+                .field("channel_id", channel_id)
+                .finish(),
             Self::RegenerateInvite { team_id } => f
                 .debug_struct("RegenerateInvite")
                 .field("team_id", team_id)
@@ -1674,6 +1801,15 @@ impl std::fmt::Debug for Command {
                 .field("icon", &icon.as_ref().map(|(_, name)| name))
                 .finish(),
             Self::Sessions => f.write_str("Sessions"),
+            Self::CheckTerms { re_acceptance_days } => f
+                .debug_struct("CheckTerms")
+                .field("re_acceptance_days", re_acceptance_days)
+                .finish(),
+            Self::AnswerTerms { terms_id, accepted } => f
+                .debug_struct("AnswerTerms")
+                .field("terms_id", terms_id)
+                .field("accepted", accepted)
+                .finish(),
             Self::RevokeSession { session_id } => f
                 .debug_struct("RevokeSession")
                 .field("session_id", session_id)
@@ -1716,10 +1852,15 @@ impl std::fmt::Debug for Command {
                 .field("team_id", team_id)
                 .field("user_ids", user_ids)
                 .finish(),
-            Self::InviteByEmail { team_id, emails } => f
+            Self::InviteByEmail {
+                team_id,
+                emails,
+                guest_channels,
+            } => f
                 .debug_struct("InviteByEmail")
                 .field("team_id", team_id)
                 .field("emails", &emails.len())
+                .field("guest_channels", guest_channels)
                 .finish(),
             Self::AddMembers {
                 channel_id,
@@ -1852,6 +1993,9 @@ impl std::fmt::Debug for Command {
     }
 }
 
+// Messages go through the channel one at a time; boxing every command to
+// shrink the rare small variants would cost an allocation per command.
+#[allow(clippy::large_enum_variant)]
 pub(crate) enum Message {
     Command(Command),
     Subscribe(async_channel::Sender<ChangeSet>),
@@ -2410,6 +2554,7 @@ impl Engine {
                     local_files,
                     props,
                     priority,
+                    kind,
                 }) => {
                     let Some(me) = self.me.clone() else {
                         dirty
@@ -2436,6 +2581,7 @@ impl Engine {
                         props,
                         created_at: now,
                         priority: priority.map(|priority| *priority),
+                        kind,
                         ..Outgoing::default()
                     };
                     outbox::queue(&tx, &outgoing, &me, dirty)?;
@@ -2489,6 +2635,9 @@ impl Engine {
                             file_ids,
                         }),
                     }
+                }
+                Message::Command(Command::RemoveLinkPreview { post_id }) => {
+                    writes.push(Write::RemoveLinkPreview { post_id });
                 }
                 Message::Command(Command::DeletePost { post_id }) => {
                     match queue::get(&tx, &post_id)? {
@@ -2993,11 +3142,38 @@ impl Engine {
                 Message::Command(Command::CommonTeams { channel_id }) => {
                     writes.push(Write::CommonTeams { channel_id });
                 }
+                Message::Command(Command::RevealPost { post_id }) => {
+                    writes.push(Write::RevealPost { post_id });
+                }
+                Message::Command(Command::BurnPost { post_id }) => {
+                    writes.push(Write::BurnPost { post_id });
+                }
+                Message::Command(Command::ForgetPost { post_id }) => {
+                    writes.push(Write::ForgetPost { post_id });
+                }
+                Message::Command(Command::ContentFlagging { team_id }) => {
+                    writes.push(Write::ContentFlagging { team_id });
+                }
+                Message::Command(Command::FlagPost {
+                    post_id,
+                    reason,
+                    comment,
+                }) => writes.push(Write::FlagPost {
+                    post_id,
+                    reason,
+                    comment,
+                }),
+                Message::Command(Command::ProfileAttributes { user_id }) => {
+                    writes.push(Write::ProfileAttributes { user_id });
+                }
                 Message::Command(Command::TeamNonMembers { team_id }) => {
                     writes.push(Write::TeamNonMembers { team_id });
                 }
                 Message::Command(Command::TeamSettings { team_id }) => {
                     writes.push(Write::TeamSettings { team_id });
+                }
+                Message::Command(Command::TeamAdmins { team_id }) => {
+                    writes.push(Write::TeamAdmins { team_id });
                 }
                 Message::Command(Command::TeamPeople { team_id }) => {
                     writes.push(Write::TeamPeople { team_id });
@@ -3017,6 +3193,13 @@ impl Engine {
                 Message::Command(Command::PatchTeam { team_id, patch }) => {
                     writes.push(Write::PatchTeam { team_id, patch });
                 }
+                Message::Command(Command::MoveThread {
+                    post_id,
+                    channel_id,
+                }) => writes.push(Write::MoveThread {
+                    post_id,
+                    channel_id,
+                }),
                 Message::Command(Command::RegenerateInvite { team_id }) => {
                     writes.push(Write::RegenerateInvite { team_id });
                 }
@@ -3024,6 +3207,12 @@ impl Engine {
                     writes.push(Write::TeamIcon { team_id, icon });
                 }
                 Message::Command(Command::Sessions) => writes.push(Write::Sessions),
+                Message::Command(Command::CheckTerms { re_acceptance_days }) => {
+                    writes.push(Write::CheckTerms { re_acceptance_days });
+                }
+                Message::Command(Command::AnswerTerms { terms_id, accepted }) => {
+                    writes.push(Write::AnswerTerms { terms_id, accepted });
+                }
                 Message::Command(Command::RevokeSession { session_id }) => {
                     writes.push(Write::RevokeSession { session_id });
                 }
@@ -3063,8 +3252,16 @@ impl Engine {
                 Message::Command(Command::AddTeamMembers { team_id, user_ids }) => {
                     writes.push(Write::AddTeamMembers { team_id, user_ids });
                 }
-                Message::Command(Command::InviteByEmail { team_id, emails }) => {
-                    writes.push(Write::InviteByEmail { team_id, emails });
+                Message::Command(Command::InviteByEmail {
+                    team_id,
+                    emails,
+                    guest_channels,
+                }) => {
+                    writes.push(Write::InviteByEmail {
+                        team_id,
+                        emails,
+                        guest_channels,
+                    });
                 }
                 Message::Command(Command::AddMembers {
                     channel_id,
@@ -4903,6 +5100,12 @@ impl Engine {
                     users: Arc::from(users),
                 });
             }
+            Loaded::TeamAdmins { team_id, admins } => {
+                dirty.direct.push(ChangeSet::TeamAdmins {
+                    team_id,
+                    admins: Arc::from(admins),
+                });
+            }
             Loaded::TeamPeople {
                 team_id,
                 users,
@@ -4923,6 +5126,7 @@ impl Engine {
             Loaded::Sessions(sessions) => {
                 dirty.direct.push(ChangeSet::Sessions(Arc::from(sessions)));
             }
+            Loaded::Terms(terms) => dirty.direct.push(ChangeSet::Terms(terms.map(Arc::new))),
             Loaded::PasswordChanged => dirty.direct.push(ChangeSet::PasswordChanged),
             Loaded::Deactivated => dirty.direct.push(ChangeSet::Deactivated),
             Loaded::MfaSecret(secret) => dirty.direct.push(ChangeSet::MfaSecret(Arc::new(secret))),
@@ -5873,8 +6077,8 @@ fn cached_listing(conn: &Db, listing: crate::Listing) -> Result<ChangeSet, Store
 
 /// A message search answered from the cache: every word (as the start of
 /// a word) and "quoted phrase" must be in the post, `-word`
-/// must not be, and `from:` and `in:` narrow it to a person or a channel.
-/// Dates are left to the server.
+/// must not be, `from:` and `in:` narrow it to a person or a channel, and
+/// `-from:` and `-in:` leave one out. Dates are left to the server.
 fn cached_search(
     conn: &Db,
     team_id: Option<&str>,
@@ -5885,6 +6089,8 @@ fn cached_search(
     let mut without = Vec::new();
     let mut from = None;
     let mut channel = None;
+    let mut not_from = Vec::new();
+    let mut not_in = Vec::new();
     let mut rest = terms.as_str();
     while let Some(start) = rest.find(|c: char| !c.is_whitespace()) {
         rest = &rest[start..];
@@ -5902,6 +6108,17 @@ fn cached_search(
         let token = token.to_lowercase();
         if quoted {
             words.push(token);
+        } else if let Some(name) = token.strip_prefix("-from:") {
+            if let Some(user) = sidebar::user_by_username(conn, name.trim_start_matches('@'))? {
+                not_from.push(user.id);
+            }
+        } else if let Some(name) = token.strip_prefix("-in:") {
+            if let Some(team_id) = team_id
+                && let Some(found) =
+                    sidebar::channel_by_name(conn, team_id, name.trim_start_matches('~'))?
+            {
+                not_in.push(found.id);
+            }
         } else if let Some(name) = token.strip_prefix("from:") {
             from = Some(
                 sidebar::user_by_username(conn, name.trim_start_matches('@'))?
@@ -5948,6 +6165,8 @@ fn cached_search(
             let text = post.message.to_lowercase();
             from.as_ref().is_none_or(|id| post.user_id == *id)
                 && channel.as_ref().is_none_or(|id| post.channel_id == *id)
+                && !not_from.contains(&post.user_id)
+                && !not_in.contains(&post.channel_id)
                 && words.iter().all(|word| holds(&text, word))
                 && !without.iter().any(|word| holds(&text, word))
         })?

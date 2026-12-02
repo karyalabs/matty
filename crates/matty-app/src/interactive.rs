@@ -641,6 +641,7 @@ mod tests {
             collapsed_threads: false,
             names: crate::settings::NameFormat::default(),
             join_leave: true,
+            guest_tags: true,
         };
         crate::transcript::listed_post(post, &HashMap::new(), &viewer)
     }
@@ -763,6 +764,7 @@ mod tests {
                     Rc::new(|_, _, _| {}),
                     Rc::new(|_, _, _| {}),
                     Rc::new(|_, _, _, _| {}),
+                    None,
                     (
                         &self.menus,
                         Rc::new(move |choice, _, _| chosen.borrow_mut().push(choice)),
@@ -902,6 +904,7 @@ mod tests {
             collapsed_threads: false,
             names: crate::settings::NameFormat::default(),
             join_leave: true,
+            guest_tags: true,
         };
         let row =
             crate::sidebar::ChannelRow::new("c1", "town", crate::sidebar::ChannelKind::Public);

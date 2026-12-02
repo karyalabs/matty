@@ -251,6 +251,9 @@ pub struct NewPost {
         serialize_with = "priority_metadata"
     )]
     pub priority: Option<crate::models::PostPriority>,
+    /// The post's type, such as `burn_on_read`; empty for a regular one.
+    #[serde(rename = "type", skip_serializing_if = "String::is_empty")]
+    pub kind: String,
 }
 
 /// Writes a priority as `{"priority": {...}}`, the post's `metadata`.
@@ -576,6 +579,20 @@ impl Client {
     /// `PUT posts/{post_id}/patch`.
     pub async fn patch_post(&self, post_id: &str, patch: &PostPatch) -> Result<Post, ApiError> {
         self.put(&format!("posts/{post_id}/patch"), patch).await
+    }
+
+    /// `GET posts/{post_id}/reveal`: a burn-on-read post's words for the
+    /// reader, with when it burns for them; starts their countdown.
+    pub async fn reveal_post(&self, post_id: &str) -> Result<Post, ApiError> {
+        self.get(&format!("posts/{post_id}/reveal")).await
+    }
+
+    /// `DELETE posts/{post_id}/burn`: burns a burn-on-read post now, for
+    /// the reader, or for everyone when the author asks.
+    pub async fn burn_post(&self, post_id: &str) -> Result<(), ApiError> {
+        self.delete::<Value>(&format!("posts/{post_id}/burn"))
+            .await
+            .map(|_| ())
     }
 
     /// `DELETE posts/{post_id}`.

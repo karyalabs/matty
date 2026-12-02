@@ -24,6 +24,7 @@ use crate::settings::ClockFormat;
 use crate::style::{self, TypeStyleExt as _, metrics, scaled};
 use crate::t;
 use crate::ui::{
+    alert_dialog::{alert_dialog, alert_dialog_action, alert_dialog_cancel},
     button::{Button, ButtonSize, ButtonVariant},
     dialog::{DialogHandle, dialog, dialog_description, dialog_popup, dialog_title},
     input::{Textarea, TextareaState},
@@ -62,6 +63,14 @@ impl Scheduled {
     }
 }
 
+/// The last custom time picked for a new scheduled message, which the send
+/// menu offers again while it is still ahead, as the web app's "Recently
+/// used custom time" does.
+#[derive(Default)]
+struct RecentCustomTime(Option<i64>);
+
+impl Global for RecentCustomTime {}
+
 /// A ready-made time in the composer's schedule menu.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Preset {
@@ -95,13 +104,27 @@ pub fn presets(now: &Zoned, clock: ClockFormat) -> Vec<Preset> {
         && Some(date) != tomorrow
         && let Some(at) = dnd::local_end(date, 9 * 60, now.time_zone())
     {
+        let label = if today.weekday() == jiff::civil::Weekday::Monday {
+            t!("schedule-preset-next-monday", time = nine.clone())
+        } else {
+            t!("schedule-preset-monday", time = nine.clone())
+        };
         presets.push(Preset {
             id: "monday",
-            label: t!("schedule-preset-monday", time = nine.clone()),
+            label,
             at: at * 1000,
         });
     }
     presets
+}
+
+/// The clock time `at_ms` reads in the IANA `zone`.
+fn time_in(zone: &str, at_ms: i64, clock: ClockFormat) -> Option<String> {
+    let zone = jiff::tz::TimeZone::get(zone).ok()?;
+    let at = jiff::Timestamp::from_millisecond(at_ms)
+        .ok()?
+        .to_zoned(zone);
+    Some(clock.format(at.hour() as u16 * 60 + at.minute() as u16))
 }
 
 /// A scheduled time's parts for the strings that show it: `today`,
@@ -146,20 +169,55 @@ fn send_label(at_ms: i64, now: &Zoned, clock: ClockFormat) -> SharedString {
 
 /// What the composer's send menu offers: the presets, then "Custom time".
 /// `pick` gets a preset's time, or `None` for the custom dialog.
+/// `teammate` is a direct message's other person: Tomorrow's 9:00 also
+/// reads as the time where they are, as the web app shows it.
 pub fn menu_items(
     pick: impl Fn(Option<i64>, &mut Window, &mut App) + Clone + 'static,
+    teammate: Option<&crate::profile::UserProfile>,
     cx: &App,
 ) -> Vec<MenuItem> {
     let now = crate::clock::now();
+    let clock = ClockFormat::current(cx);
+    let presets = presets(&now, clock);
+    let recent = cx
+        .try_global::<RecentCustomTime>()
+        .and_then(|recent| recent.0)
+        .filter(|at| {
+            *at > now.timestamp().as_millisecond() && presets.iter().all(|preset| preset.at != *at)
+        });
     let mut items = vec![MenuItem::label("schedule.heading", t!("schedule-message"))];
-    for preset in presets(&now, ClockFormat::current(cx)) {
+    let teammate = teammate.filter(|person| !person.own && person.tag.is_none());
+    for preset in presets {
         let (pick, at) = (pick.clone(), preset.at);
+        let theirs = teammate
+            .filter(|_| preset.id == "tomorrow")
+            .and_then(|person| {
+                let time = time_in(person.time_zone.as_deref()?, at, clock)?;
+                Some(t!(
+                    "schedule-teammate-time",
+                    time = time,
+                    user = person.display_name.to_string()
+                ))
+            });
+        let mut item = MenuItem::new(
+            gpui_kit::ElementId::Name(format!("schedule.{}", preset.id).into()),
+            preset.label,
+        );
+        if let Some(theirs) = theirs {
+            item = item.description(theirs);
+        }
+        items.push(item.on_click(move |_, window, cx| pick(Some(at), window, cx)));
+    }
+    if let Some(at) = recent {
+        let pick = pick.clone();
+        items.push(MenuItem::separator());
+        items.push(MenuItem::label(
+            "schedule.recent-heading",
+            t!("schedule-recent"),
+        ));
         items.push(
-            MenuItem::new(
-                gpui_kit::ElementId::Name(format!("schedule.{}", preset.id).into()),
-                preset.label,
-            )
-            .on_click(move |_, window, cx| pick(Some(at), window, cx)),
+            MenuItem::new("schedule.recent", when_label(at, &now, clock))
+                .on_click(move |_, window, cx| pick(Some(at), window, cx)),
         );
     }
     items.push(
@@ -340,6 +398,9 @@ impl ScheduleDialog {
             return;
         }
         self.handle.close(window, cx);
+        if !self.reminder && message.is_none() {
+            cx.set_global(RecentCustomTime(Some(at)));
+        }
         cx.emit(ScheduleDialogEvent::Confirm { at, message });
     }
 }
@@ -424,8 +485,10 @@ impl Render for ScheduleDialog {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Row {
     pub post: ScheduledPost,
-    /// Where it posts: "#town-square", a person's name, or "Reply in …".
+    /// The channel's or person's name.
     pub place: SharedString,
+    /// A direct or group message, which the card names as "To:".
+    pub direct: bool,
 }
 
 /// What the Scheduled list asks the window to do.
@@ -441,12 +504,36 @@ pub enum ScheduledEvent {
     Open(ScheduledPost),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Confirm {
+    Send,
+    Delete,
+}
+
+/// Why the server could not post it, in the web app's words.
+fn failure(code: &str) -> SharedString {
+    match code {
+        "channel_archived" => t!("scheduled-error-archived"),
+        "channel_not_found" => t!("scheduled-error-removed"),
+        "user_missing" | "user_deleted" => t!("scheduled-error-user-deleted"),
+        "no_channel_permission" => t!("scheduled-error-permission"),
+        "no_channel_member" => t!("scheduled-error-not-member"),
+        "thread_deleted" => t!("scheduled-error-thread-deleted"),
+        "unable_to_send" => t!("scheduled-error-unable"),
+        "invalid_post" => t!("scheduled-error-invalid"),
+        _ => t!("scheduled-failed"),
+    }
+}
+
 /// The Scheduled tab of the Drafts view.
 pub struct ScheduledView {
     rows: Vec<Row>,
     dialog: Entity<ScheduleDialog>,
     /// The message the dialog edits.
     editing: Option<ScheduledPost>,
+    /// Send now and Delete ask first, as Mattermost's list does.
+    confirm: DialogHandle,
+    confirming: Option<(Row, Confirm)>,
     _subscription: gpui_kit::Subscription,
 }
 
@@ -472,6 +559,8 @@ impl ScheduledView {
             rows: Vec::new(),
             dialog,
             editing: None,
+            confirm: DialogHandle::new(false),
+            confirming: None,
             _subscription: subscription,
         }
     }
@@ -507,6 +596,75 @@ impl ScheduledView {
         cx.notify();
     }
 
+    fn ask(&mut self, row: Row, confirm: Confirm, window: &mut Window, cx: &mut Context<Self>) {
+        self.confirming = Some((row, confirm));
+        self.confirm.open(window, cx);
+        cx.notify();
+    }
+
+    fn confirmed(&mut self, cx: &mut Context<Self>) {
+        let Some((row, confirm)) = self.confirming.take() else {
+            return;
+        };
+        match confirm {
+            Confirm::Delete => self.delete(&row.post.id, cx),
+            Confirm::Send => {
+                self.remove(&row.post.id, cx);
+                cx.emit(ScheduledEvent::SendNow(row.post.id));
+            }
+        }
+    }
+
+    /// "Delete scheduled post" or "Send message now", naming where it goes.
+    fn confirm_dialog(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = UiTheme::read(cx).clone();
+        let (name, confirm) = self.confirming.as_ref().map_or_else(
+            || (String::new(), Confirm::Delete),
+            |(row, confirm)| (row.place.to_string(), *confirm),
+        );
+        let (title, text, button, variant) = match confirm {
+            Confirm::Delete => (
+                t!("scheduled-delete-title"),
+                t!("scheduled-delete-text", name = name),
+                t!("scheduled-delete-confirm"),
+                ButtonVariant::Destructive,
+            ),
+            Confirm::Send => (
+                t!("scheduled-send-title"),
+                t!("scheduled-send-text", name = name),
+                t!("scheduled-send-confirm"),
+                ButtonVariant::Default,
+            ),
+        };
+        let popup = dialog_popup("scheduled.confirm.popup", title.clone(), cx)
+            .child(dialog_title("scheduled.confirm.title", cx).child(title))
+            .child(dialog_description("scheduled.confirm.description", cx).child(text))
+            .child(
+                div()
+                    .flex()
+                    .justify_end()
+                    .gap(theme.space(2.))
+                    .pt(theme.space(2.))
+                    .child(
+                        alert_dialog_cancel("scheduled.confirm.cancel")
+                            .variant(ButtonVariant::Outline)
+                            .label(t!("schedule-cancel")),
+                    )
+                    .child(
+                        alert_dialog_action("scheduled.confirm.ok")
+                            .variant(variant)
+                            .label(button),
+                    ),
+            );
+        let view = cx.entity().downgrade();
+        alert_dialog("scheduled.confirm", &self.confirm, popup, window, cx).on_ok(
+            move |_, _, cx| {
+                view.update(cx, |this, cx| this.confirmed(cx)).ok();
+                true
+            },
+        )
+    }
+
     fn card(&self, index: usize, row: &Row, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
         let now = crate::clock::now();
@@ -519,12 +677,16 @@ impl ScheduledView {
                 .size(ButtonSize::Sm)
                 .label(label)
         };
-        let (edit, send, delete, open) = (
-            row.post.clone(),
-            row.post.id.clone(),
-            row.post.id.clone(),
-            row.post.clone(),
-        );
+        let (edit, send, delete, open) =
+            (row.post.clone(), row.clone(), row.clone(), row.post.clone());
+        let thread = !row.post.root_id.is_empty();
+        // As Mattermost's list heads a card: "In:", "Thread in:", "To:".
+        let place = match (row.direct, thread) {
+            (false, false) => t!("drafts-in", channel = row.place.to_string()),
+            (false, true) => t!("drafts-thread-in", channel = row.place.to_string()),
+            (true, false) => t!("drafts-to", channel = row.place.to_string()),
+            (true, true) => t!("drafts-thread-to", channel = row.place.to_string()),
+        };
         div()
             .id(gpui_kit::ElementId::Name(
                 format!("scheduled.{index}").into(),
@@ -550,10 +712,12 @@ impl ScheduledView {
                             .items_center()
                             .gap(theme.space(1.5))
                             .child(
-                                lucide(if row.post.root_id.is_empty() {
-                                    LucideIcon::Hash
-                                } else {
+                                lucide(if thread {
                                     LucideIcon::MessageSquareReply
+                                } else if row.direct {
+                                    LucideIcon::User
+                                } else {
+                                    LucideIcon::Hash
                                 })
                                 .size(scaled(&theme, metrics::ICON_SMALL))
                                 .text_color(theme.colors.muted_foreground),
@@ -562,7 +726,7 @@ impl ScheduledView {
                                 div()
                                     .type_style(style::UI_STRONG, &theme)
                                     .text_color(theme.colors.foreground)
-                                    .child(row.place.clone()),
+                                    .child(place),
                             )
                             .children(crate::priority::label(
                                 Some(&crate::priority::Shown {
@@ -575,7 +739,11 @@ impl ScheduledView {
                     .child(
                         Tag::new(
                             gpui_kit::ElementId::Name(format!("scheduled.{index}.when").into()),
-                            if failed { t!("scheduled-failed") } else { when },
+                            if failed {
+                                failure(&row.post.error_code)
+                            } else {
+                                when
+                            },
                         )
                         .icon(if failed {
                             LucideIcon::CircleAlert
@@ -626,13 +794,30 @@ impl ScheduledView {
                             ButtonVariant::Ghost,
                         )
                         .text_color(theme.colors.destructive)
-                        .on_click(cx.listener(move |this, _, _, cx| this.delete(&delete, cx))),
+                        .on_click(cx.listener(
+                            move |this, _, window, cx| {
+                                this.ask(delete.clone(), Confirm::Delete, window, cx)
+                            },
+                        )),
                     )
                     .child(
                         div()
                             .flex()
                             .items_center()
                             .gap(theme.space(2.))
+                            .child({
+                                let text = row.post.message.clone();
+                                action(
+                                    format!("scheduled.{index}.copy"),
+                                    t!("scheduled-copy"),
+                                    ButtonVariant::Ghost,
+                                )
+                                .on_click(move |_, _, cx| {
+                                    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
+                                        text.clone(),
+                                    ))
+                                })
+                            })
                             .child(
                                 action(
                                     format!("scheduled.{index}.open"),
@@ -660,9 +845,8 @@ impl ScheduledView {
                                     ButtonVariant::Default,
                                 )
                                 .on_click(cx.listener(
-                                    move |this, _, _, cx| {
-                                        this.remove(&send, cx);
-                                        cx.emit(ScheduledEvent::SendNow(send.clone()));
+                                    move |this, _, window, cx| {
+                                        this.ask(send.clone(), Confirm::Send, window, cx)
                                     },
                                 )),
                             ),
@@ -672,7 +856,7 @@ impl ScheduledView {
 }
 
 impl Render for ScheduledView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = UiTheme::read(cx).clone();
         let rows = self.rows.clone();
         let root = div()
@@ -680,7 +864,8 @@ impl Render for ScheduledView {
             .min_h_0()
             .flex()
             .flex_col()
-            .child(self.dialog.clone());
+            .child(self.dialog.clone())
+            .child(self.confirm_dialog(window, cx));
         if rows.is_empty() {
             return root.child(style::centered_empty(
                 LucideIcon::CalendarClock,
@@ -739,6 +924,32 @@ mod tests {
         // On a Sunday, Monday is tomorrow: offered once.
         let sunday = zoned("2026-11-08T15:00:00+00:00[UTC]");
         assert_eq!(presets(&sunday, ClockFormat::TwentyFourHour).len(), 1);
+        // On a Monday, the Monday offered is a week away.
+        let monday = zoned("2026-11-09T15:00:00+00:00[UTC]");
+        let labels: Vec<_> = presets(&monday, ClockFormat::TwentyFourHour)
+            .into_iter()
+            .map(|preset| preset.label)
+            .collect();
+        assert_eq!(labels, ["Tomorrow at 09:00", "Next Monday at 09:00"]);
+    }
+
+    #[test]
+    fn a_failure_names_why() {
+        assert_eq!(failure("channel_archived").as_ref(), "Channel archived");
+        assert_eq!(failure("no_channel_member").as_ref(), "Not in channel");
+        assert_eq!(failure("something_new").as_ref(), "Could not send");
+    }
+
+    #[test]
+    fn a_time_reads_in_the_teammates_zone() {
+        let at = zoned("2026-11-05T09:00:00+00:00[UTC]")
+            .timestamp()
+            .as_millisecond();
+        assert_eq!(
+            time_in("Asia/Kolkata", at, ClockFormat::TwentyFourHour).as_deref(),
+            Some("14:30")
+        );
+        assert_eq!(time_in("Not/AZone", at, ClockFormat::TwentyFourHour), None);
     }
 
     #[test]

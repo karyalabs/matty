@@ -3,6 +3,7 @@
 switcher-placeholder = Jump to a channel, person or team…
 switcher-add-to-placeholder = Add { $name } to a channel…
 switcher-forward-placeholder = Forward to a channel or person…
+switcher-move-placeholder = Move the thread to a channel or person…
 switcher-open-link = Open link
 switcher-group-link = Link
 switcher-search-messages = Search messages for “{ $query }”
@@ -17,3 +18,5 @@ switcher-search-servers = Search all servers for “{ $query }”
 # Words that find a row when typed, lowercase.
 switcher-keyword-team = team
 switcher-keyword-unread = unread
+# A direct message whose person was deactivated, as the row's description.
+switcher-deactivated = Deactivated

@@ -115,6 +115,22 @@ pub struct Features {
     pub dms_within_team: bool,
     /// What Change password asks of a new password.
     pub password: matty_api::PasswordRules,
+    /// How long a revealed burn-on-read message lasts, in seconds, on a
+    /// server that has them.
+    pub burn_on_read: Option<u32>,
+    /// SVG files show as pictures (`EnableSVGs`).
+    pub svgs: bool,
+    /// People may make their own user groups (`EnableCustomGroups`).
+    pub custom_groups: bool,
+    /// People can be invited as guests (#1275).
+    pub guest_invites: bool,
+    /// Join and leave messages are hidden for an account that never
+    /// chose (`EnableJoinLeaveMessageByDefault` off). Off until the server
+    /// says, so they show by default.
+    pub join_leave_hidden_by_default: bool,
+    /// Unread channels gather in an Unreads section for an account that
+    /// never chose (`ExperimentalGroupUnreadChannels` is `default_on`).
+    pub unread_section_by_default: bool,
 }
 
 impl Global for Features {}
@@ -165,6 +181,12 @@ impl Features {
             email_invites: capabilities.email_invitations,
             dms_within_team: capabilities.dms_within_team,
             password: capabilities.password_rules,
+            burn_on_read: capabilities.burn_on_read,
+            svgs: capabilities.svgs,
+            custom_groups: capabilities.custom_groups,
+            guest_invites: capabilities.guest_invites,
+            join_leave_hidden_by_default: !capabilities.join_leave_default,
+            unread_section_by_default: capabilities.unread_section_default,
         }
     }
 
@@ -208,6 +230,12 @@ impl Features {
             email_invites: true,
             dms_within_team: false,
             password: matty_api::PasswordRules::default(),
+            burn_on_read: Some(600),
+            svgs: true,
+            custom_groups: true,
+            guest_invites: true,
+            join_leave_hidden_by_default: false,
+            unread_section_by_default: false,
         }
     }
 
@@ -229,6 +257,7 @@ impl Features {
     /// Sets them, redrawing every window when they changed.
     pub fn set(features: Self, cx: &mut App) {
         if Self::read(cx) != features {
+            crate::attachments::allow_svgs(features.svgs);
             cx.set_global(features);
             cx.refresh_windows();
         }

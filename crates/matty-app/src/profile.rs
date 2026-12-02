@@ -45,18 +45,22 @@ pub struct UserProfile {
     /// First and last name, when set: the card's title whatever the
     /// name display setting, as in Mattermost.
     pub full_name: Option<SharedString>,
-    /// System Admin or Channel Admin beside the username, as Mattermost's
+    /// System Admin, Team Admin or Channel Admin beside the username, as Mattermost's
     /// card shows it.
     pub role: Option<AdminRole>,
     /// The signed-in user's own card: Edit profile instead of Mention and
     /// Add to channel, as Mattermost's.
     pub own: bool,
+    /// Custom profile attributes an admin defined (Enterprise), in order;
+    /// `None` until loaded.
+    pub attributes: Option<std::sync::Arc<[matty_api::models::ProfileAttribute]>>,
 }
 
 /// An admin role the profile card names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AdminRole {
     System,
+    Team,
     Channel,
 }
 
@@ -64,6 +68,7 @@ impl AdminRole {
     pub fn label(self) -> SharedString {
         match self {
             Self::System => t!("profile-role-system-admin"),
+            Self::Team => t!("profile-role-team-admin"),
             Self::Channel => t!("profile-role-channel-admin"),
         }
     }
@@ -76,12 +81,17 @@ pub enum AuthorTag {
     Guest,
     /// On the server's out-of-office reply.
     AutoReply,
+    /// From another server, through a shared channel: a mark, not a chip,
+    /// as in Mattermost.
+    Remote,
 }
 
 impl AuthorTag {
     pub fn of(user: &matty_api::models::User) -> Option<Self> {
         if user.is_bot {
             Some(Self::Bot)
+        } else if !user.remote_id.is_empty() {
+            Some(Self::Remote)
         } else if user
             .roles
             .split_whitespace()
@@ -93,18 +103,40 @@ impl AuthorTag {
         }
     }
 
+    /// The tag as shown: none for a guest when the admin turned guest
+    /// tags off (`HideGuestTags`).
+    pub fn shown(user: &matty_api::models::User, guest_tags: bool) -> Option<Self> {
+        Self::of(user).filter(|tag| guest_tags || *tag != Self::Guest)
+    }
+
     pub fn label(self) -> SharedString {
         match self {
             Self::Bot => t!("author-tag-bot"),
             Self::Guest => t!("author-tag-guest"),
             Self::AutoReply => t!("author-tag-auto-reply"),
+            Self::Remote => t!("author-tag-remote"),
         }
     }
 }
 
 /// The small BOT or GUEST tag after a name.
-pub fn author_tag(tag: AuthorTag, cx: &App) -> impl IntoElement + use<> {
-    tag_chip(tag.label(), cx)
+pub fn author_tag(tag: AuthorTag, cx: &App) -> gpui_kit::AnyElement {
+    if tag == AuthorTag::Remote {
+        use crate::ui::tooltip::AnchoredTooltip as _;
+        let theme = UiTheme::read(cx);
+        return div()
+            .id("author.remote")
+            .flex_shrink_0()
+            .flex()
+            .child(
+                lucide(LucideIcon::Blend)
+                    .size(scaled(theme, metrics::ICON_SMALL))
+                    .text_color(theme.colors.muted_foreground),
+            )
+            .anchored_tooltip(move |_, cx| crate::ui::tooltip::text_tooltip(tag.label(), cx))
+            .into_any_element();
+    }
+    tag_chip(tag.label(), cx).into_any_element()
 }
 
 fn tag_chip(label: SharedString, cx: &App) -> gpui_kit::Div {
@@ -267,6 +299,9 @@ pub struct ProfileActions {
     /// "Add to channel", which picks one of the team's channels for the
     /// person to join (#212); `None` for the user's own card.
     pub on_add_to_channel: Option<ProfileAction>,
+    /// "Set a status" on the user's own card while they have none, which
+    /// callers do by closing the card and dispatching [`SetStatus`].
+    pub on_set_status: Option<ProfileAction>,
 }
 
 gpui_kit::actions!(
@@ -274,6 +309,8 @@ gpui_kit::actions!(
     [
         /// Open "Edit profile", from the user's own profile card.
         EditProfile,
+        /// Open the custom status dialog, from the user's own profile card.
+        SetStatus,
     ]
 );
 
@@ -392,7 +429,7 @@ fn identity(
 }
 
 /// Presence (with the custom status) and local time, one per line.
-fn details(profile: &UserProfile, cx: &App) -> gpui_kit::Div {
+fn details(profile: &UserProfile, on_set_status: Option<ProfileAction>, cx: &App) -> gpui_kit::Div {
     let theme = UiTheme::read(cx).clone();
     let dot = presence_color(profile, &theme, &Palette::read(cx));
     let detail = |glyph: gpui_kit::AnyElement, text: String| {
@@ -481,6 +518,43 @@ fn details(profile: &UserProfile, cx: &App) -> gpui_kit::Div {
                         })),
                 )
         }))
+        .when_some(
+            on_set_status.filter(|_| profile.own && profile.status.is_none()),
+            |details, on_set_status| {
+                // As the webapp's own card, which offers a status when none is set.
+                details.child(
+                    div()
+                        .id("profile.set-status")
+                        .role(gpui_kit::Role::Button)
+                        .aria_label(t!("profile-set-status"))
+                        .cursor_pointer()
+                        .on_click(move |_, window, cx| on_set_status(window, cx))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(theme.space(2.))
+                                .child(
+                                    div()
+                                        .w(scaled(&theme, metrics::ICON_SMALL))
+                                        .flex()
+                                        .justify_center()
+                                        .child(
+                                            lucide(LucideIcon::FaceSlightlySmilingPlus)
+                                                .size(scaled(&theme, metrics::ICON_SMALL))
+                                                .text_color(theme.colors.muted_foreground),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .type_style(style::UI, &theme)
+                                        .text_color(theme.colors.primary)
+                                        .child(t!("profile-set-status")),
+                                ),
+                        ),
+                )
+            },
+        )
         .children(profile.email.clone().map(|email| {
             let address = email.clone();
             div()
@@ -625,6 +699,7 @@ pub fn profile_card(
         on_mention,
         on_view,
         on_add_to_channel,
+        on_set_status,
     } = actions;
     popover_popup(
         gpui_kit::ElementId::Name(format!("profile.{id}").into()),
@@ -643,7 +718,8 @@ pub fn profile_card(
         true,
         cx,
     ))
-    .child(details(profile, cx))
+    .child(details(profile, on_set_status, cx))
+    .children(attributes(id, profile, cx))
     .child(buttons(id, profile.own, on_message, on_mention, cx))
     .when(on_view.is_some() || on_add_to_channel.is_some(), |card| {
         card.child(
@@ -663,6 +739,68 @@ pub fn profile_card(
                 .children(on_add_to_channel.map(|on_add| add_to_channel(id, on_add, cx))),
         )
     })
+}
+
+/// The custom profile attributes an admin defined, each its label over its
+/// value, as Mattermost's card lists them; phone numbers, web addresses
+/// and email addresses open.
+fn attributes(id: &SharedString, profile: &UserProfile, cx: &App) -> Option<gpui_kit::Div> {
+    use matty_api::models::ProfileValueKind;
+    let attributes = profile
+        .attributes
+        .as_ref()
+        .filter(|list| !list.is_empty())?;
+    let theme = UiTheme::read(cx).clone();
+    Some(
+        div()
+            .flex()
+            .flex_col()
+            .gap(theme.space(2.))
+            .children(attributes.iter().enumerate().map(|(index, attribute)| {
+                let link = match attribute.kind {
+                    _ if attribute.value.is_empty() => None,
+                    ProfileValueKind::Text => None,
+                    ProfileValueKind::Phone => Some(format!("tel:{}", attribute.value)),
+                    ProfileValueKind::Email => Some(format!("mailto:{}", attribute.value)),
+                    ProfileValueKind::Url if attribute.value.contains("://") => {
+                        Some(attribute.value.clone())
+                    }
+                    ProfileValueKind::Url => Some(format!("https://{}", attribute.value)),
+                };
+                let value = match attribute.value.as_str() {
+                    "" => "—".to_owned(),
+                    value => value.to_owned(),
+                };
+                div()
+                    .id(gpui_kit::ElementId::Name(
+                        format!("{id}.attribute.{index}").into(),
+                    ))
+                    .flex()
+                    .flex_col()
+                    .gap(theme.space(0.5))
+                    .child(
+                        div()
+                            .type_style(style::META, &theme)
+                            .text_color(theme.colors.muted_foreground)
+                            .child(attribute.label.clone()),
+                    )
+                    .child(
+                        div()
+                            .type_style(style::UI, &theme)
+                            .text_color(if link.is_some() {
+                                theme.colors.primary
+                            } else {
+                                theme.colors.foreground
+                            })
+                            .child(value),
+                    )
+                    .when_some(link, |row, link| {
+                        row.role(gpui_kit::Role::Link)
+                            .cursor_pointer()
+                            .on_click(move |_, _, cx| cx.open_url(&link))
+                    })
+            })),
+    )
 }
 
 /// The profile as the right pane shows it (#212): the card's contents with
@@ -713,7 +851,14 @@ pub fn profile_pane(
         .children(
             on_add_to_channel.map(|on_add| div().flex().child(add_to_channel(&id, on_add, cx))),
         )
-        .child(details(profile, cx))
+        .child(details(
+            profile,
+            Some(Box::new(|window, cx| {
+                window.dispatch_action(Box::new(SetStatus), cx)
+            })),
+            cx,
+        ))
+        .children(attributes(&id, profile, cx))
         .child(
             div()
                 .flex()
@@ -743,7 +888,7 @@ mod tests {
     use std::collections::HashMap;
 
     #[test]
-    fn bots_and_guests_are_tagged() {
+    fn bots_guests_and_remote_people_are_tagged() {
         let user = |is_bot: bool, roles: &str| matty_api::models::User {
             is_bot,
             roles: roles.into(),
@@ -760,6 +905,16 @@ mod tests {
         assert_eq!(
             AuthorTag::of(&user(false, "system_user system_admin")),
             None
+        );
+        let remote = matty_api::models::User {
+            remote_id: "other-server".into(),
+            ..user(false, "system_user")
+        };
+        assert_eq!(AuthorTag::of(&remote), Some(AuthorTag::Remote));
+        assert_eq!(AuthorTag::shown(&user(false, "system_guest"), false), None);
+        assert_eq!(
+            AuthorTag::shown(&user(true, "system_user"), false),
+            Some(AuthorTag::Bot)
         );
     }
 

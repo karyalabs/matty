@@ -67,8 +67,13 @@ chan-copy-text = Copy text
 chan-copy-markdown = Copy as Markdown
 chan-dismiss = Dismiss message
 chan-forward = Forward…
+chan-move-thread = Move thread…
+chan-flag = Quarantine for Review
 chan-follow-thread = Follow thread
 chan-unfollow-thread = Unfollow thread
+# On an unanswered message, as the webapp names it.
+chan-follow-message = Follow message
+chan-unfollow-message = Unfollow message
 chan-mark-unread = Mark as unread
 chan-remind = Remind me
 chan-save = Save
@@ -121,6 +126,8 @@ chan-start-of-default = Welcome to { $name }. Post messages here that you want e
 author-tag-bot = BOT
 author-tag-guest = GUEST
 author-tag-auto-reply = AUTOMATIC REPLY
+# Beside a person from another server (Shared Channels), in its tooltip.
+author-tag-remote = From trusted organizations
 chan-intro-set-header = Set a header
 chan-created-public-by = Public channel created by { $name } on { $date }.
 chan-created-private-by = Private channel created by { $name } on { $date }.
@@ -182,6 +189,9 @@ listed-thread-in = Thread in { $name }
 listed-archived = { $name } (Archived)
 listed-another-channel = Another channel
 chan-deactivated-note = This person's account is deactivated. New messages can't be sent.
+chan-read-only-note = This channel is read-only. Only members with permission can post here.
+# A shared channel's mark in its header (Shared Channels).
+chan-shared = Shared with trusted organizations
 chan-unarchive = Unarchive
 chan-unarchive-failed = Couldn't unarchive the channel: { $error }
 chan-change-failed = Couldn't change the channel: { $error }
@@ -253,6 +263,15 @@ chan-wide-description = { $count ->
        *[other] @all, @channel and @here notify all { $count } members.
     }
 chan-wide-send = Send
+# Before a mention of user groups with more than five people between them.
+chan-groups-title = { $count ->
+        [one] Notify everyone in { $mention }?
+       *[other] Notify everyone in these groups?
+    }
+chan-groups-description = { $count ->
+        [one] { $count } person is in { $mentions }. They get a notification if they're in this channel.
+       *[other] { $count } people are in { $mentions }. Each of them in this channel gets a notification.
+    }
 chan-edit-history = View edit history
 
 ## File preview (#1002)
@@ -265,3 +284,27 @@ file-preview-cut = The first { $lines } lines. The downloaded file has the rest.
 file-preview-reveal = Show in folder
 file-preview-close = Close
 chan-add-mentioned = Would you like to [add them to the channel]({ $link })? They will have access to all message history.
+
+## Burn-on-read messages (burn.rs)
+burn-concealed-title = Burn-on-read message
+burn-concealed-subtitle = Message will be deleted { $time } after you view it
+burn-concealed-aria = Burn-on-read message from { $author }. Click to reveal content.
+burn-view-message = View message
+burn-less-than-a-minute = less than 1 min
+burn-minutes = { $count ->
+    [one] { $count } min
+   *[other] { $count } mins
+}
+burn-deletes-in = Deletes in { $time }
+burn-delete-now-hint = Click here to delete immediately
+burn-sender-delete = Click to delete message for everyone
+burn-confirm-title = Delete Message Now?
+burn-confirm-receiver = This message will be permanently deleted for you right away and can't be undone.
+burn-confirm-sender = This message will be permanently deleted for all recipients right away. This action can't be undone. Are you sure you want to delete this message?
+burn-confirm = Delete Now
+burn-reveal-offline = Couldn't reveal the message. Try again once you're connected.
+burn-button-title = Burn-on-read
+burn-button-hint = Message will be deleted for a recipient { $minutes } minutes after they open it
+burn-label-minutes = BURN ON READ ({ $minutes }m)
+burn-label-hours = BURN ON READ ({ $hours }h)
+burn-label-hours-minutes = BURN ON READ ({ $hours }h { $minutes }m)

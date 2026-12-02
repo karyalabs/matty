@@ -47,6 +47,9 @@ pub(crate) enum Write {
     Delete {
         post_id: String,
     },
+    RemoveLinkPreview {
+        post_id: String,
+    },
     View {
         channel_id: String,
         prev_channel_id: String,
@@ -169,6 +172,26 @@ pub(crate) enum Write {
     CommonTeams {
         channel_id: String,
     },
+    ProfileAttributes {
+        user_id: String,
+    },
+    ContentFlagging {
+        team_id: String,
+    },
+    RevealPost {
+        post_id: String,
+    },
+    BurnPost {
+        post_id: String,
+    },
+    ForgetPost {
+        post_id: String,
+    },
+    FlagPost {
+        post_id: String,
+        reason: String,
+        comment: String,
+    },
     Roles {
         names: Vec<String>,
     },
@@ -231,6 +254,9 @@ pub(crate) enum Write {
     TeamSettings {
         team_id: String,
     },
+    TeamAdmins {
+        team_id: String,
+    },
     TeamPeople {
         team_id: String,
     },
@@ -250,11 +276,22 @@ pub(crate) enum Write {
     RegenerateInvite {
         team_id: String,
     },
+    MoveThread {
+        post_id: String,
+        channel_id: String,
+    },
     TeamIcon {
         team_id: String,
         icon: Option<(Vec<u8>, String)>,
     },
     Sessions,
+    CheckTerms {
+        re_acceptance_days: u64,
+    },
+    AnswerTerms {
+        terms_id: String,
+        accepted: bool,
+    },
     RevokeSession {
         session_id: String,
     },
@@ -294,6 +331,7 @@ pub(crate) enum Write {
     InviteByEmail {
         team_id: String,
         emails: Vec<String>,
+        guest_channels: Vec<String>,
     },
     /// Saves preferences already applied to the store.
     Preferences(Vec<matty_api::models::Preference>),
@@ -360,6 +398,7 @@ impl Write {
         match self {
             Self::Edit { .. } => "edit",
             Self::Delete { .. } => "delete",
+            Self::RemoveLinkPreview { .. } => "remove link preview",
             Self::View { .. } => "view",
             Self::Unread { .. } | Self::UnreadChannel { .. } => "mark unread",
             Self::React { add: true, .. } => "add reaction",
@@ -394,6 +433,12 @@ impl Write {
             Self::ChannelFiles { .. } => "load channel files",
             Self::NonMembers { .. } => "find people to add",
             Self::CommonTeams { .. } => "find teams for the group message",
+            Self::ProfileAttributes { .. } => "load profile attributes",
+            Self::ContentFlagging { .. } => "check message reporting",
+            Self::RevealPost { .. } => "reveal the message",
+            Self::BurnPost { .. } => "delete the message",
+            Self::ForgetPost { .. } => "remove the burned message",
+            Self::FlagPost { .. } => "report the message",
             Self::Roles { .. } => "load roles",
             Self::TeamRoles => "load team roles",
             Self::ChannelAdmin { admin: true, .. } => "make channel admin",
@@ -419,15 +464,19 @@ impl Write {
             Self::AddMembers { .. } => "add members",
             Self::TeamNonMembers { .. } => "find people to invite",
             Self::TeamSettings { .. } => "load team settings",
+            Self::TeamAdmins { .. } => "load team admins",
             Self::TeamPeople { .. } => "load team members",
             Self::TeamAdmin { admin: true, .. } => "make team admin",
             Self::TeamAdmin { admin: false, .. } => "remove team admin",
             Self::RemoveFromTeam { .. } => "remove from team",
             Self::PatchTeam { .. } => "change team settings",
             Self::RegenerateInvite { .. } => "regenerate the invite link",
+            Self::MoveThread { .. } => "move the thread",
             Self::TeamIcon { icon: Some(_), .. } => "change the team icon",
             Self::TeamIcon { icon: None, .. } => "remove the team icon",
             Self::Sessions => "list your sessions",
+            Self::CheckTerms { .. } => "load the terms of service",
+            Self::AnswerTerms { .. } => "answer the terms of service",
             Self::RevokeSession { .. } => "sign out a session",
             Self::Password(_) => "change your password",
             Self::Deactivate => "deactivate your account",
@@ -518,9 +567,11 @@ impl Write {
         match self {
             Self::Edit { post_id, .. }
             | Self::Pin { post_id, .. }
+            | Self::MoveThread { post_id, .. }
             | Self::Reminder { post_id, .. }
             | Self::PostAction { post_id, .. }
             | Self::Delete { post_id }
+            | Self::RemoveLinkPreview { post_id }
             | Self::Unread { post_id, .. } => post_id.clone(),
             Self::React { reaction, .. } => reaction.post_id.clone(),
             Self::View { channel_id, .. }
@@ -534,6 +585,8 @@ impl Write {
             | Self::UserProp { .. }
             | Self::Picture(_)
             | Self::Sessions
+            | Self::CheckTerms { .. }
+            | Self::AnswerTerms { .. }
             | Self::Password(_)
             | Self::Deactivate
             | Self::MfaSecret
@@ -541,6 +594,12 @@ impl Write {
             | Self::AccessTokens
             | Self::CreateAccessToken { .. } => user_id.to_owned(),
             Self::GroupMembers { group_id } => group_id.clone(),
+            Self::ProfileAttributes { user_id } => user_id.clone(),
+            Self::ContentFlagging { team_id } => team_id.clone(),
+            Self::RevealPost { post_id }
+            | Self::BurnPost { post_id }
+            | Self::ForgetPost { post_id } => post_id.clone(),
+            Self::FlagPost { post_id, .. } => post_id.clone(),
             Self::ChangeGroup(change) => change.group_id().unwrap_or_default().to_owned(),
             Self::Integrations { team_id } => team_id.clone(),
             Self::FileLink { file_id } => file_id.clone(),
@@ -561,6 +620,7 @@ impl Write {
             | Self::LeaveTeam { team_id }
             | Self::TeamNonMembers { team_id }
             | Self::TeamSettings { team_id }
+            | Self::TeamAdmins { team_id }
             | Self::TeamPeople { team_id }
             | Self::TeamAdmin { team_id, .. }
             | Self::RemoveFromTeam { team_id, .. }
@@ -640,6 +700,28 @@ pub(crate) fn draft_write(synced: bool, draft: Draft) -> Option<Write> {
 }
 
 /// Makes the call and sends its result back.
+/// Whether the user must accept `terms` first, as the official client
+/// decides: they never accepted these terms (an admin's edit makes new
+/// ones), or their acceptance is older than `re_acceptance_days`.
+pub(crate) fn terms_needed(
+    terms: &matty_api::models::TermsOfService,
+    accepted: Option<&matty_api::models::UserTermsOfService>,
+    re_acceptance_days: u64,
+    now: i64,
+) -> bool {
+    if terms.id.is_empty() {
+        return false;
+    }
+    let Some(accepted) = accepted.filter(|accepted| accepted.terms_of_service_id == terms.id)
+    else {
+        return true;
+    };
+    let period = i64::try_from(re_acceptance_days)
+        .unwrap_or(i64::MAX / 86_400_000)
+        .saturating_mul(86_400_000);
+    period > 0 && now - accepted.create_at > period
+}
+
 pub(crate) async fn run(
     client: Client,
     user_id: String,
@@ -786,6 +868,22 @@ pub(crate) async fn run(
             Write::Delete { post_id } => {
                 client.delete_post(&post_id).await?;
                 Some(Loaded::Deleted { post_id })
+            }
+            Write::RemoveLinkPreview { post_id } => {
+                // The patch replaces every prop, so it starts from the
+                // server's, as the webapp's does.
+                let mut props = client.get_post(&post_id).await?.props;
+                props.insert(
+                    "remove_link_preview".to_owned(),
+                    serde_json::Value::String("true".to_owned()),
+                );
+                let patch = PostPatch {
+                    props: Some(props.into_iter().collect()),
+                    ..PostPatch::default()
+                };
+                Some(Loaded::Edited(Box::new(
+                    client.patch_post(&post_id, &patch).await?,
+                )))
             }
             Write::View {
                 channel_id,
@@ -1154,6 +1252,51 @@ pub(crate) async fn run(
                 }
                 Some(Loaded::NonMembers { channel_id, users })
             }
+            Write::ProfileAttributes { user_id } => {
+                // A server without them (before 10.5, or unlicensed)
+                // refuses; the profile then shows none, quietly.
+                let attributes = match client.profile_fields().await {
+                    Ok(fields) if !fields.is_empty() => client
+                        .profile_values(&user_id)
+                        .await
+                        .map(|values| matty_api::models::profile_attributes(&fields, &values))
+                        .unwrap_or_default(),
+                    _ => Vec::new(),
+                };
+                Some(Loaded::Changes(vec![crate::ChangeSet::ProfileAttributes {
+                    user_id,
+                    attributes: attributes.into(),
+                }]))
+            }
+            Write::ContentFlagging { team_id } => {
+                // Unlicensed, or the admin left the team out: no reporting.
+                let config = match client.content_flagging_on(&team_id).await {
+                    Ok(true) => client.flag_config().await.ok().map(std::sync::Arc::new),
+                    _ => None,
+                };
+                Some(Loaded::Changes(vec![crate::ChangeSet::ContentFlagging {
+                    team_id,
+                    config,
+                }]))
+            }
+            Write::RevealPost { post_id } => Some(Loaded::Edited(Box::new(
+                client.reveal_post(&post_id).await?,
+            ))),
+            Write::BurnPost { post_id } => {
+                client.burn_post(&post_id).await?;
+                Some(Loaded::Deleted { post_id })
+            }
+            // Its time ran out: the server leaves it out from now on, so
+            // the copy here goes too.
+            Write::ForgetPost { post_id } => Some(Loaded::Deleted { post_id }),
+            Write::FlagPost {
+                post_id,
+                reason,
+                comment,
+            } => {
+                client.flag_post(&post_id, &reason, &comment).await?;
+                None
+            }
             Write::CommonTeams { channel_id } => {
                 let team_ids = client
                     .common_teams(&channel_id)
@@ -1439,6 +1582,18 @@ pub(crate) async fn run(
                     users,
                 })
             }
+            Write::TeamAdmins { team_id } => {
+                let mut admins = Vec::new();
+                for page in 0..PEOPLE_PAGES {
+                    let batch = client.team_admin_users(&team_id, page, PAGE).await?;
+                    let last = batch.len() < PAGE as usize;
+                    admins.extend(batch.into_iter().map(|user| user.id));
+                    if last {
+                        break;
+                    }
+                }
+                Some(Loaded::TeamAdmins { team_id, admins })
+            }
             Write::TeamPeople { team_id } => Some(team_people(&client, team_id).await?),
             Write::TeamAdmin {
                 team_id,
@@ -1468,10 +1623,36 @@ pub(crate) async fn run(
                 // The new `last_team_icon_update` refetches the icon.
                 Some(Loaded::TeamSettings(Box::new(client.team(&team_id).await?)))
             }
+            Write::MoveThread {
+                post_id,
+                channel_id,
+            } => {
+                client.move_thread(&post_id, &channel_id).await?;
+                None
+            }
             Write::RegenerateInvite { team_id } => Some(Loaded::TeamSettings(Box::new(
                 client.regenerate_invite_id(&team_id).await?,
             ))),
             Write::Sessions => Some(Loaded::Sessions(sessions(&client, &user_id).await?)),
+            Write::CheckTerms { re_acceptance_days } => {
+                let terms = client.terms_of_service().await?;
+                let accepted = client.user_terms_of_service(&user_id).await?;
+                let now = web_time::SystemTime::now()
+                    .duration_since(web_time::UNIX_EPOCH)
+                    .map_or(0, |since| {
+                        i64::try_from(since.as_millis()).unwrap_or(i64::MAX)
+                    });
+                Some(Loaded::Terms(
+                    terms_needed(&terms, accepted.as_ref(), re_acceptance_days, now)
+                        .then_some(terms),
+                ))
+            }
+            Write::AnswerTerms { terms_id, accepted } => {
+                client
+                    .answer_terms_of_service(&user_id, &terms_id, accepted)
+                    .await?;
+                Some(Loaded::Terms(None))
+            }
             Write::RevokeSession { session_id } => {
                 client.revoke_session(&user_id, &session_id).await?;
                 Some(Loaded::Sessions(sessions(&client, &user_id).await?))
@@ -1697,8 +1878,18 @@ pub(crate) async fn run(
                 }
                 None
             }
-            Write::InviteByEmail { team_id, emails } => {
-                client.invite_by_email(&team_id, &emails).await?;
+            Write::InviteByEmail {
+                team_id,
+                emails,
+                guest_channels,
+            } => {
+                if guest_channels.is_empty() {
+                    client.invite_by_email(&team_id, &emails).await?;
+                } else {
+                    client
+                        .invite_guests_by_email(&team_id, &emails, &guest_channels)
+                        .await?;
+                }
                 None
             }
             Write::AddMembers {
@@ -1993,6 +2184,48 @@ async fn integrations(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn terms_are_needed_until_accepted_and_again_once_too_old() {
+        use matty_api::models::{TermsOfService, UserTermsOfService};
+        let day = 86_400_000;
+        let terms = TermsOfService {
+            id: "t2".into(),
+            text: "Be kind.".into(),
+        };
+        let accepted = |id: &str, at: i64| UserTermsOfService {
+            terms_of_service_id: id.into(),
+            create_at: at,
+        };
+        assert!(terms_needed(&terms, None, 0, 10 * day));
+        // An admin edited the terms since.
+        assert!(terms_needed(
+            &terms,
+            Some(&accepted("t1", 9 * day)),
+            0,
+            10 * day
+        ));
+        assert!(!terms_needed(
+            &terms,
+            Some(&accepted("t2", day)),
+            0,
+            400 * day
+        ));
+        assert!(!terms_needed(
+            &terms,
+            Some(&accepted("t2", day)),
+            30,
+            20 * day
+        ));
+        assert!(terms_needed(
+            &terms,
+            Some(&accepted("t2", day)),
+            30,
+            40 * day
+        ));
+        // No terms written yet.
+        assert!(!terms_needed(&TermsOfService::default(), None, 0, day));
+    }
 
     fn draft(message: &str) -> Draft {
         Draft {

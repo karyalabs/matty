@@ -142,9 +142,41 @@ impl MainWindow {
                 file_ids,
                 local_files,
                 props: crate::embeds::send_props(true),
+                kind: String::new(),
                 priority: None,
             });
         }
+        self.drop_draft(draft, window, cx);
+    }
+
+    /// The Drafts view's Schedule: the draft becomes a scheduled message
+    /// for `at`, then goes away.
+    pub(super) fn schedule_draft(
+        &mut self,
+        draft: &Draft,
+        at: i64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let key = match &draft.thread_root {
+            Some(root) => DraftKey::thread(draft.channel_id.clone(), root.clone()),
+            None => DraftKey::channel(draft.channel_id.clone()),
+        };
+        let files: Vec<SharedString> = DraftBook::get(cx, &key)
+            .map(|kept| {
+                kept.uploads
+                    .iter()
+                    .map(|upload| upload.id.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+        self.schedule_message(
+            draft.channel_id.to_string(),
+            key.root_id.to_string(),
+            (&draft.body, &files, at),
+            None,
+            cx,
+        );
         self.drop_draft(draft, window, cx);
     }
 
@@ -166,12 +198,18 @@ impl MainWindow {
         let drafts = all
             .into_iter()
             .filter_map(|(key, kept)| {
-                let channel_name = live.row(&key.channel_id)?.name;
+                let row = live.row(&key.channel_id)?;
+                let direct = matches!(
+                    row.kind,
+                    crate::sidebar::ChannelKind::Direct { .. }
+                        | crate::sidebar::ChannelKind::Group { .. }
+                );
                 let (minutes, day, _) = crate::transcript::when(kept.update_at, &zone, today);
                 let thread_root = key.is_thread().then_some(key.root_id);
                 Some(Draft {
                     channel_id: key.channel_id,
-                    channel_name,
+                    channel_name: row.name,
+                    direct,
                     thread_root,
                     body: kept.text,
                     // As Mattermost's Drafts says it: "6 days ago".
