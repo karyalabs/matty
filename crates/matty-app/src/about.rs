@@ -47,7 +47,7 @@ impl ServerAbout {
                 .map(|value| SharedString::from(value.to_owned()))
         };
         Self {
-            site: text(&capabilities.site_name).unwrap_or_else(|| "Mattermost".into()),
+            site: text(&capabilities.site_name).unwrap_or_else(|| "Mattermost".into()), // i18n-ignore: the product name
             server: server.trim_end_matches('/').to_owned().into(),
             version: capabilities.version.to_string().into(),
             enterprise: capabilities.enterprise_ready,
