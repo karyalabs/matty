@@ -6094,8 +6094,8 @@ impl ChannelView {
                             row.child(
                                 div()
                                     .id("channel.has-guests")
-                                    .flex_shrink_0()
-                                    .whitespace_nowrap()
+                                    .min_w_0()
+                                    .truncate()
                                     .type_style(style::UI, &theme)
                                     .text_color(muted)
                                     .child(match channel.kind {
