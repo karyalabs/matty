@@ -1006,6 +1006,16 @@ pub fn channel(id: &str) -> Option<ChannelModel> {
             "Today",
             "On it. Code blocks render like this now:\n\n```rust\nlet theme = UiTheme::read(cx);\n```",
         ),
+        // Emoji the body font lacks or draws as text: emoji-presentation
+        // symbols such as ✅ and ❌, text-default ones such as ❤ and ⚠, with
+        // and without U+FE0F, and © and ↔ that stay text without it.
+        post(
+            "p8emoji",
+            "Lena Fischer",
+            "08:33",
+            "Today",
+            "Checks ✅ ✔ ☑ green, ❌ none failed, ⚠ one flaky test left. ☀ ☁ ❤ ❤️ ✈ ☎ ✉ ⭐ ✨ ❄ ⚡ ☕ 1️⃣ ©️ ↔️ © ↔",
+        ),
     ];
     let mut posts = posts;
     posts.push(Post {

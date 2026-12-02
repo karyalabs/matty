@@ -1774,6 +1774,7 @@ impl Render for PopOutView {
             .text_color(theme.colors.foreground)
             .font_family(theme.fonts.body.clone())
             .type_style(style::UI, &theme)
+            .color_emoji()
             .child(
                 TitleBar::new()
                     .page(true)
