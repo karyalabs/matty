@@ -32,3 +32,11 @@ crates/matty-app/assets/fonts/IBMPlex*.ttf
   Fonts; Mono Medium's typographic family name is set to "IBM Plex Mono".
   Copyright (c) 2017 IBM Corp., with Reserved Font Name "Plex". Licensed
   under the SIL Open Font License 1.1 (crates/matty-app/assets/fonts/OFL.txt).
+
+Matty's builds also embed, through the latex-rust crate that typesets
+LaTeX in messages:
+  STIX Two Math 2.13, licensed under the SIL Open Font License 1.1; STIX
+  Fonts is a trademark of The Institute of Electrical and Electronics
+  Engineers, Inc. And the dvips color names from the LaTeX graphics
+  bundle, Copyright 1994-2026 David Carlisle, Sebastian Rahtz and The LaTeX
+  Project, under the LaTeX Project Public License. See latex-rust's NOTICE.

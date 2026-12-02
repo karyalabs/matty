@@ -53,6 +53,7 @@ pub mod logging;
 pub mod login;
 pub mod login_item;
 mod main_window;
+pub mod math;
 pub mod mattermost_theme;
 mod memory_pressure;
 pub mod menu;

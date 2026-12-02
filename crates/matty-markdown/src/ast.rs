@@ -20,8 +20,8 @@ pub enum Block {
         content: Vec<Inline>,
     },
     /// Fenced or indented code. LaTeX (```` ```latex ````, ```` ```tex ````
-    /// and `$$` blocks) arrives here with the language `latex` until there
-    /// is a renderer.
+    /// and `$$` blocks) arrives here with the language `latex`; the app
+    /// typesets it where the server turns LaTeX on.
     CodeBlock {
         /// The info string's first word, if any.
         language: Option<String>,
@@ -80,7 +80,8 @@ pub enum Inline {
     Text(String),
     /// `` `code` ``.
     Code(String),
-    /// Inline LaTeX (`$x^2$`), shown as code until there is a renderer.
+    /// Inline LaTeX (`$x^2$`), typeset by the app where the server turns
+    /// inline LaTeX on.
     Math(String),
     /// `*emphasis*`.
     Emphasis(Vec<Inline>),

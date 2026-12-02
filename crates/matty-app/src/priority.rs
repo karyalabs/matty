@@ -118,6 +118,10 @@ pub struct Features {
     /// How long a revealed burn-on-read message lasts, in seconds, on a
     /// server that has them.
     pub burn_on_read: Option<u32>,
+    /// `latex` code blocks show as math (`EnableLatex`).
+    pub latex: bool,
+    /// ... and `$math$` within text (`EnableInlineLatex`).
+    pub inline_latex: bool,
 }
 
 impl Global for Features {}
@@ -169,6 +173,8 @@ impl Features {
             dms_within_team: capabilities.dms_within_team,
             password: capabilities.password_rules,
             burn_on_read: capabilities.burn_on_read,
+            latex: capabilities.latex,
+            inline_latex: capabilities.inline_latex,
         }
     }
 
@@ -213,6 +219,8 @@ impl Features {
             dms_within_team: false,
             password: matty_api::PasswordRules::default(),
             burn_on_read: Some(600),
+            latex: true,
+            inline_latex: true,
         }
     }
 

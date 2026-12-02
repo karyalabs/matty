@@ -22,6 +22,7 @@ chan-only-you = Only visible to you
 chan-pinned = Pinned
 chan-saved = Saved
 chan-edited = Edited
+latex-error = Couldn't compile your Latex code. Please review the syntax and try again.
 chan-pending-offline = Will send when back online
 chan-sending = Sending…
 chan-not-sent = Not sent

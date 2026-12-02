@@ -617,6 +617,7 @@ fn markdown_from_source(
                     on_link.clone(),
                     on_link_menu.clone(),
                     &own,
+                    cx,
                 )
             })
     };
@@ -628,6 +629,7 @@ fn markdown_from_source(
         on_link,
         on_link_menu,
         own,
+        cx,
     )
 }
 
@@ -638,7 +640,19 @@ fn with_message_plugins(
     on_link: impl Fn(&SharedString, &mut Window, &mut App) + Clone + Send + Sync + 'static,
     on_link_menu: Option<LinkMenu>,
     own: &OwnMentions,
+    cx: &App,
 ) -> MarkdownView {
+    let features = crate::priority::Features::read(cx);
+    let view = if features.latex {
+        view.plugin(crate::math::LatexBlocks)
+    } else {
+        view
+    };
+    let view = if features.inline_latex {
+        view.plugin(crate::math::LatexInline)
+    } else {
+        view
+    };
     let chip = on_link.clone();
     let own = own.clone();
     let image_link = on_link.clone();
