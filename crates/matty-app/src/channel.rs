@@ -6094,6 +6094,10 @@ impl ChannelView {
                             row.child(
                                 div()
                                     .id("channel.has-guests")
+                                    // Gives way after the header text, but
+                                    // does give way: it once overlapped the
+                                    // member and pinned counts.
+                                    .flex_shrink(0.3)
                                     .min_w_0()
                                     .truncate()
                                     .type_style(style::UI, &theme)
