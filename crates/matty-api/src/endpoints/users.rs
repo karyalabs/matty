@@ -307,7 +307,6 @@ impl Client {
         .map(|_| ())
     }
 
-    /// `POST users/{user_id}/sessions/revoke`.
     /// `GET users/{user_id}/oauth/apps/authorized`: the OAuth 2.0 apps the
     /// user let act for them.
     pub async fn authorized_oauth_apps(
@@ -333,6 +332,7 @@ impl Client {
         .map(|_| ())
     }
 
+    /// `POST users/{user_id}/sessions/revoke`.
     pub async fn revoke_session(&self, user_id: &str, session_id: &str) -> Result<(), ApiError> {
         self.post::<_, Value>(
             &format!("users/{user_id}/sessions/revoke"),
