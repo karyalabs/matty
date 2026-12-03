@@ -1964,9 +1964,12 @@ impl MainWindow {
             );
             let theme = UiTheme::read(cx).clone();
             Some(
-                Row::new("preferences.spelling-language", t!("prefs-spelling-language"))
-                    .description(t!("prefs-spelling-language-detail"))
-                    .control(select(&state, t!("prefs-spelling-language"), &theme)),
+                Row::new(
+                    "preferences.spelling-language",
+                    t!("prefs-spelling-language"),
+                )
+                .description(t!("prefs-spelling-language-detail"))
+                .control(select(&state, t!("prefs-spelling-language"), &theme)),
             )
         }
     }

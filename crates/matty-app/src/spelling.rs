@@ -57,7 +57,10 @@ fn speller(cx: &mut App) -> Option<Rc<RefCell<Speller>>> {
         let (added, language) = SettingsStore::try_global(cx)
             .map(|store| {
                 let settings = store.read(cx).get();
-                (settings.dictionary.clone(), settings.spelling_language.clone())
+                (
+                    settings.dictionary.clone(),
+                    settings.spelling_language.clone(),
+                )
             })
             .unwrap_or_default();
         let mut speller = match language {
