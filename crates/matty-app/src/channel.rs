@@ -1266,7 +1266,8 @@ pub(crate) fn format_shortcut(
         ("i", false, false) => Some(("_", "_")),
         ("k", false, true) => Some(("[", "](url)")),
         ("x", true, false) => Some(("~~", "~~")),
-        ("c", true, false) => Some(("`", "`")),
+        // Shift is Slack's, Alt is Mattermost's.
+        ("c", true, false) | ("c", false, true) => Some(("`", "`")),
         _ => None,
     }
 }
@@ -9866,6 +9867,7 @@ mod tests {
         assert_eq!(wrap("ctrl-alt-k"), Some(("[", "](url)")));
         assert_eq!(wrap("cmd-shift-x"), Some(("~~", "~~")));
         assert_eq!(wrap("ctrl-shift-c"), Some(("`", "`")));
+        assert_eq!(wrap("cmd-alt-c"), Some(("`", "`")));
         // Cmd+K is the quick switcher, Shift+B is just a capital letter.
         assert_eq!(wrap("cmd-k"), None);
         assert_eq!(wrap("shift-b"), None);
