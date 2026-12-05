@@ -767,6 +767,9 @@ enum LightboxItem {
 pub struct RightPaneView {
     /// Its part in the window's chrome (`crate::chrome`).
     chrome: crate::chrome::PaneChrome,
+    /// The text selected when a post's menu opened, for its Quote: the
+    /// click on the menu item clears the window's selection first.
+    menu_selection: String,
     /// `style::composer_cap` as of the last render.
     composer_cap: gpui_kit::Pixels,
     content: Option<RightPaneContent>,
@@ -1227,6 +1230,11 @@ impl RightPaneView {
         let Some(body) = self.thread_post(id).map(|post| post.body.clone()) else {
             return;
         };
+        let mut selected = gpui_kit::base::TextSelection::selected_text(window, cx);
+        if selected.trim().is_empty() {
+            selected = std::mem::take(&mut self.menu_selection);
+        }
+        let body = crate::channel::quote_source(&body, &selected);
         self.composer.update(cx, |composer, cx| {
             let existing = composer.value(cx).to_string();
             let end = existing.len();
@@ -1503,6 +1511,7 @@ impl RightPaneView {
         ];
         Self {
             chrome: Default::default(),
+            menu_selection: String::new(),
             burn_ticker: Default::default(),
             expanded: false,
             composer_cap: px(320.),
@@ -3880,8 +3889,10 @@ impl RightPaneView {
                             .is_some_and(|pane| pane.read(cx).may_quote()),
                         crate::priority::Features::read(cx),
                     );
+                    let selected = gpui_kit::base::TextSelection::selected_text(window, cx);
                     menu_view
                         .update(cx, |this, cx| {
+                            this.menu_selection = selected;
                             this.select_post(&id, window, cx);
                             this.open_menu(items, event.position, window, cx);
                         })

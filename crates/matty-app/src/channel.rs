@@ -1559,6 +1559,19 @@ fn header_line(
     })
 }
 
+/// What Quote quotes from a post whose Markdown is `body`: the text
+/// selected in the window when it lies inside the post, as the web app's
+/// "Quote selection" does, else the whole post.
+pub(crate) fn quote_source(body: &str, selected: &str) -> String {
+    let selected = selected.trim();
+    let squash = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if !selected.is_empty() && squash(&plain_text(body)).contains(&squash(selected)) {
+        selected.to_string()
+    } else {
+        body.to_string()
+    }
+}
+
 /// A post's words without the Markdown, for "Copy text" (PLAN §4.2).
 pub fn plain_text(body: &str) -> String {
     matty_markdown::to_plain(&matty_markdown::parse(&matty_markdown::mattermost_strong(
@@ -1985,6 +1998,9 @@ enum LightboxItem {
 pub struct ChannelView {
     /// Its part in the window's chrome (`crate::chrome`).
     chrome: crate::chrome::PaneChrome,
+    /// The text selected when a post's menu opened, for its Quote: the
+    /// click on the menu item clears the window's selection first.
+    menu_selection: String,
     /// Shared with each frame's transcript rows, which read posts from it
     /// instead of copying the whole channel every frame; changes go through
     /// [`Rc::make_mut`].
@@ -2698,6 +2714,7 @@ impl ChannelView {
         ];
         let mut this = Self {
             chrome: Default::default(),
+            menu_selection: String::new(),
             burn_ticker: Default::default(),
             model: None,
             rows: Rc::new(rows),
@@ -3789,11 +3806,17 @@ impl ChannelView {
         });
     }
 
-    /// Quote: the post's Markdown, quoted, at the end of the composer.
+    /// Quote: the post's Markdown, or the part of it selected, quoted, at
+    /// the end of the composer.
     fn quote(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(body) = self.shown_post(id).map(|post| post.body.clone()) else {
             return;
         };
+        let mut selected = gpui_kit::base::TextSelection::selected_text(window, cx);
+        if selected.trim().is_empty() {
+            selected = std::mem::take(&mut self.menu_selection);
+        }
+        let body = quote_source(&body, &selected);
         self.composer.update(cx, |composer, cx| {
             let existing = composer.value(cx).to_string();
             let end = existing.len();
@@ -4983,6 +5006,7 @@ impl ChannelView {
         let Some(post) = self.shown_post(id).cloned() else {
             return;
         };
+        self.menu_selection = gpui_kit::base::TextSelection::selected_text(window, cx);
         let delete_others = self.post_rights();
         let items = match menu {
             PostMenu::More => Self::more_items_for(&post, self.away, delete_others, cx),
@@ -9871,6 +9895,17 @@ mod tests {
         assert!(editable(&own, Some(300), i64::MAX));
         own.mine = false;
         assert!(!editable(&own, None, 0));
+    }
+
+    #[test]
+    fn quote_takes_the_selection_inside_the_post() {
+        let body = "Ship **2.4** on Friday.\nThen  the notes.";
+        assert_eq!(quote_source(body, "2.4 on Friday"), "2.4 on Friday");
+        // Line breaks and spacing in the selection need not match.
+        assert_eq!(quote_source(body, " Friday. Then the "), "Friday. Then the");
+        // Nothing selected, or a selection from elsewhere: the whole post.
+        assert_eq!(quote_source(body, ""), body);
+        assert_eq!(quote_source(body, "another message"), body);
     }
 
     #[test]
