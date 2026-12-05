@@ -974,6 +974,15 @@ pub fn bind(cx: &mut App) {
     // Cmd/Ctrl+B is Bold while typing, as in Mattermost and Slack. Anywhere
     // else in the window it shows or hides the sidebar, as in most editors.
     keymap.push(KeyBinding::new(sidebar, ToggleSidebar, Some(NOT_TYPING)));
+    // Mattermost's keys where Matty's row names another: Channel info and
+    // the emoji picker take Alt there instead of Shift.
+    let (info, emoji) = if platform == Platform::MacOs {
+        ("cmd-alt-i", "cmd-alt-e")
+    } else {
+        ("ctrl-alt-i", "ctrl-alt-e")
+    };
+    keymap.push(KeyBinding::new(info, ChannelInfo, Some(MAIN_WINDOW)));
+    keymap.push(KeyBinding::new(emoji, ToggleEmojiPicker, Some(COMPOSER)));
     keymap.extend(server_bindings(platform));
     keymap.extend(team_bindings(platform));
     cx.bind_keys(keymap);
@@ -1007,6 +1016,11 @@ pub fn bind(cx: &mut App) {
         sidebar,
         ToggleSidebar,
         anywhere(NOT_TYPING),
+    ));
+    keymap.push(KeyBinding::new(
+        info,
+        ChannelInfo,
+        Some(MAIN_WINDOW_ANYWHERE),
     ));
     keymap.extend(server_bindings_in(platform, MAIN_WINDOW_ANYWHERE));
     keymap.extend(team_bindings_in(platform, MAIN_WINDOW_ANYWHERE));
