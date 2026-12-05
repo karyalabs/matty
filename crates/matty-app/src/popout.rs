@@ -36,7 +36,7 @@ use crate::actions::{self, CloseWindow};
 use crate::channel::{ChannelEvent, ChannelView};
 use crate::live::{ChannelUpdate, Live};
 use crate::profile::UserProfile;
-use crate::right_pane::{RightPaneContent, RightPaneEvent, RightPaneView};
+use crate::right_pane::{PoppedListing, RightPaneContent, RightPaneEvent, RightPaneView};
 use crate::settings::{PopOutPlace, SettingsChanged, SettingsStore, WindowGeometry};
 use crate::sidebar::ChannelKind;
 use crate::style::{self, TypeStyleExt as _};
@@ -65,18 +65,25 @@ pub enum Target {
         root: SharedString,
         channel: SharedString,
     },
+    /// Saved messages or Recent mentions, as the official client's
+    /// right-hand side pop-out. Not reopened at launch.
+    Listing(PoppedListing),
 }
+
+/// A listing's pop-out names no channel.
+static NO_CHANNEL: SharedString = SharedString::new_static("");
 
 impl Target {
     fn channel(&self) -> &SharedString {
         match self {
             Self::Channel(channel) | Self::Thread { channel, .. } => channel,
+            Self::Listing(_) => &NO_CHANNEL,
         }
     }
 
     fn root(&self) -> Option<&SharedString> {
         match self {
-            Self::Channel(_) => None,
+            Self::Channel(_) | Self::Listing(_) => None,
             Self::Thread { root, .. } => Some(root),
         }
     }
@@ -302,7 +309,7 @@ pub fn seen_by_focused(app: matty_notify::AppState, cx: &App) -> matty_notify::A
             focused: true,
             visible_channel: match &target {
                 Target::Channel(channel) => Some(channel.to_string()),
-                Target::Thread { .. } => None,
+                Target::Thread { .. } | Target::Listing(_) => None,
             },
             visible_thread: target.root().map(ToString::to_string),
             ..app
@@ -419,6 +426,26 @@ fn open_window(
     }
 }
 
+/// What a pane pop-out shows before sync answers: the preview's
+/// fixtures, or an empty listing.
+fn first_content(target: &Target, preview: bool) -> Option<RightPaneContent> {
+    let listed = |fixtures: fn() -> Vec<crate::right_pane::ListedPost>| {
+        if preview { fixtures() } else { Vec::new() }
+    };
+    match target {
+        Target::Thread { root, channel } => crate::preview::thread(channel, root)
+            .filter(|_| preview)
+            .map(|thread| RightPaneContent::Thread(Box::new(thread))),
+        Target::Listing(PoppedListing::Saved) => {
+            Some(RightPaneContent::Saved(listed(crate::preview::saved)))
+        }
+        Target::Listing(PoppedListing::Mentions) => {
+            Some(RightPaneContent::Mentions(listed(crate::preview::mentions)))
+        }
+        Target::Channel(_) => None,
+    }
+}
+
 /// What a pop-out draws under its title bar.
 enum Content {
     Channel(Entity<ChannelView>),
@@ -517,7 +544,7 @@ impl PopOutView {
                 cx.subscribe_in(&view, window, Self::channel_event).detach();
                 Content::Channel(view)
             }
-            Target::Thread { root, channel } => {
+            Target::Thread { .. } | Target::Listing(_) => {
                 let pane = cx.new(|cx| {
                     let mut pane = RightPaneView::new(me, window, cx);
                     pane.set_directory(directory);
@@ -525,12 +552,12 @@ impl PopOutView {
                 });
                 pane.update(cx, |pane, cx| {
                     pane.set_popped_out(true, cx);
-                    if live.is_none() {
-                        let thread = crate::preview::thread(channel, root);
-                        pane.set_content(
-                            thread.map(|thread| RightPaneContent::Thread(Box::new(thread))),
-                            cx,
-                        );
+                    let preview = live.is_none();
+                    if preview || matches!(target, Target::Listing(_)) {
+                        pane.set_content(first_content(&target, preview), cx);
+                    }
+                    if !preview && matches!(target, Target::Listing(_)) {
+                        pane.set_loading(true, cx);
                     }
                 });
                 cx.subscribe_in(&pane, window, Self::pane_event).detach();
@@ -643,6 +670,14 @@ impl PopOutView {
                 view.update(cx, |view, cx| view.set_model(Some(model), window, cx));
             }
             (Target::Thread { root, .. }, Content::Thread(_)) => live.open_thread(root),
+            (Target::Listing(PoppedListing::Saved), Content::Thread(_)) => live.show_saved(),
+            (Target::Listing(PoppedListing::Mentions), Content::Thread(_)) => {
+                // Mentions search the shown team, known once the sidebar is.
+                if live.team().is_none() {
+                    return;
+                }
+                live.show_mentions();
+            }
             _ => return,
         }
         self.opened = true;
@@ -678,6 +713,8 @@ impl PopOutView {
             },
         };
         match (&self.target, shown.is_empty()) {
+            (Target::Listing(PoppedListing::Saved), _) => t!("popout-saved"),
+            (Target::Listing(PoppedListing::Mentions), _) => t!("popout-mentions"),
             (Target::Thread { .. }, true) => t!("popout-thread"),
             (Target::Thread { .. }, false) => t!("popout-thread-in", place = shown),
             (Target::Channel(_), true) => "Matty".into(), // i18n-ignore: product name
@@ -693,7 +730,11 @@ impl PopOutView {
 
     /// Saves where this pop-out is, so it opens there at the next launch.
     fn remember_place(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.host == Host::Split || self.live.is_none() || window.is_fullscreen() {
+        if self.host == Host::Split
+            || self.live.is_none()
+            || window.is_fullscreen()
+            || matches!(self.target, Target::Listing(_))
+        {
             return;
         }
         let bounds = window.window_bounds().get_bounds();
@@ -866,6 +907,17 @@ impl PopOutView {
                 if let Some(thread) = update.thread {
                     pane.update(cx, |pane, cx| pane.set_thread(thread, cx));
                     retitle = true;
+                }
+                // Only while the pane shows the listing, not a thread
+                // opened from it.
+                if let Some(listing) = update.listing.take()
+                    && matches!(self.target, Target::Listing(_))
+                    && matches!(
+                        pane.read(cx).content(),
+                        None | Some(RightPaneContent::Saved(_) | RightPaneContent::Mentions(_))
+                    )
+                {
+                    pane.update(cx, |pane, cx| pane.set_content(Some(listing), cx));
                 }
                 if let Some(names) = update.thread_typing {
                     typing |= !names.is_empty();
@@ -1573,6 +1625,23 @@ impl PopOutView {
         cx: &mut Context<Self>,
     ) {
         let channel = self.target.channel().clone();
+        // A listing's own threads open and close in its window.
+        match event {
+            RightPaneEvent::OpenThread(root) => {
+                if let Some(live) = self.live.as_mut() {
+                    pane.update(cx, |pane, cx| pane.set_content(None, cx));
+                    live.open_thread(root);
+                }
+                return;
+            }
+            RightPaneEvent::Back => {
+                if let Some(live) = self.live.as_mut() {
+                    live.close_thread();
+                }
+                return;
+            }
+            _ => {}
+        }
         let ask = match event {
             RightPaneEvent::Close => return self.close(window, cx),
             RightPaneEvent::Slash(request) => return self.slash(request, cx),
@@ -1583,7 +1652,11 @@ impl PopOutView {
                 Some(Ask::ViewProfile(Box::new(profile.clone())))
             }
             RightPaneEvent::Forward(post) => Some(Ask::Forward {
-                channel: channel.clone(),
+                channel: self
+                    .live
+                    .as_ref()
+                    .and_then(|live| live.post_channel(post))
+                    .map_or_else(|| channel.clone(), SharedString::from),
                 post: post.clone(),
             }),
             RightPaneEvent::Jump { channel, post } => Some(Ask::Show {

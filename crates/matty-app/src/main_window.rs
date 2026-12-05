@@ -4489,6 +4489,7 @@ impl MainWindow {
                 self.search(query.clone(), window, cx);
             }
             RightPaneEvent::PopOut(root) => self.pop_out_pane_thread(pane, root, cx),
+            RightPaneEvent::PopOutListing(listing) => self.pop_out_listing(*listing, cx),
             RightPaneEvent::CopyLink(post) => self.copy_link(post, cx),
             RightPaneEvent::SetSaved { post, saved } => {
                 let action = if *saved {
