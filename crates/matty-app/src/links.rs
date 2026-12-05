@@ -230,10 +230,11 @@ pub fn message_body(
     };
     let emoticons = crate::settings::SettingsStore::try_global(cx)
         .is_none_or(|store| store.read(cx).get().emoticons);
+    let sized = sized_images(body, image_sizes);
     let mut view = markdown_from_source(
         id.clone(),
         source,
-        image_sizes,
+        sized.as_deref().unwrap_or(image_sizes),
         on_link,
         on_link_menu,
         own,
@@ -255,6 +256,49 @@ pub fn message_body(
         view = view.text_size(UiTheme::read(cx).text(30.));
     }
     ShowMore::new((id, "more"), view)
+}
+
+/// `image_sizes` with the sizes `body` gives its images with Mattermost's
+/// `![alt](url =WIDTHxHEIGHT)`, or `None` when it gives none. A width or
+/// height alone keeps the image's shape, when the server measured it.
+fn sized_images(
+    body: &str,
+    image_sizes: &[(SharedString, u32, u32)],
+) -> Option<Vec<(SharedString, u32, u32)>> {
+    if !body.contains(" =") {
+        return None;
+    }
+    let (_, given) = matty_markdown::image_dimensions(body);
+    if given.is_empty() {
+        return None;
+    }
+    let measured = |url: &str| {
+        image_sizes
+            .iter()
+            .find(|(known, ..)| known.as_ref() == url)
+            .map(|(_, width, height)| (*width, *height))
+            .filter(|(width, height)| *width > 0 && *height > 0)
+    };
+    let scaled = |value: u32, to: u32, from: u32| {
+        u32::try_from(u64::from(value) * u64::from(to) / u64::from(from)).unwrap_or(u32::MAX)
+    };
+    let mut sizes = image_sizes.to_vec();
+    for image in given {
+        let size = match (image.width, image.height) {
+            (Some(width), Some(height)) => Some((width, height)),
+            (Some(width), None) => measured(&image.url).map(|(known_width, known_height)| {
+                (width, scaled(width, known_height, known_width))
+            }),
+            (None, Some(height)) => measured(&image.url).map(|(known_width, known_height)| {
+                (scaled(height, known_width, known_height), height)
+            }),
+            (None, None) => None,
+        };
+        if let Some((width, height)) = size {
+            sizes.push((image.url.into(), width.max(1), height.max(1)));
+        }
+    }
+    Some(sizes)
 }
 
 /// Whether `body` is only emoji: glyphs or `:name:` codes `known` knows,
@@ -719,6 +763,7 @@ pub(crate) fn link_destination(url: &str) -> SharedString {
 /// stay text. With `emoticons`, `:)` and the like show as emoji too.
 fn body_source(body: &str, emoticons: bool, is_custom: &dyn Fn(&str) -> bool) -> String {
     let body = matty_markdown::close_fences_with_trailing_text(body);
+    let (body, _) = matty_markdown::image_dimensions(&body);
     let body = if emoticons {
         matty_markdown::emoticons_as_emoji_codes(&body)
     } else {

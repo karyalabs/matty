@@ -303,6 +303,106 @@ fn unclosed_fence_split(text: &str) -> Option<(usize, usize)> {
     open.and_then(|(_, _, candidate)| candidate)
 }
 
+/// An image's size as a message gives it with Mattermost's
+/// `![alt](url =WIDTHxHEIGHT)` syntax: the width, the height, or both.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ImageDimensions {
+    /// The image's source, as its other sizes are keyed.
+    pub url: String,
+    /// The width it asks for, in pixels.
+    pub width: Option<u32>,
+    /// The height it asks for, in pixels.
+    pub height: Option<u32>,
+}
+
+/// `text` with Mattermost's image size syntax taken out of each image,
+/// `![alt](url =100x50 "title")` becoming `![alt](url "title")`, which
+/// CommonMark reads as an image, and the sizes it gave. `=100` gives the
+/// width alone and `=x50` the height. Fenced code keeps it as typed.
+pub fn image_dimensions(text: &str) -> (String, Vec<ImageDimensions>) {
+    let mut sizes = Vec::new();
+    if !text.contains("![") {
+        return (text.to_owned(), sizes);
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut fence: Option<&str> = None;
+    for line in text.split_inclusive('\n') {
+        let trimmed = line.trim_start();
+        if let Some(open) = fence {
+            if trimmed.starts_with(open) {
+                fence = None;
+            }
+            out.push_str(line);
+            continue;
+        }
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            fence = Some(&trimmed[..3]);
+            out.push_str(line);
+            continue;
+        }
+        out.push_str(&sized_images_in_line(line, &mut sizes));
+    }
+    (out, sizes)
+}
+
+fn sized_images_in_line(line: &str, sizes: &mut Vec<ImageDimensions>) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut rest = line;
+    while let Some(start) = rest.find("![") {
+        let Some(close) = rest[start..].find("](").map(|at| start + at + 2) else {
+            break;
+        };
+        let Some(end) = rest[close..].find(')').map(|at| close + at) else {
+            break;
+        };
+        out.push_str(&rest[..close]);
+        let inside = &rest[close..end];
+        match split_dimensions(inside) {
+            Some((url, width, height, title)) => {
+                out.push_str(url);
+                if !title.is_empty() {
+                    out.push(' ');
+                    out.push_str(title);
+                }
+                sizes.push(ImageDimensions {
+                    url: url.trim_start_matches('<').trim_end_matches('>').to_owned(),
+                    width,
+                    height,
+                });
+            }
+            None => out.push_str(inside),
+        }
+        rest = &rest[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// `url =WxH "title"` as its URL, width, height and title.
+fn split_dimensions(inside: &str) -> Option<(&str, Option<u32>, Option<u32>, &str)> {
+    let inside = inside.trim();
+    let space = inside.find(char::is_whitespace)?;
+    let (url, rest) = inside.split_at(space);
+    let rest = rest.trim_start().strip_prefix('=')?;
+    let size_end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+    let (size, title) = rest.split_at(size_end);
+    let (width, height) = size.split_once('x').unwrap_or((size, ""));
+    let number = |digits: &str| -> Option<Option<u32>> {
+        if digits.is_empty() {
+            Some(None)
+        } else if digits.bytes().all(|byte| byte.is_ascii_digit()) {
+            digits.parse().ok().filter(|value| *value > 0).map(Some)
+        } else {
+            None
+        }
+    };
+    let (width, height) = (number(width)?, number(height)?);
+    if width.is_none() && height.is_none() {
+        return None;
+    }
+    Some((url, width, height, title.trim()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -412,6 +512,46 @@ mod tests {
             "    ``` indented code\n    ``` more",
         ] {
             assert_eq!(close_fences_with_trailing_text(text), text, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn image_sizes_come_out_of_the_source() {
+        let (source, sizes) = image_dimensions(
+            "![a](https://x.test/a.png =100x50) and ![b](https://x.test/b.png =64 \"Title\")\n![c](c.png =x20)",
+        );
+        assert_eq!(
+            source,
+            "![a](https://x.test/a.png) and ![b](https://x.test/b.png \"Title\")\n![c](c.png)"
+        );
+        let size = |url: &str, width, height| ImageDimensions {
+            url: url.to_owned(),
+            width,
+            height,
+        };
+        assert_eq!(
+            sizes,
+            [
+                size("https://x.test/a.png", Some(100), Some(50)),
+                size("https://x.test/b.png", Some(64), None),
+                size("c.png", None, Some(20)),
+            ]
+        );
+    }
+
+    #[test]
+    fn other_images_and_code_keep_their_text() {
+        for text in [
+            "![a](a.png)",
+            "![a](a.png \"=100\")",
+            "![a](a.png =big)",
+            "```\n![a](a.png =10x10)\n```",
+        ] {
+            assert_eq!(
+                image_dimensions(text),
+                (text.to_owned(), Vec::new()),
+                "{text:?}"
+            );
         }
     }
 }
