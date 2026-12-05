@@ -1271,6 +1271,22 @@ pub(crate) fn format_shortcut(
     }
 }
 
+/// The line format Shift+Alt and a digit puts on the selected lines, as in
+/// the web app: 9 quotes, 8 bullets, 7 numbers.
+pub(crate) fn line_shortcut(keystroke: &gpui_kit::Keystroke) -> Option<format_bar::LineFormat> {
+    let mods = &keystroke.modifiers;
+    if !mods.alt || mods.control || mods.platform || mods.function {
+        return None;
+    }
+    // Linux reports the shifted character and may drop Shift from it.
+    match (keystroke.key.as_str(), mods.shift) {
+        ("9", true) | ("(", _) => Some(format_bar::LineFormat::Quote),
+        ("8", true) | ("*", _) => Some(format_bar::LineFormat::Bullets),
+        ("7", true) | ("&", _) => Some(format_bar::LineFormat::Numbers),
+        _ => None,
+    }
+}
+
 /// When `selection` in `value` is already wrapped in `before` and `after`,
 /// either just outside it or as its own ends: the wrapped range to replace
 /// with its inside, and the selection after, so the shortcut toggles the
@@ -1318,6 +1334,15 @@ pub(crate) fn apply_format(
     window: &mut Window,
     cx: &mut App,
 ) -> bool {
+    if let Some(format) = line_shortcut(keystroke) {
+        let composer = composer.clone();
+        window.defer(cx, move |window, cx| {
+            composer.update(cx, |composer, cx| {
+                format_bar::toggle_lines(composer, format, window, cx)
+            });
+        });
+        return true;
+    }
     let Some((before, after)) = format_shortcut(keystroke) else {
         return false;
     };
@@ -9845,6 +9870,15 @@ mod tests {
         assert_eq!(wrap("cmd-k"), None);
         assert_eq!(wrap("shift-b"), None);
         assert_eq!(wrap("b"), None);
+        let lines = |keys| line_shortcut(&gpui_kit::Keystroke::parse(keys).unwrap());
+        assert_eq!(lines("shift-alt-9"), Some(format_bar::LineFormat::Quote));
+        assert_eq!(lines("shift-alt-8"), Some(format_bar::LineFormat::Bullets));
+        assert_eq!(lines("shift-alt-7"), Some(format_bar::LineFormat::Numbers));
+        // A bare Shift+9 types "(", and Ctrl+Shift+Alt+9 is not the web's key.
+        assert_eq!(lines("alt-("), Some(format_bar::LineFormat::Quote));
+        assert_eq!(lines("alt-9"), None);
+        assert_eq!(lines("shift-9"), None);
+        assert_eq!(lines("ctrl-shift-alt-9"), None);
     }
 
     #[test]
