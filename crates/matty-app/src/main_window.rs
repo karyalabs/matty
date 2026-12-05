@@ -7002,6 +7002,7 @@ impl Render for MainWindow {
             .on_action(cx.listener(|this, _: &ZoomOut, _, cx| this.zoom(Some(-ZOOM_STEP), cx)))
             .on_action(cx.listener(|this, _: &ResetZoom, _, cx| this.zoom(None, cx)))
             .on_action(|_: &crate::actions::ToggleFullScreen, window, _| window.toggle_fullscreen())
+            .on_action(|_: &crate::actions::ToggleDarkMode, _, cx| crate::toggle_dark_mode(cx))
             .on_action(
                 cx.listener(|this, _: &crate::about::ShowAbout, window, cx| {
                     this.about.update(cx, |about, cx| about.open(window, cx));

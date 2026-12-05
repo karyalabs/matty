@@ -106,6 +106,8 @@ gpui_kit::actions!(
         ResetZoom,
         /// Enter or leave full screen. (MM desktop)
         ToggleFullScreen,
+        /// Switch between light and dark. (MM desktop)
+        ToggleDarkMode,
         /// Open Settings. (Matty)
         OpenSettings,
         /// Show the keyboard shortcut sheet. (MM)
@@ -832,6 +834,13 @@ pub fn bindings() -> Vec<Binding> {
             "ctrl-cmd-f",
             "f11"
         ),
+        row!(
+            "Toggle dark mode",
+            ToggleDarkMode,
+            None,
+            "cmd-shift-y",
+            "ctrl-shift-y"
+        ),
         row!("Settings", OpenSettings, None, "cmd-,", "ctrl-,"),
         row!("Keyboard shortcuts", ShowShortcuts, main, "cmd-/", "ctrl-/"),
         row!(
@@ -1254,7 +1263,7 @@ mod tests {
         names.sort_unstable();
         names.dedup();
         assert_eq!(names.len(), count, "an action appears in two rows");
-        assert_eq!(count, 57);
+        assert_eq!(count, 58);
     }
 
     #[test]

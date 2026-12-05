@@ -2042,6 +2042,7 @@ impl Render for PopOutView {
             .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &CloseWindow, window, cx| this.close(window, cx)))
             .on_action(|_: &actions::ToggleFullScreen, window, _| window.toggle_fullscreen())
+            .on_action(|_: &actions::ToggleDarkMode, _, cx| crate::toggle_dark_mode(cx))
             .size_full()
             .relative()
             .flex()
