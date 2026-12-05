@@ -2925,10 +2925,18 @@ impl Live {
     /// Lists the open channel's files (#208); they come as
     /// [`Update::channel_files`].
     pub fn show_channel_files(&mut self) {
-        let (Some(row), Some(team_id)) = (self.open.as_ref(), self.team.clone()) else {
+        if let Some(row) = self.open.as_ref() {
+            let channel_id = row.id.to_string();
+            self.show_files_of(&channel_id);
+        }
+    }
+
+    /// Lists `channel_id`'s files, as for a channel files pop-out.
+    pub fn show_files_of(&mut self, channel_id: &str) {
+        let Some(team_id) = self.team.clone() else {
             return;
         };
-        let channel_id = row.id.to_string();
+        let channel_id = channel_id.to_owned();
         self.send(Command::ChannelFiles {
             team_id,
             channel_id: channel_id.clone(),

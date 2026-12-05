@@ -41,6 +41,10 @@ impl MainWindow {
                 Some(channel) => Target::Pinned(channel),
                 None => return,
             },
+            PoppedListing::Files => match self.selected_channel.clone() {
+                Some(channel) => Target::Files(channel),
+                None => return,
+            },
             PoppedListing::Search => match self.right_pane.read(cx).content() {
                 Some(RightPaneContent::Search(model)) => Target::Search(model.query.clone()),
                 _ => return,
