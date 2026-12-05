@@ -316,6 +316,10 @@ prefs-attention-dock-detail = With each notification, so you notice it from anot
 prefs-attention-taskbar = Flash the taskbar button
 prefs-attention-taskbar-detail = With each notification, so you notice it from another app.
 prefs-badge = App icon
+# The tray icon's menu, as the desktop app's.
+tray-open = Open Matty
+tray-settings = Settings…
+tray-quit = Quit Matty
 tray-tooltip = Matty
 tray-tooltip-unread = Matty: unread messages
 tray-tooltip-mentions = { $count ->

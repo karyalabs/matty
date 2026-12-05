@@ -17,6 +17,9 @@ use matty_notify::Badge;
 pub enum TrayEvent {
     /// Show the main window, opening it again when it was closed.
     Open,
+    /// Show the main window with Settings open, as the desktop app's tray
+    /// menu does.
+    Settings,
     Quit,
 }
 
@@ -27,11 +30,17 @@ const ICON_SIZE: u32 = 64;
 /// RGBA with straight alpha.
 const ICON_RGBA: &[u8] = include_bytes!("../assets/tray/icon-64.rgba");
 
-/// The menu's entries, in order, with their labels.
-const MENU: [(TrayEvent, &str); 2] = [
-    (TrayEvent::Open, "Open Matty"),
-    (TrayEvent::Quit, "Quit Matty"),
+/// The menu's entries, in order, with their labels' string ids.
+const MENU: [(TrayEvent, &str); 3] = [
+    (TrayEvent::Open, "tray-open"),
+    (TrayEvent::Settings, "tray-settings"),
+    (TrayEvent::Quit, "tray-quit"),
 ];
+
+/// A menu entry's label, from its string id in [`MENU`].
+fn label(id: &str) -> String {
+    crate::i18n::text(id, &[]).to_string()
+}
 
 /// The icon with the desktop app's tray dot for `badge`, as RGBA: red for
 /// mentions, the accent blue for other unread messages, none when clear.
@@ -288,8 +297,8 @@ mod platform {
         let mut properties = HashMap::new();
         if id == 0 {
             properties.insert("children-display".into(), owned(Value::from("submenu")));
-        } else if let Some((_, label)) = entry(id) {
-            properties.insert("label".into(), owned(Value::from(label)));
+        } else if let Some((_, id)) = entry(id) {
+            properties.insert("label".into(), owned(Value::from(super::label(id))));
             properties.insert("enabled".into(), owned(Value::from(true)));
             properties.insert("visible".into(), owned(Value::from(true)));
         }
@@ -416,7 +425,7 @@ mod platform {
 
     use matty_notify::Badge;
 
-    use super::{ICON_RGBA, ICON_SIZE, MENU, TrayEvent, badged_icon, tool_tip};
+    use super::{ICON_RGBA, ICON_SIZE, MENU, TrayEvent, badged_icon, label, tool_tip};
 
     pub struct Handle {
         icon: TrayIcon,
@@ -447,7 +456,7 @@ mod platform {
         let items: Vec<MenuItem> = MENU
             .iter()
             .enumerate()
-            .map(|(index, (_, label))| MenuItem::with_id(item_id(index), *label, true, None))
+            .map(|(index, (_, id))| MenuItem::with_id(item_id(index), label(id), true, None))
             .collect();
         for item in &items {
             menu.append(item).map_err(|error| error.to_string())?;
