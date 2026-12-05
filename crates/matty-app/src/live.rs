@@ -2617,6 +2617,25 @@ impl Live {
             .filter(|root| !root.is_empty())
     }
 
+    /// With collapsed reply threads on, whether a post on screen is a
+    /// reply: marking it unread marks its thread, not its channel.
+    pub fn unread_in_thread(&self, post_id: &str) -> bool {
+        if !self.threads_on.unwrap_or(false) {
+            return false;
+        }
+        let thread = self.thread.as_ref().and_then(|(_, posts)| posts.as_deref());
+        let listing = self
+            .listing
+            .as_ref()
+            .and_then(|(_, posts)| posts.as_deref());
+        thread
+            .into_iter()
+            .chain(self.posts.as_deref())
+            .chain(listing)
+            .flat_map(|posts| posts.iter())
+            .any(|post| post.id == post_id && !post.root_id.is_empty())
+    }
+
     pub fn post_channel(&self, post_id: &str) -> Option<String> {
         let thread = self.thread.as_ref().and_then(|(_, posts)| posts.as_deref());
         let listing = self

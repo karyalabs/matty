@@ -2772,6 +2772,22 @@ impl Engine {
                 }
                 Message::Command(Command::MarkUnread { post_id }) => {
                     let collapsed_threads = cached_crt(&tx)?;
+                    // With collapsed threads a reply is unread in its thread,
+                    // not in the channel, as in Mattermost: the thread is
+                    // read up to just before it.
+                    if collapsed_threads
+                        && let Some((team_id, root_id, at, unread)) =
+                            reply_unread_point(&tx, &post_id)?
+                    {
+                        posts::mark_thread_read(&tx, &root_id, at, unread, 0)?;
+                        dirty.thread_lists.insert(team_id.clone());
+                        writes.push(Write::ReadThread {
+                            team_id,
+                            thread_id: root_id,
+                            at,
+                        });
+                        continue;
+                    }
                     writes.push(Write::Unread {
                         post_id,
                         collapsed_threads,
@@ -6469,6 +6485,34 @@ fn react_locally(
 
 pub(crate) fn cached_crt(conn: &Db) -> Result<bool, StoreError> {
     Ok(posts::cursor(conn, CRT_KEY)?.as_deref() == Some("1"))
+}
+
+/// Where marking a cached reply unread leaves its thread: the team to send
+/// it under, the root, the time it is read up to, and how many replies that
+/// leaves unread. `None` for a root post or one not cached.
+fn reply_unread_point(
+    conn: &Db,
+    post_id: &str,
+) -> Result<Option<(String, String, i64, i64)>, StoreError> {
+    let Some(post) = posts::post(conn, post_id)? else {
+        return Ok(None);
+    };
+    if post.root_id.is_empty() {
+        return Ok(None);
+    }
+    let team_id = sidebar::channel(conn, &post.channel_id)?
+        .map(|channel| channel.team_id)
+        .filter(|team_id| !team_id.is_empty());
+    // Direct and group messages belong to no team; the server takes any of
+    // the user's for their threads.
+    let Some(team_id) = team_id.or(cached_team_ids(conn)?.into_iter().next()) else {
+        return Ok(None);
+    };
+    let unread = posts::thread(conn, &post.root_id)?
+        .iter()
+        .filter(|reply| !reply.root_id.is_empty() && reply.create_at >= post.create_at)
+        .count() as i64;
+    Ok(Some((team_id, post.root_id, post.create_at - 1, unread)))
 }
 
 fn cached_team_ids(conn: &Db) -> Result<Vec<String>, StoreError> {
