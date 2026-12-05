@@ -2377,6 +2377,7 @@ pub fn thread(channel_id: &str, post_id: &str) -> Option<ThreadModel> {
                 ..root
             },
             following: true,
+            new_from: None,
             reply_count: 3,
             older: false,
             failed_older: false,
@@ -2419,6 +2420,7 @@ pub fn thread(channel_id: &str, post_id: &str) -> Option<ThreadModel> {
             ..root
         },
         following: true,
+        new_from: None,
         // #5 is a long thread whose older replies are still on their way
         // (#122).
         reply_count: if post_id == "p5" { 12 } else { 3 },

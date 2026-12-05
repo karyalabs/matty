@@ -122,6 +122,10 @@ pub struct Live {
     /// Whether the open thread has older replies to page in, and whether
     /// the last page failed (#122).
     thread_pages: (bool, bool),
+    /// When the user last read the open thread, if it had unread replies
+    /// when it opened: the pane's "New messages" line goes above the first
+    /// reply after it, as in Mattermost.
+    thread_read_at: Option<i64>,
     /// The roots of the open channel's replies that its posts leave out,
     /// for the "Commented on" line (#123).
     reply_roots: Arc<[matty_api::models::Post]>,
@@ -1027,6 +1031,7 @@ impl Live {
                 asked_flagging: Default::default(),
                 thread: None,
                 thread_pages: (false, false),
+                thread_read_at: None,
                 reply_roots: Arc::from([]),
                 thread_list: None,
                 threads_choice: None,
@@ -2588,6 +2593,12 @@ impl Live {
         self.close_thread();
         self.thread = Some((root_id.to_owned(), None));
         self.thread_pages = (false, false);
+        self.thread_read_at = self
+            .thread_list
+            .as_ref()
+            .and_then(|(summaries, ..)| summaries.iter().find(|thread| thread.id == root_id))
+            .filter(|thread| thread.unread_replies > 0)
+            .map(|thread| thread.last_viewed_at);
         self.send(Command::OpenThread {
             root_id: root_id.to_owned(),
         });
@@ -2852,6 +2863,14 @@ impl Live {
             // The server marks a root the user follows; the Follow button
             // starts from it.
             following: root.is_following.unwrap_or(false),
+            new_from: self.thread_read_at.and_then(|read_at| {
+                replies
+                    .iter()
+                    .find(|post| {
+                        post.delete_at == 0 && post.create_at > read_at && post.user_id != self.me.0
+                    })
+                    .map(|post| post.id.clone().into())
+            }),
             reply_count: usize::try_from(root.reply_count).unwrap_or(0),
             older: self.thread_pages.0,
             failed_older: self.thread_pages.1,
@@ -2861,6 +2880,15 @@ impl Live {
                 .is_some_and(|row| row.id == root.channel_id)
                 && self.rights().no_reactions,
         };
+        // Under the "New messages" line the first unread reply shows its
+        // author again.
+        if let Some(first) = model
+            .replies
+            .iter_mut()
+            .find(|post| model.new_from.as_ref() == Some(&post.id))
+        {
+            first.continues = false;
+        }
         for post in std::iter::once(&mut model.root).chain(model.replies.iter_mut()) {
             if self.failed.contains(post.id.as_ref()) {
                 post.status = crate::channel::PostStatus::Failed;

@@ -837,6 +837,7 @@ pub fn thread_row(
             root: listed_post(root, users, viewer),
             replies: Vec::new(),
             following: true,
+            new_from: None,
             reply_count: usize::try_from(thread.reply_count).unwrap_or(0),
             older: false,
             failed_older: false,

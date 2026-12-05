@@ -40,7 +40,7 @@ use crate::ui::{
     input::{Input, InputEvent, InputState},
     lightbox::{LightboxImage, LightboxState, lightbox},
     menu::{Menu, MenuItem, MenuState},
-    message::MessageHighlight,
+    message::{MessageHighlight, new_messages_divider},
     message_list::{MessageList, MessageListState},
     popover::popover,
     spinner::Spinner,
@@ -69,6 +69,9 @@ pub struct ThreadModel {
     pub root: Post,
     pub replies: Vec<Post>,
     pub following: bool,
+    /// The first reply the user hadn't read when the thread opened: a
+    /// "New messages" line goes above it.
+    pub new_from: Option<SharedString>,
     /// The thread's replies on the server, loaded or not.
     pub reply_count: usize,
     /// Older replies than the first in `replies` are on the server; the
@@ -4016,7 +4019,7 @@ impl RightPaneView {
                                 .as_ref()
                                 .filter(|(post, _)| *post == reply.id)
                                 .map(|(_, editor)| editor);
-                            Self::post_row(
+                            let row = Self::post_row(
                                 &view,
                                 reply,
                                 false,
@@ -4024,8 +4027,19 @@ impl RightPaneView {
                                 (away, editor, Some(&menus.borrow()), true),
                                 Self::presence_in(&view, &reply.author, cx),
                                 cx,
-                            )
-                            .into_any_element()
+                            );
+                            if model.new_from.as_ref() == Some(&reply.id) {
+                                div()
+                                    .child(new_messages_divider(
+                                        "thread-new-messages",
+                                        crate::t!("chan-new-messages"),
+                                        cx,
+                                    ))
+                                    .child(row)
+                                    .into_any_element()
+                            } else {
+                                row.into_any_element()
+                            }
                         }
                         None => div().into_any_element(),
                     },
@@ -6467,6 +6481,7 @@ mod tests {
             },
             replies: replies.map(|i| post(&format!("r{i}"))).collect(),
             following: false,
+            new_from: None,
             reply_count: 500,
             older,
             failed_older: failed,
@@ -6808,6 +6823,7 @@ mod tests {
                 ..post("r1")
             }],
             following: true,
+            new_from: None,
             reply_count: 1,
             older: false,
             failed_older: false,
@@ -6884,6 +6900,7 @@ mod tests {
             },
             replies: vec![mine],
             following: true,
+            new_from: None,
             reply_count: 1,
             older: false,
             failed_older: false,
@@ -6966,6 +6983,7 @@ mod tests {
             root: post("root"),
             replies: vec![mine],
             following: true,
+            new_from: None,
             reply_count: 1,
             older: false,
             failed_older: false,
@@ -7040,6 +7058,7 @@ mod tests {
                 waiting("me:2", "Pushing the fix now."),
             ],
             following: true,
+            new_from: None,
             reply_count: 2,
             older: false,
             failed_older: false,
