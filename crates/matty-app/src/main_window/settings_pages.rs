@@ -1239,9 +1239,13 @@ impl MainWindow {
                 ),
         );
         let status = self.updater.read(cx).status();
+        let updates_itself = !matches!(status, crate::updater::UpdateStatus::Unsupported);
         let status_text = match status {
             crate::updater::UpdateStatus::Unsupported => t!("prefs-update-status-unsupported"),
-            crate::updater::UpdateStatus::NotChecked => t!("prefs-update-status-not-checked"),
+            crate::updater::UpdateStatus::NotChecked if settings.check_updates_automatically => {
+                t!("prefs-update-status-not-checked")
+            }
+            crate::updater::UpdateStatus::NotChecked => t!("prefs-update-status-manual"),
             crate::updater::UpdateStatus::Checking => t!("prefs-update-status-checking"),
             crate::updater::UpdateStatus::UpToDate { minutes } => {
                 t!("prefs-update-status-up-to-date", minutes = minutes)
@@ -1273,37 +1277,48 @@ impl MainWindow {
             window,
             cx,
         );
-        let updates = Group::new("preferences.updates", t!("prefs-updates"))
-            .row(
-                Row::new(
-                    "preferences.check-updates",
-                    t!("prefs-version", version = crate::VERSION),
-                )
-                .description(status_text)
-                .control(
-                    Button::new("preferences.check-updates.button")
-                        .variant(ButtonVariant::Outline)
-                        .size(ButtonSize::Sm)
-                        .aria_label(t!("prefs-check-updates"))
-                        .label(t!("prefs-check-updates-button"))
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.updater
-                                .update(cx, |updater, cx| updater.check_now(window, cx))
-                        })),
-                ),
+        let mut updates = Group::new("preferences.updates", t!("prefs-updates")).row(
+            Row::new(
+                "preferences.check-updates",
+                t!("prefs-version", version = crate::VERSION),
             )
-            .row(
-                Row::new("preferences.update-channel", t!("prefs-update-channel"))
-                    .description(match settings.update_channel {
-                        UpdateChannel::Stable => t!("prefs-update-stable-hint"),
-                        UpdateChannel::Beta => t!("prefs-update-beta-hint"),
-                    })
-                    .control(select(
-                        &channel,
-                        t!("prefs-update-channel"),
-                        &self.theme_of(cx),
+            .description(status_text)
+            .control(
+                Button::new("preferences.check-updates.button")
+                    .variant(ButtonVariant::Outline)
+                    .size(ButtonSize::Sm)
+                    .aria_label(t!("prefs-check-updates"))
+                    .label(t!("prefs-check-updates-button"))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.updater
+                            .update(cx, |updater, cx| updater.check_now(window, cx))
+                    })),
+            ),
+        );
+        if updates_itself {
+            updates = updates.row(
+                Row::new("preferences.auto-updates", t!("prefs-auto-updates"))
+                    .description(t!("prefs-auto-updates-detail"))
+                    .control(self.local_switch(
+                        "preferences.auto-updates.switch",
+                        t!("prefs-auto-updates"),
+                        settings.check_updates_automatically,
+                        |s, v| s.check_updates_automatically = v,
                     )),
             );
+        }
+        let updates = updates.row(
+            Row::new("preferences.update-channel", t!("prefs-update-channel"))
+                .description(match settings.update_channel {
+                    UpdateChannel::Stable => t!("prefs-update-stable-hint"),
+                    UpdateChannel::Beta => t!("prefs-update-beta-hint"),
+                })
+                .control(select(
+                    &channel,
+                    t!("prefs-update-channel"),
+                    &self.theme_of(cx),
+                )),
+        );
         vec![startup, files, updates]
     }
 
