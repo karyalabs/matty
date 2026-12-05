@@ -79,6 +79,13 @@ async fn opening_a_channel_starts_at_the_first_unread() {
         .view_channel(&world.channel.id, "")
         .await
         .unwrap();
+    // The member read back can trail the view for a moment (seen on
+    // Mattermost 12), and a post made before it lands would count as read.
+    let last_read = posts[69].create_at;
+    crate::world::eventually("the view to reach the channel member", || async {
+        world.last_viewed_at(&world.me).await >= last_read
+    })
+    .await;
     for n in 0..70 {
         posts.push(world.post(&world.other, &format!("unread {n}"), "").await);
     }
