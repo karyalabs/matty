@@ -3885,7 +3885,10 @@ impl MainWindow {
         {
             live.send(matty_sync::Command::ViewChannel {
                 channel_id: id.to_string(),
-                prev_channel_id: previous.map(|p| p.to_string()).unwrap_or_default(),
+                prev_channel_id: previous
+                    .as_ref()
+                    .map(ToString::to_string)
+                    .unwrap_or_default(),
             });
         }
         self.sidebar
@@ -3911,6 +3914,15 @@ impl MainWindow {
                 .update(cx, |view, cx| view.set_model(Some(model), window, cx));
             if let Some(sidebar) = sidebar {
                 self.apply_update(sidebar, window, cx);
+            }
+        }
+        // Pinned messages and files follow the channel, as in the
+        // official client.
+        if previous.as_ref() != Some(&id) && self.right_pane_open {
+            match self.right_pane.read(cx).content() {
+                Some(RightPaneContent::Pinned { .. }) => self.show_pinned(cx),
+                Some(RightPaneContent::ChannelFiles { .. }) => self.show_channel_files(cx),
+                _ => {}
             }
         }
         cx.notify();
