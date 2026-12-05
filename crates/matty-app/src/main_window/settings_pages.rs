@@ -2253,6 +2253,20 @@ impl MainWindow {
                         ("true", "false"),
                     )),
             )
+            .row(
+                Row::new(
+                    "preferences.channel-wide-follow",
+                    t!("prefs-channel-wide-follow"),
+                )
+                .description(t!("prefs-channel-wide-follow-detail"))
+                .control(switch(
+                    "preferences.channel-wide-follow.switch",
+                    t!("prefs-channel-wide-follow"),
+                    on("channel_mention_auto_follow_threads", true),
+                    "channel_mention_auto_follow_threads",
+                    ("true", "false"),
+                )),
+            )
             .row(self.keyword_row(matty_notify::KeywordList::Mention, &props, cx));
         let features = cx
             .try_global::<crate::priority::Features>()
