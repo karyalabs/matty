@@ -668,6 +668,9 @@ fn with_message_plugins(
                 })
                 .highlight(move |target| own.matches(target)),
         )
+        // Where a link goes, as a browser's status bar or the desktop app's
+        // corner shows it: link text can say anything.
+        .link_tooltip(|url, _, cx| crate::ui::tooltip::text_tooltip(link_destination(url), cx))
         // A right-click on a link opens its menu, never the link (#757);
         // a left or middle click, Enter or a tap opens it.
         .on_link_click(move |url, event, window, cx| match event {
@@ -685,6 +688,26 @@ fn with_message_plugins(
                 ) => {}
             _ => on_link(url, window, cx),
         })
+}
+
+/// What hovering a link says: the address it opens, cut short in the
+/// middle when long, or whom a `tel:` or `mailto:` link calls or writes to.
+pub(crate) fn link_destination(url: &str) -> SharedString {
+    const LONGEST: usize = 90;
+    if let Some(number) = url.strip_prefix("tel:") {
+        return t!("link-call", number = number.to_string());
+    }
+    if let Some(address) = url.strip_prefix("mailto:") {
+        let address = address.split('?').next().unwrap_or(address);
+        return t!("link-email", address = address.to_string());
+    }
+    let chars: Vec<char> = url.chars().collect();
+    if chars.len() <= LONGEST {
+        return url.to_string().into();
+    }
+    let head: String = chars[..LONGEST * 2 / 3].iter().collect();
+    let tail: String = chars[chars.len() - LONGEST / 3..].iter().collect();
+    format!("{head}…{tail}").into()
 }
 
 /// `body` with its entities as links, read the way Mattermost shows it:
@@ -840,6 +863,24 @@ pub fn looks_like_link(query: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn hovering_a_link_says_where_it_goes() {
+        use super::link_destination;
+        assert_eq!(
+            link_destination("https://example.com/a"),
+            "https://example.com/a"
+        );
+        assert_eq!(link_destination("tel:+15550100"), "Call +15550100");
+        assert_eq!(
+            link_destination("mailto:ada@example.com?subject=Hi"),
+            "Email ada@example.com"
+        );
+        let long = format!("https://example.com/{}", "a".repeat(200));
+        let shown = link_destination(&long);
+        assert_eq!(shown.chars().count(), 91);
+        assert!(shown.starts_with("https://example.com/aaa") && shown.contains('…'));
+    }
+
     #[test]
     fn a_message_of_only_emoji_is_told_apart() {
         let known = |name: &str| ["tada", "partyparrot", "+1"].contains(&name);
