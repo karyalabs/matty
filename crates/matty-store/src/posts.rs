@@ -800,7 +800,16 @@ pub fn upsert_threads(conn: &Connection, team_id: &str, threads: &[UserThread]) 
             thread.delete_at
         ])?;
         if !thread.post.id.is_empty() {
-            insert_posts(conn, std::slice::from_ref(&thread.post))?;
+            // The threads API sends its roots without metadata: a cached
+            // root keeps its files, reactions and previews.
+            let root = match post(conn, &thread.post.id)? {
+                Some(cached) if thread.post.metadata == PostMetadata::default() => Post {
+                    metadata: cached.metadata,
+                    ..thread.post.clone()
+                },
+                _ => thread.post.clone(),
+            };
+            insert_posts(conn, std::slice::from_ref(&root))?;
         }
     }
     Ok(())
@@ -965,6 +974,25 @@ pub fn note_reply(conn: &Connection, root_id: &str, user_id: &str, at: i64) -> R
     )?
     .execute(params![root_id, at, json(&participants)])?;
     Ok(())
+}
+
+/// Whether any of `posts` is the root of a stored thread, so a Threads
+/// list that shows it needs its fresh copy.
+pub fn has_thread_root(conn: &Connection, posts: &[Post]) -> Result<bool> {
+    if posts.is_empty() {
+        return Ok(false);
+    }
+    let ids = json(
+        &posts
+            .iter()
+            .map(|post| post.id.as_str())
+            .collect::<Vec<_>>(),
+    );
+    Ok(conn
+        .prepare_cached(
+            "SELECT EXISTS (SELECT 1 FROM threads WHERE id IN (SELECT value FROM json_each(?1)))",
+        )?
+        .query_row([&ids], |row| row.get(0))?)
 }
 
 /// The team a followed thread is listed under, if cached: empty for one in

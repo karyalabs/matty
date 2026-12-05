@@ -4639,6 +4639,9 @@ impl Engine {
         let older = matches!(page, Page::Older);
         let tx = self.store.write()?;
         posts::insert_posts(&tx, &fetched)?;
+        if posts::has_thread_root(&tx, &fetched)? {
+            dirty.thread_lists.insert(String::new());
+        }
         tx.commit()?;
         if latest {
             self.reach_latest(&channel_id);
@@ -4958,6 +4961,9 @@ impl Engine {
                 history.stored_newer = None;
                 let tx = self.store.write()?;
                 posts::insert_posts(&tx, &fetched)?;
+                if posts::has_thread_root(&tx, &fetched)? {
+                    dirty.thread_lists.insert(String::new());
+                }
                 tx.commit()?;
                 if after.next_post_id.is_empty() {
                     self.reach_latest(&channel_id);
@@ -5035,6 +5041,9 @@ impl Engine {
                 }
                 let tx = self.store.write()?;
                 posts::insert_posts(&tx, &fetched)?;
+                if posts::has_thread_root(&tx, &fetched)? {
+                    dirty.thread_lists.insert(String::new());
+                }
                 tx.commit()?;
                 // A prefetched channel (Command::Prefetch) is not open yet:
                 // its authors are asked for now, so they are in when it is.

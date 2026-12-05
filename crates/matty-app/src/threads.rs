@@ -720,7 +720,7 @@ impl ThreadsView {
                             .overflow_hidden()
                             .type_style(style::UI, &theme)
                             .text_color(theme.colors.muted_foreground)
-                            .child(snippet(&root.body)),
+                            .child(root_preview(root, &theme)),
                     )
                     .child(
                         div()
@@ -852,6 +852,75 @@ pub(crate) fn ago(millis: i64, now: &jiff::Zoned) -> Option<SharedString> {
     } else {
         t!("threads-ago-years", count = days / 365)
     })
+}
+
+/// What a row shows of its root: the first line of its message, or for a
+/// root with no text, its first file's name and size, or its first message
+/// attachment's title and text, as Mattermost's Threads list does.
+fn root_preview(root: &crate::channel::Post, theme: &UiTheme) -> gpui_kit::AnyElement {
+    let line = snippet(&root.body);
+    if !line.is_empty() {
+        return div().child(line).into_any_element();
+    }
+    if let Some(file) = root.files.first() {
+        return div()
+            .flex()
+            .items_center()
+            .gap(theme.space(1.5))
+            .child(
+                lucide(crate::attachments::icon_for(&file.name))
+                    .size(scaled(theme, metrics::ICON_SMALL))
+                    .text_color(theme.colors.muted_foreground)
+                    .flex_shrink_0(),
+            )
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(theme.colors.foreground)
+                    .child(file.name.clone()),
+            )
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .type_style(style::META, theme)
+                    .child(crate::attachments::format_size(file.size)),
+            )
+            .into_any_element();
+    }
+    let attachment = root.embeds.iter().find_map(|embed| match embed {
+        crate::embeds::Embed::Attachment(card) => Some(card),
+        _ => None,
+    });
+    let Some(card) = attachment else {
+        return div().into_any_element();
+    };
+    let heading = [&card.author, &card.title]
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .map(SharedString::as_ref)
+        .collect::<Vec<_>>()
+        .join(": ");
+    let text = [&card.text, &card.pretext]
+        .into_iter()
+        .map(|text| snippet(text))
+        .find(|text| !text.is_empty())
+        .unwrap_or_default();
+    div()
+        .flex()
+        .flex_col()
+        .when(!heading.is_empty(), |card| {
+            card.child(
+                div()
+                    .truncate()
+                    .text_color(theme.colors.foreground)
+                    .child(heading),
+            )
+        })
+        .when(!text.is_empty(), |card| {
+            card.child(div().truncate().child(text))
+        })
+        .into_any_element()
 }
 
 /// The first line of a Markdown body as plain text, for a list row.
