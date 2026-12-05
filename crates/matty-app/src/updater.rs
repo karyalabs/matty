@@ -137,6 +137,8 @@ pub(crate) struct UpdatePrompt {
     snoozed: bool,
     deferral: Deferral,
     channel: crate::settings::UpdateChannel,
+    /// Checks repeat on their own; off, only "Check for updates" checks.
+    automatic: bool,
     /// A check is running.
     checking: bool,
     /// The person asked for the running check, so its outcome is shown.
@@ -157,6 +159,10 @@ impl UpdatePrompt {
             snoozed: false,
             deferral: Deferral::default(),
             channel: SettingsStore::global(cx).read(cx).get().update_channel,
+            automatic: SettingsStore::global(cx)
+                .read(cx)
+                .get()
+                .check_updates_automatically,
             checking: false,
             report: false,
             last: None,
@@ -199,15 +205,29 @@ impl UpdatePrompt {
             };
             tracing::info!(bundle = %bundle.display(), "checking for updates");
             this.updater = Some(updater);
-            this.schedule_checks(window, cx);
+            if this.automatic {
+                this.schedule_checks(window, cx);
+            }
             cx.subscribe_in(
                 &SettingsStore::global(cx),
                 window,
                 move |this: &mut Self, store, _: &SettingsChanged, window, cx| {
-                    let channel = store.read(cx).get().update_channel;
-                    if channel != this.channel {
+                    let settings = store.read(cx).get();
+                    let (channel, automatic) = (
+                        settings.update_channel,
+                        settings.check_updates_automatically,
+                    );
+                    let turned_on = automatic && !this.automatic;
+                    this.automatic = automatic;
+                    // A check under way finishes and then stops repeating.
+                    if !automatic && !this.checking {
+                        this._checks = None;
+                    }
+                    if channel != this.channel || turned_on {
                         this.channel = channel;
-                        this.schedule_checks(window, cx);
+                        if automatic {
+                            this.schedule_checks(window, cx);
+                        }
                     }
                 },
             )
@@ -267,8 +287,8 @@ impl UpdatePrompt {
             .update(cx, |toasts, cx| toasts.push(CHECK_TOAST, notice, cx));
     }
 
-    /// Checks now and then every [`matty_update::CHECK_INTERVAL`],
-    /// replacing any earlier loop.
+    /// Checks now and then every [`matty_update::CHECK_INTERVAL`] while
+    /// checks are automatic, replacing any earlier loop.
     fn schedule_checks(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(updater) = self.updater.clone() else {
             return;
@@ -336,9 +356,10 @@ impl UpdatePrompt {
                     }
                 };
                 let alive = this.update_in(cx, |this, window, cx| {
-                    this.finish_check(outcome, window, cx)
+                    this.finish_check(outcome, window, cx);
+                    this.automatic
                 });
-                if alive.is_err() {
+                if !alive.unwrap_or(false) {
                     return;
                 }
                 cx.background_executor()

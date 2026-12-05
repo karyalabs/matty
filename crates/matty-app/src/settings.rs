@@ -373,6 +373,9 @@ pub struct Settings {
     pub cache_size_mb: u32,
     pub download_folder: Option<PathBuf>,
     pub update_channel: UpdateChannel,
+    /// Checks for updates on its own every few hours, as the desktop
+    /// app's "Automatically check for updates". Off, only Check now does.
+    pub check_updates_automatically: bool,
     pub log_level: LogLevel,
     pub load_remote_images: RemoteImages,
     pub clock: ClockFormat,
@@ -524,6 +527,7 @@ impl Default for Settings {
             cache_size_mb: 500,
             download_folder: None,
             update_channel: UpdateChannel::for_this_build(),
+            check_updates_automatically: true,
             log_level: LogLevel::Info,
             load_remote_images: RemoteImages::Always,
             clock: ClockFormat::TwentyFourHour,
