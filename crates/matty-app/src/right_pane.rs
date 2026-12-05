@@ -3862,6 +3862,21 @@ impl RightPaneView {
             let (view, post) = (view.clone(), post.clone());
             row.actions_with(move |_, cx| post_row::hover_actions(&view, &post, Vec::new(), cx))
         })
+        // Alt+click marks the message unread, as in the channel (#1004).
+        .when(
+            in_thread && post.status == PostStatus::Sent && editor.is_none(),
+            |row| {
+                let (view, unread) = (view.clone(), id.clone());
+                row.on_click(move |event, _, cx| {
+                    if event.modifiers().alt {
+                        view.update(cx, |_, cx| {
+                            cx.emit(RightPaneEvent::MarkUnread(unread.clone()))
+                        })
+                        .ok();
+                    }
+                })
+            },
+        )
         .px(theme.space(4.));
         // Right-click selects the row and opens its menu (design-42).
         // Menus are built when they open, not for every row on every frame

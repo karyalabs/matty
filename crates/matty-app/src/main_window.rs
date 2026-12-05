@@ -2698,6 +2698,9 @@ impl MainWindow {
             live.send(matty_sync::Command::MarkUnread {
                 post_id: post.to_string(),
             });
+            if live.unread_in_thread(post) {
+                return;
+            }
         }
         // A reply in the thread pane may be from another channel than the
         // open one.
