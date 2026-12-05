@@ -2862,6 +2862,49 @@ impl MainWindow {
         self.push_error_with(text, None, cx);
     }
 
+    /// Puts an earlier version of an own post back (#963), with Undo on a
+    /// notice, as the web app does.
+    fn restore_version(
+        &mut self,
+        post: SharedString,
+        text: &SharedString,
+        current: SharedString,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(live) = self.live.as_mut() else {
+            return;
+        };
+        live.send(matty_sync::Command::EditPost {
+            post_id: post.to_string(),
+            message: text.to_string(),
+            file_ids: None,
+        });
+        live.show_edit_history(&post);
+        let this = cx.weak_entity();
+        let undo = move |_: &mut Window, cx: &mut gpui_kit::App| {
+            this.update(cx, |this, _| {
+                if let Some(live) = this.live.as_mut() {
+                    live.send(matty_sync::Command::EditPost {
+                        post_id: post.to_string(),
+                        message: current.to_string(),
+                        file_ids: None,
+                    });
+                    live.show_edit_history(&post);
+                }
+            })
+            .ok();
+        };
+        self.toasts.update(cx, |toasts, cx| {
+            toasts.push(
+                "edit-history.restored",
+                Notice::new(crate::t!("notice-version-restored"))
+                    .action(crate::t!("notice-undo"), undo)
+                    .timeout(std::time::Duration::from_secs(6)),
+                cx,
+            );
+        });
+    }
+
     /// `push_error` with a Retry button when there is something to retry.
     fn push_error_with(
         &mut self,
@@ -4562,16 +4605,11 @@ impl MainWindow {
             RightPaneEvent::Burn(request) => self.burn_request(request, window, cx),
             RightPaneEvent::OpenPinned => self.show_pinned(cx),
             RightPaneEvent::OpenEditHistory(post) => self.show_edit_history(post, cx),
-            RightPaneEvent::RestoreVersion { post, text } => {
-                if let Some(live) = self.live.as_mut() {
-                    live.send(matty_sync::Command::EditPost {
-                        post_id: post.to_string(),
-                        message: text.to_string(),
-                        file_ids: None,
-                    });
-                    live.show_edit_history(post);
-                }
-            }
+            RightPaneEvent::RestoreVersion {
+                post,
+                text,
+                current,
+            } => self.restore_version(post.clone(), text, current.clone(), cx),
             RightPaneEvent::AddToChannel(profile) => self.pick_channel_for(profile, window),
             RightPaneEvent::OpenChannelFiles => self.show_channel_files(cx),
             RightPaneEvent::CopyChannelLink(id) => self.copy_channel_link(id, cx),

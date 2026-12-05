@@ -680,6 +680,8 @@ pub enum RightPaneEvent {
     RestoreVersion {
         post: SharedString,
         text: SharedString,
+        /// The body it replaces, for Undo.
+        current: SharedString,
     },
     /// "Files" in the channel info (#208).
     OpenChannelFiles,
@@ -4572,6 +4574,10 @@ impl RightPaneView {
         }
         let view = cx.entity().downgrade();
         let current = versions.first().map(|item| item.post.id.clone());
+        let current_body = versions
+            .first()
+            .map(|item| item.post.body.clone())
+            .unwrap_or_default();
         div()
             .id("right-pane.edit-history")
             .flex_1()
@@ -4585,10 +4591,11 @@ impl RightPaneView {
                     t!("pane-earlier-version")
                 };
                 let restore = (index > 0).then(|| {
-                    let (view, post, text) = (
+                    let (view, post, text, current) = (
                         view.clone(),
                         current.clone().unwrap_or_default(),
                         item.post.body.clone(),
+                        current_body.clone(),
                     );
                     Button::new(gpui_kit::ElementId::Name(
                         format!("right-pane.edit-history.{index}.restore").into(),
@@ -4600,6 +4607,7 @@ impl RightPaneView {
                         let event = RightPaneEvent::RestoreVersion {
                             post: post.clone(),
                             text: text.clone(),
+                            current: current.clone(),
                         };
                         view.update(cx, |_, cx| cx.emit(event)).ok();
                     })
