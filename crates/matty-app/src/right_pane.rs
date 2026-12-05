@@ -518,6 +518,13 @@ pub enum RightPaneContent {
     EditHistory(Vec<ListedPost>),
 }
 
+/// A listing that can move to a window of its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PoppedListing {
+    Saved,
+    Mentions,
+}
+
 /// What the pane asks the window to do.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RightPaneEvent {
@@ -724,6 +731,8 @@ pub enum RightPaneEvent {
     LoadOlderReplies(SharedString),
     /// "Open in new window" on the thread under `root` (#222).
     PopOut(SharedString),
+    /// "Open in new window" on Saved messages or Recent mentions.
+    PopOutListing(PoppedListing),
     /// A button pressed or a menu option picked on an attachment in the
     /// thread (#211); sync runs it as it does from the channel.
     PostAction(crate::interactive::ActionChoice),
@@ -3528,6 +3537,12 @@ impl RightPaneView {
             }
             _ => None,
         };
+        let listing = match &self.content {
+            _ if self.popped_out => None,
+            Some(RightPaneContent::Saved(_)) => Some(PoppedListing::Saved),
+            Some(RightPaneContent::Mentions(_)) => Some(PoppedListing::Mentions),
+            _ => None,
+        };
         let has_back = self.back.is_some()
             && matches!(&self.content, Some(RightPaneContent::Thread(_)) | None);
         // Named for where it goes, as Mattermost's "Back to search results".
@@ -3608,6 +3623,20 @@ impl RightPaneView {
                             )
                             .on_click(cx.listener(
                                 move |_, _, _, cx| cx.emit(RightPaneEvent::PopOut(root.clone())),
+                            )),
+                        ))
+                    })
+                    .when_some(listing, |row, listing| {
+                        row.child(style::tipped(
+                            "right-pane.pop-out-listing.tip",
+                            t!("pane-open-in-window"),
+                            action(
+                                "right-pane.pop-out-listing",
+                                t!("pane-open-in-window"),
+                                LucideIcon::SquareArrowOutUpRight,
+                            )
+                            .on_click(cx.listener(
+                                move |_, _, _, cx| cx.emit(RightPaneEvent::PopOutListing(listing)),
                             )),
                         ))
                     })

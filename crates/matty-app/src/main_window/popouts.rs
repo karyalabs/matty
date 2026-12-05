@@ -28,6 +28,19 @@ impl MainWindow {
         crate::popout::open(self.live.as_ref(), Target::Thread { root, channel }, cx);
     }
 
+    /// "Open in new window" on Saved messages or Recent mentions: the
+    /// listing moves out of the right pane into its own window.
+    pub(super) fn pop_out_listing(
+        &mut self,
+        listing: crate::right_pane::PoppedListing,
+        cx: &mut Context<Self>,
+    ) {
+        self.leave_thread();
+        self.right_pane_open = false;
+        cx.notify();
+        crate::popout::open(self.live.as_ref(), Target::Listing(listing), cx);
+    }
+
     /// The thread pane's "Open in new window": the thread moves out of the
     /// right pane into its own window.
     pub(super) fn pop_out_pane_thread(
