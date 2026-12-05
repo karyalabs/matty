@@ -650,6 +650,9 @@ fn follow_close_to_tray(settings: &Entity<SettingsStore>, cx: &mut App) {
         while let Ok(event) = picked.recv().await {
             cx.update(|cx| match event {
                 tray::TrayEvent::Open => show_main_window(cx, |_, _, _| {}),
+                tray::TrayEvent::Settings => show_main_window(cx, |_, window, cx| {
+                    window.dispatch_action(Box::new(actions::OpenSettings), cx)
+                }),
                 tray::TrayEvent::Quit => cx.quit(),
             });
         }
