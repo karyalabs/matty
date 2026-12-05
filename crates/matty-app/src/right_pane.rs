@@ -3559,6 +3559,12 @@ impl RightPaneView {
             }
             _ => None,
         };
+        let place_jump = match &self.content {
+            Some(RightPaneContent::Thread(thread)) if !self.popped_out => {
+                Some((thread.channel_id.clone(), thread.root.id.clone()))
+            }
+            _ => None,
+        };
         let listing = match &self.content {
             _ if self.popped_out => None,
             Some(RightPaneContent::Saved(_)) => Some(PoppedListing::Saved),
@@ -3626,11 +3632,25 @@ impl RightPaneView {
                     )
                     .children(subtitle.map(|text| {
                         div()
+                            .id("right-pane.place")
                             .min_w_0()
                             .truncate()
                             .type_style(style::META, &theme)
                             .text_color(muted)
                             .child(text)
+                            // A thread's channel goes to the thread in it,
+                            // as Mattermost's thread header does.
+                            .when_some(place_jump, |place, (channel, post)| {
+                                place
+                                    .cursor_pointer()
+                                    .hover(|style| style.underline())
+                                    .on_click(cx.listener(move |_, _, _, cx| {
+                                        cx.emit(RightPaneEvent::Jump {
+                                            channel: channel.clone(),
+                                            post: post.clone(),
+                                        })
+                                    }))
+                            })
                     })),
             )
             .child(

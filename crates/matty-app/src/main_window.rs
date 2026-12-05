@@ -4718,7 +4718,16 @@ impl MainWindow {
                         self.open_permalink(channel.clone(), root.clone(), window, cx);
                         self.open_thread(root, cx);
                     }
-                    None => self.open_permalink(channel.clone(), post.clone(), window, cx),
+                    None => {
+                        // From the thread's own header: the thread stays
+                        // open beside its channel.
+                        let open = self.live.as_ref().and_then(|live| live.open_thread_root())
+                            == Some(post.as_ref());
+                        self.open_permalink(channel.clone(), post.clone(), window, cx);
+                        if open {
+                            self.open_thread(post.clone(), cx);
+                        }
+                    }
                 }
             }
             RightPaneEvent::Leave(channel) => self.leave_channel(channel.clone(), window, cx),
