@@ -28,17 +28,29 @@ impl MainWindow {
         crate::popout::open(self.live.as_ref(), Target::Thread { root, channel }, cx);
     }
 
-    /// "Open in new window" on Saved messages or Recent mentions: the
-    /// listing moves out of the right pane into its own window.
+    /// "Open in new window" on a listing or search results: they move out
+    /// of the right pane into a window of their own.
     pub(super) fn pop_out_listing(
         &mut self,
         listing: crate::right_pane::PoppedListing,
         cx: &mut Context<Self>,
     ) {
+        use crate::right_pane::PoppedListing;
+        let target = match listing {
+            PoppedListing::Pinned => match self.selected_channel.clone() {
+                Some(channel) => Target::Pinned(channel),
+                None => return,
+            },
+            PoppedListing::Search => match self.right_pane.read(cx).content() {
+                Some(RightPaneContent::Search(model)) => Target::Search(model.query.clone()),
+                _ => return,
+            },
+            other => Target::Listing(other),
+        };
         self.leave_thread();
         self.right_pane_open = false;
         cx.notify();
-        crate::popout::open(self.live.as_ref(), Target::Listing(listing), cx);
+        crate::popout::open(self.live.as_ref(), target, cx);
     }
 
     /// The thread pane's "Open in new window": the thread moves out of the
