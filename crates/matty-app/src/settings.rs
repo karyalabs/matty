@@ -363,6 +363,10 @@ pub struct Settings {
     /// mention, as the Mattermost desktop app's "Show red badge … to
     /// indicate unread messages" does; off, it shows mention counts only.
     pub unread_badge: bool,
+    /// The line under the composer says who is typing; off, as with the
+    /// official client's "Disable 'User is typing…' messages", it stays
+    /// empty.
+    pub show_typing: bool,
     pub cache_size_mb: u32,
     pub download_folder: Option<PathBuf>,
     pub update_channel: UpdateChannel,
@@ -512,6 +516,7 @@ impl Default for Settings {
             close_to_tray: false,
             get_attention: true,
             unread_badge: true,
+            show_typing: true,
             cache_size_mb: 500,
             download_folder: None,
             update_channel: UpdateChannel::for_this_build(),
@@ -960,6 +965,19 @@ pub fn flush_on_page_hide() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn typing_shows_unless_switched_off() -> serde_json::Result<()> {
+        let older: Settings = serde_json::from_str("{}")?;
+        assert!(older.show_typing);
+        let off = Settings {
+            show_typing: false,
+            ..Settings::default()
+        };
+        let saved: Settings = serde_json::from_str(&serde_json::to_string(&off)?)?;
+        assert!(!saved.show_typing);
+        Ok(())
+    }
 
     #[test]
     fn emoji_usage_ranks_by_count_then_the_latest() {

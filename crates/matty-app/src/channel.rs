@@ -8281,7 +8281,10 @@ pub(crate) fn typing_line(names: &[SharedString], cx: &App) -> gpui_kit::Div {
         .px(theme.space(4.))
         .type_style(style::META, theme)
         .text_color(theme.colors.muted_foreground)
-        .child(typing_text(names))
+        .when(
+            SettingsStore::global(cx).read(cx).get().show_typing,
+            |line| line.child(typing_text(names)),
+        )
 }
 
 /// `@` suggestions from `profiles` for `query` (lowercase): a person

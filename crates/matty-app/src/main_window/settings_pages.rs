@@ -1698,6 +1698,16 @@ impl MainWindow {
                     .control(join_leave),
             )
             .row(
+                Row::new("preferences.show-typing", t!("prefs-show-typing"))
+                    .description(t!("prefs-show-typing-detail"))
+                    .control(self.local_switch(
+                        "preferences.show-typing.switch",
+                        t!("prefs-show-typing"),
+                        settings.show_typing,
+                        |s, v| s.show_typing = v,
+                    )),
+            )
+            .row(
                 Row::new("preferences.open-at", t!("prefs-open-at"))
                     .description(t!("prefs-open-at-detail"))
                     .control(select(&open_at, t!("prefs-open-at"), &theme)),
