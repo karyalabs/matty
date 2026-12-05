@@ -176,6 +176,9 @@ pub(crate) enum Write {
     ProfileAttributes {
         user_id: String,
     },
+    OwnProfileAttributes {
+        values: Option<std::collections::HashMap<String, serde_json::Value>>,
+    },
     ContentFlagging {
         team_id: String,
     },
@@ -441,6 +444,8 @@ impl Write {
             Self::NonMembers { .. } => "find people to add",
             Self::CommonTeams { .. } => "find teams for the group message",
             Self::ProfileAttributes { .. } => "load profile attributes",
+            Self::OwnProfileAttributes { values: None } => "load your profile attributes",
+            Self::OwnProfileAttributes { values: Some(_) } => "save your profile attributes",
             Self::ContentFlagging { .. } => "check message reporting",
             Self::RevealPost { .. } => "reveal the message",
             Self::BurnPost { .. } => "delete the message",
@@ -614,6 +619,7 @@ impl Write {
             | Self::MfaSecret
             | Self::Mfa { .. }
             | Self::AccessTokens
+            | Self::OwnProfileAttributes { .. }
             | Self::CreateAccessToken { .. } => user_id.to_owned(),
             Self::GroupMembers { group_id } => group_id.clone(),
             Self::ProfileAttributes { user_id } => user_id.clone(),
@@ -1291,6 +1297,29 @@ pub(crate) async fn run(
                     user_id,
                     attributes: attributes.into(),
                 }]))
+            }
+            Write::OwnProfileAttributes { values } => {
+                if let Some(values) = values {
+                    client.set_profile_values(&user_id, &values).await?;
+                }
+                // Unlicensed or older servers refuse: nothing to edit.
+                let fields = client.profile_fields().await.unwrap_or_default();
+                let values = if fields.is_empty() {
+                    Default::default()
+                } else {
+                    client.profile_values(&user_id).await?
+                };
+                let attributes = matty_api::models::profile_attributes(&fields, &values);
+                Some(Loaded::Changes(vec![
+                    crate::ChangeSet::OwnProfileAttributes {
+                        fields: fields.into(),
+                        values: std::sync::Arc::new(values),
+                    },
+                    crate::ChangeSet::ProfileAttributes {
+                        user_id: user_id.clone(),
+                        attributes: attributes.into(),
+                    },
+                ]))
             }
             Write::ContentFlagging { team_id } => {
                 // Unlicensed, or the admin left the team out: no reporting.

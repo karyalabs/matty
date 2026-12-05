@@ -172,6 +172,19 @@ pub struct ProfileFieldAttrs {
     pub value_type: String,
     /// `source_only` keeps it out of the profile.
     pub access_mode: String,
+    /// `admin` when only an admin may change it; empty when people can.
+    pub managed: String,
+    /// The LDAP attribute it is synced from, if any; a synced field
+    /// changes only at its source.
+    pub ldap: String,
+    /// The SAML attribute it is synced from, if any.
+    pub saml: String,
+    /// The OpenID Connect claim it is synced from, if any.
+    pub openid: String,
+    /// A plugin owns it.
+    pub protected: bool,
+    /// The select has too many options to send, so it can't be edited.
+    pub options_omitted: bool,
     /// The choices of a select field.
     #[serde(deserialize_with = "null_as_default")]
     pub options: Vec<ProfileFieldOption>,

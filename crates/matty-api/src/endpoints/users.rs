@@ -291,6 +291,21 @@ impl Client {
             .await
     }
 
+    /// `PATCH users/{user_id}/custom_profile_attributes`: sets the given
+    /// attribute values by field id, leaving the others; answers with
+    /// every value.
+    pub async fn set_profile_values(
+        &self,
+        user_id: &str,
+        values: &std::collections::HashMap<String, Value>,
+    ) -> Result<std::collections::HashMap<String, Value>, ApiError> {
+        self.patch(
+            &format!("users/{user_id}/custom_profile_attributes"),
+            values,
+        )
+        .await
+    }
+
     /// `POST users/{user_id}/terms_of_service`: accepts or declines the
     /// terms `terms_id`.
     pub async fn answer_terms_of_service(

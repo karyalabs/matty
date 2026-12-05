@@ -31,6 +31,12 @@ mod teams;
 
 use teams::TeamRows;
 
+/// The admin's custom profile fields, and the user's values by field id.
+pub type OwnAttributes = (
+    Arc<[matty_api::models::ProfileField]>,
+    Arc<HashMap<String, serde_json::Value>>,
+);
+
 /// A running sync engine and what the window last heard from it.
 pub struct Live {
     sync: SyncHandle,
@@ -464,6 +470,9 @@ pub struct Update {
     /// A person's profile once their custom attributes loaded, for the
     /// right pane's profile.
     pub profile_attributes: Option<UserProfile>,
+    /// The user's own custom profile attributes for Edit profile: the
+    /// admin's fields and the user's values by field id.
+    pub own_profile_attributes: Option<OwnAttributes>,
     /// The ids of the open channel's admins, when its members loaded.
     pub admins: Option<Vec<SharedString>>,
     /// The people Add members offers for the open channel (#208).
@@ -2153,6 +2162,15 @@ impl Live {
             self.send(Command::ProfileAttributes {
                 user_id: user_id.to_owned(),
             });
+        }
+    }
+
+    /// Loads the user's own custom profile attributes for Edit profile,
+    /// after setting `values` (by field id) when given, when the license
+    /// has them; they come as [`Update::own_profile_attributes`].
+    pub fn own_profile_attributes(&self, values: Option<HashMap<String, serde_json::Value>>) {
+        if self.profile_attributes {
+            self.send(Command::OwnProfileAttributes { values });
         }
     }
 
@@ -4591,6 +4609,9 @@ impl Live {
                         update.typing = Some(self.typing_names());
                     }
                 }
+            }
+            ChangeSet::OwnProfileAttributes { fields, values } => {
+                update.own_profile_attributes = Some((fields.clone(), values.clone()));
             }
             ChangeSet::ProfileAttributes {
                 user_id,
