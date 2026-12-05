@@ -6,3 +6,6 @@ link-join-post = The link points to a message there. Join the channel to read it
 link-join-channel = Join the channel to read it and get its new messages.
 link-join = Join channel
 link-join-cancel = Cancel
+# Hovering a phone or email link in a message.
+link-call = Call { $number }
+link-email = Email { $address }
