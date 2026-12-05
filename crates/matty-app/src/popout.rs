@@ -66,8 +66,13 @@ pub enum Target {
         channel: SharedString,
     },
     /// Saved messages or Recent mentions, as the official client's
-    /// right-hand side pop-out. Not reopened at launch.
+    /// right-hand side pop-out. Not reopened at launch, nor are the two
+    /// below.
     Listing(PoppedListing),
+    /// This channel's pinned messages.
+    Pinned(SharedString),
+    /// The results for this search.
+    Search(SharedString),
 }
 
 /// A listing's pop-out names no channel.
@@ -76,14 +81,16 @@ static NO_CHANNEL: SharedString = SharedString::new_static("");
 impl Target {
     fn channel(&self) -> &SharedString {
         match self {
-            Self::Channel(channel) | Self::Thread { channel, .. } => channel,
-            Self::Listing(_) => &NO_CHANNEL,
+            Self::Channel(channel) | Self::Thread { channel, .. } | Self::Pinned(channel) => {
+                channel
+            }
+            Self::Listing(_) | Self::Search(_) => &NO_CHANNEL,
         }
     }
 
     fn root(&self) -> Option<&SharedString> {
         match self {
-            Self::Channel(_) | Self::Listing(_) => None,
+            Self::Channel(_) | Self::Listing(_) | Self::Pinned(_) | Self::Search(_) => None,
             Self::Thread { root, .. } => Some(root),
         }
     }
@@ -96,6 +103,11 @@ impl Target {
             },
             None => Self::Channel(place.channel_id.clone().into()),
         }
+    }
+
+    /// A listing or search in a pane, rather than a channel or thread.
+    fn is_listing(&self) -> bool {
+        matches!(self, Self::Listing(_) | Self::Pinned(_) | Self::Search(_))
     }
 
     /// Whether `place` saves this target on `server`.
@@ -309,7 +321,10 @@ pub fn seen_by_focused(app: matty_notify::AppState, cx: &App) -> matty_notify::A
             focused: true,
             visible_channel: match &target {
                 Target::Channel(channel) => Some(channel.to_string()),
-                Target::Thread { .. } | Target::Listing(_) => None,
+                Target::Thread { .. }
+                | Target::Listing(_)
+                | Target::Pinned(_)
+                | Target::Search(_) => None,
             },
             visible_thread: target.root().map(ToString::to_string),
             ..app
@@ -428,7 +443,7 @@ fn open_window(
 
 /// What a pane pop-out shows before sync answers: the preview's
 /// fixtures, or an empty listing.
-fn first_content(target: &Target, preview: bool) -> Option<RightPaneContent> {
+fn first_content(target: &Target, preview: bool, live: Option<&Live>) -> Option<RightPaneContent> {
     let listed = |fixtures: fn() -> Vec<crate::right_pane::ListedPost>| {
         if preview { fixtures() } else { Vec::new() }
     };
@@ -442,7 +457,39 @@ fn first_content(target: &Target, preview: bool) -> Option<RightPaneContent> {
         Target::Listing(PoppedListing::Mentions) => {
             Some(RightPaneContent::Mentions(listed(crate::preview::mentions)))
         }
-        Target::Channel(_) => None,
+        Target::Pinned(channel) => {
+            let model = crate::preview::channel(channel).filter(|_| preview);
+            let channel_name = match (live.and_then(|live| live.row(channel)), &model) {
+                (Some(row), _) => row.name.clone(),
+                (None, Some(model)) => model.name.clone(),
+                (None, None) => SharedString::default(),
+            };
+            Some(RightPaneContent::Pinned {
+                channel_name,
+                posts: model
+                    .map(|model| crate::preview::pinned(&model))
+                    .unwrap_or_default(),
+            })
+        }
+        Target::Listing(_) | Target::Search(_) | Target::Channel(_) => None,
+    }
+}
+
+/// A search about to run, or the preview's results for it.
+fn searching(query: &SharedString, live: Option<&Live>) -> crate::right_pane::SearchModel {
+    let preview = crate::preview::enabled();
+    crate::right_pane::SearchModel {
+        files: Vec::new(),
+        more: false,
+        loading_more: false,
+        results: if preview {
+            crate::preview::search(query)
+        } else {
+            Vec::new()
+        },
+        searching: !preview,
+        all_teams: live.and_then(Live::search_scope),
+        query: query.clone(),
     }
 }
 
@@ -544,7 +591,7 @@ impl PopOutView {
                 cx.subscribe_in(&view, window, Self::channel_event).detach();
                 Content::Channel(view)
             }
-            Target::Thread { .. } | Target::Listing(_) => {
+            Target::Thread { .. } | Target::Listing(_) | Target::Pinned(_) | Target::Search(_) => {
                 let pane = cx.new(|cx| {
                     let mut pane = RightPaneView::new(me, window, cx);
                     pane.set_directory(directory);
@@ -553,10 +600,16 @@ impl PopOutView {
                 pane.update(cx, |pane, cx| {
                     pane.set_popped_out(true, cx);
                     let preview = live.is_none();
-                    if preview || matches!(target, Target::Listing(_)) {
-                        pane.set_content(first_content(&target, preview), cx);
+                    if let Target::Search(query) = &target {
+                        if let Some(live) = &live {
+                            pane.set_search_hints(live.search_hints());
+                        }
+                        let model = searching(query, live.as_ref());
+                        pane.set_search(model, window, cx);
+                    } else if preview || target.is_listing() {
+                        pane.set_content(first_content(&target, preview, live.as_ref()), cx);
                     }
-                    if !preview && matches!(target, Target::Listing(_)) {
+                    if !preview && target.is_listing() && !matches!(target, Target::Search(_)) {
                         pane.set_loading(true, cx);
                     }
                 });
@@ -671,12 +724,20 @@ impl PopOutView {
             }
             (Target::Thread { root, .. }, Content::Thread(_)) => live.open_thread(root),
             (Target::Listing(PoppedListing::Saved), Content::Thread(_)) => live.show_saved(),
+            (Target::Pinned(channel), Content::Thread(_)) => live.show_pinned(channel),
+            // Mentions and search look in the shown team, known once the
+            // sidebar is.
             (Target::Listing(PoppedListing::Mentions), Content::Thread(_)) => {
-                // Mentions search the shown team, known once the sidebar is.
                 if live.team().is_none() {
                     return;
                 }
                 live.show_mentions();
+            }
+            (Target::Search(query), Content::Thread(_)) => {
+                if live.team().is_none() {
+                    return;
+                }
+                live.search(query);
             }
             _ => return,
         }
@@ -713,8 +774,21 @@ impl PopOutView {
             },
         };
         match (&self.target, shown.is_empty()) {
-            (Target::Listing(PoppedListing::Saved), _) => t!("popout-saved"),
             (Target::Listing(PoppedListing::Mentions), _) => t!("popout-mentions"),
+            (Target::Listing(_), _) => t!("popout-saved"),
+            // The search typed here last, else the one it opened with.
+            (Target::Search(query), _) => {
+                let shown = match &self.content {
+                    Content::Thread(pane) => match pane.read(cx).content() {
+                        Some(RightPaneContent::Search(model)) => model.query.clone(),
+                        _ => query.clone(),
+                    },
+                    Content::Channel(_) => query.clone(),
+                };
+                t!("popout-search", query = shown.to_string())
+            }
+            (Target::Pinned(_), true) => t!("popout-pinned"),
+            (Target::Pinned(_), false) => t!("popout-pinned-in", place = shown),
             (Target::Thread { .. }, true) => t!("popout-thread"),
             (Target::Thread { .. }, false) => t!("popout-thread-in", place = shown),
             (Target::Channel(_), true) => "Matty".into(), // i18n-ignore: product name
@@ -733,7 +807,7 @@ impl PopOutView {
         if self.host == Host::Split
             || self.live.is_none()
             || window.is_fullscreen()
-            || matches!(self.target, Target::Listing(_))
+            || self.target.is_listing()
         {
             return;
         }
@@ -911,13 +985,26 @@ impl PopOutView {
                 // Only while the pane shows the listing, not a thread
                 // opened from it.
                 if let Some(listing) = update.listing.take()
-                    && matches!(self.target, Target::Listing(_))
+                    && self.target.is_listing()
                     && matches!(
                         pane.read(cx).content(),
-                        None | Some(RightPaneContent::Saved(_) | RightPaneContent::Mentions(_))
+                        Some(
+                            RightPaneContent::Saved(_)
+                                | RightPaneContent::Mentions(_)
+                                | RightPaneContent::Pinned { .. }
+                        )
                     )
                 {
                     pane.update(cx, |pane, cx| pane.set_content(Some(listing), cx));
+                }
+                // Only while the pane still shows that search.
+                if let Some(model) = update.search.take()
+                    && matches!(
+                        pane.read(cx).content(),
+                        Some(RightPaneContent::Search(shown)) if shown.query == model.query
+                    )
+                {
+                    pane.update(cx, |pane, cx| pane.set_search(model, window, cx));
                 }
                 if let Some(names) = update.thread_typing {
                     typing |= !names.is_empty();
@@ -1616,6 +1703,26 @@ impl PopOutView {
         live.send(command);
     }
 
+    /// A search typed in a popped-out search's box runs here.
+    fn search(
+        &mut self,
+        pane: &Entity<RightPaneView>,
+        query: &SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(live) = self.live.as_mut() {
+            live.close_thread();
+            if !query.is_empty() && !self.offline {
+                live.search(query);
+            }
+        }
+        let mut model = searching(query, self.live.as_ref());
+        model.searching &= !query.is_empty() && !self.offline;
+        pane.update(cx, |pane, cx| pane.set_search(model, window, cx));
+        self.set_title(window, cx);
+    }
+
     /// What the thread pane asks for.
     fn pane_event(
         &mut self,
@@ -1628,8 +1735,10 @@ impl PopOutView {
         // A listing's own threads open and close in its window.
         match event {
             RightPaneEvent::OpenThread(root) => {
+                // Sync lets the listing go while its thread shows, as in
+                // the main window, so a refresh can't replace the thread.
                 if let Some(live) = self.live.as_mut() {
-                    pane.update(cx, |pane, cx| pane.set_content(None, cx));
+                    live.close_listing();
                     live.open_thread(root);
                 }
                 return;
@@ -1637,6 +1746,25 @@ impl PopOutView {
             RightPaneEvent::Back => {
                 if let Some(live) = self.live.as_mut() {
                     live.close_thread();
+                }
+                // The pane shows its copy of the listing; sync loads it
+                // fresh. A search stays as it was.
+                if !matches!(self.target, Target::Search(_)) {
+                    self.opened = false;
+                    self.open_with_sync(window, cx);
+                }
+                return;
+            }
+            RightPaneEvent::Search(query) => return self.search(pane, query, window, cx),
+            RightPaneEvent::SearchScope { all, query } => {
+                if let Some(live) = self.live.as_mut() {
+                    live.set_search_all_teams(*all);
+                }
+                return self.search(pane, query, window, cx);
+            }
+            RightPaneEvent::SearchMore => {
+                if let Some(model) = self.live.as_mut().and_then(Live::search_more) {
+                    pane.update(cx, |pane, cx| pane.set_search(model, window, cx));
                 }
                 return;
             }

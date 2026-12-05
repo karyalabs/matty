@@ -523,6 +523,10 @@ pub enum RightPaneContent {
 pub enum PoppedListing {
     Saved,
     Mentions,
+    /// The open channel's pinned messages.
+    Pinned,
+    /// The search results shown.
+    Search,
 }
 
 /// What the pane asks the window to do.
@@ -731,7 +735,8 @@ pub enum RightPaneEvent {
     LoadOlderReplies(SharedString),
     /// "Open in new window" on the thread under `root` (#222).
     PopOut(SharedString),
-    /// "Open in new window" on Saved messages or Recent mentions.
+    /// "Open in new window" on Saved messages, Recent mentions, pinned
+    /// messages or search results.
     PopOutListing(PoppedListing),
     /// A button pressed or a menu option picked on an attachment in the
     /// thread (#211); sync runs it as it does from the channel.
@@ -3541,6 +3546,10 @@ impl RightPaneView {
             _ if self.popped_out => None,
             Some(RightPaneContent::Saved(_)) => Some(PoppedListing::Saved),
             Some(RightPaneContent::Mentions(_)) => Some(PoppedListing::Mentions),
+            Some(RightPaneContent::Pinned { .. }) => Some(PoppedListing::Pinned),
+            Some(RightPaneContent::Search(model)) if !model.query.is_empty() => {
+                Some(PoppedListing::Search)
+            }
             _ => None,
         };
         let has_back = self.back.is_some()

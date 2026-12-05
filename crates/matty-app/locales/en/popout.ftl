@@ -6,6 +6,9 @@ popout-thread = Thread
 popout-thread-in = Thread in { $place }
 popout-saved = Saved messages
 popout-mentions = Recent mentions
+popout-pinned = Pinned messages
+popout-pinned-in = Pinned messages in { $place }
+popout-search = Search results for “{ $query }”
 
 notice-link-copied = Link copied
 notice-link-failed = Couldn't copy the link. Try again once you're connected.
