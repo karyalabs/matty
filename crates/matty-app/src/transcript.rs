@@ -171,7 +171,14 @@ pub fn channel_model(
         // the viewer sees it.
         // A webhook posts in the name of whoever made it, but under a name
         // of its own, so its posts and theirs do not run together.
-        let who = (post.user_id.as_str(), webhook_name(post));
+        // So does an AI agent's post, whose mark is in the header.
+        let who = (
+            post.user_id.as_str(),
+            webhook_name(post),
+            post.props
+                .get("ai_generated_by")
+                .and_then(serde_json::Value::as_str),
+        );
         let continues = reply_to.is_none()
             && !ephemeral
             && previous.as_ref().is_some_and(|(user, at, last_day)| {
@@ -275,9 +282,9 @@ fn reply_summary(
     }
 }
 
-/// Who a post is from as runs of posts group them: its user, and the name
-/// a webhook posted it under.
-type Author<'a> = (&'a str, Option<&'a str>);
+/// Who a post is from as runs of posts group them: its user, the name a
+/// webhook posted it under, and the AI agent that wrote it.
+type Author<'a> = (&'a str, Option<&'a str>, Option<&'a str>);
 
 /// The name a webhook or a slash command's integration posts under
 /// (`override_username`), as the server keeps it only where it allows
@@ -289,6 +296,26 @@ fn webhook_name(post: &ApiPost) -> Option<&str> {
         .flatten()
         .map(str::trim)
         .filter(|name| !name.is_empty())
+}
+
+/// The AI-generated mark's tooltip for `post`, when an AI agent wrote it
+/// (`ai_generated_by`): plain "AI-generated" when the agent posted it
+/// itself, else who posted it for the agent, as Mattermost 11 says.
+fn ai_generated(post: &ApiPost) -> Option<SharedString> {
+    let text = |key: &str| {
+        post.props
+            .get(key)
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+    };
+    let by = text("ai_generated_by")?;
+    Some(match text("ai_generated_by_username") {
+        Some(username) if by != post.user_id => {
+            crate::t!("post-ai-generated-by", username = username.to_string())
+        }
+        _ => crate::t!("post-ai-generated"),
+    })
 }
 
 /// One post as the views draw it.
@@ -370,6 +397,7 @@ fn display_post(
         _ => post.message.clone().into(),
     };
     Post {
+        ai_generated: ai_generated(post),
         burn,
         remote: !post.remote_id.is_empty(),
         author_status: known
@@ -479,6 +507,7 @@ fn system_post(
     (time, day, date): (u16, SharedString, SharedString),
 ) -> Post {
     Post {
+        ai_generated: None,
         burn: None,
         remote: false,
         webhook: None,
@@ -1627,6 +1656,33 @@ mod tests {
         );
         assert!(footer.following);
         assert!(model.posts[1].replies.is_none());
+    }
+
+    /// A post an AI agent wrote carries the sparkle's tooltip: the agent's
+    /// own post says so, one posted for it names who posted it.
+    #[test]
+    fn ai_generated_posts_say_who_posted_them() {
+        let mut own = post("own", "agent", NOON, "Summary");
+        own.props.insert("ai_generated_by".into(), "agent".into());
+        let mut relayed = post("relayed", "ada", NOON, "Summary");
+        relayed
+            .props
+            .insert("ai_generated_by".into(), "agent".into());
+        relayed
+            .props
+            .insert("ai_generated_by_username".into(), "copilot".into());
+        assert_eq!(ai_generated(&own).as_deref(), Some("AI-generated"));
+        assert_eq!(
+            ai_generated(&relayed).as_deref(),
+            Some("Message posted by @copilot")
+        );
+        assert_eq!(ai_generated(&post("plain", "ada", NOON, "Hi")), None);
+        // Each starts a run of its own, so its mark shows.
+        let zone = TimeZone::UTC;
+        let row = ChannelRow::new("c1", "town", ChannelKind::Public);
+        let posts = [post("first", "ada", NOON - 1, "Hi"), relayed];
+        let model = channel_model(&row, Some(&posts), &people(), &viewer(&zone), None, &[]);
+        assert!(!model.posts[1].continues);
     }
 
     /// A webhook's post carries the name the integration chose, and does
