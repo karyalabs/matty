@@ -1367,6 +1367,41 @@ impl SidebarView {
         cx.notify();
     }
 
+    /// Shift and a click picks every row from the first picked one (or the
+    /// open channel) through `id`, as Mattermost's does, when both are in
+    /// one category; otherwise it picks `id` as Ctrl and a click would.
+    fn pick_through(&mut self, id: &SharedString, cx: &mut Context<Self>) {
+        let Some(anchor) = self
+            .picked
+            .first()
+            .or(self.model.selected.as_ref())
+            .cloned()
+        else {
+            self.toggle_picked(id, cx);
+            return;
+        };
+        let range = self.model.categories.iter().find_map(|category| {
+            let rows = self.shown_rows(category);
+            let from = rows.iter().position(|row| row.id == anchor)?;
+            let to = rows.iter().position(|row| &row.id == id)?;
+            let (low, high) = (from.min(to), from.max(to));
+            let mut picked: Vec<SharedString> =
+                rows[low..=high].iter().map(|row| row.id.clone()).collect();
+            // The anchor stays first, so the next Shift-click extends from it.
+            if from > to {
+                picked.reverse();
+            }
+            Some(picked)
+        });
+        match range {
+            Some(picked) => {
+                self.picked = picked;
+                cx.notify();
+            }
+            None => self.toggle_picked(id, cx),
+        }
+    }
+
     /// The menu of a picked row while several are picked: how many, then
     /// what applies to them all.
     fn picked_items(&self, cx: &Context<Self>) -> Vec<MenuItem> {
@@ -2240,6 +2275,10 @@ impl SidebarView {
                 cx.listener(move |this, event: &gpui_kit::ClickEvent, window, cx| {
                     if !event.is_keyboard() && event.modifiers().secondary(cx) {
                         this.toggle_picked(&id, cx);
+                        return;
+                    }
+                    if !event.is_keyboard() && event.modifiers().shift {
+                        this.pick_through(&id, cx);
                         return;
                     }
                     this.picked.clear();
