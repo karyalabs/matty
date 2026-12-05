@@ -152,6 +152,7 @@ pub fn menus() -> Vec<Menu> {
             item(&actions::ResetZoom),
             MenuItem::separator(),
             item(&actions::ToggleFullScreen),
+            item(&actions::ToggleDarkMode),
         ]),
         Menu::new(t!("menu-go")).items([
             dialog(&actions::QuickSwitcher),

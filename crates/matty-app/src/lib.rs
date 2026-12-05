@@ -803,6 +803,21 @@ fn track_main_window(main: &Entity<main_window::MainWindow>, window: &Window, cx
     });
 }
 
+/// View → Toggle dark mode: the opposite of what's on screen, which
+/// stops following the OS. The account's Mattermost theme is light or
+/// dark by itself, so it stays as it is.
+pub(crate) fn toggle_dark_mode(cx: &mut App) {
+    let store = SettingsStore::global(cx);
+    if store.read(cx).get().theme_source == ThemeSource::Mattermost {
+        return;
+    }
+    let choice = match UiTheme::read(cx).mode {
+        ThemeMode::Dark => ThemeChoice::Light,
+        ThemeMode::Light => ThemeChoice::Dark,
+    };
+    store.update(cx, |store, cx| store.update(cx, |s| s.theme = choice));
+}
+
 /// Applies the theme choice from settings, following the OS when it is
 /// `System`, and the text scale and zoom.
 pub(crate) fn apply_theme(window: &Window, cx: &mut App) {
