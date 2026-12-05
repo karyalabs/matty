@@ -562,7 +562,10 @@ pub(crate) async fn run(client: Client, results: UnboundedSender<Loaded>) {
             #[cfg(target_family = "wasm")]
             tasks.spawn_local(load);
         }
-        let mut partners = BTreeSet::new();
+        // The user's own status too: without it the account menu says
+        // Online after a restart while the server says Away, and sign-in
+        // can't offer to leave a status set by hand.
+        let mut partners = BTreeSet::from([user_id.clone()]);
         while let Some(joined) = tasks.join_next().await {
             let message = match joined {
                 Ok((_, Ok(loaded))) => {

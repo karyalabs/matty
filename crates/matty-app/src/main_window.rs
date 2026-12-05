@@ -443,6 +443,10 @@ pub struct MainWindow {
     /// and its "Don't ask me again" box.
     mark_all_dialog: DialogHandle,
     mark_all_quiet: bool,
+    /// Asks at sign-in whether to leave a status set by hand.
+    reset_dialog: DialogHandle,
+    reset_from: crate::sidebar::Presence,
+    reset_quiet: bool,
     burning: std::rc::Rc<std::cell::RefCell<Option<(SharedString, bool)>>>,
     /// "Move thread to …?", for the post and the channel the switcher
     /// picked, with that channel's name and whether access changes.
@@ -1849,6 +1853,9 @@ impl MainWindow {
             burn_dialog: DialogHandle::new(false),
             mark_all_dialog: DialogHandle::new(false),
             mark_all_quiet: false,
+            reset_dialog: DialogHandle::new(false),
+            reset_from: crate::sidebar::Presence::Away,
+            reset_quiet: false,
             burning: Default::default(),
             move_thread_dialog: DialogHandle::new(false),
             terms: None,
@@ -3448,6 +3455,16 @@ impl MainWindow {
             self.account.update(cx, |view, cx| {
                 view.set_server_presence(presence, dnd_end, cx)
             });
+        }
+        match update.reset_status {
+            Some(crate::live::ResetStatus::Online) => self.go_online(cx),
+            Some(crate::live::ResetStatus::Ask(presence)) => {
+                self.reset_from = presence;
+                self.reset_quiet = false;
+                self.reset_dialog.open(window, cx);
+                cx.notify();
+            }
+            None => {}
         }
         if let Some(state) = update.connection {
             self.set_connection(state, cx);
@@ -5975,6 +5992,101 @@ impl MainWindow {
         })
     }
 
+    fn go_online(&mut self, cx: &mut Context<Self>) {
+        self.account.update(cx, |view, cx| {
+            view.set_presence(crate::sidebar::Presence::Online, None, cx)
+        });
+    }
+
+    /// Saves "Don't ask me again" as the official client does: always
+    /// go back to online, or always keep the status.
+    fn save_auto_reset(&self, always: bool) {
+        let Some(live) = &self.live else {
+            return;
+        };
+        live.send(matty_sync::Command::SetPreferences {
+            preferences: vec![matty_api::models::Preference {
+                category: "auto_reset_manual_status".into(),
+                name: live.my_id().into(),
+                value: if always { "true" } else { "false" }.into(),
+                ..Default::default()
+            }],
+        });
+    }
+
+    /// The official client's "Your status is set to Away" prompt at
+    /// sign-in, for a status the user set themselves.
+    fn reset_status_dialog(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        use crate::ui::alert_dialog::{alert_dialog, alert_dialog_action, alert_dialog_cancel};
+        use crate::ui::dialog::{dialog_description, dialog_title};
+        let theme = UiTheme::read(cx).clone();
+        let main = cx.entity().downgrade();
+        let from = crate::account::presence_label(self.reset_from);
+        let online = crate::account::presence_label(crate::sidebar::Presence::Online);
+        let title = crate::t!("reset-status-title", status = from.to_string());
+        let popup = dialog_popup("reset-status.popup", title.clone(), cx)
+            .child(dialog_title("reset-status.title", cx).child(title))
+            .child(
+                dialog_description("reset-status.description", cx).child(crate::t!(
+                    "reset-status-detail",
+                    status = online.to_string()
+                )),
+            )
+            .child({
+                let main = main.clone();
+                crate::ui::field::Field::from_control(
+                    "reset-status.quiet",
+                    crate::ui::checkbox::Checkbox::new("reset-status.quiet.box")
+                        .checked(self.reset_quiet)
+                        .on_change(move |&next, _, cx| {
+                            main.update(cx, |this, cx| {
+                                this.reset_quiet = next;
+                                cx.notify();
+                            })
+                            .ok();
+                        }),
+                )
+                .label(crate::t!("reset-status-quiet"))
+            })
+            .child(
+                div()
+                    .flex()
+                    .justify_end()
+                    .gap(theme.space(2.))
+                    .pt(theme.space(2.))
+                    .child(
+                        alert_dialog_cancel("reset-status.cancel")
+                            .variant(ButtonVariant::Outline)
+                            .label(crate::t!("reset-status-keep", status = from.to_string())),
+                    )
+                    .child(alert_dialog_action("reset-status.confirm").label(crate::t!(
+                        "reset-status-confirm",
+                        status = online.to_string()
+                    ))),
+            );
+        let keep = main.clone();
+        alert_dialog("reset-status.dialog", &self.reset_dialog, popup, window, cx)
+            .on_ok(move |_, _, cx| {
+                main.update(cx, |this, cx| {
+                    if this.reset_quiet {
+                        this.save_auto_reset(true);
+                    }
+                    this.go_online(cx);
+                })
+                .ok();
+                true
+            })
+            .on_cancel(move |_, _, cx| {
+                keep.update(cx, |this, _| {
+                    if this.reset_quiet {
+                        this.save_auto_reset(false);
+                    }
+                })
+                .ok();
+                true
+            })
+    }
+
     /// Checks again a second after a post arrives in the open channel, so a
     /// burst of posts views the channel once.
     fn view_later(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -7014,6 +7126,7 @@ impl Render for MainWindow {
             .child(self.flag_dialog(window, cx))
             .child(self.burn_dialog(window, cx))
             .child(self.mark_all_dialog(window, cx))
+            .child(self.reset_status_dialog(window, cx))
             .child(self.move_thread_dialog(window, cx))
             .child(self.interactive_dialog.clone())
             .child(switcher_element)
