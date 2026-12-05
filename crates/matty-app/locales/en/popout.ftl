@@ -13,6 +13,8 @@ popout-pinned-in = Pinned messages in { $place }
 popout-search = Search results for “{ $query }”
 
 notice-link-copied = Link copied
+notice-version-restored = Message restored
+notice-undo = Undo
 notice-link-failed = Couldn't copy the link. Try again once you're connected.
 notice-integration-refused = The integration couldn't take that: { $error }
 # An integration dialog's empty date field, its empty date and time field, and its empty
