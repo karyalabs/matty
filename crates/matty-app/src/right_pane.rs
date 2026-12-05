@@ -932,6 +932,19 @@ impl Focusable for RightPaneView {
     }
 }
 
+impl RightPaneView {
+    /// The widest an inline image shows in a post here: docked, the pane's
+    /// width less the row's avatar and padding.
+    fn inline_image_width(&self, cx: &App) -> f32 {
+        let widest = crate::links::INLINE_IMAGE_MAX_WIDTH;
+        if self.popped_out || self.expanded {
+            return widest;
+        }
+        let pane = SettingsStore::global(cx).read(cx).get().right_pane_width;
+        (pane - 96.).clamp(160., widest)
+    }
+}
+
 impl PostHost for RightPaneView {
     const PREFIX: &'static str = "thread";
 
@@ -3876,6 +3889,11 @@ impl RightPaneView {
                 reactable: in_thread
                     && post.status == PostStatus::Sent
                     && view.upgrade().is_none_or(|pane| pane.read(cx).may_react()),
+                image_width: view
+                    .upgrade()
+                    .map_or(crate::links::INLINE_IMAGE_MAX_WIDTH, |pane| {
+                        pane.read(cx).inline_image_width(cx)
+                    }),
             },
             cx,
         )

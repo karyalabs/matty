@@ -214,6 +214,7 @@ pub fn message_body(
     on_link_menu: Option<LinkMenu>,
     own: &OwnMentions,
     edited: Option<EditedMark>,
+    image_width: f32,
     cx: &App,
 ) -> ShowMore {
     let id = id.into();
@@ -238,6 +239,7 @@ pub fn message_body(
         on_link,
         on_link_menu,
         own,
+        image_width,
         cx,
     );
     if let Some(edited) = edited {
@@ -631,11 +633,13 @@ pub fn markdown_body(
         on_link,
         on_link_menu,
         &OwnMentions::default(),
+        INLINE_IMAGE_MAX_WIDTH,
         cx,
     )
 }
 
 /// The Markdown view of a message whose source [`body_source`] made.
+#[allow(clippy::too_many_arguments)]
 fn markdown_from_source(
     id: impl Into<ElementId>,
     source: SharedString,
@@ -643,6 +647,7 @@ fn markdown_from_source(
     on_link: impl Fn(&SharedString, &mut Window, &mut App) + Clone + Send + Sync + 'static,
     on_link_menu: Option<LinkMenu>,
     own: &OwnMentions,
+    image_width: f32,
     cx: &App,
 ) -> MarkdownView {
     // Table cells and headings are views of their own; they get the same
@@ -661,6 +666,7 @@ fn markdown_from_source(
                     on_link.clone(),
                     on_link_menu.clone(),
                     &own,
+                    image_width,
                 )
             })
     };
@@ -672,16 +678,19 @@ fn markdown_from_source(
         on_link,
         on_link_menu,
         own,
+        image_width,
     )
 }
 
 /// `view` with a message's emoji, images, entity chips and link handling.
+/// Inline images are at most `image_width` wide.
 fn with_message_plugins(
     view: MarkdownView,
     image_sizes: &[(SharedString, u32, u32)],
     on_link: impl Fn(&SharedString, &mut Window, &mut App) + Clone + Send + Sync + 'static,
     on_link_menu: Option<LinkMenu>,
     own: &OwnMentions,
+    image_width: f32,
 ) -> MarkdownView {
     let chip = on_link.clone();
     let own = own.clone();
@@ -696,9 +705,13 @@ fn with_message_plugins(
         // Inline images come from outside the server through sync and
         // the media cache (#159), in the box the server measured. One
         // still waiting under "Load remote images: Ask" shows a
-        // click-to-load placeholder; a loaded one opens its link.
+        // click-to-load placeholder; a loaded one opens its link. Up to
+        // 500px tall, as Mattermost's inline images, and as wide as the
+        // caller allows: an inline image is measured once, not against
+        // the column, so the caller keeps it within a narrow pane.
         .plugin(
             MarkdownImages::new(|url, _, cx| crate::remote_images::source(url, cx))
+                .max_size(image_width, INLINE_IMAGE_MAX_HEIGHT)
                 .image_sizes(image_sizes.iter().cloned())
                 .placeholder(|url, _, cx| crate::remote_images::placeholder(url, cx))
                 .on_click(move |url, window, cx| image_link(url, window, cx)),
@@ -733,6 +746,10 @@ fn with_message_plugins(
             _ => on_link(url, window, cx),
         })
 }
+
+/// The widest an inline image shows, as an image attachment.
+pub(crate) const INLINE_IMAGE_MAX_WIDTH: f32 = 480.;
+const INLINE_IMAGE_MAX_HEIGHT: f32 = 500.;
 
 /// What hovering a link says: the address it opens, cut short in the
 /// middle when long, or whom a `tel:` or `mailto:` link calls or writes to.
@@ -1239,6 +1256,7 @@ mod tests {
                 None,
                 &OwnMentions::default(),
                 None,
+                INLINE_IMAGE_MAX_WIDTH,
                 cx,
             ))
         }
@@ -1265,10 +1283,10 @@ mod tests {
         let placeholder = cx
             .debug_bounds("markdown-image-placeholder")
             .expect("a placeholder, not the alt text");
-        // 1200 by 600, scaled to fit 360 by 200.
+        // 1200 by 600, scaled to fit 480 by 500.
         assert_eq!(
             (placeholder.size.width, placeholder.size.height),
-            (gpui_kit::px(360.), gpui_kit::px(180.))
+            (gpui_kit::px(480.), gpui_kit::px(240.))
         );
         assert!(fetched.borrow().is_empty(), "nothing loads on its own");
         cx.simulate_click(placeholder.center(), Default::default());

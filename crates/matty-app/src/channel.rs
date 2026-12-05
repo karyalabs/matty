@@ -12,6 +12,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use gpui_kit::base::ElementExt as _;
 use gpui_kit::{
     App, AppContext as _, ClipboardEntry, Context, Entity, EventEmitter, ExternalPaths,
     InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, SharedString,
@@ -2078,6 +2079,9 @@ pub struct ChannelView {
     /// Posts that arrived while the reader was scrolled up; the jump pill
     /// counts them until the list is back at the end.
     unseen: usize,
+    /// The message list's width at the last paint, for sizing inline
+    /// images to the column; zero before the first.
+    list_width: Rc<std::cell::Cell<f32>>,
     /// The post the reader jumped to from a listing or a link, tinted as
     /// a permalink target until the timer below clears it.
     permalink: Option<SharedString>,
@@ -2754,6 +2758,7 @@ impl ChannelView {
             full_images: HashMap::new(),
             editing: None,
             unseen: 0,
+            list_width: Rc::default(),
             permalink: None,
             _permalink_task: None,
             link: Default::default(),
@@ -6906,12 +6911,28 @@ impl ChannelView {
             .into_any_element()
     }
 
+    /// The widest an inline image shows: the column less the row's avatar
+    /// and padding, at most an attachment's width.
+    fn inline_image_width(&self) -> f32 {
+        let widest = crate::links::INLINE_IMAGE_MAX_WIDTH;
+        match self.list_width.get() {
+            0. => widest,
+            list => (list - 96.).clamp(160., widest),
+        }
+    }
+
     fn post_row(
         post: &Post,
         profile: Option<&UserProfile>,
         editor: Option<&crate::post_row::EditBox>,
         highlight: MessageHighlight,
-        (away, previews_collapsed, profile_card, no_reactions): (bool, bool, usize, bool),
+        (away, previews_collapsed, profile_card, no_reactions, image_width): (
+            bool,
+            bool,
+            usize,
+            bool,
+            f32,
+        ),
         menus: &crate::interactive::Menus,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
@@ -6938,6 +6959,7 @@ impl ChannelView {
                 above_body,
                 embeds: Some((menus, previews_collapsed)),
                 reactable: !no_reactions,
+                image_width,
             },
             cx,
         )
@@ -7383,6 +7405,7 @@ impl ChannelView {
                                     previews_collapsed,
                                     this.profile_cards,
                                     !this.may_react(),
+                                    this.inline_image_width(),
                                 ),
                                 &this.action_menus,
                                 cx,
@@ -8133,7 +8156,19 @@ impl ChannelView {
         } else if channel.posts.is_empty() {
             Self::empty_channel(&channel, cx).into_any_element()
         } else {
-            self.transcript(&channel, cx).into_any_element()
+            let width = self.list_width.clone();
+            let view = cx.entity().downgrade();
+            div()
+                .size_full()
+                .on_prepaint(move |bounds, _, cx| {
+                    let painted = f32::from(bounds.size.width);
+                    if (width.get() - painted).abs() >= 1. {
+                        width.set(painted);
+                        view.update(cx, |_, cx| cx.notify()).ok();
+                    }
+                })
+                .child(self.transcript(&channel, cx))
+                .into_any_element()
         }
     }
 }
