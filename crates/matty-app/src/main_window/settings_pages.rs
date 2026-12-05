@@ -1239,7 +1239,7 @@ impl MainWindow {
                 ),
         );
         let status = self.updater.read(cx).status();
-        let updates_itself = status != crate::updater::UpdateStatus::Unsupported;
+        let updates_itself = !matches!(status, crate::updater::UpdateStatus::Unsupported);
         let status_text = match status {
             crate::updater::UpdateStatus::Unsupported => t!("prefs-update-status-unsupported"),
             crate::updater::UpdateStatus::NotChecked if settings.check_updates_automatically => {
