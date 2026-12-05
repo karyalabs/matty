@@ -257,6 +257,7 @@ pub(crate) fn toggle_lines(
 fn format_button<F>(
     id: &'static str,
     label: SharedString,
+    binding: &'static str,
     glyph: LucideIcon,
     composer: &Entity<ComposerState>,
     run: F,
@@ -268,7 +269,7 @@ where
     let composer = composer.clone();
     style::tipped(
         SharedString::from(format!("{id}.tip")),
-        label.clone(),
+        crate::actions::tooltip_text(&label, binding),
         Button::new(id)
             .variant(ButtonVariant::Ghost)
             .size(ButtonSize::IconSm)
@@ -318,6 +319,7 @@ pub(crate) fn format_row(
             .child(format_button(
                 "composer.format.strike",
                 t!("format-strikethrough"),
+                "Strikethrough", // i18n-ignore: a keymap row label
                 LucideIcon::Strikethrough,
                 composer,
                 inline("~~", "~~"),
@@ -326,6 +328,7 @@ pub(crate) fn format_row(
             .child(format_button(
                 "composer.format.link",
                 t!("format-link"),
+                "Link", // i18n-ignore: a keymap row label
                 LucideIcon::Link,
                 composer,
                 inline("[", "](url)"),
@@ -356,6 +359,7 @@ pub(crate) fn format_row(
             .child(format_button(
                 "composer.format.quote",
                 t!("format-quote"),
+                "Quote", // i18n-ignore: a keymap row label
                 LucideIcon::TextQuote,
                 composer,
                 lines(LineFormat::Quote),
@@ -364,6 +368,7 @@ pub(crate) fn format_row(
             .child(format_button(
                 "composer.format.bullets",
                 t!("format-bullets"),
+                "Bulleted list", // i18n-ignore: a keymap row label
                 LucideIcon::List,
                 composer,
                 lines(LineFormat::Bullets),
@@ -372,6 +377,7 @@ pub(crate) fn format_row(
             .child(format_button(
                 "composer.format.numbers",
                 t!("format-numbers"),
+                "Numbered list", // i18n-ignore: a keymap row label
                 LucideIcon::ListOrdered,
                 composer,
                 lines(LineFormat::Numbers),

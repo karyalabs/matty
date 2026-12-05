@@ -78,6 +78,12 @@ gpui_kit::actions!(
         TogglePreview,
         /// Wrap the composer selection in inline code. (Slack)
         FormatCode,
+        /// Quote the composer's selected lines. (MM)
+        FormatQuote,
+        /// Make the composer's selected lines a bulleted list. (MM)
+        FormatBullets,
+        /// Make the composer's selected lines a numbered list. (MM)
+        FormatNumbers,
         /// Open or close the composer's emoji and GIF picker. (MM)
         ToggleEmojiPicker,
         /// Show or hide the composer's formatting bar. (MM)
@@ -711,6 +717,27 @@ pub fn bindings() -> Vec<Binding> {
             "ctrl-shift-c"
         ),
         row!(
+            "Quote",
+            FormatQuote,
+            Some(COMPOSER),
+            "shift-alt-9",
+            "shift-alt-9"
+        ),
+        row!(
+            "Bulleted list",
+            FormatBullets,
+            Some(COMPOSER),
+            "shift-alt-8",
+            "shift-alt-8"
+        ),
+        row!(
+            "Numbered list",
+            FormatNumbers,
+            Some(COMPOSER),
+            "shift-alt-7",
+            "shift-alt-7"
+        ),
+        row!(
             "Emoji picker",
             ToggleEmojiPicker,
             Some(COMPOSER),
@@ -1213,7 +1240,7 @@ mod tests {
         names.sort_unstable();
         names.dedup();
         assert_eq!(names.len(), count, "an action appears in two rows");
-        assert_eq!(count, 54);
+        assert_eq!(count, 57);
     }
 
     #[test]
