@@ -71,6 +71,8 @@ pub enum Target {
     Listing(PoppedListing),
     /// This channel's pinned messages.
     Pinned(SharedString),
+    /// This channel's files.
+    Files(SharedString),
     /// The results for this search.
     Search(SharedString),
 }
@@ -81,16 +83,21 @@ static NO_CHANNEL: SharedString = SharedString::new_static("");
 impl Target {
     fn channel(&self) -> &SharedString {
         match self {
-            Self::Channel(channel) | Self::Thread { channel, .. } | Self::Pinned(channel) => {
-                channel
-            }
+            Self::Channel(channel)
+            | Self::Thread { channel, .. }
+            | Self::Pinned(channel)
+            | Self::Files(channel) => channel,
             Self::Listing(_) | Self::Search(_) => &NO_CHANNEL,
         }
     }
 
     fn root(&self) -> Option<&SharedString> {
         match self {
-            Self::Channel(_) | Self::Listing(_) | Self::Pinned(_) | Self::Search(_) => None,
+            Self::Channel(_)
+            | Self::Listing(_)
+            | Self::Pinned(_)
+            | Self::Files(_)
+            | Self::Search(_) => None,
             Self::Thread { root, .. } => Some(root),
         }
     }
@@ -107,7 +114,10 @@ impl Target {
 
     /// A listing or search in a pane, rather than a channel or thread.
     fn is_listing(&self) -> bool {
-        matches!(self, Self::Listing(_) | Self::Pinned(_) | Self::Search(_))
+        matches!(
+            self,
+            Self::Listing(_) | Self::Pinned(_) | Self::Files(_) | Self::Search(_)
+        )
     }
 
     /// Whether `place` saves this target on `server`.
@@ -324,6 +334,7 @@ pub fn seen_by_focused(app: matty_notify::AppState, cx: &App) -> matty_notify::A
                 Target::Thread { .. }
                 | Target::Listing(_)
                 | Target::Pinned(_)
+                | Target::Files(_)
                 | Target::Search(_) => None,
             },
             visible_thread: target.root().map(ToString::to_string),
@@ -471,6 +482,18 @@ fn first_content(target: &Target, preview: bool, live: Option<&Live>) -> Option<
                     .unwrap_or_default(),
             })
         }
+        Target::Files(channel) => {
+            let model = crate::preview::channel(channel).filter(|_| preview);
+            Some(RightPaneContent::ChannelFiles {
+                channel_name: match (live.and_then(|live| live.row(channel)), &model) {
+                    (Some(row), _) => row.name.clone(),
+                    (None, Some(model)) => model.name.clone(),
+                    (None, None) => SharedString::default(),
+                },
+                // `None` while they load.
+                files: model.map(|model| crate::preview::channel_files(&model)),
+            })
+        }
         Target::Listing(_) | Target::Search(_) | Target::Channel(_) => None,
     }
 }
@@ -591,7 +614,11 @@ impl PopOutView {
                 cx.subscribe_in(&view, window, Self::channel_event).detach();
                 Content::Channel(view)
             }
-            Target::Thread { .. } | Target::Listing(_) | Target::Pinned(_) | Target::Search(_) => {
+            Target::Thread { .. }
+            | Target::Listing(_)
+            | Target::Pinned(_)
+            | Target::Files(_)
+            | Target::Search(_) => {
                 let pane = cx.new(|cx| {
                     let mut pane = RightPaneView::new(me, window, cx);
                     pane.set_directory(directory);
@@ -609,7 +636,10 @@ impl PopOutView {
                     } else if preview || target.is_listing() {
                         pane.set_content(first_content(&target, preview, live.as_ref()), cx);
                     }
-                    if !preview && target.is_listing() && !matches!(target, Target::Search(_)) {
+                    if !preview
+                        && target.is_listing()
+                        && !matches!(target, Target::Search(_) | Target::Files(_))
+                    {
                         pane.set_loading(true, cx);
                     }
                 });
@@ -725,6 +755,12 @@ impl PopOutView {
             (Target::Thread { root, .. }, Content::Thread(_)) => live.open_thread(root),
             (Target::Listing(PoppedListing::Saved), Content::Thread(_)) => live.show_saved(),
             (Target::Pinned(channel), Content::Thread(_)) => live.show_pinned(channel),
+            (Target::Files(channel), Content::Thread(_)) => {
+                if live.team().is_none() {
+                    return;
+                }
+                live.show_files_of(channel);
+            }
             // Mentions and search look in the shown team, known once the
             // sidebar is.
             (Target::Listing(PoppedListing::Mentions), Content::Thread(_)) => {
@@ -768,6 +804,10 @@ impl PopOutView {
             None => match &self.content {
                 Content::Thread(pane) => match pane.read(cx).content() {
                     Some(RightPaneContent::Thread(thread)) => format!("#{}", thread.channel_name),
+                    Some(
+                        RightPaneContent::Pinned { channel_name, .. }
+                        | RightPaneContent::ChannelFiles { channel_name, .. },
+                    ) if !channel_name.is_empty() => format!("#{channel_name}"),
                     _ => String::new(),
                 },
                 Content::Channel(_) => String::new(),
@@ -787,6 +827,8 @@ impl PopOutView {
                 };
                 t!("popout-search", query = shown.to_string())
             }
+            (Target::Files(_), true) => t!("popout-files"),
+            (Target::Files(_), false) => t!("popout-files-in", place = shown),
             (Target::Pinned(_), true) => t!("popout-pinned"),
             (Target::Pinned(_), false) => t!("popout-pinned-in", place = shown),
             (Target::Thread { .. }, true) => t!("popout-thread"),
@@ -996,6 +1038,16 @@ impl PopOutView {
                     )
                 {
                     pane.update(cx, |pane, cx| pane.set_content(Some(listing), cx));
+                }
+                if let Some(files) = update.channel_files.take()
+                    && let Some(RightPaneContent::ChannelFiles { channel_name, .. }) =
+                        pane.read(cx).content()
+                {
+                    let content = RightPaneContent::ChannelFiles {
+                        channel_name: channel_name.clone(),
+                        files: Some(files),
+                    };
+                    pane.update(cx, |pane, cx| pane.set_content(Some(content), cx));
                 }
                 // Only while the pane still shows that search.
                 if let Some(model) = update.search.take()

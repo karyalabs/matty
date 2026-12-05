@@ -7,6 +7,8 @@ popout-thread-in = Thread in { $place }
 popout-saved = Saved messages
 popout-mentions = Recent mentions
 popout-pinned = Pinned messages
+popout-files = Channel files
+popout-files-in = Files in { $place }
 popout-pinned-in = Pinned messages in { $place }
 popout-search = Search results for “{ $query }”
 

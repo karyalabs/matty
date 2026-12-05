@@ -527,6 +527,8 @@ pub enum PoppedListing {
     Pinned,
     /// The search results shown.
     Search,
+    /// The open channel's files.
+    Files,
 }
 
 /// What the pane asks the window to do.
@@ -3547,6 +3549,7 @@ impl RightPaneView {
             Some(RightPaneContent::Saved(_)) => Some(PoppedListing::Saved),
             Some(RightPaneContent::Mentions(_)) => Some(PoppedListing::Mentions),
             Some(RightPaneContent::Pinned { .. }) => Some(PoppedListing::Pinned),
+            Some(RightPaneContent::ChannelFiles { .. }) => Some(PoppedListing::Files),
             Some(RightPaneContent::Search(model)) if !model.query.is_empty() => {
                 Some(PoppedListing::Search)
             }
