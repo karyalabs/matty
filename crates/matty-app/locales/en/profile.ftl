@@ -52,6 +52,9 @@ profile-picture-type = Choose a JPEG, PNG, GIF or BMP image.
 profile-picture-unreadable = Couldn't read that file.
 # Under a profile field an AD/LDAP, SAML or OAuth sign-in keeps in sync.
 profile-handled-externally = Your sign-in service manages this. Change it there.
+# A custom profile attribute's select with nothing chosen.
+profile-attribute-none = None
+profile-attribute-managed = Your admin manages this.
 profile-cancel = Cancel
 profile-save = Save
 profile-save-failed = Couldn't save your profile: { $error }

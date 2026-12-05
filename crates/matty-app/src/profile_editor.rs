@@ -7,7 +7,11 @@ use gpui_kit::{
     ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div,
     prelude::FluentBuilder as _,
 };
+use std::collections::HashMap;
+
 use matty_api::ProfilePatch;
+use matty_api::models::ProfileField;
+use serde_json::Value;
 
 use crate::style::{self, TypeStyleExt as _};
 use crate::t;
@@ -18,6 +22,7 @@ use crate::ui::{
     dialog::{DialogHandle, dialog, dialog_description, dialog_popup, dialog_title},
     field::Field,
     input::{InputEvent, InputState},
+    select::{Select, SelectEvent, SelectItem, SelectState},
     theme::UiTheme,
 };
 
@@ -85,6 +90,43 @@ impl ProfileFields {
     }
 }
 
+/// The option ids a select's value holds: one id, or a list of them.
+fn chosen_options(value: &Value) -> Vec<String> {
+    match value {
+        Value::String(id) if !id.is_empty() => vec![id.clone()],
+        Value::Array(ids) => ids
+            .iter()
+            .filter_map(|id| id.as_str().map(str::to_owned))
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// A value the user can't change, as text: a select's option names, or
+/// the text itself.
+fn shown_value(field: &ProfileField, value: &Value) -> String {
+    let ids = chosen_options(value);
+    if field.attrs.options.is_empty() {
+        return ids.join(", ");
+    }
+    ids.iter()
+        .filter_map(|id| field.attrs.options.iter().find(|option| &option.id == id))
+        .map(|option| option.name.as_str())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// Whether two values mean the same: nothing set and an empty value do.
+fn same_value(now: &Value, before: &Value) -> bool {
+    let empty = |value: &Value| match value {
+        Value::Null => true,
+        Value::String(text) => text.is_empty(),
+        Value::Array(items) => items.is_empty(),
+        _ => false,
+    };
+    now == before || (empty(now) && empty(before))
+}
+
 /// The sign-in service as Mattermost names it to people.
 pub fn service_name(service: &str) -> String {
     match service {
@@ -137,6 +179,33 @@ pub fn username_problem(username: &str) -> Option<SharedString> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProfileSaved(pub ProfilePatch);
 
+/// The user changed custom profile attributes: the new values by field id.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AttributesSaved(pub HashMap<String, Value>);
+
+/// How one custom profile attribute is edited.
+enum AttributeControl {
+    Text(Entity<InputState>),
+    /// A select, or a multiselect when the state takes several.
+    Choice(Entity<SelectState>),
+    /// Shown, not editable: an admin manages it, the sign-in service syncs
+    /// it, or Matty can't edit its kind.
+    Shown {
+        value: String,
+        synced: bool,
+    },
+}
+
+/// A custom profile attribute (Enterprise) in the dialog.
+struct Attribute {
+    field_id: String,
+    label: SharedString,
+    /// The value when the dialog opened, as the server sends it.
+    before: Value,
+    multiple: bool,
+    control: AttributeControl,
+}
+
 /// The user picked a new picture (its bytes and file name), or removed it
 /// with `None`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -174,10 +243,14 @@ pub struct ProfileEditor {
     focus_first: bool,
     /// Why the last picked picture was refused.
     picture_error: Option<SharedString>,
+    /// The admin's custom profile attributes, once the server sent them.
+    attributes: Vec<Attribute>,
+    _attribute_subscriptions: Vec<Subscription>,
     _subscriptions: Vec<Subscription>,
 }
 
 impl EventEmitter<ProfileSaved> for ProfileEditor {}
+impl EventEmitter<AttributesSaved> for ProfileEditor {}
 impl EventEmitter<PictureChosen> for ProfileEditor {}
 
 impl ProfileEditor {
@@ -218,6 +291,8 @@ impl ProfileEditor {
             before: ProfileFields::default(),
             focus_first: false,
             picture_error: None,
+            attributes: Vec::new(),
+            _attribute_subscriptions: Vec::new(),
             _subscriptions: subscriptions,
         }
     }
@@ -236,9 +311,127 @@ impl ProfileEditor {
         }
         self.before = fields;
         self.picture_error = None;
+        // The user's own come again from the server.
+        self.attributes.clear();
+        self._attribute_subscriptions.clear();
         self.dialog.open(window, cx);
         self.focus_first = true;
         cx.notify();
+    }
+
+    /// Shows the admin's custom profile attributes with the user's values,
+    /// in the admin's order: as text boxes, selects and multiselects, or
+    /// as plain values for what the user can't change.
+    pub fn set_attributes(
+        &mut self,
+        fields: &[ProfileField],
+        values: &HashMap<String, Value>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut fields: Vec<&ProfileField> = fields
+            .iter()
+            .filter(|field| field.delete_at == 0 && field.attrs.visibility != "hidden")
+            .collect();
+        fields.sort_by(|a, b| a.attrs.sort_order.total_cmp(&b.attrs.sort_order));
+        self.attributes.clear();
+        self._attribute_subscriptions.clear();
+        for field in fields {
+            let before = values.get(&field.id).cloned().unwrap_or(Value::Null);
+            let label: SharedString = if field.attrs.display_name.is_empty() {
+                field.name.clone().into()
+            } else {
+                field.attrs.display_name.clone().into()
+            };
+            let attrs = &field.attrs;
+            let synced =
+                !attrs.ldap.is_empty() || !attrs.saml.is_empty() || !attrs.openid.is_empty();
+            let locked = synced
+                || !attrs.managed.is_empty()
+                || attrs.protected
+                || attrs.options_omitted
+                || attrs.access_mode == "source_only";
+            let multiple = field.kind == "multiselect";
+            let control = match field.kind.as_str() {
+                "text" if !locked => {
+                    let input = cx.new(|cx| InputState::new(window, cx));
+                    let text = before.as_str().unwrap_or_default().to_string();
+                    input.update(cx, |input, cx| input.set_value(text, window, cx));
+                    self._attribute_subscriptions.push(cx.subscribe_in(
+                        &input,
+                        window,
+                        |this, _, event: &InputEvent, window, cx| match event {
+                            InputEvent::PressEnter { .. } => this.save(window, cx),
+                            _ => cx.notify(),
+                        },
+                    ));
+                    AttributeControl::Text(input)
+                }
+                "select" | "multiselect" if !locked => {
+                    let items = field
+                        .attrs
+                        .options
+                        .iter()
+                        .map(|option| SelectItem::new(option.id.clone(), option.name.clone()));
+                    let chosen = chosen_options(&before);
+                    let state = cx.new(|cx| {
+                        let mut state = SelectState::new(items, window, cx).multiple(multiple);
+                        if multiple {
+                            state.set_values(chosen.into_iter().map(Into::into), cx);
+                        } else {
+                            state.set_value(chosen.into_iter().next().map(Into::into), window, cx);
+                        }
+                        state
+                    });
+                    self._attribute_subscriptions
+                        .push(cx.subscribe(&state, |_, _, _: &SelectEvent, cx| cx.notify()));
+                    AttributeControl::Choice(state)
+                }
+                _ => AttributeControl::Shown {
+                    value: shown_value(field, &before),
+                    synced,
+                },
+            };
+            self.attributes.push(Attribute {
+                field_id: field.id.clone(),
+                label,
+                before,
+                multiple,
+                control,
+            });
+        }
+        cx.notify();
+    }
+
+    /// The attributes the user changed, by field id.
+    fn attribute_changes(&self, cx: &gpui_kit::App) -> HashMap<String, Value> {
+        self.attributes
+            .iter()
+            .filter_map(|attribute| {
+                let now = match &attribute.control {
+                    AttributeControl::Text(input) => {
+                        Value::String(input.read(cx).value().trim().to_string())
+                    }
+                    AttributeControl::Choice(state) if attribute.multiple => Value::Array(
+                        state
+                            .read(cx)
+                            .values()
+                            .into_iter()
+                            .map(|id| Value::String(id.to_string()))
+                            .collect(),
+                    ),
+                    AttributeControl::Choice(state) => Value::String(
+                        state
+                            .read(cx)
+                            .value()
+                            .map(ToString::to_string)
+                            .unwrap_or_default(),
+                    ),
+                    AttributeControl::Shown { .. } => return None,
+                };
+                (!same_value(&now, &attribute.before)).then(|| (attribute.field_id.clone(), now))
+            })
+            .collect()
     }
 
     /// Asks for an image file and sends it as the new picture.
@@ -387,9 +580,9 @@ impl ProfileEditor {
         self.before.email_editable && self.inputs.email.read(cx).value().trim() != self.before.email
     }
 
-    /// The patch to send, when the typed fields are valid and change
-    /// something.
-    fn patch(&self, cx: &gpui_kit::App) -> Option<ProfilePatch> {
+    /// The patch to send when the typed fields change something; `Err`
+    /// while one is invalid.
+    fn patch(&self, cx: &gpui_kit::App) -> Result<Option<ProfilePatch>, ()> {
         let typed = self.typed(cx);
         let too_long = typed.first_name.trim().chars().count() > MAX_NAME
             || typed.last_name.trim().chars().count() > MAX_NAME
@@ -398,32 +591,41 @@ impl ProfileEditor {
         let bad_username =
             !self.before.locks.username && username_problem(&typed.username).is_some();
         if too_long || bad_username {
-            return None;
+            return Err(());
         }
         let mut patch = typed.patch_from(&self.before);
         if patch.email.is_some() {
             let password = self.inputs.password.read(cx).value().to_string();
             if email_problem(&typed.email).is_some() || password.is_empty() {
-                return None;
+                return Err(());
             }
             patch.password = Some(password);
         }
-        (!patch.is_empty()).then_some(patch)
+        Ok((!patch.is_empty()).then_some(patch))
     }
 
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.dialog.is_open() {
             return;
         }
-        let Some(patch) = self.patch(cx) else {
+        let Ok(patch) = self.patch(cx) else {
             return;
         };
+        let attributes = self.attribute_changes(cx);
+        if patch.is_none() && attributes.is_empty() {
+            return;
+        }
         self.dialog.close(window, cx);
         // Not kept around once sent.
         self.inputs
             .password
             .update(cx, |input, cx| input.set_value("", window, cx));
-        cx.emit(ProfileSaved(patch));
+        if let Some(patch) = patch {
+            cx.emit(ProfileSaved(patch));
+        }
+        if !attributes.is_empty() {
+            cx.emit(AttributesSaved(attributes));
+        }
     }
 
     /// A field the sign-in service owns: its value, and why it can't be
@@ -475,7 +677,10 @@ impl Render for ProfileEditor {
         let username = self.inputs.username.read(cx).value().to_string();
         let username_hint: SharedString =
             username_problem(&username).unwrap_or_else(|| t!("profile-username-hint"));
-        let usable = self.patch(cx).is_some();
+        let usable = match self.patch(cx) {
+            Ok(patch) => patch.is_some() || !self.attribute_changes(cx).is_empty(),
+            Err(()) => false,
+        };
         let email_changed = self.email_changed(cx);
         let email = self.inputs.email.read(cx).value().to_string();
         let email_hint: SharedString = if email_changed {
@@ -639,7 +844,44 @@ impl Render for ProfileEditor {
                             t!("profile-current-password"),
                             None,
                         ))
-                    }),
+                    })
+                    .children(self.attributes.iter().map(|attribute| {
+                        match &attribute.control {
+                            AttributeControl::Text(input) => Field::new(
+                                SharedString::from(format!(
+                                    "profile.edit.attribute.{}",
+                                    attribute.field_id
+                                )),
+                                input,
+                            )
+                            .label(attribute.label.clone())
+                            .into_any_element(),
+                            AttributeControl::Choice(state) => Field::from_control(
+                                SharedString::from(format!(
+                                    "profile.edit.attribute.{}",
+                                    attribute.field_id
+                                )),
+                                Select::new(state).placeholder(t!("profile-attribute-none")),
+                            )
+                            .label(attribute.label.clone())
+                            .into_any_element(),
+                            AttributeControl::Shown { value, synced } => Self::locked(
+                                attribute.label.clone(),
+                                value.clone(),
+                                *synced,
+                                &theme,
+                            )
+                            .when(!synced, |shown| {
+                                shown.child(
+                                    div()
+                                        .type_style(style::META, &theme)
+                                        .text_color(theme.colors.muted_foreground)
+                                        .child(t!("profile-attribute-managed")),
+                                )
+                            })
+                            .into_any_element(),
+                        }
+                    })),
             )
             .child(
                 div()
@@ -691,6 +933,33 @@ impl Render for ProfileEditor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn attribute_values_read_as_the_server_keeps_them() {
+        use matty_api::models::{ProfileFieldAttrs, ProfileFieldOption};
+        let option = |id: &str, name: &str| ProfileFieldOption {
+            id: id.into(),
+            name: name.into(),
+        };
+        let skills = ProfileField {
+            id: "f4".into(),
+            kind: "multiselect".into(),
+            attrs: ProfileFieldAttrs {
+                options: vec![option("s1", "Rust"), option("s2", "Design")],
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let both = serde_json::json!(["s2", "s1"]);
+        assert_eq!(chosen_options(&both), ["s2", "s1"]);
+        assert_eq!(chosen_options(&serde_json::json!("o1")), ["o1"]);
+        assert!(chosen_options(&serde_json::json!("")).is_empty());
+        assert_eq!(shown_value(&skills, &both), "Design, Rust");
+        // Clearing a value the user never set is no change.
+        assert!(same_value(&serde_json::json!(""), &Value::Null));
+        assert!(same_value(&serde_json::json!([]), &Value::Null));
+        assert!(!same_value(&serde_json::json!("Berlin"), &Value::Null));
+    }
 
     #[test]
     fn sign_in_services_read_as_people_know_them() {

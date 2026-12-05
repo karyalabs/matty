@@ -1193,6 +1193,15 @@ pub enum Command {
         /// The person.
         user_id: String,
     },
+    /// Loads the user's own custom profile attributes for editing, after
+    /// setting `values` (by field id) when given;
+    /// [`ChangeSet::OwnProfileAttributes`](crate::ChangeSet::OwnProfileAttributes)
+    /// answers, and [`ChangeSet::ProfileAttributes`](crate::ChangeSet::ProfileAttributes)
+    /// for their profile.
+    OwnProfileAttributes {
+        /// The values to set first.
+        values: Option<std::collections::HashMap<String, serde_json::Value>>,
+    },
     /// Asks whether people may report messages in `team_id`'s channels;
     /// [`ChangeSet::ContentFlagging`](crate::ChangeSet::ContentFlagging)
     /// answers.
@@ -1772,6 +1781,11 @@ impl std::fmt::Debug for Command {
             Self::ProfileAttributes { user_id } => f
                 .debug_struct("ProfileAttributes")
                 .field("user_id", user_id)
+                .finish(),
+            // The values are the user's own details.
+            Self::OwnProfileAttributes { values } => f
+                .debug_struct("OwnProfileAttributes")
+                .field("values", &values.as_ref().map(|values| values.len()))
                 .finish(),
             Self::RevealPost { post_id } => f
                 .debug_struct("RevealPost")
@@ -3258,6 +3272,9 @@ impl Engine {
                 }),
                 Message::Command(Command::ProfileAttributes { user_id }) => {
                     writes.push(Write::ProfileAttributes { user_id });
+                }
+                Message::Command(Command::OwnProfileAttributes { values }) => {
+                    writes.push(Write::OwnProfileAttributes { values });
                 }
                 Message::Command(Command::TeamNonMembers {
                     team_id,

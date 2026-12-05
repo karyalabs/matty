@@ -497,6 +497,16 @@ pub enum ChangeSet {
         /// What their profile shows.
         attributes: Arc<[matty_api::models::ProfileAttribute]>,
     },
+    /// The user's own custom profile attributes, for editing: the fields
+    /// the admin defined and the user's values by field id. The answer to
+    /// [`Command::OwnProfileAttributes`](crate::Command::OwnProfileAttributes);
+    /// no fields when the server has none.
+    OwnProfileAttributes {
+        /// Every field, in no particular order.
+        fields: Arc<[matty_api::models::ProfileField]>,
+        /// The user's values: text, an option id, or a list of them.
+        values: Arc<std::collections::HashMap<String, serde_json::Value>>,
+    },
     /// Whether people may report messages in a team's channels, and what
     /// reporting asks: the answer to
     /// [`Command::ContentFlagging`](crate::Command::ContentFlagging).

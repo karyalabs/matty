@@ -840,6 +840,15 @@ impl MainWindow {
         .detach();
         cx.subscribe(
             &profile_editor,
+            |this, _, saved: &crate::profile_editor::AttributesSaved, _| {
+                if let Some(live) = &this.live {
+                    live.own_profile_attributes(Some(saved.0.clone()));
+                }
+            },
+        )
+        .detach();
+        cx.subscribe(
+            &profile_editor,
             |this, _, saved: &crate::profile_editor::ProfileSaved, _| {
                 if let Some(live) = &this.live {
                     live.send(matty_sync::Command::UpdateProfile {
@@ -3337,6 +3346,11 @@ impl MainWindow {
         if let Some((muted, notifications)) = update.notifications {
             self.channel.update(cx, |view, cx| {
                 view.set_notifications(muted, notifications, cx);
+            });
+        }
+        if let Some((fields, values)) = update.own_profile_attributes {
+            self.profile_editor.update(cx, |editor, cx| {
+                editor.set_attributes(&fields, &values, window, cx)
             });
         }
         if let Some(profile) = update.profile_attributes {
@@ -6350,6 +6364,9 @@ impl MainWindow {
         };
         self.profile_editor
             .update(cx, |editor, cx| editor.open(fields, window, cx));
+        if let Some(live) = &self.live {
+            live.own_profile_attributes(None);
+        }
     }
 
     /// Opens "Security" (#964) and asks for the signed-in devices. The
