@@ -367,6 +367,9 @@ pub struct Settings {
     /// official client's "Disable 'User is typing…' messages", it stays
     /// empty.
     pub show_typing: bool,
+    /// Collapsing a sidebar category hides its unread channels too, as
+    /// the official client's "Collapse category with unread channels".
+    pub collapse_unreads: bool,
     pub cache_size_mb: u32,
     pub download_folder: Option<PathBuf>,
     pub update_channel: UpdateChannel,
@@ -517,6 +520,7 @@ impl Default for Settings {
             get_attention: true,
             unread_badge: true,
             show_typing: true,
+            collapse_unreads: false,
             cache_size_mb: 500,
             download_folder: None,
             update_channel: UpdateChannel::for_this_build(),

@@ -735,6 +735,9 @@ pub struct SidebarView {
     row_menu: Entity<MenuState>,
     /// The Unreads filter is on: only rows that need reading show.
     unreads_only: bool,
+    /// A collapsed category hides its unread rows too (the setting, read
+    /// each frame).
+    collapse_unreads: bool,
     /// The signed-in user, drawn in the footer.
     account: Option<Entity<crate::account::AccountView>>,
     /// The tree's scroll position, for the unread pills.
@@ -866,6 +869,7 @@ impl SidebarView {
             rights: crate::teams::TeamRights::default(),
             row_menu,
             unreads_only: false,
+            collapse_unreads: false,
             account: None,
             scroll: gpui_kit::ScrollHandle::new(),
             painted: Default::default(),
@@ -2660,16 +2664,12 @@ impl SidebarView {
             )
     }
 
-    /// The rows a category shows: all of them when open, and only unread
-    /// rows and the open channel when collapsed, as Mattermost does.
     fn shown_rows<'a>(&self, category: &'a Category) -> Vec<&'a ChannelRow> {
-        category
-            .rows
-            .iter()
-            .filter(|row| {
-                !category.collapsed || row.unread || self.model.selected.as_ref() == Some(&row.id)
-            })
-            .collect()
+        shown_rows(
+            category,
+            self.model.selected.as_ref(),
+            self.collapse_unreads,
+        )
     }
 
     /// The categories as one list whose rows and headers drag, or move
@@ -2838,6 +2838,8 @@ impl Render for SidebarView {
         let (above, below) = out_of_view(&self.painted.borrow(), &self.scroll);
         self.pills.set((above, below));
         self.painted.borrow_mut().clear();
+        self.collapse_unreads = crate::settings::SettingsStore::try_global(cx)
+            .is_some_and(|store| store.read(cx).get().collapse_unreads);
         // The header is the window's top edge and drags it; on macOS a strip
         // above it keeps the traffic lights clear of the team button. Peeked
         // at, the sidebar floats under the pane headers and needs no strip.
@@ -3000,9 +3002,55 @@ impl Render for SidebarView {
     }
 }
 
+/// The rows a category shows: all of them when open, and only unread
+/// rows and the open channel when collapsed, as Mattermost does. With
+/// `collapse_unreads`, as Mattermost's "Collapse category with unread
+/// channels", a collapsed category shows only the open channel.
+fn shown_rows<'a>(
+    category: &'a Category,
+    selected: Option<&SharedString>,
+    collapse_unreads: bool,
+) -> Vec<&'a ChannelRow> {
+    category
+        .rows
+        .iter()
+        .filter(|row| {
+            !category.collapsed || (row.unread && !collapse_unreads) || selected == Some(&row.id)
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_collapsed_category_can_hide_its_unread_rows_too() {
+        let mut category = Category::new(
+            "c",
+            "Channels",
+            vec![
+                ChannelRow::new("a", "a", ChannelKind::Public),
+                ChannelRow::new("b", "b", ChannelKind::Public).unread(),
+                ChannelRow::new("c", "c", ChannelKind::Public).mentions(1),
+                ChannelRow::new("d", "d", ChannelKind::Public),
+            ],
+        );
+        category.collapsed = true;
+        let ids = |rows: Vec<&ChannelRow>| {
+            rows.iter()
+                .map(|row| row.id.to_string())
+                .collect::<Vec<_>>()
+        };
+        let open = SharedString::from("d");
+        assert_eq!(
+            ids(shown_rows(&category, Some(&open), false)),
+            ["b", "c", "d"]
+        );
+        assert_eq!(ids(shown_rows(&category, Some(&open), true)), ["d"]);
+        category.collapsed = false;
+        assert_eq!(ids(shown_rows(&category, None, true)), ["a", "b", "c", "d"]);
+    }
 
     #[test]
     fn rows_dropped_among_shown_rows_land_between_the_same_rows_in_the_full_list() {

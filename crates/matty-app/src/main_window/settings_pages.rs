@@ -1743,6 +1743,16 @@ impl MainWindow {
                     .control(unread_section),
             )
             .row(
+                Row::new("preferences.collapse-unreads", t!("prefs-collapse-unreads"))
+                    .description(t!("prefs-collapse-unreads-detail"))
+                    .control(self.local_switch(
+                        "preferences.collapse-unreads.switch",
+                        t!("prefs-collapse-unreads"),
+                        settings.collapse_unreads,
+                        |s, v| s.collapse_unreads = v,
+                    )),
+            )
+            .row(
                 Row::new("preferences.visible-dms", t!("prefs-visible-dms"))
                     .description(t!("prefs-visible-dms-detail"))
                     .control(select(&visible_dms, t!("prefs-visible-dms"), &theme)),
