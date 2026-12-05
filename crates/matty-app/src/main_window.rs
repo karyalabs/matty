@@ -256,6 +256,9 @@ pub struct MainWindow {
     focus: FocusHandle,
     /// The channel the sidebar selected; the channel view follows it in M1.
     selected_channel: Option<gpui_kit::SharedString>,
+    /// The title the window last got, for the taskbar, the Window menu and
+    /// window switchers.
+    window_title: SharedString,
     /// Cmd+Shift+D hides the sidebar for this session.
     sidebar_visible: bool,
     /// Settings, while open (#732).
@@ -1756,6 +1759,7 @@ impl MainWindow {
             account,
             focus,
             selected_channel,
+            window_title: SharedString::default(),
             sidebar_visible: true,
             settings_host: Default::default(),
             window_handle: window.window_handle(),
@@ -5373,6 +5377,47 @@ impl MainWindow {
         });
     }
 
+    /// Names the window after what it shows, as the desktop app's title
+    /// follows the channel: "#town-square - Matty", with "(2) " in front
+    /// for two mentions or "* " for other unreads.
+    fn sync_title(&mut self, window: &mut Window, cx: &gpui_kit::App) {
+        let place: Option<SharedString> = if self.login.is_some() {
+            None
+        } else if self.threads_open {
+            Some(crate::t!("threads-title"))
+        } else if self.drafts_open {
+            Some(crate::t!("drafts-title"))
+        } else {
+            self.channel.read(cx).model().map(|model| match model.kind {
+                crate::sidebar::ChannelKind::Direct { .. }
+                | crate::sidebar::ChannelKind::Group { .. } => model.name.clone(),
+                _ => format!("#{}", model.name).into(),
+            })
+        };
+        let title: SharedString = match place {
+            Some(place) => crate::t!("window-title", place = place.to_string()),
+            None => "Matty".into(), // i18n-ignore: product name
+        };
+        // As the web app's tab title: mentions counted, other unreads starred.
+        let title = match self.badge {
+            matty_notify::Badge::Mentions(count) => {
+                crate::t!(
+                    "window-title-mentions",
+                    count = count,
+                    title = title.to_string()
+                )
+            }
+            matty_notify::Badge::Unread => {
+                crate::t!("window-title-unread", title = title.to_string())
+            }
+            matty_notify::Badge::Clear => title,
+        };
+        if title != self.window_title {
+            window.set_window_title(&title);
+            self.window_title = title;
+        }
+    }
+
     fn zoom(&mut self, step: Option<f32>, cx: &mut Context<Self>) {
         self.settings.update(cx, |store, cx| {
             store.update(cx, |s| {
@@ -6953,6 +6998,7 @@ impl Render for MainWindow {
         };
         let narrow_sidebar = Self::narrow_sidebar(window);
         self.sync_chrome(window, cx);
+        self.sync_title(window, cx);
         let content = self.content(window, cx);
         let frame = if self.sidebar_visible && !narrow_sidebar {
             Resizable::new("main.sidebar-split", "Resize sidebar", sidebar_width)

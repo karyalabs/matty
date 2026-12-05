@@ -2,6 +2,12 @@
 ## window
 
 popout-you = You
+# The main window's title: the channel, Threads or Drafts.
+window-title = { $place } - Matty
+# The title with mentions waiting anywhere, as the web app's tab shows them.
+window-title-mentions = ({ $count }) { $title }
+# The title with unread messages but no mentions.
+window-title-unread = * { $title }
 popout-thread = Thread
 popout-thread-in = Thread in { $place }
 popout-saved = Saved messages
