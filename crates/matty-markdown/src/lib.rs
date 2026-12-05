@@ -16,7 +16,10 @@ mod source;
 
 pub use ast::{Alignment, Block, Document, Inline, ListItem};
 pub use entities::{SPECIAL_MENTIONS, link_entities};
-pub use flavor::{close_fences_with_trailing_text, hard_line_breaks, mattermost_strong};
+pub use flavor::{
+    ImageDimensions, close_fences_with_trailing_text, hard_line_breaks, image_dimensions,
+    mattermost_strong,
+};
 pub use html::to_html;
 pub use line::{LineSpan, Marks, first_line};
 pub use parse::{MAX_DEPTH, parse, parse_with};
