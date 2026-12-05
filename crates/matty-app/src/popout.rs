@@ -2041,6 +2041,7 @@ impl Render for PopOutView {
             .key_context(actions::POP_OUT)
             .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &CloseWindow, window, cx| this.close(window, cx)))
+            .on_action(|_: &actions::ToggleFullScreen, window, _| window.toggle_fullscreen())
             .size_full()
             .relative()
             .flex()

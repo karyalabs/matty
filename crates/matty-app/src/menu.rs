@@ -150,6 +150,8 @@ pub fn menus() -> Vec<Menu> {
             item(&actions::ZoomIn),
             item(&actions::ZoomOut),
             item(&actions::ResetZoom),
+            MenuItem::separator(),
+            item(&actions::ToggleFullScreen),
         ]),
         Menu::new(t!("menu-go")).items([
             dialog(&actions::QuickSwitcher),

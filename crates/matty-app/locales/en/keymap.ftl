@@ -46,6 +46,7 @@ keymap-close-right-pane = Close right pane
 keymap-zoom-in = Zoom in
 keymap-zoom-out = Zoom out
 keymap-reset-zoom = Reset zoom
+keymap-toggle-full-screen = Toggle full screen
 keymap-settings = Settings
 keymap-keyboard-shortcuts = Keyboard shortcuts
 keymap-open-in-new-window = Open in new window

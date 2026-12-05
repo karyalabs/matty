@@ -98,6 +98,8 @@ gpui_kit::actions!(
         ZoomOut,
         /// Reset the zoom level. (Matty)
         ResetZoom,
+        /// Enter or leave full screen. (MM desktop)
+        ToggleFullScreen,
         /// Open Settings. (Matty)
         OpenSettings,
         /// Show the keyboard shortcut sheet. (MM)
@@ -795,6 +797,14 @@ pub fn bindings() -> Vec<Binding> {
         row!("Zoom in", ZoomIn, main, "cmd-=", "ctrl-="),
         row!("Zoom out", ZoomOut, main, "cmd--", "ctrl--"),
         row!("Reset zoom", ResetZoom, main, "cmd-0", "ctrl-0"),
+        row!(
+            "Toggle full screen",
+            ToggleFullScreen,
+            // Any window: a pop-out fills the screen as the main one does.
+            None,
+            "ctrl-cmd-f",
+            "f11"
+        ),
         row!("Settings", OpenSettings, None, "cmd-,", "ctrl-,"),
         row!("Keyboard shortcuts", ShowShortcuts, main, "cmd-/", "ctrl-/"),
         row!(
@@ -1203,7 +1213,7 @@ mod tests {
         names.sort_unstable();
         names.dedup();
         assert_eq!(names.len(), count, "an action appears in two rows");
-        assert_eq!(count, 53);
+        assert_eq!(count, 54);
     }
 
     #[test]
