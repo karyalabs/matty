@@ -749,6 +749,20 @@ fn window_options(cx: &App) -> WindowOptions {
     }
 }
 
+/// The window was full screen when Matty last quit. It opens at its
+/// windowed size and goes full screen once drawn: X11 ignores full screen
+/// asked for at creation.
+fn reopen_full_screen(window: &mut Window, cx: &App) {
+    let saved = SettingsStore::global(cx).read(cx).get().window;
+    if saved.is_some_and(|geometry| geometry.fullscreen) {
+        window.on_next_frame(|window, _| {
+            if !window.is_fullscreen() {
+                window.toggle_fullscreen();
+            }
+        });
+    }
+}
+
 fn open_main_window(cx: &mut App) {
     let options = window_options(cx);
     let opened = if perf::enabled() {
@@ -759,6 +773,7 @@ fn open_main_window(cx: &mut App) {
             perf::main_window_built(started);
             track_main_window(&main, window, cx);
             start_minimized_at_login(window, cx);
+            reopen_full_screen(window, cx);
             #[cfg(feature = "gpui-profiler")]
             perf::start_gpui_profile(window, cx);
             cx.new(|cx| perf::PerfRoot::new(main, cx))
@@ -770,6 +785,7 @@ fn open_main_window(cx: &mut App) {
             let main = cx.new(|cx| main_window::MainWindow::new(window, cx));
             track_main_window(&main, window, cx);
             start_minimized_at_login(window, cx);
+            reopen_full_screen(window, cx);
             main
         })
         .map(|_| ())

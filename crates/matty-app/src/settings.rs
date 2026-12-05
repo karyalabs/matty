@@ -249,6 +249,10 @@ pub struct WindowGeometry {
     pub height: f32,
     #[serde(default)]
     pub maximized: bool,
+    /// The main window was full screen when it last changed; it goes full
+    /// screen again at launch, and leaves it for the size above.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fullscreen: bool,
 }
 
 /// A channel or thread popped out into its own window, to open again at
