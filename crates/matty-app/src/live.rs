@@ -61,6 +61,14 @@ pub struct Live {
     out_of_office: bool,
     /// The signed-in user's id and username.
     me: (String, String),
+    /// The user's own status at sign-in, when they set Away, Do not
+    /// disturb or Offline themselves; `None` until the server says.
+    manual_status: Option<Option<Presence>>,
+    /// The account's "auto_reset_manual_status" choice: always go back to
+    /// online, never ask, or not chosen; `None` until preferences arrive.
+    auto_reset: Option<Option<bool>>,
+    /// The sign-in check on a manual status ran.
+    reset_checked: bool,
     /// The user's notification preferences and what counts as mentioning
     /// them, from their `notify_props`.
     prefs: matty_notify::UserPrefs,
@@ -418,6 +426,8 @@ pub struct Update {
     /// The user's own presence from the server, with when Do not disturb
     /// ends if the server said (#190).
     pub own_presence: Option<(Presence, Option<i64>)>,
+    /// A status the user set themselves is still on at sign-in.
+    pub reset_status: Option<ResetStatus>,
     /// The user's own custom status and their recent ones, newest first,
     /// when the server sent the user (#221).
     pub own_status: Option<(
@@ -985,6 +995,9 @@ impl Live {
                 profile_attributes: false,
                 out_of_office: false,
                 me: (account.user_id.clone(), account.username.clone()),
+                manual_status: None,
+                auto_reset: None,
+                reset_checked: false,
                 prefs: matty_notify::UserPrefs::from_props(&account.username, "", &HashMap::new()),
                 notify_props: HashMap::new(),
                 users: HashMap::new(),
@@ -3383,6 +3396,19 @@ impl Live {
         }
     }
 
+    /// Once both the user's own status and their preferences are in,
+    /// decides whether sign-in asks about a status they set themselves.
+    fn check_reset(&mut self, update: &mut Update) {
+        if self.reset_checked {
+            return;
+        }
+        let (Some(manual), Some(auto_reset)) = (self.manual_status, self.auto_reset) else {
+            return;
+        };
+        self.reset_checked = true;
+        update.reset_status = reset_choice(manual, auto_reset);
+    }
+
     pub fn apply(&mut self, change: &ChangeSet) -> Update {
         let mut update = Update::default();
         if self.keep_early(change) {
@@ -3436,6 +3462,18 @@ impl Live {
                         self.out_of_office = status.status == "ooo";
                         let end = (status.dnd_end_time > 0).then_some(status.dnd_end_time);
                         update.own_presence = Some((presence(&status.status), end));
+                        if self.manual_status.is_none() {
+                            let now = presence(&status.status);
+                            self.manual_status = Some(
+                                (status.manual
+                                    && matches!(
+                                        now,
+                                        Presence::Away | Presence::Dnd | Presence::Offline
+                                    ))
+                                .then_some(now),
+                            );
+                            self.check_reset(&mut update);
+                        }
                     }
                 }
                 if self.shows_conversation_with(&changed) {
@@ -4683,6 +4721,13 @@ impl Live {
             }
             ChangeSet::AccountPreferences(preferences) => {
                 update.account_preferences = Some(preferences.clone());
+                self.auto_reset = Some(
+                    preferences
+                        .iter()
+                        .find(|p| p.category == "auto_reset_manual_status" && p.name == self.me.0)
+                        .map(|p| p.value == "true"),
+                );
+                self.check_reset(&mut update);
                 let limit = dm_limit(preferences);
                 self.unread_section_chosen = preferences
                     .iter()
@@ -5109,6 +5154,27 @@ pub fn presence(status: &str) -> Presence {
     }
 }
 
+/// What sign-in does about a status the user set themselves, as the
+/// official client's "Your status is set to Away" prompt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ResetStatus {
+    /// The user said always: go back to online without asking.
+    Online,
+    /// Ask whether to go back to online.
+    Ask(Presence),
+}
+
+/// The sign-in choice for `manual`, the status the user set themselves
+/// if any, given their `auto_reset` answer.
+fn reset_choice(manual: Option<Presence>, auto_reset: Option<bool>) -> Option<ResetStatus> {
+    let manual = manual?;
+    match auto_reset {
+        Some(true) => Some(ResetStatus::Online),
+        Some(false) => None,
+        None => Some(ResetStatus::Ask(manual)),
+    }
+}
+
 /// The status string sync sends for `presence`.
 pub fn status(presence: Presence) -> &'static str {
     match presence {
@@ -5507,6 +5573,20 @@ fn archived_row(channel: &Channel) -> ChannelRow {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_status_set_by_hand_asks_once_unless_the_user_chose() {
+        assert_eq!(
+            reset_choice(Some(Presence::Away), None),
+            Some(ResetStatus::Ask(Presence::Away))
+        );
+        assert_eq!(
+            reset_choice(Some(Presence::Dnd), Some(true)),
+            Some(ResetStatus::Online)
+        );
+        assert_eq!(reset_choice(Some(Presence::Offline), Some(false)), None);
+        assert_eq!(reset_choice(None, None), None);
+    }
     use matty_api::models::Status;
     use matty_sync::{SidebarChannel, Unreads};
 

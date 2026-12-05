@@ -97,6 +97,10 @@ impl Live {
             my_groups: self.my_groups.clone(),
             out_of_office: self.out_of_office,
             me: self.me.clone(),
+            // The main window already asked about a status set by hand.
+            manual_status: self.manual_status,
+            auto_reset: self.auto_reset,
+            reset_checked: true,
             prefs: self.prefs.clone(),
             notify_props: self.notify_props.clone(),
             users: self.users.clone(),
