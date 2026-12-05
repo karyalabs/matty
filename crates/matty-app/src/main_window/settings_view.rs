@@ -492,6 +492,7 @@ fn remember_bounds(window: &mut Window, cx: &mut App) {
         width: f32::from(bounds.size.width),
         height: f32::from(bounds.size.height),
         maximized: window.is_maximized(),
+        fullscreen: false,
     };
     SettingsStore::global(cx).update(cx, |store, cx| {
         if store.get().settings_window != Some(geometry) {

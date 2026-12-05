@@ -5348,6 +5348,16 @@ impl MainWindow {
         let maximized = window.is_maximized();
         let bounds = window.window_bounds().get_bounds();
         if window.is_fullscreen() {
+            // Keep the windowed size to come back to.
+            self.settings.update(cx, |store, cx| {
+                if store.get().window.is_some_and(|saved| !saved.fullscreen) {
+                    store.update(cx, |s| {
+                        if let Some(saved) = &mut s.window {
+                            saved.fullscreen = true;
+                        }
+                    })
+                }
+            });
             return;
         }
         let geometry = WindowGeometry {
@@ -5356,6 +5366,7 @@ impl MainWindow {
             width: f32::from(bounds.size.width),
             height: f32::from(bounds.size.height),
             maximized,
+            fullscreen: false,
         };
         self.settings.update(cx, |store, cx| {
             store.update(cx, |s| s.window = Some(geometry))

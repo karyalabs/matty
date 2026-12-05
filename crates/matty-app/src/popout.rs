@@ -864,6 +864,7 @@ impl PopOutView {
                 width: f32::from(bounds.size.width),
                 height: f32::from(bounds.size.height),
                 maximized: window.is_maximized(),
+                fullscreen: false,
             },
         };
         let (server, target) = (self.server.clone(), self.target.clone());
@@ -2113,6 +2114,7 @@ mod tests {
             width: 700.,
             height: 600.,
             maximized: false,
+            fullscreen: false,
         };
         let channel = PopOutPlace {
             server: "https://a".into(),
