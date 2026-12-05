@@ -132,6 +132,9 @@ author-tag-guest = GUEST
 author-tag-auto-reply = AUTOMATIC REPLY
 # Beside a person from another server (Shared Channels), in its tooltip.
 author-tag-remote = From trusted organizations
+# The sparkle after the name on a post an AI agent wrote.
+post-ai-generated = AI-generated
+post-ai-generated-by = Message posted by @{ $username }
 chan-intro-set-header = Set a header
 chan-created-public-by = Public channel created by { $name } on { $date }.
 chan-created-private-by = Private channel created by { $name } on { $date }.

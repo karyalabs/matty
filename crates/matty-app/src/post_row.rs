@@ -243,7 +243,7 @@ pub(crate) fn post_message<H: PostHost>(
             // listings), a bot, guest or out-of-office reply still carries
             // its tag.
             let status = author_status(H::PREFIX, post, cx);
-            (post.tag.is_some() || status.is_some()).then(|| {
+            (post.tag.is_some() || status.is_some() || post.ai_generated.is_some()).then(|| {
                 gpui_kit::div()
                     .flex()
                     .items_center()
@@ -251,6 +251,11 @@ pub(crate) fn post_message<H: PostHost>(
                     .child(post.author.clone())
                     .children(status)
                     .children(post.tag.map(|tag| crate::profile::author_tag(tag, cx)))
+                    .children(
+                        post.ai_generated
+                            .clone()
+                            .map(|tip| crate::profile::ai_mark(tip, cx)),
+                    )
                     .into_any_element()
             })
         }),

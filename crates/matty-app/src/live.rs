@@ -6928,6 +6928,7 @@ mod tests {
 
     fn shown(id: &str, body: &str) -> Post {
         Post {
+            ai_generated: None,
             burn: None,
             remote: false,
             webhook: None,

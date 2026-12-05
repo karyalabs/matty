@@ -818,6 +818,10 @@ pub struct Post {
     /// Came from another workspace through a shared channel, so deleting
     /// it here leaves the other workspace's copy.
     pub remote: bool,
+    /// The AI-generated mark's tooltip, when an AI agent wrote the post
+    /// (`props.ai_generated_by`): "AI-generated", or who posted it for the
+    /// agent, as in Mattermost 11.
+    pub ai_generated: Option<SharedString>,
 }
 
 /// Where a burn-on-read message stands for the viewer.
@@ -4394,6 +4398,7 @@ impl ChannelView {
         self.pending_seq += 1;
         let last = model.posts.last();
         let post = Post {
+            ai_generated: None,
             burn: burn.then_some(Burn::Mine),
             remote: false,
             webhook: None,
@@ -6643,6 +6648,11 @@ impl ChannelView {
                         crate::profile::AuthorTag::Bot,
                         cx,
                     ))
+                    .children(
+                        post.ai_generated
+                            .clone()
+                            .map(|tip| crate::profile::ai_mark(tip, cx)),
+                    )
                     .into_any_element(),
             );
         }
@@ -6659,7 +6669,7 @@ impl ChannelView {
             .child(name.clone());
         let popover = Self::profile_popover(id, "author", name, trigger, profile, card, cx);
         let status = post_row::author_status("post", post, cx);
-        if tag.is_none() && status.is_none() {
+        if tag.is_none() && status.is_none() && post.ai_generated.is_none() {
             return Some(popover);
         }
         Some(
@@ -6670,6 +6680,11 @@ impl ChannelView {
                 .child(popover)
                 .children(status)
                 .children(tag.map(|tag| crate::profile::author_tag(tag, cx)))
+                .children(
+                    post.ai_generated
+                        .clone()
+                        .map(|tip| crate::profile::ai_mark(tip, cx)),
+                )
                 .into_any_element(),
         )
     }
@@ -9003,6 +9018,7 @@ mod tests {
 
     fn post(id: &str, day: &str) -> Post {
         Post {
+            ai_generated: None,
             burn: None,
             remote: false,
             webhook: None,

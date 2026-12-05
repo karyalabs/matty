@@ -1895,6 +1895,7 @@ impl RightPaneView {
             &[std::slice::from_ref(&thread.root), &thread.replies[..]].concat(),
         );
         let reply = Post {
+            ai_generated: None,
             burn: None,
             remote: false,
             webhook: None,
@@ -6392,6 +6393,7 @@ mod tests {
 
     fn post(id: &str) -> Post {
         Post {
+            ai_generated: None,
             burn: None,
             remote: false,
             webhook: None,

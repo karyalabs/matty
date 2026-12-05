@@ -139,6 +139,24 @@ pub fn author_tag(tag: AuthorTag, cx: &App) -> gpui_kit::AnyElement {
     tag_chip(tag.label(), cx).into_any_element()
 }
 
+/// The mark after the name on a post an AI agent wrote, with `tooltip`
+/// saying so, as Mattermost's sparkle does.
+pub fn ai_mark(tooltip: SharedString, cx: &App) -> gpui_kit::AnyElement {
+    use crate::ui::tooltip::AnchoredTooltip as _;
+    let theme = UiTheme::read(cx);
+    div()
+        .id("author.ai-generated")
+        .flex_shrink_0()
+        .flex()
+        .child(
+            lucide(LucideIcon::Sparkles)
+                .size(scaled(theme, metrics::ICON_SMALL))
+                .text_color(theme.colors.muted_foreground),
+        )
+        .anchored_tooltip(move |_, cx| crate::ui::tooltip::text_tooltip(tooltip.clone(), cx))
+        .into_any_element()
+}
+
 fn tag_chip(label: SharedString, cx: &App) -> gpui_kit::Div {
     let theme = UiTheme::read(cx);
     div()
