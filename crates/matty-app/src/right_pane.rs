@@ -3855,11 +3855,12 @@ impl RightPaneView {
         post: &Post,
         root: bool,
         highlight: MessageHighlight,
-        (away, editor, menus, in_thread): (
+        (away, editor, menus, in_thread, image_width): (
             bool,
             Option<&crate::post_row::EditBox>,
             Option<&crate::interactive::Menus>,
             bool,
+            f32,
         ),
         presence: Option<Presence>,
         cx: &mut App,
@@ -3889,11 +3890,7 @@ impl RightPaneView {
                 reactable: in_thread
                     && post.status == PostStatus::Sent
                     && view.upgrade().is_none_or(|pane| pane.read(cx).may_react()),
-                image_width: view
-                    .upgrade()
-                    .map_or(crate::links::INLINE_IMAGE_MAX_WIDTH, |pane| {
-                        pane.read(cx).inline_image_width(cx)
-                    }),
+                image_width,
             },
             cx,
         )
@@ -4029,6 +4026,7 @@ impl RightPaneView {
             )
         });
         let menus = self.action_menus.clone();
+        let image_width = self.inline_image_width(cx);
         let transcript =
             MessageList::new(
                 "right-pane.thread",
@@ -4039,7 +4037,7 @@ impl RightPaneView {
                         &model.root,
                         true,
                         highlight(0, &model.root),
-                        (away, None, Some(&menus.borrow()), true),
+                        (away, None, Some(&menus.borrow()), true, image_width),
                         Self::presence_in(&view, &model.root.author, cx),
                         cx,
                     )
@@ -4062,7 +4060,7 @@ impl RightPaneView {
                                 reply,
                                 false,
                                 highlight(index, reply),
-                                (away, editor, Some(&menus.borrow()), true),
+                                (away, editor, Some(&menus.borrow()), true, image_width),
                                 Self::presence_in(&view, &reply.author, cx),
                                 cx,
                             );
@@ -4721,7 +4719,7 @@ impl RightPaneView {
                         },
                         true,
                         MessageHighlight::None,
-                        (false, None, None, false),
+                        (false, None, None, false, self.inline_image_width(cx)),
                         self.presence_of(&item.post.author),
                         cx,
                     ))
@@ -4960,7 +4958,13 @@ impl RightPaneView {
                         // Cards show as in Mattermost's lists: a permalink's
                         // preview, attachments, link previews. Their menus
                         // keep no state here.
-                        (false, None, Some(&listing_menus), false),
+                        (
+                            false,
+                            None,
+                            Some(&listing_menus),
+                            false,
+                            self.inline_image_width(cx),
+                        ),
                         self.presence_of(&item.post.author),
                         cx,
                     ))
