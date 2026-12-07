@@ -9,6 +9,76 @@ Fixed, Removed.
 
 ## [Unreleased]
 
+## [0.1.0-beta.35] - 2026-12-07
+
+More parity with Mattermost's desktop and web apps: pop-out windows for
+threads, search, saved messages and files; desktop app settings such as
+starting minimized, the spell checker language and update checks; a tray
+icon that shows what is waiting on Linux and Windows; and many smaller
+gaps in channels, threads and the composer.
+
+### Added
+
+- Pop-out windows: open a thread from Threads, Saved messages, Recent
+  mentions, search results, pinned messages and channel files in a new
+  window (#1382, #1407, #1409, #1413).
+- Channel info: edit a channel's name, purpose and header, and see when a
+  channel is archived (#1383, #1385).
+- Desktop app settings: start minimized when Matty opens at login, choose
+  the spell checker language, choose whether the app icon shows a dot for
+  unread messages, and turn off automatic update checks (#1387, #1389,
+  #1393, #1447).
+- Servers: rename a saved server, and switch servers with Ctrl+Tab and
+  Ctrl+Shift+Tab (#1391, #1395).
+- Tray icon (Linux and Windows): a dot for mentions and unread messages,
+  and Settings in its menu (#1399, #1433).
+- Composer: paste a link over selected text to link it, quote and list
+  shortcuts, and pick a heading level from the formatting row (#1397,
+  #1424, #1374).
+- Settings: hide who is typing, collapse categories with unread channels,
+  and follow threads that mention the channel (#1401, #1403, #1444).
+- Messages: quote only the selected part of a message, undo after
+  restoring an earlier version, a mark on posts an AI agent wrote, and
+  where a link goes on hover (#1441, #1438, #1439, #1452).
+- Threads: mark a reply unread in its thread (also with Alt+click in the
+  thread pane), a New messages line in a thread opened with unread
+  replies, and go to a thread's channel from its header (#1454, #1455,
+  #1457).
+- Files: download all of a message's files at once, download a file
+  bookmark without opening it, and see Markdown files rendered in the
+  preview (#1376, #1381, #1377).
+- Edit your own custom profile attributes on servers that have them
+  (#1451).
+- Shift+click selects a range of channels in the sidebar (#1453).
+- Recent mentions filter by date and mention type (#1380).
+- A help dialog explains messaging, formatting and commands (#1378).
+- Toggle full screen and dark mode from the keyboard and the View menu,
+  and reopen in full screen when Matty was quit in full screen (#1421,
+  #1445, #1449).
+
+### Changed
+
+- A channel's mention count turns red for an urgent mention (#1367).
+- Shift+Esc asks before marking the whole team read (#1371).
+- Add members says who is already in the channel (#1379).
+- Signing in after setting a status by hand asks whether to go back online
+  (#1405).
+- Mattermost's keys for channel info, the emoji picker and code blocks
+  work too (#1428).
+- The main window is named after the open channel (#1450).
+- Images show at the size a message gives them, such as `=100x50` (#1456).
+- Threads shows a thread's file or attachment when its root has no text
+  (#1458).
+- gpuicn 0.13.25.
+
+### Fixed
+
+- Matty signs out as soon as the server ends the session, and says so in a
+  notification when it's in the background (#1375).
+- Pinned messages and channel files stay on the open channel (#1418).
+- A followed thread's root no longer loses its files and reactions once
+  Threads has loaded (#1458).
+
 ## [0.1.0-beta.34] - 2026-12-03
 
 A long stretch toward parity with Mattermost: editing like the web app,
@@ -868,7 +938,8 @@ karyalabs organization.
 The beta 3 review fixes (#612). Earlier betas: see the
 [GitHub releases](https://github.com/karyalabs/matty/releases).
 
-[Unreleased]: https://github.com/karyalabs/matty/compare/v0.1.0-beta.33...HEAD
+[Unreleased]: https://github.com/karyalabs/matty/compare/v0.1.0-beta.35...HEAD
+[0.1.0-beta.35]: https://github.com/karyalabs/matty/releases/tag/v0.1.0-beta.35
 [0.1.0-beta.34]: https://github.com/karyalabs/matty/releases/tag/v0.1.0-beta.34
 [0.1.0-beta.33]: https://github.com/karyalabs/matty/releases/tag/v0.1.0-beta.33
 [0.1.0-beta.32]: https://github.com/karyalabs/matty/releases/tag/v0.1.0-beta.32
