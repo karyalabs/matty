@@ -209,6 +209,9 @@ pub(crate) struct RowParts<'a> {
     pub embeds: Option<(&'a Menus, bool)>,
     /// Whether reactions can be added here: the chip row's add button.
     pub reactable: bool,
+    /// The widest an inline image in the text shows. An inline image is
+    /// measured once, not against the column, so a narrow pane gives less.
+    pub image_width: f32,
 }
 
 fn element_id<H: PostHost>(id: &str, part: &str) -> gpui_kit::ElementId {
@@ -310,7 +313,7 @@ pub(crate) fn post_message<H: PostHost>(
         }
     })
     .children(parts.above_body)
-    .child(body(view, post, parts.editor, cx));
+    .child(body(view, post, parts.editor, parts.image_width, cx));
     if queued(post, away) {
         // Queued: a clock marks "Will send when back online" (#195).
         row = row.header_child(queued_marker(&theme));
@@ -534,6 +537,7 @@ fn body<H: PostHost>(
     view: &WeakEntity<H>,
     post: &Post,
     editor: Option<&EditBox>,
+    image_width: f32,
     cx: &App,
 ) -> AnyElement {
     let id = &post.id;
@@ -584,6 +588,7 @@ fn body<H: PostHost>(
                 open
             }))
         }),
+        image_width,
         cx,
     )
     .into_any_element()
