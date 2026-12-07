@@ -348,6 +348,36 @@ fn every_draft_lists_newest_first_with_its_files() {
 }
 
 #[test]
+fn a_threads_page_keeps_its_cached_roots_files_and_reactions() {
+    let store = Store::open_in_memory().unwrap();
+    let conn = store.conn();
+    let mut root = post("root", "c", 1);
+    root.message = String::new();
+    root.file_ids = vec!["f1".into()];
+    root.metadata.files = vec![file("f1", "root", 1)];
+    root.metadata.reactions = vec![reaction("root", "u2", "tada", 2)];
+    posts::insert_posts(conn, &[root]).unwrap();
+
+    // As the threads API sends it: no metadata.
+    let mut bare = post("root", "c", 1);
+    bare.message = String::new();
+    bare.file_ids = vec!["f1".into()];
+    bare.reply_count = 4;
+    let thread = UserThread {
+        id: "root".into(),
+        reply_count: 4,
+        post: bare,
+        ..UserThread::default()
+    };
+    posts::upsert_threads(conn, "t", &[thread]).unwrap();
+
+    let cached = posts::post(conn, "root").unwrap().unwrap();
+    assert_eq!(cached.reply_count, 4);
+    assert_eq!(cached.metadata.files.len(), 1);
+    assert_eq!(cached.metadata.reactions.len(), 1);
+}
+
+#[test]
 fn threads_list_with_unread_replies() {
     let store = Store::open_in_memory().unwrap();
     let conn = store.conn();
