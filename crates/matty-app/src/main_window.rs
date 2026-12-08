@@ -1827,7 +1827,8 @@ impl MainWindow {
             right_drawer: DrawerHandle::new(false),
             right_drawer_shown: false,
             sidebar_drawer: DrawerHandle::new(false),
-            sidebar_drawer_open: crate::preview::sidebar_open(),
+            // A phone opens on the sidebar, its home screen.
+            sidebar_drawer_open: crate::preview::sidebar_open() || gpui_kit::is_mobile(),
             sidebar_peek: false,
             peek_hover: PeekHover::default(),
             peek_hide: None,
@@ -5342,14 +5343,19 @@ impl MainWindow {
 
     /// The sidebar as a drawer from the left edge, mounted always and shown
     /// only in a narrow window (PLAN §4.1).
+    /// On a phone it fills the screen: the sidebar is the home page and a
+    /// channel opens over it.
     fn sidebar_drawer(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let viewport = f32::from(window.viewport_size().width);
-        let width = self
-            .settings
-            .read(cx)
-            .get()
-            .sidebar_width
-            .min(viewport * 0.85);
+        let width = if gpui_kit::is_mobile() {
+            viewport
+        } else {
+            self.settings
+                .read(cx)
+                .get()
+                .sidebar_width
+                .min(viewport * 0.85)
+        };
         Drawer::new("main.sidebar-drawer", &self.sidebar_drawer)
             .direction(DrawerSide::Left)
             .content(
@@ -5361,15 +5367,19 @@ impl MainWindow {
 
     /// The right pane as a drawer from the right edge, mounted always and
     /// shown only in a narrow window (PLAN §4.1).
+    /// On a phone it fills the screen, a page over the channel.
     fn right_drawer(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let viewport = f32::from(window.viewport_size().width);
-        let width = self
-            .settings
-            .read(cx)
-            .get()
-            .right_pane_width
-            .min(viewport - CONTENT_MIN / 2.)
-            .max(RIGHT_PANE_MIN.min(viewport * 0.85));
+        let width = if gpui_kit::is_mobile() {
+            viewport
+        } else {
+            self.settings
+                .read(cx)
+                .get()
+                .right_pane_width
+                .min(viewport - CONTENT_MIN / 2.)
+                .max(RIGHT_PANE_MIN.min(viewport * 0.85))
+        };
         Drawer::new("main.right-drawer", &self.right_drawer)
             .direction(DrawerSide::Right)
             .content(
@@ -7237,6 +7247,23 @@ impl Render for MainWindow {
                     .pb(insets.bottom)
                     .pl(insets.left)
                     .child(crate::touch::long_press_as_right_click())
+                    // The back swipe from the screen's edge closes the page
+                    // on top: the right pane, then the channel back to the
+                    // sidebar.
+                    .child(crate::touch::back_swipe(
+                        cx.entity().downgrade(),
+                        |this, cx| {
+                            if this.login.is_some() {
+                                return;
+                            }
+                            if this.right_pane_open {
+                                this.right_pane_open = false;
+                            } else {
+                                this.sidebar_drawer_open = true;
+                            }
+                            cx.notify();
+                        },
+                    ))
             })
             // Signed in, the sidebar and the pane headers are the window's
             // top edge (spec §1); the sign-in card keeps a bar for the

@@ -2909,7 +2909,9 @@ impl Render for SidebarView {
                 cx,
             )
         });
-        let toggle = (!self.floating && !lights)
+        // On a phone the sidebar is the home page: a channel is opened by
+        // picking it, not by hiding the sidebar.
+        let toggle = (!self.floating && !lights && !gpui_kit::is_mobile())
             .then(|| crate::chrome::docked_toggle(cx).into_any_element());
         let header = self.header(toggle, cx);
         let header = crate::ui::title_bar::window_drag_area(

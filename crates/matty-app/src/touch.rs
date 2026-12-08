@@ -2,8 +2,9 @@
 //! second button to click.
 
 use gpui_kit::{
-    IntoElement, LongPressEvent, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent,
-    PlatformInput, Styled as _, TouchPhase, canvas,
+    BackGestureEvent, BackGesturePhase, Context, DispatchPhase, IntoElement, LongPressEvent,
+    Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, PlatformInput, Styled as _, TouchPhase,
+    WeakEntity, canvas,
 };
 
 /// Makes a long press act as a right click, for the whole window.
@@ -48,6 +49,35 @@ pub fn long_press_as_right_click() -> impl IntoElement {
                         cx,
                     );
                 });
+            });
+        },
+    )
+    .absolute()
+    .size_0()
+}
+
+/// Runs `back` on the view when a back swipe from the screen's edge
+/// completes, for the whole window: the pages a phone shows are drawers,
+/// which cover the elements a per-element listener would hang on.
+pub fn back_swipe<V: 'static>(
+    view: WeakEntity<V>,
+    back: fn(&mut V, &mut Context<V>),
+) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |_, _, window, _| {
+            let view = view.clone();
+            window.on_mouse_event(move |event: &BackGestureEvent, phase, window, cx| {
+                if phase != DispatchPhase::Capture {
+                    return;
+                }
+                match event.phase {
+                    BackGesturePhase::Started => window.prevent_default(),
+                    BackGesturePhase::Committed => {
+                        view.update(cx, back).ok();
+                    }
+                    BackGesturePhase::Progressed | BackGesturePhase::Cancelled => {}
+                }
             });
         },
     )
