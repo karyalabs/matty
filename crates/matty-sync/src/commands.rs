@@ -4,7 +4,7 @@
 use matty_api::models::{Draft, Reaction};
 use std::collections::HashMap;
 
-use matty_api::{ApiError, ChannelPatch, Client, NewChannel, PostPatch, SearchQuery};
+use matty_api::{ApiError, ChannelPatch, Client, NewChannel, PostPatch, PostsQuery, SearchQuery};
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::load::Loaded;
@@ -19,6 +19,72 @@ const PEOPLE_PAGES: u32 = 5;
 const CHANNEL_FILES: u32 = 100;
 /// Saved posts and recent mentions show this many, newest first.
 const LISTING_PAGE: u32 = 60;
+/// Posts a date jump reads at a time walking back to the day's start, and
+/// the pages it reads before it settles for the earliest it has seen.
+const DATE_JUMP_PAGE: u32 = 200;
+const DATE_JUMP_PAGES: u32 = 10;
+
+/// The first message in `channel_id` on the first of `days` (`YYYY-MM-DD`
+/// and its start in ms) that has any; with collapsed threads, the first
+/// thread root. The server's date search lists only a day's newest
+/// posts, so one of them is an anchor and the channel's history is read
+/// back from it to the day's start.
+async fn first_post_on(
+    client: &Client,
+    team_id: &str,
+    channel_id: &str,
+    days: &[(String, i64)],
+    time_zone_offset: i32,
+    collapsed_threads: bool,
+) -> Result<Option<String>, ApiError> {
+    // A message, not a join or a header change, which the channel may hide.
+    let message = |post: &matty_api::models::Post| !post.kind.starts_with("system_");
+    let shown = |post: &matty_api::models::Post| {
+        message(post) && (!collapsed_threads || post.root_id.is_empty())
+    };
+    for (date, start) in days {
+        let mut query = SearchQuery::new(format!("in:{channel_id} on:{date}"));
+        query.time_zone_offset = time_zone_offset;
+        query.per_page = DATE_JUMP_PAGE;
+        query.include_deleted_channels = true;
+        let found = client.search_posts(team_id, &query).await?;
+        let Some(anchor) = found.list.ordered().min_by_key(|post| post.create_at) else {
+            continue;
+        };
+        let mut first = shown(anchor).then(|| (anchor.create_at, anchor.id.clone()));
+        let mut before = anchor.id.clone();
+        for _ in 0..DATE_JUMP_PAGES {
+            let page = client
+                .channel_posts(
+                    channel_id,
+                    &PostsQuery::before(before.clone(), DATE_JUMP_PAGE)
+                        .collapsed_threads(collapsed_threads),
+                )
+                .await?;
+            let mut reached_start = page.order.is_empty();
+            for post in page.ordered() {
+                if post.create_at < *start {
+                    reached_start = true;
+                } else if shown(post) && first.as_ref().is_none_or(|(at, _)| post.create_at < *at) {
+                    first = Some((post.create_at, post.id.clone()));
+                }
+            }
+            match page.ordered().min_by_key(|post| post.create_at) {
+                Some(oldest) if !reached_start => before = oldest.id.clone(),
+                _ => break,
+            }
+        }
+        if let Some((_, id)) = first {
+            return Ok(Some(id));
+        }
+        // Only replies that day, with threads collapsed: the first one's
+        // thread.
+        if message(anchor) && !anchor.root_id.is_empty() {
+            return Ok(Some(anchor.root_id.clone()));
+        }
+    }
+    Ok(None)
+}
 /// The unread digest's channels at most, and each one's first unread
 /// posts at most (#223).
 pub(crate) const DIGEST_CHANNELS: usize = 30;
@@ -172,6 +238,13 @@ pub(crate) enum Write {
     },
     CommonTeams {
         channel_id: String,
+    },
+    JumpToDate {
+        team_id: String,
+        channel_id: String,
+        days: Vec<(String, i64)>,
+        time_zone_offset: i32,
+        collapsed_threads: bool,
     },
     ProfileAttributes {
         user_id: String,
@@ -443,6 +516,7 @@ impl Write {
             Self::ChannelFiles { .. } => "load channel files",
             Self::NonMembers { .. } => "find people to add",
             Self::CommonTeams { .. } => "find teams for the group message",
+            Self::JumpToDate { .. } => "jump to a date",
             Self::ProfileAttributes { .. } => "load profile attributes",
             Self::OwnProfileAttributes { values: None } => "load your profile attributes",
             Self::OwnProfileAttributes { values: Some(_) } => "save your profile attributes",
@@ -668,6 +742,7 @@ impl Write {
             | Self::ChannelFiles { channel_id, .. }
             | Self::NonMembers { channel_id, .. }
             | Self::CommonTeams { channel_id }
+            | Self::JumpToDate { channel_id, .. }
             | Self::Privacy { channel_id, .. }
             | Self::ConvertGroup { channel_id, .. }
             | Self::Patch { channel_id, .. }
@@ -1349,6 +1424,31 @@ pub(crate) async fn run(
             } => {
                 client.flag_post(&post_id, &reason, &comment).await?;
                 None
+            }
+            Write::JumpToDate {
+                team_id,
+                channel_id,
+                days,
+                time_zone_offset,
+                collapsed_threads,
+            } => {
+                let post_id = first_post_on(
+                    &client,
+                    &team_id,
+                    &channel_id,
+                    &days,
+                    time_zone_offset,
+                    collapsed_threads,
+                )
+                .await?;
+                Some(Loaded::DateJump {
+                    channel_id,
+                    date: days
+                        .first()
+                        .map(|(date, _)| date.clone())
+                        .unwrap_or_default(),
+                    post_id,
+                })
             }
             Write::CommonTeams { channel_id } => {
                 let team_ids = client

@@ -1248,6 +1248,22 @@ pub enum Command {
         /// The group message.
         channel_id: String,
     },
+    /// Finds a channel's first post on the first of `dates` (`YYYY-MM-DD`,
+    /// in order) that has any, for Jump to date;
+    /// [`ChangeSet::DateJump`](crate::ChangeSet::DateJump) answers.
+    JumpToDate {
+        /// The channel's team, whose search finds the posts.
+        team_id: String,
+        /// The channel to search.
+        channel_id: String,
+        /// The day picked, then the days after it to try: each as
+        /// `YYYY-MM-DD` and its start in ms where the user is.
+        days: Vec<(String, i64)>,
+        /// The user's offset from UTC in seconds, for the days' bounds.
+        time_zone_offset: i32,
+        /// Whether the channel shows only thread roots.
+        collapsed_threads: bool,
+    },
     /// Loads a channel's files for Channel files (#208);
     /// [`ChangeSet::ChannelFiles`](crate::ChangeSet::ChannelFiles) answers.
     ChannelFiles {
@@ -1823,6 +1839,13 @@ impl std::fmt::Debug for Command {
                 .debug_struct("CommonTeams")
                 .field("channel_id", channel_id)
                 .finish(),
+            Self::JumpToDate {
+                channel_id, days, ..
+            } => f
+                .debug_struct("JumpToDate")
+                .field("channel_id", channel_id)
+                .field("days", days)
+                .finish_non_exhaustive(),
             Self::TeamNonMembers {
                 team_id,
                 group_constrained,
@@ -3284,6 +3307,21 @@ impl Engine {
                 }
                 Message::Command(Command::SetChannelNotifications { channel_id, props }) => {
                     writes.push(Write::Notify { channel_id, props });
+                }
+                Message::Command(Command::JumpToDate {
+                    team_id,
+                    channel_id,
+                    days,
+                    time_zone_offset,
+                    collapsed_threads,
+                }) => {
+                    writes.push(Write::JumpToDate {
+                        team_id,
+                        channel_id,
+                        days,
+                        time_zone_offset,
+                        collapsed_threads,
+                    });
                 }
                 Message::Command(Command::CommonTeams { channel_id }) => {
                     writes.push(Write::CommonTeams { channel_id });
@@ -5372,6 +5410,17 @@ impl Engine {
                 dirty.direct.push(ChangeSet::AccessTokens {
                     created: created.map(Arc::new),
                     tokens: Arc::from(tokens),
+                });
+            }
+            Loaded::DateJump {
+                channel_id,
+                date,
+                post_id,
+            } => {
+                dirty.direct.push(ChangeSet::DateJump {
+                    channel_id,
+                    date,
+                    post_id,
                 });
             }
             Loaded::CommonTeams {

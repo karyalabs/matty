@@ -4,6 +4,7 @@
 
 mod find;
 pub(crate) mod format_bar;
+mod jump_date;
 mod outgoing;
 mod slash;
 
@@ -1903,6 +1904,12 @@ pub enum ChannelEvent {
     /// Convert to private channel opened; it wants the teams everyone in
     /// the group message is in.
     FindCommonTeams,
+    /// Find the first post on the first of `days` (`YYYY-MM-DD` and its
+    /// start in ms) that has any, for Jump to date.
+    JumpToDate {
+        days: Vec<(String, i64)>,
+        time_zone_offset: i32,
+    },
     /// "Close direct/group message" from the header menu; the sidebar
     /// row's Close conversation does the same.
     Close,
@@ -2190,6 +2197,8 @@ pub struct ChannelView {
     burn: bool,
     /// Picks a custom time for "Schedule message" (#220).
     schedule_dialog: Entity<crate::scheduled::ScheduleDialog>,
+    /// Jump to date's calendar.
+    jump_date: Entity<jump_date::JumpDateDialog>,
     /// Picks the time for "Remind me → Custom…" (#1021).
     remind_dialog: Entity<crate::scheduled::ScheduleDialog>,
     /// The post the reminder dialog is for.
@@ -2601,6 +2610,11 @@ impl ChannelView {
         let gifs = cx.new(|cx| crate::gifs::ComposerGifs::new(window, cx));
         let (schedule_dialog, scheduling) = outgoing::schedule_dialog(window, cx);
         let (remind_dialog, reminding) = outgoing::remind_dialog(window, cx);
+        let jump_date = cx.new(jump_date::JumpDateDialog::new);
+        let jumping = cx.subscribe(
+            &jump_date,
+            |this: &mut Self, _, event: &jump_date::JumpDateEvent, cx| this.ask_date(event.0, cx),
+        );
         let bookmarks = cx.new(|cx| crate::bookmarks::BookmarksBar::new(window, cx));
         let composer_input = composer.read(cx).input().clone();
         let subscriptions = vec![
@@ -2611,6 +2625,7 @@ impl ChannelView {
                 this.slash_line(&text, cx);
             }),
             scheduling,
+            jumping,
             reminding,
             cx.subscribe(
                 &bookmarks,
@@ -2833,6 +2848,7 @@ impl ChannelView {
             priority: crate::preview::composer_priority(),
             burn: false,
             schedule_dialog,
+            jump_date,
             remind_dialog,
             remind_post: None,
             sent: Default::default(),
@@ -5644,6 +5660,15 @@ impl ChannelView {
                 t!("chan-copy-link"),
                 ChannelEvent::CopyChannelLink,
             ),
+            {
+                let view = view.clone();
+                MenuItem::new("channel.menu.jump-date", t!("chan-jump-date")).on_click(
+                    move |_, window, cx| {
+                        view.update(cx, |this, cx| this.open_jump_date(window, cx))
+                            .ok();
+                    },
+                )
+            },
         ];
         // As in Mattermost, right after the first block.
         items.extend(model.and_then(|model| self.move_to_menu(model, cx)));
@@ -8240,6 +8265,7 @@ impl Render for ChannelView {
             .child(self.convert_dialog(window, cx))
             .child(self.lightbox(window, cx))
             .child(self.schedule_dialog.clone())
+            .child(self.jump_date.clone())
             .child(self.remind_dialog.clone())
     }
 }

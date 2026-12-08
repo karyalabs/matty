@@ -492,6 +492,9 @@ pub struct Update {
     /// The teams the open group message may become a channel in, as
     /// (id, name).
     pub convert_teams: Option<Vec<(SharedString, SharedString)>>,
+    /// Jump to date's answer for the open channel: the post to go to, or
+    /// none when the days asked have no posts.
+    pub date_jump: Option<Option<SharedString>>,
     /// The files Channel files lists, when they came or changed (#208).
     pub channel_files: Option<Vec<crate::right_pane::FoundFile>>,
     /// The shown team's public channels, for Browse channels.
@@ -2643,6 +2646,11 @@ impl Live {
         });
     }
 
+    /// Whether the user reads with collapsed reply threads.
+    pub fn threads_collapsed(&self) -> bool {
+        self.threads_on.unwrap_or(false)
+    }
+
     /// The right pane moved on from the thread.
     /// The channel of a post on screen: in the open thread, the channel or
     /// the listing.
@@ -4489,6 +4497,13 @@ impl Live {
                     link: self.invite_link(&team.invite_id),
                     group_synced: team.group_constrained,
                 });
+            }
+            ChangeSet::DateJump {
+                channel_id,
+                post_id,
+                ..
+            } if self.is_open(channel_id) => {
+                update.date_jump = Some(post_id.as_deref().map(SharedString::from));
             }
             ChangeSet::CommonTeams {
                 channel_id,

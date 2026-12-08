@@ -1413,6 +1413,21 @@ impl MainWindow {
                         });
                     }
                 }
+                ChannelEvent::JumpToDate {
+                    days,
+                    time_zone_offset,
+                } => {
+                    if let (Some(live), Some(id)) = (&this.live, &this.selected_channel) {
+                        let team_id = live.team_of(id).or(live.team()).unwrap_or_default();
+                        live.send(matty_sync::Command::JumpToDate {
+                            team_id: team_id.to_string(),
+                            channel_id: id.to_string(),
+                            days: days.clone(),
+                            time_zone_offset: *time_zone_offset,
+                            collapsed_threads: live.threads_collapsed(),
+                        });
+                    }
+                }
                 ChannelEvent::FindCommonTeams => {
                     if let (Some(live), Some(id)) = (&this.live, &this.selected_channel) {
                         live.send(matty_sync::Command::CommonTeams {
@@ -3272,6 +3287,10 @@ impl MainWindow {
                 .update(cx, |view, cx| view.add_found(people.clone(), cx));
             self.right_pane
                 .update(cx, |pane, cx| pane.set_suggested(term, people, cx));
+        }
+        if let Some(post) = update.date_jump {
+            self.channel
+                .update(cx, |view, cx| view.date_found(post, window, cx));
         }
         if let Some(teams) = update.convert_teams {
             let current = self

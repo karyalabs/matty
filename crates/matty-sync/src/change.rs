@@ -516,6 +516,16 @@ pub enum ChangeSet {
         /// What a report asks; none when reporting is off there.
         config: Option<Arc<matty_api::models::FlagConfig>>,
     },
+    /// The answer to [`Command::JumpToDate`](crate::Command::JumpToDate):
+    /// the first post on `date` or a later day asked, if any.
+    DateJump {
+        /// The channel searched.
+        channel_id: String,
+        /// The day asked first.
+        date: String,
+        /// The post to jump to; none when those days have no posts.
+        post_id: Option<String>,
+    },
     /// The teams everyone in a group message is in: the answer to
     /// [`Command::CommonTeams`](crate::Command::CommonTeams).
     CommonTeams {

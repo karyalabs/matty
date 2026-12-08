@@ -310,6 +310,12 @@ pub(crate) enum Loaded {
         channel_id: String,
         team_ids: Vec<String>,
     },
+    /// The first post on `date` or the days after it that were asked.
+    DateJump {
+        channel_id: String,
+        date: String,
+        post_id: Option<String>,
+    },
     /// A channel's files, newest first.
     ChannelFiles {
         channel_id: String,

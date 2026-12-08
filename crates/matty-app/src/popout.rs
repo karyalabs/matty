@@ -1178,6 +1178,9 @@ impl PopOutView {
             if let Some(profiles) = update.profiles.take() {
                 view.set_profiles(profiles, cx);
             }
+            if let Some(post) = update.date_jump.take() {
+                view.date_found(post, window, cx);
+            }
             if let Some(teams) = update.convert_teams.take() {
                 view.set_convert_teams(teams, None, cx);
             }
@@ -1627,6 +1630,20 @@ impl PopOutView {
             ChannelEvent::Typing { root } => matty_sync::Command::Typing {
                 channel_id,
                 parent_id: root.as_ref().map(ToString::to_string).unwrap_or_default(),
+            },
+            ChannelEvent::JumpToDate {
+                days,
+                time_zone_offset,
+            } => matty_sync::Command::JumpToDate {
+                team_id: live
+                    .team_of(&channel_id)
+                    .or(live.team())
+                    .unwrap_or_default()
+                    .to_string(),
+                channel_id,
+                days: days.clone(),
+                time_zone_offset: *time_zone_offset,
+                collapsed_threads: live.threads_collapsed(),
             },
             ChannelEvent::SuggestPeople(term) => matty_sync::Command::SuggestPeople {
                 term: term.to_string(),
