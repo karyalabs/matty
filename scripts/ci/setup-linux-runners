@@ -70,8 +70,8 @@ echo "== Rust"
 if [[ ! -x "$home/.cargo/bin/rustup" ]]; then
 	as_user bash -c 'curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none'
 fi
-as_user "$home/.cargo/bin/rustup" toolchain install 1.99.1 --profile minimal -c rustfmt,clippy
-as_user "$home/.cargo/bin/rustup" toolchain install nightly-2026-08-17 --profile minimal \
+as_user "$home/.cargo/bin/rustup" toolchain install 1.100.1 --profile minimal -c rustfmt,clippy
+as_user "$home/.cargo/bin/rustup" toolchain install nightly-2026-11-28 --profile minimal \
 	-c rust-src -t wasm32-unknown-unknown
 
 echo "== Runners"

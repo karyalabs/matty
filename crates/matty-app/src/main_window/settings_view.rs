@@ -571,20 +571,25 @@ impl MainWindow {
                 let saved = self.settings.read(cx).get().settings_window;
                 let options = window_options(saved, cx);
                 cx.defer(move |cx| {
-                    let opened = cx.open_window(options, |window, cx| {
-                        crate::apply_theme(window, cx);
-                        let view = cx
-                            .new(|cx| SettingsView::new(&main, Host::Window, section, window, cx));
-                        let focus = view.read(cx).focus.clone();
-                        window.focus(&focus, cx);
-                        view
+                    let opened = cx.open_window(options, {
+                        let main = main.clone();
+                        move |window, cx| {
+                            crate::apply_theme(window, cx);
+                            let view = cx.new(|cx| {
+                                SettingsView::new(&main, Host::Window, section, window, cx)
+                            });
+                            let focus = view.read(cx).focus.clone();
+                            window.focus(&focus, cx);
+                            view
+                        }
                     });
-                    match opened {
+                    cx.spawn(async move |cx| match opened.await {
                         Ok(handle) => main.update(cx, |main, _| {
                             main.settings_host.window = Some(handle);
                         }),
                         Err(error) => tracing::warn!(%error, "could not open Settings"),
-                    }
+                    })
+                    .detach();
                 });
             }
         }

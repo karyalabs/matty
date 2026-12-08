@@ -16,7 +16,7 @@ cd "$root"
 
 # gpuicn's release-pins.toml [wasm]: GPUI's web platform shares memory with
 # worker threads, which needs a nightly std rebuilt with atomics.
-toolchain=nightly-2026-08-17
+toolchain=nightly-2026-11-28
 crate=crates/matty-web
 dist="$crate/dist"
 # The app lives at /matty/app/ on karyalabs.dev (Matty's website has

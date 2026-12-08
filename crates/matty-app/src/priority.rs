@@ -335,9 +335,9 @@ impl Level {
 
     fn icon(self) -> LucideIcon {
         match self {
-            Self::Standard => LucideIcon::CircleAlert,
-            Self::Important => LucideIcon::CircleAlert,
-            Self::Urgent => LucideIcon::TriangleAlert,
+            Self::Standard => LucideIcon::CircleExclamationPoint,
+            Self::Important => LucideIcon::CircleExclamationPoint,
+            Self::Urgent => LucideIcon::TriangleExclamationPoint,
         }
     }
 }
@@ -680,7 +680,7 @@ pub fn composer_button(
                 .size(ButtonSize::IconSm)
                 .aria_label(t!("priority-heading"))
                 .child(
-                    lucide(LucideIcon::CircleAlert)
+                    lucide(LucideIcon::CircleExclamationPoint)
                         .size(scaled(theme, metrics::ICON))
                         .text_color(color),
                 )

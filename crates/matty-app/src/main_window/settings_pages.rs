@@ -3605,7 +3605,7 @@ impl MainWindow {
         } else {
             Tag::new("preferences.readability.tag", t!("prefs-contrast-tag"))
                 .variant(TagVariant::Destructive)
-                .icon(LucideIcon::TriangleAlert)
+                .icon(LucideIcon::TriangleExclamationPoint)
         };
         let customise = Group::new(
             "preferences.customise",
@@ -4122,7 +4122,7 @@ fn contrast_warning(failing: &[crate::contrast::Pair], theme: &UiTheme) -> Div {
         .child(
             Tag::new("preferences.colors.contrast", t!("prefs-contrast-tag"))
                 .variant(TagVariant::Destructive)
-                .icon(LucideIcon::TriangleAlert),
+                .icon(LucideIcon::TriangleExclamationPoint),
         )
         .child(
             div()

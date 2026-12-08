@@ -436,8 +436,8 @@ fn open_window(
         crate::apply_theme(window, cx);
         cx.new(|cx| PopOutView::new(shown, server, live, Host::Window, window, cx))
     });
-    match opened {
-        Ok(handle) => {
+    cx.spawn(async move |cx| match opened.await {
+        Ok(handle) => cx.update(|cx| {
             let windows = &mut pop_outs(cx).windows;
             windows.push(handle);
             // Closed windows' handles go as new ones come.
@@ -447,9 +447,10 @@ fn open_window(
                 .filter(|window| window.read(cx).is_ok())
                 .collect();
             pop_outs(cx).windows = open;
-        }
+        }),
         Err(error) => tracing::warn!(%error, "could not open a window"),
-    }
+    })
+    .detach();
 }
 
 /// What a pane pop-out shows before sync answers: the preview's

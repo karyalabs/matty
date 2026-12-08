@@ -705,7 +705,7 @@ impl FileDownload {
         match self {
             Self::Downloading { .. } => icon_for(name),
             Self::Saved(_) => LucideIcon::CircleCheck,
-            Self::Failed => LucideIcon::CircleAlert,
+            Self::Failed => LucideIcon::CircleExclamationPoint,
         }
     }
 }
@@ -1012,7 +1012,7 @@ pub fn upload_tray(
     };
     let notice = tray.notice().cloned().map(|notice| {
         line(
-            lucide(LucideIcon::CircleAlert)
+            lucide(LucideIcon::CircleExclamationPoint)
                 .size(scaled(&theme, 14.))
                 .text_color(theme.colors.destructive)
                 .into_any_element(),
@@ -1403,7 +1403,7 @@ mod tests {
         assert_eq!(saved.icon(&notes.name), LucideIcon::CircleCheck);
         assert_eq!(
             FileDownload::Failed.icon(&notes.name),
-            LucideIcon::CircleAlert
+            LucideIcon::CircleExclamationPoint
         );
     }
 

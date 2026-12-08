@@ -341,7 +341,7 @@ pub(crate) fn format_row(
                     t!("format-text-style"),
                     Menu::new(heading, t!("format-text-style"))
                         .trigger(
-                            lucide(LucideIcon::Heading)
+                            lucide(LucideIcon::LetterH)
                                 .size(scaled(&theme, metrics::ICON))
                                 .text_color(theme.colors.muted_foreground),
                         )

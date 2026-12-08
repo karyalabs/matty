@@ -107,8 +107,8 @@ mod when;
 
 use gpui_icons::LucideAssetSource;
 use gpui_kit::{
-    App, AppContext as _, Bounds, Entity, Window, WindowAppearance, WindowBounds, WindowOptions,
-    point, px, size,
+    App, AppContext as _, Bounds, Entity, Task, Window, WindowAppearance, WindowBounds,
+    WindowHandle, WindowOptions, point, px, size,
 };
 use settings::{SettingsStore, ThemeChoice, ThemeSource};
 use style::title_bar_window_options;
@@ -765,8 +765,8 @@ fn reopen_full_screen(window: &mut Window, cx: &App) {
 
 fn open_main_window(cx: &mut App) {
     let options = window_options(cx);
-    let opened = if perf::enabled() {
-        cx.open_window(options, |window, cx| {
+    if perf::enabled() {
+        let opened = cx.open_window(options, |window, cx| {
             apply_theme(window, cx);
             let started = web_time::Instant::now();
             let main = cx.new(|cx| main_window::MainWindow::new(window, cx));
@@ -777,20 +777,29 @@ fn open_main_window(cx: &mut App) {
             #[cfg(feature = "gpui-profiler")]
             perf::start_gpui_profile(window, cx);
             cx.new(|cx| perf::PerfRoot::new(main, cx))
-        })
-        .map(|_| ())
+        });
+        expect_opened(opened, cx);
     } else {
-        cx.open_window(options, |window, cx| {
+        let opened = cx.open_window(options, |window, cx| {
             apply_theme(window, cx);
             let main = cx.new(|cx| main_window::MainWindow::new(window, cx));
             track_main_window(&main, window, cx);
             start_minimized_at_login(window, cx);
             reopen_full_screen(window, cx);
             main
+        });
+        expect_opened(opened, cx);
+    }
+}
+
+/// Matty cannot run without its main window, which GPUI opens on the next
+/// turn of the event loop.
+fn expect_opened<V: 'static>(opened: Task<gpui_kit::Result<WindowHandle<V>>>, cx: &App) {
+    cx.foreground_executor()
+        .spawn(async move {
+            opened.await.expect("open the main window");
         })
-        .map(|_| ())
-    };
-    opened.expect("open the main window");
+        .detach();
 }
 
 /// Minimizes the main window after its first frame when the system opened

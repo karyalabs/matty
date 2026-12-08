@@ -7,14 +7,14 @@ silently**: a pin change is its own pull request that updates this table.
 
 | Dependency | Pin | Source of truth | Checked |
 | --- | --- | --- | --- |
-| Rust toolchain | 1.99.1 (`rust-toolchain.toml`; MSRV 1.98) | gpuicn `release-pins.toml` `[rust]` | 2026-11-03, Claude for Arya |
-| gpuicn | `=0.13.25` (tag `v0.13.25`), crate mode, `syntect` on native | crates.io `gpuicn` | 2026-12-05, Claude for Arya |
-| GPUI Kit | `gpui-kit =0.10.0` (`f697c31`) | gpuicn `release-pins.toml` `[gpui_kit]` | 2026-11-16, Claude for Arya |
-| GPUI runtime | `gpui-pre-platform =0.3.12` (`gpui-pre` `d2a4fb6`) | gpuicn `release-pins.toml` `[gpui]` | 2026-11-10, Claude for Arya |
-| GPUI fork | `gpui-pre`, `gpui-pre-apple`, `gpui-pre-macos` and `gpui-pre-wgpu` from `karyalabs/zed` branch `crates/gpui-pre-0.3.12-perf` (`5be5698`), through `[patch.crates-io]` in `Cargo.toml` | `karyalabs/zed` `karya/README.md`; gpui-av `docs/spec.md` 4.3 | 2026-12-02, Claude for Arya |
-| gpui-icons | `=0.7.0` (Lucide 1.63.0) | gpuicn `release-pins.toml` `[gpui_icons]` | 2026-11-10, Claude for Arya |
+| Rust toolchain | 1.100.1 (`rust-toolchain.toml`; MSRV 1.100) | gpuicn `release-pins.toml` `[rust]` | 2026-12-08, Claude for Arya |
+| gpuicn | `=0.14.0` (tag `v0.14.0`), crate mode, `syntect` on native | crates.io `gpuicn` | 2026-12-08, Claude for Arya |
+| GPUI Kit | `gpui-kit =0.13.0` (`24bbe05`), features `gpui-pre`, `x11` and `component` | gpuicn `release-pins.toml` `[gpui_kit]` | 2026-12-08, Claude for Arya |
+| GPUI runtime | `gpui-pre-platform =0.3.16` (`gpui-pre` `344bcda`) | gpuicn `release-pins.toml` `[gpui]` | 2026-12-08, Claude for Arya |
+| GPUI fork | `gpui-pre`, `gpui-pre-apple`, `gpui-pre-macos` and `gpui-pre-wgpu` from `karyalabs/zed` branch `crates/gpui-pre-0.3.16-perf` (`47348f0`, from `95badaf`), through `[patch.crates-io]` in `Cargo.toml` | `karyalabs/zed` `karya/README.md`; gpui-av `docs/spec.md` 4.3 | 2026-12-08, Claude for Arya |
+| gpui-icons | `=0.9.0` (Lucide 1.89.0) | gpuicn `release-pins.toml` `[gpui_icons]` | 2026-12-08, Claude for Arya |
 | IBM Plex Sans and Mono fonts | Google Fonts static instances (Plex Sans v23, Plex Mono v20; Mono Medium given the typographic family name "IBM Plex Mono" so it joins its family), `crates/matty-app/assets/fonts` | Google Fonts API, OFL | 2026-11-07, Claude for Arya |
-| Web toolchain | `nightly-2026-08-17` with `rust-src` (atomics, `-Z build-std`), wasm-bindgen CLI = Cargo.lock's `wasm-bindgen`, binaryen 132 | gpuicn `release-pins.toml` `[wasm]`; `scripts/web` | 2026-11-04, Claude for Arya |
+| Web toolchain | `nightly-2026-11-28` with `rust-src` (atomics, `-Z build-std`), wasm-bindgen CLI = Cargo.lock's `wasm-bindgen`, binaryen 132 | gpuicn `release-pins.toml` `[wasm]`; `scripts/web` | 2026-12-08, Claude for Arya |
 
 Gaps Matty reported in gpuicn, and their status, are listed in [`gpuicn-gaps.md`](gpuicn-gaps.md).
 
@@ -53,7 +53,8 @@ upstream to Zed and dropped once it lands there.
 3. When the `gpui-pre` version moves, move the fork with it before this PR:
    on `karyalabs/zed`, start `gpui-pre/<new version>` at the new snapshot's
    `zed-rev`, rebase the fork's patches onto it, run
-   `karya/publish.sh <new version>` to generate `crates/gpui-pre-<new version>`,
+   `karya/publish.sh <new version> crates/gpui-pre-<new version>-perf` to
+   generate the crates branch,
    then point the `[patch.crates-io]` entries at that branch and update the
    fork row above. A patch that no longer applies blocks the bump; never drop
    it silently.

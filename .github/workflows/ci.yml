@@ -361,7 +361,7 @@ jobs:
       - uses: karyalabs/.github/actions/self-hosted-prep@v1
       - uses: karyalabs/.github/actions/rust-toolchain@v1
         with:
-          toolchain: nightly-2026-08-17
+          toolchain: nightly-2026-11-28
           components: rust-src
           targets: wasm32-unknown-unknown
       # Self-hosted runners keep target/ instead.
