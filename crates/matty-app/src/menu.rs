@@ -173,6 +173,12 @@ pub fn menus() -> Vec<Menu> {
             item(&actions::CloseWindow),
         ]),
         Menu::new(t!("menu-help")).items([
+            MenuItem::action(t!("menu-welcome"), crate::welcome::ShowWelcome),
+            MenuItem::action(t!("menu-guide"), crate::welcome::OpenGuide),
+            MenuItem::action(
+                t!("menu-messaging-help"),
+                crate::messaging_help::ShowMessagingHelp,
+            ),
             item(&actions::ShowShortcuts),
             MenuItem::separator(),
             MenuItem::action(t!("menu-open-logs"), OpenLogs),

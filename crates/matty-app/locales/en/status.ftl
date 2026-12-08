@@ -156,3 +156,5 @@ reset-status-detail = Would you like to switch your status to “{ $status }”?
 reset-status-quiet = Don't ask me again
 reset-status-keep = Stay as “{ $status }”
 reset-status-confirm = Set status to “{ $status }”
+account-help-welcome = Welcome to Matty
+account-help-guide = Matty guide

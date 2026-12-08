@@ -54,6 +54,12 @@ const LOG_HEADING: &str = "--- log ---"; // i18n-ignore: not UI text
 /// window, looks for crashes to ask about.
 static INSTALLED: AtomicBool = AtomicBool::new(false);
 
+/// Whether this is the app itself, which installs the hook, rather than a
+/// test or tool that builds its windows.
+pub fn in_app() -> bool {
+    INSTALLED.load(Ordering::Relaxed)
+}
+
 /// Installs the panic hook. The default hook still runs first, so the
 /// message reaches stderr as before.
 pub fn install() {
@@ -278,6 +284,11 @@ pub struct CrashPrompt {
 }
 
 impl CrashPrompt {
+    /// Whether a crash from the last run is waiting to be asked about.
+    pub fn is_pending(&self) -> bool {
+        self.pending.is_some()
+    }
+
     /// Opens on the first frame when the last run crashed.
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let pending = if crate::preview::enabled() || !INSTALLED.load(Ordering::Relaxed) {

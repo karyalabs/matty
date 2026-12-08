@@ -317,6 +317,7 @@ pub struct MainWindow {
     about: Entity<crate::about::AboutView>,
     crash_prompt: Entity<crate::crash::CrashPrompt>,
     messaging_help: Entity<crate::messaging_help::MessagingHelpView>,
+    welcome: Entity<crate::welcome::WelcomeView>,
     team_members: Entity<crate::team_members::TeamMembersView>,
     user_groups: Entity<crate::user_groups::UserGroupsView>,
     group_editor: Entity<crate::user_groups::GroupEditorView>,
@@ -666,6 +667,7 @@ impl MainWindow {
         let about = cx.new(|_| crate::about::AboutView::new());
         let crash_prompt = cx.new(|cx| crate::crash::CrashPrompt::new(window, cx));
         let messaging_help = cx.new(|_| crate::messaging_help::MessagingHelpView::new());
+        let welcome = cx.new(|_| crate::welcome::WelcomeView::new());
         cx.subscribe_in(&team_settings, window, Self::on_team_settings_event)
             .detach();
         let team_members = cx.new(|cx| crate::team_members::TeamMembersView::new(window, cx));
@@ -1798,6 +1800,7 @@ impl MainWindow {
             about,
             crash_prompt,
             messaging_help,
+            welcome,
             team_members,
             user_groups,
             group_editor,
@@ -3235,6 +3238,7 @@ impl MainWindow {
                 crate::popout::restore(live, cx);
             }
             self.restore_split(window, cx);
+            self.greet_once(window, cx);
             let selected = self.selected_channel.clone();
             let (changed, model) = self.sidebar.update(cx, |sidebar, cx| {
                 let mut model = sidebar.model().clone();
@@ -6067,6 +6071,28 @@ impl MainWindow {
         }
     }
 
+    /// Shows Welcome to Matty the first time a server's channels are on
+    /// screen on this computer: not over sign-in, terms or MFA setup, which
+    /// would spend it on a page that shows none of what it describes. A
+    /// crash prompt waiting on the same launch goes first, and the welcome
+    /// waits for the next one.
+    fn greet_once(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let seen = self.settings.read(cx).get().welcome_seen;
+        let gated = self.login.is_some() || self.mfa_setup || self.terms.is_some();
+        if !crate::welcome::due(seen) || gated || self.crash_prompt.read(cx).is_pending() {
+            return;
+        }
+        SettingsStore::global(cx).update(cx, |store, cx| {
+            store.update(cx, |settings| settings.welcome_seen = true)
+        });
+        let welcome = self.welcome.downgrade();
+        window.on_next_frame(move |window, cx| {
+            welcome
+                .update(cx, |welcome, cx| welcome.open(window, cx))
+                .ok();
+        });
+    }
+
     fn mark_all_dialog(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         use crate::ui::alert_dialog::{alert_dialog, alert_dialog_action, alert_dialog_cancel};
         use crate::ui::dialog::{dialog_description, dialog_title};
@@ -6927,6 +6953,15 @@ impl MainWindow {
                 cx,
             ))
             .child(dialog(
+                "welcome",
+                &self.welcome.read(cx).handle().clone(),
+                dialog_popup("welcome.popup", crate::t!("welcome-label"), cx)
+                    .max_w(UiTheme::read(cx).space(130.))
+                    .child(self.welcome.clone()),
+                window,
+                cx,
+            ))
+            .child(dialog(
                 "messaging-help",
                 &self.messaging_help.read(cx).handle().clone(),
                 dialog_popup("messaging-help.popup", crate::t!("help-label"), cx)
@@ -7103,6 +7138,12 @@ impl Render for MainWindow {
             .on_action(
                 cx.listener(|this, _: &crate::about::ShowAbout, window, cx| {
                     this.about.update(cx, |about, cx| about.open(window, cx));
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &crate::welcome::ShowWelcome, window, cx| {
+                    this.welcome
+                        .update(cx, |welcome, cx| welcome.open(window, cx));
                 }),
             )
             .on_action(cx.listener(

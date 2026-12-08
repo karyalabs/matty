@@ -101,6 +101,9 @@ menu-minimize = Minimize
 menu-zoom = Zoom
 menu-open-logs = Open logs folder
 menu-report-problem = Report a problem
+menu-guide = Matty guide
+menu-welcome = Welcome to Matty
+menu-messaging-help = Messaging help
 menu-check-updates = Check for updates…
 # An item that opens a dialog: its name and an ellipsis.
 menu-dialog-item = { $name }…

@@ -1103,6 +1103,14 @@ fn help_item(cx: &App) -> MenuItem {
             window.dispatch_action(Box::new(crate::messaging_help::ShowMessagingHelp), cx);
         }),
         shortcuts("account.help.shortcuts", t!("account-help-shortcuts")),
+        MenuItem::new("account.help.welcome", t!("account-help-welcome")).on_click(
+            |_, window, cx| {
+                window.dispatch_action(Box::new(crate::welcome::ShowWelcome), cx);
+            },
+        ),
+        MenuItem::new("account.help.guide", t!("account-help-guide")).on_click(|_, _, cx| {
+            cx.open_url(crate::welcome::GUIDE_URL);
+        }),
         MenuItem::new("account.help.report-matty", t!("account-help-report-matty")).on_click(
             |_, window, cx| {
                 window.dispatch_action(Box::new(crate::menu::ReportProblem), cx);
