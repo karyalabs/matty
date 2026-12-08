@@ -541,13 +541,15 @@ jobs:
           gh pr merge "$url" --squash --delete-branch
 
   nix:
-    # Points the Nix flake (docs/nix.md) at the release just published,
-    # betas included, and refreshes its nixpkgs pin. It builds the package
+    # Points the Nix flake (docs/nix.md) at the stable release just
+    # published, and refreshes its nixpkgs pin. Betas don't move it, so
+    # `nix run github:karyalabs/matty` stays on stable as the Homebrew cask
+    # does. It builds the package
     # and runs it before opening the pull request, which merges itself:
     # nix/ and the flake are outside CI's code filter, so CI checks nothing.
     name: Nix package bump
     needs: [build, linux, publish]
-    if: always() && needs.publish.result == 'success' && needs.linux.result == 'success'
+    if: always() && needs.publish.result == 'success' && needs.linux.result == 'success' && needs.build.outputs.prerelease == 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:

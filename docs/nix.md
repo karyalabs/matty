@@ -98,8 +98,9 @@ anyway, so this is how it stays.
 **How soon a release reaches Nix.** The Release workflow
 ([releasing.md](releasing.md)) publishes a release, then opens a pull
 request that points the flake at it. That pull request builds the package,
-runs it, and merges itself, usually within a few minutes. The flake follows
-every release, betas included, just as the README's downloads do. The same
+runs it, and merges itself, usually within a few minutes. From 1.0.0 on the
+flake follows stable releases only, as the Homebrew cask does; betas stay
+on GitHub Releases. The same
 pull request moves the flake's own nixpkgs pin forward, so the libraries
 Matty runs with stay current.
 
