@@ -24,6 +24,17 @@ fn value() -> Option<String> {
 }
 
 /// Whether the preview fixtures are on for this process.
+/// Who is typing where, for the sidebar's rows.
+pub fn sidebar_typing() -> std::collections::HashMap<SharedString, Vec<SharedString>> {
+    std::collections::HashMap::from([
+        (
+            "design".into(),
+            vec!["Sam Okafor".into(), "Lena Fischer".into()],
+        ),
+        ("sam".into(), vec!["Sam Okafor".into()]),
+    ])
+}
+
 /// Who is typing a reply in any preview thread.
 pub fn thread_typing() -> Vec<SharedString> {
     vec!["Sam Okafor".into()]

@@ -203,6 +203,9 @@ pub struct Live {
     typing: Vec<(String, Instant)>,
     /// Who is typing a reply in the open thread, and since when (#137).
     thread_typing: Vec<(String, Instant)>,
+    /// Who is typing a message in each channel, open or not, and since
+    /// when: the sidebar's rows show it.
+    channel_typing: HashMap<String, Vec<(String, Instant)>>,
     /// A channel sync made ready (joined, created, a new direct message)
     /// that the sidebar has yet to show.
     ready: Option<String>,
@@ -290,6 +293,9 @@ impl UploadJob {
         }
     }
 }
+
+/// Who is typing in each channel, by name.
+pub type TypingByChannel = HashMap<SharedString, Vec<SharedString>>;
 
 /// How long a typing notice lasts without another.
 pub const TYPING_FOR: Duration = Duration::from_secs(5);
@@ -430,6 +436,8 @@ pub struct Update {
     pub typing: Option<Vec<SharedString>>,
     /// Who is typing a reply in the open thread now (#137).
     pub thread_typing: Option<Vec<SharedString>>,
+    /// Who is typing in each channel now, for the sidebar.
+    pub channel_typing: Option<TypingByChannel>,
     /// Messages waiting to send across every channel, failed ones left
     /// out, for the connection banner (#195).
     pub queued: Option<usize>,
@@ -1063,6 +1071,7 @@ impl Live {
                 members: None,
                 typing: Vec::new(),
                 thread_typing: Vec::new(),
+                channel_typing: HashMap::new(),
                 ready: None,
                 search: None,
                 search_page: (0, false, false),
@@ -2098,6 +2107,25 @@ impl Live {
         self.names_of(&self.thread_typing)
     }
 
+    /// Who is typing in each channel, by name.
+    fn channel_typing_names(&self) -> TypingByChannel {
+        self.channel_typing
+            .iter()
+            .map(|(channel, typing)| (channel.clone().into(), self.names_of(typing)))
+            .collect()
+    }
+
+    /// `user_id` started or kept typing in `channel_id`.
+    fn note_typing(&mut self, channel_id: &str, user_id: &str, update: &mut Update) {
+        let typing = self
+            .channel_typing
+            .entry(channel_id.to_string())
+            .or_default();
+        typing.retain(|(id, _)| id != user_id);
+        typing.push((user_id.to_string(), Instant::now()));
+        update.channel_typing = Some(self.channel_typing_names());
+    }
+
     fn names_of(&self, typing: &[(String, Instant)]) -> Vec<SharedString> {
         typing
             .iter()
@@ -2231,15 +2259,26 @@ impl Live {
     pub fn expire_typing(
         &mut self,
         now: Instant,
-    ) -> (Option<Vec<SharedString>>, Option<Vec<SharedString>>) {
+    ) -> (
+        Option<Vec<SharedString>>,
+        Option<Vec<SharedString>>,
+        Option<TypingByChannel>,
+    ) {
         let fresh =
             |(_, since): &(String, Instant)| now.saturating_duration_since(*since) < TYPING_FOR;
         let (channel, thread) = (self.typing.len(), self.thread_typing.len());
         self.typing.retain(fresh);
         self.thread_typing.retain(fresh);
+        let elsewhere: usize = self.channel_typing.values().map(Vec::len).sum();
+        for typing in self.channel_typing.values_mut() {
+            typing.retain(fresh);
+        }
+        self.channel_typing.retain(|_, typing| !typing.is_empty());
+        let left: usize = self.channel_typing.values().map(Vec::len).sum();
         (
             (self.typing.len() != channel).then(|| self.typing_names()),
             (self.thread_typing.len() != thread).then(|| self.thread_typing_names()),
+            (left != elsewhere).then(|| self.channel_typing_names()),
         )
     }
 
@@ -3429,7 +3468,7 @@ impl Live {
     }
 
     pub fn is_typing(&self) -> bool {
-        !self.typing.is_empty() || !self.thread_typing.is_empty()
+        !self.typing.is_empty() || !self.thread_typing.is_empty() || !self.channel_typing.is_empty()
     }
 
     fn is_open(&self, channel_id: &str) -> bool {
@@ -4490,6 +4529,7 @@ impl Live {
                 self.typing.retain(|(id, _)| id != user_id);
                 self.typing.push((user_id.clone(), Instant::now()));
                 update.typing = Some(self.typing_names());
+                self.note_typing(channel_id, user_id, &mut update);
             }
             ChangeSet::Typing {
                 user_id, parent_id, ..
@@ -4503,6 +4543,13 @@ impl Live {
                 self.thread_typing.retain(|(id, _)| id != user_id);
                 self.thread_typing.push((user_id.clone(), Instant::now()));
                 update.thread_typing = Some(self.thread_typing_names());
+            }
+            ChangeSet::Typing {
+                user_id,
+                channel_id,
+                parent_id,
+            } if parent_id.is_empty() && *user_id != self.me.0 => {
+                self.note_typing(channel_id, user_id, &mut update);
             }
             ChangeSet::Outbox { channel_id, sends } => {
                 let waiting = sends
@@ -4542,6 +4589,18 @@ impl Live {
                     self.send(Command::LoadListing(matty_sync::Listing::Pinned {
                         channel_id: channel_id.clone(),
                     }));
+                }
+                // Someone who just posted has stopped typing.
+                if let (Some(newest), Some(typing)) = (
+                    posts.last(),
+                    self.channel_typing.get_mut(channel_id.as_str()),
+                ) {
+                    let before = typing.len();
+                    typing.retain(|(id, _)| *id != newest.user_id);
+                    if typing.len() != before {
+                        self.channel_typing.retain(|_, typing| !typing.is_empty());
+                        update.channel_typing = Some(self.channel_typing_names());
+                    }
                 }
                 if self
                     .open
@@ -7829,11 +7888,20 @@ mod tests {
             Some(vec!["ada".into()])
         );
         assert_eq!(live.apply(&typing("me", "c1")).typing, None);
-        assert_eq!(live.apply(&typing("bob", "c2")).typing, None);
-        assert_eq!(live.expire_typing(Instant::now()), (None, None));
+        let elsewhere = live.apply(&typing("bob", "c2"));
+        assert_eq!(elsewhere.typing, None);
+        // The sidebar hears of every channel, the open one too.
+        assert_eq!(
+            elsewhere.channel_typing,
+            Some(HashMap::from([
+                ("c1".into(), vec!["ada".into()]),
+                ("c2".into(), vec!["Someone".into()]),
+            ]))
+        );
+        assert_eq!(live.expire_typing(Instant::now()), (None, None, None));
         assert_eq!(
             live.expire_typing(Instant::now() + TYPING_FOR),
-            (Some(Vec::new()), None)
+            (Some(Vec::new()), None, Some(HashMap::new()))
         );
         assert!(!live.is_typing());
     }
@@ -7858,8 +7926,8 @@ mod tests {
         assert_eq!(live.apply(&reply("me", "r1")).thread_typing, None);
         assert!(live.is_typing());
         assert_eq!(
-            live.expire_typing(Instant::now() + TYPING_FOR),
-            (None, Some(Vec::new()))
+            live.expire_typing(Instant::now() + TYPING_FOR).1,
+            Some(Vec::new())
         );
         live.apply(&reply("ada", "r1"));
         live.close_thread();

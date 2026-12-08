@@ -630,7 +630,13 @@ impl MainWindow {
             .iter()
             .flat_map(|category| category.rows.iter().cloned())
             .collect();
-        let sidebar = cx.new(|cx| SidebarView::new("Matty", model, cx));
+        let sidebar = cx.new(|cx| {
+            let mut sidebar = SidebarView::new("Matty", model, cx);
+            if crate::preview::enabled() {
+                sidebar.set_typing(crate::preview::sidebar_typing(), cx);
+            }
+            sidebar
+        });
         let initial = selected_channel
             .as_deref()
             .filter(|_| crate::preview::enabled())
@@ -3005,8 +3011,12 @@ impl MainWindow {
                     .await;
                 let left = this.update(cx, |this, cx| {
                     let live = this.live.as_mut()?;
-                    let (names, thread) = live.expire_typing(web_time::Instant::now());
+                    let (names, thread, elsewhere) = live.expire_typing(web_time::Instant::now());
                     let left = live.is_typing();
+                    if let Some(typing) = elsewhere {
+                        this.sidebar
+                            .update(cx, |sidebar, cx| sidebar.set_typing(typing, cx));
+                    }
                     if let Some(names) = names {
                         this.channel
                             .update(cx, |view, cx| view.set_typing(names, cx));
@@ -3464,6 +3474,14 @@ impl MainWindow {
             let someone = !names.is_empty();
             self.channel
                 .update(cx, |view, cx| view.set_typing(names, cx));
+            if someone {
+                self.expire_typing_later(cx);
+            }
+        }
+        if let Some(typing) = update.channel_typing {
+            let someone = !typing.is_empty();
+            self.sidebar
+                .update(cx, |sidebar, cx| sidebar.set_typing(typing, cx));
             if someone {
                 self.expire_typing_later(cx);
             }

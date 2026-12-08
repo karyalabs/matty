@@ -1228,7 +1228,7 @@ impl PopOutView {
                     .await;
                 let left = this.update(cx, |this, cx| {
                     let live = this.live.as_mut()?;
-                    let (names, thread) = live.expire_typing(web_time::Instant::now());
+                    let (names, thread, _) = live.expire_typing(web_time::Instant::now());
                     let left = live.is_typing();
                     match &this.content {
                         Content::Channel(view) => {

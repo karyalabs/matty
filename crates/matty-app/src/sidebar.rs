@@ -760,6 +760,9 @@ pub struct SidebarView {
     /// The sidebar floats over the content under the pane headers, peeked
     /// at while hidden: it is not the window's top edge then.
     floating: bool,
+    /// Channels where someone is typing a message, each with who; their
+    /// rows show it, as Discord's and Telegram's lists do.
+    typing: std::collections::HashMap<SharedString, Vec<SharedString>>,
 }
 
 impl EventEmitter<SidebarEvent> for SidebarView {}
@@ -881,6 +884,7 @@ impl SidebarView {
             peek_request: Default::default(),
             picked: Vec::new(),
             floating: false,
+            typing: Default::default(),
         }
     }
 
@@ -979,6 +983,18 @@ impl SidebarView {
     pub fn set_muted(&mut self, id: &str, muted: bool, cx: &mut Context<Self>) {
         if let Some(row) = self.model.row_mut(id) {
             row.muted = muted;
+            cx.notify();
+        }
+    }
+
+    /// Who is typing where now.
+    pub fn set_typing(
+        &mut self,
+        typing: std::collections::HashMap<SharedString, Vec<SharedString>>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.typing != typing {
+            self.typing = typing;
             cx.notify();
         }
     }
@@ -2389,6 +2405,23 @@ impl SidebarView {
                 });
         }
         let mut trailing: Vec<gpui_kit::AnyElement> = Vec::new();
+        // The open channel says so under its composer.
+        if let Some(names) = self.typing.get(&row.id).filter(|_| !selected) {
+            let label = SharedString::from(crate::channel::typing_text(names));
+            trailing.push(
+                div()
+                    .id(element_id("sidebar.channel.typing", &row.id))
+                    .aria_label(label)
+                    .child(
+                        // Still, not pulsing: an animation would redraw the
+                        // window every frame for as long as anyone types.
+                        lucide(LucideIcon::MessageCircleMore)
+                            .size(scaled(&theme, metrics::ICON_SMALL))
+                            .text_color(theme.colors.sidebar_foreground.opacity(0.7)),
+                    )
+                    .into_any_element(),
+            );
+        }
         if row.mentions > 0 {
             let badge = Badge::count(row.mentions, 99)
                 .h(theme.space(4.5))
