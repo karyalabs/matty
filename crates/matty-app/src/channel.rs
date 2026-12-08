@@ -219,6 +219,13 @@ pub(crate) fn editable(post: &Post, limit_secs: Option<u64>, now_ms: i64) -> boo
     }
 }
 
+/// The row that shows `post` in `rows`.
+fn post_row(model: &ChannelModel, rows: &[Row], post: &str) -> Option<usize> {
+    rows.iter().position(|row| {
+        matches!(row, Row::Post(index) if model.posts.get(*index).is_some_and(|p| p.id == post))
+    })
+}
+
 /// Now, in Unix milliseconds, for [`editable`].
 pub(crate) fn now_ms() -> i64 {
     jiff::Timestamp::now().as_millisecond()
@@ -2030,6 +2037,12 @@ pub struct ChannelView {
     model: Option<Rc<ChannelModel>>,
     rows: Rc<Vec<Row>>,
     list: Entity<MessageListState>,
+    /// Where the reader left each channel scrolled up: the post at the top
+    /// of the view and how far into it, as Telegram and Discord keep it.
+    /// A channel left at its newest message has no entry and opens there.
+    read_positions: HashMap<SharedString, (SharedString, Pixels)>,
+    /// The open channel's place to go back to, once its post is loaded.
+    restore_position: Option<(SharedString, Pixels)>,
     /// Redraws revealed burn-on-read posts' countdowns.
     burn_ticker: crate::burn::Ticker,
     /// The messages, drawn as a view of their own so that typing, which
@@ -2745,6 +2758,8 @@ impl ChannelView {
             model: None,
             rows: Rc::new(rows),
             list,
+            read_positions: HashMap::new(),
+            restore_position: None,
             heading_menu: format_bar::heading_menu(&composer, cx),
             composer,
             menu,
@@ -2853,8 +2868,15 @@ impl ChannelView {
             model.as_ref().is_some_and(|model| model.loading),
             model.as_ref().map_or(0, |model| model.posts.len()),
         );
+        let switched = model.as_ref().map(|m| &m.id) != self.model.as_ref().map(|m| &m.id);
+        if switched {
+            self.remember_position(cx);
+            self.restore_position = model
+                .as_ref()
+                .and_then(|model| self.read_positions.get(&model.id).cloned());
+        }
         self.rows = Rc::new(model.as_ref().map(ChannelModel::rows).unwrap_or_default());
-        if model.as_ref().map(|m| &m.id) != self.model.as_ref().map(|m| &m.id) {
+        if switched {
             crate::apps::forget(cx.entity_id(), cx);
             if let Some((bookmarks, apps)) = model
                 .as_ref()
@@ -2883,8 +2905,25 @@ impl ChannelView {
                 .is_some_and(|store| store.read(cx).get().open_at_newest);
         let divider = self.rows.iter().position(|row| *row == Row::NewMessages);
         if let Some(divider) = divider.filter(|_| !at_end) {
+            // Something new since: the unread line wins over the old place.
+            self.restore_position = None;
             self.list.update(cx, |list, cx| {
                 list.scroll_to_item(divider, cx);
+            });
+        } else if let Some((post, offset)) = self.restore_position.clone()
+            && let Some(row) = model
+                .as_ref()
+                .and_then(|model| post_row(model, &self.rows, &post))
+        {
+            self.restore_position = None;
+            self.list.update(cx, |list, cx| {
+                list.scroll_to_offset(
+                    gpui_kit::ListOffset {
+                        item_ix: row,
+                        offset_in_item: offset,
+                    },
+                    cx,
+                );
             });
         }
         self.permalink = None;
@@ -2927,6 +2966,31 @@ impl ChannelView {
             self.add_members_to(id, window, cx);
         }
         cx.notify();
+    }
+
+    /// Keeps where the reader is in the open channel, for when they come
+    /// back to it; at the newest message there is nothing to keep.
+    fn remember_position(&mut self, cx: &App) {
+        let Some(model) = self.model.as_ref() else {
+            return;
+        };
+        let list = self.list.read(cx);
+        let top = list.logical_scroll_top();
+        let post = (list.is_scrolled_up() && !list.is_following_tail())
+            .then(|| match self.rows.get(top.item_ix) {
+                Some(Row::Post(index)) => model.posts.get(*index).map(|post| post.id.clone()),
+                _ => None,
+            })
+            .flatten();
+        match post {
+            Some(post) => {
+                self.read_positions
+                    .insert(model.id.clone(), (post, top.offset_in_item));
+            }
+            None => {
+                self.read_positions.remove(&model.id);
+            }
+        }
     }
 
     /// Adds posts that arrived from the server to the end of the transcript
@@ -8836,6 +8900,77 @@ mod tests {
             view.update(cx, |view, cx| view.set_connected(true, cx));
             assert!(view.read(cx).connected);
             window.draw(cx).clear(cx);
+        });
+    }
+
+    /// Back in a channel left scrolled up, the reader is where they were;
+    /// one left at the newest message opens at the newest message.
+    #[gpui_kit::test]
+    fn a_channel_opens_where_the_reader_left_it(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| {
+            crate::ui::theme::init(cx);
+            crate::settings::SettingsStore::init(None, cx);
+        });
+        let channel = |id: &str| {
+            let mut model = crate::preview::channel(id).expect("a preview channel");
+            model.first_unread = None;
+            // Enough messages to scroll through.
+            let first = model.posts[0].clone();
+            model.posts = (0..80)
+                .map(|n| Post {
+                    id: format!("{id}-{n}").into(),
+                    ..first.clone()
+                })
+                .collect();
+            model
+        };
+        let (view, cx) = cx.add_window_view(|window, cx| ChannelView::new(None, "me", window, cx));
+        cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.set_model(Some(channel("general")), window, cx)
+            });
+            window.draw(cx).clear(cx);
+            let rows = view.read(cx).rows.clone();
+            let row = rows
+                .iter()
+                .position(|row| matches!(row, Row::Post(10)))
+                .expect("a post row");
+            assert!(
+                !view.read(cx).list.read(cx).is_scrolled_up(),
+                "opens at the end"
+            );
+            view.read(cx)
+                .list
+                .clone()
+                .update(cx, |list, cx| list.scroll_to_item(row, cx));
+            window.draw(cx).clear(cx);
+            view.update(cx, |view, cx| {
+                view.set_model(Some(channel("random")), window, cx)
+            });
+            assert!(view.read(cx).read_positions.contains_key("general"));
+            window.draw(cx).clear(cx);
+            view.update(cx, |view, cx| {
+                view.set_model(Some(channel("general")), window, cx)
+            });
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+            assert_eq!(
+                view.read(cx).list.read(cx).logical_scroll_top().item_ix,
+                row
+            );
+            assert!(!view.read(cx).list.read(cx).is_following_tail());
+
+            // Left at the end, it opens at the end again.
+            view.read(cx)
+                .list
+                .clone()
+                .update(cx, |list, cx| list.scroll_to_end(cx));
+            window.draw(cx).clear(cx);
+            view.update(cx, |view, cx| {
+                view.set_model(Some(channel("random")), window, cx)
+            });
+            window.draw(cx).clear(cx);
+            assert!(!view.read(cx).read_positions.contains_key("general"));
         });
     }
 
