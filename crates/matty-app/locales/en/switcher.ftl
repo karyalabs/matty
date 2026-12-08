@@ -20,3 +20,6 @@ switcher-keyword-team = team
 switcher-keyword-unread = unread
 # A direct message whose person was deactivated, as the row's description.
 switcher-deactivated = Deactivated
+
+## Command palette (Cmd/Ctrl+Shift+P)
+palette-placeholder = Run a command…

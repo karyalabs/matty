@@ -400,6 +400,7 @@ conventions or Matty additions. A Cmd/Ctrl+/ sheet lists them all.
 | Action | Shortcut |
 | --- | --- |
 | Quick switcher | Cmd+K (MM) |
+| Command palette | Cmd/Ctrl+Shift+P (VS Code, Slack) |
 | Direct messages menu | Cmd+Shift+K (MM) |
 | Browse channels | Cmd+Shift+J (Matty) |
 | Create channel | Cmd+Shift+N (Matty) |

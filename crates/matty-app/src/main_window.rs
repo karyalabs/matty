@@ -14,9 +14,9 @@ use gpui_kit::{
 
 use crate::account::{Account, AccountEvent, AccountView};
 use crate::actions::{
-    self, AllUnreads, BrowseChannels, ChannelInfo, CreateChannel, DirectMessagesMenu,
-    ExpandRightPane, FocusComposer, FocusSearch, HistoryBack, HistoryForward, MarkAllRead,
-    MarkChannelRead, NextChannel, NextUnreadChannel, OpenInNewWindow, OpenSettings,
+    self, AllUnreads, BrowseChannels, ChannelInfo, CommandPalette, CreateChannel,
+    DirectMessagesMenu, ExpandRightPane, FocusComposer, FocusSearch, HistoryBack, HistoryForward,
+    MarkAllRead, MarkChannelRead, NextChannel, NextUnreadChannel, OpenInNewWindow, OpenSettings,
     PreviousChannel, PreviousUnreadChannel, QuickSwitcher, ReactToLastMessage, RecentMentions,
     ResetZoom, SavedMessages, Search, ShowShortcuts, ToggleRightPane, ToggleSidebar, UnreadsFilter,
     UploadFiles, ZoomIn, ZoomOut,
@@ -26,6 +26,7 @@ use crate::directory::{BrowseView, CreateChannelView, DirectoryEvent, NewMessage
 use crate::drafts::{DraftsEvent, DraftsModel, DraftsView};
 use crate::live::{ChannelUpdate, Live};
 use crate::login::{LoginEvent, LoginModel, LoginStep, LoginView, SignInMethods, SsoProvider};
+use crate::palette::{Palette, PaletteEvent};
 use crate::right_pane::{RightPaneContent, RightPaneEvent, RightPaneView, SearchModel};
 use crate::settings::{
     LogLevel, RIGHT_PANE_MAX, RIGHT_PANE_MIN, RemoteImages, SIDEBAR_MAX, SIDEBAR_MIN,
@@ -250,6 +251,8 @@ pub struct MainWindow {
     sidebar: Entity<SidebarView>,
     channel: Entity<ChannelView>,
     switcher: Entity<Switcher>,
+    /// The command palette (Cmd/Ctrl+Shift+P).
+    palette: Entity<Palette>,
     right_pane: Entity<RightPaneView>,
     /// The title bar avatar and its menu: presence, status, sign out.
     account: Entity<AccountView>,
@@ -615,6 +618,16 @@ impl MainWindow {
             &switcher,
             window,
             |this, _, event: &SwitcherEvent, window, cx| this.on_switcher_event(event, window, cx),
+        )
+        .detach();
+        let palette = cx.new(|cx| Palette::new(window, cx));
+        cx.subscribe_in(
+            &palette,
+            window,
+            |this, palette, event: &PaletteEvent, window, cx| {
+                let PaletteEvent::Run(label) = event;
+                this.run_from_palette(label, palette.read(cx).origin(), window, cx);
+            },
         )
         .detach();
         let directory: std::sync::Arc<[_]> = model
@@ -1764,6 +1777,7 @@ impl MainWindow {
             sidebar,
             channel,
             switcher,
+            palette,
             right_pane,
             account,
             focus,
@@ -2372,6 +2386,33 @@ impl MainWindow {
             .flat_map(|category| category.rows.iter())
             .find(|row| row.id == *channel)
             .map_or_else(|| "the channel".into(), |row| row.name.clone())
+    }
+
+    /// Runs the keymap row labelled `label` that the palette picked, where
+    /// focus was when it opened, so a command for the composer or the
+    /// message list acts there.
+    fn run_from_palette(
+        &mut self,
+        label: &'static str,
+        origin: Option<FocusHandle>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(binding) = crate::actions::bindings()
+            .into_iter()
+            .find(|binding| binding.label == label)
+        else {
+            return;
+        };
+        let action = (binding.action)();
+        // Back where focus was, if that is still drawn; a popover that
+        // closed as the palette opened is not, and an action dispatched
+        // from a handle that is gone reaches none of the window's handlers.
+        let target = origin
+            .filter(|origin| window.is_action_available_in(action.as_ref(), origin))
+            .unwrap_or_else(|| self.focus.clone());
+        window.focus(&target, cx);
+        window.dispatch_action(action, cx);
     }
 
     /// Forwards `post`: the switcher picks where, except for a message
@@ -7049,6 +7090,9 @@ impl Render for MainWindow {
         let switcher_element = self.switcher.update(cx, |switcher, cx| {
             switcher.element(window, cx).into_any_element()
         });
+        let palette_element = self.palette.update(cx, |palette, cx| {
+            palette.element(window, cx).into_any_element()
+        });
         div()
             .key_context(actions::MAIN_WINDOW)
             .track_focus(&self.focus)
@@ -7156,6 +7200,10 @@ impl Render for MainWindow {
             .on_action(
                 cx.listener(|this, _: &QuickSwitcher, window, cx| this.open_switcher(window, cx)),
             )
+            .on_action(cx.listener(|this, _: &CommandPalette, window, cx| {
+                this.palette
+                    .update(cx, |palette, cx| palette.open(window, cx))
+            }))
             .on_action(cx.listener(|this, _: &ToggleRightPane, _, cx| {
                 this.right_pane_open = !this.right_pane_open;
                 cx.notify();
@@ -7269,6 +7317,7 @@ impl Render for MainWindow {
             .child(self.move_thread_dialog(window, cx))
             .child(self.interactive_dialog.clone())
             .child(switcher_element)
+            .child(palette_element)
             .child(self.toasts.clone())
     }
 }

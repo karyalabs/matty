@@ -2,6 +2,7 @@
 
 # Keymap rows: each shortcut's name, in the menu and the shortcuts sheet.
 keymap-quick-switcher = Quick switcher
+keymap-command-palette = Command palette
 keymap-direct-messages = Direct messages
 keymap-browse-channels = Browse channels
 keymap-create-channel = Create channel
