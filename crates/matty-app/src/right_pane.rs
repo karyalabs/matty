@@ -4375,7 +4375,7 @@ impl RightPaneView {
                                                 "right-pane.preview.tip",
                                                 actions::tooltip_text(
                                                     &t!("chan-preview"),
-                                                    "Preview message",
+                                                    "Preview message", // i18n-ignore: the key binding's name
                                                 ),
                                                 tool(
                                                     "right-pane.preview",
