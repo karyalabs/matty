@@ -1168,6 +1168,7 @@ mod tests {
             width: 1057.,
             height: 713.,
             maximized: false,
+            fullscreen: false,
         };
         store.update(cx, |store, cx| {
             store.update(cx, |settings| settings.window = Some(geometry))
