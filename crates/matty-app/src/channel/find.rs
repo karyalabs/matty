@@ -90,8 +90,47 @@ impl ChannelView {
     pub(super) fn close_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.find.take().is_some() {
             self.permalink = None;
+            self.pending_jump = None;
+            self.jump_asked = None;
             self.focus_composer(window, cx);
             cx.notify();
+        }
+    }
+
+    /// The matches for `query` among the loaded posts the reader can read.
+    fn find_matches(&self, query: &str) -> Vec<SharedString> {
+        self.model.as_ref().map_or_else(Vec::new, |model| {
+            matching(
+                model
+                    .posts
+                    .iter()
+                    .filter(|post| {
+                        !matches!(
+                            post.kind,
+                            PostKind::System { .. } | PostKind::Unsupported(_)
+                        ) && post.burn != Some(super::Burn::Concealed)
+                    })
+                    .map(|post| (&post.id, post.body.as_ref())),
+                query,
+            )
+        })
+    }
+
+    /// Finds again after posts arrive, change or go, keeping the match
+    /// shown when it is still there, and its tint, without scrolling.
+    pub(super) fn refresh_find(&mut self) {
+        let Some(find) = &self.find else {
+            return;
+        };
+        let shown = find.matches.get(find.current).cloned();
+        let matches = self.find_matches(&find.query);
+        let current = shown
+            .as_ref()
+            .and_then(|shown| matches.iter().position(|id| id == shown));
+        self.permalink = current.and(shown);
+        if let Some(find) = self.find.as_mut() {
+            find.current = current.unwrap_or_default();
+            find.matches = matches;
         }
     }
 
@@ -100,20 +139,11 @@ impl ChannelView {
         let Some(find) = &self.find else {
             return;
         };
-        let query = find.input.read(cx).value().to_string();
+        let query = find.input.read(cx).value().trim().to_string();
         if query == find.query {
             return;
         }
-        let matches = self.model.as_ref().map_or_else(Vec::new, |model| {
-            matching(
-                model
-                    .posts
-                    .iter()
-                    .filter(|post| !matches!(post.kind, PostKind::System { .. }))
-                    .map(|post| (&post.id, post.body.as_ref())),
-                &query,
-            )
-        });
+        let matches = self.find_matches(&query);
         if let Some(find) = self.find.as_mut() {
             find.matches = matches;
             find.query = query;
@@ -145,13 +175,18 @@ impl ChannelView {
             .find
             .as_ref()
             .and_then(|find| find.matches.get(find.current).cloned());
+        let loaded = post.as_ref().is_some_and(|post| {
+            self.model
+                .as_ref()
+                .is_some_and(|model| model.posts.iter().any(|loaded| &loaded.id == post))
+        });
         match post {
-            Some(post) => {
+            Some(post) if loaded => {
                 self.jump_to(post, cx);
                 // Tinted for as long as it is the match shown.
                 self._permalink_task = None;
             }
-            None => self.permalink = None,
+            _ => self.permalink = None,
         }
         cx.notify();
     }

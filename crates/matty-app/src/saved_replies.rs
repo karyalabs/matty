@@ -3,9 +3,11 @@
 //! GitHub's saved replies offer. The composer's saved replies button lists
 //! them; picking one puts its text at the cursor. Mattermost has no such
 //! list, so each reply is the user's own preference (category
-//! [`CATEGORY`], a slot number as name, the text as value) and syncs to
-//! their other Matty windows and devices. A deleted reply leaves its slot
-//! empty for the next one, so the server never collects dead rows.
+//! [`CATEGORY`], the time it was saved in ms as name, the text as value)
+//! and syncs to their other Matty windows and devices. Two devices saving
+//! at once get different names, so neither overwrites the other; a
+//! deleted reply's preference is deleted, so the server never collects
+//! dead rows.
 
 use std::rc::Rc;
 
@@ -31,32 +33,42 @@ pub const CATEGORY: &str = "matty_saved_replies";
 /// preference's value, in characters).
 pub const MAX_CHARS: usize = 2000;
 
-/// Writes one slot: its text, or empty to delete it.
-pub type Save = Rc<dyn Fn(Preference, &mut App)>;
+/// Saves one reply's preference, or with `true` deletes it.
+pub type Save = Rc<dyn Fn(Preference, bool, &mut App)>;
 
 /// One saved reply.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Reply {
-    /// Its slot, the preference's name.
-    pub slot: u32,
+    /// When it was saved (ms since the epoch), the preference's name.
+    pub slot: i64,
     pub text: SharedString,
 }
 
 impl Reply {
-    /// The reply's first line without Markdown's marks, cut to fit a menu.
+    /// The reply's first line with words in it, without Markdown's
+    /// marks, cut to fit a menu.
     pub fn title(&self) -> SharedString {
-        let line: String = self
+        let plain = |line: &str| -> String {
+            line.trim_start_matches(['#', '>', ' '])
+                .chars()
+                .filter(|c| !matches!(c, '*' | '`' | '~'))
+                .collect::<String>()
+                .trim()
+                .to_string()
+        };
+        let lines: Vec<String> = self
             .text
             .lines()
-            .next()
-            .unwrap_or_default()
-            .trim_start_matches(['#', '>', ' '])
-            .chars()
-            .filter(|c| !matches!(c, '*' | '`' | '~'))
+            .map(plain)
+            .filter(|line| !line.is_empty())
             .collect();
-        let line = line.trim();
+        let first = lines
+            .iter()
+            .position(|line| line.chars().any(char::is_alphanumeric))
+            .unwrap_or_default();
+        let line = lines.get(first).map(String::as_str).unwrap_or_default();
         let mut title: String = line.chars().take(48).collect();
-        if line.chars().count() > 48 || self.text.trim().lines().nth(1).is_some() {
+        if line.chars().count() > 48 || lines.len() > first + 1 {
             title = title.trim_end().to_string();
             title.push('…');
         }
@@ -100,7 +112,7 @@ pub fn from_preferences(preferences: &[Preference]) -> Vec<Reply> {
 }
 
 /// The preference that writes `text` to `slot`.
-pub fn preference(slot: u32, text: &str) -> Preference {
+pub fn preference(slot: i64, text: &str) -> Preference {
     Preference {
         user_id: String::new(),
         category: CATEGORY.to_string(),
@@ -109,11 +121,11 @@ pub fn preference(slot: u32, text: &str) -> Preference {
     }
 }
 
-/// The lowest slot no reply holds.
-fn free_slot(replies: &[Reply]) -> u32 {
-    (0..)
-        .find(|slot| replies.iter().all(|reply| reply.slot != *slot))
-        .unwrap_or_default()
+/// A name for a reply saved at `now` (ms): the time, or just after the
+/// newest reply when the clock says otherwise.
+fn new_slot(replies: &[Reply], now: i64) -> i64 {
+    let newest = replies.iter().map(|reply| reply.slot).max();
+    newest.map_or(now, |newest| now.max(newest + 1))
 }
 
 /// Takes the replies from the user's preferences.
@@ -159,17 +171,17 @@ pub fn add(text: &str, cx: &mut App) {
         return;
     };
     let mut replies = (*list.replies).clone();
-    let slot = free_slot(&replies);
+    let slot = new_slot(&replies, crate::clock::now().timestamp().as_millisecond());
     replies.push(Reply {
         slot,
         text: text.to_string().into(),
     });
     replies.sort_by_key(|reply| reply.slot);
-    write(&mut list, replies, preference(slot, text), cx);
+    write(&mut list, replies, preference(slot, text), false, cx);
 }
 
 /// Deletes the reply in `slot`.
-pub fn remove(slot: u32, cx: &mut App) {
+pub fn remove(slot: i64, cx: &mut App) {
     let Some(mut list) = cx.try_global::<SavedReplies>().cloned() else {
         return;
     };
@@ -179,15 +191,21 @@ pub fn remove(slot: u32, cx: &mut App) {
         .filter(|reply| reply.slot != slot)
         .cloned()
         .collect();
-    write(&mut list, replies, preference(slot, ""), cx);
+    write(&mut list, replies, preference(slot, ""), true, cx);
 }
 
-fn write(list: &mut SavedReplies, replies: Vec<Reply>, change: Preference, cx: &mut App) {
+fn write(
+    list: &mut SavedReplies,
+    replies: Vec<Reply>,
+    change: Preference,
+    delete: bool,
+    cx: &mut App,
+) {
     list.replies = Rc::new(replies);
     let save = list.save.clone();
     cx.set_global(list.clone());
     if let Some(save) = save {
-        save(change, cx);
+        save(change, delete, cx);
     }
 }
 
@@ -251,12 +269,22 @@ pub fn menu_items(
     }
     items.push(MenuItem::separator());
     let draft = draft.to_string();
-    items.push(
-        MenuItem::new("saved-replies.save", t!("saved-replies-save"))
-            .icon(LucideIcon::Plus)
-            .disabled(!can_save(&draft, cx))
-            .on_click(move |_, _, cx| add(&draft, cx)),
-    );
+    let trimmed = draft.trim();
+    // Say why saving is off, unless there is nothing to save.
+    let why_not = if trimmed.chars().count() > MAX_CHARS {
+        Some(t!("saved-replies-too-long", max = MAX_CHARS))
+    } else if !trimmed.is_empty() && replies.iter().any(|reply| reply.text.trim() == trimmed) {
+        Some(t!("saved-replies-already"))
+    } else {
+        None
+    };
+    let mut save = MenuItem::new("saved-replies.save", t!("saved-replies-save"))
+        .icon(LucideIcon::Plus)
+        .disabled(!can_save(&draft, cx));
+    if let Some(why_not) = why_not {
+        save = save.description(why_not);
+    }
+    items.push(save.on_click(move |_, _, cx| add(&draft, cx)));
     if !replies.is_empty() {
         items.push(
             MenuItem::submenu(
@@ -287,7 +315,7 @@ pub fn menu_items(
 mod tests {
     use super::*;
 
-    fn reply(slot: u32, text: &str) -> Reply {
+    fn reply(slot: i64, text: &str) -> Reply {
         Reply {
             slot,
             text: text.to_string().into(),
@@ -315,10 +343,10 @@ mod tests {
     }
 
     #[test]
-    fn a_new_reply_takes_the_lowest_free_slot() {
-        assert_eq!(free_slot(&[]), 0);
-        assert_eq!(free_slot(&[reply(0, "a"), reply(2, "b")]), 1);
-        assert_eq!(free_slot(&[reply(0, "a"), reply(1, "b")]), 2);
+    fn a_new_reply_is_named_for_when_it_was_saved_and_sorts_last() {
+        assert_eq!(new_slot(&[], 500), 500);
+        assert_eq!(new_slot(&[reply(100, "a")], 500), 500);
+        assert_eq!(new_slot(&[reply(100, "a"), reply(900, "b")], 500), 901);
     }
 
     #[test]

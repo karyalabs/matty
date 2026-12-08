@@ -602,7 +602,7 @@ impl MainWindow {
                 ask,
             ));
             cx.set_global(crate::saved_replies::SavedReplies::new(std::rc::Rc::new(
-                |_, _: &mut gpui_kit::App| {},
+                |_, _, _: &mut gpui_kit::App| {},
             )));
             crate::saved_replies::load(&crate::preview::saved_replies(), cx);
         }
@@ -2091,12 +2091,15 @@ impl MainWindow {
         )));
         let window_view = cx.weak_entity();
         cx.set_global(crate::saved_replies::SavedReplies::new(std::rc::Rc::new(
-            move |preference, cx: &mut gpui_kit::App| {
+            move |preference, delete, cx: &mut gpui_kit::App| {
                 window_view
                     .update(cx, |this, _| {
                         if let Some(live) = &this.live {
-                            live.send(matty_sync::Command::SetPreferences {
-                                preferences: vec![preference],
+                            let preferences = vec![preference];
+                            live.send(if delete {
+                                matty_sync::Command::DeletePreferences { preferences }
+                            } else {
+                                matty_sync::Command::SetPreferences { preferences }
                             });
                         }
                     })
@@ -7451,8 +7454,7 @@ impl Render for MainWindow {
             // or right after sign-in.
             // From the channel view this never arrives: it opens its own.
             .on_action(cx.listener(|this, _: &actions::FindInChannel, window, cx| {
-                this.channel
-                    .update(cx, |view, cx| view.open_find(window, cx))
+                this.find_in_pane(window, cx)
             }))
             .on_action(cx.listener(|this, _: &FocusComposer, window, cx| {
                 this.focus_composer_in_pane(window, cx)

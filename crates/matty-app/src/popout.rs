@@ -937,6 +937,13 @@ impl PopOutView {
         }
     }
 
+    /// Opens find in the channel shown here.
+    pub fn open_find(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Content::Channel(view) = &self.content {
+            view.update(cx, |view, cx| view.open_find(window, cx));
+        }
+    }
+
     /// Shows or hides the header's split view buttons.
     pub fn set_split_controls(&self, shown: bool, cx: &mut Context<Self>) {
         if let Content::Channel(view) = &self.content {

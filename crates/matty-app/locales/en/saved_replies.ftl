@@ -4,3 +4,5 @@ saved-replies = Saved replies
 saved-replies-none = No saved replies yet
 saved-replies-save = Save message as a reply
 saved-replies-delete = Delete a saved reply
+saved-replies-too-long = Longer than { $max } characters
+saved-replies-already = Already saved

@@ -2967,6 +2967,7 @@ impl ChannelView {
         self.watch_burns(cx);
         self.index_profiles();
         self.apply_pending_jump(cx);
+        self.refresh_find();
         if let Some(id) = add_members {
             self.add_members_to(id, window, cx);
         }
@@ -3076,6 +3077,7 @@ impl ChannelView {
             self.unseen += arrived;
         }
         self.apply_pending_jump(cx);
+        self.refresh_find();
         self.keep_permalink(cx);
         cx.notify();
     }
@@ -3086,6 +3088,11 @@ impl ChannelView {
     /// the list down to the newest post, or sync leaves the root out as it
     /// is not next to that page, and the jump asks for the posts around it.
     fn keep_permalink(&mut self, cx: &mut Context<Self>) {
+        // A find match stays tinted, but new posts don't pull the reader
+        // back to it.
+        if self.find.is_some() {
+            return;
+        }
         let Some(post) = self.permalink.clone() else {
             return;
         };
@@ -3130,6 +3137,7 @@ impl ChannelView {
             list.remeasure_items(0..added + 1, cx);
         });
         self.apply_pending_jump(cx);
+        self.refresh_find();
         cx.notify();
     }
 
@@ -3626,6 +3634,7 @@ impl ChannelView {
         let id = post.id.clone();
         let counting = matches!(post.burn, Some(Burn::Revealed { .. }));
         self.mutate_post(&id, |current| *current = post, cx);
+        self.refresh_find();
         if counting {
             self.watch_burns(cx);
         }
@@ -3674,6 +3683,7 @@ impl ChannelView {
         {
             self.editing = None;
         }
+        self.refresh_find();
         cx.notify();
     }
 

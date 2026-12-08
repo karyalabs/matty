@@ -796,6 +796,11 @@ pub enum Command {
         /// Category, name and value of each; the user id is filled in.
         preferences: Vec<Preference>,
     },
+    /// Deletes the user's preferences of these categories and names.
+    DeletePreferences {
+        /// Category and name of each; the user id is filled in.
+        preferences: Vec<Preference>,
+    },
     /// Moves a channel into or out of the team's Favorites, by the
     /// `favorite_channel` preference the server turns into the move.
     SetFavorite {
@@ -1445,6 +1450,10 @@ impl std::fmt::Debug for Command {
                 .finish(),
             Self::SetPreferences { preferences } => f
                 .debug_struct("SetPreferences")
+                .field("preferences", preferences)
+                .finish(),
+            Self::DeletePreferences { preferences } => f
+                .debug_struct("DeletePreferences")
                 .field("preferences", preferences)
                 .finish(),
             Self::SetFavorite {
@@ -2966,6 +2975,20 @@ impl Engine {
                         sidebar::upsert_preferences(&tx, &preferences)?;
                         dirty.preferences = true;
                         writes.push(Write::Preferences(preferences));
+                    }
+                }
+                Message::Command(Command::DeletePreferences { preferences }) => {
+                    if let Some(me) = &self.me {
+                        let preferences: Vec<Preference> = preferences
+                            .into_iter()
+                            .map(|preference| Preference {
+                                user_id: me.clone(),
+                                ..preference
+                            })
+                            .collect();
+                        sidebar::delete_preferences(&tx, &preferences)?;
+                        dirty.preferences = true;
+                        writes.push(Write::DeletePreferences(preferences));
                     }
                 }
                 Message::Command(Command::SetFavorite {
