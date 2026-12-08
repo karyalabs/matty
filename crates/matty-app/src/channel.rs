@@ -6999,10 +6999,10 @@ impl ChannelView {
             })
         })
         // The hover toolbar is built only for the hovered or selected row
-        // (#674).
-        .actions_with({
+        // (#674). A phone has no hover: a long press opens the row's menu.
+        .when(!gpui_kit::is_mobile(), |row| {
             let (view, post) = (view.clone(), post.clone());
-            move |_, cx| Self::hover_actions(&view, &post, cx)
+            row.actions_with(move |_, cx| Self::hover_actions(&view, &post, cx))
         })
         .px(scaled(&theme, metrics::GUTTER));
         if let Some(summary) = &post.replies {
