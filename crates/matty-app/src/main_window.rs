@@ -601,6 +601,10 @@ impl MainWindow {
                 std::rc::Rc::new(|_: &str| {}),
                 ask,
             ));
+            cx.set_global(crate::saved_replies::SavedReplies::new(std::rc::Rc::new(
+                |_, _: &mut gpui_kit::App| {},
+            )));
+            crate::saved_replies::load(&crate::preview::saved_replies(), cx);
         }
         let model = if crate::preview::enabled() {
             crate::preview::sidebar()
@@ -2085,6 +2089,20 @@ impl MainWindow {
                     .ok();
             },
         )));
+        let window_view = cx.weak_entity();
+        cx.set_global(crate::saved_replies::SavedReplies::new(std::rc::Rc::new(
+            move |preference, cx: &mut gpui_kit::App| {
+                window_view
+                    .update(cx, |this, _| {
+                        if let Some(live) = &this.live {
+                            live.send(matty_sync::Command::SetPreferences {
+                                preferences: vec![preference],
+                            });
+                        }
+                    })
+                    .ok();
+            },
+        )));
         self.live = Some(live);
         // Another server's terms, if any, are its own to ask.
         self.terms = None;
@@ -3542,6 +3560,7 @@ impl MainWindow {
             self.mirror_account_preferences(preferences, cx);
             self.load_timed_mutes(preferences, cx);
             crate::dnd_allow::load(preferences, cx);
+            crate::saved_replies::load(preferences, cx);
         }
         if let Some(thread) = update.thread {
             if self.threads_open {
@@ -3666,6 +3685,7 @@ impl MainWindow {
             self._live_task = None;
             cx.set_global(MuteExpiries::default());
             cx.set_global(crate::dnd_allow::DndAllowed::default());
+            cx.set_global(crate::saved_replies::SavedReplies::default());
             self.mute_timer = None;
             self.forget_signed_out(cx);
         }
@@ -5969,6 +5989,7 @@ impl MainWindow {
         self.live = None;
         cx.set_global(MuteExpiries::default());
         cx.set_global(crate::dnd_allow::DndAllowed::default());
+        cx.set_global(crate::saved_replies::SavedReplies::default());
         self.mute_timer = None;
         self.terms = None;
         self.mfa_setup = false;

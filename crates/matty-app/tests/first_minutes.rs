@@ -469,3 +469,23 @@ fn find_in_channel_opens_finds_and_closes_with_the_keyboard(cx: &mut TestAppCont
 fn find_open(cx: &mut VisualTestContext) -> bool {
     find(cx, "Find in this channel").is_some()
 }
+
+/// The composer's saved replies menu puts a reply at the cursor, and
+/// saves what the composer holds as a new one.
+#[gpui_kit::test]
+fn a_saved_reply_goes_into_the_composer_and_a_draft_can_be_saved(cx: &mut TestAppContext) {
+    let mut cx = open(cx);
+    click(&mut cx, "Saved replies");
+    click(&mut cx, "Thanks, I'm on it!");
+    assert_eq!(message(&mut cx), "Thanks, I'm on it!");
+
+    cx.simulate_input(" Back at 3.");
+    settle(&mut cx);
+    click(&mut cx, "Saved replies");
+    click(&mut cx, "Save message as a reply");
+    click(&mut cx, "Saved replies");
+    assert!(
+        find(&mut cx, "Thanks, I'm on it! Back at 3.").is_some(),
+        "the draft is a saved reply now"
+    );
+}

@@ -583,6 +583,36 @@ impl ChannelView {
         )
     }
 
+    /// The composer's saved replies button: its menu puts a reply at the
+    /// cursor or saves what the composer holds as one.
+    pub(super) fn saved_replies_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let view = cx.entity().downgrade();
+        crate::saved_replies::composer_button(
+            "composer.saved-replies",
+            move |at, window, cx| {
+                view.update(cx, |this, cx| {
+                    let draft = this.composer.read(cx).value(cx);
+                    let composer = this.composer.downgrade();
+                    let items = crate::saved_replies::menu_items(
+                        &draft,
+                        move |text, window, cx| {
+                            composer
+                                .update(cx, |composer, cx| {
+                                    composer.insert(&text, window, cx);
+                                    composer.focus(window, cx);
+                                })
+                                .ok();
+                        },
+                        cx,
+                    );
+                    this.open_menu(items, at, window, cx);
+                })
+                .ok();
+            },
+            cx,
+        )
+    }
+
     /// "Message scheduled for …" or "2 scheduled messages in this channel"
     /// above the composer, with See all.
     pub(super) fn scheduled_hint(&self, cx: &mut Context<Self>) -> Option<AnyElement> {

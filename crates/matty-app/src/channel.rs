@@ -5077,7 +5077,7 @@ impl ChannelView {
     }
 
     /// Opens the shared menu at the pointer with `items`.
-    fn open_menu(
+    pub(super) fn open_menu(
         &mut self,
         items: Vec<MenuItem>,
         at: gpui_kit::Point<gpui_kit::Pixels>,
@@ -7913,6 +7913,7 @@ impl ChannelView {
                             }),
                         ),
                     ))
+                    .children(self.saved_replies_button(cx))
                     .children(self.priority_button(cx))
                     .children(self.burn_button(cx))
                     .child(div().flex_1())

@@ -1,0 +1,6 @@
+## Saved replies (saved_replies.rs)
+
+saved-replies = Saved replies
+saved-replies-none = No saved replies yet
+saved-replies-save = Save message as a reply
+saved-replies-delete = Delete a saved reply

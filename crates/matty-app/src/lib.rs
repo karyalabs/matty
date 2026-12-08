@@ -71,6 +71,7 @@ pub mod profile_editor;
 pub mod remote_images;
 pub mod report;
 pub mod right_pane;
+pub mod saved_replies;
 pub mod scheduled;
 pub mod secrets;
 pub mod security;

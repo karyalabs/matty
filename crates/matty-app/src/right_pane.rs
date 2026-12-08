@@ -3176,7 +3176,7 @@ impl RightPaneView {
     }
 
     /// Opens the shared menu at the pointer with `items`.
-    fn open_menu(
+    pub(super) fn open_menu(
         &mut self,
         items: Vec<MenuItem>,
         at: gpui_kit::Point<gpui_kit::Pixels>,
@@ -4370,6 +4370,7 @@ impl RightPaneView {
                                         }),
                                 ))
                                 .when(show_emoji, |row| row.child(emoji_popover))
+                                .children(self.saved_replies_button(cx))
                                 .child(div().flex_1())
                                 .children(self.schedule_button(cx))
                                 .child(style::tipped(
