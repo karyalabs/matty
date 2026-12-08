@@ -47,6 +47,8 @@ pub mod instance;
 pub mod integrations;
 pub mod interactive;
 pub mod interactive_dialog;
+#[cfg(target_os = "ios")]
+mod ios_files;
 pub mod links;
 pub mod live;
 pub mod logging;

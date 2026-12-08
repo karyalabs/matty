@@ -3891,9 +3891,9 @@ impl ChannelView {
             cx.notify();
             return;
         }
-        #[cfg(target_family = "wasm")]
+        #[cfg(any(target_family = "wasm", target_os = "ios"))]
         {
-            let picked = crate::web_files::pick(true);
+            let picked = crate::attachments::pick_sources(true);
             cx.spawn_in(window, async move |this, cx| {
                 if let Ok(files) = picked.recv().await {
                     this.update(cx, |this, cx| this.add_sources(files, cx)).ok();
@@ -3901,7 +3901,7 @@ impl ChannelView {
             })
             .detach();
         }
-        #[cfg(not(target_family = "wasm"))]
+        #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
         {
             let receiver = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
                 files: true,
@@ -7738,10 +7738,13 @@ impl ChannelView {
                             composer.child(style::tipped(
                                 "composer.attach.tip",
                                 actions::tooltip_text(&t!("chan-attach"), "Upload files"),
+                                // Straight to the view, as the reply composer does:
+                                // the action needs focus in the channel, which a
+                                // phone without its keyboard up has not.
                                 tool("composer.attach", t!("chan-attach"), LucideIcon::Plus)
-                                    .on_click(|_, window, cx| {
-                                        window.dispatch_action(Box::new(UploadFiles), cx)
-                                    }),
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.choose_files(window, cx)
+                                    })),
                             ))
                         },
                     )
