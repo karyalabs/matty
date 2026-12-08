@@ -2070,6 +2070,21 @@ impl MainWindow {
         // Another account's timed mutes are not this one's.
         cx.set_global(MuteExpiries::default());
         self.mute_timer = None;
+        let window_view = cx.weak_entity();
+        cx.set_global(crate::dnd_allow::DndAllowed::new(std::rc::Rc::new(
+            move |user_id: &str, allow, cx: &mut gpui_kit::App| {
+                let preference = crate::dnd_allow::preference(user_id, allow);
+                window_view
+                    .update(cx, |this, _| {
+                        if let Some(live) = &this.live {
+                            live.send(matty_sync::Command::SetPreferences {
+                                preferences: vec![preference],
+                            });
+                        }
+                    })
+                    .ok();
+            },
+        )));
         self.live = Some(live);
         // Another server's terms, if any, are its own to ask.
         self.terms = None;
@@ -3526,6 +3541,7 @@ impl MainWindow {
         if let Some(preferences) = &update.account_preferences {
             self.mirror_account_preferences(preferences, cx);
             self.load_timed_mutes(preferences, cx);
+            crate::dnd_allow::load(preferences, cx);
         }
         if let Some(thread) = update.thread {
             if self.threads_open {
@@ -3649,6 +3665,7 @@ impl MainWindow {
             self.live = None;
             self._live_task = None;
             cx.set_global(MuteExpiries::default());
+            cx.set_global(crate::dnd_allow::DndAllowed::default());
             self.mute_timer = None;
             self.forget_signed_out(cx);
         }
@@ -5951,6 +5968,7 @@ impl MainWindow {
         }
         self.live = None;
         cx.set_global(MuteExpiries::default());
+        cx.set_global(crate::dnd_allow::DndAllowed::default());
         self.mute_timer = None;
         self.terms = None;
         self.mfa_setup = false;
@@ -6486,6 +6504,7 @@ impl MainWindow {
                 account.presence == crate::sidebar::Presence::Dnd
                     && matty_notify::dnd_active(account.dnd_end, jiff::Timestamp::now().as_second())
             },
+            dnd_allowed: crate::dnd_allow::people(cx),
             focused: window.is_window_active(),
             visible_channel: (!self.threads_open && !self.drafts_open)
                 .then(|| self.selected_channel.as_ref().map(|id| id.to_string()))

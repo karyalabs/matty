@@ -31,6 +31,7 @@ pub mod decoded_images;
 pub mod deeplink;
 pub mod directory;
 pub mod dnd;
+pub mod dnd_allow;
 pub mod draft_link;
 pub mod drafts;
 pub mod embeds;

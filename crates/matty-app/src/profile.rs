@@ -704,6 +704,42 @@ fn buttons(
         )
 }
 
+/// "Notify me during Do not disturb" for this person (see
+/// [`crate::dnd_allow`]).
+fn dnd_allow_switch(id: &SharedString, user_id: &SharedString, cx: &App) -> impl IntoElement {
+    let theme = UiTheme::read(cx).clone();
+    let label = t!("profile-dnd-allow");
+    let user_id = user_id.clone();
+    div()
+        .flex()
+        .items_center()
+        .gap(theme.space(2.))
+        .child(
+            lucide(LucideIcon::BellRing)
+                .size(scaled(&theme, metrics::ICON))
+                .text_color(theme.colors.muted_foreground),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .type_style(style::META, &theme)
+                .text_color(theme.colors.muted_foreground)
+                .child(label.clone()),
+        )
+        .child(
+            crate::ui::switch::Switch::new(gpui_kit::ElementId::Name(
+                format!("profile.{id}.dnd-allow").into(),
+            ))
+            .checked(crate::dnd_allow::allowed(&user_id, cx))
+            .aria_label(label)
+            .on_change(move |&allow, window, cx| {
+                crate::dnd_allow::set(&user_id, allow, cx);
+                window.refresh();
+            }),
+        )
+}
+
 /// The popover body for `profile`.
 pub fn profile_card(
     id: &SharedString,
@@ -739,6 +775,10 @@ pub fn profile_card(
     .child(details(profile, on_set_status, cx))
     .children(attributes(id, profile, cx))
     .child(buttons(id, profile.own, on_message, on_mention, cx))
+    .when(
+        !profile.own && !profile.user_id.is_empty() && crate::dnd_allow::editable(cx),
+        |card| card.child(dnd_allow_switch(id, &profile.user_id, cx)),
+    )
     .when(on_view.is_some() || on_add_to_channel.is_some(), |card| {
         card.child(
             div()

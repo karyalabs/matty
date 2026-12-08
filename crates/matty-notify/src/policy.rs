@@ -167,6 +167,8 @@ pub struct AppState {
     pub me: String,
     /// The user's status is Do not disturb or Out of office.
     pub dnd: bool,
+    /// People whose messages notify even during Do not disturb.
+    pub dnd_allowed: Vec<String>,
     /// A Matty window has focus.
     pub focused: bool,
     /// The channel the focused window shows.
@@ -226,7 +228,8 @@ pub fn decide(
     {
         return None;
     }
-    if !event.forced && (channel.muted || app.dnd) {
+    let held_by_dnd = app.dnd && !app.dnd_allowed.contains(&event.author_id);
+    if !event.forced && (channel.muted || held_by_dnd) {
         return None;
     }
     let reply = !event.root_id.is_empty();
@@ -523,6 +526,37 @@ mod tests {
                 event: event("hi @arya"),
                 app: AppState { dnd: true, ..app() },
                 ..case("do not disturb", false)
+            },
+            Case {
+                event: event("hi @arya"),
+                app: AppState {
+                    dnd: true,
+                    dnd_allowed: vec![event("").author_id],
+                    ..app()
+                },
+                ..case("do not disturb, from someone let through", true)
+            },
+            Case {
+                event: event("hi @arya"),
+                app: AppState {
+                    dnd: true,
+                    dnd_allowed: vec!["someone-else".into()],
+                    ..app()
+                },
+                ..case("do not disturb, someone else let through", false)
+            },
+            Case {
+                event: event("hi @arya"),
+                channel: ChannelPrefs {
+                    muted: true,
+                    ..Default::default()
+                },
+                app: AppState {
+                    dnd: true,
+                    dnd_allowed: vec![event("").author_id],
+                    ..app()
+                },
+                ..case("let through do not disturb, not a muted channel", false)
             },
             Case {
                 event: event("hi @arya"),
