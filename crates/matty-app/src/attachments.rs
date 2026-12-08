@@ -76,18 +76,32 @@ impl UploadSource {
 /// Asks the user for files: the system's file dialog on the desktop, the
 /// browser's file chooser on the web, where a file comes as its bytes
 /// (#1116). Resolves to nothing when the user cancels.
-#[cfg_attr(target_family = "wasm", allow(unused_variables))]
+/// The pickers that hand files over themselves: the browser's, and the
+/// system's on iOS, where GPUI has none.
+#[cfg(any(target_family = "wasm", target_os = "ios"))]
+pub(crate) fn pick_sources(multiple: bool) -> async_channel::Receiver<Vec<UploadSource>> {
+    #[cfg(target_family = "wasm")]
+    let picked = crate::web_files::pick(multiple);
+    #[cfg(target_os = "ios")]
+    let picked = crate::ios_files::pick(multiple);
+    picked
+}
+
+#[cfg_attr(
+    any(target_family = "wasm", target_os = "ios"),
+    allow(unused_variables)
+)]
 pub fn choose_files(
     multiple: bool,
     prompt: Option<SharedString>,
     cx: &mut gpui_kit::App,
 ) -> impl std::future::Future<Output = Vec<UploadSource>> + 'static {
-    #[cfg(target_family = "wasm")]
+    #[cfg(any(target_family = "wasm", target_os = "ios"))]
     {
-        let picked = crate::web_files::pick(multiple);
+        let picked = crate::attachments::pick_sources(multiple);
         async move { picked.recv().await.unwrap_or_default() }
     }
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
     {
         let receiver = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
             files: true,
@@ -276,9 +290,9 @@ pub fn pick_files<V: 'static>(
     cx: &mut gpui_kit::Context<V>,
     then: fn(&mut V, Vec<UploadSource>, &mut gpui_kit::Context<V>),
 ) {
-    #[cfg(target_family = "wasm")]
+    #[cfg(any(target_family = "wasm", target_os = "ios"))]
     {
-        let picked = crate::web_files::pick(true);
+        let picked = crate::attachments::pick_sources(true);
         cx.spawn_in(window, async move |this, cx| {
             if let Ok(files) = picked.recv().await {
                 this.update(cx, |this, cx| then(this, files, cx)).ok();
@@ -286,7 +300,7 @@ pub fn pick_files<V: 'static>(
         })
         .detach();
     }
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
     {
         let receiver = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
             files: true,

@@ -1996,9 +1996,9 @@ impl RightPaneView {
             cx.notify();
             return;
         }
-        #[cfg(target_family = "wasm")]
+        #[cfg(any(target_family = "wasm", target_os = "ios"))]
         {
-            let picked = crate::web_files::pick(true);
+            let picked = crate::attachments::pick_sources(true);
             cx.spawn_in(window, async move |this, cx| {
                 if let Ok(files) = picked.recv().await {
                     this.update(cx, |this, cx| this.add_sources(files, cx)).ok();
@@ -2006,7 +2006,7 @@ impl RightPaneView {
             })
             .detach();
         }
-        #[cfg(not(target_family = "wasm"))]
+        #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
         {
             let receiver = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
                 files: true,
