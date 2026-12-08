@@ -3672,35 +3672,49 @@ impl RightPaneView {
                     .items_center()
                     .flex_shrink_0()
                     .gap(theme.space(0.5))
-                    .when_some(thread_root, |row, root| {
-                        row.child(style::tipped(
-                            "right-pane.pop-out.tip",
-                            actions::tooltip_text(&t!("pane-open-in-window"), "Open in new window"),
-                            action(
-                                "right-pane.pop-out",
+                    // A phone has one window, and the pane already fills it.
+                    .when_some(
+                        thread_root.filter(|_| !gpui_kit::is_mobile()),
+                        |row, root| {
+                            row.child(style::tipped(
+                                "right-pane.pop-out.tip",
+                                actions::tooltip_text(
+                                    &t!("pane-open-in-window"),
+                                    "Open in new window",
+                                ),
+                                action(
+                                    "right-pane.pop-out",
+                                    t!("pane-open-in-window"),
+                                    LucideIcon::SquareArrowOutUpRight,
+                                )
+                                .on_click(cx.listener(
+                                    move |_, _, _, cx| {
+                                        cx.emit(RightPaneEvent::PopOut(root.clone()))
+                                    },
+                                )),
+                            ))
+                        },
+                    )
+                    .when_some(
+                        listing.filter(|_| !gpui_kit::is_mobile()),
+                        |row, listing| {
+                            row.child(style::tipped(
+                                "right-pane.pop-out-listing.tip",
                                 t!("pane-open-in-window"),
-                                LucideIcon::SquareArrowOutUpRight,
-                            )
-                            .on_click(cx.listener(
-                                move |_, _, _, cx| cx.emit(RightPaneEvent::PopOut(root.clone())),
-                            )),
-                        ))
-                    })
-                    .when_some(listing, |row, listing| {
-                        row.child(style::tipped(
-                            "right-pane.pop-out-listing.tip",
-                            t!("pane-open-in-window"),
-                            action(
-                                "right-pane.pop-out-listing",
-                                t!("pane-open-in-window"),
-                                LucideIcon::SquareArrowOutUpRight,
-                            )
-                            .on_click(cx.listener(
-                                move |_, _, _, cx| cx.emit(RightPaneEvent::PopOutListing(listing)),
-                            )),
-                        ))
-                    })
-                    .when(!self.popped_out, |row| {
+                                action(
+                                    "right-pane.pop-out-listing",
+                                    t!("pane-open-in-window"),
+                                    LucideIcon::SquareArrowOutUpRight,
+                                )
+                                .on_click(cx.listener(
+                                    move |_, _, _, cx| {
+                                        cx.emit(RightPaneEvent::PopOutListing(listing))
+                                    },
+                                )),
+                            ))
+                        },
+                    )
+                    .when(!self.popped_out && !gpui_kit::is_mobile(), |row| {
                         let (label, glyph) = if self.expanded {
                             (t!("pane-collapse"), LucideIcon::Minimize2)
                         } else {

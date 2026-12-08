@@ -474,10 +474,12 @@ fn toggle(chrome: PaneChrome, cx: &App) -> impl IntoElement {
         None
     };
     let hidden = chrome.sidebar_hidden;
+    let back = hidden && gpui_kit::is_mobile();
     div()
         .id("chrome.sidebar.peek")
         .relative()
-        .when(hidden, |el| {
+        // A phone has no pointer to peek with.
+        .when(hidden && !gpui_kit::is_mobile(), |el| {
             el.on_hover(|hovered, window, cx| {
                 if *hovered {
                     window.dispatch_action(Box::new(PeekSidebar), cx);
@@ -486,10 +488,15 @@ fn toggle(chrome: PaneChrome, cx: &App) -> impl IntoElement {
                 }
             })
         })
+        // On a phone the sidebar is the page under the channel: back to it.
         .child(nav_button(
             "chrome.sidebar",
-            "Toggle sidebar",
-            LucideIcon::PanelLeft,
+            if back { "Back" } else { "Toggle sidebar" },
+            if back {
+                LucideIcon::ChevronLeft
+            } else {
+                LucideIcon::PanelLeft
+            },
             Box::new(ToggleSidebar),
             true,
             cx,
