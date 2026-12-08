@@ -6578,13 +6578,14 @@ fn cached_link(db: &Db, query: &crate::LinkQuery) -> Result<Option<crate::LinkAn
 /// user's `display_settings/link_previews`, on unless set to "false".
 /// The categories of account preferences Preferences mirrors (#156, #157),
 /// the user's Mattermost themes (#214), and the sidebar's settings, such
-/// as how many direct messages to show (#619).
-const ACCOUNT_CATEGORIES: [&str; 5] = [
+/// as how many direct messages to show (#619), and when timed mutes end.
+const ACCOUNT_CATEGORIES: [&str; 6] = [
     "display_settings",
     "notifications",
     "advanced_settings",
     "theme",
     "sidebar_settings",
+    "matty_mute_until",
 ];
 
 /// The user's display and advanced settings and themes, for

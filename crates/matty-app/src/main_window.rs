@@ -37,6 +37,7 @@ use crate::style::{self, TypeStyleExt as _, metrics, scaled};
 use crate::switcher::{Switcher, SwitcherEvent};
 use crate::teams::TeamsModel;
 use crate::threads::{ThreadsEvent, ThreadsModel, ThreadsView};
+use crate::timed_mute::{MuteExpiries, MuteFor};
 use crate::ui::{
     button::{Button, ButtonSize, ButtonVariant},
     dialog::{DialogHandle, dialog, dialog_popup},
@@ -257,6 +258,8 @@ pub struct MainWindow {
     switcher: Entity<Switcher>,
     /// The command palette (Cmd/Ctrl+Shift+P).
     palette: Entity<Palette>,
+    /// Unmutes the channel whose timed mute ends first, when it does.
+    mute_timer: Option<gpui_kit::Task<()>>,
     right_pane: Entity<RightPaneView>,
     /// The title bar avatar and its menu: presence, status, sign out.
     account: Entity<AccountView>,
@@ -1071,6 +1074,11 @@ impl MainWindow {
                         this.set_muted(id, *muted, cx);
                     }
                 }
+                ChannelEvent::MuteFor(choice) => {
+                    if let Some(id) = this.selected_channel.clone() {
+                        this.mute_for(id, *choice, cx);
+                    }
+                }
                 ChannelEvent::CopyChannelLink => {
                     if let Some(id) = this.selected_channel.clone() {
                         this.copy_channel_link(&id, cx);
@@ -1286,6 +1294,10 @@ impl MainWindow {
                     muted,
                     notifications,
                 } => {
+                    // A mute chosen here replaces a timed one.
+                    if let Some(id) = this.selected_channel.clone() {
+                        this.set_mute_end(&id, None, cx);
+                    }
                     if let (Some(live), Some(id)) = (&this.live, &this.selected_channel) {
                         live.send(matty_sync::Command::SetChannelNotifications {
                             channel_id: id.to_string(),
@@ -1588,6 +1600,9 @@ impl MainWindow {
                     SidebarEvent::SetMuted { id, muted } => {
                         return this.set_muted(id.clone(), *muted, cx);
                     }
+                    SidebarEvent::MuteFor { id, choice } => {
+                        return this.mute_for(id.clone(), *choice, cx);
+                    }
                     SidebarEvent::Leave(id) => return this.leave_channel(id.clone(), window, cx),
                     SidebarEvent::PopOut(id) => return this.pop_out_channel(id.clone(), cx),
                     SidebarEvent::CopyLink(id) => return this.copy_channel_link(id, cx),
@@ -1771,6 +1786,7 @@ impl MainWindow {
             channel,
             switcher,
             palette,
+            mute_timer: None,
             right_pane,
             account,
             focus,
@@ -2045,6 +2061,9 @@ impl MainWindow {
         let _ = live.set_ask_remote_images(
             self.settings.read(cx).get().load_remote_images == RemoteImages::Ask,
         );
+        // Another account's timed mutes are not this one's.
+        cx.set_global(MuteExpiries::default());
+        self.mute_timer = None;
         self.live = Some(live);
         // Another server's terms, if any, are its own to ask.
         self.terms = None;
@@ -3488,6 +3507,7 @@ impl MainWindow {
         }
         if let Some(preferences) = &update.account_preferences {
             self.mirror_account_preferences(preferences, cx);
+            self.load_timed_mutes(preferences, cx);
         }
         if let Some(thread) = update.thread {
             if self.threads_open {
@@ -3610,6 +3630,8 @@ impl MainWindow {
             crate::gifs::reset(cx);
             self.live = None;
             self._live_task = None;
+            cx.set_global(MuteExpiries::default());
+            self.mute_timer = None;
             self.forget_signed_out(cx);
         }
         // The account's Mattermost theme, for the team on screen (#214).
@@ -4256,6 +4278,8 @@ impl MainWindow {
     /// Mutes or unmutes `id`: the sidebar row, the open channel and the
     /// server's `mark_unread` notify prop, as the info pane's switch does.
     fn set_muted(&mut self, id: SharedString, muted: bool, cx: &mut Context<Self>) {
+        // A mute or unmute by hand replaces a timed one.
+        self.set_mute_end(&id, None, cx);
         if let Some(live) = &self.live {
             live.send(matty_sync::Command::SetChannelNotifications {
                 channel_id: id.to_string(),
@@ -4272,6 +4296,107 @@ impl MainWindow {
                 .update(cx, |channel, cx| channel.set_muted(muted, cx));
             self.refresh_channel_info(cx);
         }
+    }
+
+    /// Mutes `id` for a while, or until unmuted.
+    fn mute_for(&mut self, id: SharedString, choice: MuteFor, cx: &mut Context<Self>) {
+        self.set_muted(id.clone(), true, cx);
+        if let Some(until) = choice.until(&crate::clock::now()) {
+            self.set_mute_end(&id, Some(until), cx);
+            self.refresh_mute_menus(&id, cx);
+        }
+    }
+
+    /// Records when `id`'s mute ends, here and in the user's preferences,
+    /// and times the next unmute.
+    fn set_mute_end(&mut self, id: &SharedString, until: Option<i64>, cx: &mut Context<Self>) {
+        let mut expiries = cx
+            .try_global::<MuteExpiries>()
+            .map(|expiries| expiries.0.clone())
+            .unwrap_or_default();
+        match until {
+            Some(until) => {
+                expiries.insert(id.clone(), until);
+            }
+            // Nothing to clear: most mutes are not timed.
+            None if expiries.remove(id).is_none() => return,
+            None => {}
+        }
+        if let Some(live) = &self.live {
+            live.send(matty_sync::Command::SetPreferences {
+                preferences: vec![crate::timed_mute::preference(id, until)],
+            });
+        }
+        cx.set_global(MuteExpiries(expiries));
+        self.time_next_unmute(cx);
+    }
+
+    /// The user's timed mutes, from their preferences: some may have been
+    /// set on another device, or ended while Matty was closed.
+    fn load_timed_mutes(
+        &mut self,
+        preferences: &[matty_api::models::Preference],
+        cx: &mut Context<Self>,
+    ) {
+        let expiries = crate::timed_mute::expiries(preferences);
+        if cx.try_global::<MuteExpiries>().map(|known| &known.0) != Some(&expiries) {
+            cx.set_global(MuteExpiries(expiries));
+            if let Some(id) = self.selected_channel.clone() {
+                self.refresh_mute_menus(&id, cx);
+            }
+        }
+        // Also when nothing changed: a resync after the computer slept is
+        // a moment to look at the clock again.
+        self.time_next_unmute(cx);
+    }
+
+    /// The menus that name when the mute ends.
+    fn refresh_mute_menus(&mut self, id: &SharedString, cx: &mut Context<Self>) {
+        if self.selected_channel.as_ref() == Some(id) {
+            self.channel.update(cx, |channel, cx| {
+                let muted = channel.model().is_some_and(|model| model.muted);
+                channel.set_muted(muted, cx)
+            });
+        }
+    }
+
+    /// Waits for the first timed mute to end, then unmutes every channel
+    /// whose mute has ended.
+    fn time_next_unmute(&mut self, cx: &mut Context<Self>) {
+        let Some(first) = cx
+            .try_global::<MuteExpiries>()
+            .and_then(|expiries| expiries.0.values().min().copied())
+        else {
+            self.mute_timer = None;
+            return;
+        };
+        // The executor's clock stops while the computer sleeps, so the
+        // wall clock is read again at least once a minute.
+        let wait = (first - crate::channel::now_ms()).clamp(0, 60_000) as u64;
+        self.mute_timer = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(wait))
+                .await;
+            this.update(cx, |this, cx| {
+                let now = crate::channel::now_ms();
+                let ended: Vec<SharedString> = cx
+                    .try_global::<MuteExpiries>()
+                    .map(|expiries| {
+                        expiries
+                            .0
+                            .iter()
+                            .filter(|(_, until)| **until <= now)
+                            .map(|(id, _)| id.clone())
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                for id in ended {
+                    this.set_muted(id, false, cx);
+                }
+                this.time_next_unmute(cx);
+            })
+            .ok();
+        }));
     }
 
     /// Closes a direct or group conversation: the row goes and the next
@@ -4732,6 +4857,7 @@ impl MainWindow {
             }
             RightPaneEvent::ToggleMute { channel, muted } => {
                 let muted = *muted;
+                self.set_mute_end(channel, None, cx);
                 if let Some(live) = &self.live {
                     live.send(matty_sync::Command::SetChannelNotifications {
                         channel_id: channel.to_string(),
@@ -5806,6 +5932,8 @@ impl MainWindow {
             crate::secrets::delete(&account);
         }
         self.live = None;
+        cx.set_global(MuteExpiries::default());
+        self.mute_timer = None;
         self.terms = None;
         self.mfa_setup = false;
         self._live_task = None;

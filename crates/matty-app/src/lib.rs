@@ -86,6 +86,7 @@ pub mod team_members;
 pub mod team_settings;
 pub mod teams;
 pub mod threads;
+pub mod timed_mute;
 pub mod transcript;
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 pub mod tray;

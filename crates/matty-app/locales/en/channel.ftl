@@ -337,3 +337,11 @@ burn-button-hint = Message will be deleted for a recipient { $minutes } minutes 
 burn-label-minutes = BURN ON READ ({ $minutes }m)
 burn-label-hours = BURN ON READ ({ $hours }h)
 burn-label-hours-minutes = BURN ON READ ({ $hours }h { $minutes }m)
+
+## Timed mute: the choices under Mute channel, and when one ends.
+mute-for-hour = For 1 hour
+mute-for-eight-hours = For 8 hours
+mute-for-tomorrow = Until tomorrow
+mute-for-ever = Until I unmute it
+mute-until-today = until { $time }
+mute-until-tomorrow = until tomorrow, { $time }

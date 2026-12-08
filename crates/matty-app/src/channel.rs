@@ -1786,6 +1786,8 @@ pub enum ChannelEvent {
     ToggleFavorite(bool),
     /// Mute or unmute the channel from its name's menu (#1020).
     SetMuted(bool),
+    /// "Mute channel" for a while, or until unmuted, from its name's menu.
+    MuteFor(crate::timed_mute::MuteFor),
     /// Copy the channel's link from its name's menu (#1020).
     CopyChannelLink,
     /// Move the channel to another sidebar category from its name's menu.
@@ -5496,11 +5498,14 @@ impl ChannelView {
             model.is_some_and(|m| matches!(m.kind, ChannelKind::Public | ChannelKind::Private));
         let rights = model.map(|m| m.rights).unwrap_or_default();
         let notify_view = view.clone();
-        let emit = |id: &'static str, label: SharedString, event: ChannelEvent| {
+        let emit_owned = |id: SharedString, label: SharedString, event: ChannelEvent| {
             let view = view.clone();
             MenuItem::new(id, label).on_click(move |_, _, cx| {
                 view.update(cx, |_, cx| cx.emit(event.clone())).ok();
             })
+        };
+        let emit = |id: &'static str, label: SharedString, event: ChannelEvent| {
+            emit_owned(id.into(), label, event)
         };
         let favorite = model.is_some_and(|m| m.favorite);
         let muted = model.is_some_and(|m| m.muted);
@@ -5516,16 +5521,45 @@ impl ChannelView {
                 },
                 ChannelEvent::ToggleFavorite(!favorite),
             ),
-            emit(
-                "channel.menu.mute",
-                match (muted, is_channel) {
-                    (true, true) => t!("chan-menu-unmute-channel"),
-                    (true, false) => t!("chan-menu-unmute-conversation"),
-                    (false, true) => t!("chan-menu-mute-channel"),
-                    (false, false) => t!("chan-menu-mute-conversation"),
-                },
-                ChannelEvent::SetMuted(!muted),
-            ),
+            if muted {
+                let unmute = emit(
+                    "channel.menu.mute",
+                    if is_channel {
+                        t!("chan-menu-unmute-channel")
+                    } else {
+                        t!("chan-menu-unmute-conversation")
+                    },
+                    ChannelEvent::SetMuted(false),
+                );
+                match model
+                    .and_then(|model| crate::timed_mute::ends(&model.id, cx))
+                    .and_then(|until| {
+                        crate::timed_mute::until_label(
+                            until,
+                            &crate::clock::now(),
+                            ClockFormat::current(cx),
+                        )
+                    }) {
+                    Some(until) => unmute.description(until),
+                    None => unmute,
+                }
+            } else {
+                MenuItem::submenu(
+                    "channel.menu.mute",
+                    if is_channel {
+                        t!("chan-menu-mute-channel")
+                    } else {
+                        t!("chan-menu-mute-conversation")
+                    },
+                    crate::timed_mute::MuteFor::ALL.map(|choice| {
+                        emit_owned(
+                            choice.id("channel.menu.mute"),
+                            choice.label(),
+                            ChannelEvent::MuteFor(choice),
+                        )
+                    }),
+                )
+            },
             emit(
                 "channel.menu.copy-link",
                 t!("chan-copy-link"),

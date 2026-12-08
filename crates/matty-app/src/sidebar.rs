@@ -2,6 +2,7 @@
 //! (DESIGN.md §4). Categories collapse, unread rows are stronger, mentions
 //! are `primary` pills, muted rows fade, and direct messages show presence.
 
+use crate::timed_mute::MuteFor;
 use gpui_icons::{LucideIcon, lucide};
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -668,6 +669,8 @@ pub enum SidebarEvent {
     SetFavorite { id: SharedString, favorite: bool },
     /// Mute or unmute a channel from its row menu; the row already shows it.
     SetMuted { id: SharedString, muted: bool },
+    /// "Mute channel" for a while, or until unmuted, from its row menu.
+    MuteFor { id: SharedString, choice: MuteFor },
     /// "Open in new window" from a row's menu (#222).
     PopOut(SharedString),
     /// "Open in split view" from a row's menu (#222).
@@ -1026,19 +1029,54 @@ impl SidebarView {
                 favorite: !favorite,
             },
         ));
-        items.push(emit(
-            "sidebar.row.mute",
-            match (row.muted, direct) {
-                (true, true) => t!("sidebar-unmute-conversation"),
-                (true, false) => t!("sidebar-unmute-channel"),
-                (false, true) => t!("sidebar-mute-conversation"),
-                (false, false) => t!("sidebar-mute-channel"),
-            },
-            SidebarEvent::SetMuted {
-                id: row.id.clone(),
-                muted: !row.muted,
-            },
-        ));
+        items.push(if row.muted {
+            let unmute = emit(
+                "sidebar.row.mute",
+                if direct {
+                    t!("sidebar-unmute-conversation")
+                } else {
+                    t!("sidebar-unmute-channel")
+                },
+                SidebarEvent::SetMuted {
+                    id: row.id.clone(),
+                    muted: false,
+                },
+            );
+            match crate::timed_mute::ends(&row.id, cx).and_then(|until| {
+                crate::timed_mute::until_label(
+                    until,
+                    &crate::clock::now(),
+                    crate::settings::ClockFormat::current(cx),
+                )
+            }) {
+                Some(until) => unmute.description(until),
+                None => unmute,
+            }
+        } else {
+            let choices = MuteFor::ALL.map(|choice| {
+                let (view, id) = (view.clone(), row.id.clone());
+                MenuItem::new(choice.id("sidebar.row.mute"), choice.label()).on_click(
+                    move |_, _, cx| {
+                        view.update(cx, |_, cx| {
+                            cx.emit(SidebarEvent::MuteFor {
+                                id: id.clone(),
+                                choice,
+                            })
+                        })
+                        .ok();
+                    },
+                )
+            });
+            MenuItem::submenu(
+                "sidebar.row.mute",
+                if direct {
+                    t!("sidebar-mute-conversation")
+                } else {
+                    t!("sidebar-mute-channel")
+                },
+                choices,
+            )
+        });
         items.push(self.move_to(row, cx));
         items.push(emit(
             "sidebar.row.copy-link",
