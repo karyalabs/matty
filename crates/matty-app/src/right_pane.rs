@@ -4236,163 +4236,176 @@ impl RightPaneView {
                 // message, takes no replies: a note stands in for the
                 // composer, as in the channel.
                 Some(note) => pane.child(closed_note(note.clone(), &theme)),
-                None => pane.child(
-                    div()
-                        .flex_shrink_0()
-                        .on_action(cx.listener(|this, _: &UploadFiles, window, cx| {
-                            this.choose_files(window, cx)
-                        }))
-                        .on_action(cx.listener(|this, _: &actions::TogglePreview, _, cx| {
-                            this.previewing = !this.previewing;
-                            cx.notify();
-                        }))
-                        .on_action(cx.listener(
-                            |this, _: &actions::ToggleEmojiPicker, window, cx| {
-                                let features = crate::priority::Features::read(cx);
-                                if features.no_emoji_picker && !features.gifs {
-                                    return;
-                                }
-                                if this.picker_open {
-                                    this.close_picker(window, cx);
-                                } else {
-                                    this.open_picker(None, cx);
-                                }
-                            },
-                        ))
-                        .on_action(|_: &actions::ToggleFormatting, _, cx| {
-                            crate::channel::format_bar::toggle_format_bar(cx)
-                        })
-                        .px(theme.space(4.))
-                        .pt(theme.space(1.))
-                        .children(self.scheduled_hint(cx))
-                        .children(self.link.preview(
-                            "right-pane.link-preview",
-                            cx,
-                            cx.listener(|this, _, _, cx| {
-                                this.link.remove();
+                None => {
+                    pane.child(
+                        div()
+                            .flex_shrink_0()
+                            .on_action(cx.listener(|this, _: &UploadFiles, window, cx| {
+                                this.choose_files(window, cx)
+                            }))
+                            .on_action(cx.listener(|this, _: &actions::TogglePreview, _, cx| {
+                                this.previewing = !this.previewing;
                                 cx.notify();
-                            }),
-                        ))
-                        .children(tray)
-                        .children(crate::channel::format_bar::format_row(
-                            &self.composer,
-                            &self.heading_menu,
-                            cx,
-                        ))
-                        .children(crate::channel::format_bar::preview_box(
-                            "right-pane.preview",
-                            self.previewing,
-                            &self.composer,
-                            cx,
-                        ))
-                        .children(crate::slash::error_line(
-                            "right-pane.command-error",
-                            self.slash.error(),
-                            cx,
-                        ))
-                        .child(
-                            Composer::new(&self.composer)
-                                .max_height(self.composer_cap)
-                                .rounded(theme.radius.lg)
-                                .when(
-                                    !crate::priority::Features::read(cx).no_attachments,
-                                    |composer| {
-                                        composer.child(style::tipped(
-                                            "right-pane.attach.tip",
-                                            actions::tooltip_text(
-                                                &t!("pane-attach"),
-                                                "Upload files", // i18n-ignore: the shortcut table's action name
-                                            ),
-                                            tool(
-                                                "right-pane.attach",
-                                                t!("pane-attach"),
-                                                LucideIcon::Plus,
-                                            )
-                                            .on_click(
-                                                cx.listener(|this, _, window, cx| {
-                                                    this.choose_files(window, cx)
-                                                }),
-                                            ),
-                                        ))
-                                    },
-                                )
-                                // The channel composer's formats, so a reply
-                                // writes the same way (#683).
-                                .child(format_tool(
-                                    "right-pane.bold",
-                                    t!("chan-bold"),
-                                    "Bold", // i18n-ignore: the shortcut table's action name
-                                    LucideIcon::Bold,
-                                    ("**", "**"),
-                                ))
-                                .child(format_tool(
-                                    "right-pane.italic",
-                                    t!("chan-italic"),
-                                    "Italic", // i18n-ignore: the shortcut table's action name
-                                    LucideIcon::Italic,
-                                    ("_", "_"),
-                                ))
-                                .child(format_tool(
-                                    "right-pane.code",
-                                    t!("chan-code"),
-                                    "Inline code", // i18n-ignore: the shortcut table's action name
-                                    LucideIcon::Code,
-                                    ("`", "`"),
-                                ))
-                                .child(style::tipped(
-                                    "right-pane.formatting.tip",
-                                    actions::tooltip_text(
-                                        &if format_bar {
-                                            t!("chan-hide-formatting")
-                                        } else {
-                                            t!("chan-show-formatting")
-                                        },
-                                        "Formatting bar", // i18n-ignore: the shortcut table's action name
-                                    ),
-                                    tool(
-                                        "right-pane.formatting",
-                                        if format_bar {
-                                            t!("chan-hide-formatting")
-                                        } else {
-                                            t!("chan-show-formatting")
-                                        },
-                                        LucideIcon::Type,
-                                    )
-                                    .variant(if format_bar {
-                                        ButtonVariant::Secondary
+                            }))
+                            .on_action(cx.listener(
+                                |this, _: &actions::ToggleEmojiPicker, window, cx| {
+                                    let features = crate::priority::Features::read(cx);
+                                    if features.no_emoji_picker && !features.gifs {
+                                        return;
+                                    }
+                                    if this.picker_open {
+                                        this.close_picker(window, cx);
                                     } else {
-                                        ButtonVariant::Ghost
+                                        this.open_picker(None, cx);
+                                    }
+                                },
+                            ))
+                            .on_action(|_: &actions::ToggleFormatting, _, cx| {
+                                crate::channel::format_bar::toggle_format_bar(cx)
+                            })
+                            .px(theme.space(4.))
+                            .pt(theme.space(1.))
+                            .children(self.scheduled_hint(cx))
+                            .children(self.link.preview(
+                                "right-pane.link-preview",
+                                cx,
+                                cx.listener(|this, _, _, cx| {
+                                    this.link.remove();
+                                    cx.notify();
+                                }),
+                            ))
+                            .children(tray)
+                            .children(crate::channel::format_bar::format_row(
+                                &self.composer,
+                                &self.heading_menu,
+                                cx,
+                            ))
+                            .children(crate::channel::format_bar::preview_box(
+                                "right-pane.preview",
+                                self.previewing,
+                                &self.composer,
+                                cx,
+                            ))
+                            .children(crate::slash::error_line(
+                                "right-pane.command-error",
+                                self.slash.error(),
+                                cx,
+                            ))
+                            .child(
+                                Composer::new(&self.composer)
+                                    .max_height(self.composer_cap)
+                                    .rounded(theme.radius.lg)
+                                    .when(
+                                        !crate::priority::Features::read(cx).no_attachments,
+                                        |composer| {
+                                            composer.child(style::tipped(
+                                                "right-pane.attach.tip",
+                                                actions::tooltip_text(
+                                                    &t!("pane-attach"),
+                                                    "Upload files", // i18n-ignore: the shortcut table's action name
+                                                ),
+                                                tool(
+                                                    "right-pane.attach",
+                                                    t!("pane-attach"),
+                                                    LucideIcon::Plus,
+                                                )
+                                                .on_click(cx.listener(|this, _, window, cx| {
+                                                    this.choose_files(window, cx)
+                                                })),
+                                            ))
+                                        },
+                                    )
+                                    // Not on a phone, as in the channel.
+                                    .when(!gpui_kit::is_mobile(), |composer| {
+                                        composer
+                                            // The channel composer's formats, so a reply
+                                            // writes the same way (#683).
+                                            .child(format_tool(
+                                                "right-pane.bold",
+                                                t!("chan-bold"),
+                                                "Bold", // i18n-ignore: the shortcut table's action name
+                                                LucideIcon::Bold,
+                                                ("**", "**"),
+                                            ))
+                                            .child(format_tool(
+                                                "right-pane.italic",
+                                                t!("chan-italic"),
+                                                "Italic", // i18n-ignore: the shortcut table's action name
+                                                LucideIcon::Italic,
+                                                ("_", "_"),
+                                            ))
+                                            .child(format_tool(
+                                                "right-pane.code",
+                                                t!("chan-code"),
+                                                "Inline code", // i18n-ignore: the shortcut table's action name
+                                                LucideIcon::Code,
+                                                ("`", "`"),
+                                            ))
+                                            .child(style::tipped(
+                                                "right-pane.formatting.tip",
+                                                actions::tooltip_text(
+                                                    &if format_bar {
+                                                        t!("chan-hide-formatting")
+                                                    } else {
+                                                        t!("chan-show-formatting")
+                                                    },
+                                                    "Formatting bar", // i18n-ignore: the shortcut table's action name
+                                                ),
+                                                tool(
+                                                    "right-pane.formatting",
+                                                    if format_bar {
+                                                        t!("chan-hide-formatting")
+                                                    } else {
+                                                        t!("chan-show-formatting")
+                                                    },
+                                                    LucideIcon::Type,
+                                                )
+                                                .variant(if format_bar {
+                                                    ButtonVariant::Secondary
+                                                } else {
+                                                    ButtonVariant::Ghost
+                                                })
+                                                .on_click(|_, _, cx| {
+                                                    crate::channel::format_bar::toggle_format_bar(
+                                                        cx,
+                                                    )
+                                                }),
+                                            ))
+                                            .child(style::tipped(
+                                                "right-pane.preview.tip",
+                                                actions::tooltip_text(
+                                                    &t!("chan-preview"),
+                                                    "Preview message", // i18n-ignore: the key binding's name
+                                                ),
+                                                tool(
+                                                    "right-pane.preview",
+                                                    t!("chan-preview"),
+                                                    LucideIcon::Eye,
+                                                )
+                                                .variant(if self.previewing {
+                                                    ButtonVariant::Secondary
+                                                } else {
+                                                    ButtonVariant::Ghost
+                                                })
+                                                .on_click(|_, window, cx| {
+                                                    window.dispatch_action(
+                                                        Box::new(actions::TogglePreview),
+                                                        cx,
+                                                    )
+                                                }),
+                                            ))
                                     })
-                                    .on_click(|_, _, cx| {
-                                        crate::channel::format_bar::toggle_format_bar(cx)
-                                    }),
-                                ))
-                                .child(style::tipped(
-                                    "right-pane.preview.tip",
-                                    actions::tooltip_text(&t!("chan-preview"), "Preview message"),
-                                    tool("right-pane.preview", t!("chan-preview"), LucideIcon::Eye)
-                                        .variant(if self.previewing {
-                                            ButtonVariant::Secondary
-                                        } else {
-                                            ButtonVariant::Ghost
-                                        })
-                                        .on_click(|_, window, cx| {
-                                            window.dispatch_action(
-                                                Box::new(actions::TogglePreview),
-                                                cx,
-                                            )
-                                        }),
-                                ))
-                                .when(show_emoji, |row| row.child(emoji_popover))
-                                .child(div().flex_1())
-                                .children(self.schedule_button(cx))
-                                .child(style::tipped(
-                                    "right-pane.send.tip",
-                                    actions::send_tooltip(&t!("pane-reply"), send_on),
-                                    send,
-                                )),
-                        ),
-                ),
+                                    .when(show_emoji, |row| row.child(emoji_popover))
+                                    .child(div().flex_1())
+                                    .children(self.schedule_button(cx))
+                                    .child(style::tipped(
+                                        "right-pane.send.tip",
+                                        actions::send_tooltip(&t!("pane-reply"), send_on),
+                                        send,
+                                    )),
+                            ),
+                    )
+                }
             })
             .child(crate::channel::typing_line(&self.typing, cx))
             .children(overlay)

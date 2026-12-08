@@ -296,7 +296,8 @@ pub(crate) fn format_row(
     heading: &Entity<MenuState>,
     cx: &App,
 ) -> Option<impl IntoElement + use<>> {
-    if !SettingsStore::global(cx).read(cx).get().format_bar {
+    // Never on a phone, where the keyboard needs the room.
+    if !SettingsStore::global(cx).read(cx).get().format_bar || gpui_kit::is_mobile() {
         return None;
     }
     let theme = UiTheme::read(cx).clone();
