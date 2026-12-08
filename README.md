@@ -36,7 +36,7 @@ switches channels without a spinner, and keeps working offline.
 | **macOS** 13 or later, Apple silicon and Intel | `Matty-<version>.dmg` from [Releases](https://github.com/karyalabs/matty/releases). Signed and notarized, and it updates itself. |
 | **Linux** x86_64 | `.deb`, `.rpm`, AppImage or tarball from [Releases](https://github.com/karyalabs/matty/releases). |
 | **Nix, NixOS** x86_64 | `nix run github:karyalabs/matty`, or add the flake to your system ([docs/nix.md](docs/nix.md)). |
-| **Windows** x86_64 | The `.msi` from [Releases](https://github.com/karyalabs/matty/releases). It installs for you alone, with no administrator prompt. |
+| **Windows** x86_64 (preview) | The `.msi` from [Releases](https://github.com/karyalabs/matty/releases). It installs for you alone, with no administrator prompt. Windows is a preview: it is not code signed, and fewer people have tested it. |
 | **Web** | <https://karyalabs.dev/matty/app/> for your own server, after a one-time [server setting](docs/web.md#what-the-server-needs). |
 | **Just looking** | <https://demo.karyalabs.dev/matty/> opens a sample workspace in your browser. No account, no server. |
 
@@ -195,9 +195,11 @@ It is maintained by the community at
 release; [docs/nix.md](docs/nix.md) covers installing it with
 `nix profile` or a NixOS or Home Manager flake, and how updates work there.
 
-**Windows.** Run `Matty-<version>-x86_64.msi`. It is not code signed yet,
-so SmartScreen may warn: choose **More info**, then **Run anyway**. To
-update, run the newer installer.
+**Windows (preview).** Run `Matty-<version>-x86_64.msi`. Windows builds are a
+preview: they are not code signed, so SmartScreen may warn (choose **More
+info**, then **Run anyway**), and they get less testing than macOS and Linux.
+To update, run the newer installer. Please
+[report anything that breaks](https://github.com/karyalabs/matty/issues/new).
 
 **Web.** <https://karyalabs.dev/matty/app/> is the same app compiled to
 WebAssembly. A server admin has to allow that origin once, as
