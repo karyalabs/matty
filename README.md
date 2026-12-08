@@ -198,7 +198,8 @@ release; [docs/nix.md](docs/nix.md) covers installing it with
 **Windows (preview).** Run `Matty-<version>-x86_64.msi`. Windows builds are a
 preview: they are not code signed, so SmartScreen may warn (choose **More
 info**, then **Run anyway**), and they get less testing than macOS and Linux.
-To update, run the newer installer. Please
+Installed from the MSI, Matty updates itself like the Mac app does; from
+0.1.0-beta.35 or earlier, run the newer installer once. Please
 [report anything that breaks](https://github.com/karyalabs/matty/issues/new).
 
 **Web.** <https://karyalabs.dev/matty/app/> is the same app compiled to

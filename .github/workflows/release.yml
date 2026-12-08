@@ -316,7 +316,8 @@ jobs:
           if-no-files-found: error
 
   windows:
-    # The Windows MSI and zip (#215), unsigned.
+    # The Windows MSI and zip (#215), unsigned. The update manifest names
+    # the MSI, so this job runs before publish signs it.
     name: windows x86_64
     needs: plan
     if: needs.plan.outputs.build == 'true'
@@ -344,7 +345,15 @@ jobs:
       - name: Build the installer
         env:
           MATTY_VERSION: ${{ needs.plan.outputs.version }}
+          UPDATE_PUBLIC_KEY: ${{ vars.MATTY_UPDATE_PUBLIC_KEY }}
         run: |
+          # As on macOS, the updater is compiled in only with the public key
+          # that checks manifests; the MSI install then updates itself.
+          if [[ -n "$UPDATE_PUBLIC_KEY" ]]; then
+            export MATTY_UPDATE_PUBLIC_KEY="$UPDATE_PUBLIC_KEY"
+          else
+            echo "::warning::MATTY_UPDATE_PUBLIC_KEY is not set; this build will not update itself"
+          fi
           scripts/windows-package "$MATTY_VERSION"
       - uses: actions/upload-artifact@v4
         with:
