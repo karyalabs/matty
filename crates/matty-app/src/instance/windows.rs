@@ -215,9 +215,14 @@ mod security {
                 lpSecurityDescriptor: descriptor.0,
                 ..Default::default()
             };
+            // No instance limit: the listener opens the next instance while
+            // the one it just connected is still open, and with a limit of
+            // two, an instance not yet closed refused the third with "All
+            // pipe instances are busy" on the Windows CI runner. Only this
+            // user can create instances (the DACL above), and only the first
+            // claims the name.
             ServerOptions::new()
                 .first_pipe_instance(first)
-                .max_instances(2)
                 .reject_remote_clients(true)
                 .create_with_security_attributes_raw(name, (&raw mut attrs).cast())
         }
