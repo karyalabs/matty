@@ -25,6 +25,7 @@ pub mod clock;
 pub mod composer_draft;
 pub mod composer_history;
 pub mod contrast;
+pub mod crash;
 pub mod custom_status;
 pub mod decoded_images;
 pub mod deeplink;
@@ -277,6 +278,7 @@ fn launch(links: async_channel::Receiver<String>, cx: &mut App) {
     // Settings load after this, so their level applies just below.
     let logs = logging::init(logging::default_dir().as_deref(), Default::default());
     tracing::info!(version = VERSION, "matty starting");
+    crash::install();
     i18n::init();
     // Every saved server runs its own engine, each with its own files.
     #[cfg(not(target_family = "wasm"))]
