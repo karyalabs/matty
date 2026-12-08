@@ -3680,7 +3680,7 @@ impl RightPaneView {
                                 "right-pane.pop-out.tip",
                                 actions::tooltip_text(
                                     &t!("pane-open-in-window"),
-                                    "Open in new window",
+                                    "Open in new window", // i18n-ignore: the key binding's name
                                 ),
                                 action(
                                     "right-pane.pop-out",
