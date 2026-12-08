@@ -6459,30 +6459,34 @@ impl ChannelView {
                             ))
                         },
                     )
-                    .child(style::tipped(
-                        "channel.members.tip",
-                        actions::tooltip_text(&t!("chan-members-tip"), "Channel info"),
-                        count(
-                            "channel.members",
-                            t!("chan-members-count", count = channel.members).to_string(),
-                            LucideIcon::Users,
-                            channel.members,
-                            None,
-                        )
-                        .on_click(cx.listener(|_, _, _, cx| cx.emit(ChannelEvent::OpenInfo))),
-                    ))
-                    .child(style::tipped(
-                        "channel.pinned.tip",
-                        t!("chan-pinned-tip"),
-                        count(
-                            "channel.pinned",
-                            t!("chan-pinned-count", count = channel.pinned).to_string(),
-                            LucideIcon::Pin,
-                            channel.pinned,
-                            Some(crate::chrome::Panel::Pinned),
-                        )
-                        .on_click(cx.listener(|_, _, _, cx| cx.emit(ChannelEvent::OpenPinned))),
-                    ))
+                    // On a phone the counts give way to the channel's name;
+                    // Channel info lists members and pins.
+                    .when(!gpui_kit::is_mobile(), |row| {
+                        row.child(style::tipped(
+                            "channel.members.tip",
+                            actions::tooltip_text(&t!("chan-members-tip"), "Channel info"),
+                            count(
+                                "channel.members",
+                                t!("chan-members-count", count = channel.members).to_string(),
+                                LucideIcon::Users,
+                                channel.members,
+                                None,
+                            )
+                            .on_click(cx.listener(|_, _, _, cx| cx.emit(ChannelEvent::OpenInfo))),
+                        ))
+                        .child(style::tipped(
+                            "channel.pinned.tip",
+                            t!("chan-pinned-tip"),
+                            count(
+                                "channel.pinned",
+                                t!("chan-pinned-count", count = channel.pinned).to_string(),
+                                LucideIcon::Pin,
+                                channel.pinned,
+                                Some(crate::chrome::Panel::Pinned),
+                            )
+                            .on_click(cx.listener(|_, _, _, cx| cx.emit(ChannelEvent::OpenPinned))),
+                        ))
+                    })
                     // Channel files, as Mattermost's header has them.
                     .child(style::tipped(
                         "channel.files.tip",

@@ -156,10 +156,11 @@ impl<W: Write> Drop for RedactingWriter<W> {
     }
 }
 
-/// The OS's log directory for Matty: `~/Library/Logs/Matty` on macOS, the
-/// local app data folder on Windows, and the XDG state folder on Linux.
+/// The OS's log directory for Matty: `~/Library/Logs/Matty` on macOS (and in
+/// the app's container on iOS), the local app data folder on Windows, and the
+/// XDG state folder on Linux.
 pub fn default_dir() -> Option<PathBuf> {
-    if cfg!(target_os = "macos") {
+    if cfg!(any(target_os = "macos", target_os = "ios")) {
         dirs::home_dir().map(|home| home.join("Library").join("Logs").join("Matty"))
     } else if cfg!(target_os = "windows") {
         dirs::data_local_dir().map(|dir| dir.join("Matty").join("logs"))
