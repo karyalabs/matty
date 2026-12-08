@@ -66,6 +66,7 @@ pub mod priority;
 pub mod profile;
 pub mod profile_editor;
 pub mod remote_images;
+pub mod report;
 pub mod right_pane;
 pub mod scheduled;
 pub mod secrets;
@@ -306,6 +307,7 @@ fn launch(links: async_channel::Receiver<String>, cx: &mut App) {
     #[cfg(any(target_os = "linux", target_os = "windows"))]
     follow_close_to_tray(&settings, cx);
     actions::bind(cx);
+    report::init(cx);
     #[cfg(not(target_family = "wasm"))]
     menu::init(cx);
     open_main_window(cx);

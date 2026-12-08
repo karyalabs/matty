@@ -21,6 +21,7 @@ account-help-menu = Help
 account-help-shortcuts = Keyboard shortcuts
 account-help-resources = Help resources
 account-help-report = Report a problem
+account-help-report-matty = Report a problem with Matty
 account-help-terms = Terms of use
 account-help-privacy = Privacy policy
 account-sign-out-item = Sign out…

@@ -10,9 +10,10 @@
 //! debug builds only.
 
 use std::borrow::Cow;
+use std::collections::VecDeque;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::sync::LazyLock;
+use std::sync::{LazyLock, Mutex};
 
 use regex::Regex;
 #[cfg(not(target_family = "wasm"))]
@@ -156,6 +157,62 @@ impl<W: Write> Drop for RedactingWriter<W> {
     }
 }
 
+/// Lines [`recent_lines`] keeps, the newest last.
+const RECENT_LINES: usize = 300;
+
+/// The last log lines, already redacted, for a problem report. The web has
+/// no log file to read back, and on the desktop this saves reading one.
+static RECENT: Mutex<VecDeque<String>> = Mutex::new(VecDeque::new());
+
+/// The last log lines written, oldest first, redacted as the log file is.
+pub fn recent_lines() -> Vec<String> {
+    RECENT
+        .lock()
+        .map(|lines| lines.iter().cloned().collect())
+        .unwrap_or_default()
+}
+
+fn remember(line: &str) {
+    // A panic while holding the lock leaves the lines as they were, which
+    // is still the best record of what happened.
+    let mut lines = match RECENT.lock() {
+        Ok(lines) => lines,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    for line in line.lines().filter(|line| !line.trim().is_empty()) {
+        if lines.len() == RECENT_LINES {
+            lines.pop_front();
+        }
+        lines.push_back(line.to_owned());
+    }
+}
+
+/// Collects one event's line and keeps it in [`RECENT`] when dropped.
+#[derive(Default)]
+struct Recent(Vec<u8>);
+
+impl Write for Recent {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        if !self.0.is_empty() {
+            remember(&String::from_utf8_lossy(&self.0));
+            self.0.clear();
+        }
+        Ok(())
+    }
+}
+
+impl Drop for Recent {
+    fn drop(&mut self) {
+        // Writes to memory only; nothing can fail.
+        let _ = self.flush();
+    }
+}
+
 /// The OS's log directory for Matty: `~/Library/Logs/Matty` on macOS, the
 /// local app data folder on Windows, and the XDG state folder on Linux.
 pub fn default_dir() -> Option<PathBuf> {
@@ -241,10 +298,15 @@ pub fn init(dir: Option<&Path>, level: LogLevel) -> Option<LevelHandle> {
             .with_timer(clock())
             .with_writer(Redacting::new(stderr, enabled))
     });
+    let to_memory = fmt::layer()
+        .with_ansi(false)
+        .with_timer(clock())
+        .with_writer(Redacting::new(Recent::default, enabled));
     tracing_subscriber::registry()
         .with(filter)
         .with(to_file)
         .with(to_stderr)
+        .with(to_memory)
         .try_init()
         .ok()?;
     if let Some(failure) = failure {
@@ -385,6 +447,17 @@ mod tests {
     fn handles_escaped_quotes_in_redacted_values() {
         let line = r#"INFO post msg="she said \"hi\" twice" id=1"#;
         assert_eq!(redact(line), "INFO post msg=[redacted] id=1");
+    }
+
+    #[test]
+    fn recent_lines_keep_the_newest() {
+        for number in 0..RECENT_LINES + 5 {
+            remember(&format!("line {number}\n"));
+        }
+        let lines = recent_lines();
+        assert_eq!(lines.len(), RECENT_LINES);
+        assert_eq!(lines.last().unwrap(), &format!("line {}", RECENT_LINES + 4));
+        assert_eq!(lines[0], "line 5");
     }
 
     #[test]
