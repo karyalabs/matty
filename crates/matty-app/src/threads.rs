@@ -512,22 +512,28 @@ impl ThreadsView {
                 },
             ),
             emit(
-                "threads.row.open-in-window",
-                t!("threads-open-in-window"),
-                ThreadsEvent::OpenInWindow {
+                "threads.row.copy-link",
+                t!("threads-copy-link"),
+                ThreadsEvent::CopyLink {
                     channel: channel.clone(),
                     root: root.clone(),
                 },
             ),
-            emit(
-                "threads.row.copy-link",
-                t!("threads-copy-link"),
-                ThreadsEvent::CopyLink {
-                    channel,
-                    root: root.clone(),
-                },
-            ),
         ];
+        // A phone has one window.
+        if !gpui_kit::is_mobile() {
+            items.insert(
+                1,
+                emit(
+                    "threads.row.open-in-window",
+                    t!("threads-open-in-window"),
+                    ThreadsEvent::OpenInWindow {
+                        channel: channel.clone(),
+                        root: root.clone(),
+                    },
+                ),
+            );
+        }
         items.push(if row.summary.unread() {
             emit(
                 "threads.row.read",

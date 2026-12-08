@@ -46,7 +46,7 @@ use crate::ui::{
     select::SelectState,
     theme::{UiTheme, transition_value},
     title_bar::TitleBar,
-    toast::{Notice, ToastState},
+    toast::{Notice, ToastPlacement, ToastState},
 };
 
 /// Channel info loads the member list as it opens up to this many members.
@@ -934,7 +934,17 @@ impl MainWindow {
                 })
             }))
         });
-        let toasts = cx.new(ToastState::new);
+        let toasts = cx.new(|cx| {
+            let mut toasts = ToastState::new(cx);
+            // On a phone the bottom is the composer and the keyboard, so
+            // toasts drop from the top, under the status bar.
+            if gpui_kit::is_mobile() {
+                let space = UiTheme::read(cx).space(2.);
+                toasts.set_placement(ToastPlacement::TopCenter, cx);
+                toasts.set_inset(space * 2., window.insets().effective().top + space, cx);
+            }
+            toasts
+        });
         let updater = crate::updater::UpdatePrompt::start(toasts.clone(), window, cx);
         let drafts_model = if crate::preview::enabled() {
             crate::preview::drafts()
@@ -3594,7 +3604,8 @@ impl MainWindow {
     /// unless they picked one by hand, as the official clients do (#1016):
     /// others see the user's local time from it.
     fn send_device_zone(&mut self) {
-        if self.zone_checked {
+        // The demo has no server to tell, and the refusal would toast.
+        if self.zone_checked || crate::demo() {
             return;
         }
         let Some(live) = &self.live else {
