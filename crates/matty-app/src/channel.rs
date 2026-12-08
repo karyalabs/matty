@@ -2,6 +2,7 @@
 //! view draws a [`ChannelModel`] that sync will fill; until then it shows
 //! the empty state, or the preview fixtures with `MATTY_PREVIEW=1`.
 
+mod find;
 pub(crate) mod format_bar;
 mod outgoing;
 mod slash;
@@ -2043,6 +2044,8 @@ pub struct ChannelView {
     read_positions: HashMap<SharedString, (SharedString, Pixels)>,
     /// The open channel's place to go back to, once its post is loaded.
     restore_position: Option<(SharedString, Pixels)>,
+    /// Find in channel's bar, while open.
+    find: Option<find::FindBar>,
     /// Redraws revealed burn-on-read posts' countdowns.
     burn_ticker: crate::burn::Ticker,
     /// The messages, drawn as a view of their own so that typing, which
@@ -2760,6 +2763,7 @@ impl ChannelView {
             list,
             read_positions: HashMap::new(),
             restore_position: None,
+            find: None,
             heading_menu: format_bar::heading_menu(&composer, cx),
             composer,
             menu,
@@ -2870,6 +2874,7 @@ impl ChannelView {
         );
         let switched = model.as_ref().map(|m| &m.id) != self.model.as_ref().map(|m| &m.id);
         if switched {
+            self.find = None;
             self.remember_position(cx);
             self.restore_position = model
                 .as_ref()
@@ -8129,8 +8134,13 @@ impl Render for ChannelView {
             .bg(theme.colors.background)
             // Escape ends an edit or a selection first; only then does it
             // reach the window, which marks the channel read (#147).
+            .on_action(cx.listener(|this, _: &actions::FindInChannel, window, cx| {
+                this.open_find(window, cx)
+            }))
             .on_action(cx.listener(|this, _: &MarkChannelRead, window, cx| {
-                if this.editing.is_some() {
+                if this.find.is_some() {
+                    this.close_find(window, cx);
+                } else if this.editing.is_some() {
                     this.cancel_edit(window, cx);
                 } else if this.selection.is_some() {
                     this.select_row(None, window, cx);
@@ -8175,6 +8185,7 @@ impl Render for ChannelView {
             .when(self.bookmarks.read(cx).shows(&channel.id), |view| {
                 view.child(self.bookmarks.clone())
             })
+            .children(self.find_bar(cx))
             .child(div().flex_1().min_h_0().child(body))
             .map(|view| {
                 if channel.archived

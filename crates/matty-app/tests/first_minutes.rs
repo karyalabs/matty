@@ -430,3 +430,42 @@ fn the_command_palette_runs_a_command_and_returns_to_the_composer(cx: &mut TestA
     settle(&mut cx);
     assert_eq!(message(&mut cx), "hi!");
 }
+
+/// Cmd/Ctrl+Alt+F opens find in channel; typing finds, Enter steps to the
+/// next older match, and Escape closes it and hands focus back to the
+/// composer.
+#[gpui_kit::test]
+fn find_in_channel_opens_finds_and_closes_with_the_keyboard(cx: &mut TestAppContext) {
+    let mut cx = open(cx);
+    let keys = match Platform::current() {
+        Platform::MacOs => "cmd-alt-f",
+        Platform::Other => "ctrl-alt-f",
+    };
+    cx.simulate_keystrokes(keys);
+    settle(&mut cx);
+    assert!(find_open(&mut cx), "the find bar opened");
+    // The field takes focus on a frame a test window never asks for.
+    click(&mut cx, "Find in this channel");
+    cx.simulate_input("design");
+    settle(&mut cx);
+    assert!(
+        find(&mut cx, "1 of 2").is_some(),
+        "two matches, the newest shown"
+    );
+    cx.simulate_keystrokes("enter");
+    settle(&mut cx);
+    assert!(
+        find(&mut cx, "2 of 2").is_some(),
+        "Enter went to the older one"
+    );
+    cx.simulate_keystrokes("escape");
+    settle(&mut cx);
+    assert!(!find_open(&mut cx), "Escape closed it");
+    cx.simulate_input("hi");
+    settle(&mut cx);
+    assert_eq!(message(&mut cx), "hi");
+}
+
+fn find_open(cx: &mut VisualTestContext) -> bool {
+    find(cx, "Find in this channel").is_some()
+}

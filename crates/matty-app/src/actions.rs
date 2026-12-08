@@ -26,6 +26,8 @@ gpui_kit::actions!(
         Search,
         /// Focus search when focus is not in a text field. (Slack)
         FocusSearch,
+        /// Find text in the open channel's loaded messages. (Matty)
+        FindInChannel,
         /// Go to the previous channel in the sidebar. (MM)
         PreviousChannel,
         /// Go to the next channel in the sidebar. (MM)
@@ -365,6 +367,7 @@ impl Binding {
             | "Create channel"
             | "Search"
             | "Focus search"
+            | "Find in channel"
             | "Previous channel"
             | "Next channel"
             | "Previous unread channel"
@@ -606,6 +609,13 @@ pub fn bindings() -> Vec<Binding> {
             Some(NOT_TYPING),
             "cmd-f",
             "ctrl-f"
+        ),
+        row!(
+            "Find in channel",
+            FindInChannel,
+            main,
+            "cmd-alt-f",
+            "ctrl-alt-f"
         ),
         row!(
             "Previous channel",
@@ -1273,7 +1283,7 @@ mod tests {
         names.sort_unstable();
         names.dedup();
         assert_eq!(names.len(), count, "an action appears in two rows");
-        assert_eq!(count, 59);
+        assert_eq!(count, 60);
     }
 
     #[test]

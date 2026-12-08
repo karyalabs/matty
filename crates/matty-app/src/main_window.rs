@@ -7428,6 +7428,11 @@ impl Render for MainWindow {
             )
             // From anywhere outside the channel view, such as the sidebar
             // or right after sign-in.
+            // From the channel view this never arrives: it opens its own.
+            .on_action(cx.listener(|this, _: &actions::FindInChannel, window, cx| {
+                this.channel
+                    .update(cx, |view, cx| view.open_find(window, cx))
+            }))
             .on_action(cx.listener(|this, _: &FocusComposer, window, cx| {
                 this.focus_composer_in_pane(window, cx)
             }))

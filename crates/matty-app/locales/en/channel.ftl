@@ -345,3 +345,12 @@ mute-for-tomorrow = Until tomorrow
 mute-for-ever = Until I unmute it
 mute-until-today = until { $time }
 mute-until-tomorrow = until tomorrow, { $time }
+
+## Find in channel (Cmd/Ctrl+Alt+F)
+chan-find-placeholder = Find in this channel
+chan-find-label = Find in this channel
+chan-find-none = No matches
+chan-find-count = { $current } of { $count }
+chan-find-older = Older match
+chan-find-newer = Newer match
+chan-find-close = Close find
