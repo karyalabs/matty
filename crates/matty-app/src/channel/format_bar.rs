@@ -164,6 +164,85 @@ pub(crate) fn format_lines(
     (start..end, text, after)
 }
 
+/// After a newline typed at `cursor` in `value`, the edit that continues
+/// the list or quote on the line above, as Slack, Discord and GitHub do:
+/// the next item's marker, or, under an item left empty, that marker taken
+/// away to end the list. The range to replace and its text. Lines in a code
+/// block are left as typed.
+pub(crate) fn continue_list(value: &str, cursor: usize) -> Option<(Range<usize>, String)> {
+    let before = value.get(..cursor)?.strip_suffix('\n')?;
+    let line_start = before.rfind('\n').map_or(0, |at| at + 1);
+    if before[..line_start]
+        .lines()
+        .filter(|line| line.trim_start().starts_with("```"))
+        .count()
+        % 2
+        == 1
+    {
+        return None;
+    }
+    let line = &before[line_start..];
+    let indent = line.len() - line.trim_start_matches([' ', '\t']).len();
+    let (marker, rest) = list_marker(&line[indent..])?;
+    let after = value[cursor..].split('\n').next().unwrap_or_default();
+    // Enter at the start of an item's text moves it to a new item; only
+    // a newline under a really empty item ends the list.
+    if rest.trim().is_empty() && after.trim().is_empty() {
+        // An empty item ends the list: its marker goes, and its line stays
+        // blank, so the text after is not read as part of the last item.
+        return Some((line_start..line_start + line.len(), String::new()));
+    }
+    let next = match marker {
+        Marker::Number(number, delimiter) => format!("{}{delimiter} ", number + 1),
+        Marker::Fixed(fixed) => fixed.to_string(),
+    };
+    Some((cursor..cursor, format!("{}{next}", &line[..indent])))
+}
+
+enum Marker<'a> {
+    Number(u64, char),
+    /// Repeats as it is: a bullet, a task box (left unticked) or a quote.
+    Fixed(&'a str),
+}
+
+/// The list or quote marker `line` starts with, and the text after it.
+fn list_marker(line: &str) -> Option<(Marker<'_>, &str)> {
+    for bullet in ["- ", "* ", "+ "] {
+        if let Some(rest) = line.strip_prefix(bullet) {
+            for task in ["[ ] ", "[x] ", "[X] "] {
+                if let Some(rest) = rest.strip_prefix(task) {
+                    let fixed = &line[..bullet.len()];
+                    return Some((Marker::Fixed(task_marker(fixed)), rest));
+                }
+            }
+            return Some((Marker::Fixed(&line[..bullet.len()]), rest));
+        }
+    }
+    if let Some(rest) = line.strip_prefix("> ") {
+        return Some((Marker::Fixed("> "), rest));
+    }
+    let digits = line.chars().take_while(char::is_ascii_digit).count();
+    if digits == 0 || digits > 9 {
+        return None;
+    }
+    let delimiter = line[digits..]
+        .chars()
+        .next()
+        .filter(|c| *c == '.' || *c == ')')?;
+    let rest = line[digits + 1..].strip_prefix(' ')?;
+    let number = line[..digits].parse().ok()?;
+    Some((Marker::Number(number, delimiter), rest))
+}
+
+/// The next task's marker after a task under `bullet`: always unticked.
+fn task_marker(bullet: &str) -> &'static str {
+    match bullet {
+        "* " => "* [ ] ",
+        "+ " => "+ [ ] ",
+        _ => "- [ ] ",
+    }
+}
+
 /// The whole lines `selection` touches in `value`: their range.
 fn line_range(value: &str, selection: &Range<usize>) -> Range<usize> {
     let start = value[..selection.start.min(value.len())]
@@ -250,6 +329,30 @@ pub(crate) fn toggle_lines(
         input.set_selected_range(range, cx);
         input.replace(text, window, cx);
         input.set_selected_range(selection.end..selection.end, cx);
+    });
+}
+
+/// Continues the list or quote above the composer's cursor, after a
+/// newline (see `continue_list`).
+pub(crate) fn continue_list_at_cursor(
+    composer: &mut ComposerState,
+    window: &mut Window,
+    cx: &mut Context<ComposerState>,
+) {
+    let selection = composer.selection(cx);
+    if !selection.is_empty() {
+        return;
+    }
+    let value = composer.value(cx);
+    let Some((range, text)) = continue_list(&value, selection.start) else {
+        return;
+    };
+    // Every edit ends at or before the cursor, which stays after it.
+    let cursor = selection.start - range.len() + text.len();
+    composer.input().update(cx, |input, cx| {
+        input.set_selected_range(range, cx);
+        input.replace(text, window, cx);
+        input.set_selected_range(cursor..cursor, cx);
     });
 }
 
@@ -455,6 +558,56 @@ pub(crate) fn toggle_format_bar(cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn continued(value: &str) -> Option<String> {
+        let (range, text) = continue_list(value, value.len())?;
+        let mut out = value.to_string();
+        out.replace_range(range, &text);
+        Some(out)
+    }
+
+    #[test]
+    fn a_newline_continues_lists_and_quotes() {
+        assert_eq!(continued("- milk\n").as_deref(), Some("- milk\n- "));
+        assert_eq!(
+            continued("intro\n  * eggs\n").as_deref(),
+            Some("intro\n  * eggs\n  * ")
+        );
+        assert_eq!(continued("9. nine\n").as_deref(), Some("9. nine\n10. "));
+        assert_eq!(continued("2) two\n").as_deref(), Some("2) two\n3) "));
+        assert_eq!(continued("> said\n").as_deref(), Some("> said\n> "));
+        assert_eq!(
+            continued("- [x] done\n").as_deref(),
+            Some("- [x] done\n- [ ] ")
+        );
+        assert_eq!(continued("plain\n"), None);
+        assert_eq!(continued("-not a list\n"), None);
+        assert_eq!(
+            continued("2026. was\n").as_deref(),
+            Some("2026. was\n2027. ")
+        );
+        assert_eq!(continued("```\n- code\n"), None);
+    }
+
+    #[test]
+    fn a_newline_under_an_empty_item_ends_the_list() {
+        assert_eq!(continued("- milk\n- \n").as_deref(), Some("- milk\n\n"));
+        assert_eq!(continued("1. one\n2. \n").as_deref(), Some("1. one\n\n"));
+    }
+
+    #[test]
+    fn a_newline_before_an_items_text_keeps_both_items() {
+        let value = "- \nmilk";
+        let (range, text) = continue_list(value, 3).expect("an edit");
+        assert_eq!((range, text.as_str()), (3..3, "- "));
+    }
+
+    #[test]
+    fn a_newline_in_the_middle_of_an_item_moves_the_rest_to_a_new_one() {
+        let value = "- milk\neggs";
+        let (range, text) = continue_list(value, 7).expect("an edit");
+        assert_eq!((range, text.as_str()), (7..7, "- "));
+    }
 
     fn apply(value: &str, selection: Range<usize>, format: LineFormat) -> String {
         let (range, text, _) = format_lines(value, selection, format);

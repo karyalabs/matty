@@ -1349,6 +1349,26 @@ pub(crate) fn apply_format(
         });
         return true;
     }
+    let mods = &keystroke.modifiers;
+    // Only a key that makes a newline: a send held back (an @channel
+    // check, an upload) would otherwise gain a marker per press.
+    let newline = mods.shift
+        || !SettingsStore::global(cx)
+            .read(cx)
+            .get()
+            .send_on
+            .submits_on_enter("");
+    if keystroke.key == "enter" && newline && !(mods.control || mods.platform || mods.alt) {
+        // The editor takes the key on: once it has made the newline, the
+        // list goes on from the new line.
+        let composer = composer.clone();
+        window.defer(cx, move |window, cx| {
+            composer.update(cx, |composer, cx| {
+                format_bar::continue_list_at_cursor(composer, window, cx)
+            });
+        });
+        return false;
+    }
     let Some((before, after)) = format_shortcut(keystroke) else {
         return false;
     };
