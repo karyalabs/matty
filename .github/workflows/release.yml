@@ -16,12 +16,12 @@ name: Release
 #   APPLE_NOTARY_KEY_P8         contents of an App Store Connect API key (.p8)
 #   APPLE_NOTARY_KEY_ID         that key's id
 #   APPLE_NOTARY_ISSUER         its issuer id
-#   HOMEBREW_TAP_TOKEN          lets the homebrew job open the cask bump PR
 #   MATTY_UPDATE_SIGNING_KEY    ed25519 private key (PEM) that signs the in-app
 #                               updater's manifest (#180); see scripts/update-manifest
 # Publishing needs the organization secrets KARYA_BOT_APP_ID and
 # KARYA_BOT_PRIVATE_KEY: karya-karta, the Karya bot app, creates the v* tag,
-# since only it may bypass the tag ruleset (docs/org-settings.md).
+# since only it may bypass the tag ruleset (docs/org-settings.md), and bumps
+# the Homebrew cask on karyalabs/homebrew-matty for a stable release.
 # and one repository variable, the public half the app checks against:
 #   MATTY_UPDATE_PUBLIC_KEY     base64 of the 32-byte ed25519 public key
 # Without the key the release carries no update manifest, and without the
@@ -462,6 +462,7 @@ jobs:
           [[ "$PRERELEASE" != true ]] || args+=(--prerelease)
           if [[ "$NOTARIZED" == true ]]; then
             notes="**macOS:** download the DMG, open it and drag Matty to Applications."
+            [[ "$PRERELEASE" == true ]] || notes+=" Or install it with Homebrew: \`brew install --cask karyalabs/matty/matty\`."
           else
             notes="**macOS:** this build is not signed with a Developer ID or notarized. macOS will refuse to open it at first: right-click Matty.app, choose Open, then confirm, or run \`xattr -dr com.apple.quarantine /Applications/Matty.app\`."
           fi
@@ -490,47 +491,54 @@ jobs:
           fi
 
   homebrew:
-    # Opens a pull request on the tap that bumps the cask (#203). Stable
-    # releases only, and only once HOMEBREW_TAP_TOKEN (a token that can push
-    # to karyalabs/homebrew-matty and open pull requests there) is set.
+    # Bumps the cask on the tap (#203) for a stable release. karya-karta, the
+    # Karya bot app, opens the pull request on karyalabs/homebrew-matty and
+    # merges it: the tap has no checks of its own, and the cask is generated
+    # from the SHA256SUMS this release just published.
     name: Homebrew cask bump
     needs: [build, publish]
     if: needs.build.outputs.prerelease == 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    env:
-      HAS_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN != '' }}
     steps:
-      - if: env.HAS_TAP_TOKEN != 'true'
-        run: echo "HOMEBREW_TAP_TOKEN is not set; skipping the cask bump"
-      - if: env.HAS_TAP_TOKEN == 'true'
-        uses: actions/checkout@v4
-      - name: Open the bump pull request
-        if: env.HAS_TAP_TOKEN == 'true'
+      - id: bot
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: ${{ secrets.KARYA_BOT_APP_ID }}
+          private-key: ${{ secrets.KARYA_BOT_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: homebrew-matty
+      - uses: actions/checkout@v4
+      - name: Open and merge the bump pull request
         env:
-          GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          GH_TOKEN: ${{ steps.bot.outputs.token }}
           VERSION: ${{ needs.build.outputs.version }}
           TAP: karyalabs/homebrew-matty
         run: |
           gh release download "v$VERSION" --repo "$GITHUB_REPOSITORY" --pattern SHA256SUMS --dir "$RUNNER_TEMP"
-          gh auth setup-git
           gh repo clone "$TAP" "$RUNNER_TEMP/tap" -- --depth 1
           mkdir -p "$RUNNER_TEMP/tap/Casks"
           scripts/homebrew-cask "$VERSION" "$RUNNER_TEMP/SHA256SUMS" >"$RUNNER_TEMP/tap/Casks/matty.rb"
+          ruby -c "$RUNNER_TEMP/tap/Casks/matty.rb"
           cd "$RUNNER_TEMP/tap"
           if [[ -z "$(git status --porcelain -- Casks/matty.rb)" ]]; then
             echo "The cask is already at $VERSION"
             exit 0
           fi
           branch="matty-$VERSION"
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git config user.name "karya-karta[bot]"
+          git config user.email "karya-karta[bot]@users.noreply.github.com"
+          git remote set-url origin "https://x-access-token:$GH_TOKEN@github.com/$TAP.git"
           git switch -c "$branch"
           git add Casks/matty.rb
           git commit -m "matty $VERSION"
-          git push origin "$branch"
-          gh pr create --repo "$TAP" --head "$branch" --title "matty $VERSION" \
-            --body "Bumps the cask to [Matty $VERSION](https://github.com/$GITHUB_REPOSITORY/releases/tag/v$VERSION)."
+          git push --force origin "$branch"
+          url="$(gh pr list --repo "$TAP" --head "$branch" --state open --json url --jq '.[0].url // ""')"
+          if [[ -z "$url" ]]; then
+            url="$(gh pr create --repo "$TAP" --head "$branch" --title "matty $VERSION" \
+              --body "Bumps the cask to [Matty $VERSION](https://github.com/$GITHUB_REPOSITORY/releases/tag/v$VERSION). The Release workflow generated it from that release's SHA256SUMS.")"
+          fi
+          gh pr merge "$url" --squash --delete-branch
 
   nix:
     # Points the Nix flake (docs/nix.md) at the release just published,
