@@ -6317,28 +6317,31 @@ impl ChannelView {
                                 }
                             }),
                     )
-                    .child(style::tipped(
-                        "channel.star.tip",
-                        favorite_label.clone(),
-                        Button::new("channel.star")
-                            .variant(ButtonVariant::Ghost)
-                            .size(ButtonSize::IconSm)
-                            .aria_label(favorite_label)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                let favorite = this.model.as_ref().is_some_and(|m| !m.favorite);
-                                this.set_favorite(favorite, cx);
-                                cx.emit(ChannelEvent::ToggleFavorite(favorite));
-                            }))
-                            .child(
-                                lucide(LucideIcon::Star)
-                                    .size(scaled(&theme, metrics::ICON_SMALL))
-                                    .text_color(if channel.favorite {
-                                        Palette::read(cx).away
-                                    } else {
-                                        muted
-                                    }),
-                            ),
-                    ))
+                    // On a phone, Favorite, the header and Files are in Channel info.
+                    .when(!gpui_kit::is_mobile(), |row| {
+                        row.child(style::tipped(
+                            "channel.star.tip",
+                            favorite_label.clone(),
+                            Button::new("channel.star")
+                                .variant(ButtonVariant::Ghost)
+                                .size(ButtonSize::IconSm)
+                                .aria_label(favorite_label)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    let favorite = this.model.as_ref().is_some_and(|m| !m.favorite);
+                                    this.set_favorite(favorite, cx);
+                                    cx.emit(ChannelEvent::ToggleFavorite(favorite));
+                                }))
+                                .child(
+                                    lucide(LucideIcon::Star)
+                                        .size(scaled(&theme, metrics::ICON_SMALL))
+                                        .text_color(if channel.favorite {
+                                            Palette::read(cx).away
+                                        } else {
+                                            muted
+                                        }),
+                                ),
+                        ))
+                    })
                     .children(
                         channel
                             .person
@@ -6346,7 +6349,9 @@ impl ChannelView {
                             .and_then(|person| person_details(person, cx)),
                     )
                     .when(
-                        channel.guests > 0 && !matches!(channel.kind, ChannelKind::Direct { .. }),
+                        channel.guests > 0
+                            && !gpui_kit::is_mobile()
+                            && !matches!(channel.kind, ChannelKind::Direct { .. }),
                         |row| {
                             row.child(
                                 div()
@@ -6370,12 +6375,14 @@ impl ChannelView {
                         channel
                             .header
                             .clone()
+                            .filter(|_| !gpui_kit::is_mobile())
                             .map(|text| self.header_text(&channel.id, text, muted, cx)),
                     )
                     // As in Mattermost: an empty header invites one, for
                     // people who may set it.
                     .when(
                         channel.header.is_none()
+                            && !gpui_kit::is_mobile()
                             && !channel.archived
                             && match channel.kind {
                                 ChannelKind::Public | ChannelKind::Private => channel.rights.edit,
@@ -6488,22 +6495,24 @@ impl ChannelView {
                         ))
                     })
                     // Channel files, as Mattermost's header has them.
-                    .child(style::tipped(
-                        "channel.files.tip",
-                        t!("chan-files-tip"),
-                        if open == Some(crate::chrome::Panel::Files) {
-                            pressed_colors(
-                                Button::new("channel.files")
-                                    .variant(ButtonVariant::Ghost)
-                                    .size(ButtonSize::IconSm)
-                                    .aria_label(t!("chan-files-tip")),
-                                LucideIcon::FileText,
-                            )
-                        } else {
-                            action("channel.files", t!("chan-files-tip"), LucideIcon::FileText)
-                        }
-                        .on_click(cx.listener(|_, _, _, cx| cx.emit(ChannelEvent::OpenFiles))),
-                    ))
+                    .when(!gpui_kit::is_mobile(), |row| {
+                        row.child(style::tipped(
+                            "channel.files.tip",
+                            t!("chan-files-tip"),
+                            if open == Some(crate::chrome::Panel::Files) {
+                                pressed_colors(
+                                    Button::new("channel.files")
+                                        .variant(ButtonVariant::Ghost)
+                                        .size(ButtonSize::IconSm)
+                                        .aria_label(t!("chan-files-tip")),
+                                    LucideIcon::FileText,
+                                )
+                            } else {
+                                action("channel.files", t!("chan-files-tip"), LucideIcon::FileText)
+                            }
+                            .on_click(cx.listener(|_, _, _, cx| cx.emit(ChannelEvent::OpenFiles))),
+                        ))
+                    })
                     .child(style::tipped(
                         "channel.info.tip",
                         actions::tooltip_text(&t!("chan-info"), "Channel info"),
@@ -7721,66 +7730,76 @@ impl ChannelView {
                             ))
                         },
                     )
-                    .child(style::tipped(
-                        "composer.bold.tip",
-                        actions::tooltip_text(&t!("chan-bold"), "Bold"),
-                        tool("composer.bold", t!("chan-bold"), LucideIcon::Bold).on_click(
-                            cx.listener(|this, _, window, cx| this.wrap("**", "**", window, cx)),
-                        ),
-                    ))
-                    .child(style::tipped(
-                        "composer.italic.tip",
-                        actions::tooltip_text(&t!("chan-italic"), "Italic"),
-                        tool("composer.italic", t!("chan-italic"), LucideIcon::Italic).on_click(
-                            cx.listener(|this, _, window, cx| this.wrap("_", "_", window, cx)),
-                        ),
-                    ))
-                    .child(style::tipped(
-                        "composer.code.tip",
-                        actions::tooltip_text(&t!("chan-code"), "Inline code"),
-                        tool("composer.code", t!("chan-code"), LucideIcon::Code).on_click(
-                            cx.listener(|this, _, window, cx| this.wrap("`", "`", window, cx)),
-                        ),
-                    ))
-                    .child(style::tipped(
-                        "composer.formatting.tip",
-                        actions::tooltip_text(
-                            &if format_bar {
-                                t!("chan-hide-formatting")
-                            } else {
-                                t!("chan-show-formatting")
-                            },
-                            "Formatting bar",
-                        ),
-                        tool(
-                            "composer.formatting",
-                            if format_bar {
-                                t!("chan-hide-formatting")
-                            } else {
-                                t!("chan-show-formatting")
-                            },
-                            LucideIcon::Type,
-                        )
-                        .variant(if format_bar {
-                            ButtonVariant::Secondary
-                        } else {
-                            ButtonVariant::Ghost
-                        })
-                        .on_click(|_, _, cx| format_bar::toggle_format_bar(cx)),
-                    ))
-                    .child(style::tipped(
-                        "composer.preview.tip",
-                        actions::tooltip_text(&t!("chan-preview"), "Preview message"),
-                        tool("composer.preview", t!("chan-preview"), LucideIcon::Eye)
-                            .variant(if self.previewing {
-                                ButtonVariant::Secondary
-                            } else {
-                                ButtonVariant::Ghost
-                            })
-                            .on_click(|_, window, cx| {
-                                window.dispatch_action(Box::new(actions::TogglePreview), cx)
-                            }),
-                    ))
+                    // A phone formats with Markdown as typed, and the
+                    // keyboard needs the row's room.
+                    .when(!gpui_kit::is_mobile(), |composer| {
+                        composer
+                            .child(style::tipped(
+                                "composer.bold.tip",
+                                actions::tooltip_text(&t!("chan-bold"), "Bold"),
+                                tool("composer.bold", t!("chan-bold"), LucideIcon::Bold).on_click(
+                                    cx.listener(|this, _, window, cx| {
+                                        this.wrap("**", "**", window, cx)
+                                    }),
+                                ),
+                            ))
+                            .child(style::tipped(
+                                "composer.italic.tip",
+                                actions::tooltip_text(&t!("chan-italic"), "Italic"),
+                                tool("composer.italic", t!("chan-italic"), LucideIcon::Italic)
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.wrap("_", "_", window, cx)
+                                    })),
+                            ))
+                            .child(style::tipped(
+                                "composer.code.tip",
+                                actions::tooltip_text(&t!("chan-code"), "Inline code"),
+                                tool("composer.code", t!("chan-code"), LucideIcon::Code).on_click(
+                                    cx.listener(|this, _, window, cx| {
+                                        this.wrap("`", "`", window, cx)
+                                    }),
+                                ),
+                            ))
+                            .child(style::tipped(
+                                "composer.formatting.tip",
+                                actions::tooltip_text(
+                                    &if format_bar {
+                                        t!("chan-hide-formatting")
+                                    } else {
+                                        t!("chan-show-formatting")
+                                    },
+                                    "Formatting bar",
+                                ),
+                                tool(
+                                    "composer.formatting",
+                                    if format_bar {
+                                        t!("chan-hide-formatting")
+                                    } else {
+                                        t!("chan-show-formatting")
+                                    },
+                                    LucideIcon::Type,
+                                )
+                                .variant(if format_bar {
+                                    ButtonVariant::Secondary
+                                } else {
+                                    ButtonVariant::Ghost
+                                })
+                                .on_click(|_, _, cx| format_bar::toggle_format_bar(cx)),
+                            ))
+                            .child(style::tipped(
+                                "composer.preview.tip",
+                                actions::tooltip_text(&t!("chan-preview"), "Preview message"),
+                                tool("composer.preview", t!("chan-preview"), LucideIcon::Eye)
+                                    .variant(if self.previewing {
+                                        ButtonVariant::Secondary
+                                    } else {
+                                        ButtonVariant::Ghost
+                                    })
+                                    .on_click(|_, window, cx| {
+                                        window.dispatch_action(Box::new(actions::TogglePreview), cx)
+                                    }),
+                            ))
+                    })
                     .when(show_emoji, |row| row.child(emoji_popover))
                     .child(style::tipped(
                         "composer.mention.tip",
