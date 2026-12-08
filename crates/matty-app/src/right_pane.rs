@@ -3895,8 +3895,8 @@ impl RightPaneView {
             cx,
         )
         // The hover toolbar is built only for the hovered or selected row
-        // (#674).
-        .when(in_thread, |row| {
+        // (#674). A phone has no hover: a long press opens the row's menu.
+        .when(in_thread && !gpui_kit::is_mobile(), |row| {
             let (view, post) = (view.clone(), post.clone());
             row.actions_with(move |_, cx| post_row::hover_actions(&view, &post, Vec::new(), cx))
         })

@@ -83,6 +83,7 @@ pub mod team_members;
 pub mod team_settings;
 pub mod teams;
 pub mod threads;
+mod touch;
 pub mod transcript;
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 pub mod tray;

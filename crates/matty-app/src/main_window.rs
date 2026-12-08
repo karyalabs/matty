@@ -7236,6 +7236,7 @@ impl Render for MainWindow {
                     .pr(insets.right)
                     .pb(insets.bottom)
                     .pl(insets.left)
+                    .child(crate::touch::long_press_as_right_click())
             })
             // Signed in, the sidebar and the pane headers are the window's
             // top edge (spec §1); the sign-in card keeps a bar for the
