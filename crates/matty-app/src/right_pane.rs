@@ -3306,11 +3306,13 @@ impl RightPaneView {
             Vec::new()
         };
         let copy_items = [
-            MenuItem::new("thread.context.copy", t!("pane-copy-text"))
-                .shortcut("c")
-                .on_click(move |_, _, cx| {
-                    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(plain_text(&body)))
-                }),
+            crate::channel::with_key(
+                MenuItem::new("thread.context.copy", t!("pane-copy-text")),
+                "c",
+            )
+            .on_click(move |_, _, cx| {
+                cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(plain_text(&body)))
+            }),
             MenuItem::new("thread.context.copy-markdown", t!("pane-copy-markdown")).on_click(
                 move |_, _, cx| {
                     cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
@@ -3361,11 +3363,13 @@ impl RightPaneView {
             if quote && crate::channel::quotable(post) {
                 let (view, id) = (view.clone(), id.clone());
                 items.push(
-                    MenuItem::new("thread.context.quote", t!("chan-quote"))
-                        .shortcut("q")
-                        .on_click(move |_, window, cx| {
-                            view.update(cx, |this, cx| this.quote(&id, window, cx)).ok();
-                        }),
+                    crate::channel::with_key(
+                        MenuItem::new("thread.context.quote", t!("chan-quote")),
+                        "q",
+                    )
+                    .on_click(move |_, window, cx| {
+                        view.update(cx, |this, cx| this.quote(&id, window, cx)).ok();
+                    }),
                 );
             }
             items.extend([emit(
@@ -3464,13 +3468,15 @@ impl RightPaneView {
         {
             let (edit_view, edit_id) = (view.clone(), post.id.clone());
             items.push(
-                MenuItem::new("thread.context.edit", t!("pane-edit"))
-                    .shortcut("e")
-                    .on_click(move |_, window, cx| {
-                        edit_view
-                            .update(cx, |this, cx| this.start_edit(edit_id.clone(), window, cx))
-                            .ok();
-                    }),
+                crate::channel::with_key(
+                    MenuItem::new("thread.context.edit", t!("pane-edit")),
+                    "e",
+                )
+                .on_click(move |_, window, cx| {
+                    edit_view
+                        .update(cx, |this, cx| this.start_edit(edit_id.clone(), window, cx))
+                        .ok();
+                }),
             );
         }
         if sent {
@@ -3479,16 +3485,18 @@ impl RightPaneView {
         if own_sent {
             let (delete_view, delete_id) = (view.clone(), post.id.clone());
             items.push(
-                MenuItem::new("thread.context.delete", t!("pane-delete"))
-                    .shortcut("delete")
-                    .destructive()
-                    .on_click(move |_, window, cx| {
-                        delete_view
-                            .update(cx, |this, cx| {
-                                this.ask_discard(delete_id.clone(), window, cx)
-                            })
-                            .ok();
-                    }),
+                crate::channel::with_key(
+                    MenuItem::new("thread.context.delete", t!("pane-delete")),
+                    "delete",
+                )
+                .destructive()
+                .on_click(move |_, window, cx| {
+                    delete_view
+                        .update(cx, |this, cx| {
+                            this.ask_discard(delete_id.clone(), window, cx)
+                        })
+                        .ok();
+                }),
             );
         }
         let (edit_view, edit_id) = (view.clone(), post.id.clone());

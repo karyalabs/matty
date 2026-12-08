@@ -227,7 +227,12 @@ pub(crate) fn now_ms() -> i64 {
 /// The single key [`ChannelView::selection_key`] gives a message menu item,
 /// shown beside it as the web app's menu does; the open menu runs the item
 /// when it is pressed.
+///
+/// None on a phone: it has no keys to press, and the hints crowd the menu.
 pub(crate) fn menu_key(name: &str) -> Option<&'static str> {
+    if gpui_kit::is_mobile() {
+        return None;
+    }
     Some(match name {
         "reply" => "r",
         "edit" => "e",
@@ -304,6 +309,15 @@ pub(crate) fn queued_marker(theme: &UiTheme) -> impl IntoElement + use<> {
 /// What a message copies before its text when a selection spans several
 /// messages (#108): "Ada [12:24]: ", so each message reads as one line.
 /// The clock time, even while the post is still sending.
+/// Shows `key` beside a menu item, except on a phone, like [`menu_key`].
+pub(crate) fn with_key(item: MenuItem, key: &'static str) -> MenuItem {
+    if gpui_kit::is_mobile() {
+        item
+    } else {
+        item.shortcut(key)
+    }
+}
+
 pub(crate) fn copy_prefix(post: &Post, cx: &App) -> String {
     copy_line(&post.author, &ClockFormat::current(cx).format(post.time))
 }
@@ -5304,20 +5318,21 @@ impl ChannelView {
         let reply_id = post.thread_root();
         let window_id = post.thread_root();
         let react_id = id.clone();
-        let mut items = vec![
-            act(
-                "reply",
-                t!("chan-reply-in-thread"),
-                Box::new(move |_, _, cx| cx.emit(ChannelEvent::OpenThread(reply_id.clone()))),
-            ),
-            act(
+        let mut items = vec![act(
+            "reply",
+            t!("chan-reply-in-thread"),
+            Box::new(move |_, _, cx| cx.emit(ChannelEvent::OpenThread(reply_id.clone()))),
+        )];
+        // A phone has one window.
+        if !gpui_kit::is_mobile() {
+            items.push(act(
                 "thread-window",
                 t!("chan-thread-window"),
                 Box::new(move |_, _, cx| {
                     cx.emit(ChannelEvent::OpenThreadWindow(window_id.clone()))
                 }),
-            ),
-        ];
+            ));
+        }
         if rights.react && crate::priority::Features::read(cx).can_react_anew(post.reactions.len())
         {
             // The picker opens where the menu was, not at the composer.
