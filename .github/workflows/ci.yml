@@ -17,7 +17,8 @@ name: CI
 #   queue: master already checked that tree and Release builds it.
 #
 # A label pulls more into a pull request: `tests`, `web`, `macos` (tests and
-# the universal bundle), `linux` (packages), `windows`, `integration`, or
+# the universal bundle), `ios` (the iPhone simulator build), `linux`
+# (packages), `windows`, `integration`, or
 # `full-ci` for all of them. Use the narrowest one. Linux and macOS jobs run
 # on Karya's self-hosted runners when the organization variables
 # KARYA_LINUX_RUNNER and KARYA_MACOS_RUNNER (or the older repository
@@ -41,7 +42,7 @@ concurrency:
   group: >-
     ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}${{
     github.event.action == 'labeled' &&
-    !contains(fromJSON('["tests","web","macos","linux","windows","integration","full-ci"]'), github.event.label.name) &&
+    !contains(fromJSON('["tests","web","macos","ios","linux","windows","integration","full-ci"]'), github.event.label.name) &&
     format('-label-{0}', github.run_id) || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
@@ -69,6 +70,7 @@ jobs:
       macos: ${{ steps.plan.outputs.macos }}
       macos-tests: ${{ steps.plan.outputs.macos-tests }}
       macos-release: ${{ steps.plan.outputs.macos-release }}
+      ios: ${{ steps.plan.outputs.ios }}
       universal: ${{ steps.plan.outputs.universal }}
       linux-package: ${{ steps.plan.outputs.linux-package }}
       windows: ${{ steps.plan.outputs.windows }}
@@ -238,7 +240,7 @@ jobs:
           WINDOWS: ${{ steps.filter.outputs.windows }}
           WINDOWS_PACKAGE: ${{ steps.filter.outputs.windows-package }}
         run: |
-          ci_labels=" tests web macos linux windows integration full-ci "
+          ci_labels=" tests web macos ios linux windows integration full-ci "
           has() { [[ " $LABELS " == *" $1 "* || " $LABELS " == *" full-ci "* ]]; }
           case "$EVENT" in
             pull_request)
@@ -257,7 +259,7 @@ jobs:
             tier=release
           fi
           lint=false tests=false web=false deny=false macos=false macos_tests=false
-          macos_release=false universal=false linux_package=false windows=false
+          macos_release=false universal=false linux_package=false windows=false ios=false
           windows_package=false integration='[]'
           case "$tier" in
             pr)
@@ -267,6 +269,8 @@ jobs:
                 has web && web=true
                 [ "$DEPS" = true ] || has full-ci && deny=true
                 has macos && macos_tests=true universal=true
+                # A dependency change is what breaks the iPhone build.
+                { [ "$DEPS" = true ] || has macos || has ios; } && ios=true
                 has linux && linux_package=true
                 has windows && windows=true windows_package=true
                 has integration && integration='["12.0","10.5"]'
@@ -275,13 +279,13 @@ jobs:
               if [ "$CODE" = true ]; then
                 lint=true tests=true web=true macos=true macos_tests=true
                 integration='["12.0"]'
-                [ "$DEPS" = true ] && deny=true
+                [ "$DEPS" = true ] && deny=true ios=true
                 [ "$PACKAGING" = true ] && universal=true linux_package=true
                 [ "$WINDOWS" = true ] && windows=true
                 [ "$WINDOWS_PACKAGE" = true ] && windows_package=true
               fi ;;
             nightly)
-              deny=true macos=true macos_release=true universal=true
+              deny=true macos=true macos_release=true universal=true ios=true
               linux_package=true windows=true windows_package=true
               integration='["12.0","11.7","10.11","10.5"]' ;;
           esac
@@ -294,6 +298,7 @@ jobs:
             echo "macos=$macos"
             echo "macos-tests=$macos_tests"
             echo "macos-release=$macos_release"
+            echo "ios=$ios"
             echo "universal=$universal"
             echo "linux-package=$linux_package"
             echo "windows=$windows"
@@ -472,6 +477,60 @@ jobs:
           else
             gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"
           fi
+
+  # The iPhone build (#1153): Matty on GPUI's iOS platform for the
+  # simulator, on every dependency change so a GPUI, GPUI Kit or gpuicn bump
+  # that breaks iOS fails here, and nightly. The simulator run is a spike and
+  # may not fail the job yet.
+  ios:
+    needs: changes
+    if: needs.changes.outputs.ios == 'true'
+    runs-on: ${{ fromJSON(needs.changes.outputs.macos-runner) }}
+    concurrency:
+      group: ${{ github.event_name == 'push' && 'ios-master' || format('ios-{0}', github.run_id) }}
+      cancel-in-progress: false
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          clean: ${{ runner.environment != 'self-hosted' }}
+      - uses: karyalabs/.github/actions/self-hosted-prep@v1
+      - uses: karyalabs/.github/actions/rust-toolchain@v1
+      - if: runner.environment == 'github-hosted'
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: ios
+          save-if: ${{ github.ref == 'refs/heads/master' }}
+      - name: Matty builds for the iOS simulator
+        run: scripts/ios-sim
+      - name: Matty opens in the iOS simulator
+        id: simulator
+        continue-on-error: true
+        run: scripts/ios-sim --screenshot "$RUNNER_TEMP/ios/matty-ios.png"
+      # Spike: the app's output and a small copy of the screenshot in the log,
+      # readable where artifact downloads are not.
+      - if: always() && steps.simulator.outcome != 'skipped'
+        continue-on-error: true
+        run: |
+          echo "::group::Matty's output in the simulator"
+          tail -n 200 "$RUNNER_TEMP/ios/matty-ios.log" || true
+          echo "::endgroup::"
+          for shot in "$RUNNER_TEMP"/ios/*.png; do
+            [ -f "$shot" ] || continue
+            sips -Z 640 "$shot" --out "$RUNNER_TEMP/ios-small.png" >/dev/null
+            echo "::group::Screenshot $(basename "$shot"), base64 PNG"
+            base64 -i "$RUNNER_TEMP/ios-small.png"
+            echo "::endgroup::"
+          done
+      - if: always() && steps.simulator.outcome != 'skipped'
+        uses: actions/upload-artifact@v4
+        with:
+          name: matty-ios-simulator
+          path: ${{ runner.temp }}/ios
+          if-no-files-found: warn
+          retention-days: 7
 
   macos-universal:
     # The release bundle (#177): both slices, lipo, Info.plist, ad hoc
@@ -785,7 +844,7 @@ jobs:
   # were skipped on purpose.
   ci:
     if: ${{ !cancelled() }}
-    needs: [changes, linux, web, deny, macos, macos-universal, windows, linux-package, windows-package, integration]
+    needs: [changes, linux, web, deny, macos, ios, macos-universal, windows, linux-package, windows-package, integration]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -803,6 +862,7 @@ jobs:
             web=${{ needs.web.result }}
             deny=${{ needs.deny.result }}
             macos=${{ needs.macos.result }}
+            ios=${{ needs.ios.result }}
             macos-universal=${{ needs.macos-universal.result }}
             windows=${{ needs.windows.result }}
             linux-package=${{ needs.linux-package.result }}
@@ -828,7 +888,7 @@ jobs:
           # On master the jobs with their own concurrency group keep only
           # the newest waiting run, so an older one may be cancelled: the
           # newer run checks the same code. Nothing else may be cancelled.
-          queued=" macos macos-universal windows linux-package windows-package "
+          queued=" macos ios macos-universal windows linux-package windows-package "
           status=0
           for pair in $RESULTS; do
             job="${pair%%=*}" result="${pair#*=}"

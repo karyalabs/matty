@@ -919,22 +919,35 @@ pub fn post_files_with_menu(
     let mut images = Vec::new();
     let mut cards = Vec::new();
     let mut loaded = 0;
+    // A phone's message column is narrower than gpuicn's 360px default box;
+    // the strip would otherwise run off the screen's edge.
+    let phone_box = {
+        let theme = UiTheme::read(cx);
+        (theme.space(64.), theme.space(60.))
+    };
+    let sized = |attachment: Attachment| {
+        if gpui_kit::is_mobile() {
+            attachment.max_size(phone_box.0, phone_box.1)
+        } else {
+            attachment
+        }
+    };
     for file in files {
         let id = ElementId::Name(format!("{prefix}.file.{}", file.id).into());
         match file.shown_as() {
             // Not in the lightbox until its thumbnail arrives, so it takes
             // no lightbox index and opens nothing.
-            Shown::Loading => images.push(
+            Shown::Loading => images.push(sized(
                 Attachment::new(id, file.name.clone())
                     .image(loading_image())
                     .dimensions(file.width, file.height),
-            ),
+            )),
             Shown::Image(image) => {
                 let index = loaded;
                 loaded += 1;
                 let open = on_image.clone();
                 images.push(with_menu(
-                    Attachment::new(id, file.name.clone())
+                    sized(Attachment::new(id, file.name.clone()))
                         .image(image)
                         .dimensions(file.width, file.height)
                         .on_click(move |_, window, cx| {

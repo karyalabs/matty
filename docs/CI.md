@@ -17,6 +17,7 @@ good nightly. A manual run (`workflow_dispatch`) runs the nightly set.
 | `deny` | when a `Cargo.toml`, `Cargo.lock` or `deny.toml` changes | same | always |
 | `web` build | `web` label | always | no |
 | `integration` (live Mattermost) | `integration` label: 12.0, 10.5 | 12.0 | 12.0, 11.7, 10.11, 10.5 |
+| `ios`: simulator build, then open it in a simulator and save a screenshot (that step may fail without failing the job yet) | `ios` or `macos` label, or when a `Cargo.toml` or `Cargo.lock` changes | when a `Cargo.toml` or `Cargo.lock` changes | always |
 | `macos universal bundle` | `macos` label | when the packaging changes | always |
 | `linux packages` (#216) | `linux` label | when the packaging changes | always |
 | `windows`: clippy, tests (#215) | `windows` label | when Windows code changes | always |
