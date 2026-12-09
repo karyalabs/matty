@@ -481,6 +481,7 @@ prefs-reminders-overdue = Due now
 prefs-reminders-when = { $when }
 prefs-reminders-no-text = A message with only files
 prefs-reminders-cancel = Stop waiting
+prefs-reminders-open = Open
 # Names the user gave sidebar rows for themselves (#1593).
 prefs-aliases = Names you gave
 prefs-aliases-none = Right-click a channel or conversation in the sidebar and choose Rename for me… to give it a name only you see.

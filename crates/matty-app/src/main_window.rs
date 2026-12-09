@@ -4550,7 +4550,7 @@ impl MainWindow {
     /// Brings Matty forward on the channel a notification was about, at
     /// its post, or with a thread reply's thread open at the reply; on the
     /// server it came from, switching first if need be (#206).
-    fn open_notification(
+    pub(super) fn open_notification(
         &mut self,
         clicked: matty_notify::Clicked,
         window: &mut Window,

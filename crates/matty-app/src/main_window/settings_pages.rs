@@ -1275,6 +1275,7 @@ impl MainWindow {
         let account = settings.account.as_ref()?.data_key();
         let now = crate::clock::now();
         let clock = crate::settings::ClockFormat::current(cx);
+        let theme = UiTheme::read(cx).clone();
         let mut group = Group::new("preferences.reply-reminders", t!("prefs-reminders"))
             .note(t!("prefs-this-computer"));
         let mut any = false;
@@ -1316,16 +1317,52 @@ impl MainWindow {
                     )
                 })
                 .control(
-                    Button::new(SharedString::from(format!(
-                        "preferences.reply-reminders.{post}.cancel"
-                    )))
-                    .variant(ButtonVariant::Outline)
-                    .size(ButtonSize::Sm)
-                    .label(t!("prefs-reminders-cancel"))
-                    .on_click(move |_, _, cx| {
-                        crate::nudges::cancel(&post, cx);
-                        view.update(cx, |_, cx| cx.notify()).ok();
-                    }),
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(theme.space(2.))
+                        // One still on a pending id has no message to show.
+                        .when(!crate::nudges::unsent(nudge), |buttons| {
+                            let view = view.clone();
+                            let clicked = matty_notify::Clicked {
+                                channel_id: nudge.channel_id.clone(),
+                                post_id: nudge.post_id.clone(),
+                                root_id: if nudge.thread == nudge.post_id {
+                                    String::new()
+                                } else {
+                                    nudge.thread.clone()
+                                },
+                            };
+                            buttons.child(
+                                Button::new(SharedString::from(format!(
+                                    "preferences.reply-reminders.{post}.open"
+                                )))
+                                .variant(ButtonVariant::Outline)
+                                .size(ButtonSize::Sm)
+                                .label(t!("prefs-reminders-open"))
+                                .on_click(move |_, _, cx| {
+                                    let clicked = clicked.clone();
+                                    view.update(cx, |this, cx| {
+                                        this.in_main_window(cx, move |this, window, cx| {
+                                            this.open_notification(clicked, window, cx)
+                                        })
+                                    })
+                                    .ok();
+                                }),
+                            )
+                        })
+                        .child(
+                            Button::new(SharedString::from(format!(
+                                "preferences.reply-reminders.{post}.cancel"
+                            )))
+                            .variant(ButtonVariant::Outline)
+                            .size(ButtonSize::Sm)
+                            .label(t!("prefs-reminders-cancel"))
+                            .on_click(move |_, _, cx| {
+                                crate::nudges::cancel(&post, cx);
+                                view.update(cx, |_, cx| cx.notify()).ok();
+                            }),
+                        ),
                 ),
             );
         }
