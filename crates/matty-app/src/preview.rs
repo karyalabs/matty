@@ -1811,6 +1811,8 @@ pub fn directory() -> Vec<DirectoryChannel> {
         handle: id.into(),
         archived: false,
         private: false,
+        last_viewed_at: None,
+        muted: false,
     };
     vec![
         entry(

@@ -3662,9 +3662,20 @@ impl Live {
                     .filter(|channel| channel.delete_at != 0)
                     .map(|channel| (channel.id.clone(), archived_row(channel)))
                     .collect();
+                // When the user last opened each channel they are in, for
+                // "Not opened lately" (#1514).
+                let viewed: std::collections::HashMap<&str, (i64, bool)> = self
+                    .sections
+                    .values()
+                    .flat_map(|sections| sections.iter())
+                    .flat_map(|section| &section.channels)
+                    .map(|channel| (channel.id.as_str(), (channel.last_viewed_at, channel.muted)))
+                    .collect();
                 let mut rows: Vec<_> = channels
                     .iter()
                     .map(|channel| crate::directory::DirectoryChannel {
+                        last_viewed_at: viewed.get(channel.id.as_str()).map(|seen| seen.0),
+                        muted: viewed.get(channel.id.as_str()).is_some_and(|seen| seen.1),
                         id: channel.id.clone().into(),
                         name: channel.display_name.clone().into(),
                         purpose: (!channel.purpose.trim().is_empty())

@@ -40,6 +40,48 @@ pub struct DirectoryChannel {
     pub archived: bool,
     /// Private: listed only when the user is in it, or was (archived).
     pub private: bool,
+    /// When the user last opened it, in Unix milliseconds, for a channel
+    /// they are in; 0 for one they never opened (#1514).
+    pub last_viewed_at: Option<i64>,
+    /// Muted, for a channel the user is in.
+    pub muted: bool,
+}
+
+/// How long a channel goes unopened before "Not opened lately" lists it.
+const STALE_AFTER_MS: i64 = 60 * 24 * 60 * 60 * 1000;
+
+/// Whether "Not opened lately" lists `channel` at `now` (Unix ms): one the
+/// user is in and has not opened for [`STALE_AFTER_MS`], leaving out the
+/// channels everyone is in and a private one they alone hold, which leaving
+/// would strand.
+fn stale(channel: &DirectoryChannel, now: i64) -> bool {
+    channel.joined
+        && !channel.archived
+        && !matches!(channel.handle.as_ref(), "town-square" | "off-topic")
+        && !(channel.private && channel.members == 1)
+        && channel
+            .last_viewed_at
+            .is_some_and(|seen| now - seen >= STALE_AFTER_MS)
+}
+
+/// "Last opened August 3", or "Never opened" (#1514).
+fn last_opened(at: i64, now: &jiff::Zoned) -> SharedString {
+    let Some(then) = (at > 0)
+        .then(|| jiff::Timestamp::from_millisecond(at).ok())
+        .flatten()
+        .map(|then| then.to_zoned(now.time_zone().clone()))
+    else {
+        return t!("browse-never-opened");
+    };
+    let format = if then.year() == now.year() {
+        "%B %-d"
+    } else {
+        "%B %-d, %Y"
+    };
+    t!(
+        "browse-last-opened",
+        date = then.strftime(format).to_string()
+    )
 }
 
 /// Which channels Browse lists, as the official client's channel type
@@ -52,6 +94,9 @@ enum BrowseKind {
     Private,
     /// Archived channels (#965).
     Archived,
+    /// Channels the user is in but has not opened lately, to leave or mute
+    /// several at once (#1514).
+    Stale,
 }
 
 impl BrowseKind {
@@ -60,6 +105,7 @@ impl BrowseKind {
             Self::Public => "public",
             Self::Private => "private",
             Self::Archived => "archived",
+            Self::Stale => "stale",
         }
     }
 
@@ -67,15 +113,17 @@ impl BrowseKind {
         match id {
             "private" => Self::Private,
             "archived" => Self::Archived,
+            "stale" => Self::Stale,
             _ => Self::Public,
         }
     }
 
-    fn lists(self, channel: &DirectoryChannel) -> bool {
+    fn lists(self, channel: &DirectoryChannel, now: i64) -> bool {
         match self {
             Self::Public => !channel.archived && !channel.private,
             Self::Private => !channel.archived && channel.private,
             Self::Archived => channel.archived,
+            Self::Stale => stale(channel, now),
         }
     }
 }
@@ -87,6 +135,10 @@ pub enum DirectoryEvent {
     Join(SharedString),
     /// Open a channel the user is already in.
     Open(SharedString),
+    /// Leave these channels (#1514); the dialog already shows them left.
+    Leave(Vec<SharedString>),
+    /// Mute these channels (#1514).
+    Mute(Vec<SharedString>),
     /// Start or open a direct message with this person.
     Message(Box<UserProfile>),
     /// Start or open the group message with these people (2 to
@@ -118,6 +170,10 @@ pub struct BrowseView {
     hide_joined: bool,
     /// The user may make a channel here (#1282), so Create shows.
     can_create: bool,
+    /// The channels ticked under "Not opened lately".
+    ticked: Vec<SharedString>,
+    /// Leave was pressed: the footer asks once for the whole batch.
+    confirm_leave: bool,
     handle: DialogHandle,
     focus_search: bool,
     _subscription: gpui_kit::Subscription,
@@ -141,6 +197,8 @@ impl BrowseView {
             kind: BrowseKind::default(),
             hide_joined: false,
             can_create: true,
+            ticked: Vec::new(),
+            confirm_leave: false,
             handle: DialogHandle::new(false),
             focus_search: false,
             _subscription: subscription,
@@ -172,6 +230,8 @@ impl BrowseView {
         self.search
             .update(cx, |search, cx| search.set_value("", window, cx));
         self.kind = BrowseKind::default();
+        self.ticked.clear();
+        self.confirm_leave = false;
         self.handle.open(window, cx);
         self.focus_search = true;
         cx.notify();
@@ -191,16 +251,69 @@ impl BrowseView {
         cx.emit(DirectoryEvent::Join(id));
     }
 
+    fn tick(&mut self, id: SharedString, ticked: bool, cx: &mut Context<Self>) {
+        self.ticked.retain(|other| *other != id);
+        if ticked {
+            self.ticked.push(id);
+        }
+        self.confirm_leave = false;
+        cx.notify();
+    }
+
+    /// Leaves the ticked channels; they drop off the list at once.
+    fn leave_ticked(&mut self, cx: &mut Context<Self>) {
+        let ids = std::mem::take(&mut self.ticked);
+        self.confirm_leave = false;
+        for channel in self.channels.iter_mut() {
+            if ids.contains(&channel.id) {
+                channel.joined = false;
+                channel.last_viewed_at = None;
+            }
+        }
+        if !ids.is_empty() {
+            cx.emit(DirectoryEvent::Leave(ids));
+        }
+        cx.notify();
+    }
+
+    fn mute_ticked(&mut self, cx: &mut Context<Self>) {
+        let ids = std::mem::take(&mut self.ticked);
+        self.confirm_leave = false;
+        for channel in self.channels.iter_mut() {
+            if ids.contains(&channel.id) {
+                channel.muted = true;
+            }
+        }
+        if !ids.is_empty() {
+            cx.emit(DirectoryEvent::Mute(ids));
+        }
+        cx.notify();
+    }
+
     fn open_channel(&mut self, id: SharedString, window: &mut Window, cx: &mut Context<Self>) {
         self.handle.close(window, cx);
         cx.emit(DirectoryEvent::Open(id));
     }
 
-    fn row(&self, channel: &DirectoryChannel, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    /// A channel's row; `picking` (now) under "Not opened lately", where the
+    /// row ticks the channel and says when it was last opened.
+    fn row(
+        &self,
+        channel: &DirectoryChannel,
+        picking: Option<&jiff::Zoned>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
         let muted = theme.colors.muted_foreground;
         let id = channel.id.clone();
-        let (row_id, button_id) = (id.clone(), id.clone());
+        let (row_id, button_id, tick_id) = (id.clone(), id.clone(), id.clone());
+        let picking_row = picking.is_some();
+        let ticked = picking_row && self.ticked.contains(&id);
+        let tick_view = cx.entity().downgrade();
+        let detail = match picking {
+            Some(now) => channel.last_viewed_at.map(|at| last_opened(at, now)),
+            None => channel.purpose.clone(),
+        };
         // An archived channel opens to read, as a joined one does.
         let joined = channel.joined || channel.archived;
         let members = t!("browse-members", count = channel.members);
@@ -235,7 +348,9 @@ impl BrowseView {
         div()
             .id(gpui_kit::ElementId::Name(format!("browse.{id}").into()))
             .role(gpui_kit::Role::Button)
-            .aria_label(if joined {
+            .aria_label(if picking.is_some() {
+                t!("browse-tick-channel", channel = channel.name.to_string())
+            } else if joined {
                 t!("browse-open-channel", channel = channel.name.to_string())
             } else {
                 t!("browse-join-channel", channel = channel.name.to_string())
@@ -250,12 +365,31 @@ impl BrowseView {
             .cursor_pointer()
             .hover(|style| style.bg(theme.colors.accent))
             .on_click(cx.listener(move |this, _, window, cx| {
-                if joined {
+                if picking_row {
+                    this.tick(row_id.clone(), !ticked, cx)
+                } else if joined {
                     this.open_channel(row_id.clone(), window, cx)
                 } else {
                     this.join(row_id.clone(), window, cx)
                 }
             }))
+            .when(picking_row, |row| {
+                row.child(
+                    Checkbox::new(gpui_kit::ElementId::Name(
+                        format!("browse.{id}.tick").into(),
+                    ))
+                    .checked(ticked)
+                    .aria_label(t!(
+                        "browse-tick-channel",
+                        channel = channel.name.to_string()
+                    ))
+                    .on_change(move |&next, _, cx| {
+                        tick_view
+                            .update(cx, |this, cx| this.tick(tick_id.clone(), next, cx))
+                            .ok();
+                    }),
+                )
+            })
             .child(
                 div()
                     .flex_1()
@@ -292,7 +426,24 @@ impl BrowseView {
                                         .child(members),
                                 )
                             })
-                            .when(channel.joined && !channel.archived, |row| {
+                            .when(picking_row && channel.muted, |row| {
+                                row.child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .flex()
+                                        .items_center()
+                                        .gap(theme.space(0.5))
+                                        .type_style(style::META, &theme)
+                                        .text_color(muted)
+                                        .child(
+                                            lucide(LucideIcon::BellOff)
+                                                .size(scaled(&theme, metrics::ICON_SMALL))
+                                                .text_color(muted),
+                                        )
+                                        .child(t!("browse-muted")),
+                                )
+                            })
+                            .when(channel.joined && !channel.archived && !picking_row, |row| {
                                 row.child(
                                     div()
                                         .flex_shrink_0()
@@ -310,7 +461,7 @@ impl BrowseView {
                                 )
                             }),
                     )
-                    .children(channel.purpose.clone().map(|purpose| {
+                    .children(detail.map(|purpose| {
                         div()
                             .truncate()
                             .type_style(style::META, &theme)
@@ -319,6 +470,86 @@ impl BrowseView {
                     })),
             )
             .child(button)
+    }
+}
+
+impl BrowseView {
+    /// "3 selected · Mute · Leave", and Leave asks once for the batch.
+    fn stale_footer(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let theme = UiTheme::read(cx).clone();
+        let count = self.ticked.len();
+        let none = count == 0;
+        let row = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(theme.space(2.))
+            .pt(theme.space(3.))
+            .border_t_1()
+            .border_color(theme.colors.border);
+        if self.confirm_leave {
+            return row
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .type_style(style::UI, &theme)
+                        .text_color(theme.colors.foreground)
+                        .child(t!("browse-leave-confirm", count = count)),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .gap(theme.space(2.))
+                        .child(
+                            Button::new("browse.stale.cancel")
+                                .variant(ButtonVariant::Outline)
+                                .size(ButtonSize::Sm)
+                                .label(t!("browse-cancel"))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.confirm_leave = false;
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            Button::new("browse.stale.leave-confirm")
+                                .variant(ButtonVariant::Destructive)
+                                .size(ButtonSize::Sm)
+                                .label(t!("browse-leave", count = count))
+                                .on_click(cx.listener(|this, _, _, cx| this.leave_ticked(cx))),
+                        ),
+                );
+        }
+        row.child(
+            div()
+                .type_style(style::META, &theme)
+                .text_color(theme.colors.muted_foreground)
+                .child(t!("browse-selected", count = count)),
+        )
+        .child(
+            div()
+                .flex()
+                .gap(theme.space(2.))
+                .child(
+                    Button::new("browse.stale.mute")
+                        .variant(ButtonVariant::Outline)
+                        .size(ButtonSize::Sm)
+                        .label(t!("browse-mute", count = count))
+                        .disabled(none)
+                        .on_click(cx.listener(|this, _, _, cx| this.mute_ticked(cx))),
+                )
+                .child(
+                    Button::new("browse.stale.leave")
+                        .variant(ButtonVariant::Destructive)
+                        .size(ButtonSize::Sm)
+                        .label(t!("browse-leave", count = count))
+                        .disabled(none)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.confirm_leave = true;
+                            cx.notify();
+                        })),
+                ),
+        )
     }
 }
 
@@ -336,11 +567,15 @@ impl Render for BrowseView {
             BrowseKind::Archived if !archived_shown => BrowseKind::Public,
             kind => kind,
         };
-        let hide_joined = self.hide_joined && kind != BrowseKind::Archived;
-        let matching: Vec<&DirectoryChannel> = self
+        let now = crate::clock::now();
+        let now_ms = now.timestamp().as_millisecond();
+        let picking = kind == BrowseKind::Stale;
+        let hide_joined =
+            self.hide_joined && !matches!(kind, BrowseKind::Archived | BrowseKind::Stale);
+        let mut matching: Vec<&DirectoryChannel> = self
             .channels
             .iter()
-            .filter(|channel| kind.lists(channel))
+            .filter(|channel| kind.lists(channel, now_ms))
             .filter(|channel| !(hide_joined && channel.joined))
             .filter(|channel| {
                 query.is_empty()
@@ -351,15 +586,23 @@ impl Render for BrowseView {
                         .is_some_and(|purpose| purpose.to_lowercase().contains(&query))
             })
             .collect();
+        // Longest unopened first; never opened before all.
+        if picking {
+            matching.sort_by_key(|channel| channel.last_viewed_at);
+        }
         let rows: Vec<_> = matching
             .iter()
-            .map(|channel| self.row(channel, cx).into_any_element())
+            .map(|channel| {
+                self.row(channel, picking.then_some(&now), cx)
+                    .into_any_element()
+            })
             .collect();
         let listed = self
             .channels
             .iter()
-            .filter(|channel| kind.lists(channel))
+            .filter(|channel| kind.lists(channel, now_ms))
             .count();
+        let any_stale = self.channels.iter().any(|c| stale(c, now_ms));
         let any_private = self.channels.iter().any(|c| !c.archived && c.private);
         let any_archived = archived_shown && self.channels.iter().any(|c| c.archived);
         let view = cx.entity().downgrade();
@@ -389,12 +632,20 @@ impl Render for BrowseView {
                     .child(t!("browse-filter-archived")),
                 )
             })
+            .when(any_stale, |group| {
+                group.item(
+                    crate::ui::toggle_group::ToggleGroupItem::new("browse.filter.stale", "stale")
+                        .child(t!("browse-filter-stale")),
+                )
+            })
             .on_change(move |next, _, cx| {
                 let kind = next
                     .first()
                     .map_or(BrowseKind::Public, |value| BrowseKind::of_id(value));
                 view.update(cx, |this, cx| {
                     this.kind = kind;
+                    this.ticked.clear();
+                    this.confirm_leave = false;
                     cx.notify();
                 })
                 .ok();
@@ -407,7 +658,7 @@ impl Render for BrowseView {
             .child(
                 Checkbox::new("browse.hide-joined")
                     .checked(self.hide_joined)
-                    .disabled(kind == BrowseKind::Archived)
+                    .disabled(matches!(kind, BrowseKind::Archived | BrowseKind::Stale))
                     .aria_label(t!("browse-hide-joined"))
                     .on_change(move |&next, _, cx| {
                         hide_view
@@ -467,6 +718,7 @@ impl Render for BrowseView {
                                 count = listed,
                                 team = self.team_name.to_string()
                             ),
+                            BrowseKind::Stale => t!("browse-description-stale", count = listed),
                             BrowseKind::Private => t!(
                                 "browse-description-private",
                                 count = listed,
@@ -487,8 +739,10 @@ impl Render for BrowseView {
                     .items_center()
                     .justify_between()
                     .gap(theme.space(2.))
-                    .when(any_private || any_archived, |row| row.child(filter))
-                    .child(hide_joined_box),
+                    .when(any_private || any_archived || any_stale, |row| {
+                        row.child(filter)
+                    })
+                    .when(!picking, |row| row.child(hide_joined_box)),
             )
             .child(
                 div()
@@ -517,6 +771,9 @@ impl Render for BrowseView {
                     })
                     .children(rows),
             )
+            .when(picking && !matching.is_empty(), |body| {
+                body.child(self.stale_footer(cx))
+            })
     }
 }
 
@@ -2731,6 +2988,44 @@ impl Render for JoinTeamView {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn not_opened_lately_lists_old_channels_and_spares_the_rest() {
+        use super::{BrowseKind, DirectoryChannel, STALE_AFTER_MS, stale};
+        let now = 1_800_000_000_000;
+        let channel = |handle: &str, seen: Option<i64>| DirectoryChannel {
+            id: handle.to_string().into(),
+            name: handle.to_string().into(),
+            purpose: None,
+            members: 5,
+            joined: seen.is_some(),
+            handle: handle.to_string().into(),
+            archived: false,
+            private: false,
+            last_viewed_at: seen,
+            muted: false,
+        };
+        let old = now - STALE_AFTER_MS;
+        assert!(stale(&channel("book-swap", Some(old)), now));
+        assert!(stale(&channel("never", Some(0)), now));
+        assert!(!stale(&channel("recent", Some(old + 1)), now));
+        assert!(!stale(&channel("not-in", None), now));
+        assert!(!stale(&channel("town-square", Some(0)), now));
+        assert!(!stale(&channel("off-topic", Some(0)), now));
+        let alone = DirectoryChannel {
+            private: true,
+            members: 1,
+            ..channel("mine", Some(0))
+        };
+        assert!(!stale(&alone, now));
+        let archived = DirectoryChannel {
+            archived: true,
+            ..channel("gone", Some(0))
+        };
+        assert!(!stale(&archived, now));
+        assert!(BrowseKind::Stale.lists(&channel("book-swap", Some(old)), now));
+        assert_eq!(BrowseKind::of_id(BrowseKind::Stale.id()), BrowseKind::Stale);
+    }
+
     #[test]
     fn email_invites_take_only_addresses() {
         assert_eq!(
