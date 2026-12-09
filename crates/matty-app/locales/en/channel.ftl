@@ -395,6 +395,9 @@ chan-no-file-title = Send without a file?
 chan-no-file-description = Your message mentions an attachment, but nothing is attached.
 chan-no-file-back = Go back
 chan-no-file-send = Send anyway
+chan-duplicate-title = Send this again?
+chan-duplicate-description = You sent the same message here moments ago. Everyone it notifies would get it twice.
+chan-duplicate-send = Send again
 hidden-post-word = Message with a muted word
 # A desktop notification for a reaction to the user's message (#1495).
 reacted-title = { $name } reacted { $emoji }

@@ -2067,6 +2067,16 @@ impl MainWindow {
                     )),
             )
             .row(
+                Row::new("preferences.duplicate-check", t!("prefs-duplicate-check"))
+                    .description(t!("prefs-duplicate-check-detail"))
+                    .control(self.local_switch(
+                        "preferences.duplicate-check.switch",
+                        t!("prefs-duplicate-check"),
+                        settings.duplicate_check,
+                        |s, v| s.duplicate_check = v,
+                    )),
+            )
+            .row(
                 Row::new("preferences.clean-links", t!("prefs-clean-links"))
                     .description(t!("prefs-clean-links-detail"))
                     .control(self.local_switch(

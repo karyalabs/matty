@@ -902,6 +902,8 @@ pub struct RightPaneView {
     discarding: Option<SharedString>,
     /// "Send without a file?" (#1492) and the reply it holds.
     no_attachment: DialogHandle,
+    /// "You just sent this" before a repeated reply (#1537).
+    duplicate: DialogHandle,
     held_reply: Option<SharedString>,
     /// "This looks like a secret" (#1504), holding `held_reply`.
     secret_check: DialogHandle,
@@ -1690,6 +1692,7 @@ impl RightPaneView {
             discard: DialogHandle::new(false),
             discarding: None,
             no_attachment: DialogHandle::new(false),
+            duplicate: DialogHandle::new(false),
             secret_check: DialogHandle::new(false),
             held_reply: None,
             file_rename,
@@ -2078,8 +2081,30 @@ impl RightPaneView {
         self.reply_checked(text, window, cx);
     }
 
-    /// Sends a reply past the attachment check.
+    /// Sends a reply past the attachment check: the duplicate check
+    /// (#1537), then the reply.
     fn reply_checked(&mut self, text: SharedString, window: &mut Window, cx: &mut Context<Self>) {
+        let repeats = match &self.content {
+            Some(RightPaneContent::Thread(thread)) => crate::channel::repeats_recent(
+                std::iter::once(&thread.root).chain(thread.replies.iter()),
+                &text,
+                jiff::Timestamp::now().as_millisecond(),
+            ),
+            _ => false,
+        };
+        if repeats
+            && self.tray.is_empty()
+            && SettingsStore::global(cx).read(cx).get().duplicate_check
+        {
+            self.held_reply = Some(text);
+            self.duplicate.open(window, cx);
+            return;
+        }
+        self.reply_unchecked(text, window, cx);
+    }
+
+    /// Sends a reply past every check.
+    fn reply_unchecked(&mut self, text: SharedString, window: &mut Window, cx: &mut Context<Self>) {
         let body: SharedString = text.trim().to_string().into();
         if self.thread_mut().is_none() {
             return;
@@ -6952,6 +6977,31 @@ impl RightPaneView {
         })
     }
 
+    /// "You just sent this" before a repeated reply (#1537).
+    fn duplicate_dialog(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let view = cx.entity().downgrade();
+        crate::channel::check_dialog(
+            "pane.duplicate",
+            &self.duplicate,
+            crate::channel::CheckTexts::duplicate(),
+            window,
+            cx,
+        )
+        .on_ok(move |_, window, cx| {
+            view.update(cx, |this, cx| {
+                if let Some(text) = this.held_reply.take() {
+                    this.reply_unchecked(text, window, cx);
+                }
+            })
+            .ok();
+            true
+        })
+    }
+
     /// "This looks like a secret" before a reply (#1504).
     fn secret_dialog(
         &self,
@@ -7067,6 +7117,7 @@ impl Render for RightPaneView {
             .child(self.lightbox(window, cx))
             .child(self.leave_dialog(window, cx))
             .child(self.no_attachment_dialog(window, cx))
+            .child(self.duplicate_dialog(window, cx))
             .child(self.secret_dialog(window, cx))
             .child({
                 let handle = self.file_rename.read(cx).handle().clone();
