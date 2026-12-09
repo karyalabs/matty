@@ -3044,7 +3044,20 @@ impl MainWindow {
                     |s, v| s.notification_text = v,
                 )),
         );
-        let mut groups = vec![status, desktop_group, privacy, mentions];
+        let bots_text = t!("prefs-quiet-bots");
+        let bots = Group::new("preferences.quiet-bots", t!("prefs-quiet-bots-group"))
+            .note(t!("prefs-this-computer"))
+            .row(
+                Row::new("preferences.quiet-bots", bots_text.clone())
+                    .description(t!("prefs-quiet-bots-detail"))
+                    .control(self.local_switch(
+                        "preferences.quiet-bots.switch",
+                        bots_text,
+                        self.settings.read(cx).get().quiet_bots,
+                        |s, v| s.quiet_bots = v,
+                    )),
+            );
+        let mut groups = vec![status, desktop_group, privacy, bots, mentions];
         if features.push {
             let push = selects.get(
                 "preferences.push",

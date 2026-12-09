@@ -7949,6 +7949,7 @@ impl MainWindow {
                 .flatten(),
             visible_thread,
             show_preview: self.settings.read(cx).get().notification_text,
+            quiet_bots: self.settings.read(cx).get().quiet_bots,
             ..matty_notify::AppState::default()
         };
         let app = self.split_seen(app, cx);
