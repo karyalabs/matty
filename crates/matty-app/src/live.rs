@@ -3421,6 +3421,18 @@ impl Live {
             .locks(self.me_user().map_or("", |me| me.auth_service.as_str()))
     }
 
+    /// The ids of the people `text` @mentions by username, outside code:
+    /// not the user, bots or deactivated people.
+    pub fn mentioned_people(&self, text: &str) -> Vec<String> {
+        let text = matty_notify::mention::without_code(text);
+        mention_names(&text)
+            .iter()
+            .filter_map(|name| self.users.values().find(|user| &user.username == name))
+            .filter(|user| user.id != self.me.0 && !user.is_bot && user.delete_at == 0)
+            .map(|user| user.id.clone())
+            .collect()
+    }
+
     /// A person sync knows, by id.
     pub fn user(&self, id: &str) -> Option<&User> {
         self.users.get(id)

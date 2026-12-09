@@ -7839,6 +7839,7 @@ impl MainWindow {
             excerpt,
             armed_ms: crate::channel::now_ms(),
             due_ms: request.due_ms,
+            awaited: live.mentioned_people(&request.body),
         };
         self.settings.update(cx, |store, cx| {
             store.update(cx, |s| crate::nudges::add(&mut s.nudges, nudge))
@@ -7868,7 +7869,12 @@ impl MainWindow {
         let account = self.nudge_account(cx);
         let answers = |nudge: &crate::nudges::Nudge| {
             Some(&nudge.account) == account.as_ref()
-                && crate::nudges::answers(nudge, &event.channel_id, &event.root_id)
+                && crate::nudges::answers(
+                    nudge,
+                    &event.channel_id,
+                    &event.root_id,
+                    &event.author_id,
+                )
         };
         if self.settings.read(cx).get().nudges.iter().any(answers) {
             self.settings.update(cx, |store, cx| {

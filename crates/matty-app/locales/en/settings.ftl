@@ -479,6 +479,7 @@ prefs-reminders = Waiting for a reply
 prefs-reminders-where = { $channel } · { $when }
 prefs-reminders-overdue = Due now
 prefs-reminders-when = { $when }
+prefs-reminders-awaited = { $line } · waiting on { $people }
 prefs-reminders-no-text = A message with only files
 prefs-reminders-cancel = Stop waiting
 prefs-reminders-open = Open

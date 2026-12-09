@@ -34,6 +34,10 @@ pub struct Nudge {
     pub excerpt: String,
     pub armed_ms: i64,
     pub due_ms: i64,
+    /// The people the message @mentions, by user id: only a reply from
+    /// one of them answers it. Empty, anyone's does.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub awaited: Vec<String>,
 }
 
 /// At most this many messages wait at once; the soonest due stay.
@@ -257,10 +261,14 @@ pub fn cancel(post_id: &str, cx: &mut App) {
     });
 }
 
-/// Whether a message from someone else in `channel_id`, in the thread
-/// `root_id` (empty for none), answers `nudge`.
-pub fn answers(nudge: &Nudge, channel_id: &str, root_id: &str) -> bool {
-    channel_id == nudge.channel_id && (root_id == nudge.thread || nudge.direct)
+/// Whether a message from `author_id` in `channel_id`, in the thread
+/// `root_id` (empty for none), answers `nudge`: from one of the people
+/// it asked, when it asked anyone by name, as a bystander's "+1" is no
+/// answer.
+pub fn answers(nudge: &Nudge, channel_id: &str, root_id: &str, author_id: &str) -> bool {
+    channel_id == nudge.channel_id
+        && (root_id == nudge.thread || nudge.direct)
+        && (nudge.awaited.is_empty() || nudge.awaited.iter().any(|id| id == author_id))
 }
 
 /// Adds `nudge`, replacing one for the same post, keeping at most [`MAX`].
@@ -333,21 +341,36 @@ mod tests {
             excerpt: String::new(),
             armed_ms: 0,
             due_ms,
+            awaited: Vec::new(),
         }
     }
 
     #[test]
     fn only_a_reply_in_the_thread_answers_except_in_direct_messages() {
         let channel = nudge("p", "p", false, 0);
-        assert!(answers(&channel, "c", "p"));
-        assert!(!answers(&channel, "c", ""), "a new message in the channel");
-        assert!(!answers(&channel, "c", "other"));
-        assert!(!answers(&channel, "elsewhere", "p"));
+        assert!(answers(&channel, "c", "p", "u"));
+        assert!(
+            !answers(&channel, "c", "", "u"),
+            "a new message in the channel"
+        );
+        assert!(!answers(&channel, "c", "other", "u"));
+        assert!(!answers(&channel, "elsewhere", "p", "u"));
         let reply = nudge("r", "p", false, 0);
-        assert!(answers(&reply, "c", "p"), "a later reply in its thread");
+        assert!(
+            answers(&reply, "c", "p", "u"),
+            "a later reply in its thread"
+        );
         let direct = nudge("d", "d", true, 0);
-        assert!(answers(&direct, "c", ""));
-        assert!(!answers(&direct, "elsewhere", ""));
+        assert!(answers(&direct, "c", "", "u"));
+        assert!(!answers(&direct, "elsewhere", "", "u"));
+    }
+
+    #[test]
+    fn a_message_asking_people_by_name_waits_for_one_of_them() {
+        let mut asked = nudge("p", "p", false, 0);
+        asked.awaited = vec!["ada".into(), "grace".into()];
+        assert!(!answers(&asked, "c", "p", "ken"), "a bystander's +1");
+        assert!(answers(&asked, "c", "p", "grace"));
     }
 
     #[test]

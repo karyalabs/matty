@@ -1307,14 +1307,32 @@ impl MainWindow {
                     SharedString::from(format!("preferences.reply-reminders.{post}")),
                     excerpt,
                 )
-                .description(if place.is_empty() {
-                    t!("prefs-reminders-when", when = when.to_string())
-                } else {
-                    t!(
-                        "prefs-reminders-where",
-                        channel = place,
-                        when = when.to_string()
-                    )
+                .description({
+                    let line = if place.is_empty() {
+                        t!("prefs-reminders-when", when = when.to_string())
+                    } else {
+                        t!(
+                            "prefs-reminders-where",
+                            channel = place,
+                            when = when.to_string()
+                        )
+                    };
+                    // Whose reply it waits for, when it asked by name.
+                    let awaited: Vec<String> = nudge
+                        .awaited
+                        .iter()
+                        .filter_map(|id| self.live.as_ref()?.user(id))
+                        .map(|user| format!("@{}", user.username))
+                        .collect();
+                    if awaited.is_empty() {
+                        line
+                    } else {
+                        t!(
+                            "prefs-reminders-awaited",
+                            line = line.to_string(),
+                            people = awaited.join(" ")
+                        )
+                    }
                 })
                 .control(
                     div()
