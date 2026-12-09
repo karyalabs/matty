@@ -333,6 +333,16 @@ prefs-muted-words = Muted words
 prefs-muted-words-detail = Messages with these words or phrases fold to a line with Show, and don't notify. Your own messages always show.
 prefs-muted-words-placeholder = Add a word or phrase
 prefs-muted-words-full = That's too many muted words to keep. Remove some first.
+prefs-hidden-people = Hidden people
+prefs-hidden-people-detail = Their messages fold to a line with Show, and don't notify. Remove someone to see their messages again.
+prefs-hidden-people-none = No one is hidden. Hide someone from their profile card.
+prefs-hidden-someone = Someone not loaded yet
+prefs-hidden-messages = Hidden messages
+prefs-hidden-messages-detail = { $count ->
+    [one] 1 message you hid from its menu.
+   *[other] { $count } messages you hid from their menus.
+}
+prefs-hidden-messages-show = Show all
 prefs-link-rules = Issue links
 prefs-link-rules-detail = Turn issue keys such as PROJ-123 in messages into links. Type the key's start and the address with {"{"}id{"}"} for its number, then press Enter.
 prefs-link-rules-placeholder = PROJ- https://tracker.example.com/browse/PROJ-{"{"}id{"}"}

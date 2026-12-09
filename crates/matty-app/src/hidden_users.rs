@@ -162,6 +162,38 @@ pub fn set_words(words: Vec<String>, cx: &mut App) -> bool {
     true
 }
 
+/// The people hidden, by user id, for the settings page (#1574).
+pub fn people(cx: &App) -> Vec<String> {
+    let mut people: Vec<String> = cx
+        .try_global::<HiddenUsers>()
+        .map(|hidden| hidden.people.iter().cloned().collect())
+        .unwrap_or_default();
+    people.sort();
+    people
+}
+
+/// How many messages the user hid on this device (#1566).
+pub fn hidden_posts(cx: &App) -> usize {
+    crate::settings::SettingsStore::try_global(cx)
+        .map(|store| store.read(cx).get().hidden_posts.len())
+        .unwrap_or(0)
+}
+
+/// "Show all" on the settings page (#1574): every hidden message comes
+/// back on this device.
+pub fn show_all_posts(cx: &mut App) {
+    let Some(store) = crate::settings::SettingsStore::try_global(cx) else {
+        return;
+    };
+    store.update(cx, |store, cx| {
+        store.update(cx, |settings| settings.hidden_posts.clear())
+    });
+    // Views remeasure their rows when this global changes.
+    if let Some(hidden) = cx.try_global::<HiddenUsers>().cloned() {
+        cx.set_global(hidden);
+    }
+}
+
 /// Whether `user_id` is hidden.
 pub fn hidden(user_id: &str, cx: &App) -> bool {
     !user_id.is_empty()
