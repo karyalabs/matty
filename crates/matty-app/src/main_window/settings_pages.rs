@@ -1393,6 +1393,80 @@ impl MainWindow {
         Group::new("preferences.aliases", label).synced().row(row)
     }
 
+    /// The color tags the user put on sidebar rows (#1598), each named
+    /// with its row and color, and a way to take it off.
+    fn color_tags_group(&self, cx: &mut Context<Self>) -> Group {
+        let theme = UiTheme::read(cx).clone();
+        let view = cx.entity().downgrade();
+        let mut tagged: Vec<(String, crate::sidebar::ColorTag, SharedString)> =
+            crate::user_notes::tags(cx)
+                .into_iter()
+                .filter_map(|(id, name)| {
+                    let color = crate::sidebar::ColorTag::from_name(&name)?;
+                    let (row, loaded) = self
+                        .live
+                        .as_ref()
+                        .map_or((None, false), |live| live.row_on_any_team(&id));
+                    let label = match row {
+                        Some(row) => t!(
+                            "prefs-color-tags-tag",
+                            name = row.name.to_string(),
+                            color = color.label().to_string()
+                        ),
+                        None if loaded => {
+                            t!("prefs-color-tags-gone", color = color.label().to_string())
+                        }
+                        None => color.label(),
+                    };
+                    Some((id, color, label))
+                })
+                .collect();
+        tagged.sort_by_key(|tag| {
+            let order = crate::sidebar::ColorTag::ALL
+                .iter()
+                .position(|c| *c == tag.1)
+                .unwrap_or(usize::MAX);
+            (order, tag.2.to_lowercase())
+        });
+        let label = t!("prefs-color-tags");
+        let mut row =
+            Row::new("preferences.color-tags", label.clone()).description(if tagged.is_empty() {
+                t!("prefs-color-tags-none")
+            } else {
+                t!("prefs-color-tags-detail")
+            });
+        if !tagged.is_empty() {
+            let tags =
+                tagged.into_iter().map(|(id, color, name)| {
+                    let view = view.clone();
+                    let tag_id: SharedString = format!("preferences.color-tags.{id}").into();
+                    div()
+                        .debug_selector({
+                            let tag_id = tag_id.clone();
+                            move || tag_id.to_string()
+                        })
+                        .child(Tag::new(tag_id, name).dot(color.color()).on_remove(
+                            move |_, _, cx| {
+                                crate::user_notes::set(&crate::user_notes::tag_key(&id), "", cx);
+                                view.update(cx, |_, cx| cx.notify()).ok();
+                            },
+                        ))
+                });
+            row = row.stacked().control(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(theme.space(1.5))
+                    .children(tags),
+            );
+        }
+        Group::new("preferences.color-tags", label)
+            .synced()
+            .row(row)
+    }
+
     /// Adds what the muted-words field holds, split at commas (#1493).
     pub(super) fn add_muted_words(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let typed = self.muted_words.read(cx).value().to_string();
@@ -4335,6 +4409,7 @@ impl MainWindow {
         let mut groups = vec![light_dark, style, customise, text, motion];
         if crate::user_notes::editable(cx) {
             groups.push(self.aliases_group(cx));
+            groups.push(self.color_tags_group(cx));
         }
         groups
     }

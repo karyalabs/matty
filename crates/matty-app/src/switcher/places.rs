@@ -82,6 +82,9 @@ struct Keys {
     name: String,
     handle: Option<String>,
     note: Option<String>,
+    /// The color tag's name, so typing "green" finds the green rows
+    /// (#1598).
+    color: Option<String>,
 }
 
 impl Place {
@@ -96,6 +99,7 @@ impl Place {
             name: row.name.to_lowercase(),
             handle: row.handle.as_ref().map(|handle| handle.to_lowercase()),
             note: note.as_ref().map(|note| note.to_lowercase()),
+            color: row.color.map(|color| color.label().to_lowercase()),
         };
         Self {
             row: row.clone(),
@@ -131,6 +135,7 @@ impl Places {
         elsewhere: &Elsewhere,
         all_servers: bool,
         aliases: &std::collections::HashMap<String, SharedString>,
+        tags: &std::collections::HashMap<String, String>,
     ) -> Self {
         let mut places = Vec::new();
         for category in &model.categories {
@@ -163,6 +168,10 @@ impl Places {
                     }
                     None => (row.clone(), team.name.clone()),
                 };
+                let mut row = row;
+                row.color = tags
+                    .get(row.id.as_ref())
+                    .and_then(|name| crate::sidebar::ColorTag::from_name(name));
                 places.push(Place::new(
                     &row,
                     row.id.clone(),
@@ -196,6 +205,14 @@ impl Places {
             servers: !elsewhere.servers.is_empty(),
             all_servers,
         }
+    }
+
+    /// Each tagged row's color, by value, for the dot at its trailing edge.
+    pub(super) fn colors(&self) -> Vec<(SharedString, crate::sidebar::ColorTag)> {
+        self.places
+            .iter()
+            .filter_map(|place| Some((place.value.clone(), place.row.color?)))
+            .collect()
     }
 
     /// The rows for `query`, ranked, with the mention count of each by
@@ -326,11 +343,14 @@ pub(super) fn items(
     query: &str,
     all_servers: bool,
 ) -> (Vec<CommandItem>, Vec<(SharedString, usize)>) {
-    Places::new(model, elsewhere, all_servers, &Default::default()).items(
-        model.selected.as_ref(),
-        &elsewhere.recent,
-        query,
+    Places::new(
+        model,
+        elsewhere,
+        all_servers,
+        &Default::default(),
+        &Default::default(),
     )
+    .items(model.selected.as_ref(), &elsewhere.recent, query)
 }
 
 fn is_server(item: &CommandItem) -> bool {
@@ -403,6 +423,14 @@ fn match_rank(query: &str, place: &Place) -> Option<u8> {
         .filter(|rank| *rank < 3)
         // and ranks below a row whose own name matches as well.
         .map(|rank| rank.max(1) + 1);
+    // A color's name finds its tagged rows by the word's start, below rows
+    // named so.
+    let color = keys
+        .color
+        .as_deref()
+        .and_then(|color| matches(query, color))
+        .filter(|rank| *rank < 2)
+        .map(|_| 2);
     // A group message's name lists everyone in it, so a person's name
     // finds their direct message before the groups they are in.
     let group = u8::from(matches!(place.row.kind, ChannelKind::Group { .. }));
@@ -411,6 +439,7 @@ fn match_rank(query: &str, place: &Place) -> Option<u8> {
         .filter_map(|text| matches(query, text))
         .map(|rank| if rank == 0 { rank } else { rank + group })
         .chain(team)
+        .chain(color)
         .min()
 }
 
@@ -422,6 +451,10 @@ fn literal(query: &str, place: &Place) -> bool {
         .chain(keys.handle.as_deref())
         .chain(keys.note.as_deref())
         .any(|text| matches(query, text).is_some_and(|rank| rank < 3))
+        || keys
+            .color
+            .as_deref()
+            .is_some_and(|color| matches(query, color).is_some_and(|rank| rank < 2))
 }
 
 /// How well `query` finds `text`, both lowercase: 0 when it is the whole
@@ -741,5 +774,24 @@ mod tests {
         assert_eq!(icon("dm"), Some(LucideIcon::Pencil));
         assert_eq!(icon("general"), Some(LucideIcon::Hash));
         assert_eq!(icon("town-square"), Some(LucideIcon::Hash));
+    }
+
+    #[test]
+    fn a_color_name_finds_its_tagged_rows() {
+        let mut model = shown();
+        model.categories[0].rows[1].color = Some(crate::sidebar::ColorTag::Green);
+        let tags = [("motion".to_string(), "green".to_string())].into();
+        let places = Places::new(&model, &elsewhere(), false, &Default::default(), &tags);
+        let (items, _) = places.items(model.selected.as_ref(), &[], "green");
+        let values: Vec<&str> = items
+            .iter()
+            .filter(|item| !item.value.starts_with(TEAM_PREFIX) && item.value != ALL_SERVERS)
+            .map(|item| item.value.as_ref())
+            .collect();
+        assert_eq!(values, ["random", "motion"]);
+        assert_eq!(places.colors().len(), 2);
+        // Letters of the color scattered find nothing.
+        let (items, _) = places.items(model.selected.as_ref(), &[], "gren");
+        assert!(items.iter().all(|item| item.value != "random"));
     }
 }

@@ -129,6 +129,8 @@ pub struct Switcher {
     places: Option<((bool, bool), places::Places)>,
     /// The rows' own names last applied to `model` (#1591).
     aliases: std::collections::HashMap<String, SharedString>,
+    /// The color tags last applied to `model` (#1598).
+    tags: std::collections::HashMap<String, String>,
     _subscription: Subscription,
 }
 
@@ -186,6 +188,7 @@ impl Switcher {
             stale: false,
             places: None,
             aliases: Default::default(),
+            tags: Default::default(),
             _subscription: subscription,
         };
         switcher.refresh(cx);
@@ -294,8 +297,13 @@ impl Switcher {
         };
         let key = (self.forwarding.is_some(), self.all_servers);
         if self.places.as_ref().is_none_or(|(built, _)| *built != key) {
-            let places =
-                places::Places::new(&self.model, elsewhere, self.all_servers, &self.aliases);
+            let places = places::Places::new(
+                &self.model,
+                elsewhere,
+                self.all_servers,
+                &self.aliases,
+                &self.tags,
+            );
             self.places = Some((key, places));
         }
         let Some((_, places)) = &self.places else {
@@ -303,6 +311,7 @@ impl Switcher {
         };
         let (mut items, trailing) =
             places.items(self.model.selected.as_ref(), &elsewhere.recent, &query);
+        let colors = places.colors();
         match &self.forwarding {
             Some(Pick::AddTo(_)) => only_channels(&self.model, &mut items),
             Some(Pick::MoveThread { from, .. } | Pick::MoveDraft(from)) => {
@@ -354,7 +363,7 @@ impl Switcher {
         }
         self.command
             .update(cx, |state, cx| state.set_items(items, cx));
-        Self::install_slots(&self.command, &self.model, trailing, cx);
+        Self::install_slots(&self.command, &self.model, trailing, colors, cx);
     }
 
     /// Takes a new sidebar snapshot. The rows are rebuilt now only while
@@ -390,6 +399,14 @@ impl Switcher {
         if aliases != self.aliases {
             crate::sidebar::name_rows(&mut self.model, &aliases);
             self.aliases = aliases;
+            self.places = None;
+            self.stale = true;
+        }
+        // And one tagged or untagged since (#1598).
+        let tags = crate::user_notes::tags(cx);
+        if tags != self.tags {
+            crate::sidebar::tag_rows(&mut self.model, &tags);
+            self.tags = tags;
             self.places = None;
             self.stale = true;
         }
@@ -498,6 +515,7 @@ impl Switcher {
         command: &Entity<CommandState>,
         model: &SidebarModel,
         trailing: Vec<(SharedString, usize)>,
+        colors: Vec<(SharedString, crate::sidebar::ColorTag)>,
         cx: &mut App,
     ) {
         // Direct messages lead with the person's avatar and presence (#135),
@@ -577,7 +595,11 @@ impl Switcher {
                         .iter()
                         .find(|(value, _)| *value == item.value)
                         .map(|(_, mentions)| *mentions);
-                    if tag.is_none() && mentions.is_none() {
+                    let color = colors
+                        .iter()
+                        .find(|(value, _)| *value == item.value)
+                        .map(|(_, color)| *color);
+                    if tag.is_none() && mentions.is_none() && color.is_none() {
                         return None;
                     }
                     Some(
@@ -585,6 +607,7 @@ impl Switcher {
                             .flex()
                             .items_center()
                             .gap(theme.space(1.5))
+                            .children(color.map(|color| color.dot(theme)))
                             .children(tag.map(|tag| crate::profile::author_tag(tag, cx)))
                             .children(mentions.map(|mentions| {
                                 Badge::count(mentions, 99)
