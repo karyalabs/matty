@@ -515,6 +515,26 @@ pub(crate) fn paste_plain(composer: &Entity<ComposerState>, window: &mut Window,
     });
 }
 
+/// Puts `text` over `range` of the draft as one edit, so one undo takes
+/// it back: "Use page title" on the link preview (#1630).
+pub(crate) fn replace_range(
+    composer: &Entity<ComposerState>,
+    range: Range<usize>,
+    text: String,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    composer.update(cx, |composer, cx| {
+        if composer.value(cx).get(range.clone()).is_none() {
+            return;
+        }
+        composer.input().update(cx, |input, cx| {
+            input.set_selected_range(range, cx);
+            input.replace(text, window, cx);
+        });
+    });
+}
+
 /// Ctrl/Cmd+Alt+Shift+V: the clipboard as a quote, on lines of its own.
 pub(crate) fn paste_quote(composer: &Entity<ComposerState>, window: &mut Window, cx: &mut App) {
     let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {

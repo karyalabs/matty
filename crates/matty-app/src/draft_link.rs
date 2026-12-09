@@ -17,12 +17,16 @@ pub const PAUSE: std::time::Duration = std::time::Duration::from_millis(500);
 pub struct DraftLink {
     link: Option<(SharedString, Option<LinkCard>)>,
     removed: HashSet<SharedString>,
+    /// Where the previewed link stands bare in the draft, so the card can
+    /// offer to give it the page's title (#1630).
+    bare: Option<std::ops::Range<usize>>,
 }
 
 impl DraftLink {
     /// Follows the draft's text; a link it has not followed yet comes back
     /// to be asked about after [`PAUSE`].
     pub fn follow(&mut self, text: &str) -> Option<SharedString> {
+        self.bare = first_link(text).and_then(|link| bare_link(text, &link));
         let link = first_link(text)
             .map(SharedString::from)
             .filter(|link| !self.removed.contains(link));
@@ -69,15 +73,45 @@ impl DraftLink {
         unfurl
     }
 
-    /// The card above the composer, once there is one.
+    /// Where the bare link stands in the draft and its Markdown link with
+    /// the page's title, when the card has a title of its own (#1630).
+    pub fn titled(&self) -> Option<(std::ops::Range<usize>, String)> {
+        let (url, card) = self.link.as_ref()?;
+        let card = card.as_ref()?;
+        let title = card.title.trim();
+        if title.is_empty() || title == url.as_ref() {
+            return None;
+        }
+        Some((self.bare.clone()?, crate::channel::titled_link(title, url)))
+    }
+
+    /// The card above the composer, once there is one, with "Use page
+    /// title" while its link stands bare in the draft.
     pub fn preview(
         &self,
         id: &'static str,
         cx: &App,
         on_remove: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+        on_title: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Option<gpui_kit::AnyElement> {
+        use crate::ui::button::{Button, ButtonSize, ButtonVariant};
         let theme = crate::ui::theme::UiTheme::read(cx).clone();
         let card = self.link.as_ref()?.1.as_ref()?;
+        let title = self.titled().map(|_| {
+            div().flex().justify_end().pt(theme.space(1.)).child(
+                Button::new(gpui_kit::ElementId::Name(format!("{id}.use-title").into()))
+                    .variant(ButtonVariant::Ghost)
+                    .size(ButtonSize::Sm)
+                    .aria_label(crate::t!("embed-use-title-label"))
+                    .child(
+                        gpui_icons::lucide(gpui_icons::LucideIcon::Link)
+                            .size(crate::style::scaled(&theme, crate::style::metrics::ICON))
+                            .text_color(theme.colors.muted_foreground),
+                    )
+                    .child(crate::t!("embed-use-title"))
+                    .on_click(on_title),
+            )
+        });
         let mut preview = crate::ui::embed::LinkPreview::new(id, card.title.clone())
             .density(crate::channel::message_density(cx))
             .site_name(card.site_name.clone())
@@ -85,8 +119,36 @@ impl DraftLink {
         if !card.description.is_empty() {
             preview = preview.description(card.description.clone());
         }
-        Some(div().pb(theme.space(2.)).child(preview).into_any_element())
+        Some(
+            div()
+                .pb(theme.space(2.))
+                .child(preview)
+                .children(title)
+                .into_any_element(),
+        )
     }
+}
+
+/// Where `link` first stands bare in `text`: not already a Markdown
+/// link's target or label, not in angle brackets and not in code.
+pub fn bare_link(text: &str, link: &str) -> Option<std::ops::Range<usize>> {
+    let mut from = 0;
+    while let Some(found) = text.get(from..)?.find(link) {
+        let start = from + found;
+        let end = start + link.len();
+        from = end;
+        let before = &text[..start];
+        let in_code = before.matches("```").count() % 2 == 1
+            || before
+                .rsplit('\n')
+                .next()
+                .is_some_and(|line| line.replace("```", "").matches('`').count() % 2 == 1);
+        let wrapped = before.ends_with('(') || before.ends_with('<') || before.ends_with('[');
+        if !in_code && !wrapped {
+            return Some(start..end);
+        }
+    }
+    None
 }
 
 #[cfg(test)]
@@ -101,6 +163,41 @@ mod tests {
             description: SharedString::default(),
             image: None,
         }
+    }
+
+    #[test]
+    fn only_a_bare_link_gets_its_title() {
+        let url = "https://github.com/a";
+        assert_eq!(bare_link("see https://github.com/a now", url), Some(4..24));
+        assert_eq!(bare_link("[Repo](https://github.com/a)", url), None);
+        assert_eq!(bare_link("<https://github.com/a>", url), None);
+        assert_eq!(bare_link("run `curl https://github.com/a`", url), None);
+        assert_eq!(bare_link("```\nhttps://github.com/a\n```", url), None);
+        assert_eq!(
+            bare_link("[Repo](https://github.com/a) and https://github.com/a", url),
+            Some(33..53)
+        );
+
+        let mut link = DraftLink::default();
+        link.follow("see https://github.com/a");
+        assert_eq!(link.titled(), None, "no card yet");
+        link.answer(url, Some(card(url)));
+        assert_eq!(
+            link.titled(),
+            Some((4..24, "[Repo](https://github.com/a)".to_string()))
+        );
+        link.follow("see [Repo](https://github.com/a)");
+        assert_eq!(link.titled(), None, "already titled");
+        let mut untitled = DraftLink::default();
+        untitled.follow(url);
+        untitled.answer(
+            url,
+            Some(LinkCard {
+                title: url.into(),
+                ..card(url)
+            }),
+        );
+        assert_eq!(untitled.titled(), None, "the card fell back to the address");
     }
 
     #[test]

@@ -362,6 +362,9 @@ pub struct MainWindow {
     team_places: std::collections::HashMap<SharedString, SharedString>,
     /// Holds threads, search results and the other right-pane views (M1).
     right_pane_open: bool,
+    /// Threads opened in the right pane, newest first, as (channel, root),
+    /// for Reopen closed thread (#1632).
+    recent_threads: Vec<(SharedString, SharedString)>,
     /// The open right pane takes the channel's place instead of sitting
     /// beside it (Expand, Cmd/Ctrl+Shift+.), until it closes.
     right_pane_expanded: bool,
@@ -2036,6 +2039,7 @@ impl MainWindow {
             teams_model,
             team_places: Default::default(),
             right_pane_open: false,
+            recent_threads: Vec::new(),
             right_pane_expanded: false,
             right_drawer: DrawerHandle::new(false),
             right_drawer_shown: false,
@@ -5366,12 +5370,52 @@ impl MainWindow {
         }
     }
 
+    /// Ctrl/Cmd+Shift+T (#1632): opens the newest thread from
+    /// [`Self::recent_threads`] that is not already on screen, in its
+    /// channel.
+    fn reopen_thread(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let showing = self
+            .right_pane_open
+            .then(|| match self.right_pane.read(cx).content() {
+                Some(RightPaneContent::Thread(thread)) => Some(thread.root.id.clone()),
+                _ => None,
+            })
+            .flatten();
+        let Some((channel, root)) = self
+            .recent_threads
+            .iter()
+            .find(|(_, root)| Some(root) != showing.as_ref())
+            .cloned()
+        else {
+            return;
+        };
+        let channel_known = self
+            .live
+            .as_ref()
+            .is_none_or(|live| live.row(&channel).is_some());
+        if !channel_known {
+            // A channel left since: drop it and try the next.
+            self.recent_threads.retain(|(id, _)| id != &channel);
+            self.reopen_thread(window, cx);
+            return;
+        }
+        if self.selected_channel.as_ref() != Some(&channel) {
+            self.open_channel(channel, window, cx);
+        }
+        self.open_thread(root, cx);
+    }
+
     /// Opens the thread under `post_id` in the right pane. Until sync lands
     /// only the preview fixtures have threads.
     fn open_thread(&mut self, post_id: gpui_kit::SharedString, cx: &mut Context<Self>) {
         let Some(channel_id) = self.selected_channel.clone() else {
             return;
         };
+        remember_thread(
+            &mut self.recent_threads,
+            channel_id.clone(),
+            post_id.clone(),
+        );
         // The thread is in the open channel: its people have the presence
         // the pane's avatars show.
         let profiles = self
@@ -9068,6 +9112,9 @@ impl Render for MainWindow {
             .map(|root| Self::on_server_actions(root, cx))
             .map(|root| Self::on_team_actions(root, cx))
             .map(|root| Self::on_split_actions(root, cx))
+            .on_action(cx.listener(|this, _: &actions::ReopenThread, window, cx| {
+                this.reopen_thread(window, cx)
+            }))
             .on_action(
                 cx.listener(|this, _: &actions::ToggleFocusMode, window, cx| {
                     this.toggle_focus_mode(window, cx)
@@ -9488,11 +9535,35 @@ fn search_scope(kind: crate::sidebar::ChannelKind, handle: SharedString) -> Opti
     }
 }
 
+/// Puts (`channel`, `root`) first in `recent`, once, keeping ten (#1632).
+fn remember_thread(
+    recent: &mut Vec<(SharedString, SharedString)>,
+    channel: SharedString,
+    root: SharedString,
+) {
+    recent.retain(|(_, seen)| seen != &root);
+    recent.insert(0, (channel, root));
+    recent.truncate(10);
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::Path;
 
-    use super::{ConnectionState, Seen, banner_text, opens_safely};
+    use super::{ConnectionState, Seen, banner_text, opens_safely, remember_thread};
+
+    #[test]
+    fn recent_threads_keep_the_newest_ten_once() {
+        let mut recent = Vec::new();
+        for root in 0..12 {
+            remember_thread(&mut recent, "c".into(), root.to_string().into());
+        }
+        remember_thread(&mut recent, "d".into(), "5".into());
+        assert_eq!(recent.len(), 10);
+        assert_eq!(recent[0], ("d".into(), "5".into()));
+        assert_eq!(recent[1].1, "11");
+        assert_eq!(recent.iter().filter(|(_, root)| root == "5").count(), 1);
+    }
 
     #[test]
     fn search_in_this_channel_types_its_scope() {

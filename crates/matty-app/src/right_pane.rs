@@ -5458,6 +5458,19 @@ impl RightPaneView {
                                 this.link.remove();
                                 cx.notify();
                             }),
+                            cx.listener(|this, _, window, cx| {
+                                if let Some((range, titled)) = this.link.titled() {
+                                    crate::channel::format_bar::replace_range(
+                                        &this.composer,
+                                        range,
+                                        titled,
+                                        window,
+                                        cx,
+                                    );
+                                    this.composer
+                                        .update(cx, |composer, cx| composer.focus(window, cx));
+                                }
+                            }),
                         ))
                         .children(tray)
                         .children(crate::channel::format_bar::format_row(
@@ -9530,7 +9543,7 @@ mod tests {
             pane.update(cx, |pane, cx| {
                 pane.set_link_preview(url, Some(card), cx);
                 pane.link
-                    .preview("thread.link-preview", cx, |_, _, _| {})
+                    .preview("thread.link-preview", cx, |_, _, _| {}, |_, _, _| {})
                     .is_some()
             })
         });
