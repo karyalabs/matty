@@ -119,9 +119,8 @@ under `<repo>/<PR number>/`, and matty's CI rejects new images under
   `APPLE_TEAM_ID`. Tell Claude when they exist; the workflows then read
   them first, and the per-repository copies can go after a release dry run
   passes. `MATTY_UPDATE_SIGNING_KEY` stays a matty secret.
-- **`HOMEBREW_TAP_TOKEN`** in matty, before the first stable release, or
-  install karya-karta on homebrew-matty (done in step 5) and Claude
-  switches the cask bump to it.
+- The Homebrew cask bump uses karya-karta, installed on homebrew-matty in
+  step 5, so no `HOMEBREW_TAP_TOKEN` is needed.
 - **Rename matty's `master` to `main`** (Settings → General → Default
   branch → rename) after Claude's PR that updates the workflows and docs
   merges; GitHub redirects the old name.

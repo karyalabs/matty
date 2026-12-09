@@ -1,24 +1,24 @@
 # Releasing Matty
 
 A release is a pull request. This follows D5 and D7 of
-[engineering-process.md](engineering-process.md): one beta a week from a
-green master, plus a hotfix beta when a release-blocking fix lands.
+[engineering-process.md](engineering-process.md): one release a week from a
+green master, plus a hotfix release when a release-blocking fix lands.
 
 ## Cutting a release
 
-1. Claude opens the release PR from master, titled "Release 0.1.0-beta.N":
+1. Claude opens the release PR from master, titled "Release <version>":
    - `version` in `Cargo.toml`'s `[workspace.package]` becomes the new
      version (pre-release suffix included), and `Cargo.lock` follows
      (`cargo metadata --format-version 1 >/dev/null` updates it);
-   - `CHANGELOG.md` gets a `## [0.1.0-beta.N] - YYYY-MM-DD` entry written
+   - `CHANGELOG.md` gets a `## [<version>] - YYYY-MM-DD` entry written
      by hand from what merged since the last release, and the link at the
      bottom.
 2. Merging it is the go. `release.yml` sees an unreleased version on
    master and builds macOS (signed, notarized), Linux and Windows from that
    commit, waits for that commit's `ci` check to pass, then creates the
    tag `v<version>` and the GitHub release with the changelog entry on top,
-   signs the update manifest, bumps the Homebrew cask (stable versions
-   only), opens a self-merging pull request that points the Nix flake at
+   signs the update manifest, bumps and merges the Homebrew cask on
+   karyalabs/homebrew-matty (stable versions only), opens a self-merging pull request that points the Nix flake at
    the release ([nix.md](nix.md)) and deploys the web build to karyalabs.dev/matty/app and
    demo.karyalabs.dev/matty.
 3. Nothing else is pushed by hand: no tags.
@@ -44,9 +44,29 @@ release day.
 ## Versions
 
 `Cargo.toml` is the one source of the version: `matty --version`, the
-update manifest, the packages and the tag all read it. Betas are
-`0.1.0-beta.N`; the Linux packages turn the `-` into `~` for rpm, and the
-MSI keeps only `0.1.0`.
+update manifest, the packages and the tag all read it. The Linux packages
+turn a pre-release's `-` into `~` for rpm, and the MSI keeps only the three
+numbers (it replaces an installed build of the same three numbers).
+
+Before 1.0 every release was a beta, `0.1.0-beta.N`. From 1.0.0 on:
+
+- a stable release is `MAJOR.MINOR.PATCH` with no suffix. GitHub marks it
+  as the latest release, the website's download buttons follow it, the
+  Homebrew cask moves to it, and the in-app updater offers it on both
+  channels;
+- a beta of the next minor version is `MAJOR.MINOR.0-beta.N` (for example
+  `1.1.0-beta.1` after `1.0.0`). GitHub marks it as a pre-release, and only
+  the beta channel in Settings > Advanced offers it;
+- a fix for the current stable release is a patch version (`1.0.1`), cut
+  the same way.
+
+## Update channels
+
+The app follows the channel picked in Settings > Advanced. A fresh install
+of a beta starts on the beta channel and a fresh install of a stable
+release starts on stable; a choice, once saved, sticks. The beta channel
+gets every release, so it never falls behind stable. People who installed
+a beta before 1.0 stay on the beta channel until they switch.
 
 ## Settings this needs (Arya, once)
 
@@ -56,4 +76,5 @@ MSI keeps only `0.1.0`.
   ([org-settings.md](org-settings.md) steps 4 and 5).
 - `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` in the `release`
   environment, for the web deploy (karyalabs.dev, [web.md](web.md)).
-- `HOMEBREW_TAP_TOKEN`, before the first stable release.
+- karya-karta must be installed on karyalabs/homebrew-matty too: it
+  bumps the cask with the same app secrets.

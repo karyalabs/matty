@@ -5968,13 +5968,16 @@ impl MainWindow {
             .border_color(theme.colors.border)
             .type_style(style::UI, &theme)
             .text_color(foreground)
-            .child(icon)
-            .child(text)
+            .child(div().flex_shrink_0().flex().child(icon))
+            // In a narrow window the words give way, so the button after
+            // them stays on screen.
+            .child(div().min_w_0().truncate().child(text))
             .when(matches!(state, ConnectionState::Demo), |row| {
                 row.child(
                     Button::new("banner.connect")
                         .variant(ButtonVariant::Ghost)
                         .size(ButtonSize::Xs)
+                        .flex_shrink_0()
                         .aria_label("Connect your server")
                         .on_click(cx.listener(|this, _, window, cx| {
                             if !crate::open_app_from_demo() {
@@ -5989,6 +5992,7 @@ impl MainWindow {
                     Button::new("banner.retry")
                         .variant(ButtonVariant::Ghost)
                         .size(ButtonSize::Xs)
+                        .flex_shrink_0()
                         .aria_label("Retry now")
                         .text_color(theme.colors.destructive)
                         .on_click(cx.listener(|this, _, _, cx| this.retry_connection(cx)))
