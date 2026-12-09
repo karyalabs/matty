@@ -2121,6 +2121,25 @@ impl MainWindow {
                     .ok();
             },
         )));
+        let window_view = cx.weak_entity();
+        cx.set_global(crate::online_watch::OnlineWatch::new(std::rc::Rc::new(
+            move |preference, watch, cx: &mut gpui_kit::App| {
+                window_view
+                    .update(cx, |this, _| {
+                        if let Some(live) = &this.live {
+                            let user_id = preference.name.clone();
+                            let preferences = vec![preference];
+                            if watch {
+                                live.send(matty_sync::Command::SetPreferences { preferences });
+                                live.send(matty_sync::Command::WatchUsers { ids: vec![user_id] });
+                            } else {
+                                live.send(matty_sync::Command::DeletePreferences { preferences });
+                            }
+                        }
+                    })
+                    .ok();
+            },
+        )));
         self.live = Some(live);
         // Another server's terms, if any, are its own to ask.
         self.terms = None;
@@ -3583,6 +3602,12 @@ impl MainWindow {
             self.load_timed_mutes(preferences, cx);
             crate::dnd_allow::load(preferences, cx);
             crate::saved_replies::load(preferences, cx);
+            if let Some(ids) = crate::online_watch::load(preferences, cx)
+                && !ids.is_empty()
+                && let Some(live) = &self.live
+            {
+                live.send(matty_sync::Command::WatchUsers { ids });
+            }
         }
         if let Some(thread) = update.thread {
             if self.threads_open {
@@ -3649,6 +3674,9 @@ impl MainWindow {
             self.account
                 .update(cx, |view, cx| view.set_server_status(status, recent, cx));
         }
+        for user_id in &update.came_online {
+            self.say_online(user_id, cx);
+        }
         if let Some((presence, dnd_end)) = update.own_presence {
             self.account.update(cx, |view, cx| {
                 view.set_server_presence(presence, dnd_end, cx)
@@ -3708,6 +3736,8 @@ impl MainWindow {
             cx.set_global(MuteExpiries::default());
             cx.set_global(crate::dnd_allow::DndAllowed::default());
             cx.set_global(crate::saved_replies::SavedReplies::default());
+            cx.set_global(crate::online_watch::OnlineWatch::default());
+            cx.set_global(crate::online_watch::OnlineWatch::default());
             self.mute_timer = None;
             self.forget_signed_out(cx);
         }
@@ -6012,6 +6042,7 @@ impl MainWindow {
         cx.set_global(MuteExpiries::default());
         cx.set_global(crate::dnd_allow::DndAllowed::default());
         cx.set_global(crate::saved_replies::SavedReplies::default());
+        cx.set_global(crate::online_watch::OnlineWatch::default());
         self.mute_timer = None;
         self.terms = None;
         self.mfa_setup = false;
@@ -6568,6 +6599,46 @@ impl MainWindow {
             }
             self.repeat_if_persistent(arrival, notification, window, cx);
         }
+    }
+
+    /// `user_id` came online: if the user asked to hear about it, says so
+    /// and forgets the ask (#1487). Clicking it opens the direct message,
+    /// when there is one.
+    fn say_online(&mut self, user_id: &str, cx: &mut Context<Self>) {
+        if !crate::online_watch::watched(user_id, cx) {
+            return;
+        }
+        let Some(profile) = self
+            .live
+            .as_ref()
+            .and_then(|live| live.profile_by_id(user_id))
+        else {
+            return;
+        };
+        crate::online_watch::forget(user_id, cx);
+        if let Some(live) = &self.live {
+            live.send(matty_sync::Command::DeletePreferences {
+                preferences: vec![crate::online_watch::preference(user_id)],
+            });
+        }
+        let notification = matty_notify::Notification {
+            title: crate::t!(
+                "online-watch-title",
+                name = profile.display_name.to_string()
+            )
+            .to_string(),
+            body: crate::t!("online-watch-body").to_string(),
+            image: crate::avatars::notification_file(user_id, cx),
+            channel_id: self
+                .direct_channel(user_id, cx)
+                .map(|id| id.to_string())
+                .unwrap_or_default(),
+            post_id: String::new(),
+            root_id: String::new(),
+            mention: false,
+            sound: None,
+        };
+        self.notifier.show(&notification);
     }
 
     fn username(&self, cx: &gpui_kit::App) -> String {

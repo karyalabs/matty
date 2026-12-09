@@ -107,6 +107,10 @@ pub(crate) enum Loaded {
     Drafts(Vec<matty_api::models::Draft>),
     /// The status batch window closed (#135).
     StatusesDue,
+    /// Time to ask for statuses again, for poll number `poll`.
+    StatusesPoll {
+        poll: u64,
+    },
     /// Every team has been tried.
     Done,
     /// An opened channel's posts around the first unread.

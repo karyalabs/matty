@@ -294,6 +294,13 @@ pub enum Command {
         /// The channel.
         channel_id: String,
     },
+    /// People whose statuses and profiles the app needs though they are on
+    /// no screen yet, as those it waits to see come online (#1487). They
+    /// join the minute's status poll.
+    WatchUsers {
+        /// Their ids.
+        ids: Vec<String>,
+    },
     /// The newest posts of a channel the user is about to peek at from the
     /// sidebar, without opening it: [`ChangeSet::Peeked`](crate::ChangeSet::Peeked)
     /// answers from the cache at once, or once the latest page arrives
@@ -1447,6 +1454,7 @@ impl std::fmt::Debug for Command {
                 .debug_struct("Prefetch")
                 .field("channel_id", channel_id)
                 .finish(),
+            Self::WatchUsers { ids } => f.debug_struct("WatchUsers").field("ids", ids).finish(),
             Self::Peek { channel_id } => f
                 .debug_struct("Peek")
                 .field("channel_id", channel_id)
@@ -2224,6 +2232,9 @@ pub(crate) struct Engine {
     member_counts: std::collections::HashMap<String, i64>,
     /// Post authors whose statuses are still to be asked for (#135).
     statuses: StatusBatcher,
+    /// Which status poll is current: a poll whose number is older ends
+    /// (see [`Loaded::StatusesPoll`]).
+    status_poll: u64,
     /// Uploads still sending, by the caller's id; aborting one cancels it.
     uploads: std::collections::HashMap<String, JoinHandle<()>>,
     /// Where images are kept between runs; without it they are fetched
@@ -2279,6 +2290,7 @@ impl Engine {
             typing: TypingThrottle::default(),
             member_counts: std::collections::HashMap::new(),
             statuses: StatusBatcher::default(),
+            status_poll: 0,
             uploads: std::collections::HashMap::new(),
             media: None,
             fetching: BTreeSet::new(),
@@ -2366,6 +2378,7 @@ impl Engine {
     ) -> Result<(), StoreError> {
         let mut to_fetch = Vec::new();
         let mut to_prefetch = None;
+        let mut to_watch = std::collections::BTreeSet::new();
         let mut uploads = Vec::new();
         let mut images = Vec::new();
         let mut remote_images = Vec::new();
@@ -2461,6 +2474,7 @@ impl Engine {
                         }
                     }
                 }
+                Message::Command(Command::WatchUsers { ids }) => to_watch.extend(ids),
                 Message::Command(Command::Peek { channel_id }) => {
                     let posts = peek_posts(&tx, &channel_id)?;
                     if posts.is_empty() {
@@ -3748,6 +3762,11 @@ impl Engine {
         if let Some(channel_id) = to_prefetch {
             self.prefetch_channel(&channel_id);
         }
+        if !to_watch.is_empty()
+            && let Some(users) = self.ask_users(to_watch)
+        {
+            dirty.direct.push(users);
+        }
         fetches.dedup();
         for what in fetches {
             self.fetch(what);
@@ -4971,6 +4990,13 @@ impl Engine {
                 tx.commit()?;
             }
             Loaded::StatusesDue => self.fetch_statuses(),
+            Loaded::StatusesPoll { poll } if poll == self.status_poll => {
+                if self.session.is_some() {
+                    self.refresh_statuses();
+                    self.schedule_status_poll();
+                }
+            }
+            Loaded::StatusesPoll { .. } => {}
             Loaded::Done => {
                 // The server answered the whole load, so what waits from an
                 // earlier run goes now, even before the socket is up (#194).
@@ -5582,6 +5608,7 @@ impl Engine {
                         }
                         session.was_connected = true;
                         self.refresh_statuses();
+                        self.poll_statuses();
                         // What was written while offline, or before a
                         // restart, goes now, channel by channel.
                         for channel_id in queue::channels(self.store.conn())? {
@@ -6202,6 +6229,25 @@ impl Engine {
         });
     }
 
+    /// Asks for everyone's statuses again each [`STATUS_POLL`], from now
+    /// on. The server tells a connection only about its own user's status
+    /// changes, so the official web app asks again each minute too
+    /// (`STATUS_INTERVAL`); without it, a presence dot keeps the status it
+    /// had when it was first shown.
+    fn poll_statuses(&mut self) {
+        self.status_poll += 1;
+        self.schedule_status_poll();
+    }
+
+    fn schedule_status_poll(&self) {
+        let loaded = self.loaded.clone();
+        let poll = self.status_poll;
+        matty_api::rt::spawn(async move {
+            matty_api::rt::sleep(STATUS_POLL).await;
+            let _ = loaded.send(Loaded::StatusesPoll { poll });
+        });
+    }
+
     /// After a reconnect: statuses changed while the socket was down went
     /// unannounced, so asks again for everyone shown, over the socket.
     fn refresh_statuses(&self) {
@@ -6652,7 +6698,11 @@ fn cached_link(db: &Db, query: &crate::LinkQuery) -> Result<Option<crate::LinkAn
 /// the user's Mattermost themes (#214), and the sidebar's settings, such
 /// as how many direct messages to show (#619), when timed mutes end, who
 /// gets through Do not disturb, and saved replies.
-const ACCOUNT_CATEGORIES: [&str; 8] = [
+/// How often statuses are asked for again: the official web app's
+/// `STATUS_INTERVAL`.
+const STATUS_POLL: std::time::Duration = std::time::Duration::from_secs(60);
+
+const ACCOUNT_CATEGORIES: [&str; 9] = [
     "display_settings",
     "notifications",
     "advanced_settings",
@@ -6661,6 +6711,7 @@ const ACCOUNT_CATEGORIES: [&str; 8] = [
     "matty_mute_until",
     "matty_dnd_allow",
     "matty_saved_replies",
+    "matty_notify_online",
 ];
 
 /// The user's display and advanced settings and themes, for

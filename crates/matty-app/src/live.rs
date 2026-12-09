@@ -444,6 +444,9 @@ pub struct Update {
     /// The user's own presence from the server, with when Do not disturb
     /// ends if the server said (#190).
     pub own_presence: Option<(Presence, Option<i64>)>,
+    /// People who just came online, or were first seen online, for
+    /// "Notify me when they're online" (#1487).
+    pub came_online: Vec<String>,
     /// A status the user set themselves is still on at sign-in.
     pub reset_status: Option<ResetStatus>,
     /// The user's own custom status and their recent ones, newest first,
@@ -3333,6 +3336,11 @@ impl Live {
             .map(|user| self.profile(user))
     }
 
+    /// The profile of someone sync has, by id.
+    pub fn profile_by_id(&self, user_id: &str) -> Option<UserProfile> {
+        self.users.get(user_id).map(|user| self.profile(user))
+    }
+
     /// The profile for a user sync found.
     pub fn user_profile(&self, user: &User) -> UserProfile {
         self.profile(user)
@@ -3577,6 +3585,9 @@ impl Live {
                     let before = self.presence.insert(status.user_id.clone(), now);
                     if before.unwrap_or(Presence::Offline) != now {
                         changed.insert(status.user_id.as_str());
+                    }
+                    if now == Presence::Online && before != Some(Presence::Online) {
+                        update.came_online.push(status.user_id.clone());
                     }
                     if status.user_id == self.me.0 {
                         self.out_of_office = status.status == "ooo";
@@ -6888,6 +6899,22 @@ mod tests {
             ..Status::default()
         }])));
         assert_eq!(update.own_presence, None);
+    }
+
+    #[test]
+    fn coming_online_is_reported_once() {
+        let mut live = live();
+        let status = |status: &str| {
+            ChangeSet::Presence(Arc::from(vec![Status {
+                user_id: "grace".into(),
+                status: status.into(),
+                ..Status::default()
+            }]))
+        };
+        assert!(live.apply(&status("away")).came_online.is_empty());
+        assert_eq!(live.apply(&status("online")).came_online, vec!["grace"]);
+        // The minute's poll repeats it.
+        assert!(live.apply(&status("online")).came_online.is_empty());
     }
 
     #[test]

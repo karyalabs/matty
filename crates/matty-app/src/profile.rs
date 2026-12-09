@@ -704,18 +704,23 @@ fn buttons(
         )
 }
 
-/// "Notify me during Do not disturb" for this person (see
-/// [`crate::dnd_allow`]).
-fn dnd_allow_switch(id: &SharedString, user_id: &SharedString, cx: &App) -> impl IntoElement {
+/// A switch about this person, with its icon and label, as the profile
+/// card's last rows.
+fn profile_switch(
+    id: SharedString,
+    icon: LucideIcon,
+    label: SharedString,
+    checked: bool,
+    on_change: impl Fn(bool, &mut App) + 'static,
+    cx: &App,
+) -> impl IntoElement {
     let theme = UiTheme::read(cx).clone();
-    let label = t!("profile-dnd-allow");
-    let user_id = user_id.clone();
     div()
         .flex()
         .items_center()
         .gap(theme.space(2.))
         .child(
-            lucide(LucideIcon::BellRing)
+            lucide(icon)
                 .size(scaled(&theme, metrics::ICON))
                 .text_color(theme.colors.muted_foreground),
         )
@@ -728,16 +733,42 @@ fn dnd_allow_switch(id: &SharedString, user_id: &SharedString, cx: &App) -> impl
                 .child(label.clone()),
         )
         .child(
-            crate::ui::switch::Switch::new(gpui_kit::ElementId::Name(
-                format!("profile.{id}.dnd-allow").into(),
-            ))
-            .checked(crate::dnd_allow::allowed(&user_id, cx))
-            .aria_label(label)
-            .on_change(move |&allow, window, cx| {
-                crate::dnd_allow::set(&user_id, allow, cx);
-                window.refresh();
-            }),
+            crate::ui::switch::Switch::new(gpui_kit::ElementId::Name(id))
+                .checked(checked)
+                .aria_label(label)
+                .on_change(move |&next, window, cx| {
+                    on_change(next, cx);
+                    window.refresh();
+                }),
         )
+}
+
+/// "Notify me during Do not disturb" for this person (see
+/// [`crate::dnd_allow`]).
+fn dnd_allow_switch(id: &SharedString, user_id: &SharedString, cx: &App) -> impl IntoElement {
+    let user_id = user_id.clone();
+    profile_switch(
+        format!("profile.{id}.dnd-allow").into(),
+        LucideIcon::BellRing,
+        t!("profile-dnd-allow"),
+        crate::dnd_allow::allowed(&user_id, cx),
+        move |allow, cx| crate::dnd_allow::set(&user_id, allow, cx),
+        cx,
+    )
+}
+
+/// "Notify me when they're online" for this person (see
+/// [`crate::online_watch`]).
+fn online_watch_switch(id: &SharedString, user_id: &SharedString, cx: &App) -> impl IntoElement {
+    let user_id = user_id.clone();
+    profile_switch(
+        format!("profile.{id}.online-watch").into(),
+        LucideIcon::Eye,
+        t!("profile-online-watch"),
+        crate::online_watch::watched(&user_id, cx),
+        move |watch, cx| crate::online_watch::set(&user_id, watch, cx),
+        cx,
+    )
 }
 
 /// The popover body for `profile`.
@@ -778,6 +809,15 @@ pub fn profile_card(
     .when(
         !profile.own && !profile.user_id.is_empty() && crate::dnd_allow::editable(cx),
         |card| card.child(dnd_allow_switch(id, &profile.user_id, cx)),
+    )
+    // Asked of someone not online now, or still waiting for them.
+    .when(
+        !profile.own
+            && !profile.user_id.is_empty()
+            && crate::online_watch::editable(cx)
+            && (profile.presence != Presence::Online
+                || crate::online_watch::watched(&profile.user_id, cx)),
+        |card| card.child(online_watch_switch(id, &profile.user_id, cx)),
     )
     .when(on_view.is_some() || on_add_to_channel.is_some(), |card| {
         card.child(
