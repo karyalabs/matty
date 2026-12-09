@@ -399,6 +399,8 @@ undo-send-sending = Sending…
 undo-send-undo = Undo
 undo-read-done = Marked { $name } as read
 undo-read-undo = Undo
+# After saving an edit to a message, with Undo to put the old text back.
+undo-edit-done = Message edited
 chan-deleting = Deleting…
 chan-deleting-undo = Undo
 chan-deleting-now = Delete now

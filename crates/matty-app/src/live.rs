@@ -2763,6 +2763,23 @@ impl Live {
             .map(|post| post.channel_id.clone())
     }
 
+    /// A loaded post's text and files as the server last sent them, for
+    /// Undo after an edit.
+    pub fn post_content(&self, post_id: &str) -> Option<(String, Vec<String>)> {
+        let thread = self.thread.as_ref().and_then(|(_, posts)| posts.as_deref());
+        let listing = self
+            .listing
+            .as_ref()
+            .and_then(|(_, posts)| posts.as_deref());
+        thread
+            .into_iter()
+            .chain(self.posts.as_deref())
+            .chain(listing)
+            .flat_map(|posts| posts.iter())
+            .find(|post| post.id == post_id)
+            .map(|post| (post.message.clone(), post.file_ids.clone()))
+    }
+
     /// Whether a loaded post is the user's own.
     pub fn post_is_mine(&self, post_id: &str) -> bool {
         let thread = self.thread.as_ref().and_then(|(_, posts)| posts.as_deref());

@@ -1294,16 +1294,7 @@ impl MainWindow {
                     text,
                     file_ids,
                     uploads,
-                } => {
-                    if let Some(live) = &mut this.live {
-                        let file_ids = live.edit_files(file_ids.clone(), uploads);
-                        live.send(matty_sync::Command::EditPost {
-                            post_id: post.to_string(),
-                            message: text.to_string(),
-                            file_ids,
-                        });
-                    }
-                }
+                } => this.save_edit(post, text, file_ids.clone(), uploads, cx),
                 ChannelEvent::ToggleFavorite(favorite) => {
                     if let Some(id) = this.selected_channel.clone() {
                         this.set_favorite(id, *favorite, cx);
@@ -5683,16 +5674,7 @@ impl MainWindow {
                 text,
                 file_ids,
                 uploads,
-            } => {
-                if let Some(live) = &mut self.live {
-                    let file_ids = live.edit_files(file_ids.clone(), uploads);
-                    live.send(matty_sync::Command::EditPost {
-                        post_id: post.to_string(),
-                        message: text.to_string(),
-                        file_ids,
-                    });
-                }
-            }
+            } => self.save_edit(post, text, file_ids.clone(), uploads, cx),
             RightPaneEvent::Delete(post) => {
                 if let Some(live) = &self.live {
                     live.send(crate::held_deletes::delete_command(
@@ -6978,6 +6960,63 @@ impl MainWindow {
     /// "Marked Town Square as read" with Undo, which marks it unread from
     /// the first message after the user last viewed it; the server counts
     /// unreads and mentions again from there.
+    /// Sends an edit, then offers "Message edited · Undo", which puts the
+    /// text (and, when the edit changed them, the files) back as the
+    /// server had them.
+    fn save_edit(
+        &mut self,
+        post: &SharedString,
+        text: &SharedString,
+        file_ids: Option<Vec<String>>,
+        uploads: &[SharedString],
+        cx: &mut Context<Self>,
+    ) {
+        let Some(live) = &mut self.live else {
+            return;
+        };
+        let before = live.post_content(post);
+        let file_ids = live.edit_files(file_ids, uploads);
+        let files_changed = file_ids.is_some();
+        live.send(matty_sync::Command::EditPost {
+            post_id: post.to_string(),
+            message: text.to_string(),
+            file_ids,
+        });
+        // A post still in the outbox has no server text to go back to.
+        let Some((message, files)) = before else {
+            return;
+        };
+        if message == text.as_ref() && !files_changed {
+            return;
+        }
+        let restore = matty_sync::Command::EditPost {
+            post_id: post.to_string(),
+            message,
+            file_ids: files_changed.then_some(files),
+        };
+        let view = cx.weak_entity();
+        let restore = std::cell::RefCell::new(Some(restore));
+        self.toasts.update(cx, |toasts, cx| {
+            toasts.push(
+                "undo-edit",
+                Notice::new(crate::t!("undo-edit-done"))
+                    .action(crate::t!("undo-read-undo"), move |_, cx| {
+                        let Some(restore) = restore.borrow_mut().take() else {
+                            return;
+                        };
+                        view.update(cx, |this, _| {
+                            if let Some(live) = &this.live {
+                                live.send(restore);
+                            }
+                        })
+                        .ok();
+                    })
+                    .timeout(std::time::Duration::from_secs(8)),
+                cx,
+            );
+        });
+    }
+
     fn offer_undo_read(&mut self, id: SharedString, since: Option<i64>, cx: &mut Context<Self>) {
         let Some(since) = since else {
             return;
