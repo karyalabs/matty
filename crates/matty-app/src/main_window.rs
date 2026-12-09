@@ -8876,6 +8876,15 @@ impl Render for MainWindow {
             )
             .on_action(cx.listener(|this, _: &CommandPalette, window, cx| {
                 let mut groups = Vec::new();
+                // In the thread pane, its selected message's commands
+                // (#1589).
+                let pane = this.right_pane.clone();
+                let in_pane = this.right_pane_open
+                    && gpui_kit::Focusable::focus_handle(pane.read(cx), cx)
+                        .contains_focused(window, cx);
+                if in_pane {
+                    groups.extend(pane.update(cx, |pane, cx| pane.selected_commands(cx)));
+                }
                 // The split's pane has a channel of its own, which the rows
                 // would not act on.
                 if this.selected_channel.is_some()
@@ -8883,10 +8892,12 @@ impl Render for MainWindow {
                     && !this.drafts_open
                     && !this.second_focused()
                 {
-                    groups.extend(
-                        this.channel
-                            .update(cx, |channel, cx| channel.selected_commands(cx)),
-                    );
+                    if !in_pane {
+                        groups.extend(
+                            this.channel
+                                .update(cx, |channel, cx| channel.selected_commands(cx)),
+                        );
+                    }
                     groups.push(this.channel.read(cx).commands());
                 }
                 this.palette
