@@ -51,7 +51,9 @@ impl Tally {
     /// Notes `held`, which pausing kept from notifying.
     /// Forgets what was held in `channel`, which the user just read.
     pub fn read(&mut self, channel: &str) {
-        self.held.retain(|held| held.channel_id != channel);
+        // A collapsed thread's replies stay unread when its channel is.
+        self.held
+            .retain(|held| held.in_thread || held.channel_id != channel);
     }
 
     pub fn hold(&mut self, held: Held) {
@@ -67,8 +69,14 @@ impl Tally {
 
     /// Notes whether notifications are paused now. When a pause just
     /// ended, returns what it held back that `unread` still says is
-    /// unread, and starts over.
-    pub fn look(&mut self, paused: bool, unread: impl Fn(&Held) -> bool) -> Option<Summary> {
+    /// unread, and starts over. Its first message, which clicking opens,
+    /// is the earliest from `server`, the shown one, when there is one.
+    pub fn look(
+        &mut self,
+        paused: bool,
+        server: &str,
+        unread: impl Fn(&Held) -> bool,
+    ) -> Option<Summary> {
         let ended = self.paused && !paused;
         if paused && !self.paused {
             self.held.clear();
@@ -78,7 +86,9 @@ impl Tally {
             return None;
         }
         let held = std::mem::take(&mut self.held);
-        summarize(held.into_iter().filter(|held| unread(held)).collect())
+        let mut held: Vec<Held> = held.into_iter().filter(|held| unread(held)).collect();
+        held.sort_by_key(|held| held.server != server);
+        summarize(held)
     }
 }
 
@@ -190,13 +200,13 @@ mod tests {
     #[test]
     fn a_pause_sums_up_only_when_it_ends() {
         let mut tally = Tally::default();
-        assert_eq!(tally.look(true, |_| true), None);
+        assert_eq!(tally.look(true, "dev", |_| true), None);
         tally.hold(held("a", "town", false));
         tally.hold(held("b", "town", false));
         tally.hold(held("b", "town", false));
         tally.hold(held("c", "dm", true));
-        assert_eq!(tally.look(true, |_| true), None);
-        let summary = tally.look(false, |_| true).unwrap();
+        assert_eq!(tally.look(true, "dev", |_| true), None);
+        let summary = tally.look(false, "dev", |_| true).unwrap();
         assert_eq!(
             (summary.mentions, summary.direct, summary.channels),
             (2, 1, 2)
@@ -204,24 +214,26 @@ mod tests {
         assert_eq!(summary.first.post_id, "a");
         assert_eq!(summary.other, 0);
         // It starts over.
-        assert_eq!(tally.look(false, |_| true), None);
+        assert_eq!(tally.look(false, "dev", |_| true), None);
     }
 
     #[test]
     fn what_was_read_meanwhile_drops_out() {
         let mut tally = Tally::default();
-        tally.look(true, |_| true);
+        tally.look(true, "dev", |_| true);
         tally.hold(held("a", "town", false));
         tally.hold(held("c", "dm", true));
-        let summary = tally.look(false, |held| held.channel_id == "dm").unwrap();
+        let summary = tally
+            .look(false, "dev", |held| held.channel_id == "dm")
+            .unwrap();
         assert_eq!(
             (summary.mentions, summary.direct, summary.channels),
             (0, 1, 1)
         );
         assert_eq!(summary.first.post_id, "c");
-        tally.look(true, |_| true);
+        tally.look(true, "dev", |_| true);
         tally.hold(held("d", "town", false));
-        assert_eq!(tally.look(false, |_| false), None);
+        assert_eq!(tally.look(false, "dev", |_| false), None);
     }
 
     #[test]
@@ -234,7 +246,7 @@ mod tests {
         });
         tally.hold(held("c", "dm", true));
         tally.read("town");
-        let summary = tally.look(false, |_| true).unwrap();
+        let summary = tally.look(false, "dev", |_| true).unwrap();
         assert_eq!(
             (
                 summary.mentions,
@@ -250,9 +262,9 @@ mod tests {
     fn a_new_pause_forgets_the_last_one() {
         let mut tally = Tally::default();
         tally.hold(held("stale", "town", false));
-        assert_eq!(tally.look(false, |_| false), None);
+        assert_eq!(tally.look(false, "dev", |_| false), None);
         tally.hold(held("a", "town", false));
-        let summary = tally.look(false, |_| true).unwrap();
+        let summary = tally.look(false, "dev", |_| true).unwrap();
         assert_eq!(summary.mentions, 1);
     }
 }

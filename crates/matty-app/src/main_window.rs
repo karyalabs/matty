@@ -2121,7 +2121,7 @@ impl MainWindow {
             .as_ref()
             .map(|account| account.data_key())
             .unwrap_or_default();
-        let summary = self.paused.look(paused, |held| {
+        let summary = self.paused.look(paused, &server, |held| {
             if held.server != server {
                 // Another server's unread state isn't loaded; keep it.
                 true
@@ -2138,13 +2138,22 @@ impl MainWindow {
         if !self.settings.read(cx).get().paused_summary {
             return;
         }
+        // Clicking opens the first held message on the shown server; one
+        // from another server only gets the words.
+        let body = summary.body().to_string();
+        let first = summary.first;
+        let (channel_id, post_id, root_id) = if first.server == server {
+            (first.channel_id, first.post_id, first.root_id)
+        } else {
+            Default::default()
+        };
         self.notifier.show(&matty_notify::Notification {
             title: crate::t!("paused-summary-title").to_string(),
-            body: summary.body().to_string(),
+            body,
             image: None,
-            channel_id: summary.first.channel_id,
-            post_id: summary.first.post_id,
-            root_id: summary.first.root_id,
+            channel_id,
+            post_id,
+            root_id,
             mention: true,
             sound: None,
         });
@@ -4335,6 +4344,7 @@ impl MainWindow {
             self.kept_unread = None;
         }
         self.notifier.withdraw(&id);
+        self.paused.read(&id);
         if let Some(live) = &self.live
             && previous.as_ref() != Some(&id)
         {

@@ -242,7 +242,11 @@ impl MainWindow {
             show_preview: true,
             ..matty_notify::AppState::default()
         };
-        if let Some(held) = crate::paused_summary::held(arrival, &app, data_key) {
+        // Only quiet hours, which the summary watches for its end; this
+        // server's own Do not disturb isn't.
+        if self.settings.read(cx).get().quiet_hours.holds_now()
+            && let Some(held) = crate::paused_summary::held(arrival, &app, data_key)
+        {
             self.paused.hold(held);
         }
         let Some(mut notification) = arrival.decide(app) else {

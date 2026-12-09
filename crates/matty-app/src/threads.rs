@@ -133,6 +133,9 @@ pub struct ThreadsView {
     /// Narrows the list to threads whose channel, people or root message
     /// hold the words typed (#1510).
     filter: Entity<InputState>,
+    /// Each thread's searchable text, lowercased, built with the model so
+    /// filtering doesn't parse every root on every frame.
+    haystacks: Vec<String>,
 }
 
 /// Answers whether the user saved the post with this id.
@@ -172,6 +175,7 @@ impl ThreadsView {
             row_menu: cx.new(|cx| MenuState::new([], cx)),
             is_saved: None,
             filter,
+            haystacks: Vec::new(),
         };
         this.set_model(model, cx);
         this
@@ -192,6 +196,7 @@ impl ThreadsView {
     /// (docs/specs/sidebar-places-and-switching.md §1).
     pub fn set_model(&mut self, model: ThreadsModel, cx: &mut Context<Self>) {
         self.model = model;
+        self.haystacks = self.model.threads.iter().map(haystack).collect();
         self.loading_more = false;
         let keep = self
             .selected
@@ -1050,21 +1055,28 @@ fn root_preview(root: &crate::channel::Post, theme: &UiTheme) -> gpui_kit::AnyEl
         .into_any_element()
 }
 
-/// Whether `row` holds every word of `query` (lowercased) in its channel's
-/// name, its people's names or its root message (#1510).
-fn matches_filter(row: &ThreadRow, query: &str) -> bool {
-    if query.is_empty() {
-        return true;
-    }
+/// What the filter searches in `row`, lowercased: its channel's name, its
+/// people's names and its root message (#1510). A concealed burn-on-read
+/// root's text stays out, as in Find.
+fn haystack(row: &ThreadRow) -> String {
     let root = &row.thread.root;
-    let haystack = format!(
+    let body = if root.burn == Some(crate::channel::Burn::Concealed) {
+        String::new()
+    } else {
+        crate::channel::plain_text(&root.body)
+    };
+    format!(
         "{}\n{}\n{}\n{}",
         row.thread.channel_name,
         root.author,
         row.summary.participants.join("\n"),
-        crate::channel::plain_text(&root.body)
-    );
-    let haystack = haystack.to_lowercase();
+        body
+    )
+    .to_lowercase()
+}
+
+/// Whether `haystack` holds every word of `query` (lowercased).
+fn matches_filter(haystack: &str, query: &str) -> bool {
     query.split_whitespace().all(|word| haystack.contains(word))
 }
 
@@ -1090,9 +1102,10 @@ impl Render for ThreadsView {
             .model
             .threads
             .iter()
-            .filter(|row| !self.unread_only || row.summary.unread())
-            .filter(|row| matches_filter(row, &query))
-            .cloned()
+            .zip(&self.haystacks)
+            .filter(|(row, _)| !self.unread_only || row.summary.unread())
+            .filter(|(_, haystack)| matches_filter(haystack, &query))
+            .map(|(row, _)| row.clone())
             .collect();
         let list = div()
             .w(scaled(&theme, metrics::THREADS_LIST_WIDTH))
@@ -1307,9 +1320,22 @@ mod tests {
         let row = crate::preview::threads().threads.remove(0);
         let channel = row.thread.channel_name.to_lowercase();
         let author = row.thread.root.author.to_lowercase();
-        assert!(matches_filter(&row, ""));
-        assert!(matches_filter(&row, &format!("{channel} {author}")));
-        assert!(!matches_filter(&row, &format!("{author} zzzqqq")));
+        let text = haystack(&row);
+        assert!(matches_filter(&text, ""));
+        assert!(matches_filter(&text, &format!("{channel} {author}")));
+        assert!(!matches_filter(&text, &format!("{author} zzzqqq")));
+        let concealed = ThreadRow {
+            thread: ThreadModel {
+                root: crate::channel::Post {
+                    body: "secret plans".into(),
+                    burn: Some(crate::channel::Burn::Concealed),
+                    ..row.thread.root.clone()
+                },
+                ..row.thread.clone()
+            },
+            ..row.clone()
+        };
+        assert!(!matches_filter(&haystack(&concealed), "secret"));
     }
 
     /// #124: a row counts its unread replies, not all of them, and shows
