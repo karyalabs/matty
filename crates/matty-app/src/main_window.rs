@@ -3705,6 +3705,13 @@ impl MainWindow {
             if !stale.is_empty() {
                 crate::saved_done::set(&stale, false, cx);
             }
+            // So does a note on it (#1535), once the notes have loaded with
+            // the saved list.
+            if crate::saved_done::loaded(cx) {
+                for key in crate::user_notes::stale_saved(&saved, cx) {
+                    crate::user_notes::set(&key, "", cx);
+                }
+            }
         }
         if let Some(listing) = update.listing
             && self.right_pane_open

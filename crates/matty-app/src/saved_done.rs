@@ -70,6 +70,13 @@ pub fn load(preferences: &[Preference], cx: &mut App) {
     }
 }
 
+/// Whether the user's preferences, which hold the saved list, have
+/// loaded here.
+pub fn loaded(cx: &App) -> bool {
+    cx.try_global::<SavedDone>()
+        .is_some_and(|marks| marks.loaded)
+}
+
 /// Whether the saved post `post_id` is marked done.
 pub fn done(post_id: &str, cx: &App) -> bool {
     cx.try_global::<SavedDone>()

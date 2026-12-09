@@ -5387,7 +5387,13 @@ impl RightPaneView {
                         &made
                     }
                 };
-                listed_matches(text, &query)
+                // A saved message's note counts as its text (#1535).
+                match crate::user_notes::note(&crate::user_notes::saved_key(&item.post.id), cx) {
+                    Some(note) => {
+                        listed_matches(&format!("{text} {}", note.to_lowercase()), &query)
+                    }
+                    None => listed_matches(text, &query),
+                }
             })
             .cloned()
             .collect();
@@ -5434,8 +5440,29 @@ impl RightPaneView {
                 let channel = item.channel_name.to_string();
                 let (jump_channel, jump_post) = (item.channel_id.clone(), item.post.id.clone());
                 let jump_view = view.clone();
-                let mark = (id == "right-pane.saved" && crate::saved_done::editable(cx))
+                let saved = id == "right-pane.saved";
+                let mark = (saved && crate::saved_done::editable(cx))
                     .then(|| Self::saved_mark(id, &item.post.id, cx));
+                let note_key = crate::user_notes::saved_key(&item.post.id);
+                let note = saved
+                    .then(|| crate::user_notes::note(&note_key, cx))
+                    .flatten();
+                let note_button = (saved && crate::user_notes::editable(cx)).then(|| {
+                    let (key, author) = (note_key.clone(), item.post.author.clone());
+                    Button::new(gpui_kit::ElementId::Name(
+                        format!("{id}.{}.note", item.post.id).into(),
+                    ))
+                    .variant(ButtonVariant::Link)
+                    .size(ButtonSize::Xs)
+                    .label(if note.is_some() {
+                        t!("pane-saved-note-edit")
+                    } else {
+                        t!("pane-saved-note-add")
+                    })
+                    .on_click(move |_, window, cx| {
+                        crate::user_notes::edit(key.clone().into(), author.clone(), window, cx)
+                    })
+                });
                 div()
                     .pb(theme.space(2.))
                     .mb(theme.space(2.))
@@ -5448,8 +5475,12 @@ impl RightPaneView {
                             .flex()
                             .items_center()
                             .justify_between()
+                            .gap(theme.space(2.))
                             .child(
                                 div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
                                     .type_style(style::META, &theme)
                                     .text_color(theme.colors.muted_foreground)
                                     .child(if channel.is_empty() {
@@ -5462,7 +5493,9 @@ impl RightPaneView {
                                 div()
                                     .flex()
                                     .items_center()
+                                    .flex_shrink_0()
                                     .gap(theme.space(3.))
+                                    .children(note_button)
                                     .children(mark)
                                     .child(
                                         Button::new(gpui_kit::ElementId::Name(
@@ -5483,6 +5516,22 @@ impl RightPaneView {
                                     ),
                             ),
                     )
+                    .children(note.map(|note| {
+                        div()
+                            .mx(theme.space(4.))
+                            .mb(theme.space(1.))
+                            .flex()
+                            .items_center()
+                            .gap(theme.space(1.5))
+                            .type_style(style::META, &theme)
+                            .text_color(theme.colors.muted_foreground)
+                            .child(
+                                lucide(LucideIcon::StickyNote)
+                                    .size(scaled(&theme, metrics::ICON_TINY))
+                                    .text_color(theme.colors.muted_foreground),
+                            )
+                            .child(div().min_w_0().child(note))
+                    }))
                     .child(Self::post_row(
                         &view,
                         &Post {
