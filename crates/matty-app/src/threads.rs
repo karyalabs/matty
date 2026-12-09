@@ -140,6 +140,11 @@ pub struct ThreadsView {
     haystacks: Vec<String>,
     /// The rows Unfollow took out and where they were, for Undo (#1571).
     unfollowed: Vec<(usize, ThreadRow)>,
+    /// Snoozed threads show in the list, each saying when it comes back
+    /// (#1640).
+    show_snoozed: bool,
+    /// Redraws the list when the next snoozed thread comes back.
+    snooze_wake: Option<(i64, gpui_kit::Task<()>)>,
 }
 
 /// Answers whether the user saved the post with this id.
@@ -182,7 +187,11 @@ impl ThreadsView {
             filter,
             haystacks: Vec::new(),
             unfollowed: Vec::new(),
+            show_snoozed: false,
+            snooze_wake: None,
         };
+        cx.observe_global::<crate::thread_snooze::ThreadSnooze>(|_, cx| cx.notify())
+            .detach();
         this.set_model(model, cx);
         this
     }
@@ -489,6 +498,63 @@ impl ThreadsView {
         )
     }
 
+    /// Atop the list while threads are snoozed: how many, and a button
+    /// that shows or hides them (#1640).
+    fn snoozed_row(&self, count: usize, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+        let theme = UiTheme::read(cx).clone();
+        div()
+            .flex()
+            .items_center()
+            .gap(theme.space(1.5))
+            .px(theme.space(5.))
+            .pb(theme.space(1.))
+            .type_style(style::META, &theme)
+            .text_color(theme.colors.muted_foreground)
+            .child(
+                lucide(LucideIcon::AlarmClock)
+                    .size(scaled(&theme, metrics::ICON_SMALL))
+                    .text_color(theme.colors.muted_foreground),
+            )
+            .child(t!("threads-snoozed-count", count = count))
+            .child(
+                Button::new("threads.snoozed.toggle")
+                    .variant(ButtonVariant::Link)
+                    .size(ButtonSize::Xs)
+                    .label(if self.show_snoozed {
+                        t!("threads-snoozed-hide")
+                    } else {
+                        t!("threads-snoozed-show")
+                    })
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.show_snoozed = !this.show_snoozed;
+                        cx.notify();
+                    })),
+            )
+            .into_any_element()
+    }
+
+    /// Redraws the list when the next snoozed thread comes back.
+    fn wake_for_snoozes(&mut self, now_ms: i64, cx: &mut Context<Self>) {
+        let Some(next) = crate::thread_snooze::next_wake(now_ms, cx) else {
+            self.snooze_wake = None;
+            return;
+        };
+        if self.snooze_wake.as_ref().is_some_and(|(at, _)| *at == next) {
+            return;
+        }
+        let wait = std::time::Duration::from_millis((next - now_ms).max(0) as u64 + 500);
+        let timer = cx.background_executor().timer(wait);
+        let task = cx.spawn(async move |this, cx| {
+            timer.await;
+            this.update(cx, |this, cx| {
+                this.snooze_wake = None;
+                cx.notify();
+            })
+            .ok();
+        });
+        self.snooze_wake = Some((next, task));
+    }
+
     fn mark_all_read(&mut self, cx: &mut Context<Self>) {
         for row in &mut self.model.threads {
             row.summary.mark_read();
@@ -712,6 +778,35 @@ impl ThreadsView {
                 saved: !saved,
             },
         ));
+        if crate::thread_snooze::editable(cx) {
+            let now = crate::clock::now();
+            items.push(
+                if crate::thread_snooze::until(&root, now.timestamp().as_millisecond(), cx)
+                    .is_some()
+                {
+                    let root = root.to_string();
+                    MenuItem::new("threads.row.unsnooze", t!("threads-unsnooze"))
+                        .on_click(move |_, _, cx| crate::thread_snooze::set(&root, None, cx))
+                } else {
+                    let choices = crate::nudges::After::offered(&now)
+                        .into_iter()
+                        .map(|after| {
+                            let (root, until) = (root.to_string(), after.due_ms(&now));
+                            MenuItem::new(
+                                gpui_kit::ElementId::Name(
+                                    format!("threads.row.snooze.{}", after.key()).into(),
+                                ),
+                                after.label(&now),
+                            )
+                            .on_click(move |_, _, cx| {
+                                crate::thread_snooze::set(&root, Some(until), cx)
+                            })
+                        })
+                        .collect::<Vec<_>>();
+                    MenuItem::submenu("threads.row.snooze", t!("threads-snooze"), choices)
+                },
+            );
+        }
         items.push(MenuItem::separator());
         items.push(emit(
             "threads.row.unfollow",
@@ -771,6 +866,13 @@ impl ThreadsView {
         let replies = replies_label(&row.summary);
         let unread = row.summary.unread();
         let mentions = row.summary.unread_mentions;
+        let now = crate::clock::now();
+        let snoozed =
+            crate::thread_snooze::until(id.as_ref(), now.timestamp().as_millisecond(), cx)
+                .and_then(|until| crate::scheduled::when(until, &now, clock))
+                .map(|(day, date, time)| {
+                    t!("threads-snoozed-until", day = day, date = date, time = time)
+                });
         div()
             .id(gpui_kit::ElementId::Name(format!("threads.{id}").into()))
             .role(gpui_kit::Role::Button)
@@ -945,7 +1047,21 @@ impl ThreadsView {
                                     })
                                     .child(replies),
                             ),
-                    ),
+                    )
+                    .children(snoozed.map(|snoozed| {
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(theme.space(1.))
+                            .type_style(style::META, &theme)
+                            .text_color(theme.colors.muted_foreground)
+                            .child(
+                                lucide(LucideIcon::AlarmClock)
+                                    .size(scaled(&theme, metrics::ICON_SMALL))
+                                    .text_color(theme.colors.muted_foreground),
+                            )
+                            .child(snoozed)
+                    })),
             )
             .when(mentions > 0, |this| {
                 // Mentions show as a channel row shows them: a count pill
@@ -1152,6 +1268,9 @@ impl Render for ThreadsView {
         let theme = UiTheme::read(cx).clone();
         let query = self.query(cx);
         let filtering = !query.is_empty();
+        let now_ms = jiff::Timestamp::now().as_millisecond();
+        self.wake_for_snoozes(now_ms, cx);
+        let mut snoozed = 0;
         let rows: Vec<ThreadRow> = self
             .model
             .threads
@@ -1159,8 +1278,15 @@ impl Render for ThreadsView {
             .zip(&self.haystacks)
             .filter(|(row, _)| !self.unread_only || row.summary.unread())
             .filter(|(_, haystack)| matches_filter(haystack, &query))
+            // A filter finds snoozed threads too, as it is a search.
+            .filter(|(row, _)| {
+                let away = crate::thread_snooze::until(row.id(), now_ms, cx).is_some();
+                snoozed += usize::from(away);
+                !away || self.show_snoozed || filtering
+            })
             .map(|(row, _)| row.clone())
             .collect();
+        let snoozed_row = (snoozed > 0 && !filtering).then(|| self.snoozed_row(snoozed, cx));
         let list = div()
             .w(scaled(&theme, metrics::THREADS_LIST_WIDTH))
             .flex_shrink_0()
@@ -1174,7 +1300,7 @@ impl Render for ThreadsView {
                 crate::chrome::frame("threads.header", self.chrome, header, window, cx)
             })
             .child(self.filter_row(filtering, cx))
-            .child(if rows.is_empty() && !filtering {
+            .child(if rows.is_empty() && !filtering && snoozed == 0 {
                 self.empty(cx).into_any_element()
             } else if filtering {
                 div()
@@ -1201,6 +1327,7 @@ impl Render for ThreadsView {
                     .flex()
                     .flex_col()
                     .gap(theme.space(0.5))
+                    .children(snoozed_row)
                     .children(rows.iter().map(|row| self.row(row, cx)))
                     .children(self.more_row(cx))
                     .children(self.end_row(cx))

@@ -2502,6 +2502,25 @@ impl MainWindow {
                 });
             }
         })));
+        cx.set_global(crate::thread_snooze::ThreadSnooze::new(std::rc::Rc::new({
+            let window_view = window_view.clone();
+            move |preferences, saving, cx: &mut gpui_kit::App| {
+                let window_view = window_view.clone();
+                cx.defer(move |cx| {
+                    window_view
+                        .update(cx, |this, _| {
+                            if let Some(live) = &this.live {
+                                live.send(if saving {
+                                    matty_sync::Command::SetPreferences { preferences }
+                                } else {
+                                    matty_sync::Command::DeletePreferences { preferences }
+                                });
+                            }
+                        })
+                        .ok();
+                });
+            }
+        })));
         crate::held_deletes::install(
             std::rc::Rc::new({
                 let window_view = window_view.clone();
@@ -4235,6 +4254,12 @@ impl MainWindow {
             crate::hidden_users::load(preferences, cx);
             crate::user_notes::load(preferences, cx);
             crate::saved_done::load(preferences, cx);
+            crate::thread_snooze::load(preferences, cx);
+            // Snoozes that ended while Matty was closed have done their job.
+            let now = jiff::Timestamp::now().as_millisecond();
+            for root in crate::thread_snooze::ended(now, cx) {
+                crate::thread_snooze::set(&root, None, cx);
+            }
             if let Some(ids) = crate::online_watch::load(preferences, cx)
                 && !ids.is_empty()
             {
@@ -4395,6 +4420,7 @@ impl MainWindow {
             cx.set_global(crate::hidden_users::HiddenUsers::default());
             cx.set_global(crate::user_notes::UserNotes::default());
             cx.set_global(crate::saved_done::SavedDone::default());
+            crate::thread_snooze::clear(cx);
             cx.set_global(crate::profile::FindMessages::default());
             self.mute_timer = None;
             cx.set_global(crate::nudges::Nudges::default());
@@ -7017,6 +7043,7 @@ impl MainWindow {
         cx.set_global(crate::hidden_users::HiddenUsers::default());
         cx.set_global(crate::user_notes::UserNotes::default());
         cx.set_global(crate::saved_done::SavedDone::default());
+        crate::thread_snooze::clear(cx);
         cx.set_global(crate::profile::FindMessages::default());
         self.mute_timer = None;
         // Another account's messages are not this one's to wait on.

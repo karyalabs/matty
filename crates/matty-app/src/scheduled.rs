@@ -168,7 +168,11 @@ fn time_in(zone: &str, at_ms: i64, clock: ClockFormat) -> Option<String> {
 
 /// A scheduled time's parts for the strings that show it: `today`,
 /// `tomorrow` or `other` (with the date), and the time of day.
-fn when(at_ms: i64, now: &Zoned, clock: ClockFormat) -> Option<(&'static str, String, String)> {
+pub(crate) fn when(
+    at_ms: i64,
+    now: &Zoned,
+    clock: ClockFormat,
+) -> Option<(&'static str, String, String)> {
     let at = jiff::Timestamp::from_millisecond(at_ms).ok()?;
     let at = at.to_zoned(now.time_zone().clone());
     let time = clock.format(at.hour() as u16 * 60 + at.minute() as u16);
