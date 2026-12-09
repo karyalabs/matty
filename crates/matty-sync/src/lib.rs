@@ -36,7 +36,7 @@ pub use bookmarks::{BookmarkCommand, MAX_BOOKMARKS};
 pub use bridge::{SyncHandle, spawn, spawn_at, spawn_demo};
 pub use change::{
     Arrived, ChangeSet, CommandError, Connection, DownloadState, ImageSize, LinkAnswer, LinkQuery,
-    Listing, POSTS_WINDOW, Picture, UploadState,
+    Listing, POSTS_WINDOW, Picture, Reacted, UploadState,
 };
 pub use engine::{Command, GroupChange, IntegrationChange};
 /// Where an account's database lives.

@@ -325,6 +325,33 @@ async fn reactions_follow_their_post() {
 }
 
 #[tokio::test]
+async fn only_others_reacting_to_my_posts_notify() {
+    let reaction = |user: &str, post: &str| Reaction {
+        user_id: user.into(),
+        post_id: post.into(),
+        emoji_name: "tada".into(),
+        create_at: 5,
+    };
+    let (seen, _, _dir) = run(vec![
+        posted(post("mine", "c1", "", ME, 20), &[]),
+        event(WsEvent::ReactionAdded(reaction("u2", "mine"))),
+        event(WsEvent::ReactionAdded(reaction(ME, "mine"))),
+        event(WsEvent::ReactionAdded(reaction("u3", "r1"))),
+    ])
+    .await;
+    let reacted: Vec<_> = seen
+        .iter()
+        .filter_map(|change| match change {
+            ChangeSet::Reacted(reacted) => Some(reacted),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(reacted.len(), 1);
+    assert_eq!(reacted[0].post.id, "mine");
+    assert_eq!(reacted[0].reaction.user_id, "u2");
+}
+
+#[tokio::test]
 async fn viewed_and_unread_events_move_the_read_position() {
     let (_, store, _dir) = run(vec![
         posted(post("p2", "c1", "", "u2", 20), &[ME]),

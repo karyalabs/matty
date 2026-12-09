@@ -3776,6 +3776,9 @@ impl MainWindow {
         if let Some(scheduled) = update.scheduled.take() {
             self.scheduled_changed(scheduled, cx);
         }
+        if let Some(reacted) = update.reacted.take() {
+            self.say_reacted(&reacted, window, cx);
+        }
         if let Some(arrival) = update.arrived {
             self.notify(&arrival, window, cx);
             if self.selected_channel.as_deref() == Some(arrival.event.channel_id.as_str()) {
@@ -6843,6 +6846,77 @@ impl MainWindow {
     /// and forgets the ask (#1487). Clicking it opens the direct message,
     /// when there is one. While notifications wait, so does this: the
     /// minute's status poll brings it back.
+    /// "Ada reacted 🎉 to your message" (#1495), unless the user turned
+    /// it off, the channel is muted, notifications are held, the person is
+    /// hidden, or the post is in view.
+    fn say_reacted(
+        &mut self,
+        reacted: &crate::live::ReactionNotice,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.settings.read(cx).get().reaction_notifications
+            || reacted.quiet
+            || self.holding_notifications(cx)
+            || crate::hidden_users::hidden(&reacted.user_id, cx)
+        {
+            return;
+        }
+        let in_view = window.is_window_active()
+            && !self.threads_open
+            && !self.drafts_open
+            && self.selected_channel.as_deref() == Some(reacted.channel_id.as_str());
+        if in_view {
+            return;
+        }
+        let name = reacted
+            .name
+            .as_ref()
+            .map(|name| name.to_string())
+            .unwrap_or_else(|| crate::t!("reacted-someone").to_string());
+        let emoji = crate::emoji::glyph(&reacted.emoji)
+            .map(|glyph| glyph.to_string())
+            .unwrap_or_else(|| format!(":{}:", reacted.emoji));
+        let excerpt: String = crate::channel::plain_text(&reacted.message)
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        let excerpt = match excerpt.char_indices().nth(120) {
+            Some((at, _)) => format!("{}…", &excerpt[..at]),
+            None => excerpt,
+        };
+        let excerpt = if excerpt.is_empty() {
+            crate::t!("reacted-your-message").to_string()
+        } else {
+            excerpt
+        };
+        // A direct message's channel is the person, already named.
+        let title = match reacted
+            .channel_name
+            .as_ref()
+            .filter(|channel| **channel != name)
+        {
+            Some(channel) => crate::t!(
+                "reacted-title-in",
+                name = name,
+                emoji = emoji,
+                channel = channel.to_string()
+            ),
+            None => crate::t!("reacted-title", name = name, emoji = emoji),
+        };
+        let notification = matty_notify::Notification {
+            title: title.to_string(),
+            body: excerpt,
+            image: crate::avatars::notification_file(&reacted.user_id, cx),
+            channel_id: reacted.channel_id.clone(),
+            post_id: reacted.post_id.clone(),
+            root_id: reacted.root_id.clone(),
+            mention: false,
+            sound: None,
+        };
+        self.notifier.show(&notification);
+    }
+
     fn say_online(&mut self, user_id: &str, cx: &mut Context<Self>) {
         if !crate::online_watch::watched(user_id, cx) || self.holding_notifications(cx) {
             return;

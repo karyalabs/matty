@@ -11,7 +11,7 @@ use matty_store::sidebar::{self, NewPost, ReadState};
 use matty_store::{StoreError, outbox, posts};
 use rusqlite::Connection;
 
-use crate::change::{Arrived, ChangeSet};
+use crate::change::{Arrived, ChangeSet, Reacted};
 use crate::engine::Dirty;
 
 /// What an event needs from the server before the cache is right again.
@@ -110,6 +110,16 @@ pub(crate) fn apply(
             if let Some(post) = posts::post(conn, &reaction.post_id)? {
                 posts::add_reaction(conn, &reaction)?;
                 touch_posts(&post, dirty);
+                if let Some(me) = me.filter(|me| post.user_id == *me && reaction.user_id != *me) {
+                    let channel_props = sidebar::channel_member(conn, &post.channel_id, me)?
+                        .map(|member| member.notify_props)
+                        .unwrap_or_default();
+                    dirty.direct.push(ChangeSet::Reacted(Arc::new(Reacted {
+                        post,
+                        reaction,
+                        channel_props,
+                    })));
+                }
             }
         }
         WsEvent::ReactionRemoved(reaction) => {

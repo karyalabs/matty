@@ -562,6 +562,9 @@ pub enum ChangeSet {
     /// notification policy needs (#141). Posts loaded by a fetch or a
     /// catch-up never come this way, so they never notify.
     Arrived(Arc<Arrived>),
+    /// Someone else reacted to one of the user's posts, over the socket
+    /// (#1495). Only for posts the cache holds.
+    Reacted(Arc<Reacted>),
     /// A channel the user asked to open ([`Command::OpenDirect`] or
     /// [`Command::JoinChannel`](crate::Command::JoinChannel)) is ready: it is
     /// in the sidebar, so the view can switch to it.
@@ -709,6 +712,17 @@ pub struct Arrived {
     pub channel_props: std::collections::HashMap<String, String>,
     /// Collapsed reply threads are on.
     pub collapsed_threads: bool,
+}
+
+/// A reaction someone else added to one of the user's posts.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Reacted {
+    /// The user's post.
+    pub post: Post,
+    /// Who reacted, and with what.
+    pub reaction: matty_api::models::Reaction,
+    /// The user's channel member `notify_props`, empty when not cached.
+    pub channel_props: std::collections::HashMap<String, String>,
 }
 
 /// Where syncing with the server stands.

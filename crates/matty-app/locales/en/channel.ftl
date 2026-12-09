@@ -373,3 +373,8 @@ chan-no-file-description = Your message mentions an attachment, but nothing is a
 chan-no-file-back = Go back
 chan-no-file-send = Send anyway
 hidden-post-word = Message with a muted word
+# A desktop notification for a reaction to the user's message (#1495).
+reacted-title = { $name } reacted { $emoji }
+reacted-title-in = { $name } reacted { $emoji } in { $channel }
+reacted-someone = Someone
+reacted-your-message = Your message

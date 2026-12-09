@@ -355,6 +355,27 @@ pub type GroupsUpdate = (
     std::sync::Arc<[String]>,
 );
 
+/// A reaction to one of the user's posts, for the window to notify about.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReactionNotice {
+    /// Who reacted.
+    pub user_id: String,
+    /// Their name as the user shows names, if known.
+    pub name: Option<SharedString>,
+    /// The emoji, without colons.
+    pub emoji: String,
+    /// The post and where it is.
+    pub post_id: String,
+    pub channel_id: String,
+    pub root_id: String,
+    /// The post's text.
+    pub message: String,
+    /// The channel's name in the sidebar, if it is there.
+    pub channel_name: Option<SharedString>,
+    /// The channel is muted, or its desktop notifications are off.
+    pub quiet: bool,
+}
+
 /// What a change set means for the window.
 #[derive(Debug, Default, PartialEq)]
 pub struct Update {
@@ -480,6 +501,8 @@ pub struct Update {
     /// Someone else's post that just arrived, for the window to notify
     /// about if the policy says so (#141).
     pub arrived: Option<Arrival>,
+    /// Someone reacted to one of the user's posts (#1495).
+    pub reacted: Option<ReactionNotice>,
     /// The people in the open channel's posts, or its members once they
     /// loaded.
     pub profiles: Option<Vec<UserProfile>>,
@@ -4663,6 +4686,23 @@ impl Live {
                 let mut arrival = Arrival::new(arrived, &self.me.0, &self.prefs);
                 arrival.out_of_office = self.out_of_office;
                 update.arrived = Some(arrival);
+            }
+            ChangeSet::Reacted(reacted) => {
+                let prefs = matty_notify::ChannelPrefs::from_props(&reacted.channel_props);
+                let post = &reacted.post;
+                update.reacted = Some(ReactionNotice {
+                    user_id: reacted.reaction.user_id.clone(),
+                    name: self
+                        .profile_by_id(&reacted.reaction.user_id)
+                        .map(|profile| profile.display_name),
+                    emoji: reacted.reaction.emoji_name.clone(),
+                    post_id: post.id.clone(),
+                    channel_id: post.channel_id.clone(),
+                    root_id: post.root_id.clone(),
+                    message: post.message.clone(),
+                    channel_name: self.channel_name(&post.channel_id),
+                    quiet: prefs.muted || prefs.desktop == Some(matty_notify::Level::None),
+                });
             }
             ChangeSet::Me(user) => {
                 self.avatars.learn(&user.id, user.last_picture_update);

@@ -2627,6 +2627,21 @@ impl MainWindow {
             groups.push(self.muted_words_group(cx));
         }
         groups.push(self.quiet_hours_group(selects, window, cx));
+        let label = t!("prefs-reactions-label");
+        groups.push(
+            Group::new("preferences.reactions", t!("prefs-reactions"))
+                .note(t!("prefs-this-computer"))
+                .row(
+                    Row::new("preferences.reactions", label.clone())
+                        .description(t!("prefs-reactions-detail"))
+                        .control(self.local_switch(
+                            "preferences.reactions.switch",
+                            label,
+                            self.settings.read(cx).get().reaction_notifications,
+                            |s, v| s.reaction_notifications = v,
+                        )),
+                ),
+        );
         // GPUI asks for attention on macOS and Windows only.
         if cfg!(any(target_os = "macos", target_os = "windows")) {
             let (label, detail) = if cfg!(target_os = "macos") {

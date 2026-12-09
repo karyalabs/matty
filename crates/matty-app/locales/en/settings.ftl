@@ -488,3 +488,6 @@ prefs-font-add-choose = Add font
 prefs-font-add-hint = A .ttf or .otf file. Matty keeps a copy and loads it every time it starts.
 prefs-font-add-not-a-font = That file isn’t a font Matty can read. Choose a .ttf or .otf file.
 prefs-font-add-failed = Matty couldn’t add that font. Try again, or choose another file.
+prefs-reactions = Reactions
+prefs-reactions-label = Notify me when someone reacts to my messages
+prefs-reactions-detail = Not in muted channels, during Do not disturb or quiet hours, or while the message is in view.
