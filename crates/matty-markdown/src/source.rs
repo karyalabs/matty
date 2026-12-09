@@ -14,6 +14,55 @@ use crate::autolink::link_spans;
 use crate::entities::find;
 use crate::parse::options;
 
+/// Issue keys as links (#1507): for each `(prefix, url)` rule, `PROJ-123`
+/// (the prefix, then digits, as a whole word) becomes `[PROJ-123](url)`
+/// with `{id}` in `url` the digits and `{key}` the whole key. Text in
+/// code, links, images and bare URLs stays as it is.
+pub fn link_keys_in_source(text: &str, rules: &[(&str, &str)]) -> String {
+    if rules.is_empty() {
+        return text.to_string();
+    }
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    let mut out = String::with_capacity(text.len());
+    let mut copied = 0;
+    for run in text_runs(text) {
+        let run_text = &text[run.clone()];
+        let urls = link_spans(run_text);
+        let mut at = 0;
+        while at < run_text.len() {
+            let found = rules.iter().find_map(|(prefix, url)| {
+                let rest = run_text[at..].strip_prefix(prefix)?;
+                let digits =
+                    rest.len() - rest.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+                (digits > 0).then(|| (prefix.len() + digits, prefix.len(), *url))
+            });
+            let before_ok = !run_text[..at].chars().next_back().is_some_and(word);
+            let Some((len, prefix_len, url)) = found.filter(|_| before_ok) else {
+                at += run_text[at..].chars().next().map_or(1, char::len_utf8);
+                continue;
+            };
+            let end = at + len;
+            let in_url = urls.iter().any(|span| at < span.end && span.start < end);
+            if in_url || run_text[end..].chars().next().is_some_and(word) {
+                at = end;
+                continue;
+            }
+            let key = &run_text[at..end];
+            let id = &key[prefix_len..];
+            out.push_str(&text[copied..run.start + at]);
+            out.push('[');
+            out.push_str(&key.replace('_', "\\_"));
+            out.push_str("](");
+            out.push_str(&url.replace("{id}", id).replace("{key}", key));
+            out.push(')');
+            copied = run.start + end;
+            at = end;
+        }
+    }
+    out.push_str(&text[copied..]);
+    out
+}
+
 /// `text` with its mentions, channels and hashtags written as Markdown links
 /// to their `matty://` URLs, and the emoji `is_emoji` knows as
 /// `![:name:](emoji:name)` images, the form gpuicn's `CustomEmoji` draws.
@@ -352,6 +401,37 @@ fn text_runs(text: &str) -> Vec<Range<usize>> {
     }
     finish(current.take(), &mut runs);
     runs
+}
+
+#[cfg(test)]
+mod key_tests {
+    use super::link_keys_in_source;
+
+    #[test]
+    fn issue_keys_link_outside_code_and_links() {
+        let rules = [("PROJ-", "https://tracker.example.com/browse/PROJ-{id}")];
+        assert_eq!(
+            link_keys_in_source("Fixed PROJ-12 and PROJ-7.", &rules),
+            "Fixed [PROJ-12](https://tracker.example.com/browse/PROJ-12) and \
+             [PROJ-7](https://tracker.example.com/browse/PROJ-7)."
+        );
+        assert_eq!(link_keys_in_source("`PROJ-12`", &rules), "`PROJ-12`");
+        assert_eq!(
+            link_keys_in_source("XPROJ-12 PROJ-12a PROJ-", &rules),
+            "XPROJ-12 PROJ-12a PROJ-"
+        );
+        assert_eq!(
+            link_keys_in_source(
+                "[see](https://x.example/PROJ-12) https://y.example/PROJ-3",
+                &rules
+            ),
+            "[see](https://x.example/PROJ-12) https://y.example/PROJ-3"
+        );
+        assert_eq!(
+            link_keys_in_source("ticket 42", &[("ticket ", "https://t.example/{key}")]),
+            "[ticket 42](https://t.example/ticket 42)"
+        );
+    }
 }
 
 #[cfg(test)]

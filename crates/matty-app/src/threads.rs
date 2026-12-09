@@ -19,6 +19,8 @@ use crate::ui::{
     avatar::{Avatar, AvatarSize},
     badge::Badge,
     button::{Button, ButtonSize, ButtonVariant},
+    input::{Input, InputEvent, InputState},
+    input_group::{InputGroup, InputGroupAddon, InputGroupAddonAlignment, InputGroupButton},
     menu::{Menu, MenuItem, MenuState},
     spinner::Spinner,
     theme::UiTheme,
@@ -128,6 +130,12 @@ pub struct ThreadsView {
     row_menu: Entity<MenuState>,
     /// Whether the user saved a post, for a row menu's Save or Unsave.
     is_saved: Option<SavedLookup>,
+    /// Narrows the list to threads whose channel, people or root message
+    /// hold the words typed (#1510).
+    filter: Entity<InputState>,
+    /// Each thread's searchable text, lowercased, built with the model so
+    /// filtering doesn't parse every root on every frame.
+    haystacks: Vec<String>,
 }
 
 /// Answers whether the user saved the post with this id.
@@ -148,6 +156,14 @@ impl ThreadsView {
         )
         .detach();
         let detail = cx.new(|cx| RightPaneView::new(me, window, cx));
+        let filter =
+            cx.new(|cx| InputState::new(window, cx).placeholder(t!("threads-filter-placeholder")));
+        cx.subscribe(&filter, |_, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                cx.notify();
+            }
+        })
+        .detach();
         let mut this = Self {
             chrome: Default::default(),
             model: ThreadsModel::default(),
@@ -158,6 +174,8 @@ impl ThreadsView {
             loading_more: false,
             row_menu: cx.new(|cx| MenuState::new([], cx)),
             is_saved: None,
+            filter,
+            haystacks: Vec::new(),
         };
         this.set_model(model, cx);
         this
@@ -178,6 +196,7 @@ impl ThreadsView {
     /// (docs/specs/sidebar-places-and-switching.md §1).
     pub fn set_model(&mut self, model: ThreadsModel, cx: &mut Context<Self>) {
         self.model = model;
+        self.haystacks = self.model.threads.iter().map(haystack).collect();
         self.loading_more = false;
         let keep = self
             .selected
@@ -242,7 +261,10 @@ impl ThreadsView {
     /// stops it (#122). Before the list is laid out its scroll is unknown,
     /// so the check waits a frame.
     fn request_more(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.model.more || self.model.failed || self.loading_more {
+        // A filtered list is short, so its end is always in reach: paging
+        // waits for the user to ask (#1510).
+        if !self.model.more || self.model.failed || self.loading_more || !self.query(cx).is_empty()
+        {
             return;
         }
         if self.scroll.bounds().size.height <= px(0.) {
@@ -300,6 +322,115 @@ impl ThreadsView {
             .child(t!("threads-loading-more-text"))
             .into_any_element()
         })
+    }
+
+    /// The filter's words, lowercased (#1510).
+    fn query(&self, cx: &App) -> String {
+        self.filter.read(cx).value().trim().to_lowercase()
+    }
+
+    /// The filter field under the header, with a button that clears it.
+    fn filter_row(&self, filtering: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let theme = UiTheme::read(cx).clone();
+        let label = t!("threads-filter-placeholder");
+        let mut field = InputGroup::new(
+            "threads.filter-text",
+            Input::new(&self.filter).aria_label(label),
+        )
+        .addon(
+            InputGroupAddon::new("threads.filter-text.icon").child(
+                lucide(LucideIcon::Search)
+                    .size(scaled(&theme, metrics::ICON_SMALL))
+                    .text_color(theme.colors.muted_foreground),
+            ),
+        )
+        .h(scaled(&theme, 30.));
+        if filtering {
+            let clear = t!("threads-filter-clear");
+            field = field.addon(
+                InputGroupAddon::new("threads.filter-text.clear")
+                    .align(InputGroupAddonAlignment::InlineEnd)
+                    .button(
+                        InputGroupButton::new("threads.filter-text.clear")
+                            .aria_label(clear)
+                            .child(
+                                lucide(LucideIcon::X)
+                                    .size(scaled(&theme, metrics::ICON_SMALL))
+                                    .text_color(theme.colors.muted_foreground),
+                            )
+                            .on_click({
+                                let view = cx.entity().downgrade();
+                                move |_, window, cx| {
+                                    view.update(cx, |this, cx| {
+                                        this.filter.update(cx, |filter, cx| {
+                                            filter.set_value("", window, cx)
+                                        });
+                                        cx.notify();
+                                    })
+                                    .ok();
+                                }
+                            }),
+                    ),
+            );
+        }
+        div()
+            .flex_shrink_0()
+            .px(scaled(&theme, metrics::GUTTER))
+            .py(theme.space(2.))
+            .border_b(style::hairline())
+            .border_color(theme.colors.border)
+            .child(field)
+    }
+
+    /// Under a filtered list: the filter sees only the threads loaded so
+    /// far, so while the server has more it offers to load them (#1510).
+    fn filtered_end(&self, shown: usize, cx: &mut Context<Self>) -> Option<gpui_kit::AnyElement> {
+        if self.loading_more || self.model.failed {
+            return self.more_row(cx);
+        }
+        let theme = UiTheme::read(cx).clone();
+        let row = div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(theme.space(1.))
+            .px(theme.space(3.))
+            .py(theme.space(4.))
+            .text_size(theme.text(12.))
+            .text_color(theme.colors.muted_foreground)
+            .debug_selector(|| "threads.filtered-end".into())
+            .when(shown == 0, |row| {
+                row.child(
+                    div()
+                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                        .child(t!("threads-no-match")),
+                )
+            });
+        if !self.model.more {
+            return (shown == 0).then(|| row.into_any_element());
+        }
+        Some(
+            row.child(t!(
+                "threads-filter-loaded",
+                count = self.model.threads.len()
+            ))
+            .child(
+                div()
+                    .debug_selector(|| "threads.filter.load-more".into())
+                    .child(
+                        Button::new("threads.filter.load-more")
+                            .variant(ButtonVariant::Ghost)
+                            .size(ButtonSize::Sm)
+                            .label(t!("threads-filter-load-more"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.loading_more = true;
+                                cx.emit(ThreadsEvent::LoadMore);
+                                cx.notify();
+                            })),
+                    ),
+            )
+            .into_any_element(),
+        )
     }
 
     /// Under the last thread once none are left to load: where older
@@ -372,7 +503,7 @@ impl ThreadsView {
             .border_b(style::hairline())
             .border_color(theme.colors.border)
             .child(
-                div()
+                crate::chrome::exclude_from_drag(div())
                     .flex()
                     .items_center()
                     .gap(theme.space(3.))
@@ -415,7 +546,7 @@ impl ThreadsView {
                 // An icon, so the header fits beside a thread in longer
                 // languages (#568); the words are in its tooltip and name.
                 let label = t!("threads-mark-all-read");
-                this.child(style::tipped(
+                let button = style::tipped(
                     "threads.mark-all-read.tip",
                     label.clone(),
                     Button::new("threads.mark-all-read")
@@ -428,7 +559,8 @@ impl ThreadsView {
                                 .text_color(theme.colors.muted_foreground),
                         )
                         .on_click(cx.listener(|this, _, _, cx| this.mark_all_read(cx))),
-                ))
+                );
+                this.child(crate::chrome::exclude_from_drag(div()).child(button))
             })
     }
 
@@ -583,7 +715,12 @@ impl ThreadsView {
                 }
             }
             ThreadsEvent::Unfollow(root) => {
-                self.model.threads.retain(|row| row.id() != root);
+                if let Some(index) = self.model.threads.iter().position(|row| row.id() == root) {
+                    self.model.threads.remove(index);
+                    if index < self.haystacks.len() {
+                        self.haystacks.remove(index);
+                    }
+                }
                 if self.selected.as_ref() == Some(root) {
                     self.selected = None;
                 }
@@ -923,6 +1060,31 @@ fn root_preview(root: &crate::channel::Post, theme: &UiTheme) -> gpui_kit::AnyEl
         .into_any_element()
 }
 
+/// What the filter searches in `row`, lowercased: its channel's name, its
+/// people's names and its root message (#1510). A concealed burn-on-read
+/// root's text stays out, as in Find.
+fn haystack(row: &ThreadRow) -> String {
+    let root = &row.thread.root;
+    let body = if root.burn == Some(crate::channel::Burn::Concealed) {
+        String::new()
+    } else {
+        crate::channel::plain_text(&root.body)
+    };
+    format!(
+        "{}\n{}\n{}\n{}",
+        row.thread.channel_name,
+        root.author,
+        row.summary.participants.join("\n"),
+        body
+    )
+    .to_lowercase()
+}
+
+/// Whether `haystack` holds every word of `query` (lowercased).
+fn matches_filter(haystack: &str, query: &str) -> bool {
+    query.split_whitespace().all(|word| haystack.contains(word))
+}
+
 /// The first line of a Markdown body as plain text, for a list row.
 fn snippet(body: &str) -> String {
     let line = body
@@ -939,12 +1101,16 @@ impl Render for ThreadsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.request_more(window, cx);
         let theme = UiTheme::read(cx).clone();
+        let query = self.query(cx);
+        let filtering = !query.is_empty();
         let rows: Vec<ThreadRow> = self
             .model
             .threads
             .iter()
-            .filter(|row| !self.unread_only || row.summary.unread())
-            .cloned()
+            .zip(&self.haystacks)
+            .filter(|(row, _)| !self.unread_only || row.summary.unread())
+            .filter(|(_, haystack)| matches_filter(haystack, &query))
+            .map(|(row, _)| row.clone())
             .collect();
         let list = div()
             .w(scaled(&theme, metrics::THREADS_LIST_WIDTH))
@@ -958,8 +1124,23 @@ impl Render for ThreadsView {
                 let header = self.header(cx);
                 crate::chrome::frame("threads.header", self.chrome, header, window, cx)
             })
-            .child(if rows.is_empty() {
+            .child(self.filter_row(filtering, cx))
+            .child(if rows.is_empty() && !filtering {
                 self.empty(cx).into_any_element()
+            } else if filtering {
+                div()
+                    .id("threads.list")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
+                    .py(theme.space(2.))
+                    .flex()
+                    .flex_col()
+                    .gap(theme.space(0.5))
+                    .children(rows.iter().map(|row| self.row(row, cx)))
+                    .children(self.filtered_end(rows.len(), cx))
+                    .into_any_element()
             } else {
                 div()
                     .id("threads.list")
@@ -1087,6 +1268,79 @@ mod tests {
         assert_eq!(*events.borrow(), 2, "every thread is listed");
         assert!(cx.debug_bounds("threads.more").is_none());
         assert!(cx.debug_bounds("threads.end").is_some(), "the end says so");
+    }
+
+    /// #1510: a filter narrows the loaded threads and waits for the user
+    /// to load more instead of paging on its own.
+    #[gpui_kit::test]
+    fn a_filter_narrows_the_list_and_pages_only_when_asked(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| {
+            crate::ui::theme::init(cx);
+            crate::settings::SettingsStore::init(None, cx);
+        });
+        let model = ThreadsModel {
+            more: true,
+            ..crate::preview::threads()
+        };
+        let window = cx.add_window(|window, cx| ThreadsView::new(model, "me", window, cx));
+        let view = window.root(cx).unwrap();
+        let events = Rc::new(RefCell::new(0));
+        cx.update(|cx| {
+            let events = events.clone();
+            cx.subscribe(&view, move |_, event: &ThreadsEvent, _| {
+                if matches!(event, ThreadsEvent::LoadMore) {
+                    *events.borrow_mut() += 1;
+                }
+            })
+            .detach();
+        });
+        let mut cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+        cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.filter.update(cx, |filter, cx| {
+                    filter.set_value("nothing matches this", window, cx)
+                })
+            })
+        });
+        for _ in 0..3 {
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.run_until_parked();
+        }
+        assert_eq!(
+            *events.borrow(),
+            0,
+            "a filtered list does not page by itself"
+        );
+        assert!(cx.debug_bounds("threads.filtered-end").is_some());
+        let more = cx
+            .debug_bounds("threads.filter.load-more")
+            .expect("Load more shows");
+        cx.simulate_click(more.center(), Default::default());
+        cx.run_until_parked();
+        assert_eq!(*events.borrow(), 1);
+    }
+
+    #[test]
+    fn the_filter_matches_every_word_anywhere_in_a_row() {
+        let row = crate::preview::threads().threads.remove(0);
+        let channel = row.thread.channel_name.to_lowercase();
+        let author = row.thread.root.author.to_lowercase();
+        let text = haystack(&row);
+        assert!(matches_filter(&text, ""));
+        assert!(matches_filter(&text, &format!("{channel} {author}")));
+        assert!(!matches_filter(&text, &format!("{author} zzzqqq")));
+        let concealed = ThreadRow {
+            thread: ThreadModel {
+                root: crate::channel::Post {
+                    body: "secret plans".into(),
+                    burn: Some(crate::channel::Burn::Concealed),
+                    ..row.thread.root.clone()
+                },
+                ..row.thread.clone()
+            },
+            ..row.clone()
+        };
+        assert!(!matches_filter(&haystack(&concealed), "secret"));
     }
 
     /// #124: a row counts its unread replies, not all of them, and shows

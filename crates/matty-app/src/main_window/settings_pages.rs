@@ -1147,6 +1147,162 @@ impl MainWindow {
         }
     }
 
+    /// Muted words (#1493): posts that hold one fold and don't notify.
+    fn muted_words_group(&self, cx: &mut Context<Self>) -> Group {
+        let theme = UiTheme::read(cx).clone();
+        let label = t!("prefs-muted-words");
+        let view = cx.entity().downgrade();
+        Group::new("preferences.muted-words", label.clone())
+            .synced()
+            .row(
+                Row::new("preferences.muted-words", label.clone())
+                    .description(t!("prefs-muted-words-detail"))
+                    .stacked()
+                    .control(keyword_editor(
+                        "preferences.muted-words",
+                        label,
+                        &self.muted_words,
+                        crate::hidden_users::words(cx),
+                        move |word, cx| {
+                            let word = word.to_lowercase();
+                            let mut words = crate::hidden_users::words(cx);
+                            words.retain(|kept| *kept != word);
+                            crate::hidden_users::set_words(words, cx);
+                            view.update(cx, |_, cx| cx.notify()).ok();
+                        },
+                        &theme,
+                    )),
+            )
+    }
+
+    /// Adds what the muted-words field holds, split at commas (#1493).
+    pub(super) fn add_muted_words(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let typed = self.muted_words.read(cx).value().to_string();
+        if typed.trim().is_empty() {
+            return;
+        }
+        let mut words = crate::hidden_users::words(cx);
+        words.extend(crate::hidden_users::parse_words(&typed.replace(',', "\n")));
+        let words = crate::hidden_users::parse_words(&words.join("\n"));
+        if crate::hidden_users::set_words(words, cx) {
+            self.muted_words
+                .update(cx, |input, cx| input.set_value("", window, cx));
+        } else {
+            self.push_error(t!("prefs-muted-words-full").to_string(), cx);
+        }
+        cx.notify();
+    }
+
+    /// Quiet hours (#1486): this computer's notification schedule.
+    fn quiet_hours_group(
+        &mut self,
+        selects: &mut PageSelects,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Group {
+        let quiet = self.settings.read(cx).get().quiet_hours;
+        let theme = UiTheme::read(cx).clone();
+        let label = t!("prefs-quiet-hours-label");
+        let group = Group::new("preferences.quiet-hours", t!("prefs-quiet-hours"))
+            .note(t!("prefs-this-computer"))
+            .row(
+                Row::new("preferences.quiet-hours", label.clone())
+                    .description(if quiet.on && quiet.holds_now() {
+                        t!("prefs-quiet-hours-now")
+                    } else {
+                        t!("prefs-quiet-hours-detail")
+                    })
+                    .control(self.local_switch(
+                        "preferences.quiet-hours.switch",
+                        label,
+                        quiet.on,
+                        |s, v| s.quiet_hours.on = v,
+                    )),
+            );
+        let summary = t!("prefs-paused-summary");
+        // Do not disturb pauses too, so it shows with quiet hours off.
+        let summary = Row::new("preferences.paused-summary", summary.clone())
+            .description(t!("prefs-paused-summary-detail"))
+            .control(self.local_switch(
+                "preferences.paused-summary.switch",
+                summary,
+                self.settings.read(cx).get().paused_summary,
+                |s, v| s.paused_summary = v,
+            ));
+        if !quiet.on {
+            return group.row(summary);
+        }
+        let clock = self.settings.read(cx).get().clock;
+        let hours: Vec<(&'static str, SharedString)> = crate::quiet_hours::HOURS
+            .iter()
+            .map(|value| {
+                let minutes = value.parse().unwrap_or_default();
+                (*value, SharedString::from(clock.format(minutes)))
+            })
+            .collect();
+        let chosen = |minutes: u16| {
+            crate::quiet_hours::HOURS
+                .get(usize::from(minutes / 60))
+                .copied()
+                .unwrap_or("0")
+        };
+        let set = |write: fn(&mut Settings, u16)| {
+            move |value: &str, this: &mut Self, cx: &mut Context<Self>| {
+                let minutes = value.parse().unwrap_or_default();
+                this.settings
+                    .update(cx, |store, cx| store.update(cx, |s| write(s, minutes)));
+            }
+        };
+        let from = selects.get(
+            "preferences.quiet-hours.from",
+            &hours,
+            chosen(quiet.from),
+            set(|s, minutes| s.quiet_hours.from = minutes),
+            window,
+            cx,
+        );
+        let until = selects.get(
+            "preferences.quiet-hours.until",
+            &hours,
+            chosen(quiet.until),
+            set(|s, minutes| s.quiet_hours.until = minutes),
+            window,
+            cx,
+        );
+        let weekends = t!("prefs-quiet-hours-weekends");
+        group
+            .row(
+                Row::new("preferences.quiet-hours.span", t!("prefs-quiet-hours-span")).control(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(theme.space(2.))
+                        .child(
+                            div()
+                                .w(scaled(&theme, 120.))
+                                .child(Select::new(&from).aria_label(t!("prefs-quiet-hours-from"))),
+                        )
+                        .child(t!("prefs-quiet-hours-to"))
+                        .child(
+                            div().w(scaled(&theme, 120.)).child(
+                                Select::new(&until).aria_label(t!("prefs-quiet-hours-until")),
+                            ),
+                        ),
+                ),
+            )
+            .row(
+                Row::new("preferences.quiet-hours.weekends", weekends.clone())
+                    .description(t!("prefs-quiet-hours-weekends-detail"))
+                    .control(self.local_switch(
+                        "preferences.quiet-hours.weekends.switch",
+                        weekends,
+                        quiet.weekends,
+                        |s, v| s.quiet_hours.weekends = v,
+                    )),
+            )
+            .row(summary)
+    }
+
     /// A switch for a local setting.
     fn local_switch(
         &self,
@@ -1708,6 +1864,16 @@ impl MainWindow {
                 .control(previews),
             )
             .row(
+                Row::new("preferences.preview-muted", t!("prefs-preview-muted"))
+                    .description(t!("prefs-preview-muted-detail"))
+                    .stacked()
+                    .control(muted_sites(
+                        &settings.preview_muted_sites,
+                        self.settings.clone(),
+                        &theme,
+                    )),
+            )
+            .row(
                 Row::new("preferences.join-leave", t!("prefs-join-leave"))
                     .description(t!("prefs-join-leave-detail"))
                     .control(join_leave),
@@ -1850,6 +2016,28 @@ impl MainWindow {
             window,
             cx,
         );
+        let undo = selects.get(
+            "preferences.undo-send",
+            &[
+                ("0", t!("prefs-undo-send-off")),
+                ("5", t!("prefs-undo-send-seconds", seconds = 5)),
+                ("10", t!("prefs-undo-send-seconds", seconds = 10)),
+                ("20", t!("prefs-undo-send-seconds", seconds = 20)),
+            ],
+            match settings.undo_send {
+                0 => "0",
+                1..=5 => "5",
+                6..=10 => "10",
+                _ => "20",
+            },
+            |value, this, cx| {
+                let seconds = value.parse().unwrap_or(0);
+                this.settings
+                    .update(cx, |store, cx| store.update(cx, |s| s.undo_send = seconds));
+            },
+            window,
+            cx,
+        );
         let writing = Group::new("preferences.writing", t!("prefs-writing"))
             .synced()
             .row(
@@ -1862,6 +2050,41 @@ impl MainWindow {
                         }
                     })
                     .control(select(&send, t!("prefs-send"), &theme)),
+            )
+            .row(
+                Row::new("preferences.undo-send", t!("prefs-undo-send"))
+                    .description(t!("prefs-undo-send-detail"))
+                    .control(select(&undo, t!("prefs-undo-send"), &theme)),
+            )
+            .row(
+                Row::new("preferences.attachment-check", t!("prefs-attachment-check"))
+                    .description(t!("prefs-attachment-check-detail"))
+                    .control(self.local_switch(
+                        "preferences.attachment-check.switch",
+                        t!("prefs-attachment-check"),
+                        settings.attachment_check,
+                        |s, v| s.attachment_check = v,
+                    )),
+            )
+            .row(
+                Row::new("preferences.clean-links", t!("prefs-clean-links"))
+                    .description(t!("prefs-clean-links-detail"))
+                    .control(self.local_switch(
+                        "preferences.clean-links.switch",
+                        t!("prefs-clean-links"),
+                        settings.clean_links,
+                        |s, v| s.clean_links = v,
+                    )),
+            )
+            .row(
+                Row::new("preferences.secret-check", t!("prefs-secret-check"))
+                    .description(t!("prefs-secret-check-detail"))
+                    .control(self.local_switch(
+                        "preferences.secret-check.switch",
+                        t!("prefs-secret-check"),
+                        settings.secret_check,
+                        |s, v| s.secret_check = v,
+                    )),
             )
             .row(
                 Row::new("preferences.format-bar", t!("prefs-format-bar"))
@@ -1949,7 +2172,67 @@ impl MainWindow {
                     })
                     .control(select(&images, t!("prefs-remote-images"), &theme)),
             );
-        vec![reading, writing, privacy]
+        vec![reading, self.link_rules_group(cx), writing, privacy]
+    }
+
+    /// Issue keys as links (#1507): the rules, each a tag, and a field to
+    /// add one.
+    fn link_rules_group(&self, cx: &mut Context<Self>) -> Group {
+        let theme = UiTheme::read(cx).clone();
+        let label = t!("prefs-link-rules");
+        let rules = self.settings.read(cx).get().link_rules.clone();
+        let labels: Vec<String> = rules.iter().map(crate::settings::LinkRule::label).collect();
+        let store = self.settings.clone();
+        Group::new("preferences.link-rules", label.clone())
+            .note(t!("prefs-this-computer"))
+            .row(
+                Row::new("preferences.link-rules", label.clone())
+                    .description(t!("prefs-link-rules-detail"))
+                    .stacked()
+                    .control(keyword_editor(
+                        "preferences.link-rules",
+                        label,
+                        &self.link_rules,
+                        labels,
+                        move |removed, cx| {
+                            store.update(cx, |store, cx| {
+                                store.update(cx, |s| {
+                                    s.link_rules.retain(|rule| rule.label() != removed)
+                                })
+                            });
+                        },
+                        &theme,
+                    )),
+            )
+    }
+
+    /// Adds the link rule the field holds (#1507), or says what is wrong
+    /// with it.
+    pub(super) fn add_link_rule(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let typed = self.link_rules.read(cx).value().to_string();
+        if typed.trim().is_empty() {
+            return;
+        }
+        let Some(rule) = crate::settings::LinkRule::parse(&typed) else {
+            self.push_error(t!("prefs-link-rules-invalid").to_string(), cx);
+            return;
+        };
+        let rules = &self.settings.read(cx).get().link_rules;
+        let replaces = rules.iter().any(|kept| kept.prefix == rule.prefix);
+        if !replaces && rules.len() >= crate::settings::LINK_RULES_MAX {
+            self.push_error(t!("prefs-link-rules-full").to_string(), cx);
+            return;
+        }
+        self.settings.update(cx, |store, cx| {
+            store.update(cx, |s| {
+                // A prefix already set takes the new address.
+                s.link_rules.retain(|kept| kept.prefix != rule.prefix);
+                s.link_rules.push(rule);
+            })
+        });
+        self.link_rules
+            .update(cx, |input, cx| input.set_value("", window, cx));
+        cx.notify();
     }
 
     /// Which installed dictionary checks spelling, as the desktop app's
@@ -2441,6 +2724,25 @@ impl MainWindow {
                     .row(self.keyword_row(matty_notify::KeywordList::Highlight, &props, cx)),
             );
         }
+        if crate::hidden_users::editable(cx) {
+            groups.push(self.muted_words_group(cx));
+        }
+        groups.push(self.quiet_hours_group(selects, window, cx));
+        let label = t!("prefs-reactions-label");
+        groups.push(
+            Group::new("preferences.reactions", t!("prefs-reactions"))
+                .note(t!("prefs-this-computer"))
+                .row(
+                    Row::new("preferences.reactions", label.clone())
+                        .description(t!("prefs-reactions-detail"))
+                        .control(self.local_switch(
+                            "preferences.reactions.switch",
+                            label,
+                            self.settings.read(cx).get().reaction_notifications,
+                            |s, v| s.reaction_notifications = v,
+                        )),
+                ),
+        );
         // GPUI asks for attention on macOS and Windows only.
         if cfg!(any(target_os = "macos", target_os = "windows")) {
             let (label, detail) = if cfg!(target_os = "macos") {
@@ -3293,6 +3595,43 @@ pub(super) fn choices(
 
 /// A keyword list as removable tags, then the field that adds more, in
 /// one wrapping line (#192). Each tag's remove button calls `on_remove`.
+/// The sites whose links show no preview (#1522), each a tag that
+/// removes it.
+fn muted_sites(
+    sites: &[String],
+    store: gpui_kit::Entity<crate::settings::SettingsStore>,
+    theme: &UiTheme,
+) -> Div {
+    let theme_muted = theme.colors.muted_foreground;
+    div()
+        .w_full()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap(theme.space(1.5))
+        .when(sites.is_empty(), |list| {
+            list.child(
+                div()
+                    .text_color(theme_muted)
+                    .child(t!("prefs-preview-muted-none")),
+            )
+        })
+        .children(sites.iter().map(|site| {
+            let tag_id: SharedString = format!("preferences.preview-muted.{site}").into();
+            let (store, site) = (store.clone(), site.clone());
+            div()
+                .debug_selector({
+                    let tag_id = tag_id.clone();
+                    move || tag_id.to_string()
+                })
+                .child(Tag::new(tag_id, site.clone()).on_remove(move |_, _, cx| {
+                    store.update(cx, |store, cx| {
+                        store.update(cx, |s| s.mute_previews(&site, false))
+                    });
+                }))
+        }))
+}
+
 fn keyword_editor(
     id: &'static str,
     label: SharedString,

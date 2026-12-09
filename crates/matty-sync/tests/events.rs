@@ -116,7 +116,9 @@ async fn run(commands: Vec<Command>) -> (Vec<ChangeSet>, Store, tempfile::TempDi
     // The engine drains its queue before it stops and closes the stream.
     drop(sync);
     let mut seen = Vec::new();
-    tokio::time::timeout(Duration::from_secs(5), async {
+    // Only a guard against a hung engine: on a busy Windows runner, SQLite
+    // writes alone took longer than 5 s (merge queue run 48190448046).
+    tokio::time::timeout(Duration::from_secs(60), async {
         while let Ok(change) = changes.recv().await {
             seen.push(change);
         }
@@ -320,6 +322,35 @@ async fn reactions_follow_their_post() {
     );
     let (_, store, _dir) = run(vec![event(WsEvent::ReactionRemoved(thumbs))]).await;
     assert!(posts::reactions(store.conn(), "r1").unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn only_others_reacting_to_my_posts_notify() {
+    let reaction = |user: &str, post: &str| Reaction {
+        user_id: user.into(),
+        post_id: post.into(),
+        emoji_name: "tada".into(),
+        create_at: 5,
+    };
+    let (seen, _, _dir) = run(vec![
+        posted(post("mine", "c1", "", ME, 20), &[]),
+        event(WsEvent::ReactionAdded(reaction("u2", "mine"))),
+        // A repeat of the same reaction doesn't notify again.
+        event(WsEvent::ReactionAdded(reaction("u2", "mine"))),
+        event(WsEvent::ReactionAdded(reaction(ME, "mine"))),
+        event(WsEvent::ReactionAdded(reaction("u3", "r1"))),
+    ])
+    .await;
+    let reacted: Vec<_> = seen
+        .iter()
+        .filter_map(|change| match change {
+            ChangeSet::Reacted(reacted) => Some(reacted),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(reacted.len(), 1);
+    assert_eq!(reacted[0].post.id, "mine");
+    assert_eq!(reacted[0].reaction.user_id, "u2");
 }
 
 #[tokio::test]

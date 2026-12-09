@@ -9,6 +9,7 @@
 import { cp, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { page as guidePage, pages as guidePages } from "./guide.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 // The site is karyalabs.dev/matty/, so its files are in dist/matty; only
@@ -42,7 +43,10 @@ const localAssets = flag("--assets");
 
 async function latestRelease() {
   const list = localReleases ? JSON.parse(await readFile(localReleases, "utf8")) : await fetchReleases();
-  const release = list.find((r) => !r.draft);
+  // The newest stable release once there is one; betas after it stay on
+  // GitHub for the people who follow the beta channel in the app.
+  const published = list.filter((r) => !r.draft);
+  const release = published.find((r) => !r.prerelease) ?? published[0];
   if (!release) throw new Error("no published release");
   const files = {};
   for (const [kind, test] of Object.entries(KINDS)) {
@@ -54,6 +58,7 @@ async function latestRelease() {
     tag: release.tag_name,
     version: release.tag_name.replace(/^v/, ""),
     published: release.published_at,
+    prerelease: release.prerelease,
     files,
   };
 }
@@ -93,12 +98,28 @@ const values = {
   DATE: date(release.published),
   BUILD: release.version + "-" + Date.now().toString(36),
   KARYA_LOCKUP: lockup.trim(),
+  STATUS: release.prerelease
+    ? "Matty is in beta: it is ready for daily use, and it improves every week."
+    : "Ready for daily use, on every platform.",
+  CADENCE: release.prerelease ? "A new beta ships about once a week." : "Betas come first for those who want them.",
+  BREW: release.prerelease
+    ? "Homebrew cask <code>karyalabs/matty/matty</code> arrives with the first stable release."
+    : "Or with Homebrew: <code>brew install --cask karyalabs/matty/matty</code>",
 };
 for (const [kind, file] of Object.entries(release.files)) values[`SIZE_${kind}`] = mb(file.size);
 
+// The user guide, site/guide/*.md, as /matty/guide/<page>/.
+const guide = await guidePages(join(here, "guide"));
+const htmlFiles = (await readdir(dist)).filter((name) => name.endsWith(".html"));
+for (const entry of guide) {
+  const file = join("guide", entry.slug, "index.html");
+  await mkdir(join(dist, "guide", entry.slug), { recursive: true });
+  await writeFile(join(dist, file), guidePage(entry, guide));
+  htmlFiles.push(file);
+}
+
 const images = new Set(["og.png"]);
-for (const name of await readdir(dist)) {
-  if (!name.endsWith(".html")) continue;
+for (const name of htmlFiles) {
   let html = await readFile(join(dist, name), "utf8");
   html = html.replace(/\{\{(\w+)\}\}/g, (all, key) => {
     if (!(key in values)) throw new Error(`${name}: nothing fills ${all}`);
@@ -113,4 +134,4 @@ for (const name of images) {
   const target = name === "og.png" ? join(dist, name) : join(dist, "img", name);
   await writeFile(target, await image(name));
 }
-console.log(`Built site/dist for ${release.tag} with ${images.size} images`);
+console.log(`Built site/dist for ${release.tag} with ${guide.length} guide pages and ${images.size} images`);

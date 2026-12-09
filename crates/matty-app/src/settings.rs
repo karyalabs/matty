@@ -1,12 +1,14 @@
 //! Local app settings: the "Local to Matty" column of PLAN §7.
 //!
 //! Stored as JSON in the OS config directory. Writes are atomic (temporary
-//! file, then rename) and run on the background executor. Keys this version
-//! does not know are kept, so an older Matty never drops a newer one's
-//! settings. Server-synced preferences live in the store; the few that
+//! file, then rename) and normally run on the background executor. Unknown
+//! keys are kept, so an older Matty never drops a newer one's settings.
+//! Server-synced preferences live in the store; the few that
 //! Preferences shows (message display, clock, name format, send key) are
 //! mirrored here too, so they apply before sync connects (#156, #157).
 
+#[cfg(not(target_family = "wasm"))]
+use std::sync::{Arc, Mutex};
 use std::{
     io,
     path::{Path, PathBuf},
@@ -314,6 +316,61 @@ pub struct RecentServer {
 /// How many servers the server step remembers.
 pub const RECENT_SERVERS: usize = 3;
 
+/// Issue keys as links (#1507): `prefix` then digits, as in `PROJ-123`,
+/// opens `url` with `{id}` the digits.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkRule {
+    pub prefix: String,
+    pub url: String,
+}
+
+/// How many link rules a computer keeps.
+pub const LINK_RULES_MAX: usize = 20;
+
+/// At most this many sites without previews; the oldest goes first.
+pub const PREVIEW_MUTED_MAX: usize = 100;
+
+/// The lowercase host of a web link, without a leading `www.`, which
+/// names the site its previews are muted by.
+pub fn preview_host(url: &str) -> Option<String> {
+    let url = url::Url::parse(url).ok()?;
+    if !matches!(url.scheme(), "http" | "https") {
+        return None;
+    }
+    let host = url.host_str()?.trim_end_matches('.').to_lowercase();
+    let host = host.strip_prefix("www.").unwrap_or(&host).to_string();
+    (!host.is_empty()).then_some(host)
+}
+
+impl LinkRule {
+    /// A rule from what the settings field holds: the prefix and the
+    /// address, apart by a space, as `PROJ- https://tracker.example/PROJ-{id}`.
+    /// The prefix starts with a letter and has no spaces; the address is a
+    /// web address with `{id}` in it.
+    pub fn parse(typed: &str) -> Option<Self> {
+        let mut parts = typed.split_whitespace();
+        let (prefix, url) = (parts.next()?, parts.next()?);
+        let prefix_ok = prefix.chars().next().is_some_and(char::is_alphabetic)
+            && prefix.len() <= 20
+            && prefix
+                .chars()
+                .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '#' | '/'))
+            && !prefix.ends_with(|c: char| c.is_ascii_digit());
+        let url_ok = (url.starts_with("https://") || url.starts_with("http://"))
+            && url.contains("{id}")
+            && !url.contains([')', '(', '<', '>']);
+        (parts.next().is_none() && prefix_ok && url_ok).then(|| Self {
+            prefix: prefix.to_string(),
+            url: url.to_string(),
+        })
+    }
+
+    /// What the settings show for the rule.
+    pub fn label(&self) -> String {
+        format!("{}123 → {}", self.prefix, self.url.replace("{id}", "123"))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -363,6 +420,10 @@ pub struct Settings {
     /// Dock icon (macOS) or flashes its taskbar button (Windows), as the
     /// Mattermost desktop app does.
     pub get_attention: bool,
+    /// A notification when someone reacts to the user's message (#1495).
+    pub reaction_notifications: bool,
+    /// Desktop notifications pause on a schedule.
+    pub quiet_hours: crate::quiet_hours::QuietHours,
     /// The app icon's badge shows a dot for unread messages without a
     /// mention, as the Mattermost desktop app's "Show red badge … to
     /// indicate unread messages" does; off, it shows mention counts only.
@@ -385,6 +446,27 @@ pub struct Settings {
     pub clock: ClockFormat,
     /// Enter sends by default; Ctrl+Enter for people who write in paragraphs.
     pub send_on: SendKey,
+    /// Seconds a sent message waits, with Undo, before it goes; 0 sends at
+    /// once (#1489).
+    pub undo_send: u8,
+    /// Asks before a message that mentions an attachment goes without
+    /// one (#1492).
+    pub attachment_check: bool,
+    /// Pasted links lose their tracking parameters (#1505).
+    pub clean_links: bool,
+    /// Issue keys such as `PROJ-123` that show as links (#1507).
+    pub link_rules: Vec<LinkRule>,
+    /// Sites whose links show no preview card or image, lowercase hosts
+    /// (#1522).
+    pub preview_muted_sites: Vec<String>,
+    /// The user's messages waiting for a reply (#1525).
+    pub nudges: Vec<crate::nudges::Nudge>,
+    /// Asks before a message that looks like it holds a key or token
+    /// goes (#1504).
+    pub secret_check: bool,
+    /// One notification sums up what Do not disturb or quiet hours held
+    /// back, when they end (#1509).
+    pub paused_summary: bool,
     /// The composer shows its formatting row: strikethrough, link,
     /// heading, quote and lists (#219).
     pub format_bar: bool,
@@ -439,6 +521,9 @@ pub struct Settings {
     /// user ticks "Don't ask me again".
     #[serde(default = "yes")]
     pub ask_mark_all_read: bool,
+    /// Welcome to Matty has been shown on this computer.
+    #[serde(default)]
+    pub welcome_seen: bool,
     /// An unread channel opens at its newest message rather than at the
     /// "New messages" line: the account's
     /// `advanced_settings/unread_scroll_position` is `start_from_newest`.
@@ -525,6 +610,8 @@ impl Default for Settings {
             launch_minimized: false,
             close_to_tray: false,
             get_attention: true,
+            reaction_notifications: true,
+            quiet_hours: crate::quiet_hours::QuietHours::default(),
             unread_badge: true,
             show_typing: true,
             collapse_unreads: false,
@@ -537,6 +624,14 @@ impl Default for Settings {
             clock: ClockFormat::TwentyFourHour,
             send_on: SendKey::Enter,
             format_bar: false,
+            undo_send: 0,
+            attachment_check: true,
+            clean_links: true,
+            link_rules: Vec::new(),
+            preview_muted_sites: Vec::new(),
+            nudges: Vec::new(),
+            secret_check: true,
+            paused_summary: true,
             check_spelling: true,
             spelling_language: None,
             dictionary: Vec::new(),
@@ -552,6 +647,7 @@ impl Default for Settings {
             avatar_status: true,
             colorize_names: true,
             ask_mark_all_read: true,
+            welcome_seen: false,
             open_at_newest: false,
             click_to_reply: true,
             centered: false,
@@ -684,6 +780,35 @@ impl Settings {
             .map_or(self.collapse_previews, |choice| choice.collapsed)
     }
 
+    /// Whether links to `url`'s site show no preview: its host, or one it
+    /// is a subdomain of, is muted. Hosts compare whole labels, so
+    /// muting `example.com` spares `notexample.com`.
+    pub fn preview_muted(&self, url: &str) -> bool {
+        let Some(host) = preview_host(url) else {
+            return false;
+        };
+        self.preview_muted_sites.iter().any(|site| {
+            host == *site
+                || host
+                    .strip_suffix(site.as_str())
+                    .is_some_and(|rest| rest.ends_with('.'))
+        })
+    }
+
+    /// Stops or restarts previews of links to `host`'s site.
+    pub fn mute_previews(&mut self, host: &str, muted: bool) {
+        let host = host.to_lowercase();
+        self.preview_muted_sites.retain(|site| *site != host);
+        if muted && !host.is_empty() {
+            self.preview_muted_sites.push(host);
+            let extra = self
+                .preview_muted_sites
+                .len()
+                .saturating_sub(PREVIEW_MUTED_MAX);
+            self.preview_muted_sites.drain(..extra);
+        }
+    }
+
     /// Remembers that the user collapsed or expanded `post_id`'s previews.
     /// A choice that matches the default is forgotten.
     pub fn choose_previews(&mut self, post_id: &str, collapsed: bool) {
@@ -801,6 +926,30 @@ fn save_file(path: &Path, settings: &Settings) -> io::Result<()> {
     std::fs::rename(&temporary, path)
 }
 
+#[cfg(not(target_family = "wasm"))]
+#[derive(Default)]
+struct NativeSave {
+    revision: u64,
+    written: Arc<Mutex<u64>>,
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn write_revision(
+    written: &Mutex<u64>,
+    revision: u64,
+    path: &Path,
+    settings: &Settings,
+) -> io::Result<()> {
+    // The mutex covers the shared temporary file as well as the revision.
+    // A background write already in flight must not overwrite a newer save.
+    let mut written = written.lock().unwrap_or_else(|error| error.into_inner());
+    if revision > *written {
+        save(path, settings)?;
+        *written = revision;
+    }
+    Ok(())
+}
+
 /// Emitted once per change, after the in-memory settings are updated.
 #[derive(Clone, Debug)]
 pub struct SettingsChanged;
@@ -812,6 +961,8 @@ pub struct SettingsStore {
     /// The pending write. Replacing it cancels the previous one, so a window
     /// drag produces one write when it settles, not one per frame.
     save: Option<Task<()>>,
+    #[cfg(not(target_family = "wasm"))]
+    native_save: NativeSave,
     /// In the preview, the pop-outs and splits as the file had them. The
     /// preview's own, under no server, last for the run: every write puts
     /// these back in their place.
@@ -845,11 +996,23 @@ impl SettingsStore {
                 std::mem::take(&mut settings.splits),
             )
         });
-        let store = cx.new(|_| Self {
-            settings,
-            path,
-            save: None,
-            kept_places,
+        let store = cx.new(|cx| {
+            #[cfg(target_family = "wasm")]
+            let _ = cx;
+            #[cfg(not(target_family = "wasm"))]
+            cx.on_app_quit(|store: &mut Self, _| {
+                store.flush_on_quit();
+                std::future::ready(())
+            })
+            .detach();
+            Self {
+                settings,
+                path,
+                save: None,
+                #[cfg(not(target_family = "wasm"))]
+                native_save: NativeSave::default(),
+                kept_places,
+            }
         });
         cx.set_global(GlobalSettings(store.clone()));
         store
@@ -888,11 +1051,7 @@ impl SettingsStore {
         let Some(path) = self.path.clone() else {
             return;
         };
-        let mut settings = self.settings.clone();
-        if let Some((popouts, splits)) = &self.kept_places {
-            settings.popouts = popouts.clone();
-            settings.splits = splits.clone();
-        }
+        let settings = self.disk_snapshot();
         #[cfg(target_family = "wasm")]
         {
             // localStorage lives on the page, not in a worker, and a page
@@ -911,17 +1070,48 @@ impl SettingsStore {
         }
         #[cfg(not(target_family = "wasm"))]
         {
+            self.native_save.revision += 1;
+            let revision = self.native_save.revision;
+            let written = Arc::clone(&self.native_save.written);
             self.save = Some(cx.spawn(async move |_, cx| {
                 if !at_once {
                     cx.background_executor().timer(SAVE_DELAY).await;
                 }
-                let written = cx
-                    .background_spawn(async move { save(&path, &settings).map_err(|e| (path, e)) })
+                let result = cx
+                    .background_spawn(async move {
+                        write_revision(&written, revision, &path, &settings).map_err(|e| (path, e))
+                    })
                     .await;
-                if let Err((path, error)) = written {
+                if let Err((path, error)) = result {
                     tracing::warn!(path = %path.display(), %error, "could not save settings");
                 }
             }));
+        }
+    }
+
+    fn disk_snapshot(&self) -> Settings {
+        let mut settings = self.settings.clone();
+        if let Some((popouts, splits)) = &self.kept_places {
+            settings.popouts = popouts.clone();
+            settings.splits = splits.clone();
+        }
+        settings
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    fn flush_on_quit(&mut self) {
+        // Quit can precede the debounce timer. Cancel it and write the
+        // latest revision before GPUI shuts down its executors.
+        self.save = None;
+        if let Some(path) = &self.path
+            && let Err(error) = write_revision(
+                &self.native_save.written,
+                self.native_save.revision,
+                path,
+                &self.disk_snapshot(),
+            )
+        {
+            tracing::warn!(path = %path.display(), %error, "could not save settings on quit");
         }
     }
 }
@@ -1087,6 +1277,43 @@ mod tests {
         assert_eq!(splits[1].ratio, 0.5, "a split without a ratio halves");
         let old: Settings = serde_json::from_str(r#"{"zoom": 1.0}"#).unwrap();
         assert!(old.splits.is_empty());
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[gpui_kit::test]
+    fn quitting_before_the_save_timer_keeps_the_window_geometry(cx: &mut gpui_kit::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let store = cx.update(|cx| SettingsStore::init_for(Some(path.clone()), false, cx));
+        let geometry = WindowGeometry {
+            x: 143.,
+            y: 157.,
+            width: 1057.,
+            height: 713.,
+            maximized: false,
+            fullscreen: false,
+        };
+        store.update(cx, |store, cx| {
+            store.update(cx, |settings| settings.window = Some(geometry))
+        });
+        assert_eq!(load(&path).0.window, None, "the save timer has not fired");
+        cx.update(|cx| cx.shutdown());
+        assert_eq!(load(&path).0.window, Some(geometry));
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn a_stale_background_save_cannot_replace_the_final_revision() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let written = Mutex::new(0);
+        let latest = Settings {
+            zoom: 1.25,
+            ..Default::default()
+        };
+        write_revision(&written, 2, &path, &latest).unwrap();
+        write_revision(&written, 1, &path, &Settings::default()).unwrap();
+        assert_eq!(load(&path).0.zoom, latest.zoom);
     }
 
     #[gpui_kit::test]
@@ -1266,6 +1493,25 @@ mod tests {
         };
         assert!(!path.exists());
         assert_eq!(std::fs::read(aside).unwrap(), b"{ not json");
+    }
+
+    #[test]
+    fn muted_sites_match_whole_hosts() {
+        let mut settings = Settings::default();
+        settings.mute_previews("Grafana.Example.com", true);
+        assert!(settings.preview_muted("https://grafana.example.com/d/1"));
+        assert!(settings.preview_muted("https://eu.grafana.example.com/"));
+        assert!(!settings.preview_muted("https://notgrafana.example.com/"));
+        assert!(!settings.preview_muted("https://example.com/"));
+        assert!(!settings.preview_muted("mailto:a@grafana.example.com"));
+        assert_eq!(
+            crate::settings::preview_host("https://WWW.Example.com./x").as_deref(),
+            Some("example.com")
+        );
+        settings.mute_previews("example.com", true);
+        assert!(settings.preview_muted("https://www.example.com/"));
+        settings.mute_previews("grafana.example.com", false);
+        assert_eq!(settings.preview_muted_sites, ["example.com"]);
     }
 
     #[test]

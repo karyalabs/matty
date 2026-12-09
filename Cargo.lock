@@ -4887,6 +4887,7 @@ version = "0.1.0-beta.35"
 dependencies = [
  "embed-resource",
  "matty-app",
+ "windows 0.62.2",
 ]
 
 [[package]]
@@ -4945,6 +4946,7 @@ dependencies = [
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
+ "raw-window-handle",
  "regex",
  "rustix",
  "serde",
@@ -4952,6 +4954,7 @@ dependencies = [
  "skrifa 0.44.0",
  "sys-locale",
  "tempfile",
+ "tokio",
  "tracing",
  "tracing-appender",
  "tracing-subscriber",
@@ -5070,6 +5073,7 @@ version = "0.1.0-beta.35"
 dependencies = [
  "aws-lc-rs",
  "base64 0.22.1",
+ "dirs 6.0.0",
  "matty-api",
  "reqwest",
  "semver",

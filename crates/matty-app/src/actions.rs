@@ -14,6 +14,8 @@ gpui_kit::actions!(
     [
         /// Open the quick switcher. (MM)
         QuickSwitcher,
+        /// Run any command by name. (VS Code, Slack)
+        CommandPalette,
         /// Open the direct messages menu. (MM)
         DirectMessagesMenu,
         /// Browse the team's channels. (Matty)
@@ -24,6 +26,8 @@ gpui_kit::actions!(
         Search,
         /// Focus search when focus is not in a text field. (Slack)
         FocusSearch,
+        /// Find text in the open channel's loaded messages. (Matty)
+        FindInChannel,
         /// Go to the previous channel in the sidebar. (MM)
         PreviousChannel,
         /// Go to the next channel in the sidebar. (MM)
@@ -357,11 +361,13 @@ impl Binding {
     pub fn group(&self) -> KeyGroup {
         match self.label {
             "Quick switcher"
+            | "Command palette"
             | "Direct messages"
             | "Browse channels"
             | "Create channel"
             | "Search"
             | "Focus search"
+            | "Find in channel"
             | "Previous channel"
             | "Next channel"
             | "Previous unread channel"
@@ -569,6 +575,13 @@ pub fn bindings() -> Vec<Binding> {
     vec![
         row!("Quick switcher", QuickSwitcher, main, "cmd-k", "ctrl-k"),
         row!(
+            "Command palette",
+            CommandPalette,
+            main,
+            "cmd-shift-p",
+            "ctrl-shift-p"
+        ),
+        row!(
             "Direct messages",
             DirectMessagesMenu,
             main,
@@ -596,6 +609,13 @@ pub fn bindings() -> Vec<Binding> {
             Some(NOT_TYPING),
             "cmd-f",
             "ctrl-f"
+        ),
+        row!(
+            "Find in channel",
+            FindInChannel,
+            main,
+            "cmd-alt-f",
+            "ctrl-alt-f"
         ),
         row!(
             "Previous channel",
@@ -1263,7 +1283,7 @@ mod tests {
         names.sort_unstable();
         names.dedup();
         assert_eq!(names.len(), count, "an action appears in two rows");
-        assert_eq!(count, 58);
+        assert_eq!(count, 60);
     }
 
     #[test]

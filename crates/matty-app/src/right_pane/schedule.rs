@@ -76,6 +76,35 @@ impl RightPaneView {
         )
     }
 
+    /// The reply box's saved replies button, as the channel composer's.
+    pub(super) fn saved_replies_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let view = cx.entity().downgrade();
+        crate::saved_replies::composer_button(
+            "right-pane.saved-replies",
+            move |at, window, cx| {
+                view.update(cx, |this, cx| {
+                    let draft = this.composer.read(cx).value(cx);
+                    let composer = this.composer.downgrade();
+                    let items = crate::saved_replies::menu_items(
+                        &draft,
+                        move |text, window, cx| {
+                            composer
+                                .update(cx, |composer, cx| {
+                                    composer.insert(&text, window, cx);
+                                    composer.focus(window, cx);
+                                })
+                                .ok();
+                        },
+                        cx,
+                    );
+                    this.open_menu(items, at, window, cx);
+                })
+                .ok();
+            },
+            cx,
+        )
+    }
+
     /// Schedules the reply the composer holds for `at` (ms) and clears it,
     /// as replying does. Blank text or files still uploading stay in the
     /// composer.

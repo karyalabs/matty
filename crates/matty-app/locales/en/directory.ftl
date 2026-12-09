@@ -124,3 +124,28 @@ invite-not-sent = { $count ->
 invite-partly-sent = { $sent } sent, { $count } not sent
 # Someone the server turned down whose name Matty doesn't know.
 invite-someone = Someone
+browse-filter-stale = Not opened lately
+browse-description-stale = { $count ->
+    [one] One channel you're in has not been opened in 60 days. Tick the ones to leave or mute.
+   *[other] { $count } channels you're in have not been opened in 60 days. Tick the ones to leave or mute.
+}
+browse-last-opened = Last opened { $date }
+browse-never-opened = Never opened
+browse-tick-channel = Select { $channel }
+browse-muted = Muted
+browse-selected = { $count ->
+    [0] None selected
+    [one] One selected
+   *[other] { $count } selected
+}
+browse-mute = Mute
+browse-leave = Leave
+browse-cancel = Cancel
+browse-leave-confirm = { $count ->
+    [one] Leave this channel? It goes from your sidebar.
+   *[other] Leave these { $count } channels? They go from your sidebar.
+}{ $private ->
+    [0] {""}
+    [one] {" "}A private channel needs an invite to rejoin.
+   *[other] {" "}{ $private } private channels need an invite to rejoin.
+}

@@ -394,3 +394,98 @@ fn a_reply_previews_like_a_message(cx: &mut TestAppContext) {
     click_at(&mut cx, button);
     assert!(!shown(&mut cx), "the button turns it off");
 }
+
+/// Cmd/Ctrl+Shift+P from the composer runs the command picked by name and
+/// hands focus back to the composer, also after a second press of the
+/// keys while the palette is open.
+#[gpui_kit::test]
+fn the_command_palette_runs_a_command_and_returns_to_the_composer(cx: &mut TestAppContext) {
+    let mut cx = open(cx);
+    cx.simulate_input("hi");
+    settle(&mut cx);
+    assert!(pinned(&mut cx));
+
+    let palette = primary("shift-p");
+    cx.simulate_keystrokes(&palette);
+    settle(&mut cx);
+    cx.simulate_keystrokes(&palette);
+    settle(&mut cx);
+    // The field takes focus on a frame a test window never asks for.
+    click(&mut cx, "Search commands");
+    assert!(
+        find(&mut cx, "Mark channel read").is_none(),
+        "Escape's rows stay out"
+    );
+    cx.simulate_input("toggle side");
+    settle(&mut cx);
+    cx.simulate_keystrokes("enter");
+    settle(&mut cx);
+    assert!(!pinned(&mut cx), "the sidebar is hidden");
+    assert!(
+        find(&mut cx, "Search commands").is_none(),
+        "the palette closed"
+    );
+
+    cx.simulate_input("!");
+    settle(&mut cx);
+    assert_eq!(message(&mut cx), "hi!");
+}
+
+/// Cmd/Ctrl+Alt+F opens find in channel; typing finds, Enter steps to the
+/// next older match, and Escape closes it and hands focus back to the
+/// composer.
+#[gpui_kit::test]
+fn find_in_channel_opens_finds_and_closes_with_the_keyboard(cx: &mut TestAppContext) {
+    let mut cx = open(cx);
+    let keys = match Platform::current() {
+        Platform::MacOs => "cmd-alt-f",
+        Platform::Other => "ctrl-alt-f",
+    };
+    cx.simulate_keystrokes(keys);
+    settle(&mut cx);
+    assert!(find_open(&mut cx), "the find bar opened");
+    // The field takes focus on a frame a test window never asks for.
+    click(&mut cx, "Find in this channel");
+    cx.simulate_input("design");
+    settle(&mut cx);
+    assert!(
+        find(&mut cx, "1 of 2").is_some(),
+        "two matches, the newest shown"
+    );
+    cx.simulate_keystrokes("enter");
+    settle(&mut cx);
+    assert!(
+        find(&mut cx, "2 of 2").is_some(),
+        "Enter went to the older one"
+    );
+    cx.simulate_keystrokes("escape");
+    settle(&mut cx);
+    assert!(!find_open(&mut cx), "Escape closed it");
+    cx.simulate_input("hi");
+    settle(&mut cx);
+    assert_eq!(message(&mut cx), "hi");
+}
+
+fn find_open(cx: &mut VisualTestContext) -> bool {
+    find(cx, "Find in this channel").is_some()
+}
+
+/// The composer's saved replies menu puts a reply at the cursor, and
+/// saves what the composer holds as a new one.
+#[gpui_kit::test]
+fn a_saved_reply_goes_into_the_composer_and_a_draft_can_be_saved(cx: &mut TestAppContext) {
+    let mut cx = open(cx);
+    click(&mut cx, "Saved replies");
+    click(&mut cx, "Thanks, I'm on it!");
+    assert_eq!(message(&mut cx), "Thanks, I'm on it!");
+
+    cx.simulate_input(" Back at 3.");
+    settle(&mut cx);
+    click(&mut cx, "Saved replies");
+    click(&mut cx, "Save message as a reply");
+    click(&mut cx, "Saved replies");
+    assert!(
+        find(&mut cx, "Thanks, I'm on it! Back at 3.").is_some(),
+        "the draft is a saved reply now"
+    );
+}

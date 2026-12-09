@@ -39,7 +39,7 @@ pub(super) enum Pane {
 
 /// The main window's split view state.
 pub(super) struct Split {
-    pane: Option<Entity<PopOutView>>,
+    pub(super) pane: Option<Entity<PopOutView>>,
     focused: Pane,
     main_focus: FocusHandle,
     second_focus: FocusHandle,
@@ -189,6 +189,22 @@ impl MainWindow {
             Pane::Main
         };
         self.focus_pane_composer(pane, window, cx);
+    }
+
+    /// Opens find in the focused pane's channel, unless Threads, Drafts
+    /// or the expanded right pane cover the channel.
+    pub(super) fn find_in_pane(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.threads_open || self.drafts_open || self.right_pane_expanded() {
+            return;
+        }
+        match self.split.pane.clone() {
+            Some(second) if self.second_focused() => {
+                second.update(cx, |second, cx| second.open_find(window, cx))
+            }
+            _ => self
+                .channel
+                .update(cx, |channel, cx| channel.open_find(window, cx)),
+        }
     }
 
     fn focus_pane_composer(&mut self, pane: Pane, window: &mut Window, cx: &mut Context<Self>) {

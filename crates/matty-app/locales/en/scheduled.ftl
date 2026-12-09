@@ -2,6 +2,8 @@
 # Scheduled tab of the Drafts view.
 
 schedule-message = Schedule message
+schedule-preset-hour = In 1 hour ({ $time })
+schedule-preset-today = Today at { $time }
 schedule-preset-tomorrow = Tomorrow at { $time }
 schedule-preset-monday = Monday at { $time }
 # Offered on a Monday, for the Monday a week away.
@@ -60,7 +62,7 @@ scheduled-copy = Copy text
 scheduled-edit = Edit
 scheduled-send-now = Send now
 scheduled-empty-title = No scheduled messages
-scheduled-empty-body = Schedule a message from the arrow beside Send, and it waits here until it posts.
+scheduled-empty-body = Schedule a message from the clock button beside Send, and it waits here until it posts.
 
 # "Remind me → Custom…" on a message reuses the schedule dialog.
 remind-title = Set a reminder

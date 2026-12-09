@@ -60,3 +60,23 @@ profile-save = Save
 profile-save-failed = Couldn't save your profile: { $error }
 # The card a webhook post's name opens, naming who made the integration.
 webhook-made-by = This post was created by an integration from @{ $username }
+profile-vip = Notify me about all their messages
+profile-dnd-allow = Notify me during Do not disturb
+profile-online-watch = Notify me when they're online
+profile-hide = Hide their messages
+online-watch-title = { $name } is online
+online-watch-body = You asked to hear when they're back.
+# A private note the user keeps about someone, on their profile card.
+profile-note-add = Add a note
+profile-note-edit = Edit note
+note-title = Note about { $name }
+note-title-channel = Note on { $name }
+note-description = Only you can see this. It follows you to your other devices.
+note-label = Private note
+note-placeholder = Where you met, what they work on…
+note-placeholder-channel = Who to ask, where the runbook is…
+note-cancel = Cancel
+note-save = Save
+profile-copy-username = Copy username
+profile-copy-email = Copy email address
+profile-copied = Copied

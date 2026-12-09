@@ -2,6 +2,7 @@
 
 # Keymap rows: each shortcut's name, in the menu and the shortcuts sheet.
 keymap-quick-switcher = Quick switcher
+keymap-command-palette = Command palette
 keymap-direct-messages = Direct messages
 keymap-browse-channels = Browse channels
 keymap-create-channel = Create channel
@@ -101,6 +102,10 @@ menu-minimize = Minimize
 menu-zoom = Zoom
 menu-open-logs = Open logs folder
 menu-report-problem = Report a problem
+menu-guide = Matty guide
+menu-welcome = Welcome to Matty
+menu-messaging-help = Messaging help
 menu-check-updates = Check for updates…
 # An item that opens a dialog: its name and an ellipsis.
 menu-dialog-item = { $name }…
+keymap-find-in-channel = Find in channel

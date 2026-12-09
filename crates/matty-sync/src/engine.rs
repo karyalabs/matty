@@ -294,6 +294,13 @@ pub enum Command {
         /// The channel.
         channel_id: String,
     },
+    /// People whose statuses and profiles the app needs though they are on
+    /// no screen yet, as those it waits to see come online (#1487). They
+    /// join the minute's status poll.
+    WatchUsers {
+        /// Their ids.
+        ids: Vec<String>,
+    },
     /// The newest posts of a channel the user is about to peek at from the
     /// sidebar, without opening it: [`ChangeSet::Peeked`](crate::ChangeSet::Peeked)
     /// answers from the cache at once, or once the latest page arrives
@@ -450,6 +457,16 @@ pub enum Command {
         /// The post's type, such as `burn_on_read`; empty for a regular
         /// message.
         kind: String,
+    },
+    /// Keeps the post with this pending id in the outbox for `seconds`
+    /// before it goes, so the user can take it back with
+    /// [`Command::Discard`] (undo send, #1489). Send it before the
+    /// [`Command::SendPost`] it holds. A restart sends it at once.
+    HoldPost {
+        /// The pending id the post will be sent with.
+        pending_post_id: String,
+        /// How long it waits.
+        seconds: u64,
     },
     /// Sends a failed post again.
     Retry {
@@ -794,6 +811,11 @@ pub enum Command {
     /// answers with every such preference.
     SetPreferences {
         /// Category, name and value of each; the user id is filled in.
+        preferences: Vec<Preference>,
+    },
+    /// Deletes the user's preferences of these categories and names.
+    DeletePreferences {
+        /// Category and name of each; the user id is filled in.
         preferences: Vec<Preference>,
     },
     /// Moves a channel into or out of the team's Favorites, by the
@@ -1243,6 +1265,22 @@ pub enum Command {
         /// The group message.
         channel_id: String,
     },
+    /// Finds a channel's first post on the first of `dates` (`YYYY-MM-DD`,
+    /// in order) that has any, for Jump to date;
+    /// [`ChangeSet::DateJump`](crate::ChangeSet::DateJump) answers.
+    JumpToDate {
+        /// The channel's team, whose search finds the posts.
+        team_id: String,
+        /// The channel to search.
+        channel_id: String,
+        /// The day picked, then the days after it to try: each as
+        /// `YYYY-MM-DD` and its start in ms where the user is.
+        days: Vec<(String, i64)>,
+        /// The user's offset from UTC in seconds, for the days' bounds.
+        time_zone_offset: i32,
+        /// Whether the channel shows only thread roots.
+        collapsed_threads: bool,
+    },
     /// Loads a channel's files for Channel files (#208);
     /// [`ChangeSet::ChannelFiles`](crate::ChangeSet::ChannelFiles) answers.
     ChannelFiles {
@@ -1426,6 +1464,15 @@ impl std::fmt::Debug for Command {
                 .debug_struct("Prefetch")
                 .field("channel_id", channel_id)
                 .finish(),
+            Self::HoldPost {
+                pending_post_id,
+                seconds,
+            } => f
+                .debug_struct("HoldPost")
+                .field("pending_post_id", pending_post_id)
+                .field("seconds", seconds)
+                .finish(),
+            Self::WatchUsers { ids } => f.debug_struct("WatchUsers").field("ids", ids).finish(),
             Self::Peek { channel_id } => f
                 .debug_struct("Peek")
                 .field("channel_id", channel_id)
@@ -1445,6 +1492,10 @@ impl std::fmt::Debug for Command {
                 .finish(),
             Self::SetPreferences { preferences } => f
                 .debug_struct("SetPreferences")
+                .field("preferences", preferences)
+                .finish(),
+            Self::DeletePreferences { preferences } => f
+                .debug_struct("DeletePreferences")
                 .field("preferences", preferences)
                 .finish(),
             Self::SetFavorite {
@@ -1814,6 +1865,13 @@ impl std::fmt::Debug for Command {
                 .debug_struct("CommonTeams")
                 .field("channel_id", channel_id)
                 .finish(),
+            Self::JumpToDate {
+                channel_id, days, ..
+            } => f
+                .debug_struct("JumpToDate")
+                .field("channel_id", channel_id)
+                .field("days", days)
+                .finish_non_exhaustive(),
             Self::TeamNonMembers {
                 team_id,
                 group_constrained,
@@ -2192,6 +2250,11 @@ pub(crate) struct Engine {
     member_counts: std::collections::HashMap<String, i64>,
     /// Post authors whose statuses are still to be asked for (#135).
     statuses: StatusBatcher,
+    /// Which status poll is current: a poll whose number is older ends
+    /// (see [`Loaded::StatusesPoll`]).
+    status_poll: u64,
+    /// Posts held back before they go, until when (#1489).
+    holds: std::collections::HashMap<String, Instant>,
     /// Uploads still sending, by the caller's id; aborting one cancels it.
     uploads: std::collections::HashMap<String, JoinHandle<()>>,
     /// Where images are kept between runs; without it they are fetched
@@ -2247,6 +2310,8 @@ impl Engine {
             typing: TypingThrottle::default(),
             member_counts: std::collections::HashMap::new(),
             statuses: StatusBatcher::default(),
+            status_poll: 0,
+            holds: std::collections::HashMap::new(),
             uploads: std::collections::HashMap::new(),
             media: None,
             fetching: BTreeSet::new(),
@@ -2334,6 +2399,7 @@ impl Engine {
     ) -> Result<(), StoreError> {
         let mut to_fetch = Vec::new();
         let mut to_prefetch = None;
+        let mut to_watch = std::collections::BTreeSet::new();
         let mut uploads = Vec::new();
         let mut images = Vec::new();
         let mut remote_images = Vec::new();
@@ -2428,6 +2494,16 @@ impl Engine {
                             to_prefetch = Some(channel_id);
                         }
                     }
+                }
+                Message::Command(Command::WatchUsers { ids }) => to_watch.extend(ids),
+                Message::Command(Command::HoldPost {
+                    pending_post_id,
+                    seconds,
+                }) => {
+                    self.holds.insert(
+                        pending_post_id,
+                        Instant::now() + std::time::Duration::from_secs(seconds),
+                    );
                 }
                 Message::Command(Command::Peek { channel_id }) => {
                     let posts = peek_posts(&tx, &channel_id)?;
@@ -2693,6 +2769,7 @@ impl Engine {
                     }
                 }
                 Message::Command(Command::Discard { pending_post_id }) => {
+                    self.holds.remove(&pending_post_id);
                     if in_flight(&self.sending, &pending_post_id) {
                         // The server may be creating it right now; the row
                         // comes back and reads "Sending…".
@@ -2705,7 +2782,11 @@ impl Engine {
                                 post_id: pending_post_id,
                             }));
                     } else {
+                        // Posts queued behind a held one go now (#1489).
+                        let channel_id =
+                            queue::get(&tx, &pending_post_id)?.map(|outgoing| outgoing.channel_id);
                         outbox::discard(&tx, &pending_post_id, dirty)?;
+                        sends.extend(channel_id);
                     }
                 }
                 Message::Command(Command::EditPost {
@@ -2966,6 +3047,20 @@ impl Engine {
                         sidebar::upsert_preferences(&tx, &preferences)?;
                         dirty.preferences = true;
                         writes.push(Write::Preferences(preferences));
+                    }
+                }
+                Message::Command(Command::DeletePreferences { preferences }) => {
+                    if let Some(me) = &self.me {
+                        let preferences: Vec<Preference> = preferences
+                            .into_iter()
+                            .map(|preference| Preference {
+                                user_id: me.clone(),
+                                ..preference
+                            })
+                            .collect();
+                        sidebar::delete_preferences(&tx, &preferences)?;
+                        dirty.preferences = true;
+                        writes.push(Write::DeletePreferences(preferences));
                     }
                 }
                 Message::Command(Command::SetFavorite {
@@ -3261,6 +3356,21 @@ impl Engine {
                 }
                 Message::Command(Command::SetChannelNotifications { channel_id, props }) => {
                     writes.push(Write::Notify { channel_id, props });
+                }
+                Message::Command(Command::JumpToDate {
+                    team_id,
+                    channel_id,
+                    days,
+                    time_zone_offset,
+                    collapsed_threads,
+                }) => {
+                    writes.push(Write::JumpToDate {
+                        team_id,
+                        channel_id,
+                        days,
+                        time_zone_offset,
+                        collapsed_threads,
+                    });
                 }
                 Message::Command(Command::CommonTeams { channel_id }) => {
                     writes.push(Write::CommonTeams { channel_id });
@@ -3687,6 +3797,11 @@ impl Engine {
         if let Some(channel_id) = to_prefetch {
             self.prefetch_channel(&channel_id);
         }
+        if !to_watch.is_empty()
+            && let Some(users) = self.ask_users(to_watch)
+        {
+            dirty.direct.push(users);
+        }
         fetches.dedup();
         for what in fetches {
             self.fetch(what);
@@ -3748,6 +3863,19 @@ impl Engine {
         let Some(outgoing) = queue::next(conn, channel_id)? else {
             return Ok(());
         };
+        if let Some(&until) = self.holds.get(&outgoing.pending_post_id) {
+            let now = Instant::now();
+            if now < until {
+                let loaded = self.loaded.clone();
+                let channel_id = channel_id.to_owned();
+                matty_api::rt::spawn(async move {
+                    matty_api::rt::sleep(until - now).await;
+                    let _ = loaded.send(Loaded::Drain { channel_id });
+                });
+                return Ok(());
+            }
+            self.holds.remove(&outgoing.pending_post_id);
+        }
         queue::attempt(conn, &outgoing.pending_post_id)?;
         dirty.outbox.insert(outgoing.channel_id.clone());
         self.sending
@@ -4910,6 +5038,13 @@ impl Engine {
                 tx.commit()?;
             }
             Loaded::StatusesDue => self.fetch_statuses(),
+            Loaded::StatusesPoll { poll } if poll == self.status_poll => {
+                if self.session.is_some() {
+                    self.refresh_statuses();
+                    self.schedule_status_poll();
+                }
+            }
+            Loaded::StatusesPoll { .. } => {}
             Loaded::Done => {
                 // The server answered the whole load, so what waits from an
                 // earlier run goes now, even before the socket is up (#194).
@@ -5351,6 +5486,17 @@ impl Engine {
                     tokens: Arc::from(tokens),
                 });
             }
+            Loaded::DateJump {
+                channel_id,
+                date,
+                post_id,
+            } => {
+                dirty.direct.push(ChangeSet::DateJump {
+                    channel_id,
+                    date,
+                    post_id,
+                });
+            }
             Loaded::CommonTeams {
                 channel_id,
                 team_ids,
@@ -5510,6 +5656,7 @@ impl Engine {
                         }
                         session.was_connected = true;
                         self.refresh_statuses();
+                        self.poll_statuses();
                         // What was written while offline, or before a
                         // restart, goes now, channel by channel.
                         for channel_id in queue::channels(self.store.conn())? {
@@ -6130,6 +6277,25 @@ impl Engine {
         });
     }
 
+    /// Asks for everyone's statuses again each [`STATUS_POLL`], from now
+    /// on. The server tells a connection only about its own user's status
+    /// changes, so the official web app asks again each minute too
+    /// (`STATUS_INTERVAL`); without it, a presence dot keeps the status it
+    /// had when it was first shown.
+    fn poll_statuses(&mut self) {
+        self.status_poll += 1;
+        self.schedule_status_poll();
+    }
+
+    fn schedule_status_poll(&self) {
+        let loaded = self.loaded.clone();
+        let poll = self.status_poll;
+        matty_api::rt::spawn(async move {
+            matty_api::rt::sleep(STATUS_POLL).await;
+            let _ = loaded.send(Loaded::StatusesPoll { poll });
+        });
+    }
+
     /// After a reconnect: statuses changed while the socket was down went
     /// unannounced, so asks again for everyone shown, over the socket.
     fn refresh_statuses(&self) {
@@ -6578,13 +6744,27 @@ fn cached_link(db: &Db, query: &crate::LinkQuery) -> Result<Option<crate::LinkAn
 /// user's `display_settings/link_previews`, on unless set to "false".
 /// The categories of account preferences Preferences mirrors (#156, #157),
 /// the user's Mattermost themes (#214), and the sidebar's settings, such
-/// as how many direct messages to show (#619).
-const ACCOUNT_CATEGORIES: [&str; 5] = [
+/// as how many direct messages to show (#619), when timed mutes end, who
+/// gets through Do not disturb, and saved replies.
+/// How often statuses are asked for again: the official web app's
+/// `STATUS_INTERVAL`.
+const STATUS_POLL: std::time::Duration = std::time::Duration::from_secs(60);
+
+const ACCOUNT_CATEGORIES: [&str; 14] = [
     "display_settings",
     "notifications",
     "advanced_settings",
     "theme",
     "sidebar_settings",
+    "matty_mute_until",
+    "matty_dnd_allow",
+    "matty_saved_replies",
+    "matty_notify_online",
+    "matty_hidden_users",
+    "matty_muted_words",
+    "matty_user_notes",
+    "matty_channel_notes",
+    "matty_vip",
 ];
 
 /// The user's display and advanced settings and themes, for

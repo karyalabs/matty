@@ -6,6 +6,7 @@
 
 mod ast;
 mod autolink;
+mod diff;
 mod entities;
 mod flavor;
 mod html;
@@ -15,6 +16,7 @@ mod plain;
 mod source;
 
 pub use ast::{Alignment, Block, Document, Inline, ListItem};
+pub use diff::{Change, DIFF_MAX_TOKENS, word_diff};
 pub use entities::{SPECIAL_MENTIONS, link_entities};
 pub use flavor::{
     ImageDimensions, close_fences_with_trailing_text, hard_line_breaks, image_dimensions,
@@ -26,5 +28,5 @@ pub use parse::{MAX_DEPTH, parse, parse_with};
 pub use plain::to_plain;
 pub use source::{
     emoticons_as_emoji_codes, label_channel_links, link_entities_and_emoji_in_source,
-    link_entities_in_source, mark_words_in_source,
+    link_entities_in_source, link_keys_in_source, mark_words_in_source,
 };

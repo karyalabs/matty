@@ -282,7 +282,8 @@ One time:
    queue).
 2. A `release` environment in matty with `CLOUDFLARE_API_TOKEN` and
    `CLOUDFLARE_ACCOUNT_ID`, so CI deploys the web build (karyalabs.dev/matty/app).
-3. `HOMEBREW_TAP_TOKEN`, before the first stable release.
+3. karya-karta installed on karyalabs/homebrew-matty, for the cask bump
+   on stable releases (done).
 4. The `karyalabs/assets` repository (D6) and the cross-repository token or
    GitHub App (section 7.4).
 

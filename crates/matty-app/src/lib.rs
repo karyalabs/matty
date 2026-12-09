@@ -25,11 +25,13 @@ pub mod clock;
 pub mod composer_draft;
 pub mod composer_history;
 pub mod contrast;
+pub mod crash;
 pub mod custom_status;
 pub mod decoded_images;
 pub mod deeplink;
 pub mod directory;
 pub mod dnd;
+pub mod dnd_allow;
 pub mod draft_link;
 pub mod drafts;
 pub mod embeds;
@@ -37,10 +39,13 @@ pub mod emoji;
 pub mod emoji_manager;
 pub mod fd_limit;
 pub mod file_preview;
+pub mod file_rename;
+pub mod find_bar;
 pub mod flag;
 pub mod fonts;
 pub mod forward;
 pub mod gifs;
+pub mod hidden_users;
 pub mod i18n;
 pub mod idle;
 pub mod instance;
@@ -57,7 +62,11 @@ pub mod mattermost_theme;
 mod memory_pressure;
 pub mod menu;
 pub mod messaging_help;
+pub mod nudges;
 pub mod offline;
+pub mod online_watch;
+pub mod palette;
+pub mod paused_summary;
 pub mod perf;
 pub mod popout;
 mod post_row;
@@ -65,8 +74,11 @@ pub mod preview;
 pub mod priority;
 pub mod profile;
 pub mod profile_editor;
+pub mod quiet_hours;
 pub mod remote_images;
+pub mod report;
 pub mod right_pane;
+pub mod saved_replies;
 pub mod scheduled;
 pub mod secrets;
 pub mod security;
@@ -83,9 +95,12 @@ pub mod team_members;
 pub mod team_settings;
 pub mod teams;
 pub mod threads;
+pub mod timed_mute;
 pub mod transcript;
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 pub mod tray;
+#[cfg(target_os = "windows")]
+mod tray_window;
 mod ui;
 #[cfg(not(target_family = "wasm"))]
 mod updater;
@@ -94,6 +109,8 @@ mod updater;
 mod updater;
 pub mod url_handler;
 pub mod user_groups;
+pub mod user_notes;
+pub mod vip;
 pub mod watch;
 #[cfg(target_family = "wasm")]
 pub mod web_files;
@@ -103,6 +120,7 @@ mod web_route;
 #[cfg(target_family = "wasm")]
 pub mod web_storage;
 pub mod webhooks;
+pub mod welcome;
 mod when;
 
 use gpui_icons::LucideAssetSource;
@@ -276,6 +294,7 @@ fn launch(links: async_channel::Receiver<String>, cx: &mut App) {
     // Settings load after this, so their level applies just below.
     let logs = logging::init(logging::default_dir().as_deref(), Default::default());
     tracing::info!(version = VERSION, "matty starting");
+    crash::install();
     i18n::init();
     // Every saved server runs its own engine, each with its own files.
     #[cfg(not(target_family = "wasm"))]
@@ -306,6 +325,8 @@ fn launch(links: async_channel::Receiver<String>, cx: &mut App) {
     #[cfg(any(target_os = "linux", target_os = "windows"))]
     follow_close_to_tray(&settings, cx);
     actions::bind(cx);
+    report::init(cx);
+    welcome::init(cx);
     #[cfg(not(target_family = "wasm"))]
     menu::init(cx);
     open_main_window(cx);
@@ -344,21 +365,21 @@ impl gpui_kit::Global for MainHandle {}
 /// connection and its notifications carry on and the same window comes
 /// back. Closing the window outright stopped all of that until a dock click
 /// opened a new one (#929). Elsewhere closing quits, or goes to the tray.
-pub(crate) struct CloseHides {
+struct CloseHides {
     hide: std::rc::Rc<dyn Fn(&mut App)>,
 }
 
 impl gpui_kit::Global for CloseHides {}
 
 /// Whether closing the main window hides the app instead.
-pub(crate) fn close_hides(cx: &App) -> bool {
+fn close_hides(cx: &App) -> bool {
     cfg!(target_os = "macos") || cx.has_global::<CloseHides>()
 }
 
 /// Hides the app in place of closing the main window, once the close
 /// event is over: AppKit sends deactivation events while it hides, and
 /// they must not arrive while the app is borrowed.
-pub(crate) fn hide_for_close(cx: &mut App) {
+fn hide_for_close(cx: &mut App) {
     cx.defer(|cx| match cx.try_global::<CloseHides>() {
         Some(close) => (close.hide.clone())(cx),
         None => cx.hide(),
@@ -389,6 +410,8 @@ pub(crate) fn show_main_window(
     };
     cx.activate(true);
     let _ = handle.update(cx, |_, window, cx| {
+        #[cfg(target_os = "windows")]
+        tray_window::show_if_hidden(window);
         window.activate_window();
         let _ = view.update(cx, |main, cx| then(main, window, cx));
     });
@@ -447,8 +470,8 @@ pub mod test_support {
 
     /// Puts a stand-in tray icon up, as "close to tray" does on Linux and
     /// Windows when the desktop has a tray.
-    /// The returned count goes up each time closing would minimize the
-    /// window.
+    /// The returned count goes up each time closing would send the window
+    /// to the tray.
     #[cfg(any(target_os = "linux", target_os = "windows"))]
     pub fn tray_up(cx: &mut App) -> std::rc::Rc<std::cell::Cell<usize>> {
         cx.set_global(crate::Shown {
@@ -456,12 +479,12 @@ pub mod test_support {
             tray: None,
             badge: matty_notify::Badge::Clear,
         });
-        let minimized = std::rc::Rc::new(std::cell::Cell::new(0));
-        let count = minimized.clone();
-        cx.set_global(crate::MinimizeForClose(std::rc::Rc::new(move || {
+        let sent_to_tray = std::rc::Rc::new(std::cell::Cell::new(0));
+        let count = sent_to_tray.clone();
+        cx.set_global(crate::TrayClose(std::rc::Rc::new(move || {
             count.set(count.get() + 1)
         })));
-        minimized
+        sent_to_tray
     }
 
     /// Whether the main window's sidebar marks `id` unread.
@@ -617,27 +640,39 @@ pub(crate) fn badge_tray(badge: matty_notify::Badge, cx: &mut App) {
     not(any(target_os = "linux", target_os = "windows")),
     allow(unused_variables)
 )]
-pub(crate) fn tray_up(cx: &App) -> bool {
+fn tray_up(cx: &App) -> bool {
     #[cfg(any(target_os = "linux", target_os = "windows"))]
     return cx.try_global::<Shown>().is_some_and(|shown| shown.up);
     #[cfg(not(any(target_os = "linux", target_os = "windows")))]
     false
 }
 
-/// What closing the main window does while the tray icon is up, in place
-/// of minimizing it: a test's counter.
-struct MinimizeForClose(std::rc::Rc<dyn Fn()>);
+/// A test's counter in place of sending the window to the tray.
+struct TrayClose(std::rc::Rc<dyn Fn()>);
 
-impl gpui_kit::Global for MinimizeForClose {}
+impl gpui_kit::Global for TrayClose {}
 
-/// Minimizes the main window in place of closing it while the tray icon is
-/// up (#932): the window runs sync and notifications, and GPUI cannot hide
-/// one window on Linux or Windows.
-pub(crate) fn minimize_for_close(window: &mut Window, cx: &App) {
-    match cx.try_global::<MinimizeForClose>() {
-        Some(hook) => (hook.0)(),
-        None => window.minimize_window(),
+/// Handles closing the main window without destroying it when Matty should
+/// keep running. The window owns sync and notifications (#929, #932).
+pub(crate) fn keep_running_on_close(window: &mut Window, cx: &mut App) -> bool {
+    if close_hides(cx) {
+        hide_for_close(cx);
+        return true;
     }
+    if !tray_up(cx) {
+        return false;
+    }
+    if let Some(hook) = cx.try_global::<TrayClose>() {
+        (hook.0)();
+        return true;
+    }
+    #[cfg(target_os = "windows")]
+    if tray_window::hide(window) {
+        return true;
+    }
+    // On Linux GPUI can minimize the window but cannot hide it.
+    window.minimize_window();
+    true
 }
 
 /// Keeps the tray icon (#634) in step with the "Keep running when closed"
@@ -662,6 +697,12 @@ fn follow_close_to_tray(settings: &Entity<SettingsStore>, cx: &mut App) {
     let apply = move |wanted: bool, cx: &mut App| {
         if !wanted {
             let badge = cx.try_global::<Shown>().map(|shown| shown.badge);
+            // Settings can be open in a separate window. Don't leave the
+            // main window hidden when Settings removes its tray icon.
+            #[cfg(target_os = "windows")]
+            if let Some(handle) = cx.try_global::<MainHandle>().map(|main| main.window) {
+                let _ = handle.update(cx, |_, window, _| tray_window::show_if_hidden(window));
+            }
             cx.set_global(Shown {
                 up: false,
                 tray: None,
@@ -741,9 +782,22 @@ fn window_options(cx: &App) -> WindowOptions {
             cx,
         )),
     };
+    // The Windows backend checks the saved bounds against the selected
+    // display, not the whole desktop. Without a display ID it checks the
+    // primary monitor and discards positions saved on other monitors.
+    #[cfg(target_os = "windows")]
+    let display_id = saved.and_then(|_| {
+        let center = bounds.get_bounds().center();
+        cx.displays()
+            .into_iter()
+            .find(|display| display.bounds().contains(&center))
+            .map(|display| display.id())
+    });
     WindowOptions {
         window_bounds: Some(bounds),
         window_min_size: Some(size(px(MIN_WINDOW.0), px(MIN_WINDOW.1))),
+        #[cfg(target_os = "windows")]
+        display_id,
         app_id: Some(APP_ID.into()),
         ..title_bar_window_options()
     }
