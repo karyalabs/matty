@@ -1178,6 +1178,11 @@ impl MainWindow {
                         this.search_mine(Some(&id), window, cx);
                     }
                 }
+                ChannelEvent::SearchDay(day) => {
+                    if let Some(id) = this.selected_channel.clone() {
+                        this.search_day(&id, day, window, cx);
+                    }
+                }
                 ChannelEvent::SetCustomStatus => this
                     .account
                     .update(cx, |account, cx| account.open_status(window, cx)),
@@ -6246,6 +6251,27 @@ impl MainWindow {
         self.search("".into(), window, cx);
         self.right_pane
             .update(cx, |pane, cx| pane.type_search(scope.into(), window, cx));
+    }
+
+    /// Everything said in `channel` on `day` (#1657), run at once. A
+    /// group message has no name for `in:`, so it searches that day
+    /// everywhere.
+    pub(super) fn search_day(
+        &mut self,
+        channel: &SharedString,
+        day: &SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(live) = self.live.as_ref() else {
+            return;
+        };
+        let scope = live
+            .row_on_any_team(channel)
+            .0
+            .and_then(|row| search_scope(row.kind, row.handle?))
+            .unwrap_or_default();
+        self.search(format!("{scope}on:{day}").into(), window, cx); // i18n-ignore
     }
 
     /// What the user wrote, newest first: in `channel` when given, else

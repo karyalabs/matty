@@ -1938,6 +1938,20 @@ fn name_color(user_id: &str, dark: bool) -> gpui_kit::Hsla {
     gpui_kit::hsla(hue, 0.6, if dark { 0.7 } else { 0.38 }, 1.)
 }
 
+/// The day a post was made, as search's `on:` reads it, in this
+/// computer's zone (the zone search is sent with).
+pub fn local_day(created_ms: i64) -> Option<SharedString> {
+    local_day_in(created_ms, &jiff::tz::TimeZone::system())
+}
+
+fn local_day_in(created_ms: i64, zone: &jiff::tz::TimeZone) -> Option<SharedString> {
+    if created_ms <= 0 {
+        return None;
+    }
+    let at = jiff::Timestamp::from_millisecond(created_ms).ok()?;
+    Some(at.to_zoned(zone.clone()).date().to_string().into())
+}
+
 /// A post's tables as tab-separated rows for a spreadsheet, or `None` when
 /// it has none: "Copy table".
 pub fn table_text(body: &str) -> Option<String> {
@@ -2151,6 +2165,9 @@ pub enum ChannelEvent {
     /// "My messages here": what the user wrote in this channel, newest
     /// first.
     SearchMineHere,
+    /// "Search this day" on a message: everything said in this channel on
+    /// the message's day (`yyyy-mm-dd`, the user's own zone).
+    SearchDay(SharedString),
     /// The user picked "Manage members": the info pane opens with its
     /// members list in manage mode, as Mattermost's does.
     ManageMembers,
@@ -6477,6 +6494,13 @@ impl ChannelView {
                 }),
             ),
         ];
+        if let Some(day) = local_day(post.created_ms) {
+            copy_items.push(act(
+                "search-day",
+                t!("chan-search-day"),
+                Box::new(move |_, _, cx| cx.emit(ChannelEvent::SearchDay(day.clone()))),
+            ));
+        }
         if let Some(tsv) = table_text(&post.body) {
             copy_items.push(act(
                 "copy-table",
@@ -12845,6 +12869,22 @@ pub(crate) fn selection_search(selected: &str) -> Option<(String, String)> {
 #[cfg(test)]
 mod selection_search_tests {
     use super::selection_search;
+
+    #[test]
+    fn search_day_is_the_post_day_in_the_zone_given() {
+        let zone = |name| jiff::tz::TimeZone::get(name).expect("zone");
+        // 2026-03-04 23:30 UTC.
+        let ms = 1_772_667_000_000;
+        assert_eq!(
+            super::local_day_in(ms, &zone("UTC")).as_deref(),
+            Some("2026-03-04")
+        );
+        assert_eq!(
+            super::local_day_in(ms, &zone("Asia/Kolkata")).as_deref(),
+            Some("2026-03-05")
+        );
+        assert_eq!(super::local_day_in(0, &zone("UTC")), None);
+    }
 
     #[test]
     fn a_selection_becomes_one_search() {
