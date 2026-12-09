@@ -320,6 +320,9 @@ pub struct ProfileActions {
     /// "Set a status" on the user's own card while they have none, which
     /// callers do by closing the card and dispatching [`SetStatus`].
     pub on_set_status: Option<ProfileAction>,
+    /// Closes the card, before an action the card does itself, such as
+    /// opening the note editor.
+    pub on_close: ProfileAction,
 }
 
 gpui_kit::actions!(
@@ -357,6 +360,82 @@ fn presence_color(profile: &UserProfile, theme: &UiTheme, palette: &Palette) -> 
         Presence::Dnd => palette.dnd,
         Presence::Offline | Presence::OutOfOffice => theme.colors.muted_foreground,
     }
+}
+
+/// The copy button that last copied, for a moment: it shows a check. A
+/// global rather than view state, as the card is a free function shown in
+/// any window.
+#[derive(Default)]
+struct JustCopied(Option<SharedString>, u64);
+
+impl gpui_kit::Global for JustCopied {}
+
+/// A small button that puts `text` on the clipboard (#1515).
+fn copy_button(
+    id: String,
+    text: String,
+    label: SharedString,
+    cx: &App,
+) -> impl IntoElement + use<> {
+    let theme = UiTheme::read(cx).clone();
+    let id = SharedString::from(id);
+    let copied = cx
+        .try_global::<JustCopied>()
+        .is_some_and(|just| just.0.as_ref() == Some(&id));
+    // Each copy gets a number, so an earlier copy's timer leaves a later
+    // check alone.
+    let tip = if copied {
+        t!("profile-copied")
+    } else {
+        label.clone()
+    };
+    let key = id.clone();
+    style::tipped(
+        SharedString::from(format!("{id}.tip")),
+        tip,
+        Button::new(gpui_kit::ElementId::Name(id))
+            .variant(ButtonVariant::Ghost)
+            .size(ButtonSize::IconSm)
+            .aria_label(label)
+            .on_click(move |_, window, cx| {
+                cx.stop_propagation();
+                cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text.clone()));
+                let copy = cx
+                    .try_global::<JustCopied>()
+                    .map_or(0, |just| just.1)
+                    .wrapping_add(1);
+                cx.set_global(JustCopied(Some(key.clone()), copy));
+                window.refresh();
+                cx.spawn(async move |cx| {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_millis(1500))
+                        .await;
+                    cx.update(|cx| {
+                        if cx
+                            .try_global::<JustCopied>()
+                            .is_some_and(|just| just.1 == copy)
+                        {
+                            cx.set_global(JustCopied(None, copy));
+                            cx.refresh_windows();
+                        }
+                    })
+                })
+                .detach();
+            })
+            .child(
+                lucide(if copied {
+                    LucideIcon::Check
+                } else {
+                    LucideIcon::Copy
+                })
+                .size(scaled(&theme, metrics::ICON_SMALL))
+                .text_color(if copied {
+                    theme.colors.success
+                } else {
+                    theme.colors.muted_foreground
+                }),
+            ),
+    )
 }
 
 /// The avatar with its presence dot, the name, the username and, when
@@ -428,6 +507,14 @@ fn identity(
                         .type_style(style::META, &theme)
                         .text_color(theme.colors.muted_foreground)
                         .child(format!("@{}", profile.username))
+                        .when(!profile.username.is_empty(), |row| {
+                            row.child(copy_button(
+                                format!("profile.{}.copy-username", profile.user_id),
+                                format!("@{}", profile.username),
+                                t!("profile-copy-username"),
+                                cx,
+                            ))
+                        })
                         .children(profile.tag.map(|tag| author_tag(tag, cx)))
                         .children(profile.role.map(|role| tag_chip(role.label(), cx))),
                 )
@@ -575,18 +662,32 @@ fn details(profile: &UserProfile, on_set_status: Option<ProfileAction>, cx: &App
         )
         .children(profile.email.clone().map(|email| {
             let address = email.clone();
+            // The copy button sits beside the link, not in it, so a copy
+            // does not also open the mail app.
             div()
-                .id("profile.email")
-                .role(gpui_kit::Role::Link)
-                .aria_label(t!("profile-email-send", email = email.to_string()))
-                .cursor_pointer()
-                .on_click(move |_, _, cx| cx.open_url(&format!("mailto:{address}")))
-                .child(detail(
-                    lucide(LucideIcon::Mail)
-                        .size(scaled(&theme, metrics::ICON_SMALL))
-                        .text_color(theme.colors.muted_foreground)
-                        .into_any_element(),
+                .flex()
+                .items_center()
+                .gap(theme.space(1.))
+                .child(
+                    div()
+                        .id("profile.email")
+                        .role(gpui_kit::Role::Link)
+                        .aria_label(t!("profile-email-send", email = email.to_string()))
+                        .cursor_pointer()
+                        .on_click(move |_, _, cx| cx.open_url(&format!("mailto:{address}")))
+                        .child(detail(
+                            lucide(LucideIcon::Mail)
+                                .size(scaled(&theme, metrics::ICON_SMALL))
+                                .text_color(theme.colors.muted_foreground)
+                                .into_any_element(),
+                            email.to_string(),
+                        )),
+                )
+                .child(copy_button(
+                    format!("profile.{}.copy-email", profile.user_id),
                     email.to_string(),
+                    t!("profile-copy-email"),
+                    cx,
                 ))
         }))
         .children(
@@ -704,6 +805,163 @@ fn buttons(
         )
 }
 
+/// A switch about this person, with its icon and label, as the profile
+/// card's last rows.
+fn profile_switch(
+    id: SharedString,
+    icon: LucideIcon,
+    label: SharedString,
+    checked: bool,
+    on_change: impl Fn(bool, &mut App) + 'static,
+    cx: &App,
+) -> impl IntoElement {
+    let theme = UiTheme::read(cx).clone();
+    div()
+        .flex()
+        .items_center()
+        .gap(theme.space(2.))
+        .child(
+            lucide(icon)
+                .size(scaled(&theme, metrics::ICON))
+                .text_color(theme.colors.muted_foreground),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .type_style(style::META, &theme)
+                .text_color(theme.colors.muted_foreground)
+                .child(label.clone()),
+        )
+        .child(
+            crate::ui::switch::Switch::new(gpui_kit::ElementId::Name(id))
+                .checked(checked)
+                .aria_label(label)
+                .on_change(move |&next, window, cx| {
+                    on_change(next, cx);
+                    window.refresh();
+                }),
+        )
+}
+
+/// "Notify me during Do not disturb" for this person (see
+/// [`crate::dnd_allow`]).
+fn dnd_allow_switch(id: &SharedString, user_id: &SharedString, cx: &App) -> impl IntoElement {
+    let user_id = user_id.clone();
+    profile_switch(
+        format!("profile.{id}.dnd-allow").into(),
+        LucideIcon::BellRing,
+        t!("profile-dnd-allow"),
+        crate::dnd_allow::allowed(&user_id, cx),
+        move |allow, cx| crate::dnd_allow::set(&user_id, allow, cx),
+        cx,
+    )
+}
+
+/// "Notify me about all their messages" for this person (see
+/// [`crate::vip`]).
+fn vip_switch(id: &SharedString, user_id: &SharedString, cx: &App) -> impl IntoElement {
+    let user_id = user_id.clone();
+    profile_switch(
+        format!("profile.{id}.vip").into(),
+        LucideIcon::Star,
+        t!("profile-vip"),
+        crate::vip::is_vip(&user_id, cx),
+        move |vip, cx| crate::vip::set(&user_id, vip, cx),
+        cx,
+    )
+}
+
+/// "Notify me when they're online" for this person (see
+/// [`crate::online_watch`]).
+fn online_watch_switch(id: &SharedString, user_id: &SharedString, cx: &App) -> impl IntoElement {
+    let user_id = user_id.clone();
+    profile_switch(
+        format!("profile.{id}.online-watch").into(),
+        LucideIcon::Eye,
+        t!("profile-online-watch"),
+        crate::online_watch::watched(&user_id, cx),
+        move |watch, cx| crate::online_watch::set(&user_id, watch, cx),
+        cx,
+    )
+}
+
+/// "Hide their messages" for this person (see [`crate::hidden_users`]).
+fn hide_switch(id: &SharedString, user_id: &SharedString, cx: &App) -> impl IntoElement {
+    let user_id = user_id.clone();
+    profile_switch(
+        format!("profile.{id}.hide").into(),
+        LucideIcon::EyeOff,
+        t!("profile-hide"),
+        crate::hidden_users::hidden(&user_id, cx),
+        move |hide, cx| crate::hidden_users::set(&user_id, hide, cx),
+        cx,
+    )
+}
+
+/// The user's private note about this person, or a way to add one (see
+/// [`crate::user_notes`]).
+fn note_row(
+    id: &SharedString,
+    profile: &UserProfile,
+    on_close: ProfileAction,
+    cx: &App,
+) -> impl IntoElement {
+    let theme = UiTheme::read(cx).clone();
+    let note = crate::user_notes::note(&profile.user_id, cx);
+    let user_id = profile.user_id.clone();
+    let name = profile.display_name.clone();
+    let label = if note.is_some() {
+        t!("profile-note-edit")
+    } else {
+        t!("profile-note-add")
+    };
+    let has_note = note.is_some();
+    div()
+        .flex()
+        .when(has_note, |row| row.items_start())
+        .when(!has_note, |row| row.items_center())
+        .gap(theme.space(2.))
+        .child(
+            lucide(LucideIcon::StickyNote)
+                .size(scaled(&theme, metrics::ICON))
+                .text_color(theme.colors.muted_foreground),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(theme.space(0.5))
+                .children(note.map(|note| {
+                    div()
+                        .whitespace_normal()
+                        .line_clamp(8)
+                        .type_style(style::META, &theme)
+                        .text_color(theme.colors.popover_foreground)
+                        .child(note)
+                }))
+                .child(
+                    div().flex().child(
+                        Button::new(gpui_kit::ElementId::Name(
+                            format!("profile.{id}.note").into(),
+                        ))
+                        .variant(ButtonVariant::Link)
+                        .size(ButtonSize::Sm)
+                        .h_auto()
+                        .px_0()
+                        .aria_label(label.clone())
+                        .child(label)
+                        .on_click(move |_, window, cx| {
+                            on_close(window, cx);
+                            crate::user_notes::edit(user_id.clone(), name.clone(), window, cx)
+                        }),
+                    ),
+                ),
+        )
+}
+
 /// The popover body for `profile`.
 pub fn profile_card(
     id: &SharedString,
@@ -718,6 +976,7 @@ pub fn profile_card(
         on_view,
         on_add_to_channel,
         on_set_status,
+        on_close,
     } = actions;
     popover_popup(
         gpui_kit::ElementId::Name(format!("profile.{id}").into()),
@@ -739,6 +998,31 @@ pub fn profile_card(
     .child(details(profile, on_set_status, cx))
     .children(attributes(id, profile, cx))
     .child(buttons(id, profile.own, on_message, on_mention, cx))
+    .when(
+        !profile.own && !profile.user_id.is_empty() && crate::user_notes::editable(cx),
+        |card| card.child(note_row(id, profile, on_close, cx)),
+    )
+    .when(
+        !profile.own && !profile.user_id.is_empty() && crate::vip::editable(cx),
+        |card| card.child(vip_switch(id, &profile.user_id, cx)),
+    )
+    .when(
+        !profile.own && !profile.user_id.is_empty() && crate::dnd_allow::editable(cx),
+        |card| card.child(dnd_allow_switch(id, &profile.user_id, cx)),
+    )
+    // Asked of someone not online now, or still waiting for them.
+    .when(
+        !profile.own
+            && !profile.user_id.is_empty()
+            && crate::online_watch::editable(cx)
+            && (profile.presence != Presence::Online
+                || crate::online_watch::watched(&profile.user_id, cx)),
+        |card| card.child(online_watch_switch(id, &profile.user_id, cx)),
+    )
+    .when(
+        !profile.own && !profile.user_id.is_empty() && crate::hidden_users::editable(cx),
+        |card| card.child(hide_switch(id, &profile.user_id, cx)),
+    )
     .when(on_view.is_some() || on_add_to_channel.is_some(), |card| {
         card.child(
             div()

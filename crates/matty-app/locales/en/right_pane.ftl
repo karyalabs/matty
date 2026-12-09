@@ -187,3 +187,12 @@ pane-edit-history = Edit history
 pane-current-version = Current version
 pane-earlier-version = Earlier version
 pane-restore = Restore
+# Filtering Saved and Pinned messages (#1511).
+pane-filter-placeholder = Filter messages
+pane-filter-empty = No messages match
+pane-filter-empty-detail = Try other words, or clear the filter.
+pane-copy-thread = Copy thread
+pane-copy-thread-unloaded = { $count ->
+    [one] (1 earlier reply not loaded)
+   *[other] ({ $count } earlier replies not loaded)
+}

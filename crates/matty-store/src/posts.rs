@@ -535,20 +535,21 @@ fn mentions(text: &str, term: &str) -> bool {
 }
 
 /// Records a reaction (`reaction_added`); repeating it changes nothing.
-/// Ignored when the post is not cached.
-pub fn add_reaction(conn: &Connection, reaction: &Reaction) -> Result<()> {
-    conn.prepare_cached(
-        "INSERT INTO reactions (post_id, user_id, emoji_name, create_at)
+/// Ignored when the post is not cached. True when it was new.
+pub fn add_reaction(conn: &Connection, reaction: &Reaction) -> Result<bool> {
+    let added = conn
+        .prepare_cached(
+            "INSERT INTO reactions (post_id, user_id, emoji_name, create_at)
          SELECT ?1, ?2, ?3, ?4 WHERE EXISTS (SELECT 1 FROM posts WHERE id = ?1)
          ON CONFLICT (post_id, user_id, emoji_name) DO NOTHING",
-    )?
-    .execute(params![
-        reaction.post_id,
-        reaction.user_id,
-        reaction.emoji_name,
-        reaction.create_at
-    ])?;
-    Ok(())
+        )?
+        .execute(params![
+            reaction.post_id,
+            reaction.user_id,
+            reaction.emoji_name,
+            reaction.create_at
+        ])?;
+    Ok(added == 1)
 }
 
 /// Adds or removes an acknowledgement in the post's stored metadata

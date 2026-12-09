@@ -152,6 +152,7 @@ impl Live {
             extras: super::extras::Extras::fresh(),
             typing: Vec::new(),
             thread_typing: Vec::new(),
+            channel_typing: HashMap::new(),
             ready: None,
             search: None,
             search_page: (0, false, false),

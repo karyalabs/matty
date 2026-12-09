@@ -497,6 +497,27 @@ pub type Interactive<'a> = (
 /// The cards under the post `id`. `collapsed` hides their images, as the
 /// web app's per-post preview toggle does; `on_toggle` flips it.
 /// `on_image` opens a linked image in the lightbox (#152).
+/// Whether the user stopped previews from `embed`'s site (#1522): a
+/// link card or a linked image; quoted posts and attachments always show.
+pub fn preview_muted(embed: &Embed, cx: &gpui_kit::App) -> bool {
+    let url = match embed {
+        Embed::Link(link) => &link.url,
+        Embed::Image(image) => &image.url,
+        Embed::Attachment(_) | Embed::Permalink(_) => return false,
+    };
+    crate::settings::SettingsStore::try_global(cx)
+        .is_some_and(|store| store.read(cx).get().preview_muted(url))
+}
+
+/// `post`'s embeds the user still wants to see.
+pub fn shown_embeds(embeds: &[Embed], cx: &gpui_kit::App) -> Vec<Embed> {
+    embeds
+        .iter()
+        .filter(|embed| !preview_muted(embed, cx))
+        .cloned()
+        .collect()
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn post_embeds(
     id: &str,

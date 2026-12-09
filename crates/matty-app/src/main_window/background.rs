@@ -236,10 +236,19 @@ impl MainWindow {
             return;
         };
         let app = matty_notify::AppState {
-            dnd: watch.dnd(jiff::Timestamp::now().as_second()),
+            dnd: watch.dnd(jiff::Timestamp::now().as_second())
+                || self.settings.read(cx).get().quiet_hours.holds_now(),
+            dnd_allowed: crate::dnd_allow::people(cx),
             show_preview: true,
             ..matty_notify::AppState::default()
         };
+        // Only quiet hours, which the summary watches for its end; this
+        // server's own Do not disturb isn't.
+        if self.settings.read(cx).get().quiet_hours.holds_now()
+            && let Some(held) = crate::paused_summary::held(arrival, &app, data_key)
+        {
+            self.paused.hold(held);
+        }
         let Some(mut notification) = arrival.decide(app) else {
             return;
         };

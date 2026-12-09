@@ -90,6 +90,7 @@ chan-copy-public-link = Copy public link
 chan-public-link-failed = Couldn't get a public link: { $error }
 chan-open-link = Open link
 chan-copy-link-address = Copy link address
+chan-mute-previews = Don't preview links from { $host }
 chan-delete-menu = Delete…
 chan-reply-in-thread = Reply in thread
 chan-thread-window = Open thread in new window
@@ -337,3 +338,81 @@ burn-button-hint = Message will be deleted for a recipient { $minutes } minutes 
 burn-label-minutes = BURN ON READ ({ $minutes }m)
 burn-label-hours = BURN ON READ ({ $hours }h)
 burn-label-hours-minutes = BURN ON READ ({ $hours }h { $minutes }m)
+
+## Timed mute: the choices under Mute channel, and when one ends.
+mute-for-hour = For 1 hour
+mute-for-eight-hours = For 8 hours
+mute-for-tomorrow = Until tomorrow
+mute-for-ever = Until I unmute it
+mute-until-today = until { $time }
+mute-until-tomorrow = until tomorrow, { $time }
+
+## Find in channel (Cmd/Ctrl+Alt+F)
+chan-find-placeholder = Find in this channel
+chan-find-label = Find in this channel
+chan-find-none = No matches
+chan-find-count = { $current } of { $count }
+chan-find-older = Older match
+chan-find-newer = Newer match
+chan-find-close = Close find
+chan-jump-date = Jump to date…
+chan-jump-date-title = Jump to date
+chan-jump-date-description = Pick a day to read the channel from its first message.
+chan-jump-date-looking = Looking for messages…
+chan-jump-date-none = No messages from { $from } to { $to }.
+chan-jump-date-cancel = Cancel
+
+undo-send-sending = Sending…
+undo-send-undo = Undo
+undo-send-copied = Message taken back and copied
+undo-send-late = Too late, it was already sent
+hidden-post = Message from someone you hid
+hidden-post-show = Show
+chan-send-as-file = Send as a file
+chan-no-file-title = Send without a file?
+chan-no-file-description = Your message mentions an attachment, but nothing is attached.
+chan-no-file-back = Go back
+chan-no-file-send = Send anyway
+hidden-post-word = Message with a muted word
+# A desktop notification for a reaction to the user's message (#1495).
+reacted-title = { $name } reacted { $emoji }
+reacted-title-in = { $name } reacted { $emoji } in { $channel }
+reacted-someone = Someone
+reacted-your-message = Your message
+# Renaming a file in the composer before sending (#1497).
+file-rename-title = Rename file
+file-rename-description = The file uploads again under its new name.
+file-rename-label = File name
+file-rename-cancel = Cancel
+file-rename-save = Rename
+# "Select messages" (#1499): pick several messages to copy together.
+chan-select-messages = Select messages
+chan-picked = { $count ->
+        [one] { $count } message selected
+       *[other] { $count } messages selected
+    }
+# "Reply privately" (#1502): quote a channel message into a direct message with its author.
+chan-reply-privately = Reply privately
+chan-original-message = Original message
+# Asked before a message that looks like it holds a key or token goes (#1504).
+chan-secret-title = Send what looks like a secret?
+chan-secret-description = Your message looks like it holds a private key or access token. Anyone in this conversation will be able to read it.
+# Over the list after following a link or quoted reply within the channel (#1506).
+chan-jump-back = Back to where you were
+# A CSV or TSV file previewed as a table (#1508).
+file-preview-table-view = Table view
+file-preview-table-cut = The first { $rows } rows and { $columns } columns. The downloaded file has the rest.
+file-preview-rows-cut = The first { $rows } rows. The downloaded file has the rest.
+file-preview-columns-cut = The first { $columns } columns. The downloaded file has the rest.
+# The pill that steps through unread mentions (#1513).
+chan-mentions-pill = { $count ->
+    [one] 1 mention
+   *[other] { $count } mentions
+}
+chan-mentions-pill-label = { $count ->
+    [one] Go to the unread message that mentions you
+   *[other] Go to the next of { $count } unread messages that mention you
+}
+chan-suggest-dnd = Do not disturb
+chan-suggest-ooo = Out of office
+chan-suggest-night = { $time } their time

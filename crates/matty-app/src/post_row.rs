@@ -17,7 +17,7 @@ use crate::channel::{
     queued, queued_marker, quick_reaction_buttons, reaction_tooltip,
 };
 use crate::interactive::{ActionChoice, Menus};
-use crate::style;
+use crate::style::{self, TypeStyleExt as _};
 use crate::t;
 use crate::ui::menu::MenuItem;
 use crate::ui::{
@@ -236,7 +236,7 @@ pub(crate) fn post_message<H: PostHost>(
     let id = post.id.clone();
     let away = parts.away;
     let time = post_time(post, away, cx);
-    let mut row = Message::new(gpui_kit::ElementId::Name(
+    let row = Message::new(gpui_kit::ElementId::Name(
         format!("{}.{id}", H::PREFIX).into(),
     ))
     .author(post.author.clone())
@@ -312,8 +312,15 @@ pub(crate) fn post_message<H: PostHost>(
             with(&view, cx, |this, cx| this.react_to(id.clone(), emoji, cx))
         }
     })
-    .children(parts.above_body)
-    .child(body(view, post, parts.editor, parts.image_width, cx));
+    .children(parts.above_body);
+    // A hidden person's post folds to one line (#1490).
+    let folded = (!post.mine && matches!(post.kind, PostKind::Regular) && parts.editor.is_none())
+        .then(|| crate::hidden_users::folds(&post.author_id, &post.id, &post.body, cx))
+        .flatten();
+    if let Some(fold) = folded {
+        return row.child(folded_body::<H>(&id, fold, cx));
+    }
+    let mut row = row.child(body(view, post, parts.editor, parts.image_width, cx));
     if queued(post, away) {
         // Queued: a clock marks "Will send when back online" (#195).
         row = row.header_child(queued_marker(&theme));
@@ -378,7 +385,10 @@ pub(crate) fn post_message<H: PostHost>(
         });
     }
     if let Some((menus, collapsed)) = parts.embeds.filter(|_| !post.embeds.is_empty()) {
-        row = row.child(embeds(view, post, menus, collapsed, cx));
+        let shown = crate::embeds::shown_embeds(&post.embeds, cx);
+        if !shown.is_empty() {
+            row = row.child(embeds(view, post, &shown, menus, collapsed, cx));
+        }
     }
     // While editing, the files are in the edit box, where they can go.
     if !post.files.is_empty() && parts.editor.is_none() {
@@ -594,6 +604,35 @@ fn body<H: PostHost>(
     .into_any_element()
 }
 
+/// A hidden person's post: a muted line and Show, which shows it for this
+/// session.
+fn folded_body<H: PostHost>(
+    id: &SharedString,
+    fold: crate::hidden_users::Fold,
+    cx: &App,
+) -> AnyElement {
+    let theme = UiTheme::read(cx).clone();
+    let post = id.clone();
+    gpui_kit::div()
+        .flex()
+        .items_center()
+        .gap(theme.space(2.))
+        .type_style(style::META, &theme)
+        .text_color(theme.colors.muted_foreground)
+        .child(match fold {
+            crate::hidden_users::Fold::Person => t!("hidden-post"),
+            crate::hidden_users::Fold::Word => t!("hidden-post-word"),
+        })
+        .child(
+            Button::new(element_id::<H>(id, "show-hidden"))
+                .variant(ButtonVariant::Link)
+                .size(ButtonSize::Sm)
+                .label(t!("hidden-post-show"))
+                .on_click(move |_, _, cx| crate::hidden_users::show(&post, cx)),
+        )
+        .into_any_element()
+}
+
 /// Whether an edited post says so after its words, as Mattermost does;
 /// else (no words, or Markdown off) the header says it.
 fn edited_in_text(post: &Post, cx: &App) -> bool {
@@ -643,6 +682,7 @@ fn unsupported_card<H: PostHost>(
 fn embeds<H: PostHost>(
     view: &WeakEntity<H>,
     post: &Post,
+    shown: &[crate::embeds::Embed],
     menus: &Menus,
     collapsed: bool,
     cx: &App,
@@ -663,7 +703,7 @@ fn embeds<H: PostHost>(
     });
     crate::embeds::post_embeds(
         &id,
-        &post.embeds,
+        shown,
         collapsed,
         Rc::new(move |collapsed, _, cx| {
             with(&toggle_view, cx, |this, cx| {
@@ -838,7 +878,12 @@ pub(crate) fn extra_action<H: PostHost>(
 /// A link's own menu items (#757): open it, copy it, then a separator
 /// before the post's menu. `matty:` links (mentions, channels, hashtags)
 /// only open.
-pub(crate) fn link_items<H: PostHost>(view: &WeakEntity<H>, url: &SharedString) -> Vec<MenuItem> {
+pub(crate) fn link_items<H: PostHost>(
+    view: &WeakEntity<H>,
+    url: &SharedString,
+    post: &Post,
+    cx: &App,
+) -> Vec<MenuItem> {
     let open = {
         let (view, url) = (view.clone(), url.clone());
         MenuItem::new(
@@ -863,8 +908,41 @@ pub(crate) fn link_items<H: PostHost>(view: &WeakEntity<H>, url: &SharedString) 
             }),
         );
     }
+    if let Some(host) = previewed_site(url, post, cx) {
+        items.push(
+            MenuItem::new(
+                gpui_kit::ElementId::Name(format!("{}.link.mute-previews", H::PREFIX).into()),
+                t!("chan-mute-previews", host = host.clone()),
+            )
+            .on_click(move |_, _, cx| {
+                let Some(store) = crate::settings::SettingsStore::try_global(cx) else {
+                    return;
+                };
+                store.update(cx, |store, cx| {
+                    store.update(cx, |s| s.mute_previews(&host, true))
+                });
+            }),
+        );
+    }
     items.push(MenuItem::separator());
     items
+}
+
+/// The site of `url` when `post` shows a preview of a link to it (#1522),
+/// which the link's menu offers to stop. Only a preview the post shows
+/// counts, so a permalink or a link without a card never offers it.
+fn previewed_site(url: &str, post: &Post, cx: &App) -> Option<String> {
+    let host = crate::settings::preview_host(url)?;
+    post.embeds
+        .iter()
+        .filter(|embed| !crate::embeds::preview_muted(embed, cx))
+        .filter_map(|embed| match embed {
+            crate::embeds::Embed::Link(link) => Some(&link.url),
+            crate::embeds::Embed::Image(image) => Some(&image.url),
+            _ => None,
+        })
+        .any(|shown| crate::settings::preview_host(shown).as_deref() == Some(host.as_str()))
+        .then_some(host)
 }
 
 /// The first entries of a file's right-click menu: Download, Copy image

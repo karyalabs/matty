@@ -37,6 +37,7 @@ use crate::style::{self, TypeStyleExt as _, metrics, scaled};
 use crate::switcher::{Switcher, SwitcherEvent};
 use crate::teams::TeamsModel;
 use crate::threads::{ThreadsEvent, ThreadsModel, ThreadsView};
+use crate::timed_mute::{MuteExpiries, MuteFor};
 use crate::ui::{
     button::{Button, ButtonSize, ButtonVariant},
     dialog::{DialogHandle, dialog, dialog_popup},
@@ -257,6 +258,8 @@ pub struct MainWindow {
     switcher: Entity<Switcher>,
     /// The command palette (Cmd/Ctrl+Shift+P).
     palette: Entity<Palette>,
+    /// Unmutes the channel whose timed mute ends first, when it does.
+    mute_timer: Option<gpui_kit::Task<()>>,
     right_pane: Entity<RightPaneView>,
     /// The title bar avatar and its menu: presence, status, sign out.
     account: Entity<AccountView>,
@@ -279,6 +282,10 @@ pub struct MainWindow {
     keywords: Entity<InputState>,
     /// Preferences' field for a new highlight-only keyword (#192).
     highlight_keywords: Entity<InputState>,
+    /// Preferences' field for a new muted word (#1493).
+    muted_words: Entity<InputState>,
+    /// The field that adds an issue-key link rule (#1507).
+    link_rules: Entity<InputState>,
     /// The automatic reply's message (#969).
     auto_reply: Entity<InputState>,
     /// The server takes `highlight_keys`: it is licensed (#192).
@@ -404,6 +411,10 @@ pub struct MainWindow {
     /// Reads the computer's idle time and tells the servers, for their
     /// automatic Away.
     _idle_task: gpui_kit::Task<()>,
+    /// What Do not disturb or quiet hours held back, summed up when they
+    /// end (#1509), and the timer that looks for the end.
+    paused: crate::paused_summary::Tally,
+    _paused_task: gpui_kit::Task<()>,
     /// Every saved server's sync, the shown one's included (#206).
     watches: background::Watches,
     /// The signed-out account's database and media folder, deleted once
@@ -447,6 +458,8 @@ pub struct MainWindow {
     /// "Forward to …" with an optional comment, once the switcher picked
     /// where (#213).
     forward: Entity<crate::forward::ForwardView>,
+    /// The private note editor a profile card opens (#1494).
+    note_editor: Entity<crate::user_notes::NoteEditor>,
     /// "Quarantine for Review": a reason and a comment for the content
     /// reviewers.
     flag: Entity<crate::flag::FlagView>,
@@ -561,8 +574,9 @@ impl MainWindow {
                             this.right_pane
                                 .update(cx, |pane, cx| pane.add_sources(files, cx));
                         } else {
-                            this.channel
-                                .update(cx, |channel, cx| channel.add_sources(files, cx));
+                            this.channel.update(cx, |channel, cx| {
+                                channel.add_sources(files, cx);
+                            });
                         }
                     });
                     if added.is_err() {
@@ -599,6 +613,10 @@ impl MainWindow {
                 std::rc::Rc::new(|_: &str| {}),
                 ask,
             ));
+            cx.set_global(crate::saved_replies::SavedReplies::new(std::rc::Rc::new(
+                |_, _, _: &mut gpui_kit::App| {},
+            )));
+            crate::saved_replies::load(&crate::preview::saved_replies(), cx);
         }
         let model = if crate::preview::enabled() {
             crate::preview::sidebar()
@@ -628,7 +646,13 @@ impl MainWindow {
             .iter()
             .flat_map(|category| category.rows.iter().cloned())
             .collect();
-        let sidebar = cx.new(|cx| SidebarView::new("Matty", model, cx));
+        let sidebar = cx.new(|cx| {
+            let mut sidebar = SidebarView::new("Matty", model, cx);
+            if crate::preview::enabled() {
+                sidebar.set_typing(crate::preview::sidebar_typing(), cx);
+            }
+            sidebar
+        });
         let initial = selected_channel
             .as_deref()
             .filter(|_| crate::preview::enabled())
@@ -1073,6 +1097,11 @@ impl MainWindow {
                         this.set_muted(id, *muted, cx);
                     }
                 }
+                ChannelEvent::MuteFor(choice) => {
+                    if let Some(id) = this.selected_channel.clone() {
+                        this.mute_for(id, *choice, cx);
+                    }
+                }
                 ChannelEvent::CopyChannelLink => {
                     if let Some(id) = this.selected_channel.clone() {
                         this.copy_channel_link(&id, cx);
@@ -1096,6 +1125,11 @@ impl MainWindow {
                 ChannelEvent::OpenDirect { user_id, .. } => {
                     this.open_direct(user_id.clone(), window, cx)
                 }
+                ChannelEvent::ReplyPrivately {
+                    user_id,
+                    post,
+                    quote,
+                } => this.reply_privately(user_id.clone(), post, quote, window, cx),
                 ChannelEvent::ViewProfile(profile) => {
                     if let Some(live) = &this.live {
                         live.want_profile_attributes(&profile.user_id);
@@ -1132,10 +1166,16 @@ impl MainWindow {
                     priority,
                     burn,
                 } => {
+                    let held = match &this.selected_channel {
+                        Some(channel) if files.is_empty() => {
+                            this.hold_for_undo(channel.clone(), SharedString::default(), text, cx)
+                        }
+                        _ => String::new(),
+                    };
                     if let (Some(live), Some(channel)) = (&mut this.live, &this.selected_channel) {
                         let (file_ids, local_files) = live.take_files(files);
                         live.send(matty_sync::Command::SendPost {
-                            pending_post_id: String::new(),
+                            pending_post_id: held,
                             channel_id: channel.to_string(),
                             root_id: String::new(),
                             message: text.to_string(),
@@ -1288,6 +1328,10 @@ impl MainWindow {
                     muted,
                     notifications,
                 } => {
+                    // A mute chosen here replaces a timed one.
+                    if let Some(id) = this.selected_channel.clone() {
+                        this.set_mute_end(&id, None, cx);
+                    }
                     if let (Some(live), Some(id)) = (&this.live, &this.selected_channel) {
                         live.send(matty_sync::Command::SetChannelNotifications {
                             channel_id: id.to_string(),
@@ -1390,6 +1434,21 @@ impl MainWindow {
                     if let (Some(live), Some(id)) = (&this.live, &this.selected_channel) {
                         live.send(matty_sync::Command::ConvertToPrivate {
                             channel_id: id.to_string(),
+                        });
+                    }
+                }
+                ChannelEvent::JumpToDate {
+                    days,
+                    time_zone_offset,
+                } => {
+                    if let (Some(live), Some(id)) = (&this.live, &this.selected_channel) {
+                        let team_id = live.team_of(id).or(live.team()).unwrap_or_default();
+                        live.send(matty_sync::Command::JumpToDate {
+                            team_id: team_id.to_string(),
+                            channel_id: id.to_string(),
+                            days: days.clone(),
+                            time_zone_offset: *time_zone_offset,
+                            collapsed_threads: live.threads_collapsed(),
                         });
                     }
                 }
@@ -1590,6 +1649,9 @@ impl MainWindow {
                     SidebarEvent::SetMuted { id, muted } => {
                         return this.set_muted(id.clone(), *muted, cx);
                     }
+                    SidebarEvent::MuteFor { id, choice } => {
+                        return this.mute_for(id.clone(), *choice, cx);
+                    }
                     SidebarEvent::Leave(id) => return this.leave_channel(id.clone(), window, cx),
                     SidebarEvent::PopOut(id) => return this.pop_out_channel(id.clone(), cx),
                     SidebarEvent::CopyLink(id) => return this.copy_channel_link(id, cx),
@@ -1717,6 +1779,7 @@ impl MainWindow {
             },
         )
         .detach();
+        let note_editor = cx.new(|cx| crate::user_notes::NoteEditor::new(window, cx));
         let flag = cx.new(|cx| crate::flag::FlagView::new(window, cx));
         cx.subscribe(&flag, |this, _, event: &crate::flag::FlagEvent, cx| {
             this.flag_post(event, cx)
@@ -1742,6 +1805,32 @@ impl MainWindow {
             };
         let keywords = keyword_input(matty_notify::KeywordList::Mention, window, cx);
         let highlight_keywords = keyword_input(matty_notify::KeywordList::Highlight, window, cx);
+        let muted_words = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(crate::t!("prefs-muted-words-placeholder"))
+        });
+        cx.subscribe_in(
+            &muted_words,
+            window,
+            |this, _, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                    this.add_muted_words(window, cx);
+                }
+            },
+        )
+        .detach();
+        let link_rules = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(crate::t!("prefs-link-rules-placeholder"))
+        });
+        cx.subscribe_in(
+            &link_rules,
+            window,
+            |this, _, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    this.add_link_rule(window, cx);
+                }
+            },
+        )
+        .detach();
         let auto_reply = cx.new(|cx| {
             InputState::new(window, cx).placeholder(crate::t!("prefs-auto-reply-default"))
         });
@@ -1773,6 +1862,7 @@ impl MainWindow {
             channel,
             switcher,
             palette,
+            mute_timer: None,
             right_pane,
             account,
             focus,
@@ -1784,6 +1874,8 @@ impl MainWindow {
             cache_limit_sent: None,
             keywords,
             highlight_keywords,
+            muted_words,
+            link_rules,
             auto_reply,
             highlight_keys: crate::preview::enabled(),
             ui_font,
@@ -1857,6 +1949,8 @@ impl MainWindow {
             live: None,
             _live_task: None,
             _idle_task: Self::watch_idle(cx),
+            paused: crate::paused_summary::Tally::default(),
+            _paused_task: Self::watch_paused(cx),
             watches: Default::default(),
             forget: None,
             _typing_task: None,
@@ -1875,6 +1969,7 @@ impl MainWindow {
             web_path: None,
             link_join: DialogHandle::new(false),
             forward,
+            note_editor,
             flag,
             burn_dialog: DialogHandle::new(false),
             mark_all_dialog: DialogHandle::new(false),
@@ -1999,6 +2094,74 @@ impl MainWindow {
         }
     }
 
+    /// Every half minute, looks whether a pause of notifications ended
+    /// and, if it did, sums up what it held back (#1509).
+    fn watch_paused(cx: &mut Context<Self>) -> gpui_kit::Task<()> {
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_secs(30))
+                    .await;
+                if this.update(cx, |this, cx| this.look_paused(cx)).is_err() {
+                    break;
+                }
+            }
+        })
+    }
+
+    fn look_paused(&mut self, cx: &mut Context<Self>) {
+        // Quiet hours pause every server; the shown one's Do not disturb
+        // covers its own.
+        let paused = self.live.is_some() && self.holding_notifications(cx)
+            || self.settings.read(cx).get().quiet_hours.holds_now();
+        let sidebar = self.sidebar.read(cx);
+        let threads_unread = sidebar.model().unread_threads > 0;
+        let server = self
+            .settings
+            .read(cx)
+            .get()
+            .account
+            .as_ref()
+            .map(|account| account.data_key())
+            .unwrap_or_default();
+        let summary = self.paused.look(paused, &server, |held| {
+            if held.server != server {
+                // Another server's unread state isn't loaded; keep it.
+                true
+            } else if held.in_thread {
+                threads_unread
+            } else {
+                // A channel of another team has no row; keep it.
+                !sidebar.has_row(&held.channel_id) || sidebar.is_unread(&held.channel_id)
+            }
+        });
+        let Some(summary) = summary else {
+            return;
+        };
+        if !self.settings.read(cx).get().paused_summary {
+            return;
+        }
+        // Clicking opens the first held message on the shown server; one
+        // from another server only gets the words.
+        let body = summary.body().to_string();
+        let first = summary.first;
+        let (channel_id, post_id, root_id) = if first.server == server {
+            (first.channel_id, first.post_id, first.root_id)
+        } else {
+            Default::default()
+        };
+        self.notifier.show(&matty_notify::Notification {
+            title: crate::t!("paused-summary-title").to_string(),
+            body,
+            image: None,
+            channel_id,
+            post_id,
+            root_id,
+            mention: true,
+            sound: None,
+        });
+    }
+
     /// Every [`crate::idle::CHECK_EVERY`], reads how long the computer has
     /// been idle and tells the servers when the user goes away or comes
     /// back.
@@ -2048,6 +2211,142 @@ impl MainWindow {
         let _ = live.set_ask_remote_images(
             self.settings.read(cx).get().load_remote_images == RemoteImages::Ask,
         );
+        // Another account's timed mutes are not this one's.
+        cx.set_global(MuteExpiries::default());
+        self.mute_timer = None;
+        let window_view = cx.weak_entity();
+        cx.set_global(crate::dnd_allow::DndAllowed::new(std::rc::Rc::new(
+            move |user_id: &str, allow, cx: &mut gpui_kit::App| {
+                let preference = crate::dnd_allow::preference(user_id, allow);
+                window_view
+                    .update(cx, |this, _| {
+                        if let Some(live) = &this.live {
+                            live.send(matty_sync::Command::SetPreferences {
+                                preferences: vec![preference],
+                            });
+                        }
+                    })
+                    .ok();
+            },
+        )));
+        let window_view = cx.weak_entity();
+        cx.set_global(crate::vip::Vips::new(std::rc::Rc::new(
+            move |user_id: &str, vip, cx: &mut gpui_kit::App| {
+                let preference = crate::vip::preference(user_id, vip);
+                let window_view = window_view.clone();
+                cx.defer(move |cx| {
+                    window_view
+                        .update(cx, |this, _| {
+                            if let Some(live) = &this.live {
+                                live.send(matty_sync::Command::SetPreferences {
+                                    preferences: vec![preference],
+                                });
+                            }
+                        })
+                        .ok();
+                });
+            },
+        )));
+        let window_view = cx.weak_entity();
+        cx.set_global(crate::saved_replies::SavedReplies::new(std::rc::Rc::new(
+            move |preference, delete, cx: &mut gpui_kit::App| {
+                window_view
+                    .update(cx, |this, _| {
+                        if let Some(live) = &this.live {
+                            let preferences = vec![preference];
+                            live.send(if delete {
+                                matty_sync::Command::DeletePreferences { preferences }
+                            } else {
+                                matty_sync::Command::SetPreferences { preferences }
+                            });
+                        }
+                    })
+                    .ok();
+            },
+        )));
+        let window_view = cx.weak_entity();
+        cx.set_global(crate::hidden_users::HiddenUsers::new(std::rc::Rc::new(
+            move |preference, hide, cx: &mut gpui_kit::App| {
+                // Deferred: the settings page saves muted words from inside
+                // this window's own update.
+                let window_view = window_view.clone();
+                cx.defer(move |cx| {
+                    window_view
+                        .update(cx, |this, _| {
+                            if let Some(live) = &this.live {
+                                let preferences = vec![preference];
+                                live.send(if hide {
+                                    matty_sync::Command::SetPreferences { preferences }
+                                } else {
+                                    matty_sync::Command::DeletePreferences { preferences }
+                                });
+                            }
+                        })
+                        .ok();
+                });
+            },
+        )));
+        let window_view = cx.weak_entity();
+        let editor_view = cx.weak_entity();
+        let main_handle = window.window_handle();
+        cx.set_global(crate::user_notes::UserNotes::new(
+            std::rc::Rc::new(move |preference, keep, cx: &mut gpui_kit::App| {
+                // Deferred: the editor saves from inside its own update.
+                let window_view = window_view.clone();
+                cx.defer(move |cx| {
+                    window_view
+                        .update(cx, |this, _| {
+                            if let Some(live) = &this.live {
+                                let preferences = vec![preference];
+                                live.send(if keep {
+                                    matty_sync::Command::SetPreferences { preferences }
+                                } else {
+                                    matty_sync::Command::DeletePreferences { preferences }
+                                });
+                            }
+                        })
+                        .ok();
+                });
+            }),
+            // The editor is this window's dialog, also for a card in a
+            // pop-out, so it opens here and comes forward.
+            std::rc::Rc::new(move |user_id, name, _, cx: &mut gpui_kit::App| {
+                let editor_view = editor_view.clone();
+                cx.defer(move |cx| {
+                    main_handle
+                        .update(cx, |_, window, cx| {
+                            window.activate_window();
+                            editor_view
+                                .update(cx, |this, cx| {
+                                    this.note_editor.update(cx, |editor, cx| {
+                                        editor.open(user_id, name, window, cx)
+                                    })
+                                })
+                                .ok();
+                        })
+                        .ok();
+                });
+            }),
+        ));
+        let window_view = cx.weak_entity();
+        cx.set_global(crate::online_watch::OnlineWatch::new(std::rc::Rc::new(
+            move |preference, watch, cx: &mut gpui_kit::App| {
+                window_view
+                    .update(cx, |this, _| {
+                        if let Some(live) = &this.live {
+                            let user_id = preference.name.clone();
+                            let preferences = vec![preference];
+                            if watch {
+                                live.send(matty_sync::Command::SetPreferences { preferences });
+                                live.send(matty_sync::Command::WatchUsers { ids: vec![user_id] });
+                            } else {
+                                live.send(matty_sync::Command::DeletePreferences { preferences });
+                            }
+                        }
+                    })
+                    .ok();
+            },
+        )));
         self.live = Some(live);
         // Another server's terms, if any, are its own to ask.
         self.terms = None;
@@ -2484,6 +2783,13 @@ impl MainWindow {
                 .ok();
         })
         .detach();
+    }
+
+    fn note_dialog(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let handle = self.note_editor.read(cx).handle().clone();
+        let popup =
+            dialog_popup("note.popup", crate::t!("note-label"), cx).child(self.note_editor.clone());
+        dialog("note", &handle, popup, window, cx)
     }
 
     fn forward_dialog(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -2989,8 +3295,12 @@ impl MainWindow {
                     .await;
                 let left = this.update(cx, |this, cx| {
                     let live = this.live.as_mut()?;
-                    let (names, thread) = live.expire_typing(web_time::Instant::now());
+                    let (names, thread, elsewhere) = live.expire_typing(web_time::Instant::now());
                     let left = live.is_typing();
+                    if let Some(typing) = elsewhere {
+                        this.sidebar
+                            .update(cx, |sidebar, cx| sidebar.set_typing(typing, cx));
+                    }
                     if let Some(names) = names {
                         this.channel
                             .update(cx, |view, cx| view.set_typing(names, cx));
@@ -3210,6 +3520,10 @@ impl MainWindow {
                 .update(cx, |view, cx| view.add_found(people.clone(), cx));
             self.right_pane
                 .update(cx, |pane, cx| pane.set_suggested(term, people, cx));
+        }
+        if let Some(post) = update.date_jump {
+            self.channel
+                .update(cx, |view, cx| view.date_found(post, window, cx));
         }
         if let Some(teams) = update.convert_teams {
             let current = self
@@ -3453,6 +3767,14 @@ impl MainWindow {
                 self.expire_typing_later(cx);
             }
         }
+        if let Some(typing) = update.channel_typing {
+            let someone = !typing.is_empty();
+            self.sidebar
+                .update(cx, |sidebar, cx| sidebar.set_typing(typing, cx));
+            if someone {
+                self.expire_typing_later(cx);
+            }
+        }
         if let Some(names) = update.thread_typing {
             let someone = !names.is_empty();
             self.right_pane
@@ -3492,6 +3814,30 @@ impl MainWindow {
         }
         if let Some(preferences) = &update.account_preferences {
             self.mirror_account_preferences(preferences, cx);
+            self.load_timed_mutes(preferences, cx);
+            crate::dnd_allow::load(preferences, cx);
+            crate::vip::load(preferences, cx);
+            crate::saved_replies::load(preferences, cx);
+            crate::hidden_users::load(preferences, cx);
+            crate::user_notes::load(preferences, cx);
+            if let Some(ids) = crate::online_watch::load(preferences, cx)
+                && !ids.is_empty()
+            {
+                // Someone already online when the asks load has no
+                // change of status to come.
+                let online: Vec<String> = self.live.as_ref().map_or_else(Vec::new, |live| {
+                    ids.iter()
+                        .filter(|id| live.presence_of(id) == Some(crate::sidebar::Presence::Online))
+                        .cloned()
+                        .collect()
+                });
+                if let Some(live) = &self.live {
+                    live.send(matty_sync::Command::WatchUsers { ids });
+                }
+                for user_id in &online {
+                    self.say_online(user_id, cx);
+                }
+            }
         }
         if let Some(thread) = update.thread {
             if self.threads_open {
@@ -3548,6 +3894,9 @@ impl MainWindow {
         if let Some(scheduled) = update.scheduled.take() {
             self.scheduled_changed(scheduled, cx);
         }
+        if let Some(reacted) = update.reacted.take() {
+            self.say_reacted(&reacted, window, cx);
+        }
         if let Some(arrival) = update.arrived {
             self.notify(&arrival, window, cx);
             if self.selected_channel.as_deref() == Some(arrival.event.channel_id.as_str()) {
@@ -3557,6 +3906,9 @@ impl MainWindow {
         if let Some((status, recent)) = update.own_status.take() {
             self.account
                 .update(cx, |view, cx| view.set_server_status(status, recent, cx));
+        }
+        for user_id in &update.online {
+            self.say_online(user_id, cx);
         }
         if let Some((presence, dnd_end)) = update.own_presence {
             self.account.update(cx, |view, cx| {
@@ -3614,6 +3966,15 @@ impl MainWindow {
             crate::gifs::reset(cx);
             self.live = None;
             self._live_task = None;
+            cx.set_global(MuteExpiries::default());
+            cx.set_global(crate::dnd_allow::DndAllowed::default());
+            self.paused = crate::paused_summary::Tally::default();
+            cx.set_global(crate::vip::Vips::default());
+            cx.set_global(crate::saved_replies::SavedReplies::default());
+            cx.set_global(crate::online_watch::OnlineWatch::default());
+            cx.set_global(crate::hidden_users::HiddenUsers::default());
+            cx.set_global(crate::user_notes::UserNotes::default());
+            self.mute_timer = None;
             self.forget_signed_out(cx);
         }
         // The account's Mattermost theme, for the team on screen (#214).
@@ -3987,6 +4348,7 @@ impl MainWindow {
             self.kept_unread = None;
         }
         self.notifier.withdraw(&id);
+        self.paused.read(&id);
         if let Some(live) = &self.live
             && previous.as_ref() != Some(&id)
         {
@@ -4045,6 +4407,16 @@ impl MainWindow {
         match event {
             DirectoryEvent::Join(id) => self.join_channel(id.clone(), window, cx),
             DirectoryEvent::Open(id) => self.open_channel(id.clone(), window, cx),
+            DirectoryEvent::Leave(ids) => {
+                for id in ids {
+                    self.leave_channel(id.clone(), window, cx);
+                }
+            }
+            DirectoryEvent::Mute(ids) => {
+                for id in ids {
+                    self.set_muted(id.clone(), true, cx);
+                }
+            }
             DirectoryEvent::OpenCreate => self.open_create_channel(window, cx),
             DirectoryEvent::Message(profile) => self.message(profile, window, cx),
             DirectoryEvent::MessageGroup(people) => self.message_group(people, window, cx),
@@ -4260,6 +4632,8 @@ impl MainWindow {
     /// Mutes or unmutes `id`: the sidebar row, the open channel and the
     /// server's `mark_unread` notify prop, as the info pane's switch does.
     fn set_muted(&mut self, id: SharedString, muted: bool, cx: &mut Context<Self>) {
+        // A mute or unmute by hand replaces a timed one.
+        self.set_mute_end(&id, None, cx);
         if let Some(live) = &self.live {
             live.send(matty_sync::Command::SetChannelNotifications {
                 channel_id: id.to_string(),
@@ -4276,6 +4650,107 @@ impl MainWindow {
                 .update(cx, |channel, cx| channel.set_muted(muted, cx));
             self.refresh_channel_info(cx);
         }
+    }
+
+    /// Mutes `id` for a while, or until unmuted.
+    fn mute_for(&mut self, id: SharedString, choice: MuteFor, cx: &mut Context<Self>) {
+        self.set_muted(id.clone(), true, cx);
+        if let Some(until) = choice.until(&crate::clock::now()) {
+            self.set_mute_end(&id, Some(until), cx);
+            self.refresh_mute_menus(&id, cx);
+        }
+    }
+
+    /// Records when `id`'s mute ends, here and in the user's preferences,
+    /// and times the next unmute.
+    fn set_mute_end(&mut self, id: &SharedString, until: Option<i64>, cx: &mut Context<Self>) {
+        let mut expiries = cx
+            .try_global::<MuteExpiries>()
+            .map(|expiries| expiries.0.clone())
+            .unwrap_or_default();
+        match until {
+            Some(until) => {
+                expiries.insert(id.clone(), until);
+            }
+            // Nothing to clear: most mutes are not timed.
+            None if expiries.remove(id).is_none() => return,
+            None => {}
+        }
+        if let Some(live) = &self.live {
+            live.send(matty_sync::Command::SetPreferences {
+                preferences: vec![crate::timed_mute::preference(id, until)],
+            });
+        }
+        cx.set_global(MuteExpiries(expiries));
+        self.time_next_unmute(cx);
+    }
+
+    /// The user's timed mutes, from their preferences: some may have been
+    /// set on another device, or ended while Matty was closed.
+    fn load_timed_mutes(
+        &mut self,
+        preferences: &[matty_api::models::Preference],
+        cx: &mut Context<Self>,
+    ) {
+        let expiries = crate::timed_mute::expiries(preferences);
+        if cx.try_global::<MuteExpiries>().map(|known| &known.0) != Some(&expiries) {
+            cx.set_global(MuteExpiries(expiries));
+            if let Some(id) = self.selected_channel.clone() {
+                self.refresh_mute_menus(&id, cx);
+            }
+        }
+        // Also when nothing changed: a resync after the computer slept is
+        // a moment to look at the clock again.
+        self.time_next_unmute(cx);
+    }
+
+    /// The menus that name when the mute ends.
+    fn refresh_mute_menus(&mut self, id: &SharedString, cx: &mut Context<Self>) {
+        if self.selected_channel.as_ref() == Some(id) {
+            self.channel.update(cx, |channel, cx| {
+                let muted = channel.model().is_some_and(|model| model.muted);
+                channel.set_muted(muted, cx)
+            });
+        }
+    }
+
+    /// Waits for the first timed mute to end, then unmutes every channel
+    /// whose mute has ended.
+    fn time_next_unmute(&mut self, cx: &mut Context<Self>) {
+        let Some(first) = cx
+            .try_global::<MuteExpiries>()
+            .and_then(|expiries| expiries.0.values().min().copied())
+        else {
+            self.mute_timer = None;
+            return;
+        };
+        // The executor's clock stops while the computer sleeps, so the
+        // wall clock is read again at least once a minute.
+        let wait = (first - crate::channel::now_ms()).clamp(0, 60_000) as u64;
+        self.mute_timer = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(wait))
+                .await;
+            this.update(cx, |this, cx| {
+                let now = crate::channel::now_ms();
+                let ended: Vec<SharedString> = cx
+                    .try_global::<MuteExpiries>()
+                    .map(|expiries| {
+                        expiries
+                            .0
+                            .iter()
+                            .filter(|(_, until)| **until <= now)
+                            .map(|(id, _)| id.clone())
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                for id in ended {
+                    this.set_muted(id, false, cx);
+                }
+                this.time_next_unmute(cx);
+            })
+            .ok();
+        }));
     }
 
     /// Closes a direct or group conversation: the row goes and the next
@@ -4566,6 +5041,44 @@ impl MainWindow {
         }
     }
 
+    /// "Reply privately" (#1502): opens the direct message with the
+    /// post's author; its composer takes the quote and a link back once it
+    /// shows.
+    pub(super) fn reply_privately(
+        &mut self,
+        user_id: SharedString,
+        post: &str,
+        quote: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut text = crate::channel::quoted("", quote).trim_end().to_string();
+        if let Some(link) = self.permalink(post) {
+            text.push_str(&format!(
+                "\n> [{}]({link})",
+                crate::t!("chan-original-message")
+            ));
+        }
+        text.push_str("\n\n");
+        if self.live.is_none() && self.direct_channel(&user_id, cx).is_none() {
+            return;
+        }
+        cx.set_global(crate::channel::PrivateReply(Some((user_id.clone(), text))));
+        self.open_direct(user_id, window, cx);
+        // A direct message already on screen gets no new model to take
+        // the quote with.
+        self.channel
+            .update(cx, |view, cx| view.take_private_reply(window, cx));
+        if let Some(view) = self
+            .split
+            .pane
+            .as_ref()
+            .and_then(|pane| pane.read(cx).channel_view().cloned())
+        {
+            view.update(cx, |view, cx| view.take_private_reply(window, cx));
+        }
+    }
+
     /// The sidebar's direct message with the person `user_id`.
     fn direct_channel(&self, user_id: &str, cx: &gpui_kit::App) -> Option<SharedString> {
         self.sidebar
@@ -4715,6 +5228,11 @@ impl MainWindow {
             RightPaneEvent::OpenDirect { user_id, .. } => {
                 self.open_direct(user_id.clone(), window, cx)
             }
+            RightPaneEvent::ReplyPrivately {
+                user_id,
+                post,
+                quote,
+            } => self.reply_privately(user_id.clone(), post, quote, window, cx),
             RightPaneEvent::ViewProfile(profile) => {
                 if let Some(live) = &self.live {
                     live.want_profile_attributes(&profile.user_id);
@@ -4736,6 +5254,7 @@ impl MainWindow {
             }
             RightPaneEvent::ToggleMute { channel, muted } => {
                 let muted = *muted;
+                self.set_mute_end(channel, None, cx);
                 if let Some(live) = &self.live {
                     live.send(matty_sync::Command::SetChannelNotifications {
                         channel_id: channel.to_string(),
@@ -4806,12 +5325,18 @@ impl MainWindow {
                 files,
                 unfurl,
             } => {
+                let held = match self.live.as_ref().and_then(|live| live.thread_channel()) {
+                    Some(channel) if files.is_empty() => {
+                        self.hold_for_undo(channel.into(), root.clone(), text, cx)
+                    }
+                    _ => String::new(),
+                };
                 if let Some(live) = &mut self.live
                     && let Some(channel_id) = live.thread_channel()
                 {
                     let (file_ids, local_files) = live.take_files(files);
                     live.send(matty_sync::Command::SendPost {
-                        pending_post_id: String::new(),
+                        pending_post_id: held,
                         channel_id,
                         root_id: root.to_string(),
                         message: text.to_string(),
@@ -5810,6 +6335,15 @@ impl MainWindow {
             crate::secrets::delete(&account);
         }
         self.live = None;
+        cx.set_global(MuteExpiries::default());
+        cx.set_global(crate::dnd_allow::DndAllowed::default());
+        self.paused = crate::paused_summary::Tally::default();
+        cx.set_global(crate::vip::Vips::default());
+        cx.set_global(crate::saved_replies::SavedReplies::default());
+        cx.set_global(crate::online_watch::OnlineWatch::default());
+        cx.set_global(crate::hidden_users::HiddenUsers::default());
+        cx.set_global(crate::user_notes::UserNotes::default());
+        self.mute_timer = None;
         self.terms = None;
         self.mfa_setup = false;
         self._live_task = None;
@@ -6333,7 +6867,10 @@ impl MainWindow {
     }
 
     /// Tells the server the user viewed `ids`, one request each.
-    fn view_channels(&self, ids: &[gpui_kit::SharedString]) {
+    fn view_channels(&mut self, ids: &[gpui_kit::SharedString]) {
+        for id in ids {
+            self.paused.read(id);
+        }
         let Some(live) = &self.live else {
             return;
         };
@@ -6347,12 +6884,10 @@ impl MainWindow {
 
     /// Shows a notification for a post that just arrived, unless the
     /// policy says the user already sees it or does not want it.
-    fn notify(
-        &mut self,
-        arrival: &crate::live::Arrival,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    /// What the windows show, for the notification rules: the focused
+    /// window's channel and thread, a split's, and a focused pop-out's
+    /// own (#222).
+    fn on_screen(&self, window: &Window, cx: &mut Context<Self>) -> matty_notify::AppState {
         let visible_thread = self
             .right_pane_open
             .then(|| match self.right_pane.read(cx).content() {
@@ -6361,11 +6896,8 @@ impl MainWindow {
             })
             .flatten();
         let app = matty_notify::AppState {
-            dnd: {
-                let account = self.account.read(cx).account();
-                account.presence == crate::sidebar::Presence::Dnd
-                    && matty_notify::dnd_active(account.dnd_end, jiff::Timestamp::now().as_second())
-            },
+            dnd: self.holding_notifications(cx),
+            dnd_allowed: crate::dnd_allow::people(cx),
             focused: window.is_window_active(),
             visible_channel: (!self.threads_open && !self.drafts_open)
                 .then(|| self.selected_channel.as_ref().map(|id| id.to_string()))
@@ -6374,9 +6906,49 @@ impl MainWindow {
             show_preview: true,
             ..matty_notify::AppState::default()
         };
-        // A pop-out with focus shows its own channel or thread (#222).
         let app = self.split_seen(app, cx);
-        let app = crate::popout::seen_by_focused(app, cx);
+        crate::popout::seen_by_focused(app, cx)
+    }
+
+    fn notify(
+        &mut self,
+        arrival: &crate::live::Arrival,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // A hidden person doesn't notify (#1490).
+        if crate::hidden_users::hidden(&arrival.event.author_id, cx)
+            || crate::hidden_users::muted(&arrival.event.message, cx)
+        {
+            return;
+        }
+        let app = self.on_screen(window, cx);
+        // Every message from a VIP notifies, unless the channel is muted
+        // (#1496).
+        let vip_arrival;
+        let arrival = if crate::vip::is_vip(&arrival.event.author_id, cx) {
+            let mut raised = arrival.clone();
+            raised.user.desktop = matty_notify::Level::All;
+            raised.user.desktop_threads = matty_notify::Level::All;
+            raised.channel.desktop = Some(matty_notify::Level::All);
+            raised.channel.desktop_threads = Some(matty_notify::Level::All);
+            raised.event.followed_thread = true;
+            vip_arrival = raised;
+            &vip_arrival
+        } else {
+            arrival
+        };
+        let server = self
+            .settings
+            .read(cx)
+            .get()
+            .account
+            .as_ref()
+            .map(|account| account.data_key());
+        if let Some(held) = crate::paused_summary::held(arrival, &app, &server.unwrap_or_default())
+        {
+            self.paused.hold(held);
+        }
         if let Some(mut notification) = arrival.decide(app) {
             notification.image = crate::avatars::notification_file(&arrival.event.author_id, cx);
             self.notifier.show(&notification);
@@ -6385,6 +6957,240 @@ impl MainWindow {
             }
             self.repeat_if_persistent(arrival, notification, window, cx);
         }
+    }
+
+    /// Undo send (#1489): when the user wants a moment to take a message
+    /// back, holds it in the outbox and offers Undo. Returns the pending
+    /// id to send it with, or an empty one (sync makes its own) when it
+    /// goes at once.
+    fn hold_for_undo(
+        &mut self,
+        channel: SharedString,
+        root: SharedString,
+        text: &SharedString,
+        cx: &mut Context<Self>,
+    ) -> String {
+        let seconds = self.settings.read(cx).get().undo_send;
+        let Some(live) = &self.live else {
+            return String::new();
+        };
+        let Some(me) = live.me_user().map(|user| user.id.clone()) else {
+            return String::new();
+        };
+        if seconds == 0 {
+            return String::new();
+        }
+        let pending = format!("{me}:{}", jiff::Timestamp::now().as_millisecond());
+        live.send(matty_sync::Command::HoldPost {
+            pending_post_id: pending.clone(),
+            seconds: u64::from(seconds),
+        });
+        let view = cx.weak_entity();
+        let (held, text) = (pending.clone(), text.clone());
+        // The toast can outlast the hold (its timer pauses while hovered),
+        // so Undo checks the hold's own end, a little early to allow for
+        // the trip to sync.
+        let deadline = web_time::Instant::now()
+            + std::time::Duration::from_secs(u64::from(seconds))
+            - std::time::Duration::from_millis(300);
+        self.toasts.update(cx, |toasts, cx| {
+            toasts.push(
+                format!("undo-send.{pending}"),
+                Notice::new(crate::t!("undo-send-sending"))
+                    .action(crate::t!("undo-send-undo"), move |window, cx| {
+                        view.update(cx, |this, cx| {
+                            if web_time::Instant::now() < deadline {
+                                this.undo_send(&held, &channel, &root, &text, window, cx);
+                            } else {
+                                this.toasts.update(cx, |toasts, cx| {
+                                    toasts.push(
+                                        "undo-send-late",
+                                        Notice::new(crate::t!("undo-send-late"))
+                                            .timeout(std::time::Duration::from_secs(4)),
+                                        cx,
+                                    );
+                                });
+                            }
+                        })
+                        .ok();
+                    })
+                    .timeout(std::time::Duration::from_secs(u64::from(seconds))),
+                cx,
+            );
+        });
+        pending
+    }
+
+    /// Takes a held message back (#1489) and puts it where it was written,
+    /// or on the clipboard when that is no longer on screen.
+    fn undo_send(
+        &mut self,
+        pending: &str,
+        channel: &SharedString,
+        root: &SharedString,
+        text: &SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(live) = &self.live else {
+            return;
+        };
+        live.send(matty_sync::Command::Discard {
+            pending_post_id: pending.to_string(),
+        });
+        let put_back = if root.is_empty() {
+            let shown = self.selected_channel.as_ref() == Some(channel)
+                && !self.threads_open
+                && !self.drafts_open;
+            if shown {
+                self.channel
+                    .update(cx, |view, cx| view.put_back(text, window, cx));
+            }
+            shown
+        } else {
+            self.right_pane_open
+                && self
+                    .right_pane
+                    .update(cx, |pane, cx| pane.put_back(root, text, window, cx))
+        };
+        if !put_back {
+            cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text.to_string()));
+            self.toasts.update(cx, |toasts, cx| {
+                toasts.push(
+                    "undo-send-copied",
+                    Notice::new(crate::t!("undo-send-copied"))
+                        .timeout(std::time::Duration::from_secs(4)),
+                    cx,
+                );
+            });
+        }
+    }
+
+    /// Whether notifications wait: the user's Do not disturb, or quiet
+    /// hours (#1486).
+    pub(crate) fn holding_notifications(&self, cx: &gpui_kit::App) -> bool {
+        let account = self.account.read(cx).account();
+        account.presence == crate::sidebar::Presence::Dnd
+            && matty_notify::dnd_active(account.dnd_end, jiff::Timestamp::now().as_second())
+            || self.settings.read(cx).get().quiet_hours.holds_now()
+    }
+
+    /// "Ada reacted 🎉 to your message" (#1495), unless the user turned
+    /// it off, the channel is muted, notifications are held, the person is
+    /// hidden, or the post is in view.
+    fn say_reacted(
+        &mut self,
+        reacted: &crate::live::ReactionNotice,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.settings.read(cx).get().reaction_notifications
+            || reacted.quiet
+            || self.holding_notifications(cx)
+            || crate::hidden_users::hidden(&reacted.user_id, cx)
+        {
+            return;
+        }
+        let app = self.on_screen(window, cx);
+        let reply = !reacted.root_id.is_empty();
+        let thread = if reply {
+            &reacted.root_id
+        } else {
+            &reacted.post_id
+        };
+        let in_channel = app.visible_channel.as_deref() == Some(reacted.channel_id.as_str())
+            && (!reply || !reacted.collapsed_threads);
+        let in_thread = app.visible_thread.as_deref() == Some(thread.as_str());
+        if app.focused && (in_channel || in_thread) {
+            return;
+        }
+        let name = reacted
+            .name
+            .as_ref()
+            .map(|name| name.to_string())
+            .unwrap_or_else(|| crate::t!("reacted-someone").to_string());
+        let emoji = crate::emoji::glyph(&reacted.emoji)
+            .map(|glyph| glyph.to_string())
+            .unwrap_or_else(|| format!(":{}:", reacted.emoji));
+        let excerpt: String = crate::channel::plain_text(&reacted.message)
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        let excerpt = match excerpt.char_indices().nth(120) {
+            Some((at, _)) => format!("{}…", &excerpt[..at]),
+            None => excerpt,
+        };
+        let excerpt = if excerpt.is_empty() {
+            crate::t!("reacted-your-message").to_string()
+        } else {
+            excerpt
+        };
+        // A direct message's channel is the person, already named.
+        let title = match reacted
+            .channel_name
+            .as_ref()
+            .filter(|channel| **channel != name)
+        {
+            Some(channel) => crate::t!(
+                "reacted-title-in",
+                name = name,
+                emoji = emoji,
+                channel = channel.to_string()
+            ),
+            None => crate::t!("reacted-title", name = name, emoji = emoji),
+        };
+        let notification = matty_notify::Notification {
+            title: title.to_string(),
+            body: excerpt,
+            image: crate::avatars::notification_file(&reacted.user_id, cx),
+            channel_id: reacted.channel_id.clone(),
+            post_id: reacted.post_id.clone(),
+            root_id: reacted.root_id.clone(),
+            mention: false,
+            sound: None,
+        };
+        self.notifier.show(&notification);
+    }
+
+    /// `user_id` is online: if the user asked to hear about it, says so
+    /// and forgets the ask (#1487). Clicking it opens the direct message,
+    /// when there is one. While notifications wait, so does this: the
+    /// minute's status poll brings it back.
+    fn say_online(&mut self, user_id: &str, cx: &mut Context<Self>) {
+        if !crate::online_watch::watched(user_id, cx) || self.holding_notifications(cx) {
+            return;
+        }
+        let Some(profile) = self
+            .live
+            .as_ref()
+            .and_then(|live| live.profile_by_id(user_id))
+        else {
+            return;
+        };
+        crate::online_watch::forget(user_id, cx);
+        if let Some(live) = &self.live {
+            live.send(matty_sync::Command::DeletePreferences {
+                preferences: vec![crate::online_watch::preference(user_id)],
+            });
+        }
+        let notification = matty_notify::Notification {
+            title: crate::t!(
+                "online-watch-title",
+                name = profile.display_name.to_string()
+            )
+            .to_string(),
+            body: crate::t!("online-watch-body").to_string(),
+            image: crate::avatars::notification_file(user_id, cx),
+            channel_id: self
+                .direct_channel(user_id, cx)
+                .map(|id| id.to_string())
+                .unwrap_or_default(),
+            post_id: String::new(),
+            root_id: String::new(),
+            mention: false,
+            sound: None,
+        };
+        self.notifier.show(&notification);
     }
 
     fn username(&self, cx: &gpui_kit::App) -> String {
@@ -6701,6 +7507,11 @@ impl MainWindow {
             .as_ref()
             .is_none_or(|live| live.team_of(&channel).is_some());
         if member {
+            // Opening the channel it is already in reloads it: keep the
+            // place first, for Back (#1506).
+            if self.selected_channel.as_ref() == Some(&channel) {
+                self.channel.update(cx, |view, cx| view.mark_jump_start(cx));
+            }
             self.open_channel(channel, window, cx);
             self.channel
                 .update(cx, |channel, cx| channel.jump_to(post, cx));
@@ -6849,6 +7660,9 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if post.is_some() && self.selected_channel.as_ref() == Some(&id) {
+            self.channel.update(cx, |view, cx| view.mark_jump_start(cx));
+        }
         self.open_channel(id, window, cx);
         if let Some(post) = post {
             self.channel
@@ -7304,6 +8118,10 @@ impl Render for MainWindow {
             )
             // From anywhere outside the channel view, such as the sidebar
             // or right after sign-in.
+            // From the channel view this never arrives: it opens its own.
+            .on_action(cx.listener(|this, _: &actions::FindInChannel, window, cx| {
+                this.find_in_pane(window, cx)
+            }))
             .on_action(cx.listener(|this, _: &FocusComposer, window, cx| {
                 this.focus_composer_in_pane(window, cx)
             }))
@@ -7357,6 +8175,7 @@ impl Render for MainWindow {
             .child(self.directory_dialogs(window, cx))
             .child(self.link_join_dialog(window, cx))
             .child(self.forward_dialog(window, cx))
+            .child(self.note_dialog(window, cx))
             .child(self.flag_dialog(window, cx))
             .child(self.burn_dialog(window, cx))
             .child(self.mark_all_dialog(window, cx))

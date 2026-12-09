@@ -77,6 +77,103 @@ pub(crate) fn paste_link(selected: &str, pasted: &str) -> Option<String> {
     ))
 }
 
+/// Query keys that only track where a link was clicked (#1505): dropped
+/// from a pasted address, as Firefox's "Copy clean link" does.
+const TRACKING_KEYS: &[&str] = &[
+    "fbclid",
+    "gclid",
+    "dclid",
+    "gbraid",
+    "wbraid",
+    "msclkid",
+    "yclid",
+    "mc_eid",
+    "mc_cid",
+    "igshid",
+    "_hsenc",
+    "_hsmi",
+    "mkt_tok",
+    "oly_enc_id",
+    "oly_anon_id",
+    "vero_id",
+    "rb_clickid",
+];
+
+/// `pasted` without its tracking parameters (#1505), when it is one web
+/// address that has some: `utm_*` and [`TRACKING_KEYS`]. Everything else,
+/// the order of what stays and the fragment, is kept as it was.
+pub(crate) fn clean_link(pasted: &str) -> Option<String> {
+    let url = pasted.trim();
+    if !(url.starts_with("https://") || url.starts_with("http://"))
+        || url.contains(char::is_whitespace)
+    {
+        return None;
+    }
+    let (rest, fragment) = match url.split_once('#') {
+        Some((rest, fragment)) => (rest, Some(fragment)),
+        None => (url, None),
+    };
+    let (base, query) = rest.split_once('?')?;
+    let tracking = |pair: &&str| {
+        let key = pair.split('=').next().unwrap_or_default();
+        let key = key.to_ascii_lowercase();
+        key.starts_with("utm_") || TRACKING_KEYS.contains(&key.as_str())
+    };
+    let pairs: Vec<&str> = query.split('&').collect();
+    let kept: Vec<&str> = pairs
+        .iter()
+        .filter(|pair| !tracking(pair))
+        .copied()
+        .collect();
+    if kept.len() == pairs.len() {
+        return None;
+    }
+    let mut clean = base.to_string();
+    if !kept.is_empty() {
+        clean.push('?');
+        clean.push_str(&kept.join("&"));
+    }
+    if let Some(fragment) = fragment {
+        clean.push('#');
+        clean.push_str(fragment);
+    }
+    Some(clean)
+}
+
+/// Whether pasted links lose their tracking parameters: the setting.
+fn cleans_links(cx: &App) -> bool {
+    SettingsStore::try_global(cx).is_none_or(|store| store.read(cx).get().clean_links)
+}
+
+/// Pastes a web address without its tracking parameters (see
+/// [`clean_link`]), except inside code; `false` leaves the paste to the
+/// composer.
+pub(crate) fn paste_clean_link(
+    composer: &Entity<ComposerState>,
+    item: &gpui_kit::ClipboardItem,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    if !cleans_links(cx) {
+        return false;
+    }
+    let Some(clean) = item.text().as_deref().and_then(clean_link) else {
+        return false;
+    };
+    let (value, at) = composer.read_with(cx, |composer, cx| {
+        (composer.value(cx).to_string(), composer.selection(cx).start)
+    });
+    if in_code(&value, at) {
+        return false;
+    }
+    composer.update(cx, |composer, cx| {
+        composer
+            .input()
+            .update(cx, |input, cx| input.replace(clean, window, cx));
+    });
+    true
+}
+
 /// Pastes a web address over the composer's selected text as a link to it
 /// (see [`paste_link`]); `false` leaves the paste to the composer.
 pub(crate) fn paste_link_over_selection(
@@ -85,9 +182,14 @@ pub(crate) fn paste_link_over_selection(
     window: &mut Window,
     cx: &mut App,
 ) -> bool {
-    let Some(pasted) = item.text() else {
+    let Some(mut pasted) = item.text() else {
         return false;
     };
+    if cleans_links(cx)
+        && let Some(clean) = clean_link(&pasted)
+    {
+        pasted = clean;
+    }
     composer.update(cx, |composer, cx| {
         let selection = composer.selection(cx);
         if selection.is_empty() {
@@ -105,6 +207,89 @@ pub(crate) fn paste_link_over_selection(
             .update(cx, |input, cx| input.replace(link, window, cx));
         true
     })
+}
+
+/// Cells copied from a spreadsheet (rows of tab-separated cells, at least
+/// two rows of at least two cells, every row as wide) as a Markdown
+/// table, the first row its header. Anything else, such as tab-indented
+/// code or a log, is `None` and pastes as it is.
+pub(crate) fn pasted_table(pasted: &str) -> Option<String> {
+    let rows: Vec<Vec<&str>> = pasted
+        .trim_end_matches(['\n', '\r'])
+        .lines()
+        .map(|line| line.trim_end_matches('\r').split('\t').collect())
+        .collect();
+    let columns = rows.first()?.len();
+    let shaped = rows.len() >= 2
+        && columns >= 2
+        && rows.iter().all(|row| row.len() == columns)
+        // A row starting with a tab is indentation, not an empty cell.
+        && rows.iter().all(|row| !row[0].is_empty() || row.iter().all(|cell| cell.is_empty()))
+        && rows.iter().any(|row| row.iter().any(|cell| !cell.trim().is_empty()));
+    if !shaped {
+        return None;
+    }
+    let line = |row: &[&str]| {
+        let cells: Vec<String> = row
+            .iter()
+            .map(|cell| cell.trim().replace('|', "\\|"))
+            .collect();
+        format!("| {} |", cells.join(" | "))
+    };
+    let mut table = vec![line(&rows[0]), format!("|{}", " --- |".repeat(columns))];
+    table.extend(rows[1..].iter().map(|row| line(row)));
+    Some(table.join("\n"))
+}
+
+/// Pastes spreadsheet cells as a Markdown table (see [`pasted_table`]),
+/// on lines of their own; `false` leaves the paste to the composer.
+pub(crate) fn paste_table(
+    composer: &Entity<ComposerState>,
+    item: &gpui_kit::ClipboardItem,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    let Some(table) = item.text().as_deref().and_then(pasted_table) else {
+        return false;
+    };
+    let (value, at) = composer.read_with(cx, |composer, cx| {
+        (composer.value(cx).to_string(), composer.selection(cx).start)
+    });
+    if in_code(&value, at) {
+        return false;
+    }
+    composer.update(cx, |composer, cx| {
+        let mut text = table;
+        // A table needs a line of its own above and below.
+        if value
+            .get(..at)
+            .is_some_and(|before| !before.is_empty() && !before.ends_with('\n'))
+        {
+            text.insert(0, '\n');
+        }
+        text.push('\n');
+        composer
+            .input()
+            .update(cx, |input, cx| input.replace(text, window, cx));
+    });
+    true
+}
+
+/// Whether `at` in `value` is inside a fenced code block or an inline
+/// code span, where pasted text stays as it is.
+fn in_code(value: &str, at: usize) -> bool {
+    let Some(before) = value.get(..at) else {
+        return false;
+    };
+    let fences = before
+        .lines()
+        .filter(|line| line.trim_start().starts_with("```"))
+        .count();
+    if fences % 2 == 1 {
+        return true;
+    }
+    let line = before.rsplit('\n').next().unwrap_or("");
+    line.matches('`').count() % 2 == 1
 }
 
 /// A block format that starts each line: a quote or a list.
@@ -162,6 +347,172 @@ pub(crate) fn format_lines(
         .join("\n");
     let after = start..start + text.len();
     (start..end, text, after)
+}
+
+/// After a newline typed at `cursor` in `value`, the edit that continues
+/// the list or quote on the line above, as Slack, Discord and GitHub do:
+/// the next item's marker, or, under an item left empty, that marker taken
+/// away to end the list. The range to replace and its text. Lines in a code
+/// block are left as typed.
+pub(crate) fn continue_list(value: &str, cursor: usize) -> Option<(Range<usize>, String)> {
+    let before = value.get(..cursor)?.strip_suffix('\n')?;
+    let line_start = before.rfind('\n').map_or(0, |at| at + 1);
+    if before[..line_start]
+        .lines()
+        .filter(|line| line.trim_start().starts_with("```"))
+        .count()
+        % 2
+        == 1
+    {
+        return None;
+    }
+    let line = &before[line_start..];
+    let indent = line.len() - line.trim_start_matches([' ', '\t']).len();
+    let (marker, rest) = list_marker(&line[indent..])?;
+    let after = value[cursor..].split('\n').next().unwrap_or_default();
+    // Enter at the start of an item's text moves it to a new item; only
+    // a newline under a really empty item ends the list.
+    if rest.trim().is_empty() && after.trim().is_empty() {
+        // An empty item ends the list: its marker goes, and its line stays
+        // blank, so the text after is not read as part of the last item.
+        return Some((line_start..line_start + line.len(), String::new()));
+    }
+    let next = match marker {
+        Marker::Number(number, delimiter) => format!("{}{delimiter} ", number + 1),
+        Marker::Fixed(fixed) => fixed.to_string(),
+    };
+    Some((cursor..cursor, format!("{}{next}", &line[..indent])))
+}
+
+enum Marker<'a> {
+    Number(u64, char),
+    /// Repeats as it is: a bullet, a task box (left unticked) or a quote.
+    Fixed(&'a str),
+}
+
+/// The list or quote marker `line` starts with, and the text after it.
+fn list_marker(line: &str) -> Option<(Marker<'_>, &str)> {
+    for bullet in ["- ", "* ", "+ "] {
+        if let Some(rest) = line.strip_prefix(bullet) {
+            for task in ["[ ] ", "[x] ", "[X] "] {
+                if let Some(rest) = rest.strip_prefix(task) {
+                    let fixed = &line[..bullet.len()];
+                    return Some((Marker::Fixed(task_marker(fixed)), rest));
+                }
+            }
+            return Some((Marker::Fixed(&line[..bullet.len()]), rest));
+        }
+    }
+    if let Some(rest) = line.strip_prefix("> ") {
+        return Some((Marker::Fixed("> "), rest));
+    }
+    let digits = line.chars().take_while(char::is_ascii_digit).count();
+    if digits == 0 || digits > 9 {
+        return None;
+    }
+    let delimiter = line[digits..]
+        .chars()
+        .next()
+        .filter(|c| *c == '.' || *c == ')')?;
+    let rest = line[digits + 1..].strip_prefix(' ')?;
+    let number = line[..digits].parse().ok()?;
+    Some((Marker::Number(number, delimiter), rest))
+}
+
+/// Tab or Shift+Tab on list lines (#1521): every line `selection` touches
+/// nested one level, or lifted one level, as Slack and Teams do. A level is
+/// the item's marker width, so Markdown reads it as nested; a numbered item
+/// nested starts again at 1. `None`, so the key keeps its job, unless every
+/// line is a list item outside code and, for Shift+Tab, one is indented.
+/// The range replaced, its text, and the selection after.
+pub(crate) fn indent_lines(
+    value: &str,
+    selection: Range<usize>,
+    outdent: bool,
+) -> Option<(Range<usize>, String, Range<usize>)> {
+    let range = line_range(value, &selection);
+    if in_code(value, range.start) {
+        return None;
+    }
+    // A level deeper than the item above would read as a code block: the
+    // first line nests at most one step under the list line before it.
+    let deepest = value[..range.start]
+        .strip_suffix('\n')
+        .map(|above| above.rsplit('\n').next().unwrap_or(above))
+        .and_then(|above| {
+            let indent = above.len() - above.trim_start_matches(' ').len();
+            let (marker, rest) = list_marker(&above[indent..])?;
+            Some(match marker {
+                Marker::Fixed("> ") => return None,
+                Marker::Number(..) => above.len() - rest.len(),
+                Marker::Fixed(_) => indent + 2,
+            })
+        });
+    let mut lines = Vec::new();
+    let mut moved = false;
+    // How far the first line's start and the whole text moved, for the
+    // selection after.
+    let mut first_shift: isize = 0;
+    for (index, line) in value[range.clone()].split('\n').enumerate() {
+        let indent = line.len() - line.trim_start_matches(' ').len();
+        let (marker, rest) = list_marker(&line[indent..])?;
+        // A bullet's level is its two characters, even under a task box.
+        let width = match marker {
+            Marker::Number(..) => line.len() - indent - rest.len(),
+            Marker::Fixed(_) => 2,
+        };
+        let (text, shift) = match (marker, outdent) {
+            (Marker::Fixed("> "), _) => return None,
+            (_, true) => {
+                let lift = indent.min(width);
+                (line[lift..].to_string(), -(lift as isize))
+            }
+            (Marker::Number(_, delimiter), false) => {
+                let item = format!("1{delimiter} ");
+                let added = width + item.len();
+                (
+                    format!("{}{}{item}{rest}", &line[..indent], " ".repeat(width)),
+                    added as isize - width as isize,
+                )
+            }
+            (Marker::Fixed(_), false) => (format!("{}{line}", " ".repeat(width)), width as isize),
+        };
+        if index == 0 && !outdent && deepest.is_none_or(|deepest| indent + width > deepest) {
+            return None;
+        }
+        moved |= shift != 0;
+        if index == 0 {
+            first_shift = shift;
+        }
+        lines.push(text);
+    }
+    if !moved {
+        return None;
+    }
+    let text = lines.join("\n");
+    let total = text.len() as isize - range.len() as isize;
+    let at = |offset: usize, shift: isize| {
+        offset
+            .saturating_add_signed(shift)
+            .max(range.start)
+            .min(range.start + text.len())
+    };
+    let after = if selection.is_empty() {
+        let caret = at(selection.start, first_shift);
+        caret..caret
+    } else {
+        at(selection.start, first_shift)..at(selection.end, total)
+    };
+    Some((range, text, after))
+}
+
+/// The next task's marker after a task under `bullet`: always unticked.
+fn task_marker(bullet: &str) -> &'static str {
+    match bullet {
+        "* " => "* [ ] ",
+        "+ " => "+ [ ] ",
+        _ => "- [ ] ",
+    }
 }
 
 /// The whole lines `selection` touches in `value`: their range.
@@ -250,6 +601,65 @@ pub(crate) fn toggle_lines(
         input.set_selected_range(range, cx);
         input.replace(text, window, cx);
         input.set_selected_range(selection.end..selection.end, cx);
+    });
+}
+
+/// Tab or Shift+Tab with the caret on list lines: nests or lifts them
+/// (see `indent_lines`) and reports whether it took the key. `input` is the
+/// composer's text, read here because the composer itself is mid-update.
+pub(crate) fn indent_key(
+    composer: &Entity<ComposerState>,
+    input: &Entity<crate::ui::input::TextareaState>,
+    keystroke: &gpui_kit::Keystroke,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    let mods = &keystroke.modifiers;
+    // Ctrl+Tab and Ctrl+Shift+Tab switch servers.
+    if keystroke.key != "tab" || mods.control || mods.alt || mods.platform {
+        return false;
+    }
+    let (value, selection) = {
+        let input = input.read(cx);
+        (input.value(), input.selected_range())
+    };
+    let Some((range, text, after)) = indent_lines(&value, selection, mods.shift) else {
+        return false;
+    };
+    let composer = composer.clone();
+    window.defer(cx, move |window, cx| {
+        composer.update(cx, |composer, cx| {
+            composer.input().update(cx, |input, cx| {
+                input.set_selected_range(range, cx);
+                input.replace(text, window, cx);
+                input.set_selected_range(after, cx);
+            });
+        });
+    });
+    true
+}
+
+/// Continues the list or quote above the composer's cursor, after a
+/// newline (see `continue_list`).
+pub(crate) fn continue_list_at_cursor(
+    composer: &mut ComposerState,
+    window: &mut Window,
+    cx: &mut Context<ComposerState>,
+) {
+    let selection = composer.selection(cx);
+    if !selection.is_empty() {
+        return;
+    }
+    let value = composer.value(cx);
+    let Some((range, text)) = continue_list(&value, selection.start) else {
+        return;
+    };
+    // Every edit ends at or before the cursor, which stays after it.
+    let cursor = selection.start - range.len() + text.len();
+    composer.input().update(cx, |input, cx| {
+        input.set_selected_range(range, cx);
+        input.replace(text, window, cx);
+        input.set_selected_range(cursor..cursor, cx);
     });
 }
 
@@ -454,7 +864,148 @@ pub(crate) fn toggle_format_bar(cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
+    use super::indent_lines;
+
+    #[test]
+    fn tab_nests_list_items_and_shift_tab_lifts_them() {
+        let tab = |value: &str, selection: std::ops::Range<usize>, outdent: bool| {
+            indent_lines(value, selection, outdent).map(|(range, text, after)| {
+                let mut value = value.to_string();
+                value.replace_range(range, &text);
+                (value, after)
+            })
+        };
+        // A bullet nests by two spaces, the caret keeping its place.
+        assert_eq!(
+            tab("- one\n- two", 9..9, false),
+            Some(("- one\n  - two".to_string(), 11..11))
+        );
+        // A numbered item nests by its marker's width and starts again at 1.
+        assert_eq!(
+            tab("1. one\n2. two", 10..10, false),
+            Some(("1. one\n   1. two".to_string(), 13..13))
+        );
+        // A task box nests like its bullet.
+        assert_eq!(
+            tab("- [ ] a\n- [ ] b", 15..15, false).map(|(value, _)| value),
+            Some("- [ ] a\n  - [ ] b".to_string())
+        );
+        // Never deeper than one step under the item above, or Markdown
+        // reads a code block; the first item has nothing to nest under.
+        assert_eq!(tab("- one\n  - two", 13..13, false), None);
+        assert_eq!(tab("- one", 5..5, false), None);
+        // Shift+Tab lifts, and every selected line moves.
+        assert_eq!(
+            tab("  - a\n  - b", 0..11, true),
+            Some(("- a\n- b".to_string(), 0..7))
+        );
+        // Not a list, a top-level item lifted, a quote or code: the key
+        // keeps its job.
+        assert_eq!(tab("plain text", 3..3, false), None);
+        assert_eq!(tab("- top", 3..3, true), None);
+        assert_eq!(tab("> quote", 3..3, false), None);
+        assert_eq!(tab("```\n- a", 7..7, false), None);
+    }
+
+    #[test]
+    fn clean_link_drops_only_tracking_keys() {
+        use super::clean_link;
+        assert_eq!(
+            clean_link("https://example.com/a?id=4&utm_source=x&UTM_Medium=y&fbclid=z#top")
+                .as_deref(),
+            Some("https://example.com/a?id=4#top")
+        );
+        assert_eq!(
+            clean_link(" https://example.com/?utm_campaign=spring ").as_deref(),
+            Some("https://example.com/")
+        );
+        assert_eq!(clean_link("https://example.com/?id=4&q=utm_source"), None);
+        assert_eq!(clean_link("https://example.com/#utm_source=x"), None);
+        assert_eq!(clean_link("see https://example.com/?utm_source=x"), None);
+        assert_eq!(clean_link("ftp://example.com/?utm_source=x"), None);
+    }
+
     use super::*;
+
+    #[test]
+    fn spreadsheet_cells_paste_as_a_table() {
+        assert_eq!(
+            pasted_table("Name\tOwner\nBuild\tAda\nShip | it\tSam\n").as_deref(),
+            Some("| Name | Owner |\n| --- | --- |\n| Build | Ada |\n| Ship \\| it | Sam |")
+        );
+        assert_eq!(
+            pasted_table("a\t\tc\r\nd\te\t\r\n").as_deref(),
+            Some("| a |  | c |\n| --- | --- | --- |\n| d | e |  |")
+        );
+    }
+
+    #[test]
+    fn code_keeps_pasted_cells_as_they_are() {
+        assert!(in_code("```\nfn x", 8));
+        assert!(in_code("see `a", 6));
+        assert!(!in_code("```\nx\n```\n", 10));
+        assert!(!in_code("see `a` and ", 12));
+    }
+
+    #[test]
+    fn other_tabbed_text_pastes_as_it_is() {
+        // One row, one column, ragged rows, indented code.
+        assert_eq!(pasted_table("a\tb"), None);
+        assert_eq!(pasted_table("a\nb"), None);
+        assert_eq!(pasted_table("a\tb\nc"), None);
+        assert_eq!(pasted_table("fn main() {\n\tprintln!();\n}"), None);
+        assert_eq!(pasted_table("if x {\n\ty\n\tz\n}"), None);
+    }
+
+    fn continued(value: &str) -> Option<String> {
+        let (range, text) = continue_list(value, value.len())?;
+        let mut out = value.to_string();
+        out.replace_range(range, &text);
+        Some(out)
+    }
+
+    #[test]
+    fn a_newline_continues_lists_and_quotes() {
+        assert_eq!(continued("- milk\n").as_deref(), Some("- milk\n- "));
+        assert_eq!(
+            continued("intro\n  * eggs\n").as_deref(),
+            Some("intro\n  * eggs\n  * ")
+        );
+        assert_eq!(continued("9. nine\n").as_deref(), Some("9. nine\n10. "));
+        assert_eq!(continued("2) two\n").as_deref(), Some("2) two\n3) "));
+        assert_eq!(continued("> said\n").as_deref(), Some("> said\n> "));
+        assert_eq!(
+            continued("- [x] done\n").as_deref(),
+            Some("- [x] done\n- [ ] ")
+        );
+        assert_eq!(continued("plain\n"), None);
+        assert_eq!(continued("-not a list\n"), None);
+        assert_eq!(
+            continued("2026. was\n").as_deref(),
+            Some("2026. was\n2027. ")
+        );
+        assert_eq!(continued("```\n- code\n"), None);
+    }
+
+    #[test]
+    fn a_newline_under_an_empty_item_ends_the_list() {
+        assert_eq!(continued("- milk\n- \n").as_deref(), Some("- milk\n\n"));
+        assert_eq!(continued("1. one\n2. \n").as_deref(), Some("1. one\n\n"));
+    }
+
+    #[test]
+    fn a_newline_before_an_items_text_keeps_both_items() {
+        let value = "- \nmilk";
+        let (range, text) = continue_list(value, 3).expect("an edit");
+        assert_eq!((range, text.as_str()), (3..3, "- "));
+    }
+
+    #[test]
+    fn a_newline_in_the_middle_of_an_item_moves_the_rest_to_a_new_one() {
+        let value = "- milk\neggs";
+        let (range, text) = continue_list(value, 7).expect("an edit");
+        assert_eq!((range, text.as_str()), (7..7, "- "));
+    }
 
     fn apply(value: &str, selection: Range<usize>, format: LineFormat) -> String {
         let (range, text, _) = format_lines(value, selection, format);

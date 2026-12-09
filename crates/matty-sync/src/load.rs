@@ -107,6 +107,10 @@ pub(crate) enum Loaded {
     Drafts(Vec<matty_api::models::Draft>),
     /// The status batch window closed (#135).
     StatusesDue,
+    /// Time to ask for statuses again, for poll number `poll`.
+    StatusesPoll {
+        poll: u64,
+    },
     /// Every team has been tried.
     Done,
     /// An opened channel's posts around the first unread.
@@ -309,6 +313,12 @@ pub(crate) enum Loaded {
     CommonTeams {
         channel_id: String,
         team_ids: Vec<String>,
+    },
+    /// The first post on `date` or the days after it that were asked.
+    DateJump {
+        channel_id: String,
+        date: String,
+        post_id: Option<String>,
     },
     /// A channel's files, newest first.
     ChannelFiles {

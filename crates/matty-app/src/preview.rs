@@ -23,12 +23,34 @@ fn value() -> Option<String> {
         .or_else(|| std::env::var("MATTY_PREVIEW").ok())
 }
 
-/// Whether the preview fixtures are on for this process.
+/// Who is typing where, for the sidebar's rows.
+pub fn sidebar_typing() -> std::collections::HashMap<SharedString, Vec<SharedString>> {
+    std::collections::HashMap::from([
+        (
+            "design".into(),
+            vec!["Sam Okafor".into(), "Lena Fischer".into()],
+        ),
+        ("sam".into(), vec!["Sam Okafor".into()]),
+    ])
+}
+
 /// Who is typing a reply in any preview thread.
 pub fn thread_typing() -> Vec<SharedString> {
     vec!["Sam Okafor".into()]
 }
 
+/// Two saved replies for the composer's saved replies menu.
+pub fn saved_replies() -> Vec<matty_api::models::Preference> {
+    vec![
+        crate::saved_replies::preference(0, "Thanks, I'm on it!"),
+        crate::saved_replies::preference(
+            1,
+            "**Standup**\n- Yesterday: \n- Today: \n- Blockers: none",
+        ),
+    ]
+}
+
+/// Whether the preview fixtures are on for this process.
 pub fn enabled() -> bool {
     value().is_some_and(|value| !value.is_empty() && value != "0")
 }
@@ -1789,6 +1811,8 @@ pub fn directory() -> Vec<DirectoryChannel> {
         handle: id.into(),
         archived: false,
         private: false,
+        last_viewed_at: None,
+        muted: false,
     };
     vec![
         entry(

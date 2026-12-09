@@ -39,3 +39,20 @@ notice-reminder-at = { $day ->
     [tomorrow] Reminder set for tomorrow at { $time }
    *[other] Reminder set for { $date } at { $time }
 }
+# The notification when Do not disturb or quiet hours end (#1509).
+paused-summary-title = While notifications were paused
+paused-summary-mentions = { $count ->
+    [one] 1 mention
+   *[other] { $count } mentions
+}
+paused-summary-direct = { $count ->
+    [one] 1 direct message
+   *[other] { $count } direct messages
+}
+paused-summary-other = { $count ->
+    [one] 1 other message
+   *[other] { $count } other messages
+}
+paused-summary-two = { $first } and { $second }
+paused-summary-three = { $first }, { $second } and { $third }
+paused-summary-in = { $what } in { $count } channels

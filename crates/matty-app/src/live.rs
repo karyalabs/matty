@@ -203,6 +203,9 @@ pub struct Live {
     typing: Vec<(String, Instant)>,
     /// Who is typing a reply in the open thread, and since when (#137).
     thread_typing: Vec<(String, Instant)>,
+    /// Who is typing a message in each channel, open or not, and since
+    /// when: the sidebar's rows show it.
+    channel_typing: HashMap<String, Vec<(String, Instant)>>,
     /// A channel sync made ready (joined, created, a new direct message)
     /// that the sidebar has yet to show.
     ready: Option<String>,
@@ -291,6 +294,9 @@ impl UploadJob {
     }
 }
 
+/// Who is typing in each channel, by name.
+pub type TypingByChannel = HashMap<SharedString, Vec<SharedString>>;
+
 /// How long a typing notice lasts without another.
 pub const TYPING_FOR: Duration = Duration::from_secs(5);
 
@@ -348,6 +354,30 @@ pub type GroupsUpdate = (
     std::sync::Arc<[matty_api::models::Group]>,
     std::sync::Arc<[String]>,
 );
+
+/// A reaction to one of the user's posts, for the window to notify about.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReactionNotice {
+    /// Who reacted.
+    pub user_id: String,
+    /// Their name as the user shows names, if known.
+    pub name: Option<SharedString>,
+    /// The emoji, without colons.
+    pub emoji: String,
+    /// The post and where it is.
+    pub post_id: String,
+    pub channel_id: String,
+    pub root_id: String,
+    /// The post's text.
+    pub message: String,
+    /// The channel's name in the sidebar, if it is there.
+    pub channel_name: Option<SharedString>,
+    /// The channel is muted, desktop notifications are off for it or for
+    /// the account, or the user is out of office.
+    pub quiet: bool,
+    /// Collapsed reply threads are on: replies stay out of the channel.
+    pub collapsed_threads: bool,
+}
 
 /// What a change set means for the window.
 #[derive(Debug, Default, PartialEq)]
@@ -430,12 +460,18 @@ pub struct Update {
     pub typing: Option<Vec<SharedString>>,
     /// Who is typing a reply in the open thread now (#137).
     pub thread_typing: Option<Vec<SharedString>>,
+    /// Who is typing in each channel now, for the sidebar.
+    pub channel_typing: Option<TypingByChannel>,
     /// Messages waiting to send across every channel, failed ones left
     /// out, for the connection banner (#195).
     pub queued: Option<usize>,
     /// The user's own presence from the server, with when Do not disturb
     /// ends if the server said (#190).
     pub own_presence: Option<(Presence, Option<i64>)>,
+    /// People seen online in this change, for "Notify me when they're
+    /// online" (#1487). The minute's status poll repeats them, so an ask
+    /// held back by Do not disturb goes once it ends.
+    pub online: Vec<String>,
     /// A status the user set themselves is still on at sign-in.
     pub reset_status: Option<ResetStatus>,
     /// The user's own custom status and their recent ones, newest first,
@@ -468,6 +504,8 @@ pub struct Update {
     /// Someone else's post that just arrived, for the window to notify
     /// about if the policy says so (#141).
     pub arrived: Option<Arrival>,
+    /// Someone reacted to one of the user's posts (#1495).
+    pub reacted: Option<ReactionNotice>,
     /// The people in the open channel's posts, or its members once they
     /// loaded.
     pub profiles: Option<Vec<UserProfile>>,
@@ -484,6 +522,9 @@ pub struct Update {
     /// The teams the open group message may become a channel in, as
     /// (id, name).
     pub convert_teams: Option<Vec<(SharedString, SharedString)>>,
+    /// Jump to date's answer for the open channel: the post to go to, or
+    /// none when the days asked have no posts.
+    pub date_jump: Option<Option<SharedString>>,
     /// The files Channel files lists, when they came or changed (#208).
     pub channel_files: Option<Vec<crate::right_pane::FoundFile>>,
     /// The shown team's public channels, for Browse channels.
@@ -561,7 +602,7 @@ pub struct Update {
 
 /// A post that just arrived, with the preferences that decide whether it
 /// notifies. Only the window knows what is on screen, so it decides.
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Arrival {
     pub me: String,
     pub event: matty_notify::Event,
@@ -1063,6 +1104,7 @@ impl Live {
                 members: None,
                 typing: Vec::new(),
                 thread_typing: Vec::new(),
+                channel_typing: HashMap::new(),
                 ready: None,
                 search: None,
                 search_page: (0, false, false),
@@ -2098,6 +2140,25 @@ impl Live {
         self.names_of(&self.thread_typing)
     }
 
+    /// Who is typing in each channel, by name.
+    fn channel_typing_names(&self) -> TypingByChannel {
+        self.channel_typing
+            .iter()
+            .map(|(channel, typing)| (channel.clone().into(), self.names_of(typing)))
+            .collect()
+    }
+
+    /// `user_id` started or kept typing in `channel_id`.
+    fn note_typing(&mut self, channel_id: &str, user_id: &str, update: &mut Update) {
+        let typing = self
+            .channel_typing
+            .entry(channel_id.to_string())
+            .or_default();
+        typing.retain(|(id, _)| id != user_id);
+        typing.push((user_id.to_string(), Instant::now()));
+        update.channel_typing = Some(self.channel_typing_names());
+    }
+
     fn names_of(&self, typing: &[(String, Instant)]) -> Vec<SharedString> {
         typing
             .iter()
@@ -2231,15 +2292,26 @@ impl Live {
     pub fn expire_typing(
         &mut self,
         now: Instant,
-    ) -> (Option<Vec<SharedString>>, Option<Vec<SharedString>>) {
+    ) -> (
+        Option<Vec<SharedString>>,
+        Option<Vec<SharedString>>,
+        Option<TypingByChannel>,
+    ) {
         let fresh =
             |(_, since): &(String, Instant)| now.saturating_duration_since(*since) < TYPING_FOR;
         let (channel, thread) = (self.typing.len(), self.thread_typing.len());
         self.typing.retain(fresh);
         self.thread_typing.retain(fresh);
+        let elsewhere: usize = self.channel_typing.values().map(Vec::len).sum();
+        for typing in self.channel_typing.values_mut() {
+            typing.retain(fresh);
+        }
+        self.channel_typing.retain(|_, typing| !typing.is_empty());
+        let left: usize = self.channel_typing.values().map(Vec::len).sum();
         (
             (self.typing.len() != channel).then(|| self.typing_names()),
             (self.thread_typing.len() != thread).then(|| self.thread_typing_names()),
+            (left != elsewhere).then(|| self.channel_typing_names()),
         )
     }
 
@@ -2602,6 +2674,11 @@ impl Live {
         self.send(Command::OpenThread {
             root_id: root_id.to_owned(),
         });
+    }
+
+    /// Whether the user reads with collapsed reply threads.
+    pub fn threads_collapsed(&self) -> bool {
+        self.threads_on.unwrap_or(false)
     }
 
     /// The right pane moved on from the thread.
@@ -3286,6 +3363,16 @@ impl Live {
             .map(|user| self.profile(user))
     }
 
+    /// Someone's presence, once sync has it.
+    pub fn presence_of(&self, user_id: &str) -> Option<Presence> {
+        self.presence.get(user_id).copied()
+    }
+
+    /// The profile of someone sync has, by id.
+    pub fn profile_by_id(&self, user_id: &str) -> Option<UserProfile> {
+        self.users.get(user_id).map(|user| self.profile(user))
+    }
+
     /// The profile for a user sync found.
     pub fn user_profile(&self, user: &User) -> UserProfile {
         self.profile(user)
@@ -3429,7 +3516,7 @@ impl Live {
     }
 
     pub fn is_typing(&self) -> bool {
-        !self.typing.is_empty() || !self.thread_typing.is_empty()
+        !self.typing.is_empty() || !self.thread_typing.is_empty() || !self.channel_typing.is_empty()
     }
 
     fn is_open(&self, channel_id: &str) -> bool {
@@ -3531,6 +3618,9 @@ impl Live {
                     if before.unwrap_or(Presence::Offline) != now {
                         changed.insert(status.user_id.as_str());
                     }
+                    if now == Presence::Online {
+                        update.online.push(status.user_id.clone());
+                    }
                     if status.user_id == self.me.0 {
                         self.out_of_office = status.status == "ooo";
                         let end = (status.dnd_end_time > 0).then_some(status.dnd_end_time);
@@ -3572,9 +3662,28 @@ impl Live {
                     .filter(|channel| channel.delete_at != 0)
                     .map(|channel| (channel.id.clone(), archived_row(channel)))
                     .collect();
+                // When the user last opened each channel they are in, for
+                // "Not opened lately" (#1514).
+                let viewed: std::collections::HashMap<&str, (i64, bool)> = self
+                    .sections
+                    .values()
+                    .flat_map(|sections| sections.iter())
+                    .flat_map(|section| &section.channels)
+                    .map(|channel| (channel.id.as_str(), (channel.last_viewed_at, channel.muted)))
+                    .collect();
                 let mut rows: Vec<_> = channels
                     .iter()
                     .map(|channel| crate::directory::DirectoryChannel {
+                        // Never opened counts only for a channel that has
+                        // been around as long as "lately" lasts.
+                        last_viewed_at: viewed.get(channel.id.as_str()).map(|seen| seen.0).filter(
+                            |&seen| {
+                                seen > 0
+                                    || crate::channel::now_ms() - channel.create_at
+                                        >= crate::directory::STALE_AFTER_MS
+                            },
+                        ),
+                        muted: viewed.get(channel.id.as_str()).is_some_and(|seen| seen.1),
                         id: channel.id.clone().into(),
                         name: channel.display_name.clone().into(),
                         purpose: (!channel.purpose.trim().is_empty())
@@ -4451,6 +4560,13 @@ impl Live {
                     group_synced: team.group_constrained,
                 });
             }
+            ChangeSet::DateJump {
+                channel_id,
+                post_id,
+                ..
+            } if self.is_open(channel_id) => {
+                update.date_jump = Some(post_id.as_deref().map(SharedString::from));
+            }
             ChangeSet::CommonTeams {
                 channel_id,
                 team_ids,
@@ -4490,6 +4606,7 @@ impl Live {
                 self.typing.retain(|(id, _)| id != user_id);
                 self.typing.push((user_id.clone(), Instant::now()));
                 update.typing = Some(self.typing_names());
+                self.note_typing(channel_id, user_id, &mut update);
             }
             ChangeSet::Typing {
                 user_id, parent_id, ..
@@ -4503,6 +4620,13 @@ impl Live {
                 self.thread_typing.retain(|(id, _)| id != user_id);
                 self.thread_typing.push((user_id.clone(), Instant::now()));
                 update.thread_typing = Some(self.thread_typing_names());
+            }
+            ChangeSet::Typing {
+                user_id,
+                channel_id,
+                parent_id,
+            } if parent_id.is_empty() && *user_id != self.me.0 => {
+                self.note_typing(channel_id, user_id, &mut update);
             }
             ChangeSet::Outbox { channel_id, sends } => {
                 let waiting = sends
@@ -4543,6 +4667,18 @@ impl Live {
                         channel_id: channel_id.clone(),
                     }));
                 }
+                // Someone who just posted has stopped typing.
+                if let (Some(newest), Some(typing)) = (
+                    posts.last(),
+                    self.channel_typing.get_mut(channel_id.as_str()),
+                ) {
+                    let before = typing.len();
+                    typing.retain(|(id, _)| *id != newest.user_id);
+                    if typing.len() != before {
+                        self.channel_typing.retain(|_, typing| !typing.is_empty());
+                        update.channel_typing = Some(self.channel_typing_names());
+                    }
+                }
                 if self
                     .open
                     .as_ref()
@@ -4572,6 +4708,28 @@ impl Live {
                 let mut arrival = Arrival::new(arrived, &self.me.0, &self.prefs);
                 arrival.out_of_office = self.out_of_office;
                 update.arrived = Some(arrival);
+            }
+            ChangeSet::Reacted(reacted) => {
+                let prefs = matty_notify::ChannelPrefs::from_props(&reacted.channel_props);
+                let post = &reacted.post;
+                update.reacted = Some(ReactionNotice {
+                    user_id: reacted.reaction.user_id.clone(),
+                    name: self
+                        .profile_by_id(&reacted.reaction.user_id)
+                        .map(|profile| profile.display_name),
+                    emoji: reacted.reaction.emoji_name.clone(),
+                    post_id: post.id.clone(),
+                    channel_id: post.channel_id.clone(),
+                    root_id: post.root_id.clone(),
+                    message: post.message.clone(),
+                    channel_name: self.channel_name(&post.channel_id),
+                    quiet: prefs.muted
+                        || prefs.desktop == Some(matty_notify::Level::None)
+                        || (prefs.desktop.is_none()
+                            && self.prefs.desktop == matty_notify::Level::None)
+                        || self.out_of_office,
+                    collapsed_threads: self.threads_on.unwrap_or(false),
+                });
             }
             ChangeSet::Me(user) => {
                 self.avatars.learn(&user.id, user.last_picture_update);
@@ -6817,6 +6975,22 @@ mod tests {
     }
 
     #[test]
+    fn being_online_is_reported_each_time() {
+        let mut live = live();
+        let status = |status: &str| {
+            ChangeSet::Presence(Arc::from(vec![Status {
+                user_id: "grace".into(),
+                status: status.into(),
+                ..Status::default()
+            }]))
+        };
+        assert!(live.apply(&status("away")).online.is_empty());
+        assert_eq!(live.apply(&status("online")).online, vec!["grace"]);
+        // The minute's poll repeats it.
+        assert_eq!(live.apply(&status("online")).online, vec!["grace"]);
+    }
+
+    #[test]
     fn network_failures_show_the_banner_and_never_a_dialog() {
         let mut live = live();
         // The account could not load because the network is down.
@@ -7829,11 +8003,20 @@ mod tests {
             Some(vec!["ada".into()])
         );
         assert_eq!(live.apply(&typing("me", "c1")).typing, None);
-        assert_eq!(live.apply(&typing("bob", "c2")).typing, None);
-        assert_eq!(live.expire_typing(Instant::now()), (None, None));
+        let elsewhere = live.apply(&typing("bob", "c2"));
+        assert_eq!(elsewhere.typing, None);
+        // The sidebar hears of every channel, the open one too.
+        assert_eq!(
+            elsewhere.channel_typing,
+            Some(HashMap::from([
+                ("c1".into(), vec!["ada".into()]),
+                ("c2".into(), vec!["Someone".into()]),
+            ]))
+        );
+        assert_eq!(live.expire_typing(Instant::now()), (None, None, None));
         assert_eq!(
             live.expire_typing(Instant::now() + TYPING_FOR),
-            (Some(Vec::new()), None)
+            (Some(Vec::new()), None, Some(HashMap::new()))
         );
         assert!(!live.is_typing());
     }
@@ -7858,8 +8041,8 @@ mod tests {
         assert_eq!(live.apply(&reply("me", "r1")).thread_typing, None);
         assert!(live.is_typing());
         assert_eq!(
-            live.expire_typing(Instant::now() + TYPING_FOR),
-            (None, Some(Vec::new()))
+            live.expire_typing(Instant::now() + TYPING_FOR).1,
+            Some(Vec::new())
         );
         live.apply(&reply("ada", "r1"));
         live.close_thread();

@@ -75,3 +75,12 @@ threads-ago-years = { $count ->
     [one] last year
    *[other] { $count } years ago
 }
+# Filtering the list by text (#1510).
+threads-filter-placeholder = Filter threads
+threads-filter-clear = Clear filter
+threads-no-match = No threads match
+threads-filter-loaded = { $count ->
+    [one] Only the thread loaded so far is filtered.
+   *[other] Only the { $count } threads loaded so far are filtered.
+}
+threads-filter-load-more = Load more threads

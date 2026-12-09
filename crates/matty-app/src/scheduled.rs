@@ -87,12 +87,44 @@ pub struct Preset {
     pub at: i64,
 }
 
-/// The menu's ready-made times, as the web app offers them: tomorrow at
-/// 9:00, and next Monday at 9:00 unless that is tomorrow.
+/// The menu's ready-made times: same-day ones first (#1518): in an hour,
+/// rounded up to five minutes, and today at 13:00 and 17:00 while those
+/// are at least half an hour away; then, as the web app offers them,
+/// tomorrow at 9:00, and next Monday at 9:00 unless that is tomorrow.
 pub fn presets(now: &Zoned, clock: ClockFormat) -> Vec<Preset> {
     let nine = clock.format(9 * 60);
     let today = now.date();
     let mut presets = Vec::new();
+    let now_ms = now.timestamp().as_millisecond();
+    const FIVE_MINUTES: i64 = 5 * 60 * 1000;
+    let hour = (now_ms + 60 * 60 * 1000 + FIVE_MINUTES - 1) / FIVE_MINUTES * FIVE_MINUTES;
+    if let Some((day, _, time)) = when(hour, now, clock) {
+        presets.push(Preset {
+            id: "hour",
+            label: if day == "today" {
+                t!("schedule-preset-hour", time = time)
+            } else {
+                t!(
+                    "schedule-preset-hour",
+                    time = when_label(hour, now, clock).to_string()
+                )
+            },
+            at: hour,
+        });
+    }
+    for (id, minutes) in [("today-13", 13 * 60), ("today-17", 17 * 60)] {
+        if let Some(at) = dnd::local_end(today, minutes, now.time_zone())
+            && at * 1000 - now_ms >= 30 * 60 * 1000
+            // An hour from now already says it.
+            && at * 1000 != hour
+        {
+            presets.push(Preset {
+                id,
+                label: t!("schedule-preset-today", time = clock.format(minutes)),
+                at: at * 1000,
+            });
+        }
+    }
     let tomorrow = today.tomorrow().ok();
     if let Some(date) = tomorrow
         && let Some(at) = dnd::local_end(date, 9 * 60, now.time_zone())
@@ -925,7 +957,16 @@ mod tests {
         let now = zoned("2026-11-04T15:00:00+00:00[UTC]");
         let offered = presets(&now, ClockFormat::TwentyFourHour);
         let labels: Vec<&str> = offered.iter().map(|p| p.label.as_ref()).collect();
-        assert_eq!(labels, ["Tomorrow at 09:00", "Monday at 09:00"]);
+        assert_eq!(
+            labels,
+            [
+                "In 1 hour (16:00)",
+                "Today at 17:00",
+                "Tomorrow at 09:00",
+                "Monday at 09:00"
+            ]
+        );
+        let offered = &offered[2..];
         assert_eq!(
             offered[0].at,
             zoned("2026-11-05T09:00:00+00:00[UTC]")
@@ -940,14 +981,45 @@ mod tests {
         );
         // On a Sunday, Monday is tomorrow: offered once.
         let sunday = zoned("2026-11-08T15:00:00+00:00[UTC]");
-        assert_eq!(presets(&sunday, ClockFormat::TwentyFourHour).len(), 1);
+        assert_eq!(presets(&sunday, ClockFormat::TwentyFourHour).len(), 3);
         // On a Monday, the Monday offered is a week away.
         let monday = zoned("2026-11-09T15:00:00+00:00[UTC]");
         let labels: Vec<_> = presets(&monday, ClockFormat::TwentyFourHour)
             .into_iter()
+            .skip(2)
             .map(|preset| preset.label)
             .collect();
         assert_eq!(labels, ["Tomorrow at 09:00", "Next Monday at 09:00"]);
+    }
+
+    #[test]
+    fn same_day_presets_come_while_they_are_ahead() {
+        let labels = |at: &str| -> Vec<String> {
+            presets(&zoned(at), ClockFormat::TwentyFourHour)
+                .into_iter()
+                .map(|preset| preset.label.to_string())
+                .filter(|label| !label.starts_with("Tomorrow") && !label.starts_with("Monday"))
+                .collect()
+        };
+        // In an hour rounds up to five minutes.
+        assert_eq!(
+            labels("2026-11-04T09:02:00+00:00[UTC]"),
+            ["In 1 hour (10:05)", "Today at 13:00", "Today at 17:00"]
+        );
+        // 13:00 is under half an hour away; 17:00 is an hour away anyway.
+        assert_eq!(
+            labels("2026-11-04T12:40:00+00:00[UTC]"),
+            ["In 1 hour (13:40)", "Today at 17:00"]
+        );
+        assert_eq!(
+            labels("2026-11-04T16:00:00+00:00[UTC]"),
+            ["In 1 hour (17:00)"]
+        );
+        // Late at night, an hour from now is tomorrow.
+        assert_eq!(
+            labels("2026-11-04T23:30:00+00:00[UTC]"),
+            ["In 1 hour (Tomorrow at 00:30)"]
+        );
     }
 
     #[test]

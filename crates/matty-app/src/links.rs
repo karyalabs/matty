@@ -362,6 +362,8 @@ struct SourceCache {
     formatting: bool,
     /// Whether the sources were made with emoticons as emoji.
     emoticons: bool,
+    /// The issue-key rules the sources were made with (#1507).
+    rules: Vec<crate::settings::LinkRule>,
     sources: std::collections::HashMap<SharedString, SharedString>,
 }
 
@@ -534,17 +536,23 @@ fn cached_source(body: &SharedString, cx: &App) -> SharedString {
             let settings = store.read(cx).get();
             (settings.formatting, settings.emoticons)
         });
+    let store = crate::settings::SettingsStore::try_global(cx);
+    let rules = store
+        .as_ref()
+        .map_or(&[][..], |store| store.read(cx).get().link_rules.as_slice());
     SOURCES.with_borrow_mut(|cache| {
         if cache.emoji != emoji
             || cache.channels != channels
             || cache.formatting != formatting
             || cache.emoticons != emoticons
+            || cache.rules != rules
             || cache.sources.len() >= SOURCE_CACHE_LIMIT
         {
             cache.emoji = emoji;
             cache.channels = channels;
             cache.formatting = formatting;
             cache.emoticons = emoticons;
+            cache.rules = rules.to_vec();
             cache.sources.clear();
         }
         if let Some(source) = cache.sources.get(body) {
@@ -552,7 +560,7 @@ fn cached_source(body: &SharedString, cx: &App) -> SharedString {
         }
         let is_custom = |name: &str| custom.is_some_and(|known| known.contains(name));
         let source: SharedString = if formatting {
-            let source = body_source(body, emoticons, &is_custom);
+            let source = body_source_with(body, emoticons, &is_custom, rules);
             match channel_names {
                 Some(names) => names.label(&source),
                 None => source,
@@ -620,7 +628,7 @@ pub fn markdown_body(
     let is_custom = |name: &str| custom.is_some_and(|known| known.contains(name));
     let emoticons = crate::settings::SettingsStore::try_global(cx)
         .is_none_or(|store| store.read(cx).get().emoticons);
-    let source = body_source(body, emoticons, &is_custom);
+    let source = body_source_with(body, emoticons, &is_custom, &link_rules(cx));
     let source = match cx.try_global::<ChannelNames>() {
         Some(names) => names.label(&source),
         None => source,
@@ -771,6 +779,18 @@ pub(crate) fn link_destination(url: &str) -> SharedString {
     format!("{head}…{tail}").into()
 }
 
+#[cfg(test)]
+fn body_source(body: &str, emoticons: bool, is_custom: &dyn Fn(&str) -> bool) -> String {
+    body_source_with(body, emoticons, is_custom, &[])
+}
+
+/// The issue-key rules (#1507) set on this computer.
+fn link_rules(cx: &App) -> std::rc::Rc<[crate::settings::LinkRule]> {
+    crate::settings::SettingsStore::try_global(cx)
+        .map(|store| store.read(cx).get().link_rules.as_slice().into())
+        .unwrap_or_else(|| std::rc::Rc::from([]))
+}
+
 /// `body` with its entities as links, read the way Mattermost shows it:
 /// each typed line break stays a line break, and a code fence with text
 /// after it (```` ``` #783 ````) closes an otherwise unclosed block, and
@@ -778,7 +798,13 @@ pub(crate) fn link_destination(url: &str) -> SharedString {
 /// clients send emoji as `:name:` text (#677): system ones become their
 /// glyph, the custom ones `is_custom` knows an image, and unknown names
 /// stay text. With `emoticons`, `:)` and the like show as emoji too.
-fn body_source(body: &str, emoticons: bool, is_custom: &dyn Fn(&str) -> bool) -> String {
+/// Issue keys link by `rules` (#1507).
+fn body_source_with(
+    body: &str,
+    emoticons: bool,
+    is_custom: &dyn Fn(&str) -> bool,
+    rules: &[crate::settings::LinkRule],
+) -> String {
     let body = matty_markdown::close_fences_with_trailing_text(body);
     let (body, _) = matty_markdown::image_dimensions(&body);
     let body = if emoticons {
@@ -792,6 +818,15 @@ fn body_source(body: &str, emoticons: bool, is_custom: &dyn Fn(&str) -> bool) ->
         &|name| crate::emoji::lookup(name).is_some() || is_custom(name),
         &|name| crate::emoji::lookup(name).map(str::to_owned),
     );
+    let linked = if rules.is_empty() {
+        linked
+    } else {
+        let rules: Vec<(&str, &str)> = rules
+            .iter()
+            .map(|rule| (rule.prefix.as_str(), rule.url.as_str()))
+            .collect();
+        matty_markdown::link_keys_in_source(&linked, &rules)
+    };
     matty_markdown::hard_line_breaks(&linked)
 }
 

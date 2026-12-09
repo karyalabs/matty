@@ -208,6 +208,160 @@ fn channel_wide_in(text: &str) -> bool {
     })
 }
 
+/// `s/old/new/` (#1501): the text to find and its replacement, when the
+/// whole message is one such line with something to find. A path like
+/// `s/foo/bar/baz` or a message with more in it is plain text.
+pub(crate) fn substitution(text: &str) -> Option<(&str, &str)> {
+    let text = text.trim();
+    if text.contains('\n') {
+        return None;
+    }
+    let inner = text.strip_prefix("s/")?.strip_suffix('/')?;
+    let (old, new) = inner.split_once('/')?;
+    (!old.is_empty() && !new.contains('/')).then_some((old, new))
+}
+
+/// `body` with the first `old` replaced by `new`, if it holds `old` and
+/// something is left.
+pub(crate) fn substituted(body: &str, old: &str, new: &str) -> Option<String> {
+    let changed = body.replacen(old, new, 1);
+    (body.contains(old) && !changed.trim().is_empty()).then_some(changed)
+}
+
+/// Credentials people paste by mistake (#1504): private keys and the
+/// token shapes of AWS, GitHub, Slack, Stripe, Google and JWTs. Unlike the
+/// attachment check this looks inside code too, where keys get pasted.
+static SECRET: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+    regex::Regex::new(
+        r"(?x)
+        -----BEGIN\ [A-Z\ ]*PRIVATE\ KEY(?:\ BLOCK)?-----
+        | \b(?:AKIA|ASIA)[0-9A-Z]{16}\b
+        | \bgh[pousr]_[A-Za-z0-9]{36,}\b
+        | \bgithub_pat_[A-Za-z0-9_]{22,}
+        | \bxox[abprs]-[A-Za-z0-9-]{10,}
+        | \b[sr]k_live_[A-Za-z0-9]{16,}
+        | \bAIza[0-9A-Za-z_-]{35}
+        | \beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}
+        ",
+    )
+    .expect("valid secret pattern")
+});
+
+/// Whether `text` looks like it holds a secret (#1504).
+pub(crate) fn mentions_secret(text: &str) -> bool {
+    SECRET.is_match(text)
+}
+
+/// A question asked before a message goes (#1492, #1504): its title,
+/// what it says, and its two buttons.
+pub(crate) struct CheckTexts {
+    pub title: SharedString,
+    pub description: SharedString,
+    pub back: SharedString,
+    pub send: SharedString,
+}
+
+impl CheckTexts {
+    pub(crate) fn no_file() -> Self {
+        use crate::t;
+        Self {
+            title: t!("chan-no-file-title"),
+            description: t!("chan-no-file-description"),
+            back: t!("chan-no-file-back"),
+            send: t!("chan-no-file-send"),
+        }
+    }
+
+    pub(crate) fn secret() -> Self {
+        use crate::t;
+        Self {
+            title: t!("chan-secret-title"),
+            description: t!("chan-secret-description"),
+            back: t!("chan-no-file-back"),
+            send: t!("chan-no-file-send"),
+        }
+    }
+}
+
+/// The dialog for a question asked before a message goes; the caller
+/// says what OK does. `prefix` scopes its element ids.
+pub(crate) fn check_dialog(
+    prefix: &str,
+    handle: &crate::ui::dialog::DialogHandle,
+    texts: CheckTexts,
+    window: &mut Window,
+    cx: &mut gpui_kit::App,
+) -> crate::ui::alert_dialog::AlertDialog {
+    use crate::ui::{
+        alert_dialog::{alert_dialog, alert_dialog_action, alert_dialog_cancel},
+        button::ButtonVariant,
+        dialog::{dialog_description, dialog_popup, dialog_title},
+        theme::UiTheme,
+    };
+    use gpui_kit::{ElementId, ParentElement as _, Styled as _, div};
+    let id = |part: &str| ElementId::Name(format!("{prefix}.{part}").into());
+    let theme = UiTheme::read(cx).clone();
+    let popup = dialog_popup(id("popup"), texts.title.clone(), cx)
+        .child(dialog_title(id("title"), cx).child(texts.title))
+        .child(dialog_description(id("description"), cx).child(texts.description))
+        .child(
+            div()
+                .flex()
+                .justify_end()
+                .gap(theme.space(2.))
+                .pt(theme.space(2.))
+                .child(
+                    alert_dialog_cancel(id("cancel"))
+                        .variant(ButtonVariant::Outline)
+                        .label(texts.back),
+                )
+                .child(alert_dialog_action(id("confirm")).label(texts.send)),
+        );
+    alert_dialog(
+        ElementId::Name(prefix.to_string().into()),
+        handle,
+        popup,
+        window,
+        cx,
+    )
+}
+
+/// Whether `text` says a file is attached (#1492), as Gmail's check
+/// does: "attached", "attachment(s)" or "attaching" outside quotes and
+/// code. English only.
+pub(crate) fn mentions_attachment(text: &str) -> bool {
+    let mut fence: Option<&str> = None;
+    text.lines().any(|line| {
+        let trimmed = line.trim_start();
+        if let Some(mark) = ["```", "~~~"].into_iter().find(|m| trimmed.starts_with(m)) {
+            match fence {
+                Some(open) if open == mark => fence = None,
+                Some(_) => {}
+                // A fence closed on its own line holds no prose.
+                None if trimmed.len() > 3 && trimmed[3..].contains(mark) => {}
+                None => fence = Some(mark),
+            }
+            return false;
+        }
+        if fence.is_some() || trimmed.starts_with('>') || line.starts_with("    ") {
+            return false;
+        }
+        // Inline code spans: every other piece between backticks. Links
+        // name their own paths (".../attachments/1").
+        line.split('`').step_by(2).any(|prose| {
+            prose
+                .split_whitespace()
+                .filter(|token| !token.contains("://") && !token.starts_with("www."))
+                .flat_map(|token| token.split(|c: char| !c.is_alphanumeric()))
+                .any(|word| {
+                    ["attached", "attachment", "attachments", "attaching"]
+                        .iter()
+                        .any(|keyword| word.eq_ignore_ascii_case(keyword))
+                })
+        })
+    })
+}
+
 impl ChannelView {
     /// Whether sending `text` here first asks "Notify everyone?" (#960),
     /// or, as the web app does, before a mention of groups with more than
@@ -430,6 +584,61 @@ impl ChannelView {
             },
         )
     }
+    /// "Send without a file?" (#1492): the message mentions an
+    /// attachment and the tray is empty.
+    pub(super) fn no_attachment_dialog(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl gpui_kit::IntoElement + use<> {
+        let view = cx.entity().downgrade();
+        check_dialog(
+            "channel.no-file",
+            &self.no_attachment,
+            CheckTexts::no_file(),
+            window,
+            cx,
+        )
+        .on_ok(move |_, window, cx| {
+            view.update(cx, |this, cx| {
+                if let Some(text) = this.held_send.take() {
+                    this.send_checked(text, window, cx);
+                }
+            })
+            .ok();
+            true
+        })
+    }
+
+    /// "This looks like a secret" (#1504): sends past it to the
+    /// attachment check, or schedules the message held for it.
+    pub(super) fn secret_dialog(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl gpui_kit::IntoElement + use<> {
+        let view = cx.entity().downgrade();
+        check_dialog(
+            "channel.secret",
+            &self.secret_check,
+            CheckTexts::secret(),
+            window,
+            cx,
+        )
+        .on_ok(move |_, window, cx| {
+            view.update(cx, |this, cx| match this.held_schedule.take() {
+                Some(at) => this.schedule_unchecked(at, window, cx),
+                None => {
+                    if let Some(text) = this.held_send.take() {
+                        this.send_past_secret(text, window, cx);
+                    }
+                }
+            })
+            .ok();
+            true
+        })
+    }
+
     /// The priority the next post goes with, as sync sends it.
     pub(super) fn take_priority(
         &mut self,
@@ -583,6 +792,36 @@ impl ChannelView {
         )
     }
 
+    /// The composer's saved replies button: its menu puts a reply at the
+    /// cursor or saves what the composer holds as one.
+    pub(super) fn saved_replies_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let view = cx.entity().downgrade();
+        crate::saved_replies::composer_button(
+            "composer.saved-replies",
+            move |at, window, cx| {
+                view.update(cx, |this, cx| {
+                    let draft = this.composer.read(cx).value(cx);
+                    let composer = this.composer.downgrade();
+                    let items = crate::saved_replies::menu_items(
+                        &draft,
+                        move |text, window, cx| {
+                            composer
+                                .update(cx, |composer, cx| {
+                                    composer.insert(&text, window, cx);
+                                    composer.focus(window, cx);
+                                })
+                                .ok();
+                        },
+                        cx,
+                    );
+                    this.open_menu(items, at, window, cx);
+                })
+                .ok();
+            },
+            cx,
+        )
+    }
+
     /// "Message scheduled for …" or "2 scheduled messages in this channel"
     /// above the composer, with See all.
     pub(super) fn scheduled_hint(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -614,6 +853,27 @@ impl ChannelView {
     /// send does. Blank text, text over the limit, or files still
     /// uploading stay in the composer.
     pub(super) fn schedule(&mut self, at: i64, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.composer.read(cx).value(cx);
+        if crate::settings::SettingsStore::global(cx)
+            .read(cx)
+            .get()
+            .secret_check
+            && mentions_secret(&text)
+        {
+            self.held_schedule = Some(at);
+            self.secret_check.open(window, cx);
+            return;
+        }
+        self.schedule_unchecked(at, window, cx);
+    }
+
+    /// Schedules the composer's message past the secret check (#1504).
+    pub(super) fn schedule_unchecked(
+        &mut self,
+        at: i64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.refused_offline("schedule message", cx) {
             return;
         }
@@ -655,6 +915,51 @@ impl ChannelView {
 mod tests {
 
     #[test]
+    fn secrets_are_caught_in_code_too() {
+        let fake = |head: &str, len: usize| {
+            format!(
+                "{head}{}",
+                "A1b2".repeat(len).get(..len).unwrap_or_default()
+            )
+        };
+        assert!(mentions_secret(
+            "```\n-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n```"
+        ));
+        assert!(mentions_secret("-----BEGIN RSA PRIVATE KEY-----"));
+        assert!(mentions_secret("key `AKIAIOSFODNN7EXAMPLE` here"));
+        assert!(mentions_secret(&fake("ghp_", 36)));
+        assert!(mentions_secret(&fake("github_pat_", 30)));
+        assert!(mentions_secret(&fake("xoxb-", 24)));
+        assert!(mentions_secret(&fake("sk_live_", 24)));
+        assert!(mentions_secret(&fake("AIza", 35)));
+        assert!(mentions_secret(
+            "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U"
+        ));
+        assert!(!mentions_secret("-----BEGIN PUBLIC KEY-----"));
+        assert!(!mentions_secret("the ghp_ prefix marks GitHub tokens"));
+        assert!(!mentions_secret("AKIA is how AWS keys start"));
+        assert!(!mentions_secret("sk_test_1234567890abcdefghij"));
+    }
+
+    #[test]
+    fn substitution_takes_one_whole_line_only() {
+        assert_eq!(substitution("s/teh/the/"), Some(("teh", "the")));
+        assert_eq!(substitution(" s/ teh/ the/ "), Some((" teh", " the")));
+        assert_eq!(substitution("s/typo//"), Some(("typo", "")));
+        assert_eq!(substitution("s//x/"), None);
+        assert_eq!(substitution("s/foo/bar/baz"), None);
+        assert_eq!(substitution("s/a/b/c/"), None);
+        assert_eq!(substitution("see s/a/b/"), None);
+        assert_eq!(substitution("s/a/b/\nmore"), None);
+        assert_eq!(
+            substituted("teh cat teh", "teh", "the").as_deref(),
+            Some("the cat teh")
+        );
+        assert_eq!(substituted("hello", "bye", "x"), None);
+        assert_eq!(substituted("hello", "hello", ""), None);
+    }
+
+    #[test]
     fn channel_wide_mentions_outside_code_only() {
         assert!(mentions_channel_wide("@channel lunch is here"));
         assert!(mentions_channel_wide("heads up @HERE."));
@@ -689,6 +994,24 @@ mod tests {
         );
     }
     use super::*;
+
+    #[test]
+    fn a_mention_of_an_attachment_is_caught_outside_quotes_and_code() {
+        assert!(mentions_attachment("Notes attached."));
+        assert!(mentions_attachment("See the Attachment, thanks"));
+        assert!(mentions_attachment("Hi\nI'm attaching the log"));
+        assert!(!mentions_attachment("> attached below"));
+        assert!(!mentions_attachment("run `ls attached`"));
+        assert!(!mentions_attachment("```\nattached\n```"));
+        assert!(!mentions_attachment("unattached reattached"));
+        assert!(!mentions_attachment("No files here"));
+        assert!(!mentions_attachment(
+            "See https://x.test/files/attached.png"
+        ));
+        assert!(!mentions_attachment("~~~\nattached\n~~~"));
+        assert!(!mentions_attachment("    attached = true"));
+        assert!(mentions_attachment("```x```\nlog attached"));
+    }
     use crate::priority::Level;
     use std::{cell::RefCell, rc::Rc};
 
