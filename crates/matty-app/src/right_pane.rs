@@ -4121,12 +4121,6 @@ impl RightPaneView {
                         text: plain_text(&post.body),
                     },
                 ),
-                rec("mention-thread", t!("pane-mention-thread"), {
-                    let view = view.clone();
-                    Rc::new(move |_, cx| {
-                        view.update(cx, |this, cx| this.mention_everyone(cx)).ok();
-                    })
-                }),
                 MenuItem::submenu(
                     "thread.context.copy-thread",
                     t!("pane-copy-thread"),
@@ -4175,6 +4169,20 @@ impl RightPaneView {
                 ),
                 MenuItem::separator(),
             ]);
+            // Only where the reply box shows: the names go into it.
+            if quote {
+                let view = view.clone();
+                items.insert(
+                    items.len() - 1,
+                    rec(
+                        "mention-thread",
+                        t!("pane-mention-thread"),
+                        Rc::new(move |_, cx| {
+                            view.update(cx, |this, cx| this.mention_everyone(cx)).ok();
+                        }),
+                    ),
+                );
+            }
         }
         if post.status == PostStatus::Failed {
             let (retry_view, retry_id) = (view.clone(), post.id.clone());

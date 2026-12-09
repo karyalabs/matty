@@ -2951,15 +2951,10 @@ impl Live {
         root: &matty_api::models::Post,
         replies: &[matty_api::models::Post],
     ) -> Vec<SharedString> {
-        let text = crate::channel::plain_text(&root.message);
+        // Code notifies nobody.
+        let text = matty_notify::mention::without_code(&root.message);
         let mut waiting: Vec<SharedString> = Vec::new();
-        for word in text.split(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | '(' | ')')) {
-            let Some(name) = word.strip_prefix('@') else {
-                continue;
-            };
-            let name = name
-                .trim_end_matches(|c: char| !c.is_alphanumeric())
-                .to_lowercase();
+        for name in mention_names(&text) {
             let Some(user) = self.users.values().find(|user| user.username == name) else {
                 continue;
             };
@@ -5923,8 +5918,43 @@ fn archived_row(channel: &Channel) -> ChannelRow {
         .handle(channel.name.clone())
 }
 
+/// The usernames `text` @mentions, lowercase, in order: a username's
+/// letters, digits, `.`, `_` and `-`, so "@ada's" and "@ada/@grace" find
+/// their names, without a sentence's closing full stop.
+fn mention_names(text: &str) -> Vec<String> {
+    let mut names = Vec::new();
+    let mut rest = text;
+    while let Some(at) = rest.find('@') {
+        let after = &rest[at + 1..];
+        let end = after
+            .find(|c: char| !(c.is_alphanumeric() || matches!(c, '.' | '_' | '-')))
+            .unwrap_or(after.len());
+        let name = after[..end]
+            .trim_end_matches(['.', '_', '-'])
+            .to_lowercase();
+        // An email address's @ follows a letter: not a mention.
+        let starts_word = rest[..at]
+            .chars()
+            .next_back()
+            .is_none_or(|c| !c.is_alphanumeric());
+        if starts_word && !name.is_empty() && !names.contains(&name) {
+            names.push(name);
+        }
+        rest = &after[end..];
+    }
+    names
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn mention_names_finds_usernames_in_text() {
+        assert_eq!(
+            super::mention_names("@ada's draft, cc @grace.hopper/@ken-t. Mail a@b.c"),
+            ["ada", "grace.hopper", "ken-t"]
+        );
+    }
+
     use super::*;
 
     #[test]

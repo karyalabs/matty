@@ -1975,9 +1975,11 @@ impl PopOutView {
                     return;
                 };
                 match crate::main_window::thread_mentions(live, ids) {
-                    Some(text) => {
+                    Some((text, cut)) => {
                         pane.update(cx, |pane, cx| pane.append_to_reply(&text, window, cx));
-                        if *partial {
+                        if cut {
+                            self.toast("channel-notice", t!("notice-mention-cut"), cx);
+                        } else if *partial {
                             self.toast("channel-notice", t!("notice-mention-loaded"), cx);
                         }
                     }

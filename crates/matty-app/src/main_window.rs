@@ -5473,9 +5473,13 @@ impl MainWindow {
                     return;
                 };
                 let notice = match thread_mentions(live, ids) {
-                    Some(text) => {
+                    Some((text, cut)) => {
                         pane.update(cx, |pane, cx| pane.append_to_reply(&text, window, cx));
-                        partial.then(|| crate::t!("notice-mention-loaded"))
+                        if cut {
+                            Some(crate::t!("notice-mention-cut"))
+                        } else {
+                            partial.then(|| crate::t!("notice-mention-loaded"))
+                        }
                     }
                     None => Some(crate::t!("notice-mention-nobody")),
                 };
@@ -9366,7 +9370,8 @@ enum Listing {
 /// "@ada @grace" for the people in `ids` who can be mentioned: not the
 /// user, a bot or someone deactivated; at most 20, below the size that
 /// asks before notifying many people. `None` when nobody is left.
-pub(crate) fn thread_mentions(live: &Live, ids: &[SharedString]) -> Option<String> {
+pub(crate) fn thread_mentions(live: &Live, ids: &[SharedString]) -> Option<(String, bool)> {
+    const MAX: usize = 20;
     let me = live.me_user().map(|me| me.id.clone()).unwrap_or_default();
     let names: Vec<String> = ids
         .iter()
@@ -9374,9 +9379,9 @@ pub(crate) fn thread_mentions(live: &Live, ids: &[SharedString]) -> Option<Strin
         .filter_map(|id| live.user(id))
         .filter(|user| !user.is_bot && user.delete_at == 0)
         .map(|user| format!("@{}", user.username))
-        .take(20)
         .collect();
-    (!names.is_empty()).then(|| names.join(" "))
+    let cut = names.len() > MAX;
+    (!names.is_empty()).then(|| (names[..names.len().min(MAX)].join(" "), cut))
 }
 
 /// `from:` the user's username, and `in:` the channel when given.

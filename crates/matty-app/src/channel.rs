@@ -5989,7 +5989,9 @@ impl ChannelView {
             _ => "\n\n",
         };
         // Cut short, a quote would misquote: say so and keep the draft.
-        if (existing.len() + lead.len() + quotes.len()) > self.max_post_size() {
+        // The server counts characters, not bytes.
+        let length = existing.chars().count() + lead.chars().count() + quotes.chars().count();
+        if length > self.max_post_size() {
             cx.emit(ChannelEvent::Notice(t!("notice-quote-too-long")));
             return;
         }

@@ -30,6 +30,7 @@ notice-quote-copied = Quote copied
 notice-quote-too-long = Too long to quote in one message. Pick fewer messages.
 notice-mention-loaded = Mentioned the people in the loaded replies. Older replies may have more.
 notice-mention-nobody = No one else to mention in this thread.
+notice-mention-cut = Mentioned the first 20 people. Add others by hand.
 notice-version-restored = Message restored
 notice-undo = Undo
 notice-link-failed = Couldn't copy the link. Try again once you're connected.
