@@ -2060,6 +2060,16 @@ impl PopOutView {
                 return self.copy_titled_link(post, text, cx);
             }
             RightPaneEvent::CopyTitledLinks(links) => return self.copy_titled_links(links, cx),
+            RightPaneEvent::CopyChecklist(items) => {
+                match crate::channel::checklist(items, |post| self.permalink(post)) {
+                    Some(text) => {
+                        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text));
+                        self.toast("copy-link", t!("notice-checklist-copied"), cx);
+                    }
+                    None => self.toast("copy-link", t!("notice-link-failed"), cx),
+                }
+                return;
+            }
             RightPaneEvent::CopyQuote(quote) => return self.copy_quote(quote, cx),
             RightPaneEvent::OpenInBrowser(post) => {
                 if let Some(link) = self.permalink(post) {

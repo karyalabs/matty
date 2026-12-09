@@ -3542,6 +3542,22 @@ impl MainWindow {
         });
     }
 
+    fn copy_checklist(&mut self, items: &[crate::channel::ChecklistItem], cx: &mut Context<Self>) {
+        let Some(text) = crate::channel::checklist(items, |post| self.permalink(post)) else {
+            self.copy_to_clipboard(None, cx);
+            return;
+        };
+        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text));
+        self.toasts.update(cx, |toasts, cx| {
+            toasts.push(
+                "copy-link",
+                Notice::new(crate::t!("notice-checklist-copied"))
+                    .timeout(std::time::Duration::from_secs(4)),
+                cx,
+            );
+        });
+    }
+
     /// Puts a post on the clipboard as a quote with its source (#1530).
     /// Without a link (offline, say) the quote still names who and when.
     fn copy_quote(&mut self, quote: &crate::channel::QuoteCopy, cx: &mut Context<Self>) {
@@ -5745,6 +5761,7 @@ impl MainWindow {
             RightPaneEvent::CopyLink(post) => self.copy_link(post, cx),
             RightPaneEvent::CopyTitledLink { post, text } => self.copy_titled_link(post, text, cx),
             RightPaneEvent::CopyTitledLinks(links) => self.copy_titled_links(links, cx),
+            RightPaneEvent::CopyChecklist(items) => self.copy_checklist(items, cx),
             RightPaneEvent::CopyQuote(quote) => self.copy_quote(quote, cx),
             RightPaneEvent::SetSaved { post, saved } => {
                 let action = if *saved {

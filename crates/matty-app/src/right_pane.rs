@@ -606,6 +606,8 @@ pub enum RightPaneEvent {
     },
     /// "Copy links" on the Select messages bar (#1627).
     CopyTitledLinks(Vec<(SharedString, String)>),
+    /// "Copy as checklist" on Saved messages.
+    CopyChecklist(Vec<crate::channel::ChecklistItem>),
     CopyQuote(crate::channel::QuoteCopy),
     SetSaved {
         post: SharedString,
@@ -6613,17 +6615,67 @@ impl RightPaneView {
             .justify_between()
             .gap(theme.space(2.))
             .child(tabs)
-            .when(done_tab && done > 0, |row| {
-                row.child(
-                    Button::new("right-pane.saved.clear-done")
-                        .variant(ButtonVariant::Ghost)
-                        .size(ButtonSize::Sm)
-                        .label(t!("pane-saved-clear-done"))
-                        .on_click(move |_, _, cx| {
-                            view.update(cx, |pane, cx| pane.clear_done(cx)).ok();
-                        }),
-                )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(theme.space(1.))
+                    .when(done_tab && done > 0, |row| {
+                        let view = view.clone();
+                        row.child(
+                            Button::new("right-pane.saved.clear-done")
+                                .variant(ButtonVariant::Ghost)
+                                .size(ButtonSize::Sm)
+                                .label(t!("pane-saved-clear-done"))
+                                .on_click(move |_, _, cx| {
+                                    view.update(cx, |pane, cx| pane.clear_done(cx)).ok();
+                                }),
+                        )
+                    })
+                    .child({
+                        use crate::ui::tooltip::AnchoredTooltip as _;
+                        Button::new("right-pane.saved.copy-checklist")
+                            .variant(ButtonVariant::Ghost)
+                            .size(ButtonSize::IconSm)
+                            .aria_label(t!("pane-saved-copy-checklist"))
+                            .child(
+                                lucide(LucideIcon::ListChecks)
+                                    .size(scaled(theme, metrics::ICON))
+                                    .text_color(theme.colors.muted_foreground),
+                            )
+                            .on_click(move |_, _, cx| {
+                                view.update(cx, |pane, cx| pane.copy_checklist(cx)).ok();
+                            })
+                            .anchored_tooltip(|_, cx| {
+                                crate::ui::tooltip::text_tooltip(
+                                    t!("pane-saved-copy-checklist"),
+                                    cx,
+                                )
+                            })
+                    }),
+            )
+    }
+
+    /// Every saved message as a Markdown task list, To do before Done,
+    /// each with its note, for pasting into an issue or a doc.
+    fn copy_checklist(&mut self, cx: &mut Context<Self>) {
+        let Some(RightPaneContent::Saved(posts)) = &self.content else {
+            return;
+        };
+        let mut items: Vec<crate::channel::ChecklistItem> = posts
+            .iter()
+            .filter(|item| item.post.status == PostStatus::Sent)
+            .map(|item| crate::channel::ChecklistItem {
+                post: item.post.id.clone(),
+                text: plain_text(&item.post.body),
+                done: crate::saved_done::done(&item.post.id, cx),
+                note: crate::user_notes::note(&crate::user_notes::saved_key(&item.post.id), cx),
             })
+            .collect();
+        items.sort_by_key(|item| item.done);
+        if !items.is_empty() {
+            cx.emit(RightPaneEvent::CopyChecklist(items));
+        }
     }
 
     /// Unsaves every saved message marked done. Their marks go once the

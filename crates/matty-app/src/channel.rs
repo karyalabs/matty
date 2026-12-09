@@ -1886,6 +1886,39 @@ pub fn titled_link(text: &str, link: &str) -> String {
     format!("[{label}]({link})") // i18n-ignore
 }
 
+/// One saved message on a copied checklist.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChecklistItem {
+    pub post: SharedString,
+    pub text: String,
+    pub done: bool,
+    pub note: Option<String>,
+}
+
+/// Saved messages as a Markdown task list: a titled link per message,
+/// ticked when done, its note on the line below. `None` when a link can't
+/// be made (no server address yet).
+pub fn checklist(
+    items: &[ChecklistItem],
+    permalink: impl Fn(&str) -> Option<String>,
+) -> Option<String> {
+    let mut lines = Vec::new();
+    for item in items {
+        let link = titled_link(&item.text, &permalink(&item.post)?);
+        let mark = if item.done { "x" } else { " " };
+        lines.push(format!("- [{mark}] {link}")); // i18n-ignore
+        if let Some(note) = item
+            .note
+            .as_deref()
+            .map(str::trim)
+            .filter(|note| !note.is_empty())
+        {
+            lines.push(format!("  {note}")); // i18n-ignore
+        }
+    }
+    Some(lines.join("\n"))
+}
+
 /// A post's words without the Markdown, for "Copy text" (PLAN §4.2).
 pub fn plain_text(body: &str) -> String {
     matty_markdown::to_plain(&matty_markdown::parse(&matty_markdown::mattermost_strong(
@@ -10697,6 +10730,29 @@ pub(crate) fn put_back_into(
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn checklist_ticks_done_and_keeps_notes() {
+        let item = |post: &str, text: &str, done, note: Option<&str>| ChecklistItem {
+            post: SharedString::from(post.to_string()),
+            text: text.into(),
+            done,
+            note: note.map(Into::into),
+        };
+        let items = [
+            item("a", "Ship the release", false, Some(" before Friday ")),
+            item("b", "Fix login", true, Some("  ")),
+        ];
+        let link = |post: &str| Some(format!("https://chat.example/t/pl/{post}"));
+        assert_eq!(
+            checklist(&items, link).as_deref(),
+            Some(
+                "- [ ] [Ship the release](https://chat.example/t/pl/a)\n  before Friday\n\
+                 - [x] [Fix login](https://chat.example/t/pl/b)"
+            )
+        );
+        assert_eq!(checklist(&items, |_| None), None);
+    }
 
     #[test]
     fn a_titled_link_is_named_by_the_first_line() {

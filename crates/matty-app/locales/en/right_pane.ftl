@@ -150,6 +150,7 @@ pane-saved-undo-done = Undo
 pane-saved-note-add = Note
 pane-saved-note-edit = Edit note
 pane-saved-clear-done = Clear done
+pane-saved-copy-checklist = Copy as checklist
 pane-saved-to-do-empty = All done
 pane-saved-to-do-empty-detail = Every saved message is marked done. They wait on the Done tab until you clear them.
 pane-saved-done-empty = Nothing done yet
