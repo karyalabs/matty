@@ -75,3 +75,6 @@ note-label = Private note
 note-placeholder = Where you met, what they work on…
 note-cancel = Cancel
 note-save = Save
+profile-copy-username = Copy username
+profile-copy-email = Copy email address
+profile-copied = Copied

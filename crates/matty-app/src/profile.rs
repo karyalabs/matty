@@ -362,6 +362,77 @@ fn presence_color(profile: &UserProfile, theme: &UiTheme, palette: &Palette) -> 
     }
 }
 
+/// The copy button that last copied, for a moment: it shows a check. A
+/// global rather than view state, as the card is a free function shown in
+/// any window.
+#[derive(Default)]
+struct JustCopied(Option<SharedString>);
+
+impl gpui_kit::Global for JustCopied {}
+
+/// A small button that puts `text` on the clipboard (#1515).
+fn copy_button(
+    id: String,
+    text: String,
+    label: SharedString,
+    cx: &App,
+) -> impl IntoElement + use<> {
+    let theme = UiTheme::read(cx).clone();
+    let id = SharedString::from(id);
+    let copied = cx
+        .try_global::<JustCopied>()
+        .is_some_and(|just| just.0.as_ref() == Some(&id));
+    let tip = if copied {
+        t!("profile-copied")
+    } else {
+        label.clone()
+    };
+    let key = id.clone();
+    style::tipped(
+        SharedString::from(format!("{id}.tip")),
+        tip,
+        Button::new(gpui_kit::ElementId::Name(id))
+            .variant(ButtonVariant::Ghost)
+            .size(ButtonSize::IconSm)
+            .aria_label(label)
+            .on_click(move |_, window, cx| {
+                cx.stop_propagation();
+                cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text.clone()));
+                cx.set_global(JustCopied(Some(key.clone())));
+                window.refresh();
+                let key = key.clone();
+                cx.spawn(async move |cx| {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_millis(1500))
+                        .await;
+                    cx.update(|cx| {
+                        if cx
+                            .try_global::<JustCopied>()
+                            .is_some_and(|just| just.0.as_ref() == Some(&key))
+                        {
+                            cx.set_global(JustCopied(None));
+                            cx.refresh_windows();
+                        }
+                    })
+                })
+                .detach();
+            })
+            .child(
+                lucide(if copied {
+                    LucideIcon::Check
+                } else {
+                    LucideIcon::Copy
+                })
+                .size(scaled(&theme, metrics::ICON_SMALL))
+                .text_color(if copied {
+                    theme.colors.success
+                } else {
+                    theme.colors.muted_foreground
+                }),
+            ),
+    )
+}
+
 /// The avatar with its presence dot, the name, the username and, when
 /// `position` is set, the position. `surface` is what the dot's ring cuts
 /// out of.
@@ -431,6 +502,12 @@ fn identity(
                         .type_style(style::META, &theme)
                         .text_color(theme.colors.muted_foreground)
                         .child(format!("@{}", profile.username))
+                        .child(copy_button(
+                            format!("profile.{}.copy-username", profile.user_id),
+                            format!("@{}", profile.username),
+                            t!("profile-copy-username"),
+                            cx,
+                        ))
                         .children(profile.tag.map(|tag| author_tag(tag, cx)))
                         .children(profile.role.map(|role| tag_chip(role.label(), cx))),
                 )
@@ -578,18 +655,32 @@ fn details(profile: &UserProfile, on_set_status: Option<ProfileAction>, cx: &App
         )
         .children(profile.email.clone().map(|email| {
             let address = email.clone();
+            // The copy button sits beside the link, not in it, so a copy
+            // does not also open the mail app.
             div()
-                .id("profile.email")
-                .role(gpui_kit::Role::Link)
-                .aria_label(t!("profile-email-send", email = email.to_string()))
-                .cursor_pointer()
-                .on_click(move |_, _, cx| cx.open_url(&format!("mailto:{address}")))
-                .child(detail(
-                    lucide(LucideIcon::Mail)
-                        .size(scaled(&theme, metrics::ICON_SMALL))
-                        .text_color(theme.colors.muted_foreground)
-                        .into_any_element(),
+                .flex()
+                .items_center()
+                .gap(theme.space(1.))
+                .child(
+                    div()
+                        .id("profile.email")
+                        .role(gpui_kit::Role::Link)
+                        .aria_label(t!("profile-email-send", email = email.to_string()))
+                        .cursor_pointer()
+                        .on_click(move |_, _, cx| cx.open_url(&format!("mailto:{address}")))
+                        .child(detail(
+                            lucide(LucideIcon::Mail)
+                                .size(scaled(&theme, metrics::ICON_SMALL))
+                                .text_color(theme.colors.muted_foreground)
+                                .into_any_element(),
+                            email.to_string(),
+                        )),
+                )
+                .child(copy_button(
+                    format!("profile.{}.copy-email", profile.user_id),
                     email.to_string(),
+                    t!("profile-copy-email"),
+                    cx,
                 ))
         }))
         .children(
