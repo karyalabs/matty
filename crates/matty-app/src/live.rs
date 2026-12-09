@@ -652,6 +652,7 @@ impl Arrival {
                     .props
                     .get("from_webhook")
                     .is_some_and(|value| value.as_str() == Some("true")),
+                from_bot: post.props.get("from_bot").is_some_and(truthy),
                 silent: post
                     .props
                     .get("silent_notification")

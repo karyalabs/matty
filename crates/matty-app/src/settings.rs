@@ -437,6 +437,9 @@ pub struct Settings {
     pub tint_own: bool,
     /// Search results leave out messages from muted channels.
     pub search_hide_muted: bool,
+    /// Bots and webhooks notify only when they name the user or write to
+    /// them directly.
+    pub quiet_bots: bool,
     /// Collapsing a sidebar category hides its unread channels too, as
     /// the official client's "Collapse category with unread channels".
     pub collapse_unreads: bool,
@@ -650,6 +653,7 @@ impl Default for Settings {
             show_typing: true,
             tint_own: false,
             search_hide_muted: false,
+            quiet_bots: false,
             collapse_unreads: false,
             cache_size_mb: 500,
             download_folder: None,

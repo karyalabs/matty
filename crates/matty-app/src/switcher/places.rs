@@ -60,6 +60,9 @@ pub struct Elsewhere {
     pub servers: Vec<ServerChannels>,
     /// Threads opened lately in the right pane, the latest first (#1636).
     pub threads: Vec<RecentThread>,
+    /// The team's roles let the user make a channel: typed words with no
+    /// channel of that name offer one (#1658).
+    pub can_create: bool,
 }
 
 /// A thread the right pane showed lately (#1632, #1636).
@@ -617,6 +620,7 @@ mod tests {
                 ],
             }],
             threads: Vec::new(),
+            can_create: false,
         }
     }
 

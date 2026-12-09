@@ -43,6 +43,27 @@ pub struct FindOptions {
     pub match_case: bool,
     /// Only where the text stands as whole words, not inside a longer one.
     pub whole_word: bool,
+    /// The text is a regular expression.
+    pub regex: bool,
+}
+
+/// The bar's text as a regular expression under `options`, or the
+/// compile error to show. Longer patterns than anyone types are refused,
+/// so a paste can't make finding slow.
+pub fn pattern(query: &str, options: FindOptions) -> Result<regex::Regex, String> {
+    let source = if options.whole_word {
+        format!(r"\b(?:{query})\b")
+    } else {
+        query.to_string()
+    };
+    regex::RegexBuilder::new(&source)
+        .case_insensitive(!options.match_case)
+        .size_limit(1 << 20)
+        .build()
+        .map_err(|error| match error {
+            regex::Error::Syntax(_) => t!("chan-find-invalid").to_string(),
+            _ => t!("chan-find-too-long").to_string(),
+        })
 }
 
 impl FindBar {
@@ -75,6 +96,17 @@ pub fn matching<'a>(
     let query = query.trim();
     if query.is_empty() {
         return Vec::new();
+    }
+    if options.regex {
+        let Ok(pattern) = pattern(query, options) else {
+            return Vec::new();
+        };
+        return posts
+            .rev()
+            // An empty match ("a*") matches anything; only text counts.
+            .filter(|(_, body)| pattern.find_iter(body).any(|found| !found.is_empty()))
+            .map(|(id, _)| id.clone())
+            .collect();
     }
     let query = if options.match_case {
         query.to_string()
@@ -220,8 +252,13 @@ pub fn bar<H: FindHost>(
     let theme = UiTheme::read(cx).clone();
     let query = find.input.read(cx).value();
     let count = find.matches.len();
+    let invalid = (find.options.regex && !query.trim().is_empty())
+        .then(|| pattern(query.trim(), find.options).err())
+        .flatten();
     let status = if query.trim().is_empty() {
         SharedString::default()
+    } else if let Some(error) = invalid {
+        error.into()
     } else if count == 0 {
         t!("chan-find-none")
     } else {
@@ -323,6 +360,16 @@ pub fn bar<H: FindHost>(
                     ..options
                 },
             ))
+            .child(option_toggle(
+                "regex",
+                t!("chan-find-regex"),
+                LucideIcon::Regex,
+                options.regex,
+                |options| FindOptions {
+                    regex: !options.regex,
+                    ..options
+                },
+            ))
             .child(
                 div()
                     .id(id("status"))
@@ -384,6 +431,32 @@ mod tests {
     }
 
     #[test]
+    fn regular_expressions_find_patterns() {
+        let ids: Vec<SharedString> = ["a", "b", "c"].map(SharedString::from).to_vec();
+        let bodies = ["error E1042 in build", "no errors", "Error e7 again"];
+        let posts = || ids.iter().zip(bodies.iter().copied());
+        let regex = FindOptions {
+            regex: true,
+            ..FindOptions::default()
+        };
+        assert_eq!(matching(posts(), r"e\d+", regex), vec!["c", "a"]);
+        let cased = FindOptions {
+            match_case: true,
+            ..regex
+        };
+        assert_eq!(matching(posts(), r"E\d+", cased), vec!["a"]);
+        let word = FindOptions {
+            whole_word: true,
+            ..regex
+        };
+        assert_eq!(matching(posts(), "errors?", word), vec!["c", "b", "a"]);
+        // Empty matches and broken patterns find nothing.
+        assert_eq!(matching(posts(), "x*", regex), Vec::<SharedString>::new());
+        assert_eq!(matching(posts(), "(", regex), Vec::<SharedString>::new());
+        assert!(pattern("(", regex).is_err());
+    }
+
+    #[test]
     fn options_narrow_the_matches() {
         let ids: Vec<SharedString> = ["a", "b", "c", "d"].map(SharedString::from).to_vec();
         let bodies = [
@@ -396,10 +469,12 @@ mod tests {
         let case = FindOptions {
             match_case: true,
             whole_word: false,
+            regex: false,
         };
         let word = FindOptions {
             match_case: false,
             whole_word: true,
+            regex: false,
         };
         assert_eq!(matching(posts(), "Deploy", case), vec!["a"]);
         assert_eq!(matching(posts(), "deploy", case), vec!["c", "b"]);
@@ -410,7 +485,8 @@ mod tests {
                 "deploy",
                 FindOptions {
                     match_case: true,
-                    whole_word: true
+                    whole_word: true,
+                    regex: false
                 }
             ),
             vec!["c"]

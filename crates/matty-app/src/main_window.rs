@@ -1178,6 +1178,11 @@ impl MainWindow {
                         this.search_mine(Some(&id), window, cx);
                     }
                 }
+                ChannelEvent::SearchDay(day) => {
+                    if let Some(id) = this.selected_channel.clone() {
+                        this.search_day(&id, day, window, cx);
+                    }
+                }
                 ChannelEvent::SetCustomStatus => this
                     .account
                     .update(cx, |account, cx| account.open_status(window, cx)),
@@ -5397,6 +5402,17 @@ impl MainWindow {
     }
 
     fn open_create_channel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_create_channel_named("", window, cx);
+    }
+
+    /// The create dialog with `name` typed, as the switcher's "Create
+    /// channel" row opens it (#1658).
+    pub(super) fn open_create_channel_named(
+        &mut self,
+        name: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let rights = self.team_rights(cx);
         // A shortcut or /create still lands here for a guest.
         if !rights.create() {
@@ -5408,7 +5424,7 @@ impl MainWindow {
             .and_then(|live| live.channels_prefix())
             .map(SharedString::from);
         self.create_channel
-            .update(cx, |view, cx| view.open(prefix, rights, window, cx));
+            .update(cx, |view, cx| view.open(prefix, rights, name, window, cx));
     }
 
     fn browse_channels(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -6246,6 +6262,27 @@ impl MainWindow {
         self.search("".into(), window, cx);
         self.right_pane
             .update(cx, |pane, cx| pane.type_search(scope.into(), window, cx));
+    }
+
+    /// Everything said in `channel` on `day` (#1657), run at once. A
+    /// group message has no name for `in:`, so it searches that day
+    /// everywhere.
+    pub(super) fn search_day(
+        &mut self,
+        channel: &SharedString,
+        day: &SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(live) = self.live.as_ref() else {
+            return;
+        };
+        let scope = live
+            .row_on_any_team(channel)
+            .0
+            .and_then(|row| search_scope(row.kind, row.handle?))
+            .unwrap_or_default();
+        self.search(format!("{scope}on:{day}").into(), window, cx); // i18n-ignore
     }
 
     /// What the user wrote, newest first: in `channel` when given, else
@@ -7949,6 +7986,7 @@ impl MainWindow {
                 .flatten(),
             visible_thread,
             show_preview: self.settings.read(cx).get().notification_text,
+            quiet_bots: self.settings.read(cx).get().quiet_bots,
             ..matty_notify::AppState::default()
         };
         let app = self.split_seen(app, cx);

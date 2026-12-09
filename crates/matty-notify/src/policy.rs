@@ -149,6 +149,8 @@ pub struct Event {
     /// Posted through an incoming webhook: it notifies even when the
     /// webhook posts as the user.
     pub from_webhook: bool,
+    /// Posted by a bot account (`props.from_bot`).
+    pub from_bot: bool,
     /// `silent_notification`: the author asked for no notification.
     pub silent: bool,
     /// `force_notification`: it notifies through mute, Do not disturb, the
@@ -179,6 +181,9 @@ pub struct AppState {
     pub collapsed_threads: bool,
     /// The "show message preview" preference.
     pub show_preview: bool,
+    /// Bots and webhooks notify only when they name the user or write to
+    /// them directly.
+    pub quiet_bots: bool,
 }
 
 /// A notification to show, laid out as the official Mattermost apps do:
@@ -246,6 +251,15 @@ pub fn decide(
         || user.keys.mentioned(&event.message)
         || (!channel.ignore_channel_mentions && user.keys.channel_mentioned(&event.message));
     let mention = direct || mentioned;
+    // A bot's @channel or "all" level is noise; naming the user is not.
+    if app.quiet_bots
+        && (event.from_bot || event.from_webhook)
+        && !event.forced
+        && !direct
+        && !user.keys.mentioned(&event.message)
+    {
+        return None;
+    }
     // A group message follows the user's "mention" level as every message,
     // as a direct message would; set on the channel itself, "mention"
     // means a real mention.
@@ -348,6 +362,7 @@ mod tests {
             preview: String::new(),
             system: false,
             from_webhook: false,
+            from_bot: false,
             silent: false,
             forced: false,
             server_mentioned: false,
@@ -722,6 +737,49 @@ mod tests {
                     ..Default::default()
                 },
                 ..case("direct message, channel level mention", true)
+            },
+            // Quiet bots: a bot or webhook notifies only when it names the
+            // user or writes to them directly.
+            Case {
+                event: Event {
+                    from_bot: true,
+                    ..event("build finished @channel")
+                },
+                app: AppState {
+                    quiet_bots: true,
+                    ..app()
+                },
+                ..case("quiet bot channel mention", false)
+            },
+            Case {
+                event: Event {
+                    from_webhook: true,
+                    ..event("build failed @arya")
+                },
+                app: AppState {
+                    quiet_bots: true,
+                    ..app()
+                },
+                ..case("quiet webhook naming the user", true)
+            },
+            Case {
+                event: Event {
+                    from_bot: true,
+                    channel_kind: ChannelKind::Direct,
+                    ..event("your report is ready")
+                },
+                app: AppState {
+                    quiet_bots: true,
+                    ..app()
+                },
+                ..case("quiet bot in a direct message", true)
+            },
+            Case {
+                event: Event {
+                    from_bot: true,
+                    ..event("build finished @channel")
+                },
+                ..case("bot channel mention, quiet off", true)
             },
             // Webhooks, silent and forced posts.
             Case {
