@@ -212,23 +212,34 @@ fn channel_wide_in(text: &str) -> bool {
 /// does: "attached", "attachment(s)" or "attaching" outside quotes and
 /// code. English only.
 pub(crate) fn mentions_attachment(text: &str) -> bool {
-    let mut in_fence = false;
+    let mut fence: Option<&str> = None;
     text.lines().any(|line| {
         let trimmed = line.trim_start();
-        if trimmed.starts_with("```") {
-            in_fence = !in_fence;
+        if let Some(mark) = ["```", "~~~"].into_iter().find(|m| trimmed.starts_with(m)) {
+            match fence {
+                Some(open) if open == mark => fence = None,
+                Some(_) => {}
+                // A fence closed on its own line holds no prose.
+                None if trimmed.len() > 3 && trimmed[3..].contains(mark) => {}
+                None => fence = Some(mark),
+            }
             return false;
         }
-        if in_fence || trimmed.starts_with('>') {
+        if fence.is_some() || trimmed.starts_with('>') || line.starts_with("    ") {
             return false;
         }
-        // Inline code spans: every other piece between backticks.
+        // Inline code spans: every other piece between backticks. Links
+        // name their own paths (".../attachments/1").
         line.split('`').step_by(2).any(|prose| {
-            prose.split(|c: char| !c.is_alphanumeric()).any(|word| {
-                ["attached", "attachment", "attachments", "attaching"]
-                    .iter()
-                    .any(|keyword| word.eq_ignore_ascii_case(keyword))
-            })
+            prose
+                .split_whitespace()
+                .filter(|token| !token.contains("://") && !token.starts_with("www."))
+                .flat_map(|token| token.split(|c: char| !c.is_alphanumeric()))
+                .any(|word| {
+                    ["attached", "attachment", "attachments", "attaching"]
+                        .iter()
+                        .any(|keyword| word.eq_ignore_ascii_case(keyword))
+                })
         })
     })
 }
@@ -807,6 +818,12 @@ mod tests {
         assert!(!mentions_attachment("```\nattached\n```"));
         assert!(!mentions_attachment("unattached reattached"));
         assert!(!mentions_attachment("No files here"));
+        assert!(!mentions_attachment(
+            "See https://x.test/files/attached.png"
+        ));
+        assert!(!mentions_attachment("~~~\nattached\n~~~"));
+        assert!(!mentions_attachment("    attached = true"));
+        assert!(mentions_attachment("```x```\nlog attached"));
     }
     use crate::priority::Level;
     use std::{cell::RefCell, rc::Rc};

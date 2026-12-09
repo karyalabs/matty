@@ -184,10 +184,13 @@ impl NoteEditor {
     }
 
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((user_id, _)) = self.person.take() else {
+        let typed = self.input.read(cx).value().to_string();
+        if typed.trim().chars().count() > NOTE_MAX {
+            return;
+        }
+        let Some((user_id, _)) = self.person.clone() else {
             return;
         };
-        let typed = self.input.read(cx).value().to_string();
         self.handle.close(window, cx);
         set(&user_id, &typed, cx);
     }
@@ -242,6 +245,7 @@ impl Render for NoteEditor {
                     .child(
                         Button::new("note.save")
                             .label(t!("note-save"))
+                            .disabled(length > NOTE_MAX)
                             .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
                     ),
             )

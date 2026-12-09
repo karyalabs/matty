@@ -567,8 +567,9 @@ impl MainWindow {
                             this.right_pane
                                 .update(cx, |pane, cx| pane.add_sources(files, cx));
                         } else {
-                            this.channel
-                                .update(cx, |channel, cx| channel.add_sources(files, cx));
+                            this.channel.update(cx, |channel, cx| {
+                                channel.add_sources(files, cx);
+                            });
                         }
                     });
                     if added.is_err() {
@@ -2171,6 +2172,7 @@ impl MainWindow {
         )));
         let window_view = cx.weak_entity();
         let editor_view = cx.weak_entity();
+        let main_handle = window.window_handle();
         cx.set_global(crate::user_notes::UserNotes::new(
             std::rc::Rc::new(move |preference, keep, cx: &mut gpui_kit::App| {
                 // Deferred: the editor saves from inside its own update.
@@ -2190,13 +2192,21 @@ impl MainWindow {
                         .ok();
                 });
             }),
-            std::rc::Rc::new(move |user_id, name, window, cx: &mut gpui_kit::App| {
+            // The editor is this window's dialog, also for a card in a
+            // pop-out, so it opens here and comes forward.
+            std::rc::Rc::new(move |user_id, name, _, cx: &mut gpui_kit::App| {
                 let editor_view = editor_view.clone();
-                window.defer(cx, move |window, cx| {
-                    editor_view
-                        .update(cx, |this, cx| {
-                            this.note_editor
-                                .update(cx, |editor, cx| editor.open(user_id, name, window, cx))
+                cx.defer(move |cx| {
+                    main_handle
+                        .update(cx, |_, window, cx| {
+                            window.activate_window();
+                            editor_view
+                                .update(cx, |this, cx| {
+                                    this.note_editor.update(cx, |editor, cx| {
+                                        editor.open(user_id, name, window, cx)
+                                    })
+                                })
+                                .ok();
                         })
                         .ok();
                 });

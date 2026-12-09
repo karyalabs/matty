@@ -6,6 +6,7 @@ mod find;
 pub(crate) mod format_bar;
 mod jump_date;
 mod outgoing;
+pub(crate) use outgoing::mentions_attachment;
 mod slash;
 
 use gpui_icons::{LucideIcon, lucide};
@@ -4044,8 +4045,6 @@ impl ChannelView {
         self.add_sources(paths.into_iter().map(UploadSource::Path), cx);
     }
 
-    /// Adds what passes the size and count checks to the tray and asks
-    /// sync to upload it; the tray says why the rest stayed out.
     /// Moves a draft too long to send into the tray as `message.txt`
     /// (#1491), leaving the composer empty for a line about it.
     fn draft_to_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -4054,7 +4053,10 @@ impl ChannelView {
             return;
         }
         let file = crate::attachments::PickedFile::new("message.txt", text.into_bytes());
-        self.add_sources([UploadSource::Picked(Arc::new(file))], cx);
+        // A full tray or a file over the server's limit keeps the draft.
+        if self.add_sources([UploadSource::Picked(Arc::new(file))], cx) == 0 {
+            return;
+        }
         self.composer.update(cx, |composer, cx| {
             let end = composer.value(cx).len();
             composer.set_selection(0..end, cx);
@@ -4063,17 +4065,22 @@ impl ChannelView {
         });
     }
 
+    /// Adds what passes the size and count checks to the tray and asks
+    /// sync to upload it; the tray says why the rest stayed out. Returns
+    /// how many it took.
     pub(crate) fn add_sources(
         &mut self,
         sources: impl IntoIterator<Item = UploadSource>,
         cx: &mut Context<Self>,
-    ) {
+    ) -> usize {
         if crate::priority::Features::read(cx).no_attachments {
             self.tray.refuse_all();
             cx.notify();
-            return;
+            return 0;
         }
-        for upload in self.tray.add(sources) {
+        let uploads = self.tray.add(sources);
+        let taken = uploads.len();
+        for upload in uploads {
             cx.emit(ChannelEvent::Upload {
                 id: upload.id,
                 name: upload.name,
@@ -4081,6 +4088,7 @@ impl ChannelView {
             });
         }
         cx.notify();
+        taken
     }
 
     /// Sync reports progress, completion or failure for a tray file; a
@@ -4529,7 +4537,9 @@ impl ChannelView {
             self.draft_len = 0;
             return;
         }
+        // Too long to send: the counter and Send as a file say so.
         if self.tray.is_empty()
+            && text.trim().chars().count() <= self.max_post_size()
             && SettingsStore::global(cx).read(cx).get().attachment_check
             && outgoing::mentions_attachment(&text)
         {

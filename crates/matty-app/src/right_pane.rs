@@ -871,6 +871,9 @@ pub struct RightPaneView {
     /// "Discard this message?" and the reply it is about.
     discard: DialogHandle,
     discarding: Option<SharedString>,
+    /// "Send without a file?" (#1492) and the reply it holds.
+    no_attachment: DialogHandle,
+    held_reply: Option<SharedString>,
     /// The reply a notification opened the thread at, tinted for a few
     /// seconds as the channel tints a permalink's post (#141).
     permalink: Option<SharedString>,
@@ -1586,6 +1589,8 @@ impl RightPaneView {
             editing: None,
             discard: DialogHandle::new(false),
             discarding: None,
+            no_attachment: DialogHandle::new(false),
+            held_reply: None,
             permalink: None,
             popped_out: false,
             action_menus: Default::default(),
@@ -1901,6 +1906,19 @@ impl RightPaneView {
             self.draft_len = 0;
             return;
         }
+        if self.tray.is_empty()
+            && SettingsStore::global(cx).read(cx).get().attachment_check
+            && crate::channel::mentions_attachment(&text)
+        {
+            self.held_reply = Some(text);
+            self.no_attachment.open(window, cx);
+            return;
+        }
+        self.reply_checked(text, window, cx);
+    }
+
+    /// Sends a reply past the attachment check.
+    fn reply_checked(&mut self, text: SharedString, window: &mut Window, cx: &mut Context<Self>) {
         let body: SharedString = text.trim().to_string().into();
         if self.thread_mut().is_none() {
             return;
@@ -6113,6 +6131,49 @@ impl RightPaneView {
         })
     }
 
+    /// "Send without a file?" before a reply that mentions one (#1492).
+    fn no_attachment_dialog(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        use crate::ui::alert_dialog::{alert_dialog, alert_dialog_action, alert_dialog_cancel};
+        let theme = UiTheme::read(cx).clone();
+        let popup = dialog_popup("pane.no-file.popup", t!("chan-no-file-title"), cx)
+            .child(dialog_title("pane.no-file.title", cx).child(t!("chan-no-file-title")))
+            .child(
+                dialog_description("pane.no-file.description", cx)
+                    .child(t!("chan-no-file-description")),
+            )
+            .child(
+                div()
+                    .flex()
+                    .justify_end()
+                    .gap(theme.space(2.))
+                    .pt(theme.space(2.))
+                    .child(
+                        alert_dialog_cancel("pane.no-file.cancel")
+                            .variant(ButtonVariant::Outline)
+                            .label(t!("chan-no-file-back")),
+                    )
+                    .child(
+                        alert_dialog_action("pane.no-file.confirm").label(t!("chan-no-file-send")),
+                    ),
+            );
+        let view = cx.entity().downgrade();
+        alert_dialog("pane.no-file", &self.no_attachment, popup, window, cx).on_ok(
+            move |_, window, cx| {
+                view.update(cx, |this, cx| {
+                    if let Some(text) = this.held_reply.take() {
+                        this.reply_checked(text, window, cx);
+                    }
+                })
+                .ok();
+                true
+            },
+        )
+    }
+
     /// "Leave #design?" with the action named in the button.
     fn leave_dialog(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = UiTheme::read(cx).clone();
@@ -6172,6 +6233,7 @@ impl Render for RightPaneView {
         let root = div()
             .child(self.lightbox(window, cx))
             .child(self.leave_dialog(window, cx))
+            .child(self.no_attachment_dialog(window, cx))
             .child(self.discard_dialog(window, cx))
             .child(self.schedule_dialog.clone())
             .child(self.remind_dialog.clone())
