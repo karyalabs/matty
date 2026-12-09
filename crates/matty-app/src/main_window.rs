@@ -219,6 +219,7 @@ mod other_servers;
 mod popouts;
 mod priority;
 mod quick_switch;
+mod recent_notifications;
 mod servers;
 mod settings_pages;
 mod settings_view;
@@ -365,6 +366,12 @@ pub struct MainWindow {
     /// Threads opened in the right pane, newest first, as (channel, root),
     /// for Reopen closed thread (#1632).
     recent_threads: Vec<(SharedString, SharedString)>,
+    /// Notifications shown this session, newest first (#1635).
+    recent_notified: std::collections::VecDeque<recent_notifications::Recent>,
+    recent_dialog: Option<(
+        Entity<recent_notifications::RecentDialog>,
+        gpui_kit::Subscription,
+    )>,
     /// The open right pane takes the channel's place instead of sitting
     /// beside it (Expand, Cmd/Ctrl+Shift+.), until it closes.
     right_pane_expanded: bool,
@@ -2040,6 +2047,8 @@ impl MainWindow {
             team_places: Default::default(),
             right_pane_open: false,
             recent_threads: Vec::new(),
+            recent_notified: Default::default(),
+            recent_dialog: None,
             right_pane_expanded: false,
             right_drawer: DrawerHandle::new(false),
             right_drawer_shown: false,
@@ -3411,6 +3420,15 @@ impl MainWindow {
     /// by its first line.
     /// Palette commands for Matty itself (#1626): "Messages waiting for a
     /// reply" while any of this account's are.
+    /// Keeps a shown notification for Recent notifications (#1635).
+    fn remember_notification(&mut self, notification: &matty_notify::Notification) {
+        recent_notifications::remember(
+            &mut self.recent_notified,
+            notification,
+            jiff::Timestamp::now().as_millisecond(),
+        );
+    }
+
     fn app_commands(
         &self,
         cx: &mut Context<Self>,
@@ -3422,24 +3440,34 @@ impl MainWindow {
             .iter()
             .filter(|nudge| nudge.account == account)
             .count();
-        if waiting == 0 {
-            return None;
+        let mut commands = Vec::new();
+        if !self.recent_notified.is_empty() {
+            let main = cx.weak_entity();
+            let run: crate::channel::CommandRun = std::rc::Rc::new(move |window, cx| {
+                main.update(cx, |this, cx| this.open_recent_notifications(window, cx))
+                    .ok();
+            });
+            commands.push(crate::channel::ChannelCommand {
+                id: "app.recent-notifications".into(),
+                label: crate::t!("palette-recent-notifications"),
+                run,
+            });
         }
-        let main = cx.weak_entity();
-        let run: crate::channel::CommandRun = std::rc::Rc::new(move |window, cx| {
-            main.update(cx, |this, cx| {
-                this.open_settings_search(crate::t!("prefs-reminders"), window, cx)
-            })
-            .ok();
-        });
-        Some((
-            crate::t!("palette-group-matty"),
-            vec![crate::channel::ChannelCommand {
+        if waiting > 0 {
+            let main = cx.weak_entity();
+            let run: crate::channel::CommandRun = std::rc::Rc::new(move |window, cx| {
+                main.update(cx, |this, cx| {
+                    this.open_settings_search(crate::t!("prefs-reminders"), window, cx)
+                })
+                .ok();
+            });
+            commands.push(crate::channel::ChannelCommand {
                 id: "app.waiting-for-reply".into(),
                 label: crate::t!("palette-waiting", count = waiting),
                 run,
-            }],
-        ))
+            });
+        }
+        (!commands.is_empty()).then(|| (crate::t!("palette-group-matty"), commands))
     }
 
     fn copy_titled_link(&mut self, post_id: &str, text: &str, cx: &mut Context<Self>) {
@@ -6877,6 +6905,7 @@ impl MainWindow {
         if self.login.is_some() {
             return;
         }
+        self.recent_notified.clear();
         let account = self.settings.read(cx).get().account.clone();
         if let Some(account) = &account
             && !crate::preview::enabled()
@@ -7844,6 +7873,7 @@ impl MainWindow {
         if let Some(mut notification) = arrival.decide(app) {
             notification.image = crate::avatars::notification_file(&arrival.event.author_id, cx);
             self.notifier.show(&notification);
+            self.remember_notification(&notification);
             if !window.is_window_active() && self.settings.read(cx).get().get_attention {
                 window.request_attention();
             }
@@ -8056,7 +8086,7 @@ impl MainWindow {
             } else {
                 String::new()
             };
-            self.notifier.show(&matty_notify::Notification {
+            let notification = matty_notify::Notification {
                 title: title.to_string(),
                 body: body.clone(),
                 image: None,
@@ -8065,7 +8095,9 @@ impl MainWindow {
                 root_id,
                 mention: false,
                 sound: None,
-            });
+            };
+            self.notifier.show(&notification);
+            self.remember_notification(&notification);
             // In the window too, with a way to keep waiting (#1604).
             let view = cx.weak_entity();
             let id = format!("nudge-due.{}", nudge.post_id);
@@ -8303,6 +8335,7 @@ impl MainWindow {
             sound: None,
         };
         self.notifier.show(&notification);
+        self.remember_notification(&notification);
     }
 
     /// `user_id` is online: if the user asked to hear about it, says so
@@ -9394,6 +9427,11 @@ impl Render for MainWindow {
             .child(self.interactive_dialog.clone())
             .child(switcher_element)
             .child(palette_element)
+            .children(
+                self.recent_dialog
+                    .as_ref()
+                    .map(|(dialog, _)| dialog.clone()),
+            )
             .child(self.toasts.clone())
     }
 }
