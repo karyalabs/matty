@@ -3519,9 +3519,6 @@ impl RightPaneView {
         self.close_picker(window, cx);
     }
 
-    /// The right-click menu of a thread row: a reaction submenu and copy;
-    /// on a reply the server does not have yet, copy, Retry if it failed,
-    /// and the channel's Edit and Discard… while it waits to send (#195).
     /// Puts the whole thread on the clipboard (#1517).
     fn copy_thread(&self, markdown: bool, cx: &mut Context<Self>) {
         let Some(RightPaneContent::Thread(thread)) = &self.content else {
@@ -3542,6 +3539,9 @@ impl RightPaneView {
         cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text));
     }
 
+    /// The right-click menu of a thread row: a reaction submenu and copy;
+    /// on a reply the server does not have yet, copy, Retry if it failed,
+    /// and the channel's Edit and Discard… while it waits to send (#195).
     fn thread_items_for(
         view: &gpui_kit::WeakEntity<Self>,
         post: &Post,

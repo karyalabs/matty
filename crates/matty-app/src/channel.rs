@@ -383,20 +383,28 @@ pub(crate) fn thread_text<'a>(
     markdown: bool,
     cx: &App,
 ) -> String {
-    let posts: Vec<&Post> = std::iter::once(root)
-        .chain(replies)
-        .filter(|post| {
-            post.status == PostStatus::Sent
-                && !matches!(post.kind, PostKind::System { .. })
-                && post.burn != Some(Burn::Concealed)
-        })
-        .collect();
-    let days = posts.iter().any(|post| post.day != root.day);
+    let kept = |post: &&Post| {
+        post.status == PostStatus::Sent
+            && !matches!(post.kind, PostKind::System { .. })
+            && post.burn != Some(Burn::Concealed)
+    };
+    let root = std::iter::once(root).filter(kept);
+    let replies: Vec<&Post> = replies.iter().filter(kept).collect();
+    let days = root
+        .clone()
+        .chain(replies.iter().copied())
+        .any(|post| replies.first().is_some_and(|first| first.day != post.day));
     let mut lines = Vec::new();
     let mut day: Option<&SharedString> = None;
-    for (index, post) in posts.iter().enumerate() {
+    let mut line = |post: &'a Post, lines: &mut Vec<String>| {
         if days && day != Some(&post.day) {
-            lines.push(format!("— {} —", post.day));
+            // The full date: "Yesterday" goes stale once pasted.
+            let date = if post.date.is_empty() {
+                &post.day
+            } else {
+                &post.date
+            };
+            lines.push(format!("— {date} —"));
             day = Some(&post.day);
         }
         let body = if markdown {
@@ -405,9 +413,15 @@ pub(crate) fn thread_text<'a>(
             plain_text(&post.body)
         };
         lines.push(format!("{}{body}", copy_prefix(post, cx)));
-        if index == 0 && unloaded > 0 {
-            lines.push(t!("pane-copy-thread-unloaded", count = unloaded).to_string());
-        }
+    };
+    for post in root {
+        line(post, &mut lines);
+    }
+    if unloaded > 0 {
+        lines.push(t!("pane-copy-thread-unloaded", count = unloaded).to_string());
+    }
+    for post in replies {
+        line(post, &mut lines);
     }
     lines.join("\n")
 }
