@@ -43,12 +43,37 @@ pub(crate) fn toggle_format(
         });
         return;
     }
+    if before == FENCE_OPEN {
+        let (before, after) = fence_for(&value, composer.selection(cx));
+        composer.wrap_selection(&before, &after, window, cx);
+        return;
+    }
     composer.wrap_selection(before, after, window, cx);
     if after == "](url)" {
         // The link's `url` is selected, ready to paste over.
         let end = composer.selection(cx).end;
         composer.set_selection(end + 2..end + 5, cx);
     }
+}
+
+/// A code block's fences, as the code block shortcut and button wrap the
+/// selection in.
+pub(crate) const FENCE_OPEN: &str = "```\n";
+pub(crate) const FENCE_CLOSE: &str = "\n```";
+
+/// The fences for `selection` in `value`, each on a line of its own: a
+/// selection that starts or ends partway through a line gets a newline
+/// to break it there.
+fn fence_for(value: &str, selection: Range<usize>) -> (String, String) {
+    let mut before = String::from(FENCE_OPEN);
+    if selection.start > 0 && !value[..selection.start].ends_with('\n') {
+        before.insert(0, '\n');
+    }
+    let mut after = String::from(FENCE_CLOSE);
+    if selection.end < value.len() && !value[selection.end..].starts_with('\n') {
+        after.push('\n');
+    }
+    (before, after)
 }
 
 /// What pasting `pasted` over `selected` makes, as the web app does: a
@@ -505,6 +530,31 @@ pub(crate) fn format_lines(
     (start..end, text, after)
 }
 
+/// After a newline typed at `cursor` in `value` under a code fence that
+/// opens a block (```` ``` ```` or ```` ```rust ````) with no fence after
+/// it, the closing fence to put below the cursor, as code editors close a
+/// bracket.
+pub(crate) fn close_fence(value: &str, cursor: usize) -> Option<&'static str> {
+    let before = value.get(..cursor)?.strip_suffix('\n')?;
+    let line_start = before.rfind('\n').map_or(0, |at| at + 1);
+    let line = before[line_start..].trim_end();
+    let language = line.strip_prefix("```")?;
+    if !language
+        .chars()
+        .all(|c| c.is_alphanumeric() || matches!(c, '+' | '-' | '#' | '.' | '_'))
+    {
+        return None;
+    }
+    let fence = |text: &str| {
+        text.lines()
+            .filter(|line| line.trim_start().starts_with("```"))
+            .count()
+    };
+    // An even count above means this fence opens; any fence below means
+    // the block is already closed.
+    (fence(&before[..line_start]) % 2 == 0 && fence(&value[cursor..]) == 0).then_some("\n```")
+}
+
 /// After a newline typed at `cursor` in `value`, the edit that continues
 /// the list or quote on the line above, as Slack, Discord and GitHub do:
 /// the next item's marker, or, under an item left empty, that marker taken
@@ -874,6 +924,15 @@ pub(crate) fn continue_list_at_cursor(
         return;
     }
     let value = composer.value(cx);
+    if let Some(fence) = close_fence(&value, selection.start) {
+        let cursor = selection.start;
+        composer.input().update(cx, |input, cx| {
+            input.set_selected_range(cursor..cursor, cx);
+            input.replace(fence.to_string(), window, cx);
+            input.set_selected_range(cursor..cursor, cx);
+        });
+        return;
+    }
     let Some((range, text)) = continue_list(&value, selection.start) else {
         return;
     };
@@ -990,6 +1049,15 @@ pub(crate) fn format_row(
                 )
             })
             .child(format_button(
+                "composer.format.code-block",
+                t!("format-code-block"),
+                "Code block", // i18n-ignore: a keymap row label
+                LucideIcon::SquareCode,
+                composer,
+                inline(FENCE_OPEN, FENCE_CLOSE),
+                &theme,
+            ))
+            .child(format_button(
                 "composer.format.quote",
                 t!("format-quote"),
                 "Quote", // i18n-ignore: a keymap row label
@@ -1088,6 +1156,37 @@ pub(crate) fn toggle_format_bar(cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::indent_lines;
+
+    #[test]
+    fn a_newline_under_an_opening_fence_closes_it() {
+        assert_eq!(close_fence("```\n", 4), Some("\n```"));
+        assert_eq!(close_fence("Look:\n```rust\n", 14), Some("\n```"));
+        // A closing fence, one already closed below, or a fence in a line.
+        assert_eq!(close_fence("```\nx\n```\n", 10), None);
+        assert_eq!(close_fence("```\n\nx\n```", 4), None);
+        assert_eq!(close_fence("```js run\n", 10), None);
+        assert_eq!(close_fence("a ```\n", 6), None);
+    }
+
+    #[test]
+    fn a_code_block_fences_sit_on_lines_of_their_own() {
+        let fence = |value: &str, selection: Range<usize>| {
+            let (before, after) = fence_for(value, selection.clone());
+            format!(
+                "{}{before}{}{after}{}",
+                &value[..selection.start],
+                &value[selection.clone()],
+                &value[selection.end..]
+            )
+        };
+        assert_eq!(fence("let x = 1;", 0..10), "```\nlet x = 1;\n```");
+        assert_eq!(
+            fence("Try let x = 1; now", 4..14),
+            "Try \n```\nlet x = 1;\n```\n now"
+        );
+        assert_eq!(fence("a\nb\nc", 2..3), "a\n```\nb\n```\nc");
+        assert_eq!(fence("", 0..0), "```\n\n```");
+    }
 
     #[test]
     fn a_typed_mark_wraps_the_words_not_the_spaces() {

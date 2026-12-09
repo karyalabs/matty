@@ -34,6 +34,7 @@ keymap-paste-as-plain-text = Paste as plain text
 keymap-link = Link
 keymap-strikethrough = Strikethrough
 keymap-inline-code = Inline code
+keymap-code-block = Code block
 keymap-quote = Quote
 keymap-bulleted-list = Bulleted list
 keymap-numbered-list = Numbered list

@@ -1488,7 +1488,8 @@ pub struct History {
 
 /// The Markdown a composer formatting shortcut wraps the selection in
 /// (PLAN §4.3): Cmd/Ctrl+B bold, +I italic, +Alt+K link (Mattermost's
-/// bindings), +Shift+X strikethrough and +Shift+C inline code (Slack's).
+/// bindings), +Shift+X strikethrough and +Shift+C inline code (Slack's),
+/// +Alt+Shift+C a code block (Mattermost's).
 /// Cmd/Ctrl+K alone stays the quick switcher.
 pub(crate) fn format_shortcut(
     keystroke: &gpui_kit::Keystroke,
@@ -1504,6 +1505,8 @@ pub(crate) fn format_shortcut(
         ("x", true, false) => Some(("~~", "~~")),
         // Shift is Slack's, Alt is Mattermost's.
         ("c", true, false) | ("c", false, true) => Some(("`", "`")),
+        // Mattermost's code block; Linux may report the capital.
+        ("c" | "C", true, true) => Some((format_bar::FENCE_OPEN, format_bar::FENCE_CLOSE)),
         _ => None,
     }
 }
@@ -11763,6 +11766,7 @@ mod tests {
         assert_eq!(wrap("cmd-shift-x"), Some(("~~", "~~")));
         assert_eq!(wrap("ctrl-shift-c"), Some(("`", "`")));
         assert_eq!(wrap("cmd-alt-c"), Some(("`", "`")));
+        assert_eq!(wrap("ctrl-alt-shift-c"), Some(("```\n", "\n```")));
         // Cmd+K is the quick switcher, Shift+B is just a capital letter.
         assert_eq!(wrap("cmd-k"), None);
         assert_eq!(wrap("shift-b"), None);

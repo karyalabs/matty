@@ -95,6 +95,8 @@ gpui_kit::actions!(
         PastePlainText,
         /// Wrap the composer selection in inline code. (Slack)
         FormatCode,
+        /// Fence the composer selection as a code block. (MM)
+        FormatCodeBlock,
         /// Quote the composer's selected lines. (MM)
         FormatQuote,
         /// Make the composer's selected lines a bulleted list. (MM)
@@ -403,6 +405,7 @@ impl Binding {
             | "Link"
             | "Strikethrough"
             | "Inline code"
+            | "Code block"
             | "Emoji picker"
             | "Formatting bar"
             | "Edit last message"
@@ -767,6 +770,13 @@ pub fn bindings() -> Vec<Binding> {
             Some(COMPOSER),
             "cmd-shift-c",
             "ctrl-shift-c"
+        ),
+        row!(
+            "Code block",
+            FormatCodeBlock,
+            Some(COMPOSER),
+            "cmd-alt-shift-c",
+            "ctrl-alt-shift-c"
         ),
         row!(
             "Quote",
@@ -1341,7 +1351,7 @@ mod tests {
         names.sort_unstable();
         names.dedup();
         assert_eq!(names.len(), count, "an action appears in two rows");
-        assert_eq!(count, 66);
+        assert_eq!(count, 67);
     }
 
     #[test]
