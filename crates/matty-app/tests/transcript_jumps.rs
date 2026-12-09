@@ -76,7 +76,7 @@ fn go_to_my_last_message_scrolls_to_it(cx: &mut gpui_kit::TestAppContext) {
     assert_eq!(mine(&mut cx), 1);
     assert!(!has(&mut cx, "Back to where you were"));
 
-    cx.simulate_keystrokes("ctrl-shift-g");
+    cx.simulate_keystrokes("secondary-shift-g");
     cx.run_until_parked();
     assert!(mine(&mut cx) > 1, "{:?}", labels(&mut cx));
     assert!(!has(&mut cx, "Add members"));
@@ -92,7 +92,7 @@ fn jump_to_new_messages_goes_back_to_the_line(cx: &mut gpui_kit::TestAppContext)
     scroll_to_top(&mut cx);
     assert!(!has(&mut cx, "Copy code"));
 
-    cx.simulate_keystrokes("ctrl-alt-u");
+    cx.simulate_keystrokes("secondary-alt-u");
     cx.run_until_parked();
     assert!(has(&mut cx, "Copy code"));
     assert!(!has(&mut cx, "Add members"));
