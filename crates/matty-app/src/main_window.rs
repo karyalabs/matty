@@ -3518,6 +3518,52 @@ impl MainWindow {
                 run,
             });
         }
+        // The other lists of things waiting on the user (#1662).
+        type Open = fn(&mut MainWindow, &mut Context<MainWindow>);
+        let plate: [(usize, &str, SharedString, Open); 3] = [
+            (
+                self.sidebar.read(cx).model().drafts,
+                "app.plate-drafts",
+                crate::t!(
+                    "palette-plate-drafts",
+                    count = self.sidebar.read(cx).model().drafts
+                ),
+                Self::show_drafts,
+            ),
+            (
+                crate::scheduled::Scheduled::read(cx).len(),
+                "app.plate-scheduled",
+                crate::t!(
+                    "palette-plate-scheduled",
+                    count = crate::scheduled::Scheduled::read(cx).len()
+                ),
+                Self::show_scheduled,
+            ),
+            (
+                crate::thread_snooze::snoozed(jiff::Timestamp::now().as_millisecond(), cx),
+                "app.plate-snoozed",
+                crate::t!(
+                    "palette-plate-snoozed",
+                    count =
+                        crate::thread_snooze::snoozed(jiff::Timestamp::now().as_millisecond(), cx)
+                ),
+                Self::show_threads,
+            ),
+        ];
+        for (count, id, label, open) in plate {
+            if count == 0 {
+                continue;
+            }
+            let main = cx.weak_entity();
+            let run: crate::channel::CommandRun = std::rc::Rc::new(move |_, cx| {
+                main.update(cx, open).ok();
+            });
+            commands.push(crate::channel::ChannelCommand {
+                id: id.into(),
+                label,
+                run,
+            });
+        }
         (!commands.is_empty()).then(|| (crate::t!("palette-group-matty"), commands))
     }
 
