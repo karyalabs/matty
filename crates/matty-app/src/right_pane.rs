@@ -2295,9 +2295,15 @@ impl RightPaneView {
             image_sizes: vec![],
             priority: None,
         };
+        // A reply answers the mentions of the user in the thread so far
+        // (#1643): they move to Recent mentions' Handled tab.
+        let answered = answered_mentions(thread);
         thread.replies.push(reply);
         let content = self.content.clone();
         self.set_content(content, cx);
+        if !answered.is_empty() {
+            crate::saved_done::set_mentions(&answered, true, cx);
+        }
         self._draft_task = None;
         if let Some(cleared) = self.draft.sent(cx) {
             cx.emit(RightPaneEvent::SaveDraft(cleared));
@@ -8675,6 +8681,16 @@ pub(crate) fn set_waiting_shown(root: &str, shown: bool, cx: &mut App) {
     });
 }
 
+/// The posts in `thread` that mention the user and aren't theirs, which a
+/// reply there answers (#1643).
+fn answered_mentions(thread: &ThreadModel) -> Vec<String> {
+    std::iter::once(&thread.root)
+        .chain(&thread.replies)
+        .filter(|post| post.mentions_me && !post.mine)
+        .map(|post| post.id.to_string())
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -8847,6 +8863,16 @@ mod tests {
             image_sizes: vec![],
             priority: None,
         }
+    }
+
+    #[test]
+    fn a_reply_answers_the_threads_mentions_of_others() {
+        let mut model = thread(0..3, false, false);
+        model.root.mentions_me = true;
+        model.replies[1].mentions_me = true;
+        model.replies[2].mentions_me = true;
+        model.replies[2].mine = true;
+        assert_eq!(answered_mentions(&model), vec!["root", "r1"]);
     }
 
     /// The thread with replies `r{from}` to `r{to - 1}` of 500 loaded.
