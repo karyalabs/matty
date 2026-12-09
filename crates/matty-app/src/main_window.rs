@@ -1051,7 +1051,10 @@ impl MainWindow {
                     ThreadsEvent::Unread(root) => live.unread_thread(root),
                     ThreadsEvent::Save { root, saved } => live.set_saved(root, *saved),
                     ThreadsEvent::MarkAllRead => live.read_all_threads(),
-                    ThreadsEvent::Unfollow(root) => live.follow_thread(root, false),
+                    ThreadsEvent::Unfollow(root) => {
+                        live.follow_thread(root, false);
+                        this.offer_undo_unfollow(root.clone(), cx);
+                    }
                     ThreadsEvent::LoadMore => live.load_more_threads(),
                     ThreadsEvent::Open { root, unread } => {
                         // Only while on screen: the view keeps its selection
@@ -6955,6 +6958,31 @@ impl MainWindow {
                             view.update(cx, |this, cx| this.undo_read(id, since, cx))
                                 .ok();
                         }
+                    })
+                    .timeout(std::time::Duration::from_secs(6)),
+                cx,
+            );
+        });
+    }
+
+    /// "Unfollowed thread · Undo" (#1571): the row leaves the Threads view,
+    /// the only place that listed it, so Undo follows it again.
+    fn offer_undo_unfollow(&mut self, root: SharedString, cx: &mut Context<Self>) {
+        let view = cx.weak_entity();
+        self.toasts.update(cx, |toasts, cx| {
+            toasts.push(
+                "undo-unfollow",
+                Notice::new(crate::t!("threads-unfollowed"))
+                    .action(crate::t!("threads-unfollowed-undo"), move |_, cx| {
+                        let root = root.clone();
+                        view.update(cx, |this, cx| {
+                            if let Some(live) = &this.live {
+                                live.follow_thread(&root, true);
+                            }
+                            this.threads
+                                .update(cx, |threads, cx| threads.restore(&root, cx));
+                        })
+                        .ok();
                     })
                     .timeout(std::time::Duration::from_secs(6)),
                 cx,
