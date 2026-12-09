@@ -68,6 +68,7 @@ pub mod preview;
 pub mod priority;
 pub mod profile;
 pub mod profile_editor;
+pub mod quiet_hours;
 pub mod remote_images;
 pub mod report;
 pub mod right_pane;

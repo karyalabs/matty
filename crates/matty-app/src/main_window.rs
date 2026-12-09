@@ -6546,6 +6546,7 @@ impl MainWindow {
                 let account = self.account.read(cx).account();
                 account.presence == crate::sidebar::Presence::Dnd
                     && matty_notify::dnd_active(account.dnd_end, jiff::Timestamp::now().as_second())
+                    || self.settings.read(cx).get().quiet_hours.holds_now()
             },
             dnd_allowed: crate::dnd_allow::people(cx),
             focused: window.is_window_active(),

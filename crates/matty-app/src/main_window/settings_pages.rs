@@ -1148,6 +1148,105 @@ impl MainWindow {
     }
 
     /// A switch for a local setting.
+    /// Quiet hours (#1486): this computer's notification schedule.
+    fn quiet_hours_group(
+        &mut self,
+        selects: &mut PageSelects,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Group {
+        let quiet = self.settings.read(cx).get().quiet_hours;
+        let theme = UiTheme::read(cx).clone();
+        let label = t!("prefs-quiet-hours-label");
+        let group = Group::new("preferences.quiet-hours", t!("prefs-quiet-hours"))
+            .note(t!("prefs-this-computer"))
+            .row(
+                Row::new("preferences.quiet-hours", label.clone())
+                    .description(if quiet.on && quiet.holds_now() {
+                        t!("prefs-quiet-hours-now")
+                    } else {
+                        t!("prefs-quiet-hours-detail")
+                    })
+                    .control(self.local_switch(
+                        "preferences.quiet-hours.switch",
+                        label,
+                        quiet.on,
+                        |s, v| s.quiet_hours.on = v,
+                    )),
+            );
+        if !quiet.on {
+            return group;
+        }
+        let clock = self.settings.read(cx).get().clock;
+        let hours: Vec<(&'static str, SharedString)> = crate::quiet_hours::HOURS
+            .iter()
+            .map(|value| {
+                let minutes = value.parse().unwrap_or_default();
+                (*value, SharedString::from(clock.format(minutes)))
+            })
+            .collect();
+        let chosen = |minutes: u16| {
+            crate::quiet_hours::HOURS
+                .get(usize::from(minutes / 60))
+                .copied()
+                .unwrap_or("0")
+        };
+        let set = |write: fn(&mut Settings, u16)| {
+            move |value: &str, this: &mut Self, cx: &mut Context<Self>| {
+                let minutes = value.parse().unwrap_or_default();
+                this.settings
+                    .update(cx, |store, cx| store.update(cx, |s| write(s, minutes)));
+            }
+        };
+        let from = selects.get(
+            "preferences.quiet-hours.from",
+            &hours,
+            chosen(quiet.from),
+            set(|s, minutes| s.quiet_hours.from = minutes),
+            window,
+            cx,
+        );
+        let until = selects.get(
+            "preferences.quiet-hours.until",
+            &hours,
+            chosen(quiet.until),
+            set(|s, minutes| s.quiet_hours.until = minutes),
+            window,
+            cx,
+        );
+        let weekends = t!("prefs-quiet-hours-weekends");
+        group
+            .row(
+                Row::new("preferences.quiet-hours.span", t!("prefs-quiet-hours-span")).control(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(theme.space(2.))
+                        .child(
+                            div()
+                                .w(scaled(&theme, 120.))
+                                .child(Select::new(&from).aria_label(t!("prefs-quiet-hours-from"))),
+                        )
+                        .child(t!("prefs-quiet-hours-to"))
+                        .child(
+                            div().w(scaled(&theme, 120.)).child(
+                                Select::new(&until).aria_label(t!("prefs-quiet-hours-until")),
+                            ),
+                        ),
+                ),
+            )
+            .row(
+                Row::new("preferences.quiet-hours.weekends", weekends.clone())
+                    .description(t!("prefs-quiet-hours-weekends-detail"))
+                    .control(self.local_switch(
+                        "preferences.quiet-hours.weekends.switch",
+                        weekends,
+                        quiet.weekends,
+                        |s, v| s.quiet_hours.weekends = v,
+                    )),
+            )
+    }
+
     fn local_switch(
         &self,
         id: &'static str,
@@ -2441,6 +2540,7 @@ impl MainWindow {
                     .row(self.keyword_row(matty_notify::KeywordList::Highlight, &props, cx)),
             );
         }
+        groups.push(self.quiet_hours_group(selects, window, cx));
         // GPUI asks for attention on macOS and Windows only.
         if cfg!(any(target_os = "macos", target_os = "windows")) {
             let (label, detail) = if cfg!(target_os = "macos") {

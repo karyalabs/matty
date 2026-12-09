@@ -365,6 +365,8 @@ pub struct Settings {
     /// Dock icon (macOS) or flashes its taskbar button (Windows), as the
     /// Mattermost desktop app does.
     pub get_attention: bool,
+    /// Desktop notifications pause on a schedule.
+    pub quiet_hours: crate::quiet_hours::QuietHours,
     /// The app icon's badge shows a dot for unread messages without a
     /// mention, as the Mattermost desktop app's "Show red badge … to
     /// indicate unread messages" does; off, it shows mention counts only.
@@ -527,6 +529,7 @@ impl Default for Settings {
             launch_minimized: false,
             close_to_tray: false,
             get_attention: true,
+            quiet_hours: crate::quiet_hours::QuietHours::default(),
             unread_badge: true,
             show_typing: true,
             collapse_unreads: false,
