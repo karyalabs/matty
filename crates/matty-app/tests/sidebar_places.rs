@@ -128,3 +128,52 @@ fn a_middle_click_pops_a_channel_out(cx: &mut gpui_kit::TestAppContext) {
     assert_eq!(cx.update(|_, cx| cx.windows().len()), before + 1);
     assert_eq!(current(&mut cx), vec!["general".to_owned()]);
 }
+
+/// Alt+click on a category's name folds every category, and again opens
+/// them all, as Slack does with its sections.
+#[gpui_kit::test]
+fn an_alt_click_folds_every_category(cx: &mut gpui_kit::TestAppContext) {
+    matty_app::preview::set("1".into());
+    cx.update(matty_app::test_support::init);
+    let window = cx.add_window(|window, cx| Root(matty_app::test_support::main_window(window, cx)));
+    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    cx.run_until_parked();
+    let shown = |cx: &mut VisualTestContext, row: &str| {
+        labels(cx).iter().any(|label| label.starts_with(row))
+    };
+    assert!(shown(&mut cx, "random"));
+    assert!(shown(&mut cx, "Priya, Sam"));
+    let headers: Vec<String> = labels(&mut cx)
+        .into_iter()
+        .filter(|label| label == "Channels" || label == "Direct messages")
+        .collect();
+    assert_eq!(headers.len(), 2, "{headers:?}");
+
+    let alt_click = |cx: &mut VisualTestContext, name: &str| {
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let center = cx.update(|window, _| {
+            use gpui_kit::test::TestQueryExt as _;
+            window
+                .elements()
+                .into_iter()
+                .find(|element| element.label().is_some_and(|l| l == name))
+                .unwrap()
+                .bounds()
+                .center()
+        });
+        let alt = Modifiers {
+            alt: true,
+            ..Modifiers::none()
+        };
+        cx.simulate_mouse_move(center, None, alt);
+        cx.simulate_mouse_down(center, MouseButton::Left, alt);
+        cx.simulate_mouse_up(center, MouseButton::Left, alt);
+        cx.run_until_parked();
+    };
+    alt_click(&mut cx, "Channels");
+    assert!(!shown(&mut cx, "random"), "Channels is still open");
+    assert!(!shown(&mut cx, "Priya, Sam"), "Direct messages is still open");
+    alt_click(&mut cx, "Direct messages");
+    assert!(shown(&mut cx, "random"));
+    assert!(shown(&mut cx, "Priya, Sam"));
+}

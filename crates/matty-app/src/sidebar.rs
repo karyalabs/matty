@@ -1329,6 +1329,26 @@ impl SidebarView {
             t!("sidebar-sort"),
             sorts,
         ));
+        {
+            let (view, id) = (view.clone(), id.clone());
+            let collapsed = category.collapsed;
+            items.push(MenuItem::separator());
+            items.push(
+                MenuItem::new(
+                    "sidebar.category.fold-all",
+                    if collapsed {
+                        t!("sidebar-expand-all")
+                    } else {
+                        t!("sidebar-collapse-all")
+                    },
+                )
+                .shortcut("alt-click")
+                .on_click(move |_, _, cx| {
+                    view.update(cx, |this, cx| this.toggle_all_categories(&id, cx))
+                        .ok();
+                }),
+            );
+        }
         items.push(MenuItem::separator());
         items.push(emit(
             "sidebar.category.new",
@@ -1665,6 +1685,22 @@ impl SidebarView {
             category.collapsed = !category.collapsed;
             cx.notify();
         }
+    }
+
+    /// Folds every category, or opens them all when `id` was folded: an
+    /// Alt+click on a category's name. Unreads stays open, as it does for
+    /// a plain click.
+    fn toggle_all_categories(&mut self, id: &SharedString, cx: &mut Context<Self>) {
+        let Some(clicked) = self.model.categories.iter().find(|c| &c.id == id) else {
+            return;
+        };
+        let collapse = !clicked.collapsed;
+        for category in &mut self.model.categories {
+            if category.kind != CategoryKind::Unreads {
+                category.collapsed = collapse;
+            }
+        }
+        cx.notify();
     }
 
     /// The team name without a switcher, as in a test's sidebar.
@@ -2678,7 +2714,17 @@ impl SidebarView {
             .gap(theme.space(1.))
             .type_style(SECTION, &theme)
             .text_color(theme.colors.sidebar_muted_foreground())
-            .on_click(cx.listener(move |this, _, _, cx| this.toggle_category(&id, cx)))
+            // Alt+click folds or opens every category at once (#1549), as
+            // Slack does with its sections.
+            .on_click(
+                cx.listener(move |this, event: &gpui_kit::ClickEvent, _, cx| {
+                    if event.modifiers().alt {
+                        this.toggle_all_categories(&id, cx)
+                    } else {
+                        this.toggle_category(&id, cx)
+                    }
+                }),
+            )
             .on_mouse_down(
                 gpui_kit::MouseButton::Right,
                 cx.listener(move |this, event: &gpui_kit::MouseDownEvent, window, cx| {
