@@ -9,6 +9,7 @@ use gpui_kit::{
     Subscription, Window, div,
 };
 
+use gpui_kit::Focusable as _;
 use gpui_kit::InteractiveElement as _;
 use gpui_kit::StatefulInteractiveElement as _;
 use gpui_kit::base::TestSupportExt as _;
@@ -245,6 +246,7 @@ pub fn bar<H: FindHost>(
             })
     };
     let options = find.options;
+    let field = find.input.read(cx).focus_handle(cx);
     let option_toggle = |name: &str,
                          label: SharedString,
                          glyph: LucideIcon,
@@ -253,7 +255,7 @@ pub fn bar<H: FindHost>(
         use crate::ui::tooltip::AnchoredTooltip as _;
         let view = view.clone();
         let tip = label.clone();
-        Toggle::new(id(name))
+        let toggle = Toggle::new(id(name))
             .size(ToggleSize::Sm)
             .w(scaled(&theme, 28.))
             .h(scaled(&theme, 28.))
@@ -274,7 +276,16 @@ pub fn bar<H: FindHost>(
                         theme.colors.muted_foreground
                     }),
             )
-            .anchored_tooltip(move |_, cx| crate::ui::tooltip::text_tooltip(tip.clone(), cx))
+            .anchored_tooltip(move |_, cx| crate::ui::tooltip::text_tooltip(tip.clone(), cx));
+        // A click hands typing back to the field, as an editor's find
+        // does; from the keyboard the toggle keeps focus.
+        let field = field.clone();
+        div()
+            .child(toggle)
+            .on_mouse_up(gpui_kit::MouseButton::Left, move |_, window, _| {
+                let field = field.clone();
+                window.on_next_frame(move |window, cx| window.focus(&field, cx));
+            })
     };
     let close = view.clone();
     Some(

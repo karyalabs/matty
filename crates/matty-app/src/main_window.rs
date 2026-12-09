@@ -2870,7 +2870,7 @@ impl MainWindow {
         let Some(live) = &self.live else {
             return;
         };
-        if self.connection == ConnectionState::Offline {
+        if self.connection == ConnectionState::Offline || live.is_offline() {
             self.self_note.update(cx, |note, cx| {
                 note.hold(crate::self_note::Held::Offline, cx)
             });
@@ -8495,8 +8495,10 @@ impl Render for MainWindow {
             .on_action(cx.listener(|this, _: &SavedMessages, _, cx| this.show_saved(cx)))
             .on_action(
                 cx.listener(|this, _: &crate::actions::NoteToSelf, window, cx| {
-                    if this.live.is_some() {
-                        this.self_note.update(cx, |note, cx| note.open(window, cx));
+                    if let Some(live) = &this.live {
+                        let max = live.max_post_size();
+                        this.self_note
+                            .update(cx, |note, cx| note.open(max, window, cx));
                     }
                 }),
             )

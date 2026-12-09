@@ -15,6 +15,8 @@ use crate::ui::{
     dialog::{DialogHandle, dialog_description, dialog_title},
     input::{Input, InputEvent, InputState},
 };
+use gpui_kit::InteractiveElement as _;
+use gpui_kit::StatefulInteractiveElement as _;
 
 /// What the dialog asks the window to do.
 pub enum SelfNoteEvent {
@@ -33,14 +35,13 @@ pub enum Held {
     Offline,
 }
 
-/// The longest post Mattermost takes by default.
-pub const MAX_CHARS: usize = 16_383;
-
 /// The dialog's body; the window wraps it in `dialog`.
 pub struct SelfNote {
     input: Entity<InputState>,
     handle: DialogHandle,
     held: Option<Held>,
+    /// The server's longest post, given on each open.
+    max_chars: usize,
     focus_input: bool,
     _subscription: gpui_kit::Subscription,
 }
@@ -65,6 +66,7 @@ impl SelfNote {
             input,
             handle: DialogHandle::new(false),
             held: None,
+            max_chars: crate::channel::DEFAULT_MAX_POST_SIZE,
             focus_input: false,
             _subscription: subscription,
         }
@@ -75,8 +77,10 @@ impl SelfNote {
         &self.handle
     }
 
-    /// Opens the dialog, keeping a note that was not sent.
-    pub fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Opens the dialog, keeping a note that was not sent. `max_chars` is
+    /// the server's longest post.
+    pub fn open(&mut self, max_chars: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.max_chars = max_chars;
         self.handle.open(window, cx);
         self.focus_input = true;
         cx.notify();
@@ -101,7 +105,7 @@ impl SelfNote {
         if text.is_empty() {
             return;
         }
-        if text.chars().count() > MAX_CHARS {
+        if text.chars().count() > self.max_chars {
             return self.hold(Held::TooLong, cx);
         }
         let secret_check = crate::settings::SettingsStore::global(cx)
@@ -127,7 +131,7 @@ impl Render for SelfNote {
         let empty = self.input.read(cx).value().trim().is_empty();
         let held: Option<SharedString> = self.held.map(|held| match held {
             Held::Secret => t!("self-note-secret"),
-            Held::TooLong => t!("self-note-too-long", max = MAX_CHARS),
+            Held::TooLong => t!("self-note-too-long", max = self.max_chars),
             Held::Offline => t!("self-note-offline"),
         });
         div()
@@ -140,7 +144,11 @@ impl Render for SelfNote {
             )
             .child(Input::new(&self.input).aria_label(t!("self-note-title")))
             .children(held.map(|text| {
+                // Announced, as Enter otherwise seems to do nothing.
                 div()
+                    .id("self-note.held")
+                    .role(gpui_kit::Role::Alert)
+                    .aria_label(text.clone())
                     .text_xs()
                     .text_color(theme.colors.destructive)
                     .child(text)
