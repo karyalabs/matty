@@ -284,6 +284,7 @@ impl Switcher {
     fn refresh(&mut self, cx: &mut Context<Self>) {
         self.stale = false;
         let query = self.query.trim().to_string();
+        let wanted = query.to_lowercase();
         // Forwarding picks among the shown team's conversations alone.
         let none = Elsewhere::default();
         let elsewhere = if self.forwarding.is_some() {
@@ -326,6 +327,28 @@ impl Switcher {
                 .group(t!("switcher-group-messages"))
                 .icon(LucideIcon::Search)
                 .keywords([query]),
+            );
+        }
+        // Pinned searches, one Enter from running (#1592).
+        if self.forwarding.is_none() {
+            let pinned = crate::settings::SettingsStore::global(cx)
+                .read(cx)
+                .get()
+                .pinned_searches
+                .clone();
+            items.extend(
+                pinned
+                    .into_iter()
+                    .filter(|pin| {
+                        let pin = pin.to_lowercase();
+                        pin != wanted && (wanted.is_empty() || pin.contains(&wanted))
+                    })
+                    .map(|pin| {
+                        CommandItem::new(format!("{SEARCH_PREFIX}{pin}"), pin.clone())
+                            .group(t!("switcher-group-pinned-searches"))
+                            .icon(LucideIcon::Pin)
+                            .keywords([SharedString::from(pin)])
+                    }),
             );
         }
         self.command
