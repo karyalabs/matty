@@ -208,6 +208,31 @@ fn channel_wide_in(text: &str) -> bool {
     })
 }
 
+/// Whether `text` says a file is attached (#1492), as Gmail's check
+/// does: "attached", "attachment(s)" or "attaching" outside quotes and
+/// code. English only.
+pub(crate) fn mentions_attachment(text: &str) -> bool {
+    let mut in_fence = false;
+    text.lines().any(|line| {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("```") {
+            in_fence = !in_fence;
+            return false;
+        }
+        if in_fence || trimmed.starts_with('>') {
+            return false;
+        }
+        // Inline code spans: every other piece between backticks.
+        line.split('`').step_by(2).any(|prose| {
+            prose.split(|c: char| !c.is_alphanumeric()).any(|word| {
+                ["attached", "attachment", "attachments", "attaching"]
+                    .iter()
+                    .any(|keyword| word.eq_ignore_ascii_case(keyword))
+            })
+        })
+    })
+}
+
 impl ChannelView {
     /// Whether sending `text` here first asks "Notify everyone?" (#960),
     /// or, as the web app does, before a mention of groups with more than
@@ -430,6 +455,58 @@ impl ChannelView {
             },
         )
     }
+    /// "Send without a file?" (#1492): the message mentions an
+    /// attachment and the tray is empty.
+    pub(super) fn no_attachment_dialog(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl gpui_kit::IntoElement + use<> {
+        use crate::t;
+        use crate::ui::{
+            alert_dialog::{alert_dialog, alert_dialog_action, alert_dialog_cancel},
+            button::ButtonVariant,
+            dialog::{dialog_description, dialog_popup, dialog_title},
+            theme::UiTheme,
+        };
+        use gpui_kit::{ParentElement as _, Styled as _, div};
+        let theme = UiTheme::read(cx).clone();
+        let popup = dialog_popup("channel.no-file.popup", t!("chan-no-file-title"), cx)
+            .child(dialog_title("channel.no-file.title", cx).child(t!("chan-no-file-title")))
+            .child(
+                dialog_description("channel.no-file.description", cx)
+                    .child(t!("chan-no-file-description")),
+            )
+            .child(
+                div()
+                    .flex()
+                    .justify_end()
+                    .gap(theme.space(2.))
+                    .pt(theme.space(2.))
+                    .child(
+                        alert_dialog_cancel("channel.no-file.cancel")
+                            .variant(ButtonVariant::Outline)
+                            .label(t!("chan-no-file-back")),
+                    )
+                    .child(
+                        alert_dialog_action("channel.no-file.confirm")
+                            .label(t!("chan-no-file-send")),
+                    ),
+            );
+        let view = cx.entity().downgrade();
+        alert_dialog("channel.no-file", &self.no_attachment, popup, window, cx).on_ok(
+            move |_, window, cx| {
+                view.update(cx, |this, cx| {
+                    if let Some(text) = this.held_send.take() {
+                        this.send_checked(text, window, cx);
+                    }
+                })
+                .ok();
+                true
+            },
+        )
+    }
+
     /// The priority the next post goes with, as sync sends it.
     pub(super) fn take_priority(
         &mut self,
@@ -719,6 +796,18 @@ mod tests {
         );
     }
     use super::*;
+
+    #[test]
+    fn a_mention_of_an_attachment_is_caught_outside_quotes_and_code() {
+        assert!(mentions_attachment("Notes attached."));
+        assert!(mentions_attachment("See the Attachment, thanks"));
+        assert!(mentions_attachment("Hi\nI'm attaching the log"));
+        assert!(!mentions_attachment("> attached below"));
+        assert!(!mentions_attachment("run `ls attached`"));
+        assert!(!mentions_attachment("```\nattached\n```"));
+        assert!(!mentions_attachment("unattached reattached"));
+        assert!(!mentions_attachment("No files here"));
+    }
     use crate::priority::Level;
     use std::{cell::RefCell, rc::Rc};
 

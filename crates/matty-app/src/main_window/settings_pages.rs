@@ -1990,6 +1990,16 @@ impl MainWindow {
                     .control(select(&undo, t!("prefs-undo-send"), &theme)),
             )
             .row(
+                Row::new("preferences.attachment-check", t!("prefs-attachment-check"))
+                    .description(t!("prefs-attachment-check-detail"))
+                    .control(self.local_switch(
+                        "preferences.attachment-check.switch",
+                        t!("prefs-attachment-check"),
+                        settings.attachment_check,
+                        |s, v| s.attachment_check = v,
+                    )),
+            )
+            .row(
                 Row::new("preferences.format-bar", t!("prefs-format-bar"))
                     .description(t!("prefs-format-bar-detail"))
                     .control(self.local_switch(

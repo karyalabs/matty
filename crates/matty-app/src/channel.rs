@@ -2080,6 +2080,9 @@ pub struct ChannelView {
     /// Asks before @all, @channel or @here notifies a big channel (#960),
     /// holding the message until the answer.
     channel_wide: DialogHandle,
+    /// Asks before a message that mentions an attachment goes without one
+    /// (#1492), holding it in `held_send`.
+    no_attachment: DialogHandle,
     held_send: Option<SharedString>,
     /// Checks persistent notifications before an urgent post goes, as the
     /// web app does; `held_send` holds the message meanwhile.
@@ -2799,6 +2802,7 @@ impl ChannelView {
             add_members_for: None,
             leave: DialogHandle::new(false),
             channel_wide: DialogHandle::new(false),
+            no_attachment: DialogHandle::new(false),
             held_send: None,
             persistent: DialogHandle::new(false),
             persistent_ask: None,
@@ -4525,6 +4529,20 @@ impl ChannelView {
             self.draft_len = 0;
             return;
         }
+        if self.tray.is_empty()
+            && SettingsStore::global(cx).read(cx).get().attachment_check
+            && outgoing::mentions_attachment(&text)
+        {
+            self.held_send = Some(text);
+            self.no_attachment.open(window, cx);
+            return;
+        }
+        self.send_checked(text, window, cx);
+    }
+
+    /// Sends past the attachment check: the other questions, then the
+    /// message.
+    fn send_checked(&mut self, text: SharedString, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(ask) = self.asks_persistent(&text, cx) {
             self.held_send = Some(text);
             self.persistent_ask = Some(ask);
@@ -8301,6 +8319,7 @@ impl Render for ChannelView {
             .child(self.add_members_dialog(window, cx))
             .child(self.leave_dialog(window, cx))
             .child(self.channel_wide_dialog(window, cx))
+            .child(self.no_attachment_dialog(window, cx))
             .child(self.persistent_dialog(window, cx))
             .child(self.archive_dialog(window, cx))
             .child(self.convert_dialog(window, cx))

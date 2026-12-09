@@ -392,6 +392,9 @@ pub struct Settings {
     /// Seconds a sent message waits, with Undo, before it goes; 0 sends at
     /// once (#1489).
     pub undo_send: u8,
+    /// Asks before a message that mentions an attachment goes without
+    /// one (#1492).
+    pub attachment_check: bool,
     /// The composer shows its formatting row: strikethrough, link,
     /// heading, quote and lists (#219).
     pub format_bar: bool,
@@ -546,6 +549,7 @@ impl Default for Settings {
             send_on: SendKey::Enter,
             format_bar: false,
             undo_send: 0,
+            attachment_check: true,
             check_spelling: true,
             spelling_language: None,
             dictionary: Vec::new(),
