@@ -21,6 +21,7 @@ keymap-forward = Forward
 keymap-unreads-filter = Unreads filter
 keymap-channel-info = Channel info
 keymap-toggle-right-pane = Toggle right pane
+keymap-focus-mode = Focus mode
 keymap-expand-right-pane = Expand right pane
 keymap-recent-mentions = Recent mentions
 keymap-all-unreads = All unreads

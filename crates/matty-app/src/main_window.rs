@@ -276,6 +276,9 @@ pub struct MainWindow {
     window_title: SharedString,
     /// Cmd+Shift+D hides the sidebar for this session.
     sidebar_visible: bool,
+    /// Focus mode (#1602): whether the sidebar and the right pane were
+    /// open before it hid them, to bring them back.
+    focus_saved: Option<(bool, bool)>,
     /// Settings, while open (#732).
     settings_host: settings_view::SettingsHost,
     /// This window, for what Settings' pages do in it.
@@ -1965,6 +1968,7 @@ impl MainWindow {
             selected_channel,
             window_title: SharedString::default(),
             sidebar_visible: true,
+            focus_saved: None,
             settings_host: Default::default(),
             window_handle: window.window_handle(),
             cache_limit_sent: None,
@@ -6138,6 +6142,37 @@ impl MainWindow {
 
     /// Expand in the right pane's header, or Cmd/Ctrl+Shift+.: the open
     /// right pane takes the channel's place, or goes back beside it.
+    /// Focus mode (#1602): hides the sidebar and the right pane, and on
+    /// the second press brings back whichever were open.
+    fn toggle_focus_mode(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((sidebar, pane)) = self.focus_saved.take() {
+            self.sidebar_visible = sidebar;
+            self.right_pane_open = pane;
+        } else {
+            self.focus_saved = Some((self.sidebar_visible, self.right_pane_open));
+            self.sidebar_visible = false;
+            self.sidebar_drawer_open = false;
+            self.right_pane_open = false;
+            self.end_peek();
+            let keys = actions::shortcut_for("Focus mode");
+            self.toasts.update(cx, |toasts, cx| {
+                toasts.push(
+                    "focus-mode",
+                    Notice::new(match keys {
+                        Some(keys) => crate::t!("focus-mode-on", keys = keys.to_string()),
+                        None => crate::t!("focus-mode-on-plain"),
+                    })
+                    .timeout(std::time::Duration::from_secs(4)),
+                    cx,
+                );
+            });
+        }
+        // The composer keeps the caret, whatever was focused in the parts
+        // that hid.
+        window.dispatch_action(Box::new(actions::FocusComposer), cx);
+        cx.notify();
+    }
+
     fn toggle_right_pane_expanded(&mut self, cx: &mut Context<Self>) {
         if self.right_pane_open && !self.threads_open && !self.drafts_open {
             self.right_pane_expanded = !self.right_pane_expanded;
@@ -8817,7 +8852,14 @@ impl Render for MainWindow {
             .map(|root| Self::on_server_actions(root, cx))
             .map(|root| Self::on_team_actions(root, cx))
             .map(|root| Self::on_split_actions(root, cx))
+            .on_action(
+                cx.listener(|this, _: &actions::ToggleFocusMode, window, cx| {
+                    this.toggle_focus_mode(window, cx)
+                }),
+            )
             .on_action(cx.listener(|this, _: &ToggleSidebar, window, cx| {
+                // Bringing a part back by hand ends focus mode.
+                this.focus_saved = None;
                 if Self::narrow_sidebar(window) {
                     this.sidebar_drawer_open = !this.sidebar_drawer_open;
                 } else {
@@ -8954,6 +8996,7 @@ impl Render for MainWindow {
                     .update(cx, |palette, cx| palette.open(groups, window, cx))
             }))
             .on_action(cx.listener(|this, _: &ToggleRightPane, _, cx| {
+                this.focus_saved = None;
                 this.right_pane_open = !this.right_pane_open;
                 cx.notify();
             }))

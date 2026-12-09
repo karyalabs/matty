@@ -469,3 +469,5 @@ chan-mentions-pill-label = { $count ->
 chan-suggest-dnd = Do not disturb
 chan-suggest-ooo = Out of office
 chan-suggest-night = { $time } their time
+focus-mode-on = Focus mode. { $keys } brings everything back.
+focus-mode-on-plain = Focus mode. Press it again to bring everything back.

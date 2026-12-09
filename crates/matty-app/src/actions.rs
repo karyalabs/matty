@@ -118,6 +118,9 @@ gpui_kit::actions!(
         MarkAllRead,
         /// Show or hide the sidebar. (Slack)
         ToggleSidebar,
+        /// Hide the sidebar and the right pane together, and bring back what
+        /// was open. (Matty)
+        ToggleFocusMode,
         /// Close the right pane. (MM)
         CloseRightPane,
         /// Zoom in. (Matty)
@@ -920,6 +923,13 @@ pub fn bindings() -> Vec<Binding> {
             "ctrl-shift-d"
         ),
         row!(
+            "Focus mode",
+            ToggleFocusMode,
+            main,
+            "cmd-shift-h",
+            "ctrl-shift-h"
+        ),
+        row!(
             "Close right pane",
             CloseRightPane,
             Some(RIGHT_PANE),
@@ -1366,7 +1376,7 @@ mod tests {
         names.sort_unstable();
         names.dedup();
         assert_eq!(names.len(), count, "an action appears in two rows");
-        assert_eq!(count, 68);
+        assert_eq!(count, 69);
     }
 
     #[test]
