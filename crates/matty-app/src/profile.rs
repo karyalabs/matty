@@ -760,6 +760,20 @@ fn dnd_allow_switch(id: &SharedString, user_id: &SharedString, cx: &App) -> impl
     )
 }
 
+/// "Notify me about all their messages" for this person (see
+/// [`crate::vip`]).
+fn vip_switch(id: &SharedString, user_id: &SharedString, cx: &App) -> impl IntoElement {
+    let user_id = user_id.clone();
+    profile_switch(
+        format!("profile.{id}.vip").into(),
+        LucideIcon::Star,
+        t!("profile-vip"),
+        crate::vip::is_vip(&user_id, cx),
+        move |vip, cx| crate::vip::set(&user_id, vip, cx),
+        cx,
+    )
+}
+
 /// "Notify me when they're online" for this person (see
 /// [`crate::online_watch`]).
 fn online_watch_switch(id: &SharedString, user_id: &SharedString, cx: &App) -> impl IntoElement {
@@ -889,6 +903,10 @@ pub fn profile_card(
     .when(
         !profile.own && !profile.user_id.is_empty() && crate::user_notes::editable(cx),
         |card| card.child(note_row(id, profile, on_close, cx)),
+    )
+    .when(
+        !profile.own && !profile.user_id.is_empty() && crate::vip::editable(cx),
+        |card| card.child(vip_switch(id, &profile.user_id, cx)),
     )
     .when(
         !profile.own && !profile.user_id.is_empty() && crate::dnd_allow::editable(cx),

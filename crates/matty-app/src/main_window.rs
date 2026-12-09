@@ -2132,6 +2132,24 @@ impl MainWindow {
             },
         )));
         let window_view = cx.weak_entity();
+        cx.set_global(crate::vip::Vips::new(std::rc::Rc::new(
+            move |user_id: &str, vip, cx: &mut gpui_kit::App| {
+                let preference = crate::vip::preference(user_id, vip);
+                let window_view = window_view.clone();
+                cx.defer(move |cx| {
+                    window_view
+                        .update(cx, |this, _| {
+                            if let Some(live) = &this.live {
+                                live.send(matty_sync::Command::SetPreferences {
+                                    preferences: vec![preference],
+                                });
+                            }
+                        })
+                        .ok();
+                });
+            },
+        )));
+        let window_view = cx.weak_entity();
         cx.set_global(crate::saved_replies::SavedReplies::new(std::rc::Rc::new(
             move |preference, delete, cx: &mut gpui_kit::App| {
                 window_view
@@ -3699,6 +3717,7 @@ impl MainWindow {
             self.mirror_account_preferences(preferences, cx);
             self.load_timed_mutes(preferences, cx);
             crate::dnd_allow::load(preferences, cx);
+            crate::vip::load(preferences, cx);
             crate::saved_replies::load(preferences, cx);
             crate::hidden_users::load(preferences, cx);
             crate::user_notes::load(preferences, cx);
@@ -3850,6 +3869,7 @@ impl MainWindow {
             self._live_task = None;
             cx.set_global(MuteExpiries::default());
             cx.set_global(crate::dnd_allow::DndAllowed::default());
+            cx.set_global(crate::vip::Vips::default());
             cx.set_global(crate::saved_replies::SavedReplies::default());
             cx.set_global(crate::online_watch::OnlineWatch::default());
             cx.set_global(crate::hidden_users::HiddenUsers::default());
@@ -6163,6 +6183,7 @@ impl MainWindow {
         self.live = None;
         cx.set_global(MuteExpiries::default());
         cx.set_global(crate::dnd_allow::DndAllowed::default());
+        cx.set_global(crate::vip::Vips::default());
         cx.set_global(crate::saved_replies::SavedReplies::default());
         cx.set_global(crate::online_watch::OnlineWatch::default());
         cx.set_global(crate::hidden_users::HiddenUsers::default());
@@ -6716,6 +6737,20 @@ impl MainWindow {
         // A pop-out with focus shows its own channel or thread (#222).
         let app = self.split_seen(app, cx);
         let app = crate::popout::seen_by_focused(app, cx);
+        // Every message from a VIP notifies, unless the channel is muted
+        // (#1496).
+        let vip_arrival;
+        let arrival = if crate::vip::is_vip(&arrival.event.author_id, cx) {
+            let mut raised = arrival.clone();
+            raised.user.desktop = matty_notify::Level::All;
+            raised.user.desktop_threads = matty_notify::Level::All;
+            raised.channel.desktop = Some(matty_notify::Level::All);
+            raised.channel.desktop_threads = Some(matty_notify::Level::All);
+            vip_arrival = raised;
+            &vip_arrival
+        } else {
+            arrival
+        };
         if let Some(mut notification) = arrival.decide(app) {
             notification.image = crate::avatars::notification_file(&arrival.event.author_id, cx);
             self.notifier.show(&notification);

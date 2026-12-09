@@ -599,7 +599,7 @@ pub struct Update {
 
 /// A post that just arrived, with the preferences that decide whether it
 /// notifies. Only the window knows what is on screen, so it decides.
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Arrival {
     pub me: String,
     pub event: matty_notify::Event,
