@@ -919,6 +919,9 @@ pub struct RightPaneView {
     lightbox_items: Vec<LightboxItem>,
     /// The "Leave channel?" confirmation.
     leave: DialogHandle,
+    /// "View source": the dialog, and the text it shows.
+    source: DialogHandle,
+    source_body: Option<SharedString>,
     /// The connection is down, so pending replies wait for it (#195).
     away: bool,
     /// The banner says the user is offline: actions that need the server
@@ -1779,6 +1782,8 @@ impl RightPaneView {
             lightbox_handle: DialogHandle::new(false),
             lightbox_items: Vec::new(),
             leave: DialogHandle::new(false),
+            source: DialogHandle::new(false),
+            source_body: None,
             away: crate::preview::connection() != crate::main_window::ConnectionState::Online,
             offline: crate::preview::connection() == crate::main_window::ConnectionState::Offline,
             editing: None,
@@ -3934,6 +3939,17 @@ impl RightPaneView {
                     ))
                 }),
             ),
+            rec("view-source", t!("chan-view-source"), {
+                let (view, body) = (view.clone(), post.body.clone());
+                Rc::new(move |window, cx| {
+                    view.update(cx, |this, cx| {
+                        this.source_body = Some(body.clone());
+                        this.source.open(window, cx);
+                        cx.notify();
+                    })
+                    .ok();
+                })
+            }),
         ];
         if let Some(tsv) = crate::channel::table_text(&post.body) {
             copy_items.push(rec(
@@ -7693,6 +7709,13 @@ impl Render for RightPaneView {
         let root = div()
             .child(self.lightbox(window, cx))
             .child(self.leave_dialog(window, cx))
+            .child(crate::source_view::source_dialog(
+                "right-pane.source",
+                &self.source,
+                self.source_body.as_ref(),
+                window,
+                cx,
+            ))
             .child(self.no_attachment_dialog(window, cx))
             .child(self.duplicate_dialog(window, cx))
             .child(self.secret_dialog(window, cx))

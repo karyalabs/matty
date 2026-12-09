@@ -90,6 +90,7 @@ pub mod servers;
 pub mod settings;
 pub mod sidebar;
 pub mod slash;
+pub mod source_view;
 #[cfg(not(target_family = "wasm"))]
 mod spelling;
 pub mod style;

@@ -2522,6 +2522,9 @@ pub struct ChannelView {
     history: History,
     list_focus: gpui_kit::FocusHandle,
     delete: DialogHandle,
+    /// "View source": the dialog, and the text it shows.
+    source: DialogHandle,
+    source_body: Option<SharedString>,
     /// The post the delete dialog asks about.
     deleting: Option<SharedString>,
     /// The current user's display name, for optimistic rows.
@@ -3249,6 +3252,8 @@ impl ChannelView {
             history: History::default(),
             list_focus: cx.focus_handle(),
             delete: DialogHandle::new(false),
+            source: DialogHandle::new(false),
+            source_body: None,
             deleting: None,
             me: me.into(),
             draft_len: 0,
@@ -6263,6 +6268,7 @@ impl ChannelView {
         };
         let body = post.body.clone();
         let markdown_body = post.body.clone();
+        let source_body = post.body.clone();
         let mut copy_items = vec![
             act(
                 "copy",
@@ -6278,6 +6284,15 @@ impl ChannelView {
                     cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
                         markdown_body.to_string(),
                     ))
+                }),
+            ),
+            act(
+                "view-source",
+                t!("chan-view-source"),
+                Box::new(move |this, window, cx| {
+                    this.source_body = Some(source_body.clone());
+                    this.source.open(window, cx);
+                    cx.notify();
                 }),
             ),
         ];
@@ -9663,6 +9678,13 @@ impl Render for ChannelView {
                     .disabled(true),
             )
             .child(self.delete_dialog(window, cx))
+            .child(crate::source_view::source_dialog(
+                "channel.source",
+                &self.source,
+                self.source_body.as_ref(),
+                window,
+                cx,
+            ))
             .child(self.edit_dialog(window, cx))
             .child(self.banner_dialog(window, cx))
             .child(self.notifications_dialog(window, cx))
