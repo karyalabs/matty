@@ -53,6 +53,7 @@ pub mod instance;
 pub mod integrations;
 pub mod interactive;
 pub mod interactive_dialog;
+pub mod link_check;
 pub mod links;
 pub mod live;
 pub mod logging;

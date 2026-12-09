@@ -77,6 +77,14 @@ pub(crate) trait PostHost: Sized + 'static {
     );
     /// Opens a link in a post's text.
     fn open_post_link(&mut self, url: SharedString, cx: &mut Context<Self>);
+    /// Asks before opening a link whose text names another site (#1644).
+    fn confirm_link(
+        &mut self,
+        url: SharedString,
+        mismatch: crate::link_check::Mismatch,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    );
     /// Opens the right-click menu of post `id` for a link `url` in its
     /// text: [`link_items`] first, then the post's own menu (#757).
     fn open_link_menu(
@@ -675,9 +683,19 @@ fn body<H: PostHost>(
         element_id::<H>(id, "body"),
         &post.body,
         &post.image_sizes,
-        move |url, _, cx| {
-            let url = url.clone();
-            with(&link_view, cx, |this, cx| this.open_post_link(url, cx))
+        {
+            let body = post.body.clone();
+            move |url, window, cx| {
+                let url = url.clone();
+                match crate::link_check::mismatch(&body, &url) {
+                    Some(mismatch) => {
+                        link_view
+                            .update(cx, |this, cx| this.confirm_link(url, mismatch, window, cx))
+                            .ok();
+                    }
+                    None => with(&link_view, cx, |this, cx| this.open_post_link(url, cx)),
+                }
+            }
         },
         Some(link_menu),
         &post.own_mentions,
