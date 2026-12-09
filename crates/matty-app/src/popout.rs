@@ -143,6 +143,12 @@ pub enum Ask {
     OpenLink(SharedString),
     /// The direct message with this user id.
     OpenDirect(SharedString),
+    /// "Reply privately" (#1502): the author, the post and its quote.
+    ReplyPrivately {
+        user_id: SharedString,
+        post: SharedString,
+        quote: String,
+    },
     ViewProfile(Box<UserProfile>),
     Pinned(SharedString),
     Info(SharedString),
@@ -1517,6 +1523,15 @@ impl PopOutView {
             ChannelEvent::OpenFiles => Some(Ask::Files(channel.clone())),
             ChannelEvent::OpenInfo => Some(Ask::Info(channel.clone())),
             ChannelEvent::OpenDirect { user_id, .. } => Some(Ask::OpenDirect(user_id.clone())),
+            ChannelEvent::ReplyPrivately {
+                user_id,
+                post,
+                quote,
+            } => Some(Ask::ReplyPrivately {
+                user_id: user_id.clone(),
+                post: post.clone(),
+                quote: quote.clone(),
+            }),
             ChannelEvent::ViewProfile(profile) => Some(Ask::ViewProfile(Box::new(profile.clone()))),
             ChannelEvent::OpenPermalink { channel, post } => Some(Ask::Show {
                 channel: channel.clone(),
@@ -1853,6 +1868,15 @@ impl PopOutView {
             RightPaneEvent::Offline(action) => Some(Ask::Offline(action)),
             RightPaneEvent::OpenLink(url) => Some(Ask::OpenLink(url.clone())),
             RightPaneEvent::OpenDirect { user_id, .. } => Some(Ask::OpenDirect(user_id.clone())),
+            RightPaneEvent::ReplyPrivately {
+                user_id,
+                post,
+                quote,
+            } => Some(Ask::ReplyPrivately {
+                user_id: user_id.clone(),
+                post: post.clone(),
+                quote: quote.clone(),
+            }),
             RightPaneEvent::ViewProfile(profile) => {
                 Some(Ask::ViewProfile(Box::new(profile.clone())))
             }

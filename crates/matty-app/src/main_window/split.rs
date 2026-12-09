@@ -39,7 +39,7 @@ pub(super) enum Pane {
 
 /// The main window's split view state.
 pub(super) struct Split {
-    pane: Option<Entity<PopOutView>>,
+    pub(super) pane: Option<Entity<PopOutView>>,
     focused: Pane,
     main_focus: FocusHandle,
     second_focus: FocusHandle,

@@ -774,14 +774,17 @@ pub(crate) fn substitution_edit<'a>(
     cx: &App,
 ) -> Option<(SharedString, SharedString)> {
     let (old, new) = substitution(text)?;
-    let post = posts.rev().find(|post| {
-        post.mine && post.status == PostStatus::Sent && post.kind == PostKind::Regular
-    })?;
-    if !editable_now(post, cx) {
+    // The latest one even while it is still sending: an older one is
+    // never what the user meant.
+    let post = posts
+        .rev()
+        .find(|post| post.mine && post.kind == PostKind::Regular)?;
+    if post.status != PostStatus::Sent || !editable_now(post, cx) {
         return None;
     }
     let body = substituted(&post.body, old, new)?;
-    (body.chars().count() <= max).then(|| (post.id.clone(), body.into()))
+    (body != post.body.as_ref() && body.chars().count() <= max)
+        .then(|| (post.id.clone(), body.into()))
 }
 
 /// Whether the user already reacted to `post` with `emoji`.
@@ -2982,6 +2985,7 @@ impl ChannelView {
         let switched = model.as_ref().map(|m| &m.id) != self.model.as_ref().map(|m| &m.id);
         if switched {
             self.find = None;
+            self.picking = None;
             self.remember_position(cx);
             self.restore_position = model
                 .as_ref()
@@ -4050,7 +4054,7 @@ impl ChannelView {
 
     /// Puts a private reply's quote in the composer once its direct
     /// message shows, after anything already drafted there.
-    fn take_private_reply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn take_private_reply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let person = self
             .model
             .as_ref()
@@ -4712,7 +4716,9 @@ impl ChannelView {
         }
         // `s/old/new/` fixes the last message instead of posting (#1501);
         // with nothing to fix it goes out as written.
+        // Only with the newest messages loaded, so "last" means last.
         if self.tray.is_empty()
+            && self.history.at_end
             && let Some((id, body)) = substitution_edit(
                 self.model.iter().flat_map(|m| m.posts.iter()),
                 &text,
@@ -5315,8 +5321,10 @@ impl ChannelView {
 
     /// "Select messages" from a post's menu (#1499): picking starts with
     /// that post, and a click on a row picks or unpicks it.
-    fn start_picking(&mut self, id: SharedString, cx: &mut Context<Self>) {
+    fn start_picking(&mut self, id: SharedString, window: &mut Window, cx: &mut Context<Self>) {
         self.picking = Some(vec![id]);
+        // The composer goes while picking: Escape needs focus in the view.
+        window.focus(&self.list_focus, cx);
         self.remeasure_all(cx);
     }
 
@@ -5655,7 +5663,7 @@ impl ChannelView {
         items.push(act(
             "select-messages",
             t!("chan-select-messages"),
-            Box::new(move |this, _, cx| this.start_picking(pick_id.clone(), cx)),
+            Box::new(move |this, window, cx| this.start_picking(pick_id.clone(), window, cx)),
         ));
         let unread_id = id.clone();
         items.push(act(

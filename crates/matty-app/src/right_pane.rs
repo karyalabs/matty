@@ -2938,6 +2938,10 @@ impl RightPaneView {
         self.content = content;
         self.selection = None;
         self.loading_older = false;
+        // A reply went: the matches follow (#1498).
+        if same_thread && self.find.is_some() {
+            self.refresh_find_tint();
+        }
         self.apply_pending_jump(cx);
         let key = self.draft_key();
         let moved = self.draft.key() != key.as_ref();
@@ -3082,10 +3086,18 @@ impl RightPaneView {
             }
         });
         if self.find.is_some() {
-            self.permalink = crate::find_bar::refresh(self);
+            self.refresh_find_tint();
         }
         self.apply_pending_jump(cx);
         cx.notify();
+    }
+
+    /// Recounts find's matches; the tint moves to the shown one, and a
+    /// jump's tint stays while nothing matches.
+    fn refresh_find_tint(&mut self) {
+        if let shown @ Some(_) = crate::find_bar::refresh(self) {
+            self.permalink = shown;
+        }
     }
 
     /// Scrolls the thread under `root` to `post` and tints it for a few

@@ -4938,7 +4938,7 @@ impl MainWindow {
     /// "Reply privately" (#1502): opens the direct message with the
     /// post's author; its composer takes the quote and a link back once it
     /// shows.
-    fn reply_privately(
+    pub(super) fn reply_privately(
         &mut self,
         user_id: SharedString,
         post: &str,
@@ -4954,8 +4954,23 @@ impl MainWindow {
             ));
         }
         text.push_str("\n\n");
+        if self.live.is_none() && self.direct_channel(&user_id, cx).is_none() {
+            return;
+        }
         cx.set_global(crate::channel::PrivateReply(Some((user_id.clone(), text))));
         self.open_direct(user_id, window, cx);
+        // A direct message already on screen gets no new model to take
+        // the quote with.
+        self.channel
+            .update(cx, |view, cx| view.take_private_reply(window, cx));
+        if let Some(view) = self
+            .split
+            .pane
+            .as_ref()
+            .and_then(|pane| pane.read(cx).channel_view().cloned())
+        {
+            view.update(cx, |view, cx| view.take_private_reply(window, cx));
+        }
     }
 
     /// The sidebar's direct message with the person `user_id`.
