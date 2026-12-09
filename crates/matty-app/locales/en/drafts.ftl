@@ -25,6 +25,11 @@ drafts-delete-title = Delete draft
 drafts-delete-text = Are you sure you want to delete this draft to { $name }?
 drafts-delete-confirm = Yes, delete
 drafts-delete-all = Delete all
+drafts-deleted = { $count ->
+    [one] Draft deleted
+   *[other] { $count } drafts deleted
+}
+drafts-deleted-undo = Undo
 drafts-delete-all-title = Delete all drafts
 drafts-delete-all-text = { $count ->
     [one] Delete your draft? It can't be brought back.

@@ -479,6 +479,10 @@ pub struct MainWindow {
     /// "Close read conversations" asks first (#1560): these rows.
     close_read_dialog: DialogHandle,
     closing_read: Vec<SharedString>,
+    /// Drafts the Drafts view deleted, for its Undo (#1570), until the
+    /// toast goes.
+    deleted_drafts: Vec<(crate::composer_draft::DraftKey, crate::composer_draft::Kept)>,
+    _deleted_drafts_task: Option<gpui_kit::Task<()>>,
     mark_all_quiet: bool,
     /// Asks at sign-in whether to leave a status set by hand.
     reset_dialog: DialogHandle,
@@ -2037,6 +2041,8 @@ impl MainWindow {
             mark_all_dialog: DialogHandle::new(false),
             close_read_dialog: DialogHandle::new(false),
             closing_read: Vec::new(),
+            deleted_drafts: Vec::new(),
+            _deleted_drafts_task: None,
             mark_all_quiet: false,
             reset_dialog: DialogHandle::new(false),
             reset_from: crate::sidebar::Presence::Away,
