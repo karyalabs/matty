@@ -1290,26 +1290,11 @@ impl MainWindow {
                 .and_then(|live| live.row_on_any_team(&nudge.channel_id).0)
                 .map(|row| row.real_name.unwrap_or(row.name).to_string())
                 .unwrap_or_default();
-            let when = jiff::Timestamp::from_millisecond(nudge.due_ms)
-                .ok()
-                .map(|due| due.to_zoned(now.time_zone().clone()))
-                .map(|due| {
-                    let time = clock.format((due.hour() as u16) * 60 + due.minute() as u16);
-                    if due.timestamp() <= now.timestamp() {
-                        t!("prefs-reminders-overdue")
-                    } else if due.date() == now.date() {
-                        t!("prefs-reminders-today", time = time)
-                    } else if now.date().tomorrow().ok() == Some(due.date()) {
-                        t!("prefs-reminders-later", time = time)
-                    } else {
-                        t!(
-                            "prefs-reminders-on",
-                            date = due.strftime("%a %-d %b").to_string(),
-                            time = time
-                        )
-                    }
-                })
-                .unwrap_or_default();
+            let when = if nudge.due_ms <= now.timestamp().as_millisecond() {
+                t!("prefs-reminders-overdue")
+            } else {
+                crate::scheduled::when_label(nudge.due_ms, &now, clock)
+            };
             let excerpt = match nudge.excerpt.trim() {
                 "" => t!("prefs-reminders-no-text"),
                 text => SharedString::from(text.to_string()),
