@@ -6501,6 +6501,17 @@ impl ChannelView {
                 Box::new(move |_, _, cx| cx.emit(ChannelEvent::SearchDay(day.clone()))),
             ));
         }
+        // A post the server has not taken yet has a local placeholder id.
+        if post.status == PostStatus::Sent {
+            let id = post.id.clone();
+            copy_items.push(act(
+                "copy-id",
+                t!("chan-copy-id"),
+                Box::new(move |_, _, cx| {
+                    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(id.to_string()))
+                }),
+            ));
+        }
         if let Some(tsv) = table_text(&post.body) {
             copy_items.push(act(
                 "copy-table",

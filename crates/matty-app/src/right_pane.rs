@@ -4256,6 +4256,17 @@ impl RightPaneView {
                 })
             }),
         ];
+        // A post the server has not taken yet has a local placeholder id.
+        if post.status == crate::channel::PostStatus::Sent {
+            let id = post.id.clone();
+            copy_items.push(rec(
+                "copy-id",
+                t!("chan-copy-id"),
+                Rc::new(move |_, cx| {
+                    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(id.to_string()))
+                }),
+            ));
+        }
         if let Some(tsv) = crate::channel::table_text(&post.body) {
             copy_items.push(rec(
                 "copy-table",

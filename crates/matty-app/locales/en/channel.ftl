@@ -125,6 +125,7 @@ chan-copy-link = Copy link
 chan-copy-titled-link = Copy link with text
 chan-view-source = View source
 chan-search-day = Search messages from this day
+chan-copy-id = Copy message ID
 chan-copy-image = Copy image
 chan-copy-public-link = Copy public link
 chan-public-link-failed = Couldn't get a public link: { $error }
