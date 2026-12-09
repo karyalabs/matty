@@ -856,6 +856,9 @@ impl Settings {
         self.formatting = from.formatting;
         self.emoticons = from.emoticons;
         self.sync_drafts = from.sync_drafts;
+        // Hidden for screen sharing here; another computer's file must not
+        // show it again.
+        self.notification_text = from.notification_text;
     }
 
     /// Clamps values a hand-edited file could put out of range.

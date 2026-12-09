@@ -420,6 +420,10 @@ fn new_post(
     // Our own send, echoed before the REST response: it is delivered.
     if !post.pending_post_id.is_empty() && outbox::remove(conn, &post.pending_post_id)? {
         dirty.outbox.insert(post.channel_id.clone());
+        dirty.direct.push(ChangeSet::Sent {
+            pending_post_id: post.pending_post_id.clone(),
+            post_id: post.id.clone(),
+        });
     }
     let is_root = post.root_id.is_empty();
     if !is_root {

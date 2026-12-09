@@ -1594,6 +1594,7 @@ impl MainWindow {
                     }
                 }
                 ChannelEvent::Discard(post) => {
+                    crate::nudges::cancel(post, cx);
                     if let Some(live) = &this.live {
                         live.send(matty_sync::Command::Discard {
                             pending_post_id: post.to_string(),
@@ -3594,11 +3595,14 @@ impl MainWindow {
                 dialog.apply(change, here, sources, window, cx)
             });
         }
-        if let matty_sync::ChangeSet::Posts { posts, .. } = change
+        if let matty_sync::ChangeSet::Sent {
+            pending_post_id,
+            post_id,
+        } = change
             && !self.settings.read(cx).get().nudges.is_empty()
         {
             let mut nudges = self.settings.read(cx).get().nudges.clone();
-            if crate::nudges::rekey(&mut nudges, posts) {
+            if crate::nudges::rekey(&mut nudges, pending_post_id, post_id) {
                 self.settings
                     .update(cx, |store, cx| store.update(cx, |s| s.nudges = nudges));
             }
@@ -5743,6 +5747,7 @@ impl MainWindow {
                 }
             }
             RightPaneEvent::Discard(post) => {
+                crate::nudges::cancel(post, cx);
                 if let Some(live) = &self.live {
                     live.send(matty_sync::Command::Discard {
                         pending_post_id: post.to_string(),
@@ -7813,12 +7818,16 @@ impl MainWindow {
         self.settings.update(cx, |store, cx| {
             store.update(cx, |s| s.nudges.retain(|nudge| !is_due(nudge)))
         });
-        for nudge in due {
+        // One still on a pending id never reached the server.
+        for nudge in due
+            .into_iter()
+            .filter(|nudge| !crate::nudges::unsent(nudge))
+        {
             let channel = self
                 .live
                 .as_ref()
-                .and_then(|live| live.row(&nudge.channel_id))
-                .map(|row| row.name.to_string())
+                .and_then(|live| live.row_on_any_team(&nudge.channel_id).0)
+                .map(|row| row.real_name.unwrap_or(row.name).to_string())
                 .unwrap_or_default();
             // A reply while Matty was closed or offline came by catch-up,
             // which cancels nothing, so it may have been answered.
@@ -7931,6 +7940,8 @@ impl MainWindow {
         live.send(matty_sync::Command::Discard {
             pending_post_id: pending.to_string(),
         });
+        // A reminder on it would wait on a message that never went.
+        crate::nudges::cancel(pending, cx);
         let put_back = if root.is_empty() {
             let shown = self.selected_channel.as_ref() == Some(channel)
                 && !self.threads_open

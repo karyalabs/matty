@@ -87,6 +87,14 @@ pub enum ChangeSet {
         /// Queued sends, oldest first.
         sends: Arc<[Outgoing]>,
     },
+    /// The server has a post the user sent: the pending id it went with
+    /// and the id the server gave it, whatever channel it is in.
+    Sent {
+        /// The id it was sent with.
+        pending_post_id: String,
+        /// The server's id for it.
+        post_id: String,
+    },
     /// A command could not be carried out.
     Failed(CommandError),
     /// The user's scheduled messages in every team, soonest first (#220),

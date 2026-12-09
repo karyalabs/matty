@@ -1786,9 +1786,12 @@ impl PopOutView {
             ChannelEvent::Retry(post) => matty_sync::Command::Retry {
                 pending_post_id: post.to_string(),
             },
-            ChannelEvent::Discard(post) => matty_sync::Command::Discard {
-                pending_post_id: post.to_string(),
-            },
+            ChannelEvent::Discard(post) => {
+                crate::nudges::cancel(post, cx);
+                matty_sync::Command::Discard {
+                    pending_post_id: post.to_string(),
+                }
+            }
             ChannelEvent::NearTop => matty_sync::Command::LoadOlder { channel_id },
             ChannelEvent::NearBottom => matty_sync::Command::LoadNewer { channel_id },
             ChannelEvent::JumpMissing(post) => matty_sync::Command::LoadAround {
@@ -2110,9 +2113,12 @@ impl PopOutView {
             RightPaneEvent::Retry(post) => matty_sync::Command::Retry {
                 pending_post_id: post.to_string(),
             },
-            RightPaneEvent::Discard(post) => matty_sync::Command::Discard {
-                pending_post_id: post.to_string(),
-            },
+            RightPaneEvent::Discard(post) => {
+                crate::nudges::cancel(post, cx);
+                matty_sync::Command::Discard {
+                    pending_post_id: post.to_string(),
+                }
+            }
             _ => return,
         };
         live.send(command);

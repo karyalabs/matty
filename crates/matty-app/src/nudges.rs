@@ -152,27 +152,24 @@ pub fn arm_pending(pending: &str, channel: &str, body: &str, due_ms: i64, cx: &m
     }
 }
 
-/// Moves reminders armed on a pending id to the post the server made of
-/// it. Says whether any moved.
-pub fn rekey(nudges: &mut [Nudge], posts: &[matty_api::models::Post]) -> bool {
+/// Moves a reminder armed on the pending id `pending` to `post_id`, the
+/// post the server made of it. Says whether one moved.
+pub fn rekey(nudges: &mut [Nudge], pending: &str, post_id: &str) -> bool {
     let mut moved = false;
-    for nudge in nudges.iter_mut() {
-        let Some(post) = posts
-            .iter()
-            .find(|post| !post.pending_post_id.is_empty() && post.pending_post_id == nudge.post_id)
-        else {
-            continue;
-        };
-        if post.id.is_empty() || post.id == nudge.post_id {
-            continue;
-        }
+    for nudge in nudges.iter_mut().filter(|nudge| nudge.post_id == pending) {
         if nudge.thread == nudge.post_id {
-            nudge.thread = post.id.clone();
+            nudge.thread = post_id.to_owned();
         }
-        nudge.post_id = post.id.clone();
+        nudge.post_id = post_id.to_owned();
         moved = true;
     }
     moved
+}
+
+/// Whether the reminder is still on the pending id of a message that
+/// never reached the server.
+pub fn unsent(nudge: &Nudge) -> bool {
+    nudge.post_id.contains(':')
 }
 
 /// How the signed-in window arms nudges; None while signed out.
@@ -322,18 +319,15 @@ mod tests {
 
     #[test]
     fn a_reminder_on_a_pending_message_moves_to_its_post() {
-        let post = |id: &str, pending: &str| matty_api::models::Post {
-            id: id.into(),
-            pending_post_id: pending.into(),
-            ..Default::default()
-        };
         let mut nudges = vec![nudge("me:1", "me:1", false, 5), nudge("p0", "p0", false, 5)];
-        assert!(!rekey(&mut nudges, &[post("me:1", "me:1")]));
-        assert!(rekey(&mut nudges, &[post("p9", "me:1"), post("p0", "")]));
+        assert!(unsent(&nudges[0]));
+        assert!(!rekey(&mut nudges, "me:2", "p8"));
+        assert!(rekey(&mut nudges, "me:1", "p9"));
         assert_eq!(
             (nudges[0].post_id.as_str(), nudges[0].thread.as_str()),
             ("p9", "p9")
         );
+        assert!(!unsent(&nudges[0]));
         assert_eq!(nudges[1].post_id, "p0");
     }
 
