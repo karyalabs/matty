@@ -5640,10 +5640,12 @@ impl RightPaneView {
                     "right-pane.saved.tabs.to-do",
                     "to-do",
                 )
+                .aria_label(t!("pane-saved-to-do", count = to_do))
                 .child(t!("pane-saved-to-do", count = to_do)),
             )
             .item(
                 crate::ui::toggle_group::ToggleGroupItem::new("right-pane.saved.tabs.done", "done")
+                    .aria_label(t!("pane-saved-done", count = done))
                     .child(t!("pane-saved-done", count = done)),
             )
             .on_change({
