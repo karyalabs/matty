@@ -24,6 +24,7 @@ tracing.workspace = true
 # Updates verify and install on the desktop only; the web build reads the
 # version and channel.
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
+dirs.workspace = true
 aws-lc-rs.workspace = true
 
 [dev-dependencies]

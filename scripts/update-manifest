@@ -6,6 +6,8 @@
 #   MATTY_UPDATE_SIGNING_KEY_FILE=key.pem scripts/update-manifest ...
 #
 # The folder must hold Matty-VERSION-macos-universal.zip (scripts/release-package).
+# When it also holds Matty-VERSION-x86_64.msi (scripts/windows-package), the
+# manifest names it for Windows too.
 # Writes matty-update.json and, with a key, matty-update.json.sig: the base64
 # ed25519 signature of the manifest's exact bytes, which the app checks
 # against the public key compiled in from MATTY_UPDATE_PUBLIC_KEY.
@@ -26,23 +28,41 @@ zip_name="Matty-$version-macos-universal.zip"
 zip="$dir/$zip_name"
 [[ -f "$zip" ]] || { echo "no archive at $zip" >&2; exit 1; }
 
-if command -v sha256sum >/dev/null; then
-	sha="$(sha256sum "$zip" | cut -d' ' -f1)"
+sha256() {
+	if command -v sha256sum >/dev/null; then
+		sha256sum "$1" | cut -d' ' -f1
+	else
+		shasum -a 256 "$1" | cut -d' ' -f1
+	fi
+}
+
+# One platform's entry: {"KEY": {url, sha256, size}}.
+entry() {
+	jq -n --compact-output \
+		--arg key "$1" \
+		--arg url "$base/$(basename "$2")" \
+		--arg sha "$(sha256 "$2")" \
+		--argjson size "$(wc -c <"$2" | tr -d ' ')" \
+		'{($key): {url: $url, sha256: $sha, size: $size}}'
+}
+
+platforms="$(entry macos-universal "$zip")"
+msi="$dir/Matty-$version-x86_64.msi"
+if [[ -f "$msi" ]]; then
+	platforms="$(jq -n --compact-output --argjson a "$platforms" --argjson b "$(entry windows-x86_64 "$msi")" '$a + $b')"
 else
-	sha="$(shasum -a 256 "$zip" | cut -d' ' -f1)"
+	echo "no Windows MSI at $msi: the manifest is for macOS only" >&2
 fi
-size="$(wc -c <"$zip" | tr -d ' ')"
+
 manifest="$dir/matty-update.json"
 jq -n --compact-output \
 	--arg version "$version" \
 	--arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
 	--arg notes "${MATTY_RELEASE_URL:-}" \
-	--arg url "$base/$zip_name" \
-	--arg sha "$sha" \
-	--argjson size "$size" \
+	--argjson platforms "$platforms" \
 	'{version: $version, pub_date: $date}
 	 + (if $notes == "" then {} else {notes_url: $notes} end)
-	 + {platforms: {"macos-universal": {url: $url, sha256: $sha, size: $size}}}' \
+	 + {platforms: $platforms}' \
 	>"$manifest"
 cat "$manifest"
 

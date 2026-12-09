@@ -18,13 +18,17 @@ fn main() {
         .canonicalize()
         .expect("packaging/icons/matty.ico exists");
 
-    // A Windows version is four numbers, so a pre-release suffix is dropped.
+    // A Windows version is four numbers. The fourth ranks the pre-release
+    // (scripts/windows-package does the same for the MSI), so each beta's
+    // matty.exe is newer than the last and an installer replaces it.
     let version = env::var("CARGO_PKG_VERSION").expect("set by cargo");
-    let mut parts = version
-        .split(['.', '-', '+'])
+    let (release, pre) = version.split_once('-').unwrap_or((&version, ""));
+    let mut parts = release
+        .split(['.', '+'])
         .take(3)
         .map(|part| part.parse::<u16>().unwrap_or(0));
     let [major, minor, patch] = [(); 3].map(|()| parts.next().unwrap_or(0));
+    let rank = pre_release_rank(pre);
 
     let rc = format!(
         r#"#include <winver.h>
@@ -32,8 +36,8 @@ fn main() {
 1 ICON "{icon}"
 
 VS_VERSION_INFO VERSIONINFO
-FILEVERSION {major},{minor},{patch},0
-PRODUCTVERSION {major},{minor},{patch},0
+FILEVERSION {major},{minor},{patch},{rank}
+PRODUCTVERSION {major},{minor},{patch},{rank}
 FILEOS VOS_NT_WINDOWS32
 FILETYPE VFT_APP
 BEGIN
@@ -68,4 +72,20 @@ END
     embed_resource::compile(&out, embed_resource::NONE)
         .manifest_optional()
         .expect("compile matty.rc");
+}
+
+/// Orders pre-releases below their release within one number: alpha.N is
+/// N, beta.N is 300 + N, rc.N is 600 + N, and the release itself is 999.
+fn pre_release_rank(pre: &str) -> u16 {
+    if pre.is_empty() {
+        return 999;
+    }
+    let (kind, number) = pre.split_once('.').unwrap_or((pre, "0"));
+    let number = number.parse::<u16>().unwrap_or(0).min(299);
+    match kind {
+        "alpha" => number,
+        "beta" => 300 + number,
+        "rc" => 600 + number,
+        _ => 0,
+    }
 }
