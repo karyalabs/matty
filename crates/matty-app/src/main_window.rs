@@ -1138,6 +1138,27 @@ impl MainWindow {
                     });
                 }
                 ChannelEvent::OpenPinned => this.show_pinned(cx),
+                ChannelEvent::HoldForOnline(text) => this.hold_for_online(text, cx),
+                ChannelEvent::SendHeldNow => {
+                    if let Some(channel) = this.selected_channel.clone() {
+                        this.send_held(|held| held.channel_id == channel.as_ref(), cx);
+                    }
+                }
+                ChannelEvent::CancelHeld => {
+                    if let Some(channel) = this.selected_channel.clone() {
+                        SettingsStore::global(cx).update(cx, |store, cx| {
+                            store.update(cx, |settings| {
+                                let newest = settings
+                                    .held_for_online
+                                    .iter()
+                                    .rposition(|held| held.channel_id == channel.as_ref());
+                                if let Some(newest) = newest {
+                                    settings.held_for_online.remove(newest);
+                                }
+                            })
+                        });
+                    }
+                }
                 ChannelEvent::OpenFiles => this.show_channel_files(cx),
                 ChannelEvent::OpenEditHistory(post) => this.show_edit_history(post, cx),
                 ChannelEvent::OpenInfo => this.show_channel_info(cx),
@@ -4260,6 +4281,13 @@ impl MainWindow {
             for root in crate::thread_snooze::ended(now, cx) {
                 crate::thread_snooze::set(&root, None, cx);
             }
+            // Held messages (#1641) need their readers' comings online.
+            if let (Some(live), Some(account)) = (&self.live, self.nudge_account(cx)) {
+                let ids = crate::send_online::awaited(&account, cx);
+                if !ids.is_empty() {
+                    live.send(matty_sync::Command::WatchUsers { ids });
+                }
+            }
             if let Some(ids) = crate::online_watch::load(preferences, cx)
                 && !ids.is_empty()
             {
@@ -4346,6 +4374,15 @@ impl MainWindow {
         if let Some((status, recent)) = update.own_status.take() {
             self.account
                 .update(cx, |view, cx| view.set_server_status(status, recent, cx));
+        }
+        if !update.online.is_empty()
+            && let Some(account) = self.nudge_account(cx)
+        {
+            let online = update.online.clone();
+            self.send_held(
+                |held| held.account == account && online.contains(&held.user_id),
+                cx,
+            );
         }
         for user_id in &update.online {
             self.say_online(user_id, cx);
@@ -8396,6 +8433,115 @@ impl MainWindow {
         };
         self.notifier.show(&notification);
         self.remember_notification(&notification);
+    }
+
+    /// Holds `text` in the open direct message until its other person
+    /// comes online (#1641), or sends it now if they already are.
+    fn hold_for_online(&mut self, text: &SharedString, cx: &mut Context<Self>) {
+        let (Some(channel), Some(account)) =
+            (self.selected_channel.clone(), self.nudge_account(cx))
+        else {
+            return;
+        };
+        let Some(user_id) = self
+            .channel
+            .read(cx)
+            .model()
+            .and_then(|model| model.person.as_ref())
+            .map(|person| person.user_id.to_string())
+        else {
+            return;
+        };
+        let held = crate::send_online::HeldMessage {
+            account,
+            channel_id: channel.to_string(),
+            user_id: user_id.clone(),
+            message: text.to_string(),
+            held_ms: jiff::Timestamp::now().as_millisecond(),
+        };
+        let online = self.live.as_ref().is_some_and(|live| {
+            live.presence_of(&user_id) == Some(crate::sidebar::Presence::Online)
+        });
+        if online {
+            self.send_text(&held.channel_id, &held.message);
+            return;
+        }
+        SettingsStore::global(cx).update(cx, |store, cx| {
+            store.update(cx, |settings| {
+                crate::send_online::add(&mut settings.held_for_online, held)
+            })
+        });
+        if let Some(live) = &self.live {
+            live.send(matty_sync::Command::WatchUsers { ids: vec![user_id] });
+        }
+    }
+
+    /// Sends the held messages `go` picks (#1641), and says so when they
+    /// went because their reader came online.
+    fn send_held(
+        &mut self,
+        go: impl Fn(&crate::send_online::HeldMessage) -> bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.live.is_none() {
+            return;
+        }
+        let held_any = SettingsStore::global(cx)
+            .read(cx)
+            .get()
+            .held_for_online
+            .iter()
+            .any(&go);
+        if !held_any {
+            return;
+        }
+        let mut taken = Vec::new();
+        SettingsStore::global(cx).update(cx, |store, cx| {
+            store.update(cx, |settings| {
+                taken = crate::send_online::take(&mut settings.held_for_online, &go)
+            })
+        });
+        for held in &taken {
+            self.send_text(&held.channel_id, &held.message);
+        }
+        // Send now in the open channel needs no notice: the messages show.
+        let Some(first) = taken.first() else {
+            return;
+        };
+        if self.selected_channel.as_deref() == Some(first.channel_id.as_str()) {
+            return;
+        }
+        let name = self
+            .live
+            .as_ref()
+            .and_then(|live| live.profile_by_id(&first.user_id))
+            .map(|profile| profile.display_name.to_string())
+            .unwrap_or_default();
+        let text = crate::t!("chan-held-sent", count = taken.len(), name = name);
+        self.toasts.update(cx, |toasts, cx| {
+            toasts.push(
+                "held-sent",
+                Notice::new(text).timeout(std::time::Duration::from_secs(6)),
+                cx,
+            );
+        });
+    }
+
+    /// Sends plain `text` to `channel_id`, as the composer would.
+    fn send_text(&self, channel_id: &str, text: &str) {
+        if let Some(live) = &self.live {
+            live.send(matty_sync::Command::SendPost {
+                pending_post_id: String::new(),
+                channel_id: channel_id.to_string(),
+                root_id: String::new(),
+                message: text.to_string(),
+                file_ids: Vec::new(),
+                local_files: Vec::new(),
+                props: crate::embeds::send_props(true),
+                kind: String::new(),
+                priority: None,
+            });
+        }
     }
 
     /// `user_id` is online: if the user asked to hear about it, says so

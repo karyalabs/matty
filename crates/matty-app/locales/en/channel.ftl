@@ -494,3 +494,14 @@ chan-suggest-night = { $time } their time
 focus-mode-on = Focus mode. { $keys } brings everything back.
 focus-mode-on-plain = Focus mode. Press it again to bring everything back.
 source-title = Message source
+chan-send-when-online = Send when { $name } is online
+chan-held-for-online = { $count ->
+    [one] Your message will send when { $name } is online.
+   *[other] { $count } messages will send when { $name } is online.
+}
+chan-held-send-now = Send now
+chan-held-cancel = Cancel
+chan-held-sent = { $count ->
+    [one] Sent your message to { $name }, who just came online
+   *[other] Sent { $count } messages to { $name }, who just came online
+}

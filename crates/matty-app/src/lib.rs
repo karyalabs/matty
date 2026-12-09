@@ -85,6 +85,7 @@ pub mod scheduled;
 pub mod secrets;
 pub mod security;
 pub mod self_note;
+pub mod send_online;
 pub mod server_links;
 pub mod servers;
 pub mod settings;

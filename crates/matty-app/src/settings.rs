@@ -468,6 +468,8 @@ pub struct Settings {
     pub preview_muted_sites: Vec<String>,
     /// The user's messages waiting for a reply (#1525).
     pub nudges: Vec<crate::nudges::Nudge>,
+    /// Direct messages waiting for their reader to come online (#1641).
+    pub held_for_online: Vec<crate::send_online::HeldMessage>,
     /// When the W key's reply reminder comes due, by
     /// [`crate::nudges::After::key`] (#1625).
     pub nudge_default: String,
@@ -660,6 +662,7 @@ impl Default for Settings {
             link_rules: Vec::new(),
             preview_muted_sites: Vec::new(),
             nudges: Vec::new(),
+            held_for_online: Vec::new(),
             nudge_default: "tomorrow".into(),
             secret_check: true,
             paused_summary: true,
@@ -873,6 +876,7 @@ impl Settings {
         self.preview_choices = from.preview_choices.clone();
         self.emoji_usage = from.emoji_usage.clone();
         self.nudges = from.nudges.clone();
+        self.held_for_online = from.held_for_online.clone();
         self.popouts = from.popouts.clone();
         self.splits = from.splits.clone();
         self.unknown = from.unknown.clone();
