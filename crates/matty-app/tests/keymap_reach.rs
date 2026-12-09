@@ -258,3 +258,33 @@ fn a_window_shortcut_beats_a_text_field_that_binds_its_key(cx: &mut TestAppConte
         assert_eq!(ran.borrow().as_deref(), Some("matty::HistoryBack"));
     }
 }
+
+/// Ctrl+Enter (Cmd+Enter on macOS) sends from the composer and from a
+/// reply; the composer hands the key over from inside its own update, so a
+/// send that read it right there panicked (#1558).
+#[gpui_kit::test]
+fn mod_enter_sends_without_a_crash(cx: &mut TestAppContext) {
+    matty_app::preview::set("1".into());
+    cx.update(matty_app::test_support::init);
+    let send = if cfg!(target_os = "macos") {
+        "cmd-enter"
+    } else {
+        "ctrl-enter"
+    };
+    for place in [Place::Draft, Place::Reply] {
+        let mut cx = open(cx);
+        settle(place, &mut cx);
+        if place == Place::Reply {
+            cx.simulate_input("hello");
+        }
+        cx.simulate_keystrokes(send);
+        draw(&mut cx);
+        let stack = cx.update(|window, _| window.context_stack());
+        assert!(
+            stack.iter().any(|context| context.contains("empty")) || place == Place::Reply,
+            "{place:?}: the draft was not sent"
+        );
+        cx.update(|window, _| window.remove_window());
+        cx.run_until_parked();
+    }
+}

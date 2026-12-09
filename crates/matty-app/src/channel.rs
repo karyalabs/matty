@@ -2795,10 +2795,18 @@ impl ChannelView {
                 if keystroke.key == "enter"
                     && (keystroke.modifiers.control || keystroke.modifiers.platform)
                 {
+                    // The key arrives from inside the composer's own update
+                    // (gpuicn 0.14), so the text is read once it lets go.
                     return keys
-                        .update(cx, |this, cx| {
-                            let text = this.composer.read(cx).value(cx);
-                            this.send(text, window, cx);
+                        .update(cx, |_, cx| {
+                            let view = cx.weak_entity();
+                            window.defer(cx, move |window, cx| {
+                                view.update(cx, |this, cx| {
+                                    let text = this.composer.read(cx).value(cx);
+                                    this.send(text, window, cx);
+                                })
+                                .ok();
+                            });
                             true
                         })
                         .unwrap_or(false);

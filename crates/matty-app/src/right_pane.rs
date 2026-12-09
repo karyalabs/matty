@@ -1423,9 +1423,16 @@ impl RightPaneView {
                 {
                     return false;
                 }
-                keys.update(cx, |this, cx| {
-                    let text = this.composer.read(cx).value(cx);
-                    this.reply(text, window, cx);
+                // Inside the composer's own update, as above.
+                keys.update(cx, |_, cx| {
+                    let view = cx.weak_entity();
+                    window.defer(cx, move |window, cx| {
+                        view.update(cx, |this, cx| {
+                            let text = this.composer.read(cx).value(cx);
+                            this.reply(text, window, cx);
+                        })
+                        .ok();
+                    });
                     true
                 })
                 .unwrap_or(false)
