@@ -1319,6 +1319,9 @@ pub struct ChannelModel {
     /// Profiles of the people who posted, for the avatar card and `@`
     /// autocomplete.
     pub profiles: Vec<UserProfile>,
+    /// `profiles` is the channel's whole member list, not the people who
+    /// posted in what is loaded.
+    pub members_loaded: bool,
     /// The ids of the channel's admins among `profiles`, once the full
     /// member list loaded (#208).
     pub admins: Vec<SharedString>,
@@ -10875,6 +10878,7 @@ mod tests {
             own: false,
         };
         let model = ChannelModel {
+            members_loaded: false,
             link: None,
             purpose: None,
             created: None,
@@ -10974,6 +10978,7 @@ mod tests {
             ..post("me:2", "Today")
         };
         let model = ChannelModel {
+            members_loaded: false,
             link: None,
             purpose: None,
             created: None,
@@ -11072,6 +11077,7 @@ mod tests {
             ..post("me:1", "Today")
         };
         let model = ChannelModel {
+            members_loaded: false,
             link: None,
             purpose: None,
             created: None,
@@ -11195,6 +11201,7 @@ mod tests {
             ..post("p1", "Today")
         };
         let model = ChannelModel {
+            members_loaded: false,
             link: None,
             purpose: None,
             created: None,
@@ -11295,6 +11302,7 @@ mod tests {
             crate::settings::SettingsStore::init(None, cx);
         });
         let model = ChannelModel {
+            members_loaded: false,
             link: None,
             purpose: None,
             created: None,
@@ -11404,6 +11412,7 @@ mod tests {
     #[test]
     fn rows_interleave_day_and_new_message_dividers() {
         let channel = ChannelModel {
+            members_loaded: false,
             link: None,
             offline: false,
             archived: false,
@@ -11470,6 +11479,7 @@ mod tests {
     #[test]
     fn removing_a_post_changes_only_its_rows() {
         let mut channel = ChannelModel {
+            members_loaded: false,
             link: None,
             purpose: None,
             created: None,
@@ -11587,6 +11597,7 @@ mod tests {
             ..post(id, "Today")
         };
         let channel = ChannelModel {
+            members_loaded: false,
             link: None,
             purpose: None,
             created: None,
@@ -11693,6 +11704,7 @@ mod tests {
     #[test]
     fn prepending_history_keeps_the_unread_marker_and_skips_known_posts() {
         let mut channel = ChannelModel {
+            members_loaded: false,
             link: None,
             offline: false,
             archived: false,

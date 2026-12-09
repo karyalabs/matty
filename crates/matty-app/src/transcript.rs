@@ -194,6 +194,7 @@ pub fn channel_model(
         rows.push(shown);
     }
     ChannelModel {
+        members_loaded: false,
         link: None,
         offline: false,
         archived: false,

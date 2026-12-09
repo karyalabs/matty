@@ -1545,6 +1545,7 @@ impl Live {
         }
         model.profiles = self.profiles();
         model.admins = self.admins();
+        model.members_loaded = self.members.is_some();
         model.offline = self.offline;
         model.archived = self.channel.as_ref().map_or_else(
             || self.archived.contains_key(row.id.as_ref()),

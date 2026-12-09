@@ -860,6 +860,8 @@ pub struct RightPaneView {
     /// The channel whose member list shows each person's role menu, after
     /// Manage in Channel info, as Mattermost's members pane has it.
     managing_members: Option<SharedString>,
+    /// The channel whose member list was just copied (#1562).
+    members_copied: Option<SharedString>,
     /// The listing a thread was opened from, by its root, for the thread
     /// header's Back button, as in Mattermost.
     back: Option<(SharedString, RightPaneContent)>,
@@ -1693,6 +1695,7 @@ impl RightPaneView {
             listed_text: std::collections::HashMap::new(),
             history_changes: std::collections::HashMap::new(),
             managing_members: None,
+            members_copied: None,
             back: None,
             loading: false,
             focus_reply: false,
@@ -4270,7 +4273,14 @@ impl RightPaneView {
 
     /// The open channel's admins, once its full member list loaded (#208).
     pub fn set_admins(&mut self, admins: Vec<SharedString>, cx: &mut Context<Self>) {
-        self.mutate_info(|channel| channel.admins = admins, cx);
+        // Admins come with the full member list alone.
+        self.mutate_info(
+            |channel| {
+                channel.admins = admins;
+                channel.members_loaded = true;
+            },
+            cx,
+        );
     }
 
     /// A post's avatar, with the author's presence dot when the author is
@@ -6519,6 +6529,31 @@ impl RightPaneView {
                             .flex()
                             .items_center()
                             .gap(theme.space(1.))
+                            // Only a whole list is copied: with some still
+                            // to load, "all members" below comes first.
+                            .when(channel.members_loaded, |row| {
+                                let copied = self.members_copied.as_ref() == Some(&channel.id);
+                                let list = member_list(&channel.profiles);
+                                let copied_channel = channel.id.clone();
+                                row.child(
+                                    Button::new("info.members.copy")
+                                        .variant(ButtonVariant::Ghost)
+                                        .size(ButtonSize::Xs)
+                                        .aria_label(t!("pane-copy-members"))
+                                        .label(if copied {
+                                            t!("pane-copied")
+                                        } else {
+                                            t!("pane-copy-list")
+                                        })
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            cx.write_to_clipboard(
+                                                gpui_kit::ClipboardItem::new_string(list.clone()),
+                                            );
+                                            this.members_copied = Some(copied_channel.clone());
+                                            cx.notify();
+                                        })),
+                                )
+                            })
                             .when(manageable, |row| {
                                 row.child(
                                     Button::new("info.members.manage")
@@ -7546,8 +7581,58 @@ impl crate::find_bar::FindHost for RightPaneView {
     }
 }
 
+/// "Copy list" in a channel's members (#1562): one person a line, A to Z,
+/// as "Ada Lovelace (@ada)", for an invite or meeting notes.
+fn member_list(profiles: &[crate::profile::UserProfile]) -> String {
+    let mut people: Vec<_> = profiles.iter().collect();
+    people.sort_by_cached_key(|profile| {
+        if profile.display_name.is_empty() {
+            profile.username.to_lowercase()
+        } else {
+            profile.display_name.to_lowercase()
+        }
+    });
+    people
+        .into_iter()
+        .map(|profile| {
+            if profile.display_name.is_empty() || profile.display_name == profile.username {
+                format!("@{}", profile.username)
+            } else {
+                format!("{} (@{})", profile.display_name, profile.username)
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_member_list_is_one_person_a_line() {
+        let person = |username: &str, display_name: &str| UserProfile {
+            attributes: None,
+            user_id: username.into(),
+            username: username.into(),
+            display_name: display_name.into(),
+            position: None,
+            presence: Presence::Online,
+            status: None,
+            time_zone: None,
+            tag: None,
+            email: None,
+            last_active: None,
+            full_name: None,
+            role: None,
+            own: false,
+        };
+        assert_eq!(
+            super::member_list(&[
+                person("sam", "Sam Okafor"),
+                person("ada", "Ada Lovelace"),
+                person("bot", "bot"),
+            ]),
+            "Ada Lovelace (@ada)\n@bot\nSam Okafor (@sam)"
+        );
+    }
 
     #[test]
     fn a_listing_filter_matches_every_word_and_skips_concealed_text() {
