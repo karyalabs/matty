@@ -515,6 +515,53 @@ pub(crate) fn paste_plain(composer: &Entity<ComposerState>, window: &mut Window,
     });
 }
 
+/// Ctrl/Cmd+Alt+Shift+V: the clipboard as a quote, on lines of its own.
+pub(crate) fn paste_quote(composer: &Entity<ComposerState>, window: &mut Window, cx: &mut App) {
+    let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
+        return;
+    };
+    composer.update(cx, |composer, cx| {
+        composer.input().update(cx, |input, cx| {
+            let value = input.value();
+            let selection = input.selected_range();
+            let quote = quoted_paste(&value, selection, &text);
+            input.replace(quote, window, cx)
+        });
+    });
+}
+
+/// `text` as Markdown quote lines to put over `selection` in `value`, with
+/// a line break before or after when the caret shares its line with text.
+pub(crate) fn quoted_paste(value: &str, selection: Range<usize>, text: &str) -> String {
+    let text = text.replace("\r\n", "\n");
+    let quoted = text
+        .trim_end_matches('\n')
+        .split('\n')
+        .map(|line| {
+            if line.trim().is_empty() {
+                ">".to_string()
+            } else {
+                format!("> {line}")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let before = value.get(..selection.start).unwrap_or_default();
+    let after = value.get(selection.end..).unwrap_or_default();
+    let mut out = String::new();
+    if !before.is_empty() && !before.ends_with('\n') {
+        out.push('\n');
+    }
+    out.push_str(&quoted);
+    // A quote runs on into the next line, so what follows, typed or
+    // already there, starts after a blank line.
+    out.push('\n');
+    if !after.starts_with('\n') {
+        out.push('\n');
+    }
+    out
+}
+
 /// Whether `at` in `value` is inside a fenced code block or an inline
 /// code span, where pasted text stays as it is.
 fn in_code(value: &str, at: usize) -> bool {
@@ -1457,6 +1504,17 @@ mod tests {
         // Not in a table: a lone pipe line or prose.
         assert_eq!(table_tab("| a |", &(2..2), false), None);
         assert_eq!(table_tab("hello", &(2..2), false), None);
+    }
+
+    #[test]
+    fn a_pasted_quote_sits_on_lines_of_its_own() {
+        assert_eq!(
+            quoted_paste("", 0..0, "one\r\n\ntwo\n"),
+            "> one\n>\n> two\n\n"
+        );
+        assert_eq!(quoted_paste("As you said", 11..11, "ok"), "\n> ok\n\n");
+        assert_eq!(quoted_paste("Hi\n\nthen", 3..3, "ok"), "> ok\n");
+        assert_eq!(quoted_paste("Hi\nthen", 3..3, "ok"), "> ok\n\n");
     }
 
     #[test]

@@ -93,6 +93,9 @@ gpui_kit::actions!(
         /// Paste the clipboard as it was copied, with no link, table or code
         /// block made from it. (Slack)
         PastePlainText,
+        /// Paste the clipboard as a quote, each line after `> `, on lines
+        /// of its own.
+        PasteAsQuote,
         /// Wrap the composer selection in inline code. (Slack)
         FormatCode,
         /// Fence the composer selection as a code block. (MM)
@@ -402,6 +405,7 @@ impl Binding {
             | "Preview message"
             | "Italic"
             | "Paste as plain text"
+            | "Paste as quote"
             | "Link"
             | "Strikethrough"
             | "Inline code"
@@ -753,6 +757,13 @@ pub fn bindings() -> Vec<Binding> {
             Some(COMPOSER),
             "cmd-shift-v",
             "ctrl-shift-v"
+        ),
+        row!(
+            "Paste as quote",
+            PasteAsQuote,
+            Some(COMPOSER),
+            "cmd-alt-shift-v",
+            "ctrl-alt-shift-v"
         ),
         row!(
             "Link",
@@ -1355,7 +1366,7 @@ mod tests {
         names.sort_unstable();
         names.dedup();
         assert_eq!(names.len(), count, "an action appears in two rows");
-        assert_eq!(count, 67);
+        assert_eq!(count, 68);
     }
 
     #[test]

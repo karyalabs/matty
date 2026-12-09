@@ -4901,6 +4901,9 @@ impl RightPaneView {
                                 crate::channel::format_bar::paste_plain(&this.composer, window, cx)
                             }),
                         )
+                        .on_action(cx.listener(|this, _: &actions::PasteAsQuote, window, cx| {
+                            crate::channel::format_bar::paste_quote(&this.composer, window, cx)
+                        }))
                         .on_action(cx.listener(
                             |this, _: &actions::ToggleEmojiPicker, window, cx| {
                                 let features = crate::priority::Features::read(cx);
