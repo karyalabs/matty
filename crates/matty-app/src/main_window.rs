@@ -1148,10 +1148,16 @@ impl MainWindow {
                     priority,
                     burn,
                 } => {
+                    let held = match &this.selected_channel {
+                        Some(channel) if files.is_empty() => {
+                            this.hold_for_undo(channel.clone(), SharedString::default(), text, cx)
+                        }
+                        _ => String::new(),
+                    };
                     if let (Some(live), Some(channel)) = (&mut this.live, &this.selected_channel) {
                         let (file_ids, local_files) = live.take_files(files);
                         live.send(matty_sync::Command::SendPost {
-                            pending_post_id: String::new(),
+                            pending_post_id: held,
                             channel_id: channel.to_string(),
                             root_id: String::new(),
                             message: text.to_string(),
@@ -5046,12 +5052,18 @@ impl MainWindow {
                 files,
                 unfurl,
             } => {
+                let held = match self.live.as_ref().and_then(|live| live.thread_channel()) {
+                    Some(channel) if files.is_empty() => {
+                        self.hold_for_undo(channel.into(), root.clone(), text, cx)
+                    }
+                    _ => String::new(),
+                };
                 if let Some(live) = &mut self.live
                     && let Some(channel_id) = live.thread_channel()
                 {
                     let (file_ids, local_files) = live.take_files(files);
                     live.send(matty_sync::Command::SendPost {
-                        pending_post_id: String::new(),
+                        pending_post_id: held,
                         channel_id,
                         root_id: root.to_string(),
                         message: text.to_string(),
@@ -6604,6 +6616,96 @@ impl MainWindow {
                 window.request_attention();
             }
             self.repeat_if_persistent(arrival, notification, window, cx);
+        }
+    }
+
+    /// Undo send (#1489): when the user wants a moment to take a message
+    /// back, holds it in the outbox and offers Undo. Returns the pending
+    /// id to send it with, or an empty one (sync makes its own) when it
+    /// goes at once.
+    fn hold_for_undo(
+        &mut self,
+        channel: SharedString,
+        root: SharedString,
+        text: &SharedString,
+        cx: &mut Context<Self>,
+    ) -> String {
+        let seconds = self.settings.read(cx).get().undo_send;
+        let Some(live) = &self.live else {
+            return String::new();
+        };
+        let Some(me) = live.me_user().map(|user| user.id.clone()) else {
+            return String::new();
+        };
+        if seconds == 0 {
+            return String::new();
+        }
+        let pending = format!("{me}:{}", jiff::Timestamp::now().as_millisecond());
+        live.send(matty_sync::Command::HoldPost {
+            pending_post_id: pending.clone(),
+            seconds: u64::from(seconds),
+        });
+        let view = cx.weak_entity();
+        let (held, text) = (pending.clone(), text.clone());
+        self.toasts.update(cx, |toasts, cx| {
+            toasts.push(
+                "undo-send",
+                Notice::new(crate::t!("undo-send-sending"))
+                    .action(crate::t!("undo-send-undo"), move |window, cx| {
+                        view.update(cx, |this, cx| {
+                            this.undo_send(&held, &channel, &root, &text, window, cx)
+                        })
+                        .ok();
+                    })
+                    .timeout(std::time::Duration::from_secs(u64::from(seconds))),
+                cx,
+            );
+        });
+        pending
+    }
+
+    /// Takes a held message back (#1489) and puts it where it was written,
+    /// or on the clipboard when that is no longer on screen.
+    fn undo_send(
+        &mut self,
+        pending: &str,
+        channel: &SharedString,
+        root: &SharedString,
+        text: &SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(live) = &self.live else {
+            return;
+        };
+        live.send(matty_sync::Command::Discard {
+            pending_post_id: pending.to_string(),
+        });
+        let put_back = if root.is_empty() {
+            let shown = self.selected_channel.as_ref() == Some(channel)
+                && !self.threads_open
+                && !self.drafts_open;
+            if shown {
+                self.channel
+                    .update(cx, |view, cx| view.put_back(text, window, cx));
+            }
+            shown
+        } else {
+            self.right_pane_open
+                && self
+                    .right_pane
+                    .update(cx, |pane, cx| pane.put_back(root, text, window, cx))
+        };
+        if !put_back {
+            cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text.to_string()));
+            self.toasts.update(cx, |toasts, cx| {
+                toasts.push(
+                    "undo-send",
+                    Notice::new(crate::t!("undo-send-copied"))
+                        .timeout(std::time::Duration::from_secs(4)),
+                    cx,
+                );
+            });
         }
     }
 

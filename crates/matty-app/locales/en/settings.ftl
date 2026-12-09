@@ -213,6 +213,10 @@ prefs-reduce-motion-detail = Panes and banners change without sliding.
 ## Messages
 
 prefs-send = Send messages with
+prefs-undo-send = Undo send
+prefs-undo-send-detail = Sent messages wait this long, with Undo, before they go. Messages with files go at once. On this computer only.
+prefs-undo-send-off = Off
+prefs-undo-send-seconds = { $seconds } seconds
 prefs-send-enter = Enter
 prefs-send-cmd-enter = Cmd+Enter
 prefs-send-ctrl-enter = Ctrl+Enter

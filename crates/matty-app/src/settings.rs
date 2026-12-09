@@ -389,6 +389,9 @@ pub struct Settings {
     pub clock: ClockFormat,
     /// Enter sends by default; Ctrl+Enter for people who write in paragraphs.
     pub send_on: SendKey,
+    /// Seconds a sent message waits, with Undo, before it goes; 0 sends at
+    /// once (#1489).
+    pub undo_send: u8,
     /// The composer shows its formatting row: strikethrough, link,
     /// heading, quote and lists (#219).
     pub format_bar: bool,
@@ -542,6 +545,7 @@ impl Default for Settings {
             clock: ClockFormat::TwentyFourHour,
             send_on: SendKey::Enter,
             format_bar: false,
+            undo_send: 0,
             check_spelling: true,
             spelling_language: None,
             dictionary: Vec::new(),

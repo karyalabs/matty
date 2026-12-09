@@ -458,6 +458,16 @@ pub enum Command {
         /// message.
         kind: String,
     },
+    /// Keeps the post with this pending id in the outbox for `seconds`
+    /// before it goes, so the user can take it back with
+    /// [`Command::Discard`] (undo send, #1489). Send it before the
+    /// [`Command::SendPost`] it holds. A restart sends it at once.
+    HoldPost {
+        /// The pending id the post will be sent with.
+        pending_post_id: String,
+        /// How long it waits.
+        seconds: u64,
+    },
     /// Sends a failed post again.
     Retry {
         /// Its pending id.
@@ -1454,6 +1464,14 @@ impl std::fmt::Debug for Command {
                 .debug_struct("Prefetch")
                 .field("channel_id", channel_id)
                 .finish(),
+            Self::HoldPost {
+                pending_post_id,
+                seconds,
+            } => f
+                .debug_struct("HoldPost")
+                .field("pending_post_id", pending_post_id)
+                .field("seconds", seconds)
+                .finish(),
             Self::WatchUsers { ids } => f.debug_struct("WatchUsers").field("ids", ids).finish(),
             Self::Peek { channel_id } => f
                 .debug_struct("Peek")
@@ -2235,6 +2253,8 @@ pub(crate) struct Engine {
     /// Which status poll is current: a poll whose number is older ends
     /// (see [`Loaded::StatusesPoll`]).
     status_poll: u64,
+    /// Posts held back before they go, until when (#1489).
+    holds: std::collections::HashMap<String, Instant>,
     /// Uploads still sending, by the caller's id; aborting one cancels it.
     uploads: std::collections::HashMap<String, JoinHandle<()>>,
     /// Where images are kept between runs; without it they are fetched
@@ -2291,6 +2311,7 @@ impl Engine {
             member_counts: std::collections::HashMap::new(),
             statuses: StatusBatcher::default(),
             status_poll: 0,
+            holds: std::collections::HashMap::new(),
             uploads: std::collections::HashMap::new(),
             media: None,
             fetching: BTreeSet::new(),
@@ -2475,6 +2496,15 @@ impl Engine {
                     }
                 }
                 Message::Command(Command::WatchUsers { ids }) => to_watch.extend(ids),
+                Message::Command(Command::HoldPost {
+                    pending_post_id,
+                    seconds,
+                }) => {
+                    self.holds.insert(
+                        pending_post_id,
+                        Instant::now() + std::time::Duration::from_secs(seconds),
+                    );
+                }
                 Message::Command(Command::Peek { channel_id }) => {
                     let posts = peek_posts(&tx, &channel_id)?;
                     if posts.is_empty() {
@@ -2739,6 +2769,7 @@ impl Engine {
                     }
                 }
                 Message::Command(Command::Discard { pending_post_id }) => {
+                    self.holds.remove(&pending_post_id);
                     if in_flight(&self.sending, &pending_post_id) {
                         // The server may be creating it right now; the row
                         // comes back and reads "Sending…".
@@ -3828,6 +3859,19 @@ impl Engine {
         let Some(outgoing) = queue::next(conn, channel_id)? else {
             return Ok(());
         };
+        if let Some(&until) = self.holds.get(&outgoing.pending_post_id) {
+            let now = Instant::now();
+            if now < until {
+                let loaded = self.loaded.clone();
+                let channel_id = channel_id.to_owned();
+                matty_api::rt::spawn(async move {
+                    matty_api::rt::sleep(until - now).await;
+                    let _ = loaded.send(Loaded::Drain { channel_id });
+                });
+                return Ok(());
+            }
+            self.holds.remove(&outgoing.pending_post_id);
+        }
         queue::attempt(conn, &outgoing.pending_post_id)?;
         dirty.outbox.insert(outgoing.channel_id.clone());
         self.sending

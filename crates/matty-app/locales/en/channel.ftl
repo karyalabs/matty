@@ -360,3 +360,7 @@ chan-jump-date-description = Pick a day to read the channel from its first messa
 chan-jump-date-looking = Looking for messages…
 chan-jump-date-none = No messages from { $from } to { $to }.
 chan-jump-date-cancel = Cancel
+
+undo-send-sending = Sending…
+undo-send-undo = Undo
+undo-send-copied = Message taken back and copied

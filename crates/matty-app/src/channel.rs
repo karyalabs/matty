@@ -3914,6 +3914,12 @@ impl ChannelView {
         }
     }
 
+    /// Undo send (#1489): the taken-back message goes back into the
+    /// composer, ahead of anything typed since.
+    pub fn put_back(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        put_back_into(&self.composer, text, window, cx);
+    }
+
     /// Puts text at the caret and focuses the composer, for "Mention" on a
     /// profile card and for a character typed with focus outside it.
     pub fn insert_text(
@@ -8863,6 +8869,28 @@ fn system_icon(lines: &[&str]) -> LucideIcon {
         Some(first) if kinds.all(|other| other == first) => first,
         Some(_) => LucideIcon::Users,
     }
+}
+
+/// Puts a taken-back message (undo send, #1489) at the start of
+/// `composer`, a blank line before anything typed since, and focuses it.
+pub(crate) fn put_back_into(
+    composer: &Entity<ComposerState>,
+    text: &str,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    composer.update(cx, |composer, cx| {
+        let typed = composer.value(cx).to_string();
+        let text = if typed.trim().is_empty() {
+            text.to_string()
+        } else {
+            format!("{text}\n\n{typed}")
+        };
+        let end = composer.value(cx).len();
+        composer.set_selection(0..end, cx);
+        composer.insert(text, window, cx);
+        composer.focus(window, cx);
+    });
 }
 
 #[cfg(test)]

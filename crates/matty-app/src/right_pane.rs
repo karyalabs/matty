@@ -2563,6 +2563,23 @@ impl RightPaneView {
         cx.emit(event);
     }
 
+    /// Undo send (#1489): a taken-back reply goes back into the reply box
+    /// when its thread is still open. `false` when it is not.
+    pub fn put_back(
+        &mut self,
+        root: &str,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !matches!(&self.content, Some(RightPaneContent::Thread(thread)) if thread.root.id == root)
+        {
+            return false;
+        }
+        crate::channel::put_back_into(&self.composer, text, window, cx);
+        true
+    }
+
     pub fn content(&self) -> Option<&RightPaneContent> {
         self.content.as_ref()
     }
