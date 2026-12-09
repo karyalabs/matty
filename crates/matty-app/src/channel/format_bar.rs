@@ -92,6 +92,39 @@ fn fence_for(value: &str, selection: Range<usize>) -> (String, String) {
     (before, after)
 }
 
+/// A two-column table to insert at `at` in `value`, on lines of its own:
+/// the text and, within it, the first header cell to select so it can be
+/// typed over.
+fn table_at(value: &str, at: usize, column: &str) -> (String, Range<usize>) {
+    let mut text = String::new();
+    if at > 0 && !value[..at].ends_with('\n') {
+        text.push('\n');
+    }
+    let first = text.len() + 2;
+    text.push_str(&format!("| {column} | {column} |\n| --- | --- |\n|  |  |"));
+    if at < value.len() && !value[at..].starts_with('\n') {
+        text.push('\n');
+    }
+    (text, first..first + column.len())
+}
+
+/// Puts a table skeleton at the composer's caret, its first header cell
+/// selected.
+pub(crate) fn insert_table(
+    composer: &mut ComposerState,
+    window: &mut Window,
+    cx: &mut Context<ComposerState>,
+) {
+    let value = composer.value(cx);
+    let at = composer.selection(cx).end;
+    let (text, cell) = table_at(&value, at, &t!("format-table-column"));
+    composer.input().update(cx, |input, cx| {
+        input.set_selected_range(at..at, cx);
+        input.replace(text, window, cx);
+        input.set_selected_range(at + cell.start..at + cell.end, cx);
+    });
+}
+
 /// What pasting `pasted` over `selected` makes, as the web app does: a
 /// web address pasted over text that is not one links the text,
 /// `[text](address)`. `None` pastes as usual.
@@ -1125,6 +1158,15 @@ pub(crate) fn format_row(
                 &theme,
             ))
             .child(format_button(
+                "composer.format.table",
+                t!("format-table"),
+                "",
+                LucideIcon::Table,
+                composer,
+                insert_table,
+                &theme,
+            ))
+            .child(format_button(
                 "composer.format.tasks",
                 t!("format-tasks"),
                 "", // No shortcut: the tooltip is the name alone.
@@ -1216,6 +1258,15 @@ mod tests {
             apply("- [ ] milk\n- [x] eggs", 0..20, LineFormat::Tasks),
             "milk\neggs"
         );
+    }
+
+    #[test]
+    fn a_table_goes_on_lines_of_its_own_with_its_first_cell_chosen() {
+        let (text, cell) = table_at("See:", 4, "Column");
+        assert_eq!(text, "\n| Column | Column |\n| --- | --- |\n|  |  |");
+        assert_eq!(&text[cell], "Column");
+        let (text, _) = table_at("a\nb", 2, "Column");
+        assert_eq!(text, "| Column | Column |\n| --- | --- |\n|  |  |\n");
     }
 
     #[test]
