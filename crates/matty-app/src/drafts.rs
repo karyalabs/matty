@@ -49,6 +49,8 @@ pub enum DraftsEvent {
     Send(Draft),
     /// Throw the draft away; the view already removed it.
     Delete(Draft),
+    /// Pick another channel for the draft (#1588).
+    Move(Draft),
     /// Schedule the draft for `at` (ms); the view already removed it.
     Schedule { draft: Draft, at: i64 },
 }
@@ -362,8 +364,15 @@ impl DraftsView {
                 .size(ButtonSize::Sm)
                 .label(label)
         };
-        let (open, send, delete, schedule) =
-            (draft.clone(), draft.clone(), draft.clone(), draft.clone());
+        let (open, send, delete, schedule, moving) = (
+            draft.clone(),
+            draft.clone(),
+            draft.clone(),
+            draft.clone(),
+            draft.clone(),
+        );
+        // A reply belongs to its thread.
+        let can_move = draft.thread_root.is_none();
         let can_schedule = crate::priority::Features::read(cx).scheduled;
         div()
             .id(gpui_kit::ElementId::Name(format!("drafts.{index}").into()))
@@ -446,6 +455,20 @@ impl DraftsView {
                             .flex()
                             .items_center()
                             .gap(theme.space(2.))
+                            .when(can_move, |row| {
+                                row.child(
+                                    action(
+                                        format!("drafts.{index}.move"),
+                                        t!("drafts-move"),
+                                        ButtonVariant::Ghost,
+                                    )
+                                    .on_click(cx.listener(
+                                        move |_, _, _, cx| {
+                                            cx.emit(DraftsEvent::Move(moving.clone()))
+                                        },
+                                    )),
+                                )
+                            })
                             .when(can_schedule, |row| {
                                 row.child(
                                     action(

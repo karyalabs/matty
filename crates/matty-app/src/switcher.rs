@@ -52,6 +52,11 @@ pub enum SwitcherEvent {
         post: SharedString,
         channel: SharedString,
     },
+    /// The user picked where to move the draft now in `from` (#1588).
+    MoveDraft {
+        from: SharedString,
+        channel: SharedString,
+    },
     /// The user picked a channel to add `user` to (#212).
     AddTo {
         user: Box<crate::profile::UserProfile>,
@@ -97,6 +102,8 @@ enum Pick {
         post: SharedString,
         from: SharedString,
     },
+    /// Where to move the draft now in this channel.
+    MoveDraft(SharedString),
 }
 
 pub struct Switcher {
@@ -197,6 +204,12 @@ impl Switcher {
                     channel: value.clone(),
                 });
             }
+            Some(Pick::MoveDraft(from)) => {
+                return Some(SwitcherEvent::MoveDraft {
+                    from,
+                    channel: value.clone(),
+                });
+            }
             Some(Pick::AddTo(user)) => {
                 return Some(SwitcherEvent::AddTo {
                     user,
@@ -287,7 +300,9 @@ impl Switcher {
             places.items(self.model.selected.as_ref(), &elsewhere.recent, &query);
         match &self.forwarding {
             Some(Pick::AddTo(_)) => only_channels(&self.model, &mut items),
-            Some(Pick::MoveThread { from, .. }) => items.retain(|item| item.value != *from),
+            Some(Pick::MoveThread { from, .. } | Pick::MoveDraft(from)) => {
+                items.retain(|item| item.value != *from)
+            }
             _ => {}
         }
         if self.forwarding.is_none() && crate::links::looks_like_link(&query) {
@@ -386,6 +401,21 @@ impl Switcher {
         self.refresh(cx);
         self.command.update(cx, |state, cx| {
             state.set_placeholder(t!("switcher-move-placeholder"), window, cx)
+        });
+        self.open(window, cx);
+    }
+
+    /// Opens the switcher to pick where the draft in `from` goes.
+    pub fn open_move_draft(
+        &mut self,
+        from: SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.forwarding = Some(Pick::MoveDraft(from));
+        self.refresh(cx);
+        self.command.update(cx, |state, cx| {
+            state.set_placeholder(t!("switcher-move-draft-placeholder"), window, cx)
         });
         self.open(window, cx);
     }

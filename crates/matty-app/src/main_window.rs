@@ -1007,6 +1007,14 @@ impl MainWindow {
                     }
                     DraftsEvent::Delete(draft) => this.drop_draft(draft, window, cx),
                     DraftsEvent::Send(draft) => this.send_draft(draft, window, cx),
+                    DraftsEvent::Move(draft) => {
+                        let (switcher, from) = (this.switcher.clone(), draft.channel_id.clone());
+                        window.on_next_frame(move |window, cx| {
+                            switcher.update(cx, |switcher, cx| {
+                                switcher.open_move_draft(from, window, cx)
+                            });
+                        });
+                    }
                     DraftsEvent::Schedule { draft, at } => {
                         this.schedule_draft(draft, *at, window, cx)
                     }

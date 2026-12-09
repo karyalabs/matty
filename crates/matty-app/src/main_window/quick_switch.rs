@@ -95,6 +95,9 @@ impl MainWindow {
             SwitcherEvent::MoveThread { post, channel } => {
                 self.ask_move_thread(post.clone(), channel.clone(), window, cx)
             }
+            SwitcherEvent::MoveDraft { from, channel } => {
+                self.move_draft(from.clone(), channel.clone(), window, cx)
+            }
             SwitcherEvent::AddTo { user, channel } => self.add_to_channel(user, channel, cx),
             SwitcherEvent::OpenLink(url) => self.open_message_link(url.clone(), window, cx),
         }

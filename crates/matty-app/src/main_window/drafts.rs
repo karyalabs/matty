@@ -199,6 +199,95 @@ impl MainWindow {
         }
     }
 
+    /// The Drafts view's Move… (#1588): the draft's text leaves `from` for
+    /// `to`, after any draft already there. Uploads belong to the channel
+    /// they went to, so a draft with files stays.
+    pub(super) fn move_draft(
+        &mut self,
+        from: SharedString,
+        to: SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (source, target) = (DraftKey::channel(from), DraftKey::channel(to.clone()));
+        let Some(moving) = DraftBook::get(cx, &source) else {
+            return;
+        };
+        if !moving.uploads.is_empty() {
+            self.toasts.update(cx, |toasts, cx| {
+                toasts.push(
+                    "move-draft",
+                    Notice::new(crate::t!("drafts-move-files"))
+                        .timeout(std::time::Duration::from_secs(6)),
+                    cx,
+                );
+            });
+            return;
+        }
+        let there = DraftBook::get(cx, &target).unwrap_or_default();
+        let text: SharedString = match there.text.trim() {
+            "" => moving.text.clone(),
+            _ => format!("{}\n\n{}", there.text.trim_end(), moving.text).into(),
+        };
+        let files = there
+            .uploads
+            .iter()
+            .map(|upload| upload.id.clone())
+            .collect();
+        DraftBook::put(
+            target.clone(),
+            Kept {
+                text: text.clone(),
+                update_at: moving.update_at.max(there.update_at),
+                ..there
+            },
+            cx,
+        );
+        self.save_draft(
+            &DraftSave {
+                key: target,
+                text,
+                files,
+            },
+            cx,
+        );
+        self.draft_stored(source.clone(), None, window, cx);
+        self.save_draft(
+            &DraftSave {
+                key: source,
+                text: SharedString::default(),
+                files: Vec::new(),
+            },
+            cx,
+        );
+        self.channel
+            .update(cx, |view, cx| view.refresh_draft(window, cx));
+        let name = self
+            .sidebar
+            .read(cx)
+            .model()
+            .categories
+            .iter()
+            .flat_map(|category| category.rows.iter())
+            .find(|row| row.id == to)
+            .map(|row| row.name.to_string())
+            .unwrap_or_default();
+        let view = cx.weak_entity();
+        self.toasts.update(cx, |toasts, cx| {
+            toasts.push(
+                "move-draft",
+                Notice::new(crate::t!("drafts-moved", channel = name))
+                    .action(crate::t!("drafts-open"), move |window, cx| {
+                        let to = to.clone();
+                        view.update(cx, |this, cx| this.open_channel(to, window, cx))
+                            .ok();
+                    })
+                    .timeout(std::time::Duration::from_secs(6)),
+                cx,
+            );
+        });
+    }
+
     /// The Drafts view's Send: the draft goes as a post, then away.
     pub(super) fn send_draft(
         &mut self,
