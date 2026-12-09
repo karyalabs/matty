@@ -7863,13 +7863,14 @@ impl MainWindow {
             } else {
                 nudge.thread.clone()
             };
+            let body = if self.settings.read(cx).get().notification_text {
+                nudge.excerpt.clone()
+            } else {
+                String::new()
+            };
             self.notifier.show(&matty_notify::Notification {
                 title: title.to_string(),
-                body: if self.settings.read(cx).get().notification_text {
-                    nudge.excerpt.clone()
-                } else {
-                    String::new()
-                },
+                body: body.clone(),
                 image: None,
                 channel_id: nudge.channel_id.clone(),
                 post_id: nudge.post_id.clone(),
@@ -7877,7 +7878,48 @@ impl MainWindow {
                 mention: false,
                 sound: None,
             });
+            // In the window too, with a way to keep waiting (#1604).
+            let view = cx.weak_entity();
+            let id = format!("nudge-due.{}", nudge.post_id);
+            self.toasts.update(cx, |toasts, cx| {
+                toasts.push(
+                    id,
+                    Notice::new(title)
+                        .description(body)
+                        .action(crate::t!("nudge-again"), move |_, cx| {
+                            let nudge = nudge.clone();
+                            view.update(cx, |this, cx| this.wait_again(nudge, cx)).ok();
+                        })
+                        .timeout(std::time::Duration::from_secs(30)),
+                    cx,
+                );
+            });
         }
+    }
+
+    /// Keeps waiting on a message whose reminder came due: tomorrow at
+    /// 9:00, counted from when the button is pressed.
+    fn wait_again(&mut self, mut nudge: crate::nudges::Nudge, cx: &mut Context<Self>) {
+        let now = crate::clock::now();
+        nudge.due_ms = crate::nudges::After::TomorrowMorning.due_ms(&now);
+        nudge.armed_ms = now.timestamp().as_millisecond();
+        let when = crate::scheduled::when_label(
+            nudge.due_ms,
+            &now,
+            crate::settings::ClockFormat::current(cx),
+        );
+        self.settings.update(cx, |store, cx| {
+            store.update(cx, |s| crate::nudges::add(&mut s.nudges, nudge))
+        });
+        self.time_nudges(cx);
+        self.toasts.update(cx, |toasts, cx| {
+            toasts.push(
+                "nudge-again",
+                Notice::new(crate::t!("nudge-set", when = when.to_string()))
+                    .timeout(std::time::Duration::from_secs(4)),
+                cx,
+            );
+        });
     }
 
     /// Undo send (#1489): when the user wants a moment to take a message

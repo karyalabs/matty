@@ -104,6 +104,7 @@ nudge-1-hour = In 1 hour
 nudge-3-hours = In 3 hours
 nudge-tomorrow = Tomorrow at 9:00
 nudge-monday = Monday at 9:00
+nudge-again = Remind me tomorrow
 nudge-send-and-remind = Send, remind me if no reply
 nudge-next-monday = Next Monday at 9:00
 nudge-marker = Waiting for a reply
