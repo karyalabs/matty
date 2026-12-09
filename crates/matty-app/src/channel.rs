@@ -9284,6 +9284,12 @@ impl ChannelView {
                 this.link.remove();
                 cx.notify();
             }),
+            cx.listener(|this, _, window, cx| {
+                if let Some((range, titled)) = this.link.titled() {
+                    format_bar::replace_range(&this.composer, range, titled, window, cx);
+                    this.focus_composer(window, cx);
+                }
+            }),
         );
         let chips: Vec<Attachment> = self
             .tray
@@ -12403,7 +12409,7 @@ mod tests {
             cx.update(|_, cx| {
                 view.update(cx, |view, cx| {
                     view.link
-                        .preview("composer.link-preview", cx, |_, _, _| {})
+                        .preview("composer.link-preview", cx, |_, _, _| {}, |_, _, _| {})
                         .is_some()
                 })
             })

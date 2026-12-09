@@ -455,7 +455,12 @@ pub fn link_card(url: &str, graph: &matty_api::models::OpenGraph) -> LinkCard {
 /// punctuation that closes a sentence or wraps the link.
 pub fn first_link(text: &str) -> Option<String> {
     text.split_whitespace().find_map(|word| {
-        let word = word.trim_start_matches(['(', '<', '"', '\'', '[']);
+        // A titled link, `[title](https://…)`, previews its address.
+        let word = [word.find("http://"), word.find("https://")]
+            .into_iter()
+            .flatten()
+            .min()
+            .map_or(word, |at| &word[at..]);
         let link = word.trim_end_matches(['.', ',', ';', ':', '!', '?', ')', '>', '"', '\'', ']']);
         let host = link
             .strip_prefix("https://")
@@ -970,6 +975,11 @@ mod tests {
         );
         assert_eq!(first_link("no link, https:// alone, or ftp://a.b"), None);
         assert_eq!(first_link("https://localhost"), None);
+        assert_eq!(
+            first_link("at [Plan](https://example.com/plan) now").as_deref(),
+            Some("https://example.com/plan"),
+            "a titled link"
+        );
     }
 
     #[test]
