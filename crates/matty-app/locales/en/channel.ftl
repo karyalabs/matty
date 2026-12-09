@@ -378,3 +378,9 @@ reacted-title = { $name } reacted { $emoji }
 reacted-title-in = { $name } reacted { $emoji } in { $channel }
 reacted-someone = Someone
 reacted-your-message = Your message
+# Renaming a file in the composer before sending (#1497).
+file-rename-title = Rename file
+file-rename-description = The file uploads again under its new name.
+file-rename-label = File name
+file-rename-cancel = Cancel
+file-rename-save = Rename

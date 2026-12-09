@@ -874,6 +874,8 @@ pub struct RightPaneView {
     /// "Send without a file?" (#1492) and the reply it holds.
     no_attachment: DialogHandle,
     held_reply: Option<SharedString>,
+    /// Renames a tray file (#1497).
+    file_rename: Entity<crate::file_rename::FileRename>,
     /// The reply a notification opened the thread at, tinted for a few
     /// seconds as the channel tints a permalink's post (#141).
     permalink: Option<SharedString>,
@@ -1535,6 +1537,14 @@ impl RightPaneView {
                 },
             ),
         ];
+        let file_rename = cx.new(|cx| crate::file_rename::FileRename::new(window, cx));
+        cx.subscribe(
+            &file_rename,
+            |this, _, renamed: &crate::file_rename::FileRenamed, cx| {
+                this.rename_upload(renamed, cx)
+            },
+        )
+        .detach();
         Self {
             chrome: Default::default(),
             menu_selection: String::new(),
@@ -1591,6 +1601,7 @@ impl RightPaneView {
             discarding: None,
             no_attachment: DialogHandle::new(false),
             held_reply: None,
+            file_rename,
             permalink: None,
             popped_out: false,
             action_menus: Default::default(),
@@ -2166,11 +2177,34 @@ impl RightPaneView {
         cx: &mut Context<Self>,
     ) -> Attachment {
         let (remove, retry) = (upload.id.clone(), upload.id.clone());
-        upload.chip(
-            "right-pane.upload",
-            cx.listener(move |this, _, window, cx| this.remove_upload(&remove, window, cx)),
-            cx.listener(move |this, _, _, cx| this.retry_upload(&retry, cx)),
-        )
+        let (rename, name) = (upload.id.clone(), upload.name.clone());
+        upload
+            .chip(
+                "right-pane.upload",
+                cx.listener(move |this, _, window, cx| this.remove_upload(&remove, window, cx)),
+                cx.listener(move |this, _, _, cx| this.retry_upload(&retry, cx)),
+            )
+            // A click renames it (#1497).
+            .on_click(cx.listener(move |this, _, window, cx| {
+                let (id, name) = (rename.clone(), name.clone());
+                this.file_rename
+                    .update(cx, |dialog, cx| dialog.open(id, name, window, cx));
+            }))
+    }
+
+    /// Uploads the tray file `id` again under the name the user gave it.
+    fn rename_upload(&mut self, renamed: &crate::file_rename::FileRenamed, cx: &mut Context<Self>) {
+        let Some(upload) = self.tray.rename(&renamed.id, renamed.name.clone()) else {
+            return;
+        };
+        cx.emit(RightPaneEvent::CancelUpload(renamed.id.clone()));
+        cx.emit(RightPaneEvent::Upload {
+            id: upload.id,
+            name: upload.name,
+            source: upload.source,
+        });
+        self.schedule_draft_save(cx);
+        cx.notify();
     }
 
     /// Follows the reply draft's first link, asked about after a pause in
@@ -6234,6 +6268,12 @@ impl Render for RightPaneView {
             .child(self.lightbox(window, cx))
             .child(self.leave_dialog(window, cx))
             .child(self.no_attachment_dialog(window, cx))
+            .child({
+                let handle = self.file_rename.read(cx).handle().clone();
+                let popup = dialog_popup("file-rename.popup", t!("file-rename-title"), cx)
+                    .child(self.file_rename.clone());
+                crate::ui::dialog::dialog("file-rename", &handle, popup, window, cx)
+            })
             .child(self.discard_dialog(window, cx))
             .child(self.schedule_dialog.clone())
             .child(self.remind_dialog.clone())

@@ -2084,6 +2084,8 @@ pub struct ChannelView {
     /// Asks before a message that mentions an attachment goes without one
     /// (#1492), holding it in `held_send`.
     no_attachment: DialogHandle,
+    /// Renames a tray file (#1497).
+    file_rename: Entity<crate::file_rename::FileRename>,
     held_send: Option<SharedString>,
     /// Checks persistent notifications before an urgent post goes, as the
     /// web app does; `held_send` holds the message meanwhile.
@@ -2781,6 +2783,14 @@ impl ChannelView {
                 },
             ),
         ];
+        let file_rename = cx.new(|cx| crate::file_rename::FileRename::new(window, cx));
+        cx.subscribe(
+            &file_rename,
+            |this, _, renamed: &crate::file_rename::FileRenamed, cx| {
+                this.rename_upload(renamed, cx)
+            },
+        )
+        .detach();
         let mut this = Self {
             chrome: Default::default(),
             menu_selection: String::new(),
@@ -2804,6 +2814,7 @@ impl ChannelView {
             leave: DialogHandle::new(false),
             channel_wide: DialogHandle::new(false),
             no_attachment: DialogHandle::new(false),
+            file_rename,
             held_send: None,
             persistent: DialogHandle::new(false),
             persistent_ask: None,
@@ -4426,11 +4437,34 @@ impl ChannelView {
     /// A tray chip with its remove and Retry wired to this view.
     fn upload_chip(&self, upload: &Upload, cx: &mut Context<Self>) -> Attachment {
         let (remove, retry) = (upload.id.clone(), upload.id.clone());
-        upload.chip(
-            "upload",
-            cx.listener(move |this, _, window, cx| this.remove_upload(&remove, window, cx)),
-            cx.listener(move |this, _, _, cx| this.retry_upload(&retry, cx)),
-        )
+        let (rename, name) = (upload.id.clone(), upload.name.clone());
+        upload
+            .chip(
+                "upload",
+                cx.listener(move |this, _, window, cx| this.remove_upload(&remove, window, cx)),
+                cx.listener(move |this, _, _, cx| this.retry_upload(&retry, cx)),
+            )
+            // A click renames it (#1497).
+            .on_click(cx.listener(move |this, _, window, cx| {
+                let (id, name) = (rename.clone(), name.clone());
+                this.file_rename
+                    .update(cx, |dialog, cx| dialog.open(id, name, window, cx));
+            }))
+    }
+
+    /// Uploads the tray file `id` again under the name the user gave it.
+    fn rename_upload(&mut self, renamed: &crate::file_rename::FileRenamed, cx: &mut Context<Self>) {
+        let Some(upload) = self.tray.rename(&renamed.id, renamed.name.clone()) else {
+            return;
+        };
+        cx.emit(ChannelEvent::CancelUpload(renamed.id.clone()));
+        cx.emit(ChannelEvent::Upload {
+            id: upload.id,
+            name: upload.name,
+            source: upload.source,
+        });
+        self.schedule_draft_save(cx);
+        cx.notify();
     }
 
     /// Puts the composer on `key`'s draft, saving the one it leaves.
@@ -8334,6 +8368,12 @@ impl Render for ChannelView {
             .child(self.leave_dialog(window, cx))
             .child(self.channel_wide_dialog(window, cx))
             .child(self.no_attachment_dialog(window, cx))
+            .child({
+                let handle = self.file_rename.read(cx).handle().clone();
+                let popup = dialog_popup("file-rename.popup", t!("file-rename-title"), cx)
+                    .child(self.file_rename.clone());
+                crate::ui::dialog::dialog("file-rename", &handle, popup, window, cx)
+            })
             .child(self.persistent_dialog(window, cx))
             .child(self.archive_dialog(window, cx))
             .child(self.convert_dialog(window, cx))

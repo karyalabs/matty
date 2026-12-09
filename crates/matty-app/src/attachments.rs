@@ -481,6 +481,19 @@ impl UploadTray {
         self.uploads.iter().any(|upload| upload.queued)
     }
 
+    /// Gives the file `id` a new name, in its place, as a new upload of the
+    /// same file (the server names a file when it is uploaded). Returns it
+    /// to upload.
+    pub fn rename(&mut self, id: &str, name: SharedString) -> Option<Upload> {
+        let upload = self.uploads.iter_mut().find(|upload| upload.id == id)?;
+        self.seq += 1;
+        upload.id = format!("{}-{}", self.prefix, self.seq).into();
+        upload.name = name;
+        upload.status = AttachmentStatus::Uploading(0.);
+        upload.queued = false;
+        Some(upload.clone())
+    }
+
     /// Takes a file out of the tray. True when a waiting send is now due.
     pub fn remove(&mut self, id: &str) -> bool {
         self.uploads.retain(|upload| upload.id != id);
@@ -1233,6 +1246,19 @@ mod tests {
         tray.set_status(&added[0].id, AttachmentStatus::Uploading(0.));
         assert!(!tray.has_queued());
         assert_eq!(tray.gate(false), SendGate::Wait);
+    }
+
+    #[test]
+    fn a_renamed_file_keeps_its_place_and_uploads_again() {
+        let mut tray = UploadTray::new("t");
+        let added = tray.admit(vec![file("a.png", 10), file("b.png", 20)]);
+        tray.set_status(&added[0].id, AttachmentStatus::Ready);
+        let renamed = tray.rename(&added[0].id, "diagram.png".into()).unwrap();
+        assert_ne!(renamed.id, added[0].id);
+        assert_eq!(renamed.status, AttachmentStatus::Uploading(0.));
+        let names: Vec<_> = tray.uploads().iter().map(|u| u.name.to_string()).collect();
+        assert_eq!(names, ["diagram.png", "b.png"]);
+        assert!(tray.rename("gone", "x".into()).is_none());
     }
 
     type Seen = std::rc::Rc<std::cell::Cell<Option<gpui_kit::Bounds<gpui_kit::Pixels>>>>;
