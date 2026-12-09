@@ -479,6 +479,9 @@ pub struct MainWindow {
     /// "Close read conversations" asks first (#1560): these rows.
     close_read_dialog: DialogHandle,
     closing_read: Vec<SharedString>,
+    /// A saved message's note and done mark, to put back once Undo on
+    /// "Removed from saved" has it saved again (#1572).
+    resaving: Option<(String, Option<String>, bool)>,
     /// Drafts the Drafts view deleted, for its Undo (#1570), until the
     /// toast goes.
     deleted_drafts: Vec<(crate::composer_draft::DraftKey, crate::composer_draft::Kept)>,
@@ -2044,6 +2047,7 @@ impl MainWindow {
             mark_all_dialog: DialogHandle::new(false),
             close_read_dialog: DialogHandle::new(false),
             closing_read: Vec::new(),
+            resaving: None,
             deleted_drafts: Vec::new(),
             _deleted_drafts_task: None,
             mark_all_quiet: false,
@@ -3796,6 +3800,20 @@ impl MainWindow {
                     crate::user_notes::set(&key, "", cx);
                 }
             }
+            // Saved again by Undo: its note and done mark come back.
+            if self
+                .resaving
+                .as_ref()
+                .is_some_and(|(post, _, _)| saved.contains(post))
+                && let Some((post, note, done)) = self.resaving.take()
+            {
+                if let Some(note) = note {
+                    crate::user_notes::set(&crate::user_notes::saved_key(&post), &note, cx);
+                }
+                if done {
+                    crate::saved_done::set(&[post], true, cx);
+                }
+            }
         }
         if let Some(listing) = update.listing
             && self.right_pane_open
@@ -5386,6 +5404,13 @@ impl MainWindow {
                     && let Some(live) = self.live.as_mut()
                 {
                     live.set_saved(post, *saved);
+                    let listed = matches!(
+                        self.right_pane.read(cx).content(),
+                        Some(RightPaneContent::Saved(_))
+                    );
+                    if !*saved && listed {
+                        self.offer_undo_listing(post.clone(), Listing::Saved, cx);
+                    }
                 }
             }
             RightPaneEvent::SetPinned { post, pinned } => {
@@ -5398,6 +5423,13 @@ impl MainWindow {
                     && let Some(live) = self.live.as_mut()
                 {
                     live.set_pinned(post, *pinned);
+                    let listed = matches!(
+                        self.right_pane.read(cx).content(),
+                        Some(RightPaneContent::Pinned { .. })
+                    );
+                    if !*pinned && listed {
+                        self.offer_undo_listing(post.clone(), Listing::Pinned, cx);
+                    }
                 }
             }
             RightPaneEvent::MarkUnread(post) => self.mark_unread(post, cx),
@@ -6960,6 +6992,48 @@ impl MainWindow {
                         }
                     })
                     .timeout(std::time::Duration::from_secs(6)),
+                cx,
+            );
+        });
+    }
+
+    /// "Removed from saved · Undo" and "Unpinned · Undo" (#1572), when the
+    /// row leaves the list it was taken out of. A saved message's note and
+    /// done mark go with it, so Undo keeps them to put back.
+    fn offer_undo_listing(&mut self, post: SharedString, listing: Listing, cx: &mut Context<Self>) {
+        let kept = (listing == Listing::Saved).then(|| {
+            (
+                crate::user_notes::note(&crate::user_notes::saved_key(&post), cx),
+                crate::saved_done::done(&post, cx),
+            )
+        });
+        let view = cx.weak_entity();
+        self.toasts.update(cx, |toasts, cx| {
+            toasts.push(
+                "undo-listing",
+                Notice::new(match listing {
+                    Listing::Saved => crate::t!("pane-unsaved"),
+                    Listing::Pinned => crate::t!("pane-unpinned"),
+                })
+                .action(crate::t!("pane-undo"), move |_, cx| {
+                    let (post, kept) = (post.clone(), kept.clone());
+                    view.update(cx, |this, _| {
+                        let Some(live) = this.live.as_mut() else {
+                            return;
+                        };
+                        match listing {
+                            Listing::Saved => {
+                                live.set_saved(&post, true);
+                                if let Some((note, done)) = kept {
+                                    this.resaving = Some((post.to_string(), note, done));
+                                }
+                            }
+                            Listing::Pinned => live.set_pinned(&post, true),
+                        }
+                    })
+                    .ok();
+                })
+                .timeout(std::time::Duration::from_secs(6)),
                 cx,
             );
         });
@@ -8955,6 +9029,13 @@ fn fallback_folder() -> std::path::PathBuf {
     return std::path::PathBuf::new();
     #[cfg(not(target_family = "wasm"))]
     std::env::temp_dir()
+}
+
+/// The list an Undo toast puts a message back on (#1572).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Listing {
+    Saved,
+    Pinned,
 }
 
 /// What "Search in this channel" types for a channel of `kind` with the
