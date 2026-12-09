@@ -8,6 +8,10 @@ use std::sync::Arc;
 use gpui_kit::{Context, SharedString, Window};
 
 use super::MainWindow;
+use crate::ui::toast::Notice;
+
+/// How long "Draft deleted · Undo" stays.
+const UNDO_DRAFTS: std::time::Duration = std::time::Duration::from_secs(8);
 use crate::composer_draft::{DraftBook, DraftKey, DraftSave, Kept};
 use crate::drafts::{Draft, DraftsModel};
 
@@ -102,15 +106,195 @@ impl MainWindow {
             Some(root) => DraftKey::thread(draft.channel_id.clone(), root.clone()),
             None => DraftKey::channel(draft.channel_id.clone()),
         };
+        let kept = DraftBook::get(cx, &key).unwrap_or_else(|| Kept {
+            text: draft.body.clone(),
+            ..Kept::default()
+        });
         self.draft_stored(key.clone(), None, window, cx);
         self.save_draft(
             &DraftSave {
-                key,
+                key: key.clone(),
                 text: SharedString::default(),
                 files: Vec::new(),
             },
             cx,
         );
+        self.offer_undo_drafts(key, kept, window, cx);
+    }
+
+    /// "Draft deleted · Undo" (#1570): Mattermost's Delete is final, and
+    /// Delete all (#1564) takes every draft at once. Deletes in the same
+    /// few seconds share one toast, which brings them all back.
+    fn offer_undo_drafts(
+        &mut self,
+        key: DraftKey,
+        kept: Kept,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if kept.text.trim().is_empty() && kept.uploads.is_empty() {
+            return;
+        }
+        self.deleted_drafts.retain(|(deleted, _)| deleted != &key);
+        self.deleted_drafts.push((key, kept));
+        let count = self.deleted_drafts.len();
+        let deleted = self.deleted_drafts.clone();
+        let view = cx.weak_entity();
+        self.toasts.update(cx, |toasts, cx| {
+            toasts.push(
+                "undo-drafts",
+                Notice::new(crate::t!("drafts-deleted", count = count))
+                    // Its own copy: a hovered toast outlives the batch's
+                    // timer.
+                    .action(crate::t!("drafts-deleted-undo"), move |window, cx| {
+                        let deleted = deleted.clone();
+                        view.update(cx, |this, cx| this.undo_drafts(deleted, window, cx))
+                            .ok();
+                    })
+                    .timeout(UNDO_DRAFTS),
+                cx,
+            );
+        });
+        // The list goes with the toast.
+        self._deleted_drafts_task = Some(cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(UNDO_DRAFTS).await;
+            this.update(cx, |this, _| this.deleted_drafts.clear()).ok();
+        }));
+    }
+
+    /// Undo on "Draft deleted": each draft comes back, unless the user has
+    /// typed a new one in its place since.
+    fn undo_drafts(
+        &mut self,
+        deleted: Vec<(DraftKey, Kept)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self._deleted_drafts_task = None;
+        self.deleted_drafts.clear();
+        for (key, kept) in deleted {
+            if DraftBook::get(cx, &key).is_some_and(|now| !now.text.trim().is_empty()) {
+                continue;
+            }
+            let save = DraftSave {
+                key: key.clone(),
+                text: kept.text.clone(),
+                files: kept
+                    .uploads
+                    .iter()
+                    .map(|upload| upload.id.clone())
+                    .collect(),
+            };
+            DraftBook::put(key.clone(), kept, cx);
+            if key.is_thread() {
+                let detail = self.threads.read(cx).detail().clone();
+                for pane in [self.right_pane.clone(), detail] {
+                    pane.update(cx, |pane, cx| pane.refresh_draft(window, cx));
+                }
+            } else {
+                self.channel
+                    .update(cx, |view, cx| view.refresh_draft(window, cx));
+            }
+            self.save_draft(&save, cx);
+        }
+    }
+
+    /// The Drafts view's Move… (#1588): the draft's text leaves `from` for
+    /// `to`, after any draft already there. Uploads belong to the channel
+    /// they went to, so a draft with files stays.
+    pub(super) fn move_draft(
+        &mut self,
+        from: SharedString,
+        to: SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (source, target) = (DraftKey::channel(from), DraftKey::channel(to.clone()));
+        let Some(moving) = DraftBook::get(cx, &source) else {
+            return;
+        };
+        if !moving.uploads.is_empty() {
+            self.toasts.update(cx, |toasts, cx| {
+                toasts.push(
+                    "move-draft",
+                    Notice::new(crate::t!("drafts-move-files"))
+                        .timeout(std::time::Duration::from_secs(6)),
+                    cx,
+                );
+            });
+            return;
+        }
+        let there = DraftBook::get(cx, &target).unwrap_or_default();
+        let text: SharedString = match there.text.trim() {
+            "" => moving.text.clone(),
+            _ => format!("{}\n\n{}", there.text.trim_end(), moving.text).into(),
+        };
+        let files = there
+            .uploads
+            .iter()
+            .map(|upload| upload.id.clone())
+            .collect();
+        DraftBook::put(
+            target.clone(),
+            Kept {
+                text: text.clone(),
+                update_at: moving.update_at.max(there.update_at),
+                ..there
+            },
+            cx,
+        );
+        self.save_draft(
+            &DraftSave {
+                key: target,
+                text,
+                files,
+            },
+            cx,
+        );
+        self.draft_stored(source.clone(), None, window, cx);
+        self.save_draft(
+            &DraftSave {
+                key: source,
+                text: SharedString::default(),
+                files: Vec::new(),
+            },
+            cx,
+        );
+        self.channel
+            .update(cx, |view, cx| view.refresh_draft(window, cx));
+        // The split's channel too, should it show either place.
+        if let Some(second) = self
+            .split
+            .pane
+            .as_ref()
+            .and_then(|pane| pane.read(cx).channel_view().cloned())
+        {
+            second.update(cx, |view, cx| view.refresh_draft(window, cx));
+        }
+        let name = self
+            .sidebar
+            .read(cx)
+            .model()
+            .categories
+            .iter()
+            .flat_map(|category| category.rows.iter())
+            .find(|row| row.id == to)
+            .map(|row| row.name.to_string())
+            .unwrap_or_default();
+        let view = cx.weak_entity();
+        self.toasts.update(cx, |toasts, cx| {
+            toasts.push(
+                "move-draft",
+                Notice::new(crate::t!("drafts-moved", channel = name))
+                    .action(crate::t!("drafts-open"), move |window, cx| {
+                        let to = to.clone();
+                        view.update(cx, |this, cx| this.open_channel(to, window, cx))
+                            .ok();
+                    })
+                    .timeout(std::time::Duration::from_secs(6)),
+                cx,
+            );
+        });
     }
 
     /// The Drafts view's Send: the draft goes as a post, then away.

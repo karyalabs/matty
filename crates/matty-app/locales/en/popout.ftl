@@ -19,7 +19,23 @@ popout-pinned-in = Pinned messages in { $place }
 popout-search = Search results for “{ $query }”
 
 notice-link-copied = Link copied
+notice-id-copied = Channel ID copied
+notice-no-own-message = You haven't posted in this channel
+notice-no-own-message-loaded = None of your messages are loaded here yet. Scroll up to load older ones.
+notice-no-new-messages = No new messages line in this channel
+notice-no-own-reply = You haven't posted in this thread
+notice-no-new-replies = No new messages line in this thread
+notice-read-to-here-load = Newer messages aren't loaded yet. Scroll down to them first.
 notice-quote-copied = Quote copied
+notice-quote-too-long = Too long to quote in one message. Pick fewer messages.
+notice-saved-picked = { $count ->
+    [0] Already saved
+    [one] Saved 1 message
+   *[other] Saved { $count } messages
+}
+notice-mention-loaded = Mentioned the people in the loaded replies. Older replies may have more.
+notice-mention-nobody = No one else to mention in this thread.
+notice-mention-cut = Mentioned the first 20 people. Add others by hand.
 notice-version-restored = Message restored
 notice-undo = Undo
 notice-link-failed = Couldn't copy the link. Try again once you're connected.

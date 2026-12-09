@@ -1175,6 +1175,361 @@ impl MainWindow {
             )
     }
 
+    /// Hidden people and messages (#1574): what the user hid, and a way
+    /// back that doesn't mean finding each card or row again.
+    /// Hidden people need the synced preferences; hidden messages are this
+    /// computer's and show without them.
+    fn hidden_groups(&self, people: bool, cx: &mut Context<Self>) -> Vec<Group> {
+        let mut groups = Vec::new();
+        if people {
+            groups.push(self.hidden_people_group(cx));
+        }
+        let posts = crate::hidden_users::hidden_posts(cx);
+        if posts > 0 {
+            let label = t!("prefs-hidden-messages");
+            groups.push(
+                Group::new("preferences.hidden-messages", label.clone())
+                    .note(t!("prefs-this-computer"))
+                    .row(
+                        Row::new("preferences.hidden-messages", label)
+                            .description(t!("prefs-hidden-messages-detail", count = posts))
+                            .control(
+                                Button::new("preferences.hidden-messages.show")
+                                    .variant(ButtonVariant::Outline)
+                                    .size(ButtonSize::Sm)
+                                    .label(t!("prefs-hidden-messages-show"))
+                                    .on_click(cx.listener(|_, _, _, cx| {
+                                        crate::hidden_users::show_all_posts(cx);
+                                        cx.notify();
+                                    })),
+                            ),
+                    ),
+            );
+        }
+        groups
+    }
+
+    fn hidden_people_group(&self, cx: &mut Context<Self>) -> Group {
+        let theme = UiTheme::read(cx).clone();
+        let view = cx.entity().downgrade();
+        let people: Vec<(String, SharedString)> = crate::hidden_users::people(cx)
+            .into_iter()
+            .map(|id| {
+                let name = self
+                    .live
+                    .as_ref()
+                    .and_then(|live| live.profile_by_id(&id))
+                    .map(|profile| {
+                        if profile.username.is_empty() {
+                            profile.display_name
+                        } else {
+                            format!("@{}", profile.username).into()
+                        }
+                    })
+                    .unwrap_or_else(|| t!("prefs-hidden-someone"));
+                (id, name)
+            })
+            .collect();
+        let label = t!("prefs-hidden-people");
+        let mut row = Row::new("preferences.hidden-people", label.clone()).description(
+            if people.is_empty() {
+                t!("prefs-hidden-people-none")
+            } else {
+                t!("prefs-hidden-people-detail")
+            },
+        );
+        if !people.is_empty() {
+            let tags = people.into_iter().map(|(id, name)| {
+                let view = view.clone();
+                let tag_id: SharedString = format!("preferences.hidden-people.{id}").into();
+                div()
+                    .debug_selector({
+                        let tag_id = tag_id.clone();
+                        move || tag_id.to_string()
+                    })
+                    .child(Tag::new(tag_id, name).on_remove(move |_, _, cx| {
+                        crate::hidden_users::set(&id, false, cx);
+                        view.update(cx, |_, cx| cx.notify()).ok();
+                    }))
+            });
+            row = row.stacked().control(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(theme.space(1.5))
+                    .children(tags),
+            );
+        }
+        Group::new("preferences.hidden-people", label)
+            .synced()
+            .row(row)
+    }
+
+    /// The messages waiting for a reply (#1594): what "Remind me if no
+    /// reply" armed for the signed-in account, soonest first, each with
+    /// where, when, and a way to stop waiting. None when there are none.
+    fn reply_reminders_group(&self, cx: &mut Context<Self>) -> Option<Group> {
+        let settings = self.settings.read(cx).get().clone();
+        let account = settings.account.as_ref()?.data_key();
+        let now = crate::clock::now();
+        let clock = crate::settings::ClockFormat::current(cx);
+        let theme = UiTheme::read(cx).clone();
+        let mut group = Group::new("preferences.reply-reminders", t!("prefs-reminders"))
+            .note(t!("prefs-this-computer"));
+        let mut any = false;
+        for nudge in settings
+            .nudges
+            .iter()
+            .filter(|nudge| nudge.account == account)
+        {
+            any = true;
+            let place = self
+                .live
+                .as_ref()
+                .and_then(|live| live.row_on_any_team(&nudge.channel_id).0)
+                .map(|row| row.real_name.unwrap_or(row.name).to_string())
+                .unwrap_or_default();
+            let when = if nudge.due_ms <= now.timestamp().as_millisecond() {
+                t!("prefs-reminders-overdue")
+            } else {
+                crate::scheduled::when_label(nudge.due_ms, &now, clock)
+            };
+            let excerpt = match nudge.excerpt.trim() {
+                "" => t!("prefs-reminders-no-text"),
+                text => SharedString::from(text.to_string()),
+            };
+            let post = nudge.post_id.clone();
+            let view = cx.entity().downgrade();
+            group = group.row(
+                Row::new(
+                    SharedString::from(format!("preferences.reply-reminders.{post}")),
+                    excerpt,
+                )
+                .description({
+                    let line = if place.is_empty() {
+                        t!("prefs-reminders-when", when = when.to_string())
+                    } else {
+                        t!(
+                            "prefs-reminders-where",
+                            channel = place,
+                            when = when.to_string()
+                        )
+                    };
+                    // Whose reply it waits for, when it asked by name.
+                    let awaited: Vec<String> = nudge
+                        .awaited
+                        .iter()
+                        .filter_map(|id| self.live.as_ref()?.user(id))
+                        .map(|user| format!("@{}", user.username))
+                        .collect();
+                    if awaited.is_empty() {
+                        line
+                    } else {
+                        t!(
+                            "prefs-reminders-awaited",
+                            line = line.to_string(),
+                            people = awaited.join(" ")
+                        )
+                    }
+                })
+                .control(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(theme.space(2.))
+                        // One still on a pending id has no message to show.
+                        .when(!crate::nudges::unsent(nudge), |buttons| {
+                            let view = view.clone();
+                            let clicked = matty_notify::Clicked {
+                                channel_id: nudge.channel_id.clone(),
+                                post_id: nudge.post_id.clone(),
+                                root_id: if nudge.thread == nudge.post_id {
+                                    String::new()
+                                } else {
+                                    nudge.thread.clone()
+                                },
+                            };
+                            buttons.child(
+                                Button::new(SharedString::from(format!(
+                                    "preferences.reply-reminders.{post}.open"
+                                )))
+                                .variant(ButtonVariant::Outline)
+                                .size(ButtonSize::Sm)
+                                .label(t!("prefs-reminders-open"))
+                                .aria_label(t!(
+                                    "prefs-reminders-open-label",
+                                    excerpt = nudge.excerpt.clone()
+                                ))
+                                .on_click(move |_, _, cx| {
+                                    let clicked = clicked.clone();
+                                    view.update(cx, |this, cx| {
+                                        this.in_main_window(cx, move |this, window, cx| {
+                                            this.open_notification(clicked, window, cx)
+                                        })
+                                    })
+                                    .ok();
+                                }),
+                            )
+                        })
+                        .child(
+                            Button::new(SharedString::from(format!(
+                                "preferences.reply-reminders.{post}.cancel"
+                            )))
+                            .variant(ButtonVariant::Outline)
+                            .size(ButtonSize::Sm)
+                            .label(t!("prefs-reminders-cancel"))
+                            .aria_label(t!(
+                                "prefs-reminders-cancel-label",
+                                excerpt = nudge.excerpt.clone()
+                            ))
+                            .on_click(move |_, _, cx| {
+                                crate::nudges::cancel(&post, cx);
+                                view.update(cx, |_, cx| cx.notify()).ok();
+                            }),
+                        ),
+                ),
+            );
+        }
+        any.then_some(group)
+    }
+
+    /// The names the user gave sidebar rows for themselves (#1593), each
+    /// with the real name and a way to drop it; a row the user is no
+    /// longer in says so.
+    fn aliases_group(&self, cx: &mut Context<Self>) -> Group {
+        let theme = UiTheme::read(cx).clone();
+        let view = cx.entity().downgrade();
+        let mut aliases: Vec<(String, SharedString)> = crate::user_notes::aliases(cx)
+            .into_iter()
+            .map(|(id, alias)| {
+                let (row, loaded) = self
+                    .live
+                    .as_ref()
+                    .map_or((None, false), |live| live.row_on_any_team(&id));
+                let label = match row {
+                    Some(row) => t!(
+                        "prefs-aliases-tag",
+                        alias = alias.to_string(),
+                        name = row.name.to_string()
+                    ),
+                    // Gone only once every team's sidebar is here to say so.
+                    None if loaded => t!("prefs-aliases-gone", alias = alias.to_string()),
+                    None => alias,
+                };
+                (id, label)
+            })
+            .collect();
+        aliases.sort_by_key(|a| a.1.to_lowercase());
+        let label = t!("prefs-aliases");
+        let mut row =
+            Row::new("preferences.aliases", label.clone()).description(if aliases.is_empty() {
+                t!("prefs-aliases-none")
+            } else {
+                t!("prefs-aliases-detail")
+            });
+        if !aliases.is_empty() {
+            let tags = aliases.into_iter().map(|(id, name)| {
+                let view = view.clone();
+                let tag_id: SharedString = format!("preferences.aliases.{id}").into();
+                div()
+                    .debug_selector({
+                        let tag_id = tag_id.clone();
+                        move || tag_id.to_string()
+                    })
+                    .child(Tag::new(tag_id, name).on_remove(move |_, _, cx| {
+                        crate::user_notes::set(&crate::user_notes::alias_key(&id), "", cx);
+                        view.update(cx, |_, cx| cx.notify()).ok();
+                    }))
+            });
+            row = row.stacked().control(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(theme.space(1.5))
+                    .children(tags),
+            );
+        }
+        Group::new("preferences.aliases", label).synced().row(row)
+    }
+
+    /// The color tags the user put on sidebar rows (#1598), each named
+    /// with its row and color, and a way to take it off.
+    fn color_tags_group(&self, cx: &mut Context<Self>) -> Group {
+        let theme = UiTheme::read(cx).clone();
+        let view = cx.entity().downgrade();
+        let mut tagged: Vec<(String, crate::sidebar::ColorTag, SharedString)> =
+            crate::user_notes::tags(cx)
+                .into_iter()
+                .filter_map(|(id, name)| {
+                    let color = crate::sidebar::ColorTag::from_name(&name)?;
+                    let (row, loaded) = self
+                        .live
+                        .as_ref()
+                        .map_or((None, false), |live| live.row_on_any_team(&id));
+                    let label = match row {
+                        Some(row) => t!(
+                            "prefs-color-tags-tag",
+                            name = row.name.to_string(),
+                            color = color.label().to_string()
+                        ),
+                        None if loaded => {
+                            t!("prefs-color-tags-gone", color = color.label().to_string())
+                        }
+                        None => color.label(),
+                    };
+                    Some((id, color, label))
+                })
+                .collect();
+        tagged.sort_by_key(|tag| {
+            let order = crate::sidebar::ColorTag::ALL
+                .iter()
+                .position(|c| *c == tag.1)
+                .unwrap_or(usize::MAX);
+            (order, tag.2.to_lowercase())
+        });
+        let label = t!("prefs-color-tags");
+        let mut row =
+            Row::new("preferences.color-tags", label.clone()).description(if tagged.is_empty() {
+                t!("prefs-color-tags-none")
+            } else {
+                t!("prefs-color-tags-detail")
+            });
+        if !tagged.is_empty() {
+            let tags =
+                tagged.into_iter().map(|(id, color, name)| {
+                    let view = view.clone();
+                    let tag_id: SharedString = format!("preferences.color-tags.{id}").into();
+                    div()
+                        .debug_selector({
+                            let tag_id = tag_id.clone();
+                            move || tag_id.to_string()
+                        })
+                        .child(Tag::new(tag_id, name).dot(color.color()).on_remove(
+                            move |_, _, cx| {
+                                crate::user_notes::set(&crate::user_notes::tag_key(&id), "", cx);
+                                view.update(cx, |_, cx| cx.notify()).ok();
+                            },
+                        ))
+                });
+            row = row.stacked().control(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(theme.space(1.5))
+                    .children(tags),
+            );
+        }
+        Group::new("preferences.color-tags", label)
+            .synced()
+            .row(row)
+    }
+
     /// Adds what the muted-words field holds, split at commas (#1493).
     pub(super) fn add_muted_words(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let typed = self.muted_words.read(cx).value().to_string();
@@ -2038,6 +2393,27 @@ impl MainWindow {
             window,
             cx,
         );
+        let undo_delete = selects.get(
+            "preferences.undo-delete",
+            &[
+                ("0", t!("prefs-undo-send-off")),
+                ("5", t!("prefs-undo-send-seconds", seconds = 5)),
+                ("10", t!("prefs-undo-send-seconds", seconds = 10)),
+            ],
+            match settings.undo_delete {
+                0 => "0",
+                1..=5 => "5",
+                _ => "10",
+            },
+            |value, this, cx| {
+                let seconds = value.parse().unwrap_or(0);
+                this.settings.update(cx, |store, cx| {
+                    store.update(cx, |s| s.undo_delete = seconds)
+                });
+            },
+            window,
+            cx,
+        );
         let writing = Group::new("preferences.writing", t!("prefs-writing"))
             .synced()
             .row(
@@ -2055,6 +2431,11 @@ impl MainWindow {
                 Row::new("preferences.undo-send", t!("prefs-undo-send"))
                     .description(t!("prefs-undo-send-detail"))
                     .control(select(&undo, t!("prefs-undo-send"), &theme)),
+            )
+            .row(
+                Row::new("preferences.undo-delete", t!("prefs-undo-delete"))
+                    .description(t!("prefs-undo-delete-detail"))
+                    .control(select(&undo_delete, t!("prefs-undo-delete"), &theme)),
             )
             .row(
                 Row::new("preferences.attachment-check", t!("prefs-attachment-check"))
@@ -2084,6 +2465,16 @@ impl MainWindow {
                         t!("prefs-clean-links"),
                         settings.clean_links,
                         |s, v| s.clean_links = v,
+                    )),
+            )
+            .row(
+                Row::new("preferences.paste-code", t!("prefs-paste-code"))
+                    .description(t!("prefs-paste-code-detail"))
+                    .control(self.local_switch(
+                        "preferences.paste-code.switch",
+                        t!("prefs-paste-code"),
+                        settings.paste_code_blocks,
+                        |s, v| s.paste_code_blocks = v,
                     )),
             )
             .row(
@@ -2181,7 +2572,18 @@ impl MainWindow {
                         RemoteImages::Ask => t!("prefs-remote-images-ask-hint"),
                     })
                     .control(select(&images, t!("prefs-remote-images"), &theme)),
-            );
+            )
+            .row({
+                let typing = t!("prefs-send-typing");
+                Row::new("preferences.send-typing", typing.clone())
+                    .description(t!("prefs-send-typing-detail"))
+                    .control(self.local_switch(
+                        "preferences.send-typing.switch",
+                        typing,
+                        self.settings.read(cx).get().send_typing,
+                        |s, v| s.send_typing = v,
+                    ))
+            });
         vec![reading, self.link_rules_group(cx), writing, privacy]
     }
 
@@ -2580,7 +2982,23 @@ impl MainWindow {
             .try_global::<crate::priority::Features>()
             .copied()
             .unwrap_or_default();
-        let mut groups = vec![status, desktop_group, mentions];
+        let text = t!("prefs-notification-text");
+        let privacy = Group::new(
+            "preferences.notification-text",
+            t!("prefs-notification-privacy"),
+        )
+        .note(t!("prefs-this-computer"))
+        .row(
+            Row::new("preferences.notification-text", text.clone())
+                .description(t!("prefs-notification-text-detail"))
+                .control(self.local_switch(
+                    "preferences.notification-text.switch",
+                    text,
+                    self.settings.read(cx).get().notification_text,
+                    |s, v| s.notification_text = v,
+                )),
+        );
+        let mut groups = vec![status, desktop_group, privacy, mentions];
         if features.push {
             let push = selects.get(
                 "preferences.push",
@@ -2734,9 +3152,12 @@ impl MainWindow {
                     .row(self.keyword_row(matty_notify::KeywordList::Highlight, &props, cx)),
             );
         }
-        if crate::hidden_users::editable(cx) {
+        let synced = crate::hidden_users::editable(cx);
+        if synced {
             groups.push(self.muted_words_group(cx));
         }
+        groups.extend(self.hidden_groups(synced, cx));
+        groups.extend(self.reply_reminders_group(cx));
         groups.push(self.quiet_hours_group(selects, window, cx));
         let label = t!("prefs-reactions-label");
         groups.push(
@@ -3054,7 +3475,48 @@ impl MainWindow {
                             .on_click(move |_, window, cx| reset_all.open(window, cx)),
                     ),
             );
-        vec![logs, storage, reset]
+        let mut groups = vec![logs, storage];
+        // A browser has no files to save to here.
+        if !cfg!(target_family = "wasm") {
+            let (save_store, open_store) = (self.settings.clone(), self.settings.clone());
+            groups.push(
+                Group::new("preferences.transfer", t!("prefs-transfer")).row(
+                    Row::new("preferences.transfer", t!("prefs-transfer-row"))
+                        .description(t!("prefs-transfer-detail"))
+                        .control(
+                            div()
+                                .flex()
+                                .gap(theme.space(2.))
+                                .child(
+                                    Button::new("preferences.transfer.save")
+                                        .variant(ButtonVariant::Outline)
+                                        .size(ButtonSize::Sm)
+                                        .label(t!("prefs-transfer-save"))
+                                        .on_click(move |_, _, cx| {
+                                            super::style_library::save_settings_file(
+                                                &save_store,
+                                                cx,
+                                            )
+                                        }),
+                                )
+                                .child(
+                                    Button::new("preferences.transfer.open")
+                                        .variant(ButtonVariant::Outline)
+                                        .size(ButtonSize::Sm)
+                                        .label(t!("prefs-transfer-open"))
+                                        .on_click(move |_, _, cx| {
+                                            super::style_library::open_settings_file(
+                                                &open_store,
+                                                cx,
+                                            )
+                                        }),
+                                ),
+                        ),
+                ),
+            );
+        }
+        groups.push(reset);
+        groups
     }
 
     /// The confirmations Advanced's buttons open, drawn in the Settings
@@ -4018,7 +4480,12 @@ impl MainWindow {
                         |s, v| s.reduce_motion = v,
                     )),
             );
-        vec![light_dark, style, customise, text, motion]
+        let mut groups = vec![light_dark, style, customise, text, motion];
+        if crate::user_notes::editable(cx) {
+            groups.push(self.aliases_group(cx));
+            groups.push(self.color_tags_group(cx));
+        }
+        groups
     }
 
     /// A saved style's ⋯ menu: Rename… and Delete….

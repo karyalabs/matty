@@ -23,6 +23,8 @@ sidebar-mute-channel = Mute channel
 sidebar-open-split = Open in split view
 sidebar-open-window = Open in new window
 sidebar-copy-link = Copy link
+sidebar-rename-for-me = Rename for me…
+sidebar-copy-id = Copy channel ID
 sidebar-add-members = Add members
 sidebar-close-conversation = Close conversation
 sidebar-leave-channel = Leave channel
@@ -34,6 +36,8 @@ sidebar-move-to = Move to
 sidebar-picked = { $count } selected
 sidebar-rename-category = Rename category
 sidebar-category-up = Move category up
+sidebar-collapse-all = Collapse all categories
+sidebar-expand-all = Expand all categories
 sidebar-category-down = Move category down
 sidebar-delete-category = Delete category
 sidebar-sort = Sort
@@ -95,3 +99,19 @@ mark-all-read-title = Mark all messages as read?
 mark-all-read-detail = { $shortcut } marks every message in this team's channels, direct messages and threads as read. Are you sure?
 mark-all-read-quiet = Don't ask me again
 mark-all-read-confirm = Mark all read
+sidebar-close-read = Close read conversations ({ $count })
+close-read-title = Close { $count ->
+    [one] 1 read conversation
+   *[other] { $count } read conversations
+}?
+close-read-detail = They leave the sidebar. Each comes back when someone writes, or from New message.
+close-read-confirm = Close
+sidebar-tag = Color tag
+sidebar-tag-none = No color
+sidebar-tag-tip = Tagged { $color }
+sidebar-tag-red = Red
+sidebar-tag-orange = Orange
+sidebar-tag-yellow = Yellow
+sidebar-tag-green = Green
+sidebar-tag-blue = Blue
+sidebar-tag-purple = Purple

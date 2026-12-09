@@ -236,6 +236,11 @@ pub(crate) fn post_message<H: PostHost>(
     let id = post.id.clone();
     let away = parts.away;
     let time = post_time(post, away, cx);
+    let held = post.status == PostStatus::Sent && crate::held_deletes::held(&id, cx);
+    let waiting = post
+        .mine
+        .then(|| crate::nudges::due(&post.id, cx))
+        .flatten();
     let row = Message::new(gpui_kit::ElementId::Name(
         format!("{}.{id}", H::PREFIX).into(),
     ))
@@ -277,12 +282,15 @@ pub(crate) fn post_message<H: PostHost>(
             ))
         },
     )
-    // A queued post keeps its header so the clock shows (#195).
-    .continuation(parts.continuation && !queued(post, away))
+    // A queued post (#195), or one waiting for a reply, keeps its header so its
+    // clock shows.
+    .continuation(parts.continuation && !queued(post, away) && waiting.is_none())
     .density(message_density(cx))
     .highlight(parts.highlight)
     .avatar(parts.avatar)
     .status(match post.status {
+        // Dimmed while its delete waits (#1542).
+        PostStatus::Sent if held => MessageStatus::Pending,
         PostStatus::Sent | PostStatus::Ephemeral => MessageStatus::Sent,
         PostStatus::Pending => MessageStatus::Pending,
         PostStatus::Failed => MessageStatus::Failed,
@@ -330,6 +338,9 @@ pub(crate) fn post_message<H: PostHost>(
     }
     for marker in post_markers(post, &theme) {
         row = row.header_child(marker);
+    }
+    if let Some(due_ms) = waiting {
+        row = row.header_child(waiting_marker::<H>(&id, due_ms, &theme, cx));
     }
     if let Some(burn) = post.burn {
         let (burn_view, burn_id) = (view.clone(), id.clone());
@@ -413,7 +424,60 @@ pub(crate) fn post_message<H: PostHost>(
             cx,
         ));
     }
+    if held {
+        row = row.child(deleting_bar::<H>(&id, &post.body, &theme));
+    }
     row
+}
+
+/// "Deleting… Undo · Delete now" under a post whose delete waits (#1542).
+fn deleting_bar<H: PostHost>(id: &SharedString, body: &str, theme: &UiTheme) -> AnyElement {
+    // Spoken names say which message, as two may wait at once.
+    let excerpt: String = {
+        let line = body.lines().next().unwrap_or_default();
+        let mut short: String = line.chars().take(40).collect();
+        if line.chars().count() > 40 {
+            short.push('…');
+        }
+        short
+    };
+    let button = |part: &str, label: SharedString, spoken: SharedString, now: bool| {
+        let post = id.clone();
+        Button::new(element_id::<H>(id, part))
+            .variant(ButtonVariant::Link)
+            .size(ButtonSize::Sm)
+            .label(label)
+            .aria_label(spoken)
+            .on_click(move |_, _, cx| {
+                // The row under it opens the thread on a click.
+                cx.stop_propagation();
+                if now {
+                    crate::held_deletes::delete_now(&post, cx);
+                } else {
+                    crate::held_deletes::keep(&post, cx);
+                }
+            })
+    };
+    div()
+        .flex()
+        .items_center()
+        .gap(theme.space(2.))
+        .type_style(style::META, theme)
+        .text_color(theme.colors.muted_foreground)
+        .child(t!("chan-deleting"))
+        .child(button(
+            "deleting.undo",
+            t!("chan-deleting-undo"),
+            t!("chan-deleting-undo-label", text = excerpt.clone()),
+            false,
+        ))
+        .child(button(
+            "deleting.now",
+            t!("chan-deleting-now"),
+            t!("chan-deleting-now-label", text = excerpt.clone()),
+            true,
+        ))
+        .into_any_element()
 }
 
 /// The inline editor for `post`: its text, its files and the ones being
@@ -511,6 +575,37 @@ fn edit_box<H: PostHost>(
         move |window, cx| with(&cancel, cx, |this, cx| this.cancel_post_edit(window, cx)),
         move |text, window, cx| with(&save, cx, |this, cx| this.save_post_edit(text, window, cx)),
         cx,
+    )
+    .into_any_element()
+}
+
+/// An alarm clock on the user's own message while "Remind me if no reply"
+/// waits on it, its tip saying when (#1597).
+fn waiting_marker<H: PostHost>(id: &str, due_ms: i64, theme: &UiTheme, cx: &App) -> AnyElement {
+    let now = crate::clock::now();
+    let tip = if due_ms <= now.timestamp().as_millisecond() {
+        t!("nudge-marker-due")
+    } else {
+        let when =
+            crate::scheduled::when_label(due_ms, &now, crate::settings::ClockFormat::current(cx));
+        t!("nudge-marker-tip", when = when.to_string())
+    };
+    let muted = theme.colors.muted_foreground;
+    style::tipped(
+        element_id::<H>(id, "nudge-marker"),
+        tip,
+        div()
+            .flex()
+            .items_center()
+            .gap(theme.space(1.))
+            .type_style(style::META, theme)
+            .text_color(muted)
+            .child(
+                gpui_icons::lucide(LucideIcon::AlarmClock)
+                    .size(style::scaled(theme, style::metrics::ICON_TINY))
+                    .text_color(muted),
+            )
+            .child(t!("nudge-marker")),
     )
     .into_any_element()
 }
@@ -622,13 +717,20 @@ fn folded_body<H: PostHost>(
         .child(match fold {
             crate::hidden_users::Fold::Person => t!("hidden-post"),
             crate::hidden_users::Fold::Word => t!("hidden-post-word"),
+            crate::hidden_users::Fold::Message => t!("hidden-post-message"),
         })
         .child(
             Button::new(element_id::<H>(id, "show-hidden"))
                 .variant(ButtonVariant::Link)
                 .size(ButtonSize::Sm)
                 .label(t!("hidden-post-show"))
-                .on_click(move |_, _, cx| crate::hidden_users::show(&post, cx)),
+                .on_click(move |_, _, cx| match fold {
+                    // A message the user hid comes back for good.
+                    crate::hidden_users::Fold::Message => {
+                        crate::hidden_users::hide_post(&post, false, cx)
+                    }
+                    _ => crate::hidden_users::show(&post, cx),
+                }),
         )
         .into_any_element()
 }
@@ -770,6 +872,11 @@ pub(crate) fn hover_actions<H: PostHost>(
         .is_some_and(|host| host.read(cx).post_menu_open(cx));
     let may_react = view.upgrade().is_none_or(|host| host.read(cx).may_react());
     let ephemeral = post.status == PostStatus::Ephemeral;
+    // A post whose delete waits takes no new reactions, replies or edits:
+    // its bar has the only actions (#1542).
+    if crate::held_deletes::held(&id, cx) {
+        return message_actions(cx).into_any_element();
+    }
     let sent = post.status == PostStatus::Sent;
     let tipped = |part: &str, label: SharedString, icon: LucideIcon, cx: &App| {
         let button = message_action(element_id::<H>(&id, part), icon, label.clone(), cx);

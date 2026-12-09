@@ -452,10 +452,15 @@ pub struct Settings {
     /// Asks before a message that mentions an attachment goes without
     /// one (#1492).
     pub attachment_check: bool,
+    /// Seconds a deleted message waits, dimmed with Undo, before it goes;
+    /// 0 deletes at once (#1542).
+    pub undo_delete: u8,
     /// Asks before the same message goes twice in a row (#1537).
     pub duplicate_check: bool,
     /// Pasted links lose their tracking parameters (#1505).
     pub clean_links: bool,
+    /// Pasted code goes in as a fenced code block (#1544).
+    pub paste_code_blocks: bool,
     /// Issue keys such as `PROJ-123` that show as links (#1507).
     pub link_rules: Vec<LinkRule>,
     /// Sites whose links show no preview card or image, lowercase hosts
@@ -469,6 +474,12 @@ pub struct Settings {
     /// One notification sums up what Do not disturb or quiet hours held
     /// back, when they end (#1509).
     pub paused_summary: bool,
+    /// Notifications quote the message; off, they say only who wrote
+    /// and where, for sharing a screen (#1600).
+    pub notification_text: bool,
+    /// Others see when the user is typing; off, Matty sends no typing
+    /// events, while still showing other people's.
+    pub send_typing: bool,
     /// The composer shows its formatting row: strikethrough, link,
     /// heading, quote and lists (#219).
     pub format_bar: bool,
@@ -567,6 +578,17 @@ pub struct Settings {
     pub opens_on: std::collections::BTreeMap<String, String>,
     /// The last searches, newest first, at most [`RECENT_SEARCHES`] (#129).
     pub recent_searches: Vec<String>,
+    /// Searches pinned above the recent ones, at most [`PINNED_SEARCHES`]
+    /// (#1590); they never rotate out, and a full list takes no more.
+    pub pinned_searches: Vec<String>,
+    /// Messages the user hid on this device, oldest first, at most
+    /// [`HIDDEN_POSTS`] (#1566).
+    pub hidden_posts: Vec<String>,
+    /// Threads whose "Waiting on" line the user put away, by root id,
+    /// oldest first, at most [`WAITING_DISMISSED`] (#1619). An edit that
+    /// names new people does not bring the line back: the user said the
+    /// thread needs no answer.
+    pub waiting_dismissed: Vec<String>,
     /// Emoji picked, most used first and the latest first among equals,
     /// at most [`EMOJI_USAGE`] (#209). Names are in the default tone.
     pub emoji_usage: Vec<EmojiUse>,
@@ -628,13 +650,17 @@ impl Default for Settings {
             format_bar: false,
             undo_send: 0,
             attachment_check: true,
+            undo_delete: 0,
             duplicate_check: true,
             clean_links: true,
+            paste_code_blocks: true,
             link_rules: Vec::new(),
             preview_muted_sites: Vec::new(),
             nudges: Vec::new(),
             secret_check: true,
             paused_summary: true,
+            notification_text: true,
+            send_typing: true,
             check_spelling: true,
             spelling_language: None,
             dictionary: Vec::new(),
@@ -664,6 +690,9 @@ impl Default for Settings {
             recent_servers: Vec::new(),
             opens_on: Default::default(),
             recent_searches: Vec::new(),
+            pinned_searches: Vec::new(),
+            hidden_posts: Vec::new(),
+            waiting_dismissed: Vec::new(),
             emoji_usage: Vec::new(),
             skin_tone: None,
             popouts: Vec::new(),
@@ -675,6 +704,14 @@ impl Default for Settings {
 
 /// How many searches the Search pane offers again.
 pub const RECENT_SEARCHES: usize = 10;
+/// How many searches [`Settings::pinned_searches`] keeps.
+pub const PINNED_SEARCHES: usize = 20;
+
+/// How many hidden messages [`Settings::hidden_posts`] keeps.
+pub const HIDDEN_POSTS: usize = 200;
+
+/// How many threads [`Settings::waiting_dismissed`] keeps.
+pub const WAITING_DISMISSED: usize = 200;
 
 /// How often an emoji was picked (#209).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -709,6 +746,31 @@ impl Settings {
         self.emoji_usage.truncate(EMOJI_USAGE);
     }
 
+    /// Puts away the "Waiting on" line of the thread `root_id`; past
+    /// [`WAITING_DISMISSED`] the oldest comes back.
+    pub fn dismiss_waiting(&mut self, root_id: &str) {
+        if self.waiting_dismissed.iter().any(|id| id == root_id) {
+            return;
+        }
+        self.waiting_dismissed.push(root_id.to_owned());
+        let over = self
+            .waiting_dismissed
+            .len()
+            .saturating_sub(WAITING_DISMISSED);
+        self.waiting_dismissed.drain(..over);
+    }
+
+    /// Hides the message `post_id` on this device, or shows it again;
+    /// past [`HIDDEN_POSTS`] the oldest comes back.
+    pub fn hide_post(&mut self, post_id: &str, hide: bool) {
+        self.hidden_posts.retain(|id| id != post_id);
+        if hide {
+            self.hidden_posts.push(post_id.to_owned());
+            let over = self.hidden_posts.len().saturating_sub(HIDDEN_POSTS);
+            self.hidden_posts.drain(..over);
+        }
+    }
+
     /// Puts `query` first among the recent searches, once, ignoring case.
     pub fn remember_search(&mut self, query: &str) {
         let query = query.trim();
@@ -717,8 +779,36 @@ impl Settings {
         }
         self.recent_searches
             .retain(|seen| !seen.eq_ignore_ascii_case(query));
+        // A pinned search already has its place.
+        if self
+            .pinned_searches
+            .iter()
+            .any(|pinned| pinned.eq_ignore_ascii_case(query))
+        {
+            return;
+        }
         self.recent_searches.insert(0, query.to_owned());
         self.recent_searches.truncate(RECENT_SEARCHES);
+    }
+
+    /// Pins `query` above the recent searches, or puts it back among them.
+    pub fn pin_search(&mut self, query: &str, pin: bool) {
+        let query = query.trim();
+        if query.is_empty() {
+            return;
+        }
+        if pin && self.pinned_searches.len() >= PINNED_SEARCHES {
+            return;
+        }
+        self.pinned_searches
+            .retain(|seen| !seen.eq_ignore_ascii_case(query));
+        if pin {
+            self.recent_searches
+                .retain(|seen| !seen.eq_ignore_ascii_case(query));
+            self.pinned_searches.push(query.to_owned());
+        } else {
+            self.remember_search(query);
+        }
     }
 
     /// Puts `url` first among the recent servers under `name`, dropping
@@ -734,6 +824,70 @@ impl Settings {
             },
         );
         self.recent_servers.truncate(RECENT_SERVERS);
+    }
+
+    /// The settings another computer can take (#1587): everything but
+    /// what [`take_local`](Self::take_local) keeps to this one.
+    pub fn portable(&self) -> Self {
+        let mut portable = self.clone();
+        portable.take_local(&Settings::default());
+        portable
+    }
+
+    /// `imported`, with what stays on this computer taken from `self`.
+    pub fn with_imported(&self, mut imported: Self) -> Self {
+        imported.take_local(self);
+        imported.sanitize()
+    }
+
+    /// Copies from `from` what belongs to one computer: its windows,
+    /// folders and login item, its servers and accounts, what it keeps
+    /// about their messages and places, and the copies of account
+    /// preferences, which the server owns and sends back on sign-in.
+    fn take_local(&mut self, from: &Self) {
+        self.welcome_seen = from.welcome_seen;
+        self.graphite_default_restored = from.graphite_default_restored;
+        self.window = from.window;
+        self.settings_window = from.settings_window;
+        self.download_folder = from.download_folder.clone();
+        self.launch_at_login = from.launch_at_login;
+        self.launch_minimized = from.launch_minimized;
+        self.close_to_tray = from.close_to_tray;
+        self.account = from.account.clone();
+        self.servers = from.servers.clone();
+        self.recent_servers = from.recent_servers.clone();
+        self.opens_on = from.opens_on.clone();
+        self.recent_searches = from.recent_searches.clone();
+        self.pinned_searches = from.pinned_searches.clone();
+        self.hidden_posts = from.hidden_posts.clone();
+        self.waiting_dismissed = from.waiting_dismissed.clone();
+        self.preview_choices = from.preview_choices.clone();
+        self.emoji_usage = from.emoji_usage.clone();
+        self.nudges = from.nudges.clone();
+        self.popouts = from.popouts.clone();
+        self.splits = from.splits.clone();
+        self.unknown = from.unknown.clone();
+        self.mattermost_theme = from.mattermost_theme.clone();
+        self.name_format = from.name_format;
+        self.collapse_previews = from.collapse_previews;
+        self.link_previews = from.link_previews;
+        self.join_leave = from.join_leave;
+        self.email_interval = from.email_interval;
+        self.visible_dms = from.visible_dms;
+        self.unread_section = from.unread_section;
+        self.quick_reactions = from.quick_reactions;
+        self.avatar_status = from.avatar_status;
+        self.colorize_names = from.colorize_names;
+        self.open_at_newest = from.open_at_newest;
+        self.click_to_reply = from.click_to_reply;
+        self.centered = from.centered;
+        self.formatting = from.formatting;
+        self.emoticons = from.emoticons;
+        self.sync_drafts = from.sync_drafts;
+        // Hidden for screen sharing here; another computer's file must not
+        // show it again.
+        self.notification_text = from.notification_text;
+        self.send_typing = from.send_typing;
     }
 
     /// Clamps values a hand-edited file could put out of range.
@@ -856,6 +1010,23 @@ pub fn default_path() -> Option<PathBuf> {
     return Some(PathBuf::from("Matty/settings.json"));
     #[cfg(not(target_family = "wasm"))]
     dirs::config_dir().map(|dir| dir.join("Matty").join("settings.json"))
+}
+
+/// The key a settings export file carries, so a style or any other JSON
+/// is not taken for one (a `Settings` reads any object, filling defaults).
+const EXPORT_KEY: &str = "matty_settings";
+
+/// A settings export file's text.
+pub fn export_text(settings: &Settings) -> String {
+    let file = serde_json::json!({ EXPORT_KEY: 1, "settings": settings.portable() });
+    serde_json::to_string_pretty(&file).unwrap_or_default()
+}
+
+/// The settings in an export file's `text`; `None` for anything else.
+pub fn import_text(text: &str) -> Option<Settings> {
+    let mut file: serde_json::Value = serde_json::from_str(text).ok()?;
+    file.get(EXPORT_KEY)?;
+    serde_json::from_value(file.get_mut("settings")?.take()).ok()
 }
 
 /// Reads settings from `path`. A file that does not parse is renamed to
@@ -1206,6 +1377,95 @@ mod tests {
             names(&settings),
             [("b".into(), 2), ("a".into(), 2), ("c".into(), 1)]
         );
+    }
+
+    #[test]
+    fn an_export_carries_preferences_but_not_this_computers_accounts() {
+        let mine = Settings {
+            text_scale: 1.2,
+            send_on: SendKey::ModEnter,
+            recent_searches: vec!["deploy".into()],
+            hidden_posts: vec!["p1".into()],
+            servers: vec![SavedAccount {
+                server: "https://chat.example.com".into(),
+                ..SavedAccount::default()
+            }],
+            ..Settings::default()
+        };
+        let text = export_text(&mine);
+        assert!(!text.contains("chat.example.com"));
+        assert!(!text.contains("deploy"));
+        let imported = import_text(&text).expect("an export reads back");
+        assert_eq!(imported.send_on, SendKey::ModEnter);
+        // Another computer keeps its own servers and takes the rest.
+        let other = Settings {
+            recent_searches: vec!["lunch".into()],
+            ..Settings::default()
+        };
+        let merged = other.with_imported(imported);
+        assert_eq!(merged.text_scale, 1.2);
+        assert_eq!(merged.recent_searches, vec!["lunch".to_string()]);
+        assert!(merged.servers.is_empty());
+        // Per-computer and server-owned choices never travel.
+        let set_up = Settings {
+            launch_at_login: true,
+            click_to_reply: false,
+            emoji_usage: vec![EmojiUse {
+                name: "partyparrot".into(),
+                count: 3,
+            }],
+            ..Settings::default()
+        };
+        let carried = import_text(&export_text(&set_up)).expect("reads back");
+        let taken = Settings::default().with_imported(carried);
+        assert!(!taken.launch_at_login);
+        assert!(taken.click_to_reply);
+        assert!(taken.emoji_usage.is_empty());
+        // A style file, or any other JSON, is not an export.
+        assert!(import_text("{}").is_none());
+        assert!(import_text("{\"name\": \"Dusk\"}").is_none());
+    }
+
+    #[test]
+    fn hidden_messages_keep_the_newest_two_hundred() {
+        let mut settings = Settings::default();
+        for n in 0..=HIDDEN_POSTS {
+            settings.hide_post(&format!("p{n}"), true);
+        }
+        assert_eq!(settings.hidden_posts.len(), HIDDEN_POSTS);
+        for n in 0..=WAITING_DISMISSED {
+            settings.dismiss_waiting(&format!("r{n}"));
+        }
+        settings.dismiss_waiting("r200");
+        assert_eq!(settings.waiting_dismissed.len(), WAITING_DISMISSED);
+        assert_eq!(settings.waiting_dismissed[0], "r1");
+        assert_eq!(settings.hidden_posts[0], "p1");
+        settings.hide_post("p1", true);
+        assert_eq!(settings.hidden_posts.last().map(String::as_str), Some("p1"));
+        settings.hide_post("p1", false);
+        assert!(!settings.hidden_posts.iter().any(|id| id == "p1"));
+    }
+
+    #[test]
+    fn a_pinned_search_stays_out_of_the_recent_ones() {
+        let mut settings = Settings::default();
+        settings.remember_search("deploy");
+        settings.remember_search("lunch");
+        settings.pin_search("Deploy", true);
+        assert_eq!(settings.pinned_searches, ["Deploy"]);
+        assert_eq!(settings.recent_searches, ["lunch"]);
+        // Running it again leaves it pinned and out of the recent list.
+        settings.remember_search("deploy");
+        assert_eq!(settings.recent_searches, ["lunch"]);
+        settings.pin_search("deploy", false);
+        assert!(settings.pinned_searches.is_empty());
+        assert_eq!(settings.recent_searches, ["deploy", "lunch"]);
+        // A full list takes no more rather than drop the oldest pin.
+        for n in 0..=PINNED_SEARCHES {
+            settings.pin_search(&format!("q{n}"), true);
+        }
+        assert_eq!(settings.pinned_searches.len(), PINNED_SEARCHES);
+        assert_eq!(settings.pinned_searches[0], "q0");
     }
 
     #[test]

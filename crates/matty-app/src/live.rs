@@ -553,6 +553,8 @@ pub struct Update {
     pub listing: Option<crate::right_pane::RightPaneContent>,
     /// Every saved post's id, once that changed.
     pub saved: Option<std::collections::HashSet<String>>,
+    /// The posts whose delete is held for Undo, once that changed (#1542).
+    pub deleting: Option<Arc<[String]>>,
     /// A file's full-size image, for the lightbox.
     pub full_image: Option<(SharedString, Arc<gpui_kit::Image>)>,
     /// A download's progress, where it was saved, or the failure, by file id.
@@ -1151,6 +1153,18 @@ impl Live {
         self.uploads.insert(id.to_owned(), job);
     }
 
+    /// When the user last viewed `channel`, while it is unread: where an
+    /// undone "Mark as read" puts the unread line back (#1539).
+    pub fn unread_since(&self, channel: &str) -> Option<i64> {
+        self.sections
+            .values()
+            .flat_map(|sections| sections.iter())
+            .flat_map(|section| &section.channels)
+            .find(|candidate| candidate.id == channel)
+            .filter(|candidate| candidate.unreads.is_unread() && candidate.last_viewed_at > 0)
+            .map(|candidate| candidate.last_viewed_at)
+    }
+
     /// The server's longest post, or Mattermost's default until its
     /// config arrives.
     pub fn max_post_size(&self) -> usize {
@@ -1531,6 +1545,7 @@ impl Live {
         }
         model.profiles = self.profiles();
         model.admins = self.admins();
+        model.members_loaded = self.members.is_some();
         model.offline = self.offline;
         model.archived = self.channel.as_ref().map_or_else(
             || self.archived.contains_key(row.id.as_ref()),
@@ -2748,6 +2763,38 @@ impl Live {
             .map(|post| post.channel_id.clone())
     }
 
+    /// A loaded post's text and files as the server last sent them, for
+    /// Undo after an edit.
+    pub fn post_content(&self, post_id: &str) -> Option<(String, Vec<String>)> {
+        let thread = self.thread.as_ref().and_then(|(_, posts)| posts.as_deref());
+        let listing = self
+            .listing
+            .as_ref()
+            .and_then(|(_, posts)| posts.as_deref());
+        thread
+            .into_iter()
+            .chain(self.posts.as_deref())
+            .chain(listing)
+            .flat_map(|posts| posts.iter())
+            .find(|post| post.id == post_id)
+            .map(|post| (post.message.clone(), post.file_ids.clone()))
+    }
+
+    /// Whether a loaded post is the user's own.
+    pub fn post_is_mine(&self, post_id: &str) -> bool {
+        let thread = self.thread.as_ref().and_then(|(_, posts)| posts.as_deref());
+        let listing = self
+            .listing
+            .as_ref()
+            .and_then(|(_, posts)| posts.as_deref());
+        thread
+            .into_iter()
+            .chain(self.posts.as_deref())
+            .chain(listing)
+            .flat_map(|posts| posts.iter())
+            .any(|post| post.id == post_id && post.user_id == self.me.0)
+    }
+
     pub fn close_thread(&mut self) {
         self.thread_typing.clear();
         if let Some((root_id, _)) = self.thread.take() {
@@ -2896,6 +2943,37 @@ impl Live {
         }
     }
 
+    /// The people `root` @mentions by username who have not replied in
+    /// `replies`: not the author, not `@channel`-style or group mentions
+    /// (no such user), not bots or deactivated people.
+    fn waiting_on(
+        &self,
+        root: &matty_api::models::Post,
+        replies: &[matty_api::models::Post],
+    ) -> Vec<SharedString> {
+        // Code notifies nobody.
+        let text = matty_notify::mention::without_code(&root.message);
+        let mut waiting: Vec<SharedString> = Vec::new();
+        for name in mention_names(&text) {
+            let Some(user) = self.users.values().find(|user| user.username == name) else {
+                continue;
+            };
+            let answered = replies
+                .iter()
+                .any(|reply| reply.user_id == user.id && reply.delete_at == 0);
+            if user.id == root.user_id
+                || user.is_bot
+                || user.delete_at != 0
+                || answered
+                || waiting.iter().any(|known| known.as_ref() == user.username)
+            {
+                continue;
+            }
+            waiting.push(user.username.clone().into());
+        }
+        waiting
+    }
+
     /// The open thread as the pane shows it.
     fn thread_model(&mut self) -> Option<crate::right_pane::ThreadModel> {
         let (_, Some(posts)) = self.thread.as_ref()? else {
@@ -2960,6 +3038,11 @@ impl Live {
             reply_count: usize::try_from(root.reply_count).unwrap_or(0),
             older: self.thread_pages.0,
             failed_older: self.thread_pages.1,
+            waiting_on: if self.thread_pages.0 || root.user_id != self.me.0 {
+                Vec::new()
+            } else {
+                self.waiting_on(root, replies)
+            },
             no_reactions: self
                 .open
                 .as_ref()
@@ -3338,6 +3421,23 @@ impl Live {
             .locks(self.me_user().map_or("", |me| me.auth_service.as_str()))
     }
 
+    /// The ids of the people `text` @mentions by username, outside code:
+    /// not the user, bots or deactivated people.
+    pub fn mentioned_people(&self, text: &str) -> Vec<String> {
+        let text = matty_notify::mention::without_code(text);
+        mention_names(&text)
+            .iter()
+            .filter_map(|name| self.users.values().find(|user| &user.username == name))
+            .filter(|user| user.id != self.me.0 && !user.is_bot && user.delete_at == 0)
+            .map(|user| user.id.clone())
+            .collect()
+    }
+
+    /// A person sync knows, by id.
+    pub fn user(&self, id: &str) -> Option<&User> {
+        self.users.get(id)
+    }
+
     pub fn me_user(&self) -> Option<&User> {
         self.users.get(&self.me.0)
     }
@@ -3543,6 +3643,21 @@ impl Live {
             .into_iter()
             .flat_map(|category| category.rows)
             .find(|row| row.id.as_ref() == channel_id)
+    }
+
+    /// The sidebar row for `channel_id` on any team, the shown one first;
+    /// with whether the teams' sidebars have arrived, so a missing row
+    /// can be told from one not loaded yet.
+    pub fn row_on_any_team(&self, channel_id: &str) -> (Option<ChannelRow>, bool) {
+        let row = self.row(channel_id).or_else(|| {
+            self.sections.values().find_map(|sections| {
+                self.categories_showing(sections, Some(channel_id))
+                    .into_iter()
+                    .flat_map(|category| category.rows)
+                    .find(|row| row.id.as_ref() == channel_id)
+            })
+        });
+        (row, !self.sections.is_empty())
     }
 
     /// The row to open `channel_id` by: its sidebar row, or an archived
@@ -4122,6 +4237,7 @@ impl Live {
                     }
                 }
             }
+            ChangeSet::Deleting(ids) => update.deleting = Some(ids.clone()),
             ChangeSet::Saved(ids) => {
                 let saved: std::collections::HashSet<String> = ids.iter().cloned().collect();
                 if saved != self.saved {
@@ -5814,8 +5930,43 @@ fn archived_row(channel: &Channel) -> ChannelRow {
         .handle(channel.name.clone())
 }
 
+/// The usernames `text` @mentions, lowercase, in order: a username's
+/// letters, digits, `.`, `_` and `-`, so "@ada's" and "@ada/@grace" find
+/// their names, without a sentence's closing full stop.
+fn mention_names(text: &str) -> Vec<String> {
+    let mut names = Vec::new();
+    let mut rest = text;
+    while let Some(at) = rest.find('@') {
+        let after = &rest[at + 1..];
+        let end = after
+            .find(|c: char| !(c.is_alphanumeric() || matches!(c, '.' | '_' | '-')))
+            .unwrap_or(after.len());
+        let name = after[..end]
+            .trim_end_matches(['.', '_', '-'])
+            .to_lowercase();
+        // An email address's @ follows a letter: not a mention.
+        let starts_word = rest[..at]
+            .chars()
+            .next_back()
+            .is_none_or(|c| !c.is_alphanumeric());
+        if starts_word && !name.is_empty() && !names.contains(&name) {
+            names.push(name);
+        }
+        rest = &after[end..];
+    }
+    names
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn mention_names_finds_usernames_in_text() {
+        assert_eq!(
+            super::mention_names("@ada's draft, cc @grace.hopper/@ken-t. Mail a@b.c"),
+            ["ada", "grace.hopper", "ken-t"]
+        );
+    }
+
     use super::*;
 
     #[test]

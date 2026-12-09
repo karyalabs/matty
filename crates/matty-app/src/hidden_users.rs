@@ -162,6 +162,38 @@ pub fn set_words(words: Vec<String>, cx: &mut App) -> bool {
     true
 }
 
+/// The people hidden, by user id, for the settings page (#1574).
+pub fn people(cx: &App) -> Vec<String> {
+    let mut people: Vec<String> = cx
+        .try_global::<HiddenUsers>()
+        .map(|hidden| hidden.people.iter().cloned().collect())
+        .unwrap_or_default();
+    people.sort();
+    people
+}
+
+/// How many messages the user hid on this device (#1566).
+pub fn hidden_posts(cx: &App) -> usize {
+    crate::settings::SettingsStore::try_global(cx)
+        .map(|store| store.read(cx).get().hidden_posts.len())
+        .unwrap_or(0)
+}
+
+/// "Show all" on the settings page (#1574): every hidden message comes
+/// back on this device.
+pub fn show_all_posts(cx: &mut App) {
+    let Some(store) = crate::settings::SettingsStore::try_global(cx) else {
+        return;
+    };
+    store.update(cx, |store, cx| {
+        store.update(cx, |settings| settings.hidden_posts.clear())
+    });
+    // Views remeasure their rows when this global changes.
+    if let Some(hidden) = cx.try_global::<HiddenUsers>().cloned() {
+        cx.set_global(hidden);
+    }
+}
+
 /// Whether `user_id` is hidden.
 pub fn hidden(user_id: &str, cx: &App) -> bool {
     !user_id.is_empty()
@@ -177,6 +209,8 @@ pub enum Fold {
     Person,
     /// It holds a muted word.
     Word,
+    /// The user hid this one message on this device (#1566).
+    Message,
 }
 
 /// Whether the post `post_id` by `author_id` saying `text` folds away,
@@ -186,13 +220,48 @@ pub fn folds(author_id: &str, post_id: &str, text: &str, cx: &App) -> Option<Fol
     if hidden.shown.contains(post_id) {
         return None;
     }
-    if !author_id.is_empty() && hidden.people.contains(author_id) {
+    if hidden_post(post_id, cx) {
+        Some(Fold::Message)
+    } else if !author_id.is_empty() && hidden.people.contains(author_id) {
         Some(Fold::Person)
     } else if holds_word(text, &hidden.words) {
         Some(Fold::Word)
     } else {
         None
     }
+}
+
+/// Whether the user hid the message `post_id` on this device.
+fn hidden_post(post_id: &str, cx: &App) -> bool {
+    crate::settings::SettingsStore::try_global(cx).is_some_and(|store| {
+        store
+            .read(cx)
+            .get()
+            .hidden_posts
+            .iter()
+            .any(|id| id == post_id)
+    })
+}
+
+/// "Hide message" (#1566): folds the message `post_id` on this device, or
+/// with `hide` false brings it back. Mattermost can't hide one post; this
+/// is for a spoiler or a bot's wall of output, and never reaches the
+/// server.
+pub fn hide_post(post_id: &str, hide: bool, cx: &mut App) {
+    let Some(store) = crate::settings::SettingsStore::try_global(cx) else {
+        return;
+    };
+    store.update(cx, |store, cx| {
+        store.update(cx, |settings| settings.hide_post(post_id, hide))
+    });
+    // Views remeasure their rows when this global changes.
+    let Some(mut hidden) = cx.try_global::<HiddenUsers>().cloned() else {
+        return;
+    };
+    let mut shown = (*hidden.shown).clone();
+    shown.remove(post_id);
+    hidden.shown = Rc::new(shown);
+    cx.set_global(hidden);
 }
 
 /// Shows one folded post, for this session.

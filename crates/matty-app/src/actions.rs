@@ -72,6 +72,14 @@ gpui_kit::actions!(
         NextSentMessage,
         /// React to the last message. (MM)
         ReactToLastMessage,
+        /// Open the highlighted quick switcher result in a new window. (Slack)
+        OpenResultInNewWindow,
+        /// Open the highlighted quick switcher result in split view. (Matty)
+        OpenResultInSplit,
+        /// Scroll to your own newest message in the channel. (Slack)
+        GoToMyLastMessage,
+        /// Scroll back to the "New messages" line. (Slack)
+        JumpToNewMessages,
         /// Wrap the composer selection in bold. (MM)
         FormatBold,
         /// Wrap the composer selection in italics. (MM)
@@ -82,8 +90,16 @@ gpui_kit::actions!(
         FormatStrike,
         /// Show the message as it will post, above the composer. (MM)
         TogglePreview,
+        /// Paste the clipboard as it was copied, with no link, table or code
+        /// block made from it. (Slack)
+        PastePlainText,
+        /// Paste the clipboard as a quote, each line after `> `, on lines
+        /// of its own.
+        PasteAsQuote,
         /// Wrap the composer selection in inline code. (Slack)
         FormatCode,
+        /// Fence the composer selection as a code block. (MM)
+        FormatCodeBlock,
         /// Quote the composer's selected lines. (MM)
         FormatQuote,
         /// Make the composer's selected lines a bulleted list. (MM)
@@ -102,6 +118,9 @@ gpui_kit::actions!(
         MarkAllRead,
         /// Show or hide the sidebar. (Slack)
         ToggleSidebar,
+        /// Hide the sidebar and the right pane together, and bring back what
+        /// was open. (Matty)
+        ToggleFocusMode,
         /// Close the right pane. (MM)
         CloseRightPane,
         /// Zoom in. (Matty)
@@ -388,9 +407,12 @@ impl Binding {
             | "Bold"
             | "Preview message"
             | "Italic"
+            | "Paste as plain text"
+            | "Paste as quote"
             | "Link"
             | "Strikethrough"
             | "Inline code"
+            | "Code block"
             | "Emoji picker"
             | "Formatting bar"
             | "Edit last message"
@@ -398,6 +420,10 @@ impl Binding {
             | "Previous sent message"
             | "Next sent message"
             | "React to last message"
+            | "Open result in new window"
+            | "Open result in split view"
+            | "Go to my last message"
+            | "Jump to new messages"
             | "Focus composer"
             | "Mark channel read"
             | "Mark all read" => KeyGroup::Messages,
@@ -520,19 +546,25 @@ pub fn tooltip_text(label: &str, binding: &str) -> gpui_kit::SharedString {
 /// Single keys on a selected message (Shift+Tab from the composer, then
 /// Up and Down), for the shortcut sheet (#213). The channel and the thread
 /// pane handle them in their `selection_key`.
-pub const MESSAGE_KEYS: [(&str, &str); 13] = [
+pub const MESSAGE_KEYS: [(&str, &str); 18] = [
     ("R", "Reply in thread"),
+    ("Shift+R", "Open thread in new window"),
     ("E", "Edit your message"),
     ("Delete", "Delete your message"),
     ("+", "Add reaction"),
     ("F", "Forward"),
     ("T", "Follow or unfollow thread"),
     ("U", "Mark as unread"),
+    // In a channel only; the thread pane leaves it alone.
+    ("Shift+U", "Mark as read up to here"),
     ("S", "Save or unsave"),
     ("P", "Pin or unpin"),
     ("C", "Copy text"),
     ("L", "Copy link"),
+    ("O", "Open link"),
+    ("W", "Remind me if no reply"),
     ("Q", "Quote"),
+    ("H", "Hide message"),
     ("Enter", "View images"),
 ];
 
@@ -550,6 +582,9 @@ pub const SIDEBAR_SORTABLE: &str = "SidebarSortable";
 pub const CHANNEL_VIEW: &str = "ChannelView";
 pub const RIGHT_PANE: &str = "RightPane";
 pub const COMPOSER: &str = "Composer";
+/// The quick switcher's field: deep as the toolkit's Combobox, whose
+/// Ctrl/Cmd+Enter would otherwise confirm the row as Enter does.
+pub const SWITCHER: &str = "Switcher > Combobox";
 pub const COMPOSER_EMPTY: &str = "Composer && empty";
 /// A channel or thread in a window of its own (#222).
 pub const POP_OUT: &str = "PopOut";
@@ -721,6 +756,20 @@ pub fn bindings() -> Vec<Binding> {
         ),
         row!("Italic", FormatItalic, Some(COMPOSER), "cmd-i", "ctrl-i"),
         row!(
+            "Paste as plain text",
+            PastePlainText,
+            Some(COMPOSER),
+            "cmd-shift-v",
+            "ctrl-shift-v"
+        ),
+        row!(
+            "Paste as quote",
+            PasteAsQuote,
+            Some(COMPOSER),
+            "cmd-alt-shift-v",
+            "ctrl-alt-shift-v"
+        ),
+        row!(
             "Link",
             InsertLink,
             Some(COMPOSER),
@@ -740,6 +789,13 @@ pub fn bindings() -> Vec<Binding> {
             Some(COMPOSER),
             "cmd-shift-c",
             "ctrl-shift-c"
+        ),
+        row!(
+            "Code block",
+            FormatCodeBlock,
+            Some(COMPOSER),
+            "cmd-alt-shift-c",
+            "ctrl-alt-shift-c"
         ),
         row!(
             "Quote",
@@ -812,6 +868,34 @@ pub fn bindings() -> Vec<Binding> {
             "ctrl-shift-\\"
         ),
         row!(
+            "Open result in new window",
+            OpenResultInNewWindow,
+            Some(SWITCHER),
+            "cmd-enter",
+            "ctrl-enter"
+        ),
+        row!(
+            "Open result in split view",
+            OpenResultInSplit,
+            Some(SWITCHER),
+            "alt-enter",
+            "alt-enter"
+        ),
+        row!(
+            "Go to my last message",
+            GoToMyLastMessage,
+            main,
+            "cmd-shift-g",
+            "ctrl-shift-g"
+        ),
+        row!(
+            "Jump to new messages",
+            JumpToNewMessages,
+            main,
+            "cmd-alt-u",
+            "ctrl-alt-u"
+        ),
+        row!(
             "Focus composer",
             FocusComposer,
             main,
@@ -838,6 +922,13 @@ pub fn bindings() -> Vec<Binding> {
             main,
             "cmd-shift-d",
             "ctrl-shift-d"
+        ),
+        row!(
+            "Focus mode",
+            ToggleFocusMode,
+            main,
+            "cmd-shift-h",
+            "ctrl-shift-h"
         ),
         row!(
             "Close right pane",
@@ -1286,7 +1377,7 @@ mod tests {
         names.sort_unstable();
         names.dedup();
         assert_eq!(names.len(), count, "an action appears in two rows");
-        assert_eq!(count, 61);
+        assert_eq!(count, 69);
     }
 
     #[test]

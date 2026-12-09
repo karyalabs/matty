@@ -1385,6 +1385,7 @@ pub fn channel(id: &str) -> Option<ChannelModel> {
         _ => (posts, false, Some(7)),
     };
     Some(ChannelModel {
+        members_loaded: false,
         link: None,
         // `MATTY_PREVIEW=offline` shows the empty channel as not saved here.
         offline: connection() == crate::main_window::ConnectionState::Offline,
@@ -1894,6 +1895,7 @@ pub fn empty_channel(
         _ => 1,
     };
     ChannelModel {
+        members_loaded: false,
         link: None,
         offline: false,
         archived: false,
@@ -2406,6 +2408,7 @@ pub fn thread(channel_id: &str, post_id: &str) -> Option<ThreadModel> {
             older: false,
             failed_older: false,
             no_reactions: false,
+            waiting_on: Vec::new(),
         });
     }
     Some(ThreadModel {
@@ -2451,6 +2454,7 @@ pub fn thread(channel_id: &str, post_id: &str) -> Option<ThreadModel> {
         older: post_id == "p5",
         failed_older: false,
         no_reactions: false,
+        waiting_on: Vec::new(),
     })
 }
 

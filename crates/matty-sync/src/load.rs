@@ -399,6 +399,8 @@ pub(crate) enum Loaded {
     },
     /// An edit the user made, as the server stored it.
     Edited(Box<matty_api::models::Post>),
+    /// A held delete's time may have come (#1542).
+    DeleteDue,
     /// A delete the user made went through.
     Deleted {
         post_id: String,

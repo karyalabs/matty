@@ -15,6 +15,115 @@ pub fn to_plain(document: &Document) -> String {
     out
 }
 
+/// The document's tables as tab-separated rows, for pasting into a
+/// spreadsheet: one line per row, a blank line between tables, tabs and
+/// line breaks inside a cell turned into spaces. `None` without a table.
+pub fn tables_tsv(document: &Document) -> Option<String> {
+    let mut tables = Vec::new();
+    collect_tables(&document.blocks, &mut tables);
+    (!tables.is_empty()).then(|| tables.join("\n\n"))
+}
+
+/// The web addresses the message links to, in reading order and once
+/// each: written links, bare URLs and emails' `mailto:`, not the app's own
+/// mention and channel links. Links in code are not links.
+pub fn web_links(document: &Document) -> Vec<String> {
+    fn inlines(items: &[Inline], out: &mut Vec<String>) {
+        for inline in items {
+            match inline {
+                Inline::Link { url, children, .. } => {
+                    let web = ["http://", "https://", "mailto:"]
+                        .iter()
+                        .any(|scheme| url.starts_with(scheme));
+                    if web && !out.contains(url) {
+                        out.push(url.clone());
+                    }
+                    inlines(children, out);
+                }
+                Inline::Emphasis(children)
+                | Inline::Strong(children)
+                | Inline::Strikethrough(children) => inlines(children, out),
+                _ => {}
+            }
+        }
+    }
+    fn blocks(items: &[Block], out: &mut Vec<String>) {
+        for block in items {
+            match block {
+                Block::Paragraph(content) | Block::Heading { content, .. } => inlines(content, out),
+                Block::BlockQuote(children) => blocks(children, out),
+                Block::List { items, .. } => {
+                    for item in items {
+                        blocks(&item.blocks, out);
+                    }
+                }
+                Block::Table { header, rows, .. } => {
+                    for cell in header.iter().chain(rows.iter().flatten()) {
+                        inlines(cell, out);
+                    }
+                }
+                Block::CodeBlock { .. } | Block::ThematicBreak => {}
+            }
+        }
+    }
+    let mut out = Vec::new();
+    blocks(&document.blocks, &mut out);
+    out
+}
+
+fn collect_tables(blocks: &[Block], tables: &mut Vec<String>) {
+    for block in blocks {
+        match block {
+            Block::Table { header, rows, .. } => {
+                let lines: Vec<String> = std::iter::once(header)
+                    .chain(rows)
+                    .map(|cells| {
+                        cells
+                            .iter()
+                            .map(|cell| {
+                                let mut text = String::new();
+                                inlines_plain(cell, &mut text);
+                                spreadsheet_safe(
+                                    text.split(['\t', '\n', '\r'])
+                                        .collect::<Vec<_>>()
+                                        .join(" ")
+                                        .trim(),
+                                )
+                            })
+                            .collect::<Vec<_>>()
+                            .join("\t")
+                    })
+                    .collect();
+                tables.push(lines.join("\n"));
+            }
+            Block::BlockQuote(blocks) => collect_tables(blocks, tables),
+            Block::List { items, .. } => {
+                for item in items {
+                    collect_tables(&item.blocks, tables);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// A cell a spreadsheet would run as a formula (`=`, `@`, or `+` and `-`
+/// before something other than a number) with a `'` in front, so it pastes
+/// as the text it is. Negative numbers stay numbers.
+fn spreadsheet_safe(cell: &str) -> String {
+    let mut chars = cell.chars();
+    let formula = match chars.next() {
+        Some('=' | '@') => true,
+        Some('+' | '-') => !chars.next().is_some_and(|c| c.is_ascii_digit() || c == '.'),
+        _ => false,
+    };
+    if formula {
+        format!("'{cell}")
+    } else {
+        cell.to_string()
+    }
+}
+
 fn block_plain(block: &Block, out: &mut String) {
     match block {
         Block::Paragraph(inlines)
@@ -108,7 +217,7 @@ fn inlines_plain(inlines: &[Inline], out: &mut String) {
 
 #[cfg(test)]
 mod tests {
-    use super::to_plain;
+    use super::{tables_tsv, to_plain, web_links};
     use crate::parse;
 
     #[test]
@@ -123,5 +232,34 @@ mod tests {
     #[test]
     fn numbered_lists_count_from_their_start() {
         assert_eq!(to_plain(&parse("3. c\n4. d")), "3. c\n4. d");
+    }
+
+    #[test]
+    fn tables_become_tab_separated_rows() {
+        let text = "Intro\n\n| Name | **Score** |\n|---|--:|\n| Ada | 10 |\n| [Bob](https://x.test) | `7` |\n\n> | A |\n> |---|\n> | b |";
+        assert_eq!(
+            tables_tsv(&parse(text)).as_deref(),
+            Some("Name\tScore\nAda\t10\nBob\t7\n\nA\nb")
+        );
+        assert_eq!(tables_tsv(&parse("no | table here")), None);
+        assert_eq!(
+            tables_tsv(&parse(
+                "| A | B |\n|---|---|\n| =SUM(1) | -3 |\n| -x | @me |"
+            ))
+            .as_deref(),
+            Some("A\tB\n'=SUM(1)\t-3\n'-x\t'@me")
+        );
+    }
+
+    #[test]
+    fn web_links_in_reading_order_without_code_or_mentions() {
+        let document = parse(
+            "See [the docs](https://example.com/docs) and https://example.org.\n\n\
+             `https://in.code` @ada.lovelace\n\n> again https://example.com/docs",
+        );
+        assert_eq!(
+            web_links(&document),
+            ["https://example.com/docs", "https://example.org"]
+        );
     }
 }

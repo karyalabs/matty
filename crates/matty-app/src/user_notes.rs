@@ -6,7 +6,10 @@
 //!
 //! Notes on channels (#1526) work the same way, in [`CHANNEL_CATEGORY`]
 //! by channel id, and are kept here under [`channel_key`]; so do notes
-//! on saved messages (#1535), in [`SAVED_CATEGORY`] under [`saved_key`].
+//! on saved messages (#1535), in [`SAVED_CATEGORY`] under [`saved_key`];
+//! and so do the names the user gives channels and people for themselves
+//! (#1591), in [`ALIAS_CATEGORY`] under [`alias_key`]; and their color
+//! tags on sidebar rows (#1598), in [`TAG_CATEGORY`] under [`tag_key`].
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -50,18 +53,94 @@ pub fn saved_key(post_id: &str) -> String {
     format!("{SAVED_PREFIX}{post_id}")
 }
 
+/// The preference category that holds the user's own names for
+/// sidebar rows, by channel id.
+pub const ALIAS_CATEGORY: &str = "matty_channel_aliases";
+
+/// How a row's own name is keyed among the notes.
+const ALIAS_PREFIX: &str = "alias:";
+
+/// The key of the user's own name for the channel `channel_id`.
+pub fn alias_key(channel_id: &str) -> String {
+    format!("{ALIAS_PREFIX}{channel_id}")
+}
+
+/// At most this many characters in a row's own name.
+pub const ALIAS_MAX: usize = 64;
+
+/// The name the user gave `channel_id` for themselves, if any.
+pub fn alias(channel_id: &str, cx: &App) -> Option<SharedString> {
+    note(&alias_key(channel_id), cx).map(SharedString::from)
+}
+
+/// Every row's own name, by channel id.
+pub fn aliases(cx: &App) -> HashMap<String, SharedString> {
+    cx.try_global::<UserNotes>()
+        .map_or_else(HashMap::new, |notes| {
+            notes
+                .notes
+                .iter()
+                .filter_map(|(key, name)| {
+                    key.strip_prefix(ALIAS_PREFIX)
+                        .map(|id| (id.to_string(), SharedString::from(name.clone())))
+                })
+                .collect()
+        })
+}
+
+/// The preference category that holds the color tags on sidebar rows,
+/// by channel id.
+pub const TAG_CATEGORY: &str = "matty_channel_tags";
+
+/// How a row's color tag is keyed among the notes.
+const TAG_PREFIX: &str = "tag:";
+
+/// The key of the color tag on the channel `channel_id`.
+pub fn tag_key(channel_id: &str) -> String {
+    format!("{TAG_PREFIX}{channel_id}")
+}
+
+/// Every row's color tag name, by channel id.
+pub fn tags(cx: &App) -> HashMap<String, String> {
+    cx.try_global::<UserNotes>()
+        .map_or_else(HashMap::new, |notes| {
+            notes
+                .notes
+                .iter()
+                .filter_map(|(key, tag)| {
+                    key.strip_prefix(TAG_PREFIX)
+                        .map(|id| (id.to_string(), tag.clone()))
+                })
+                .collect()
+        })
+}
+
 /// What a note is about, from its key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
     Person,
     Channel,
     Saved,
+    Alias,
+    Tag,
+}
+
+impl Kind {
+    fn max(self) -> usize {
+        match self {
+            Kind::Alias => ALIAS_MAX,
+            Kind::Tag => 16,
+            _ => NOTE_MAX,
+        }
+    }
 }
 
 /// Each kind's key prefix and preference category.
-const KINDS: [(Kind, &str, &str); 3] = [
+const KINDS: [(Kind, &str, &str); 5] = [
     (Kind::Channel, CHANNEL_PREFIX, CHANNEL_CATEGORY),
     (Kind::Saved, SAVED_PREFIX, SAVED_CATEGORY),
+    (Kind::Alias, ALIAS_PREFIX, ALIAS_CATEGORY),
+    (Kind::Tag, TAG_PREFIX, TAG_CATEGORY),
     (Kind::Person, "", CATEGORY),
 ];
 
@@ -189,7 +268,7 @@ pub fn set(user_id: &str, note: &str, cx: &mut App) {
     let Some(mut current) = cx.try_global::<UserNotes>().cloned() else {
         return;
     };
-    let note = clean(note);
+    let note: String = clean(note).chars().take(split(user_id).0.max()).collect();
     let mut notes = (*current.notes).clone();
     let changed = if note.is_empty() {
         notes.remove(user_id).is_some()
@@ -253,7 +332,8 @@ impl NoteEditor {
         let placeholder = match split(&user_id).0 {
             Kind::Channel => t!("note-placeholder-channel"),
             Kind::Saved => t!("note-placeholder-saved"),
-            Kind::Person => t!("note-placeholder"),
+            Kind::Alias => SharedString::from(name.to_string()),
+            Kind::Person | Kind::Tag => t!("note-placeholder"),
         };
         self.person = Some((user_id, name));
         self.input.update(cx, |input, cx| {
@@ -267,12 +347,12 @@ impl NoteEditor {
 
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let typed = self.input.read(cx).value().to_string();
-        if typed.trim().chars().count() > NOTE_MAX {
-            return;
-        }
         let Some((user_id, _)) = self.person.clone() else {
             return;
         };
+        if typed.trim().chars().count() > split(&user_id).0.max() {
+            return;
+        }
         self.handle.close(window, cx);
         set(&user_id, &typed, cx);
     }
@@ -296,6 +376,7 @@ impl Render for NoteEditor {
             .as_ref()
             .map_or(Kind::Person, |(key, _)| split(key).0);
         let length = self.input.read(cx).value().chars().count();
+        let max = kind.max();
         div()
             .flex()
             .flex_col()
@@ -303,10 +384,21 @@ impl Render for NoteEditor {
             .child(dialog_title("note.title", cx).child(match kind {
                 Kind::Channel => t!("note-title-channel", name = name),
                 Kind::Saved => t!("note-title-saved", name = name),
-                Kind::Person => t!("note-title", name = name),
+                Kind::Alias => t!("note-title-alias", name = name),
+                Kind::Person | Kind::Tag => t!("note-title", name = name),
             }))
-            .child(dialog_description("note.description", cx).child(t!("note-description")))
-            .child(Input::new(&self.input).aria_label(t!("note-label")))
+            .child(
+                dialog_description("note.description", cx).child(if kind == Kind::Alias {
+                    t!("note-description-alias")
+                } else {
+                    t!("note-description")
+                }),
+            )
+            .child(Input::new(&self.input).aria_label(if kind == Kind::Alias {
+                t!("note-label-alias")
+            } else {
+                t!("note-label")
+            }))
             .child(
                 div()
                     .flex()
@@ -317,12 +409,12 @@ impl Render for NoteEditor {
                         div()
                             .flex_1()
                             .text_xs()
-                            .text_color(if length > NOTE_MAX {
+                            .text_color(if length > max {
                                 theme.colors.destructive
                             } else {
                                 theme.colors.muted_foreground
                             })
-                            .child(format!("{length} / {NOTE_MAX}")),
+                            .child(format!("{length} / {max}")),
                     )
                     .child(
                         Button::new("note.cancel")
@@ -335,7 +427,7 @@ impl Render for NoteEditor {
                     .child(
                         Button::new("note.save")
                             .label(t!("note-save"))
-                            .disabled(length > NOTE_MAX)
+                            .disabled(length > max)
                             .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
                     ),
             )
@@ -351,6 +443,17 @@ mod tests {
         assert_eq!(clean("  met at\n RustConf  "), "met at RustConf");
         assert_eq!(clean(&"a".repeat(NOTE_MAX + 5)).len(), NOTE_MAX);
         assert_eq!(clean("   "), "");
+    }
+
+    #[test]
+    fn a_rows_own_name_keeps_apart_and_short() {
+        let own = preference(&alias_key("c1"), "Standup");
+        assert_eq!(own.category, ALIAS_CATEGORY);
+        assert_eq!(own.name, "c1");
+        let notes = from_preferences(&[own, preference(&channel_key("c1"), "Runbook")]);
+        assert_eq!(notes[&alias_key("c1")], "Standup");
+        assert_eq!(notes[&channel_key("c1")], "Runbook");
+        assert_eq!(split(&alias_key("c1")).0.max(), ALIAS_MAX);
     }
 
     #[test]

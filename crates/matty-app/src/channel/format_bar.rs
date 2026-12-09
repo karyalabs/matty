@@ -43,12 +43,96 @@ pub(crate) fn toggle_format(
         });
         return;
     }
+    if before == FENCE_OPEN {
+        let (before, after) = fence_for(&value, composer.selection(cx));
+        composer.wrap_selection(&before, &after, window, cx);
+        return;
+    }
     composer.wrap_selection(before, after, window, cx);
     if after == "](url)" {
         // The link's `url` is selected, ready to paste over.
         let end = composer.selection(cx).end;
         composer.set_selection(end + 2..end + 5, cx);
     }
+}
+
+/// A code block's fences, as the code block shortcut and button wrap the
+/// selection in.
+pub(crate) const FENCE_OPEN: &str = "```\n";
+pub(crate) const FENCE_CLOSE: &str = "\n```";
+
+/// The fences for `selection` in `value`, each on a line of its own: a
+/// selection that starts or ends partway through a line gets a newline
+/// to break it there.
+fn fence_for(value: &str, selection: Range<usize>) -> (String, String) {
+    let selected = &value[selection.clone()];
+    // A fence inside the selection would close the block early; a longer
+    // one outside holds it.
+    let inner = selected
+        .lines()
+        .map(|line| {
+            let line = line.trim_start();
+            line.len() - line.trim_start_matches('`').len()
+        })
+        .filter(|run| *run >= 3)
+        .max();
+    let fence = "`".repeat(inner.map_or(3, |run| run + 1));
+    let mut before = format!("{fence}\n");
+    if selection.start > 0 && !value[..selection.start].ends_with('\n') {
+        before.insert(0, '\n');
+    }
+    let mut after = if selected.ends_with('\n') {
+        fence
+    } else {
+        format!("\n{fence}")
+    };
+    if selection.end < value.len() && !value[selection.end..].starts_with('\n') {
+        after.push('\n');
+    }
+    (before, after)
+}
+
+/// A two-column table to insert at `at` in `value`, on lines of its own:
+/// the text and, within it, the first header cell to select so it can be
+/// typed over.
+fn table_at(value: &str, at: usize, column: &str) -> (String, Range<usize>) {
+    // An empty line before and after, so no Markdown reader takes the
+    // table for the paragraph's next line.
+    let mut text = String::new();
+    if at > 0 && !value[..at].ends_with("\n\n") {
+        text.push_str(if value[..at].ends_with('\n') {
+            "\n"
+        } else {
+            "\n\n"
+        });
+    }
+    let first = text.len() + 2;
+    text.push_str(&format!("| {column} | {column} |\n| --- | --- |\n|  |  |"));
+    if at < value.len() && !value[at..].starts_with("\n\n") {
+        text.push_str(if value[at..].starts_with('\n') {
+            "\n"
+        } else {
+            "\n\n"
+        });
+    }
+    (text, first..first + column.len())
+}
+
+/// Puts a table skeleton at the composer's caret, its first header cell
+/// selected.
+pub(crate) fn insert_table(
+    composer: &mut ComposerState,
+    window: &mut Window,
+    cx: &mut Context<ComposerState>,
+) {
+    let value = composer.value(cx);
+    let at = composer.selection(cx).end;
+    let (text, cell) = table_at(&value, at, &t!("format-table-column"));
+    composer.input().update(cx, |input, cx| {
+        input.set_selected_range(at..at, cx);
+        input.replace(text, window, cx);
+        input.set_selected_range(at + cell.start..at + cell.end, cx);
+    });
 }
 
 /// What pasting `pasted` over `selected` makes, as the web app does: a
@@ -275,6 +359,209 @@ pub(crate) fn paste_table(
     true
 }
 
+/// Pasted text that reads as code (#1544) in a fenced block, or `None`
+/// for prose, lists, logs and anything already fenced. Code here is at
+/// least three lines, most of them shaped like code (brackets, `;`,
+/// operators or a leading keyword), with indentation or brackets
+/// somewhere, and no sentence of prose.
+pub(crate) fn pasted_code(pasted: &str) -> Option<String> {
+    let text = pasted.replace("\r\n", "\n");
+    let text = text.trim_matches('\n').trim_end();
+    if text.contains("```") {
+        return None;
+    }
+    let lines: Vec<&str> = text
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .collect();
+    if lines.len() < 3 {
+        return None;
+    }
+    let markdown = |line: &str| {
+        let line = line.trim_start();
+        ["- ", "* ", "+ ", "> ", "# ", "## ", "### "]
+            .iter()
+            .any(|marker| line.starts_with(marker))
+            || line.split_once(". ").is_some_and(|(number, _)| {
+                !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit())
+            })
+    };
+    // A sentence, or a run of plain words such as "for now I'll wait".
+    let prose = |line: &str| {
+        let line = line.trim();
+        let words = line.split_whitespace().count();
+        (line.ends_with(['.', '?', '!']) && words >= 6 && !line.starts_with(['/', '#', '*', '-']))
+            || (words >= 5
+                && line
+                    .chars()
+                    .all(|c| c.is_alphabetic() || matches!(c, ' ' | '\'' | '’' | ',')))
+    };
+    if lines.iter().any(|line| markdown(line) || prose(line)) {
+        return None;
+    }
+    let shaped = lines.iter().filter(|line| code_line(line)).count();
+    let indented = lines
+        .iter()
+        .any(|line| line.starts_with("  ") || line.starts_with('\t'));
+    let brackets = text.contains(['{', '}', '(', ')', '[', ']']);
+    (shaped * 5 >= lines.len() * 3 && (indented || brackets)).then(|| format!("```\n{text}\n```"))
+}
+
+/// Whether one line looks like code: a comment, a call, a closing
+/// bracket or `;`, an operator prose does not use, a `key: value` line,
+/// or a leading keyword with a call, indentation or a code ending. A
+/// keyword alone is not enough, since "if", "for" and "let" open
+/// sentences too.
+fn code_line(line: &str) -> bool {
+    const KEYWORDS: [&str; 34] = [
+        "fn", "pub", "let", "const", "var", "def", "class", "import", "from", "return", "if",
+        "else", "elif", "for", "while", "struct", "enum", "impl", "use", "function", "async",
+        "await", "package", "func", "#include", "public", "private", "static", "SELECT", "echo",
+        "export", "try", "catch", "match",
+    ];
+    let indented = line.starts_with([' ', '\t']);
+    let line = line.trim();
+    let call = line
+        .char_indices()
+        .any(|(at, c)| c == '(' && line[..at].ends_with(|p: char| p.is_alphanumeric() || p == '_'));
+    let operator = ["=>", "->", "::", "==", "!=", "&&", "||", " = ", "</", "/>"]
+        .iter()
+        .any(|operator| line.contains(operator));
+    let shaped = line.starts_with("//")
+        || line.starts_with("/*")
+        || line.ends_with([';', '{', '}', '(', '[', ']'])
+        || (line.ends_with(')') && call)
+        || operator;
+    let key_value = line.split_once(':').is_some_and(|(key, value)| {
+        !key.is_empty()
+            && key
+                .chars()
+                .all(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '"'))
+            && (value.is_empty() || value.starts_with(' '))
+    });
+    let keyword = KEYWORDS.iter().any(|keyword| {
+        line.strip_prefix(keyword)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with([' ', '(', '{', ':', '<']))
+    });
+    shaped || key_value || (keyword && (call || indented || line.ends_with([':', '{', ';'])))
+}
+
+/// Whether pasted code becomes a code block: the setting.
+fn fences_code(cx: &App) -> bool {
+    SettingsStore::try_global(cx).is_none_or(|store| store.read(cx).get().paste_code_blocks)
+}
+
+/// Pastes code as a fenced block on lines of its own (see
+/// [`pasted_code`]), except inside code. The text goes in first and the
+/// fence second, as two edits, so one undo leaves the paste as it was
+/// copied. `false` leaves the paste to the composer.
+pub(crate) fn paste_code(
+    composer: &Entity<ComposerState>,
+    item: &gpui_kit::ClipboardItem,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    if !fences_code(cx) {
+        return false;
+    }
+    let Some(pasted) = item.text() else {
+        return false;
+    };
+    let Some(block) = pasted_code(&pasted) else {
+        return false;
+    };
+    let (value, selection) = composer.read_with(cx, |composer, cx| {
+        (composer.value(cx).to_string(), composer.selection(cx))
+    });
+    if in_code(&value, selection.start) {
+        return false;
+    }
+    let mut fenced = block;
+    // A fence needs a line of its own above and below.
+    if value
+        .get(..selection.start)
+        .is_some_and(|before| !before.is_empty() && !before.ends_with('\n'))
+    {
+        fenced.insert(0, '\n');
+    }
+    fenced.push('\n');
+    let plain = pasted.replace("\r\n", "\n");
+    composer.update(cx, |composer, cx| {
+        composer
+            .input()
+            .update(cx, |input, cx| input.replace(plain, window, cx));
+        // Where the paste ended, as the input has it.
+        let end = composer.selection(cx).end;
+        composer.input().update(cx, |input, cx| {
+            input.set_selected_range(selection.start..end, cx);
+            input.replace(fenced, window, cx);
+        });
+    });
+    true
+}
+
+/// Pastes the clipboard's text as it was copied (#1548), skipping what a
+/// paste otherwise makes of it: a link over the selection, a table, a code
+/// block, a cleaned link.
+pub(crate) fn paste_plain(composer: &Entity<ComposerState>, window: &mut Window, cx: &mut App) {
+    let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
+        return;
+    };
+    let text = text.replace("\r\n", "\n");
+    composer.update(cx, |composer, cx| {
+        composer
+            .input()
+            .update(cx, |input, cx| input.replace(text, window, cx));
+    });
+}
+
+/// Ctrl/Cmd+Alt+Shift+V: the clipboard as a quote, on lines of its own.
+pub(crate) fn paste_quote(composer: &Entity<ComposerState>, window: &mut Window, cx: &mut App) {
+    let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
+        return;
+    };
+    composer.update(cx, |composer, cx| {
+        composer.input().update(cx, |input, cx| {
+            let value = input.value();
+            let selection = input.selected_range();
+            let quote = quoted_paste(&value, selection, &text);
+            input.replace(quote, window, cx)
+        });
+    });
+}
+
+/// `text` as Markdown quote lines to put over `selection` in `value`, with
+/// a line break before or after when the caret shares its line with text.
+pub(crate) fn quoted_paste(value: &str, selection: Range<usize>, text: &str) -> String {
+    let text = text.replace("\r\n", "\n");
+    let quoted = text
+        .trim_end_matches('\n')
+        .split('\n')
+        .map(|line| {
+            if line.trim().is_empty() {
+                ">".to_string()
+            } else {
+                format!("> {line}")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let before = value.get(..selection.start).unwrap_or_default();
+    let after = value.get(selection.end..).unwrap_or_default();
+    let mut out = String::new();
+    if !before.is_empty() && !before.ends_with('\n') {
+        out.push('\n');
+    }
+    out.push_str(&quoted);
+    // A quote runs on into the next line, so what follows, typed or
+    // already there, starts after a blank line.
+    out.push('\n');
+    if !after.starts_with('\n') {
+        out.push('\n');
+    }
+    out
+}
+
 /// Whether `at` in `value` is inside a fenced code block or an inline
 /// code span, where pasted text stays as it is.
 fn in_code(value: &str, at: usize) -> bool {
@@ -298,6 +585,8 @@ pub(crate) enum LineFormat {
     Quote,
     Bullets,
     Numbers,
+    /// `- [ ] `, unticked.
+    Tasks,
 }
 
 impl LineFormat {
@@ -307,6 +596,7 @@ impl LineFormat {
             Self::Quote => "> ".into(),
             Self::Bullets => "- ".into(),
             Self::Numbers => format!("{}. ", index + 1),
+            Self::Tasks => "- [ ] ".into(),
         }
     }
 
@@ -314,12 +604,33 @@ impl LineFormat {
     fn existing(self, line: &str) -> Option<usize> {
         match self {
             Self::Quote => line.starts_with("> ").then_some(2),
-            Self::Bullets => line.starts_with("- ").then_some(2),
+            Self::Bullets => {
+                (line.starts_with("- ") && Self::Tasks.existing(line).is_none()).then_some(2)
+            }
             Self::Numbers => {
                 let digits = line.chars().take_while(char::is_ascii_digit).count();
                 (digits > 0 && line[digits..].starts_with(". ")).then_some(digits + 2)
             }
+            Self::Tasks => ["- [ ] ", "- [x] ", "- [X] "]
+                .iter()
+                .any(|task| line.starts_with(task))
+                .then_some(6),
         }
+    }
+}
+
+/// The length of the list marker `line` starts with when `format` would
+/// replace it: a bullet (any of `-`, `*`, `+`) or number under Checklist,
+/// a task under Bulleted list.
+fn other_list_marker(format: LineFormat, line: &str) -> Option<usize> {
+    match format {
+        LineFormat::Tasks => ["- ", "* ", "+ "]
+            .iter()
+            .find(|bullet| line.starts_with(*bullet))
+            .map(|bullet| bullet.len())
+            .or_else(|| LineFormat::Numbers.existing(line)),
+        LineFormat::Bullets => LineFormat::Tasks.existing(line),
+        LineFormat::Quote | LineFormat::Numbers => None,
     }
 }
 
@@ -341,12 +652,47 @@ pub(crate) fn format_lines(
             (true, Some(marker)) => line[marker..].to_string(),
             // Lines already marked are not marked twice.
             (false, Some(_)) => (*line).to_string(),
+            // Another list's item becomes this one's rather than nesting
+            // its marker: a bullet a task, a task a bullet.
+            (_, None) if let Some(other) = other_list_marker(format, line) => {
+                format!("{}{}", format.marker(index), &line[other..])
+            }
             (_, None) => format!("{}{line}", format.marker(index)),
         })
         .collect::<Vec<_>>()
         .join("\n");
     let after = start..start + text.len();
     (start..end, text, after)
+}
+
+/// After a newline typed at `cursor` in `value` under a code fence that
+/// opens a block (```` ``` ```` or ```` ```rust ````) with no fence after
+/// it, the closing fence to put below the cursor, as code editors close a
+/// bracket.
+pub(crate) fn close_fence(value: &str, cursor: usize) -> Option<&'static str> {
+    let before = value.get(..cursor)?.strip_suffix('\n')?;
+    let line_start = before.rfind('\n').map_or(0, |at| at + 1);
+    let line = before[line_start..].trim_end();
+    let language = line.strip_prefix("```")?;
+    if !language
+        .chars()
+        .all(|c| c.is_alphanumeric() || matches!(c, '+' | '-' | '#' | '.' | '_'))
+    {
+        return None;
+    }
+    let fence = |text: &str| {
+        text.lines()
+            .filter(|line| line.trim_start().starts_with("```"))
+            .count()
+    };
+    // An even count above means this fence opens; any fence below means
+    // the block is already closed. Text after the caret on its line would
+    // be glued to the closing fence, which then opens a block instead.
+    let rest = &value[cursor..];
+    (fence(&before[..line_start]) % 2 == 0
+        && fence(rest) == 0
+        && (rest.is_empty() || rest.starts_with('\n')))
+    .then_some("\n```")
 }
 
 /// After a newline typed at `cursor` in `value`, the edit that continues
@@ -604,9 +950,201 @@ pub(crate) fn toggle_lines(
     });
 }
 
+/// What a typed character wraps a selection in (#1573): `*` italic,
+/// `_` italic, `~` strikethrough (Mattermost's is doubled), `` ` `` code,
+/// and brackets, as code editors do. Quotes are left to type over the
+/// selection, which is what people more often mean by them.
+pub(crate) fn typed_wrap(typed: &str) -> Option<(&'static str, &'static str)> {
+    Some(match typed {
+        "*" => ("*", "*"),
+        "_" => ("_", "_"),
+        "~" => ("~~", "~~"),
+        "`" => ("`", "`"),
+        "(" => ("(", ")"),
+        "[" => ("[", "]"),
+        _ => return None,
+    })
+}
+
+/// `range` of `value` without the whitespace at its ends; `None` when
+/// nothing else is selected.
+fn trimmed(value: &str, range: Range<usize>) -> Option<Range<usize>> {
+    let selected = value.get(range.clone())?;
+    let start = range.start + (selected.len() - selected.trim_start().len());
+    let end = range.start + selected.trim_end().len();
+    (start < end).then_some(start..end)
+}
+
+/// Typing `*`, `_`, `~`, `` ` ``, `(` or `[` with words selected wraps them, as Slack
+/// and code editors do, rather than typing over them (#1573). The typed
+/// character decides, not the key, so every keyboard layout gets it.
+pub(crate) fn wrap_typed_mark(
+    composer: &Entity<ComposerState>,
+    input: &Entity<crate::ui::input::TextareaState>,
+    keystroke: &gpui_kit::Keystroke,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    let mods = &keystroke.modifiers;
+    if mods.control || mods.platform {
+        return false;
+    }
+    let Some((before, after)) = keystroke.key_char.as_deref().and_then(typed_wrap) else {
+        return false;
+    };
+    // Many layouts type `[` with AltGr, which arrives as Alt; Alt with the
+    // other marks is a shortcut (Shift+Alt+9 quotes the lines).
+    if mods.alt && before != "[" {
+        return false;
+    }
+    let (range, value) = {
+        let input = input.read(cx);
+        (input.selected_range(), input.value())
+    };
+    // Spaces a word-wise selection takes along stay outside the marks,
+    // where Markdown needs them.
+    // Inline marks don't span lines in Markdown.
+    let Some(words) = trimmed(&value, range).filter(|words| {
+        value
+            .get(words.clone())
+            .is_some_and(|text| !text.contains('\n'))
+    }) else {
+        return false;
+    };
+    if in_code(&value, words.start) {
+        return false;
+    }
+    // The key arrives inside the composer's own update.
+    let (composer, input) = (composer.clone(), input.clone());
+    window.defer(cx, move |window, cx| {
+        input.update(cx, |input, cx| input.set_selected_range(words, cx));
+        composer.update(cx, |composer, cx| {
+            composer.wrap_selection(before, after, window, cx)
+        });
+    });
+    true
+}
+
 /// Tab or Shift+Tab with the caret on list lines: nests or lifts them
 /// (see `indent_lines`) and reports whether it took the key. `input` is the
 /// composer's text, read here because the composer itself is mid-update.
+/// The cells of table row `line` that starts at `offset` in the text: each
+/// cell's span between its pipes, absolute. An escaped `\|` is text.
+fn table_cells(line: &str, offset: usize) -> Vec<Range<usize>> {
+    let mut pipes = Vec::new();
+    let mut escaped = false;
+    for (at, c) in line.char_indices() {
+        match c {
+            '\\' if !escaped => {
+                escaped = true;
+                continue;
+            }
+            '|' if !escaped => pipes.push(offset + at),
+            _ => {}
+        }
+        escaped = false;
+    }
+    pipes.windows(2).map(|pair| pair[0] + 1..pair[1]).collect()
+}
+
+/// A new table row: where it goes and its text.
+type RowInsert = (usize, String);
+
+/// Where Tab (or Shift+Tab, `back`) at `selection` in a Markdown table
+/// goes: the next or previous cell's text, selected, skipping the
+/// delimiter row. Tab in the last cell adds a row: the insertion and the
+/// caret after it. `None` outside a table.
+pub(crate) fn table_tab(
+    value: &str,
+    selection: &Range<usize>,
+    back: bool,
+) -> Option<(Option<RowInsert>, Range<usize>)> {
+    let caret = selection.start;
+    let rows: Vec<(usize, &str)> = {
+        let mut start = 0;
+        value
+            .split('\n')
+            .map(|line| {
+                let row = (start, line);
+                start += line.len() + 1;
+                row
+            })
+            .collect()
+    };
+    let here = rows.iter().rposition(|(start, _)| *start <= caret)?;
+    let is_row = |line: &str| line.trim_start().starts_with('|');
+    if !is_row(rows[here].1) {
+        return None;
+    }
+    let first = rows[..here]
+        .iter()
+        .rposition(|(_, line)| !is_row(line))
+        .map_or(0, |index| index + 1);
+    let last = rows[here..]
+        .iter()
+        .position(|(_, line)| !is_row(line))
+        .map_or(rows.len(), |index| here + index)
+        - 1;
+    // A lone line of pipes is not a table.
+    if first == last {
+        return None;
+    }
+    let delimiter = |line: &str| {
+        let cells = table_cells(line, 0);
+        !cells.is_empty()
+            && cells.iter().all(|cell| {
+                let cell = line[cell.clone()].trim();
+                !cell.is_empty() && cell.trim_matches(':').chars().all(|c| c == '-')
+            })
+    };
+    let cells: Vec<Range<usize>> = rows[first..=last]
+        .iter()
+        .filter(|(_, line)| !delimiter(line))
+        .flat_map(|(start, line)| table_cells(line, *start))
+        .collect();
+    let current = match cells
+        .iter()
+        .position(|cell| cell.start <= caret && caret <= cell.end)
+    {
+        Some(current) => current,
+        // Just past a row's closing pipe, where typing a row ends, counts
+        // as its last cell.
+        None => {
+            let row_cells = table_cells(rows[here].1, rows[here].0);
+            let last_cell = row_cells.last()?;
+            if caret < last_cell.end {
+                return None;
+            }
+            cells.iter().position(|cell| cell == last_cell)?
+        }
+    };
+    let text_of = |cell: &Range<usize>| {
+        let inner = &value[cell.clone()];
+        let start = cell.start + (inner.len() - inner.trim_start().len());
+        let end = cell.start + inner.trim_end().len();
+        if start < end {
+            start..end
+        } else {
+            let at = (cell.start + 1).min(cell.end);
+            at..at
+        }
+    };
+    if back {
+        // Shift+Tab from the first cell leaves the composer as usual.
+        let previous = current.checked_sub(1)?;
+        return Some((None, text_of(&cells[previous])));
+    }
+    if let Some(next) = cells.get(current + 1) {
+        return Some((None, text_of(next)));
+    }
+    let (start, line) = rows[last];
+    let columns = table_cells(line, 0).len().max(1);
+    let at = start + line.len();
+    let row = format!("\n{}|", "|  ".repeat(columns));
+    let caret = at + 3;
+    Some((Some((at, row)), caret..caret))
+}
+
 pub(crate) fn indent_key(
     composer: &Entity<ComposerState>,
     input: &Entity<crate::ui::input::TextareaState>,
@@ -623,6 +1161,26 @@ pub(crate) fn indent_key(
         let input = input.read(cx);
         (input.value(), input.selected_range())
     };
+    let table = if in_code(&value, selection.start) {
+        None
+    } else {
+        table_tab(&value, &selection, mods.shift)
+    };
+    if let Some((insert, after)) = table {
+        let composer = composer.clone();
+        window.defer(cx, move |window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.input().update(cx, |input, cx| {
+                    if let Some((at, row)) = insert {
+                        input.set_selected_range(at..at, cx);
+                        input.replace(row, window, cx);
+                    }
+                    input.set_selected_range(after, cx);
+                });
+            });
+        });
+        return true;
+    }
     let Some((range, text, after)) = indent_lines(&value, selection, mods.shift) else {
         return false;
     };
@@ -651,6 +1209,15 @@ pub(crate) fn continue_list_at_cursor(
         return;
     }
     let value = composer.value(cx);
+    if let Some(fence) = close_fence(&value, selection.start) {
+        let cursor = selection.start;
+        composer.input().update(cx, |input, cx| {
+            input.set_selected_range(cursor..cursor, cx);
+            input.replace(fence.to_string(), window, cx);
+            input.set_selected_range(cursor..cursor, cx);
+        });
+        return;
+    }
     let Some((range, text)) = continue_list(&value, selection.start) else {
         return;
     };
@@ -767,6 +1334,15 @@ pub(crate) fn format_row(
                 )
             })
             .child(format_button(
+                "composer.format.code-block",
+                t!("format-code-block"),
+                "Code block", // i18n-ignore: a keymap row label
+                LucideIcon::SquareCode,
+                composer,
+                inline(FENCE_OPEN, FENCE_CLOSE),
+                &theme,
+            ))
+            .child(format_button(
                 "composer.format.quote",
                 t!("format-quote"),
                 "Quote", // i18n-ignore: a keymap row label
@@ -791,6 +1367,24 @@ pub(crate) fn format_row(
                 LucideIcon::ListOrdered,
                 composer,
                 lines(LineFormat::Numbers),
+                &theme,
+            ))
+            .child(format_button(
+                "composer.format.table",
+                t!("format-table"),
+                "",
+                LucideIcon::Table,
+                composer,
+                insert_table,
+                &theme,
+            ))
+            .child(format_button(
+                "composer.format.tasks",
+                t!("format-tasks"),
+                "", // No shortcut: the tooltip is the name alone.
+                LucideIcon::ListChecks,
+                composer,
+                lines(LineFormat::Tasks),
                 &theme,
             )),
     )
@@ -865,6 +1459,108 @@ pub(crate) fn toggle_format_bar(cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::indent_lines;
+
+    #[test]
+    fn checklist_marks_lines_and_turns_bullets_into_tasks() {
+        assert_eq!(
+            apply("milk\n- eggs", 0..10, LineFormat::Tasks),
+            "- [ ] milk\n- [ ] eggs"
+        );
+        assert_eq!(
+            apply("- [ ] milk\n- [x] eggs", 0..20, LineFormat::Tasks),
+            "milk\neggs"
+        );
+    }
+
+    #[test]
+    fn a_table_goes_on_lines_of_its_own_with_its_first_cell_chosen() {
+        let (text, cell) = table_at("See:", 4, "Column");
+        assert_eq!(text, "\n\n| Column | Column |\n| --- | --- |\n|  |  |");
+        assert_eq!(&text[cell], "Column");
+        let (text, _) = table_at("a\nb", 2, "Column");
+        assert_eq!(text, "\n| Column | Column |\n| --- | --- |\n|  |  |\n\n");
+    }
+
+    #[test]
+    fn tab_walks_table_cells_and_adds_a_row_at_the_end() {
+        let table = "| Task | Who |\n| --- | --- |\n| ship | ada |";
+        let tab = |at: usize, back: bool| table_tab(table, &(at..at), back);
+        // Task -> Who, skipping nothing; Who -> ship, past the delimiter row.
+        assert_eq!(tab(3, false), Some((None, 9..12)));
+        assert_eq!(tab(10, false), Some((None, 31..35)));
+        assert_eq!(tab(33, true), Some((None, 9..12)));
+        // Going back from the first cell leaves Shift+Tab to the composer.
+        assert_eq!(tab(3, true), None);
+        // The last cell adds an empty row and goes to its first cell.
+        assert_eq!(
+            tab(40, false),
+            Some((
+                Some((table.len(), "\n|  |  |".to_string())),
+                table.len() + 3..table.len() + 3
+            ))
+        );
+        // Just past the closing pipe, where typing a row ends, is the last cell.
+        assert_eq!(tab(table.len(), false), tab(40, false));
+        // Not in a table: a lone pipe line or prose.
+        assert_eq!(table_tab("| a |", &(2..2), false), None);
+        assert_eq!(table_tab("hello", &(2..2), false), None);
+    }
+
+    #[test]
+    fn a_pasted_quote_sits_on_lines_of_its_own() {
+        assert_eq!(
+            quoted_paste("", 0..0, "one\r\n\ntwo\n"),
+            "> one\n>\n> two\n\n"
+        );
+        assert_eq!(quoted_paste("As you said", 11..11, "ok"), "\n> ok\n\n");
+        assert_eq!(quoted_paste("Hi\n\nthen", 3..3, "ok"), "> ok\n");
+        assert_eq!(quoted_paste("Hi\nthen", 3..3, "ok"), "> ok\n\n");
+    }
+
+    #[test]
+    fn a_newline_under_an_opening_fence_closes_it() {
+        assert_eq!(close_fence("```\n", 4), Some("\n```"));
+        assert_eq!(close_fence("Look:\n```rust\n", 14), Some("\n```"));
+        // A closing fence, one already closed below, or a fence in a line.
+        assert_eq!(close_fence("```\nx\n```\n", 10), None);
+        assert_eq!(close_fence("```\n\nx\n```", 4), None);
+        assert_eq!(close_fence("```js run\n", 10), None);
+        assert_eq!(close_fence("a ```\n", 6), None);
+        assert_eq!(close_fence("```\nlet x", 4), None);
+    }
+
+    #[test]
+    fn a_code_block_fences_sit_on_lines_of_their_own() {
+        let fence = |value: &str, selection: Range<usize>| {
+            let (before, after) = fence_for(value, selection.clone());
+            format!(
+                "{}{before}{}{after}{}",
+                &value[..selection.start],
+                &value[selection.clone()],
+                &value[selection.end..]
+            )
+        };
+        assert_eq!(fence("let x = 1;", 0..10), "```\nlet x = 1;\n```");
+        assert_eq!(
+            fence("Try let x = 1; now", 4..14),
+            "Try \n```\nlet x = 1;\n```\n now"
+        );
+        assert_eq!(fence("a\nb\nc", 2..3), "a\n```\nb\n```\nc");
+        assert_eq!(fence("", 0..0), "```\n\n```");
+        assert_eq!(fence("```\nx\n```", 0..9), "````\n```\nx\n```\n````");
+        assert_eq!(fence("x\ny", 0..2), "```\nx\n```\ny");
+    }
+
+    #[test]
+    fn a_typed_mark_wraps_the_words_not_the_spaces() {
+        assert_eq!(super::typed_wrap("~"), Some(("~~", "~~")));
+        assert_eq!(super::typed_wrap("("), Some(("(", ")")));
+        assert_eq!(super::typed_wrap("\""), None);
+        assert_eq!(super::typed_wrap("a"), None);
+        let text = "Run cargo test before";
+        assert_eq!(super::trimmed(text, 3..14), Some(4..14));
+        assert_eq!(super::trimmed(text, 3..4), None);
+    }
 
     #[test]
     fn tab_nests_list_items_and_shift_tab_lifts_them() {
@@ -945,6 +1641,48 @@ mod tests {
         assert!(in_code("see `a", 6));
         assert!(!in_code("```\nx\n```\n", 10));
         assert!(!in_code("see `a` and ", 12));
+    }
+
+    #[test]
+    fn code_pastes_as_a_block_and_prose_does_not() {
+        let rust = "fn main() {\n    let x = 1;\n    println!(\"{x}\");\n}\n";
+        assert_eq!(
+            pasted_code(rust).as_deref(),
+            Some("```\nfn main() {\n    let x = 1;\n    println!(\"{x}\");\n}\n```")
+        );
+        let python = "def area(r):\r\n    import math\r\n    return math.pi * r ** 2\r\n";
+        assert!(pasted_code(python).is_some());
+        let json = "{\n  \"name\": \"matty\",\n  \"version\": 2\n}";
+        assert!(pasted_code(json).is_some());
+        // Prose, a list, two lines, a log, and code already fenced.
+        assert_eq!(
+            pasted_code(
+                "Hi all,\nthe build is green again (finally).\nShip it when you are ready to go."
+            ),
+            None
+        );
+        assert_eq!(pasted_code("- one();\n- two();\n- three();"), None);
+        assert_eq!(pasted_code("let a = 1;\nlet b = 2;"), None);
+        assert_eq!(
+            pasted_code("12:00 INFO started\n12:01 INFO ready\n12:02 WARN slow"),
+            None
+        );
+        assert_eq!(
+            pasted_code("```\nfn a() {}\nfn b() {}\nfn c() {}\n```"),
+            None
+        );
+        // Chat that only looks like code: smileys, an address, brackets,
+        // sentences that open with a keyword.
+        for chat in [
+            "ok :)\nsounds good,\nthanks :)",
+            "John Smith,\n12 Main St,\nSpringfield (IL)",
+            "Hi team\nthe deploy (v2) is done,\nplease check (thanks)",
+            "let me know (a) or (b)\nif so ping me\nfor now I'll wait",
+        ] {
+            assert_eq!(pasted_code(chat), None, "{chat}");
+        }
+        // YAML keeps its indentation in a block.
+        assert!(pasted_code("server:\n  host: example.com\n  port: 8065\n").is_some());
     }
 
     #[test]

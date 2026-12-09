@@ -4,6 +4,7 @@
 //! Typing filters by name and keyword; Enter opens the highlighted row.
 
 use gpui_icons::LucideIcon;
+use gpui_kit::InteractiveElement as _;
 use gpui_kit::{
     App, AppContext as _, Context, Entity, EventEmitter, IntoElement, ParentElement as _,
     SharedString, Styled as _, Subscription, Window, div,
@@ -51,6 +52,11 @@ pub enum SwitcherEvent {
         post: SharedString,
         channel: SharedString,
     },
+    /// The user picked where to move the draft now in `from` (#1588).
+    MoveDraft {
+        from: SharedString,
+        channel: SharedString,
+    },
     /// The user picked a channel to add `user` to (#212).
     AddTo {
         user: Box<crate::profile::UserProfile>,
@@ -58,6 +64,12 @@ pub enum SwitcherEvent {
     },
     /// The user pasted a link and chose "Open link" (#85).
     OpenLink(SharedString),
+    /// The user picked a channel with Ctrl/Cmd+Enter: open it in a window
+    /// of its own (#1559).
+    PopOut(SharedString),
+    /// The user picked a channel with Alt+Enter: open it in split view
+    /// (#1561).
+    OpenInSplit(SharedString),
 }
 
 /// The value of the search row; the query follows it.
@@ -90,6 +102,8 @@ enum Pick {
         post: SharedString,
         from: SharedString,
     },
+    /// Where to move the draft now in this channel.
+    MoveDraft(SharedString),
 }
 
 pub struct Switcher {
@@ -113,6 +127,10 @@ pub struct Switcher {
     /// other teams and servers, and whether it lists other servers'
     /// channels and whether it is forwarding (#793).
     places: Option<((bool, bool), places::Places)>,
+    /// The rows' own names last applied to `model` (#1591).
+    aliases: std::collections::HashMap<String, SharedString>,
+    /// The color tags last applied to `model` (#1598).
+    tags: std::collections::HashMap<String, String>,
     _subscription: Subscription,
 }
 
@@ -169,6 +187,8 @@ impl Switcher {
             focus_field: false,
             stale: false,
             places: None,
+            aliases: Default::default(),
+            tags: Default::default(),
             _subscription: subscription,
         };
         switcher.refresh(cx);
@@ -187,6 +207,12 @@ impl Switcher {
             Some(Pick::MoveThread { post, .. }) => {
                 return Some(SwitcherEvent::MoveThread {
                     post,
+                    channel: value.clone(),
+                });
+            }
+            Some(Pick::MoveDraft(from)) => {
+                return Some(SwitcherEvent::MoveDraft {
+                    from,
                     channel: value.clone(),
                 });
             }
@@ -216,11 +242,52 @@ impl Switcher {
         })
     }
 
+    fn in_shown_team(&self, id: &SharedString) -> bool {
+        self.model
+            .categories
+            .iter()
+            .flat_map(|category| category.rows.iter())
+            .any(|row| row.id == *id)
+    }
+
+    /// Ctrl/Cmd+Enter (#1559) and Alt+Enter (#1561): the highlighted
+    /// channel opens in a window of its own or in split view. A row that
+    /// is not a channel of the shown team, such as another team's or
+    /// server's, a search or a link, does what Enter does.
+    fn open_highlighted(
+        &mut self,
+        how: fn(SharedString) -> SwitcherEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(value) = self
+            .command
+            .read(cx)
+            .highlighted()
+            .map(|item| item.value.clone())
+        else {
+            return;
+        };
+        if value.as_ref() == ALL_SERVERS || value.as_ref() == NO_SERVER_MATCH {
+            return;
+        }
+        self.handle.close(window, cx);
+        let event = match self.event_for(&value) {
+            Some(SwitcherEvent::Open(id)) if self.in_shown_team(&id) => Some(how(id)),
+            other => other,
+        };
+        if let Some(event) = event {
+            cx.emit(event);
+        }
+        self.reset(window, cx);
+    }
+
     /// Lists the rows for the query: the channels ranked, a pasted link's
     /// "Open link" first, and "Search messages for …" last.
     fn refresh(&mut self, cx: &mut Context<Self>) {
         self.stale = false;
         let query = self.query.trim().to_string();
+        let wanted = query.to_lowercase();
         // Forwarding picks among the shown team's conversations alone.
         let none = Elsewhere::default();
         let elsewhere = if self.forwarding.is_some() {
@@ -230,7 +297,13 @@ impl Switcher {
         };
         let key = (self.forwarding.is_some(), self.all_servers);
         if self.places.as_ref().is_none_or(|(built, _)| *built != key) {
-            let places = places::Places::new(&self.model, elsewhere, self.all_servers);
+            let places = places::Places::new(
+                &self.model,
+                elsewhere,
+                self.all_servers,
+                &self.aliases,
+                &self.tags,
+            );
             self.places = Some((key, places));
         }
         let Some((_, places)) = &self.places else {
@@ -238,9 +311,12 @@ impl Switcher {
         };
         let (mut items, trailing) =
             places.items(self.model.selected.as_ref(), &elsewhere.recent, &query);
+        let colors = places.colors();
         match &self.forwarding {
             Some(Pick::AddTo(_)) => only_channels(&self.model, &mut items),
-            Some(Pick::MoveThread { from, .. }) => items.retain(|item| item.value != *from),
+            Some(Pick::MoveThread { from, .. } | Pick::MoveDraft(from)) => {
+                items.retain(|item| item.value != *from)
+            }
             _ => {}
         }
         if self.forwarding.is_none() && crate::links::looks_like_link(&query) {
@@ -263,9 +339,55 @@ impl Switcher {
                 .keywords([query]),
             );
         }
+        // Pinned searches, one Enter from running (#1592).
+        if self.forwarding.is_none() {
+            let (pinned, recent) = {
+                let settings = crate::settings::SettingsStore::global(cx).read(cx).get();
+                (
+                    settings.pinned_searches.clone(),
+                    settings.recent_searches.clone(),
+                )
+            };
+            let mut recent_items = Vec::new();
+            // And recent ones the typed words find, once something is
+            // typed: the empty switcher stays about channels.
+            if !wanted.is_empty() {
+                let recent: Vec<String> = recent
+                    .into_iter()
+                    .filter(|search| {
+                        let search = search.to_lowercase();
+                        search != wanted
+                            && search.contains(&wanted)
+                            && !pinned.iter().any(|pin| pin.to_lowercase() == search)
+                    })
+                    .take(3)
+                    .collect();
+                recent_items.extend(recent.into_iter().map(|search| {
+                    CommandItem::new(format!("{SEARCH_PREFIX}{search}"), search.clone())
+                        .group(t!("switcher-group-recent-searches"))
+                        .icon(LucideIcon::Clock)
+                        .keywords([SharedString::from(search)])
+                }));
+            }
+            items.extend(
+                pinned
+                    .into_iter()
+                    .filter(|pin| {
+                        let pin = pin.to_lowercase();
+                        pin != wanted && (wanted.is_empty() || pin.contains(&wanted))
+                    })
+                    .map(|pin| {
+                        CommandItem::new(format!("{SEARCH_PREFIX}{pin}"), pin.clone())
+                            .group(t!("switcher-group-pinned-searches"))
+                            .icon(LucideIcon::Pin)
+                            .keywords([SharedString::from(pin)])
+                    }),
+            );
+            items.extend(recent_items);
+        }
         self.command
             .update(cx, |state, cx| state.set_items(items, cx));
-        Self::install_slots(&self.command, &self.model, trailing, cx);
+        Self::install_slots(&self.command, &self.model, trailing, colors, cx);
     }
 
     /// Takes a new sidebar snapshot. The rows are rebuilt now only while
@@ -296,6 +418,22 @@ impl Switcher {
     }
 
     pub fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // A row renamed since the sidebar last changed.
+        let aliases = crate::user_notes::aliases(cx);
+        if aliases != self.aliases {
+            crate::sidebar::name_rows(&mut self.model, &aliases);
+            self.aliases = aliases;
+            self.places = None;
+            self.stale = true;
+        }
+        // And one tagged or untagged since (#1598).
+        let tags = crate::user_notes::tags(cx);
+        if tags != self.tags {
+            crate::sidebar::tag_rows(&mut self.model, &tags);
+            self.tags = tags;
+            self.places = None;
+            self.stale = true;
+        }
         if self.stale {
             self.refresh(cx);
         }
@@ -343,6 +481,21 @@ impl Switcher {
         self.open(window, cx);
     }
 
+    /// Opens the switcher to pick where the draft in `from` goes.
+    pub fn open_move_draft(
+        &mut self,
+        from: SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.forwarding = Some(Pick::MoveDraft(from));
+        self.refresh(cx);
+        self.command.update(cx, |state, cx| {
+            state.set_placeholder(t!("switcher-move-draft-placeholder"), window, cx)
+        });
+        self.open(window, cx);
+    }
+
     /// Opens the switcher to pick a channel of the shown team to add
     /// `user` to (#212).
     pub fn open_add_to(
@@ -386,6 +539,7 @@ impl Switcher {
         command: &Entity<CommandState>,
         model: &SidebarModel,
         trailing: Vec<(SharedString, usize)>,
+        colors: Vec<(SharedString, crate::sidebar::ColorTag)>,
         cx: &mut App,
     ) {
         // Direct messages lead with the person's avatar and presence (#135),
@@ -465,7 +619,11 @@ impl Switcher {
                         .iter()
                         .find(|(value, _)| *value == item.value)
                         .map(|(_, mentions)| *mentions);
-                    if tag.is_none() && mentions.is_none() {
+                    let color = colors
+                        .iter()
+                        .find(|(value, _)| *value == item.value)
+                        .map(|(_, color)| *color);
+                    if tag.is_none() && mentions.is_none() && color.is_none() {
                         return None;
                     }
                     Some(
@@ -473,6 +631,7 @@ impl Switcher {
                             .flex()
                             .items_center()
                             .gap(theme.space(1.5))
+                            .children(color.map(|color| color.dot(theme)))
                             .children(tag.map(|tag| crate::profile::author_tag(tag, cx)))
                             .children(mentions.map(|mentions| {
                                 Badge::count(mentions, 99)
@@ -492,9 +651,20 @@ impl Switcher {
 
     /// The dialog element; the window mounts it every frame so focus
     /// returns to the right place when it closes.
-    pub fn element(&mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    pub fn element(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = UiTheme::read(cx).clone();
         let popup = command_dialog_popup("switcher.popup", &self.command, cx)
+            .key_context("Switcher") // i18n-ignore: a key context
+            .on_action(cx.listener(
+                |this, _: &crate::actions::OpenResultInNewWindow, window, cx| {
+                    this.open_highlighted(SwitcherEvent::PopOut, window, cx)
+                },
+            ))
+            .on_action(
+                cx.listener(|this, _: &crate::actions::OpenResultInSplit, window, cx| {
+                    this.open_highlighted(SwitcherEvent::OpenInSplit, window, cx)
+                }),
+            )
             .max_w(style::scaled(&theme, style::metrics::SWITCHER_MAX_WIDTH))
             .type_style(style::UI, &theme);
         // Building the dialog moves focus onto it as it opens; the field

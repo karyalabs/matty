@@ -505,6 +505,23 @@ pub enum Command {
         /// The post.
         post_id: String,
     },
+    /// Deletes a sent post after `seconds`, unless [`Command::KeepPost`]
+    /// comes first (undo delete, #1542). The hold is kept on disk, so a
+    /// quit or crash deletes it on the next start, and sign out deletes it
+    /// before the session ends. [`ChangeSet::Deleting`](crate::ChangeSet::Deleting)
+    /// lists the held posts. A post still in the outbox goes at once, as
+    /// with [`Command::DeletePost`].
+    HoldDelete {
+        /// The post.
+        post_id: String,
+        /// How long the delete waits.
+        seconds: u64,
+    },
+    /// Takes back a [`Command::HoldDelete`] that has not gone yet.
+    KeepPost {
+        /// The post.
+        post_id: String,
+    },
     /// The user opened a channel, leaving `prev_channel_id` (or empty): both
     /// read at once here, then on the server.
     ViewChannel {
@@ -520,10 +537,15 @@ pub enum Command {
         post_id: String,
     },
     /// Marks the channel unread from its newest message, as the sidebar's
-    /// "Mark as unread" does in Mattermost.
+    /// "Mark as unread" does in Mattermost, or from the first message
+    /// after `after_ms`.
     MarkChannelUnread {
         /// The channel.
         channel_id: String,
+        /// When the user last viewed it, in Unix milliseconds, to put an
+        /// undone "Mark as read" back where it was (#1539); 0 for the
+        /// newest message.
+        after_ms: i64,
     },
     /// Adds the user's reaction, or removes it when they already reacted
     /// with this emoji. Shown at once; undone if the server refuses.
@@ -1619,6 +1641,15 @@ impl std::fmt::Debug for Command {
                 .debug_struct("DeletePost")
                 .field("post_id", post_id)
                 .finish(),
+            Self::HoldDelete { post_id, seconds } => f
+                .debug_struct("HoldDelete")
+                .field("post_id", post_id)
+                .field("seconds", seconds)
+                .finish(),
+            Self::KeepPost { post_id } => f
+                .debug_struct("KeepPost")
+                .field("post_id", post_id)
+                .finish(),
             Self::ViewChannel {
                 channel_id,
                 prev_channel_id,
@@ -1631,9 +1662,13 @@ impl std::fmt::Debug for Command {
                 .debug_struct("MarkUnread")
                 .field("post_id", post_id)
                 .finish(),
-            Self::MarkChannelUnread { channel_id } => f
+            Self::MarkChannelUnread {
+                channel_id,
+                after_ms,
+            } => f
                 .debug_struct("MarkChannelUnread")
                 .field("channel_id", channel_id)
+                .field("after_ms", after_ms)
                 .finish(),
             Self::ToggleReaction {
                 post_id,
@@ -2255,6 +2290,9 @@ pub(crate) struct Engine {
     status_poll: u64,
     /// Posts held back before they go, until when (#1489).
     holds: std::collections::HashMap<String, Instant>,
+    /// Held deletes on their way to the server (#1542), so a second wake
+    /// does not send one twice.
+    deleting: BTreeSet<String>,
     /// Uploads still sending, by the caller's id; aborting one cancels it.
     uploads: std::collections::HashMap<String, JoinHandle<()>>,
     /// Where images are kept between runs; without it they are fetched
@@ -2312,6 +2350,7 @@ impl Engine {
             statuses: StatusBatcher::default(),
             status_poll: 0,
             holds: std::collections::HashMap::new(),
+            deleting: BTreeSet::new(),
             uploads: std::collections::HashMap::new(),
             media: None,
             fetching: BTreeSet::new(),
@@ -2414,6 +2453,7 @@ impl Engine {
         let mut fetches = Vec::new();
         let mut sends = Vec::new();
         let mut writes = Vec::new();
+        let mut held_deletes_changed = false;
         let mut clear_media = false;
         let mut evict_now = false;
         let tx = self.store.write()?;
@@ -2484,6 +2524,7 @@ impl Engine {
                     });
                     // Tell the app what is still waiting from an earlier run.
                     dirty.outbox.extend(queue::channels(&tx)?);
+                    held_deletes_changed = true;
                     publish_drafts(&tx, dirty)?;
                 }
                 Message::Command(Command::Prefetch { channel_id }) => {
@@ -2539,6 +2580,15 @@ impl Engine {
                     if dropped > 0 {
                         tracing::info!(dropped, "dropped queued sends at sign out");
                     }
+                    // A held delete is one the user asked for: it goes
+                    // before the session ends, not under the next (#1542).
+                    // Each hold ends only when its delete went through, so
+                    // one that fails waits for this user's next sign in
+                    // (the store is the user's own).
+                    let held: Vec<String> = queue::held_deletes(&tx)?
+                        .into_iter()
+                        .map(|(post_id, _)| post_id)
+                        .collect();
                     match self.session.take() {
                         Some(old) => {
                             old.load.abort();
@@ -2547,6 +2597,16 @@ impl Engine {
                             drop(old);
                             let loaded = self.loaded.clone();
                             matty_api::rt::spawn(async move {
+                                for post_id in held {
+                                    match client.delete_post(&post_id).await {
+                                        Ok(()) => {
+                                            let _ = loaded.send(Loaded::Deleted { post_id });
+                                        }
+                                        Err(error) => {
+                                            tracing::warn!(%error, "a held delete failed at sign out");
+                                        }
+                                    }
+                                }
                                 if let Err(error) = client.logout().await {
                                     tracing::warn!(%error, "the server did not end the session");
                                 }
@@ -2818,6 +2878,38 @@ impl Engine {
                 Message::Command(Command::RemoveLinkPreview { post_id }) => {
                     writes.push(Write::RemoveLinkPreview { post_id });
                 }
+                Message::Command(Command::HoldDelete { post_id, seconds }) => {
+                    match queue::get(&tx, &post_id)? {
+                        // Never sent, or on its way: as a plain delete.
+                        Some(outgoing) if in_flight(&self.sending, &post_id) => {
+                            dirty.channels.insert(outgoing.channel_id);
+                            dirty
+                                .direct
+                                .push(ChangeSet::Failed(CommandError::NotSentYet { post_id }));
+                        }
+                        Some(_) => {
+                            outbox::discard(&tx, &post_id, dirty)?;
+                        }
+                        None => {
+                            let due = posts::now_ms()
+                                + i64::try_from(seconds.saturating_mul(1000)).unwrap_or(i64::MAX);
+                            queue::hold_delete(&tx, &post_id, due)?;
+                            held_deletes_changed = true;
+                            let loaded = self.loaded.clone();
+                            matty_api::rt::spawn(async move {
+                                matty_api::rt::sleep(std::time::Duration::from_secs(seconds)).await;
+                                let _ = loaded.send(Loaded::DeleteDue);
+                            });
+                        }
+                    }
+                }
+                Message::Command(Command::KeepPost { post_id }) => {
+                    // Too late once it is on its way: the server's answer
+                    // decides, and the row goes as usual.
+                    if !self.deleting.contains(&post_id) && queue::release_delete(&tx, &post_id)? {
+                        held_deletes_changed = true;
+                    }
+                }
                 Message::Command(Command::DeletePost { post_id }) => {
                     match queue::get(&tx, &post_id)? {
                         Some(outgoing) if in_flight(&self.sending, &post_id) => {
@@ -2874,11 +2966,15 @@ impl Engine {
                         collapsed_threads,
                     });
                 }
-                Message::Command(Command::MarkChannelUnread { channel_id }) => {
+                Message::Command(Command::MarkChannelUnread {
+                    channel_id,
+                    after_ms,
+                }) => {
                     let collapsed_threads = cached_crt(&tx)?;
                     writes.push(Write::UnreadChannel {
                         channel_id,
                         collapsed_threads,
+                        after_ms,
                     });
                 }
                 Message::Command(Command::ToggleReaction {
@@ -3783,6 +3879,9 @@ impl Engine {
                 }
             }
         }
+        if held_deletes_changed {
+            publish_held_deletes(&tx, dirty)?;
+        }
         tx.commit()?;
         if clear_media && let Some(media) = &self.media {
             match media.clear(self.store.conn()) {
@@ -4504,6 +4603,40 @@ impl Engine {
 
     /// Calls the server for a command; the result comes back as a
     /// [`Loaded`] and is applied like the matching event.
+    /// Sends the held deletes whose time has come (#1542): every one held
+    /// before this run started, too. Without a session they wait for the
+    /// next connection; a later one gets its own wake.
+    fn send_held_deletes(&mut self, dirty: &mut Dirty) -> Result<(), StoreError> {
+        let connected = self.session.as_ref().is_some_and(|s| !s.user_id.is_empty());
+        if !connected {
+            return Ok(());
+        }
+        let now = posts::now_ms();
+        let mut next_due: Option<i64> = None;
+        for (post_id, due) in queue::held_deletes(self.store.conn())? {
+            if due > now {
+                // Held before a restart, or the clock moved: its own wake
+                // may be gone, so one wake covers the soonest.
+                next_due = Some(next_due.map_or(due, |next| next.min(due)));
+            } else if self.deleting.insert(post_id.clone()) {
+                self.write(Write::Delete { post_id }, dirty);
+            }
+        }
+        if let Some(due) = next_due {
+            self.wake_for_deletes(u64::try_from(due - now).unwrap_or(0));
+        }
+        Ok(())
+    }
+
+    /// Looks at the held deletes again after `millis`.
+    fn wake_for_deletes(&self, millis: u64) {
+        let loaded = self.loaded.clone();
+        matty_api::rt::spawn(async move {
+            matty_api::rt::sleep(std::time::Duration::from_millis(millis)).await;
+            let _ = loaded.send(Loaded::DeleteDue);
+        });
+    }
+
     fn write(&self, write: Write, dirty: &mut Dirty) {
         let Some(session) = self.session.as_ref().filter(|s| !s.user_id.is_empty()) else {
             dirty.direct.push(ChangeSet::Failed(CommandError::Offline {
@@ -5051,6 +5184,9 @@ impl Engine {
                 for channel_id in queue::channels(self.store.conn())? {
                     self.drain(&channel_id, dirty)?;
                 }
+                self.send_held_deletes(dirty)?;
+                // Holds from an earlier run show as held from the start.
+                publish_held_deletes(self.store.conn(), dirty)?;
                 dirty.direct.push(ChangeSet::Connection(Connection::Loaded));
                 if self
                     .session
@@ -5662,6 +5798,7 @@ impl Engine {
                         for channel_id in queue::channels(self.store.conn())? {
                             self.drain(&channel_id, dirty)?;
                         }
+                        self.send_held_deletes(dirty)?;
                     }
                     dirty
                         .direct
@@ -5797,7 +5934,13 @@ impl Engine {
                     &mut fetches,
                 )?;
             }
+            Loaded::DeleteDue => self.send_held_deletes(dirty)?,
             Loaded::Deleted { post_id } => {
+                let was_sending = self.deleting.remove(&post_id);
+                let was_held = queue::release_delete(self.store.conn(), &post_id)?;
+                if was_sending || was_held {
+                    publish_held_deletes(self.store.conn(), dirty)?;
+                }
                 if let Some(post) = posts::post(self.store.conn(), &post_id)? {
                     let mut fetches = Vec::new();
                     events::apply(
@@ -5843,6 +5986,17 @@ impl Engine {
                 target,
                 error,
             } => {
+                // A held delete the server refused is not tried again; one
+                // that did not reach it waits for the next connection
+                // (#1542).
+                if action == "delete" && self.deleting.remove(&target) {
+                    if error.is_some() {
+                        queue::release_delete(self.store.conn(), &target)?;
+                        publish_held_deletes(self.store.conn(), dirty)?;
+                    } else {
+                        self.wake_for_deletes(15_000);
+                    }
+                }
                 // An edit or delete the view already showed goes back to
                 // what the cache holds.
                 if matches!(action, "edit" | "delete")
@@ -6750,7 +6904,7 @@ fn cached_link(db: &Db, query: &crate::LinkQuery) -> Result<Option<crate::LinkAn
 /// `STATUS_INTERVAL`.
 const STATUS_POLL: std::time::Duration = std::time::Duration::from_secs(60);
 
-const ACCOUNT_CATEGORIES: [&str; 16] = [
+const ACCOUNT_CATEGORIES: [&str; 18] = [
     "display_settings",
     "notifications",
     "advanced_settings",
@@ -6767,6 +6921,8 @@ const ACCOUNT_CATEGORIES: [&str; 16] = [
     "matty_vip",
     "matty_saved_done",
     "matty_saved_notes",
+    "matty_channel_aliases",
+    "matty_channel_tags",
 ];
 
 /// The user's display and advanced settings and themes, for
@@ -7126,6 +7282,16 @@ fn reply_roots(
 /// send in flight.
 fn in_flight(sending: &std::collections::HashMap<String, String>, pending_post_id: &str) -> bool {
     sending.values().any(|id| id == pending_post_id)
+}
+
+/// Tells the app which posts wait on a held delete (#1542).
+pub(crate) fn publish_held_deletes(conn: &Db, dirty: &mut Dirty) -> Result<(), StoreError> {
+    let held: Vec<String> = queue::held_deletes(conn)?
+        .into_iter()
+        .map(|(post_id, _)| post_id)
+        .collect();
+    dirty.direct.push(ChangeSet::Deleting(Arc::from(held)));
+    Ok(())
 }
 
 /// Every stored draft as a [`ChangeSet::Draft`], so a subscriber restores

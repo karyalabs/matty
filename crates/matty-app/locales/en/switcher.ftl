@@ -4,6 +4,9 @@ switcher-placeholder = Jump to a channel, person or team…
 switcher-add-to-placeholder = Add { $name } to a channel…
 switcher-forward-placeholder = Forward to a channel or person…
 switcher-move-placeholder = Move the thread to a channel or person…
+switcher-group-pinned-searches = Pinned searches
+switcher-group-recent-searches = Recent searches
+switcher-move-draft-placeholder = Move the draft to a channel or person…
 switcher-open-link = Open link
 switcher-group-link = Link
 switcher-search-messages = Search messages for “{ $query }”
@@ -23,3 +26,9 @@ switcher-deactivated = Deactivated
 
 ## Command palette (Cmd/Ctrl+Shift+P)
 palette-placeholder = Run a command…
+# A submenu's command in the palette, such as "Mute channel: For 1 hour".
+palette-submenu = { $menu }: { $item }
+# The heading over the open channel's commands.
+palette-group-channel = This channel
+palette-group-conversation = This conversation
+palette-group-message = Selected message

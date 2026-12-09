@@ -276,6 +276,9 @@ pub struct MainWindow {
     window_title: SharedString,
     /// Cmd+Shift+D hides the sidebar for this session.
     sidebar_visible: bool,
+    /// Focus mode (#1602): whether the sidebar and the right pane were
+    /// open before it hid them, to bring them back.
+    focus_saved: Option<(bool, bool)>,
     /// Settings, while open (#732).
     settings_host: settings_view::SettingsHost,
     /// This window, for what Settings' pages do in it.
@@ -476,6 +479,16 @@ pub struct MainWindow {
     /// "Mark all messages as read?" before Shift+Esc clears the team,
     /// and its "Don't ask me again" box.
     mark_all_dialog: DialogHandle,
+    /// "Close read conversations" asks first (#1560): these rows.
+    close_read_dialog: DialogHandle,
+    closing_read: Vec<SharedString>,
+    /// A saved message's note and done mark, to put back once Undo on
+    /// "Removed from saved" has it saved again (#1572).
+    resaving: Option<(String, Option<String>, bool)>,
+    /// Drafts the Drafts view deleted, for its Undo (#1570), until the
+    /// toast goes.
+    deleted_drafts: Vec<(crate::composer_draft::DraftKey, crate::composer_draft::Kept)>,
+    _deleted_drafts_task: Option<gpui_kit::Task<()>>,
     mark_all_quiet: bool,
     /// Asks at sign-in whether to leave a status set by hand.
     reset_dialog: DialogHandle,
@@ -997,9 +1010,25 @@ impl MainWindow {
                     }
                     DraftsEvent::Delete(draft) => this.drop_draft(draft, window, cx),
                     DraftsEvent::Send(draft) => this.send_draft(draft, window, cx),
+                    DraftsEvent::Move(draft) => {
+                        let (switcher, from) = (this.switcher.clone(), draft.channel_id.clone());
+                        window.on_next_frame(move |window, cx| {
+                            switcher.update(cx, |switcher, cx| {
+                                switcher.open_move_draft(from, window, cx)
+                            });
+                        });
+                    }
                     DraftsEvent::Schedule { draft, at } => {
                         this.schedule_draft(draft, *at, window, cx)
                     }
+                    DraftsEvent::Copied => this.toasts.update(cx, |toasts, cx| {
+                        toasts.push(
+                            "copy-draft",
+                            Notice::new(crate::t!("drafts-copied"))
+                                .timeout(std::time::Duration::from_secs(4)),
+                            cx,
+                        );
+                    }),
                 }
             },
         )
@@ -1044,7 +1073,10 @@ impl MainWindow {
                     ThreadsEvent::Unread(root) => live.unread_thread(root),
                     ThreadsEvent::Save { root, saved } => live.set_saved(root, *saved),
                     ThreadsEvent::MarkAllRead => live.read_all_threads(),
-                    ThreadsEvent::Unfollow(root) => live.follow_thread(root, false),
+                    ThreadsEvent::Unfollow(root) => {
+                        live.follow_thread(root, false);
+                        this.offer_undo_unfollow(root.clone(), cx);
+                    }
                     ThreadsEvent::LoadMore => live.load_more_threads(),
                     ThreadsEvent::Open { root, unread } => {
                         // Only while on screen: the view keeps its selection
@@ -1085,10 +1117,30 @@ impl MainWindow {
                     this.right_pane.update(cx, |pane, cx| pane.focus_reply(cx));
                 }
                 ChannelEvent::OpenThreadWindow(root) => this.pop_out_thread(root.clone(), None, cx),
+                ChannelEvent::Notice(text) => {
+                    let text = text.clone();
+                    this.toasts.update(cx, |toasts, cx| {
+                        toasts.push(
+                            "channel-notice",
+                            Notice::new(text).timeout(std::time::Duration::from_secs(4)),
+                            cx,
+                        );
+                    });
+                }
                 ChannelEvent::OpenPinned => this.show_pinned(cx),
                 ChannelEvent::OpenFiles => this.show_channel_files(cx),
                 ChannelEvent::OpenEditHistory(post) => this.show_edit_history(post, cx),
                 ChannelEvent::OpenInfo => this.show_channel_info(cx),
+                ChannelEvent::SearchHere => {
+                    if let Some(id) = this.selected_channel.clone() {
+                        this.search_in(&id, window, cx);
+                    }
+                }
+                ChannelEvent::SearchMineHere => {
+                    if let Some(id) = this.selected_channel.clone() {
+                        this.search_mine(Some(&id), window, cx);
+                    }
+                }
                 ChannelEvent::SetCustomStatus => this
                     .account
                     .update(cx, |account, cx| account.open_status(window, cx)),
@@ -1172,12 +1224,30 @@ impl MainWindow {
                     unfurl,
                     priority,
                     burn,
+                    remind,
                 } => {
                     let held = match &this.selected_channel {
                         Some(channel) if files.is_empty() => {
                             this.hold_for_undo(channel.clone(), SharedString::default(), text, cx)
                         }
                         _ => String::new(),
+                    };
+                    // A reminder needs the id the message goes with.
+                    let held = match (remind, &this.live, &this.selected_channel) {
+                        (Some(due), Some(live), Some(channel)) => {
+                            let held = if held.is_empty() {
+                                live.me_user()
+                                    .map(|me| crate::nudges::pending_id(&me.id))
+                                    .unwrap_or_default()
+                            } else {
+                                held
+                            };
+                            if !held.is_empty() {
+                                crate::nudges::arm_pending(&held, channel, "", text, *due, cx);
+                            }
+                            held
+                        }
+                        _ => held,
                     };
                     if let (Some(live), Some(channel)) = (&mut this.live, &this.selected_channel) {
                         let (file_ids, local_files) = live.take_files(files);
@@ -1211,9 +1281,11 @@ impl MainWindow {
                 }
                 ChannelEvent::Delete(post) => {
                     if let Some(live) = &this.live {
-                        live.send(matty_sync::Command::DeletePost {
-                            post_id: post.to_string(),
-                        });
+                        live.send(crate::held_deletes::delete_command(
+                            post,
+                            live.post_is_mine(post),
+                            cx,
+                        ));
                     }
                 }
                 ChannelEvent::SaveDraft(save) => this.save_draft(save, cx),
@@ -1232,6 +1304,9 @@ impl MainWindow {
                     }
                 }
                 ChannelEvent::Typing { root } => {
+                    if !this.settings.read(cx).get().send_typing {
+                        return;
+                    }
                     if let (Some(live), Some(channel)) = (&this.live, &this.selected_channel) {
                         live.send(matty_sync::Command::Typing {
                             channel_id: channel.to_string(),
@@ -1264,16 +1339,7 @@ impl MainWindow {
                     text,
                     file_ids,
                     uploads,
-                } => {
-                    if let Some(live) = &mut this.live {
-                        let file_ids = live.edit_files(file_ids.clone(), uploads);
-                        live.send(matty_sync::Command::EditPost {
-                            post_id: post.to_string(),
-                            message: text.to_string(),
-                            file_ids,
-                        });
-                    }
-                }
+                } => this.save_edit(post, text, file_ids.clone(), uploads, cx),
                 ChannelEvent::ToggleFavorite(favorite) => {
                     if let Some(id) = this.selected_channel.clone() {
                         this.set_favorite(id, *favorite, cx);
@@ -1407,6 +1473,9 @@ impl MainWindow {
                     }
                 }
                 ChannelEvent::CopyLink(post) => this.copy_link(post, cx),
+                ChannelEvent::CopyTitledLink { post, text } => {
+                    this.copy_titled_link(post, text, cx)
+                }
                 ChannelEvent::CopyQuote(quote) => this.copy_quote(quote, cx),
                 ChannelEvent::OpenLink(url) => this.open_message_link(url.clone(), window, cx),
                 ChannelEvent::Bookmark(ask) => {
@@ -1421,6 +1490,9 @@ impl MainWindow {
                 }
                 ChannelEvent::OpenInBrowser(post) => this.open_in_browser(post, cx),
                 ChannelEvent::MarkUnread(post) => this.mark_unread(post, cx),
+                ChannelEvent::MarkRead => {
+                    this.mark_open_channel_read(cx);
+                }
                 ChannelEvent::Leave => {
                     if let Some(id) = this.selected_channel.clone() {
                         this.leave_channel(id, window, cx);
@@ -1533,6 +1605,7 @@ impl MainWindow {
                     }
                 }
                 ChannelEvent::Discard(post) => {
+                    crate::nudges::cancel(post, cx);
                     if let Some(live) = &this.live {
                         live.send(matty_sync::Command::Discard {
                             pending_post_id: post.to_string(),
@@ -1637,6 +1710,7 @@ impl MainWindow {
                         return;
                     }
                     SidebarEvent::MarkRead(id) => {
+                        let undo = this.undo_read_point(id, cx);
                         if let Some(live) = &this.live {
                             live.send(matty_sync::Command::ViewChannel {
                                 channel_id: id.to_string(),
@@ -1644,9 +1718,9 @@ impl MainWindow {
                             });
                         }
                         let id = id.clone();
-                        return this
-                            .sidebar
+                        this.sidebar
                             .update(cx, |sidebar, cx| sidebar.mark_read(&id, cx));
+                        return this.offer_undo_read(id, undo, cx);
                     }
                     SidebarEvent::MarkUnread(id) => {
                         return this.mark_channel_unread(id.clone(), cx);
@@ -1663,6 +1737,17 @@ impl MainWindow {
                     SidebarEvent::Leave(id) => return this.leave_channel(id.clone(), window, cx),
                     SidebarEvent::PopOut(id) => return this.pop_out_channel(id.clone(), cx),
                     SidebarEvent::CopyLink(id) => return this.copy_channel_link(id, cx),
+                    SidebarEvent::CopyId(id) => {
+                        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(id.to_string()));
+                        return this.toasts.update(cx, |toasts, cx| {
+                            toasts.push(
+                                "copy-id",
+                                Notice::new(crate::t!("notice-id-copied"))
+                                    .timeout(std::time::Duration::from_secs(4)),
+                                cx,
+                            );
+                        });
+                    }
                     SidebarEvent::AddMembers(id) => {
                         if this.selected_channel.as_ref() != Some(id) {
                             this.open_channel(id.clone(), window, cx);
@@ -1676,6 +1761,11 @@ impl MainWindow {
                         return this.open_in_split(id.clone(), window, cx);
                     }
                     SidebarEvent::Close(id) => return this.close_direct(id.clone(), window, cx),
+                    SidebarEvent::CloseRead(ids) => {
+                        this.closing_read = ids.clone();
+                        this.close_read_dialog.open(window, cx);
+                        return cx.notify();
+                    }
                     SidebarEvent::NewCategory { channel_id } => {
                         let channel_id = channel_id.clone();
                         return this
@@ -1890,6 +1980,7 @@ impl MainWindow {
             selected_channel,
             window_title: SharedString::default(),
             sidebar_visible: true,
+            focus_saved: None,
             settings_host: Default::default(),
             window_handle: window.window_handle(),
             cache_limit_sent: None,
@@ -1995,6 +2086,11 @@ impl MainWindow {
             flag,
             burn_dialog: DialogHandle::new(false),
             mark_all_dialog: DialogHandle::new(false),
+            close_read_dialog: DialogHandle::new(false),
+            closing_read: Vec::new(),
+            resaving: None,
+            deleted_drafts: Vec::new(),
+            _deleted_drafts_task: None,
             mark_all_quiet: false,
             reset_dialog: DialogHandle::new(false),
             reset_from: crate::sidebar::Presence::Away,
@@ -2392,6 +2488,24 @@ impl MainWindow {
                 });
             }
         })));
+        crate::held_deletes::install(
+            std::rc::Rc::new({
+                let window_view = window_view.clone();
+                move |command, cx: &mut gpui_kit::App| {
+                    let window_view = window_view.clone();
+                    cx.defer(move |cx| {
+                        window_view
+                            .update(cx, |this, _| {
+                                if let Some(live) = &this.live {
+                                    live.send(command);
+                                }
+                            })
+                            .ok();
+                    });
+                }
+            }),
+            cx,
+        );
         cx.set_global(crate::online_watch::OnlineWatch::new(std::rc::Rc::new(
             move |preference, watch, cx: &mut gpui_kit::App| {
                 window_view
@@ -2739,7 +2853,8 @@ impl MainWindow {
         });
     }
 
-    /// The sidebar's name for `channel`, or "the channel".
+    /// The channel's real name, as others know it, for the dialogs that
+    /// confirm an action they see; or "the channel".
     fn channel_name(&self, channel: &SharedString, cx: &gpui_kit::App) -> SharedString {
         self.sidebar
             .read(cx)
@@ -2748,7 +2863,10 @@ impl MainWindow {
             .iter()
             .flat_map(|category| category.rows.iter())
             .find(|row| row.id == *channel)
-            .map_or_else(|| "the channel".into(), |row| row.name.clone())
+            .map_or_else(
+                || "the channel".into(),
+                |row| row.real_name.clone().unwrap_or_else(|| row.name.clone()),
+            )
     }
 
     /// Runs the keymap row labelled `label` that the palette picked, where
@@ -3184,6 +3302,20 @@ impl MainWindow {
         }
     }
 
+    /// Puts back the unread mark that "Mark as read" took (#1539).
+    fn undo_read(&mut self, id: SharedString, since: i64, cx: &mut Context<Self>) {
+        if self.refused_offline("mark unread", cx) {
+            return;
+        }
+        if let Some(live) = &self.live {
+            live.send(matty_sync::Command::MarkChannelUnread {
+                channel_id: id.to_string(),
+                after_ms: since,
+            });
+        }
+        self.show_unread(id, cx);
+    }
+
     /// Marks a channel unread from its newest message, here and on the
     /// server.
     fn mark_channel_unread(&mut self, id: SharedString, cx: &mut Context<Self>) {
@@ -3193,6 +3325,7 @@ impl MainWindow {
         if let Some(live) = &self.live {
             live.send(matty_sync::Command::MarkChannelUnread {
                 channel_id: id.to_string(),
+                after_ms: 0,
             });
         }
         self.show_unread(id, cx);
@@ -3266,6 +3399,15 @@ impl MainWindow {
     /// Puts a post's permalink on the clipboard and says so (#133).
     fn copy_link(&mut self, post_id: &str, cx: &mut Context<Self>) {
         let link = self.permalink(post_id);
+        self.copy_to_clipboard(link, cx);
+    }
+
+    /// Puts a post's permalink on the clipboard as a Markdown link named
+    /// by its first line.
+    fn copy_titled_link(&mut self, post_id: &str, text: &str, cx: &mut Context<Self>) {
+        let link = self
+            .permalink(post_id)
+            .map(|link| crate::channel::titled_link(text, &link));
         self.copy_to_clipboard(link, cx);
     }
 
@@ -3473,6 +3615,21 @@ impl MainWindow {
                 dialog.apply(change, here, sources, window, cx)
             });
         }
+        if let matty_sync::ChangeSet::Sent {
+            pending_post_id,
+            post_id,
+        } = change
+            && !self.settings.read(cx).get().nudges.is_empty()
+        {
+            let mut nudges = self.settings.read(cx).get().nudges.clone();
+            if crate::nudges::rekey(&mut nudges, pending_post_id, post_id) {
+                self.settings
+                    .update(cx, |store, cx| store.update(cx, |s| s.nudges = nudges));
+            }
+        }
+        let Some(live) = self.live.as_mut() else {
+            return;
+        };
         let update = live.apply(change);
         self.apply_update(update, window, cx);
         self.slash_change(change, window, cx);
@@ -3710,6 +3867,20 @@ impl MainWindow {
             if crate::saved_done::loaded(cx) {
                 for key in crate::user_notes::stale_saved(&saved, cx) {
                     crate::user_notes::set(&key, "", cx);
+                }
+            }
+            // Saved again by Undo: its note and done mark come back.
+            if self
+                .resaving
+                .as_ref()
+                .is_some_and(|(post, _, _)| saved.contains(post))
+                && let Some((post, note, done)) = self.resaving.take()
+            {
+                if let Some(note) = note {
+                    crate::user_notes::set(&crate::user_notes::saved_key(&post), &note, cx);
+                }
+                if done {
+                    crate::saved_done::set(&[post], true, cx);
                 }
             }
         }
@@ -4112,6 +4283,11 @@ impl MainWindow {
         if update.avatars {
             cx.refresh_windows();
         }
+        if let Some(held) = update.deleting
+            && crate::held_deletes::set(&held, cx)
+        {
+            cx.refresh_windows();
+        }
         if update.signed_out {
             cx.set_global(crate::avatars::Avatars::default());
             cx.set_global(crate::remote_images::RemoteImages::default());
@@ -4391,7 +4567,7 @@ impl MainWindow {
     /// Brings Matty forward on the channel a notification was about, at
     /// its post, or with a thread reply's thread open at the reply; on the
     /// server it came from, switching first if need be (#206).
-    fn open_notification(
+    pub(super) fn open_notification(
         &mut self,
         clicked: matty_notify::Clicked,
         window: &mut Window,
@@ -4501,8 +4677,11 @@ impl MainWindow {
         }
         self.drafts_open = false;
         let previous = self.selected_channel.replace(id.clone());
+        // A channel marked unread stays unread when the user leaves it, as
+        // in Mattermost: the server reads the previous channel otherwise.
+        let mut kept = None;
         if previous.as_ref() != Some(&id) {
-            self.kept_unread = None;
+            kept = self.kept_unread.take();
         }
         self.notifier.withdraw(&id);
         self.paused.read(&id);
@@ -4513,6 +4692,7 @@ impl MainWindow {
                 channel_id: id.to_string(),
                 prev_channel_id: previous
                     .as_ref()
+                    .filter(|previous| kept.as_ref() != Some(*previous))
                     .map(ToString::to_string)
                     .unwrap_or_default(),
             });
@@ -4758,8 +4938,12 @@ impl MainWindow {
     fn rename_row(&mut self, id: &str, name: SharedString, cx: &mut Context<Self>) {
         let mut model = self.sidebar.read(cx).model().clone();
         for row in model.categories.iter_mut().flat_map(|c| c.rows.iter_mut()) {
+            // A row the user renamed for themselves keeps that name.
             if row.id.as_ref() == id {
-                row.name = name.clone();
+                match &mut row.real_name {
+                    Some(real) => *real = name.clone(),
+                    None => row.name = name.clone(),
+                }
             }
         }
         self.sidebar
@@ -5265,6 +5449,16 @@ impl MainWindow {
     ) {
         match event {
             RightPaneEvent::OpenScheduled => self.show_scheduled(cx),
+            RightPaneEvent::Notice(text) => {
+                let text = text.clone();
+                self.toasts.update(cx, |toasts, cx| {
+                    toasts.push(
+                        "channel-notice",
+                        Notice::new(text).timeout(std::time::Duration::from_secs(4)),
+                        cx,
+                    );
+                });
+            }
             RightPaneEvent::Offline(action) => self.say_offline(action, cx),
             RightPaneEvent::Close => {
                 self.leave_thread();
@@ -5273,6 +5467,32 @@ impl MainWindow {
             }
             RightPaneEvent::ToggleExpand => self.toggle_right_pane_expanded(cx),
             RightPaneEvent::Search(query) => self.search(query.clone(), window, cx),
+            RightPaneEvent::SearchMine => self.search_mine(None, window, cx),
+            RightPaneEvent::MentionPeople { ids, partial } => {
+                let Some(live) = self.live.as_ref() else {
+                    return;
+                };
+                let notice = match thread_mentions(live, ids) {
+                    Some((text, cut)) => {
+                        pane.update(cx, |pane, cx| pane.append_to_reply(&text, window, cx));
+                        if cut {
+                            Some(crate::t!("notice-mention-cut"))
+                        } else {
+                            partial.then(|| crate::t!("notice-mention-loaded"))
+                        }
+                    }
+                    None => Some(crate::t!("notice-mention-nobody")),
+                };
+                if let Some(text) = notice {
+                    self.toasts.update(cx, |toasts, cx| {
+                        toasts.push(
+                            "channel-notice",
+                            Notice::new(text).timeout(std::time::Duration::from_secs(4)),
+                            cx,
+                        );
+                    });
+                }
+            }
             RightPaneEvent::SearchScope { all, query } => {
                 if let Some(live) = self.live.as_mut() {
                     live.set_search_all_teams(*all);
@@ -5282,6 +5502,7 @@ impl MainWindow {
             RightPaneEvent::PopOut(root) => self.pop_out_pane_thread(pane, root, cx),
             RightPaneEvent::PopOutListing(listing) => self.pop_out_listing(*listing, cx),
             RightPaneEvent::CopyLink(post) => self.copy_link(post, cx),
+            RightPaneEvent::CopyTitledLink { post, text } => self.copy_titled_link(post, text, cx),
             RightPaneEvent::CopyQuote(quote) => self.copy_quote(quote, cx),
             RightPaneEvent::SetSaved { post, saved } => {
                 let action = if *saved {
@@ -5293,6 +5514,11 @@ impl MainWindow {
                     && let Some(live) = self.live.as_mut()
                 {
                     live.set_saved(post, *saved);
+                    let listed =
+                        matches!(pane.read(cx).content(), Some(RightPaneContent::Saved(_)));
+                    if !*saved && listed {
+                        self.offer_undo_listing(post.clone(), Listing::Saved, cx);
+                    }
                 }
             }
             RightPaneEvent::SetPinned { post, pinned } => {
@@ -5305,6 +5531,13 @@ impl MainWindow {
                     && let Some(live) = self.live.as_mut()
                 {
                     live.set_pinned(post, *pinned);
+                    let listed = matches!(
+                        pane.read(cx).content(),
+                        Some(RightPaneContent::Pinned { .. })
+                    );
+                    if !*pinned && listed {
+                        self.offer_undo_listing(post.clone(), Listing::Pinned, cx);
+                    }
                 }
             }
             RightPaneEvent::MarkUnread(post) => self.mark_unread(post, cx),
@@ -5484,12 +5717,31 @@ impl MainWindow {
                 text,
                 files,
                 unfurl,
+                remind,
             } => {
-                let held = match self.live.as_ref().and_then(|live| live.thread_channel()) {
+                let channel = self.live.as_ref().and_then(|live| live.thread_channel());
+                let held = match &channel {
                     Some(channel) if files.is_empty() => {
-                        self.hold_for_undo(channel.into(), root.clone(), text, cx)
+                        self.hold_for_undo(channel.clone().into(), root.clone(), text, cx)
                     }
                     _ => String::new(),
+                };
+                // A reminder needs the id the reply goes with.
+                let held = match (remind, &self.live, &channel) {
+                    (Some(due), Some(live), Some(channel)) => {
+                        let held = if held.is_empty() {
+                            live.me_user()
+                                .map(|me| crate::nudges::pending_id(&me.id))
+                                .unwrap_or_default()
+                        } else {
+                            held
+                        };
+                        if !held.is_empty() {
+                            crate::nudges::arm_pending(&held, channel, root, text, *due, cx);
+                        }
+                        held
+                    }
+                    _ => held,
                 };
                 if let Some(live) = &mut self.live
                     && let Some(channel_id) = live.thread_channel()
@@ -5550,24 +5802,18 @@ impl MainWindow {
                 text,
                 file_ids,
                 uploads,
-            } => {
-                if let Some(live) = &mut self.live {
-                    let file_ids = live.edit_files(file_ids.clone(), uploads);
-                    live.send(matty_sync::Command::EditPost {
-                        post_id: post.to_string(),
-                        message: text.to_string(),
-                        file_ids,
-                    });
-                }
-            }
+            } => self.save_edit(post, text, file_ids.clone(), uploads, cx),
             RightPaneEvent::Delete(post) => {
                 if let Some(live) = &self.live {
-                    live.send(matty_sync::Command::DeletePost {
-                        post_id: post.to_string(),
-                    });
+                    live.send(crate::held_deletes::delete_command(
+                        post,
+                        live.post_is_mine(post),
+                        cx,
+                    ));
                 }
             }
             RightPaneEvent::Discard(post) => {
+                crate::nudges::cancel(post, cx);
                 if let Some(live) = &self.live {
                     live.send(matty_sync::Command::Discard {
                         pending_post_id: post.to_string(),
@@ -5716,6 +5962,40 @@ impl MainWindow {
             .then_some(row.handle?)
         });
         let query = crate::profile::find_query(username, handle.as_deref());
+        self.search(query.into(), window, cx);
+    }
+
+    /// "Search in this channel": the search field with `in:` and the
+    /// channel's URL name (or `@username` for a direct message) typed,
+    /// waiting for the words. Nothing runs until the user presses Enter.
+    fn search_in(&mut self, channel: &SharedString, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(scope) = self
+            .live
+            .as_ref()
+            .and_then(|live| live.row(channel))
+            .and_then(|row| search_scope(row.kind, row.handle?))
+        else {
+            return;
+        };
+        self.search("".into(), window, cx);
+        self.right_pane
+            .update(cx, |pane, cx| pane.type_search(scope.into(), window, cx));
+    }
+
+    /// What the user wrote, newest first: in `channel` when given, else
+    /// everywhere search reaches.
+    pub(super) fn search_mine(
+        &mut self,
+        channel: Option<&SharedString>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(live) = self.live.as_ref() else {
+            return;
+        };
+        let Some(query) = mine_query(live, channel) else {
+            return;
+        };
         self.search(query.into(), window, cx);
     }
 
@@ -5950,6 +6230,37 @@ impl MainWindow {
 
     /// Expand in the right pane's header, or Cmd/Ctrl+Shift+.: the open
     /// right pane takes the channel's place, or goes back beside it.
+    /// Focus mode (#1602): hides the sidebar and the right pane, and on
+    /// the second press brings back whichever were open.
+    fn toggle_focus_mode(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((sidebar, pane)) = self.focus_saved.take() {
+            self.sidebar_visible = sidebar;
+            self.right_pane_open = pane;
+        } else {
+            self.focus_saved = Some((self.sidebar_visible, self.right_pane_open));
+            self.sidebar_visible = false;
+            self.sidebar_drawer_open = false;
+            self.right_pane_open = false;
+            self.end_peek();
+            let keys = actions::shortcut_for("Focus mode");
+            self.toasts.update(cx, |toasts, cx| {
+                toasts.push(
+                    "focus-mode",
+                    Notice::new(match keys {
+                        Some(keys) => crate::t!("focus-mode-on", keys = keys.to_string()),
+                        None => crate::t!("focus-mode-on-plain"),
+                    })
+                    .timeout(std::time::Duration::from_secs(4)),
+                    cx,
+                );
+            });
+        }
+        // The composer keeps the caret, whatever was focused in the parts
+        // that hid.
+        window.dispatch_action(Box::new(actions::FocusComposer), cx);
+        cx.notify();
+    }
+
     fn toggle_right_pane_expanded(&mut self, cx: &mut Context<Self>) {
         if self.right_pane_open && !self.threads_open && !self.drafts_open {
             self.right_pane_expanded = !self.right_pane_expanded;
@@ -6801,14 +7112,198 @@ impl MainWindow {
         if self.threads_open || self.drafts_open {
             return false;
         }
+        self.mark_open_channel_read(cx)
+    }
+
+    fn mark_open_channel_read(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(id) = self.selected_channel.clone() else {
             return false;
         };
+        let undo = self.undo_read_point(&id, cx);
         self.kept_unread = None;
         self.view_channels(std::slice::from_ref(&id));
         self.sidebar
             .update(cx, |sidebar, cx| sidebar.mark_read(&id, cx));
+        self.offer_undo_read(id, undo, cx);
         true
+    }
+
+    /// When the user last viewed the channel, while it is unread, for an
+    /// Undo of marking it read (#1539).
+    fn undo_read_point(&self, id: &SharedString, _cx: &gpui_kit::App) -> Option<i64> {
+        self.live.as_ref()?.unread_since(id)
+    }
+
+    /// "Marked Town Square as read" with Undo, which marks it unread from
+    /// the first message after the user last viewed it; the server counts
+    /// unreads and mentions again from there.
+    /// Sends an edit, then offers "Message edited · Undo", which puts the
+    /// text (and, when the edit changed them, the files) back as the
+    /// server had them.
+    fn save_edit(
+        &mut self,
+        post: &SharedString,
+        text: &SharedString,
+        file_ids: Option<Vec<String>>,
+        uploads: &[SharedString],
+        cx: &mut Context<Self>,
+    ) {
+        let Some(live) = &mut self.live else {
+            return;
+        };
+        let before = live.post_content(post);
+        let file_ids = live.edit_files(file_ids, uploads);
+        let files_changed = file_ids.is_some();
+        live.send(matty_sync::Command::EditPost {
+            post_id: post.to_string(),
+            message: text.to_string(),
+            file_ids,
+        });
+        // A post still in the outbox has no server text to go back to.
+        let Some((message, files)) = before else {
+            return;
+        };
+        if message == text.as_ref() && !files_changed {
+            return;
+        }
+        let restore = matty_sync::Command::EditPost {
+            post_id: post.to_string(),
+            message,
+            file_ids: files_changed.then_some(files),
+        };
+        let view = cx.weak_entity();
+        let restore = std::cell::RefCell::new(Some(restore));
+        self.toasts.update(cx, |toasts, cx| {
+            toasts.push(
+                "undo-edit",
+                Notice::new(crate::t!("undo-edit-done"))
+                    .action(crate::t!("undo-read-undo"), move |_, cx| {
+                        let Some(restore) = restore.borrow_mut().take() else {
+                            return;
+                        };
+                        view.update(cx, |this, _| {
+                            if let Some(live) = &this.live {
+                                live.send(restore);
+                            }
+                        })
+                        .ok();
+                    })
+                    .timeout(std::time::Duration::from_secs(8)),
+                cx,
+            );
+        });
+    }
+
+    fn offer_undo_read(&mut self, id: SharedString, since: Option<i64>, cx: &mut Context<Self>) {
+        let Some(since) = since else {
+            return;
+        };
+        if self.connection == ConnectionState::Offline {
+            return;
+        }
+        let name = self.channel_name(&id, cx);
+        let view = cx.weak_entity();
+        self.toasts.update(cx, |toasts, cx| {
+            toasts.push(
+                "undo-read",
+                Notice::new(crate::t!("undo-read-done", name = name.to_string()))
+                    .action(crate::t!("undo-read-undo"), {
+                        let id = id.clone();
+                        move |_, cx| {
+                            let id = id.clone();
+                            view.update(cx, |this, cx| this.undo_read(id, since, cx))
+                                .ok();
+                        }
+                    })
+                    .timeout(std::time::Duration::from_secs(6)),
+                cx,
+            );
+        });
+    }
+
+    /// "Removed from saved · Undo" and "Unpinned · Undo" (#1572), when the
+    /// row leaves the list it was taken out of. A saved message's note and
+    /// done mark go with it, so Undo keeps them to put back.
+    fn offer_undo_listing(&mut self, post: SharedString, listing: Listing, cx: &mut Context<Self>) {
+        let kept = (listing == Listing::Saved).then(|| {
+            (
+                crate::user_notes::note(&crate::user_notes::saved_key(&post), cx),
+                crate::saved_done::done(&post, cx),
+            )
+        });
+        let view = cx.weak_entity();
+        self.toasts.update(cx, |toasts, cx| {
+            toasts.push(
+                "undo-listing",
+                Notice::new(match listing {
+                    Listing::Saved => crate::t!("pane-unsaved"),
+                    Listing::Pinned => crate::t!("pane-unpinned"),
+                })
+                .action(crate::t!("pane-undo"), move |_, cx| {
+                    let (post, kept) = (post.clone(), kept.clone());
+                    view.update(cx, |this, cx| {
+                        let Some(live) = this.live.as_mut() else {
+                            return;
+                        };
+                        match listing {
+                            Listing::Saved => {
+                                live.set_saved(&post, true);
+                                if let Some((note, done)) = kept {
+                                    this.resaving = Some((post.to_string(), note, done));
+                                    // A save the server refused leaves
+                                    // nothing to wait for.
+                                    cx.spawn(async move |this, cx| {
+                                        cx.background_executor()
+                                            .timer(std::time::Duration::from_secs(30))
+                                            .await;
+                                        this.update(cx, |this, _| {
+                                            if this
+                                                .resaving
+                                                .as_ref()
+                                                .is_some_and(|(id, _, _)| *id == *post)
+                                            {
+                                                this.resaving = None;
+                                            }
+                                        })
+                                        .ok();
+                                    })
+                                    .detach();
+                                }
+                            }
+                            Listing::Pinned => live.set_pinned(&post, true),
+                        }
+                    })
+                    .ok();
+                })
+                .timeout(std::time::Duration::from_secs(6)),
+                cx,
+            );
+        });
+    }
+
+    /// "Unfollowed thread · Undo" (#1571): the row leaves the Threads view,
+    /// the only place that listed it, so Undo follows it again.
+    fn offer_undo_unfollow(&mut self, root: SharedString, cx: &mut Context<Self>) {
+        let view = cx.weak_entity();
+        self.toasts.update(cx, |toasts, cx| {
+            toasts.push(
+                "undo-unfollow",
+                Notice::new(crate::t!("threads-unfollowed"))
+                    .action(crate::t!("threads-unfollowed-undo"), move |_, cx| {
+                        let root = root.clone();
+                        view.update(cx, |this, cx| {
+                            if let Some(live) = &this.live {
+                                live.follow_thread(&root, true);
+                            }
+                            this.threads
+                                .update(cx, |threads, cx| threads.restore(&root, cx));
+                        })
+                        .ok();
+                    })
+                    .timeout(std::time::Duration::from_secs(6)),
+                cx,
+            );
+        });
     }
 
     /// Shift+Escape (#147): views every unread channel in the team on the
@@ -6925,6 +7420,92 @@ impl MainWindow {
             .ok();
             true
         })
+    }
+
+    fn close_read_dialog(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        use crate::ui::alert_dialog::{alert_dialog, alert_dialog_action, alert_dialog_cancel};
+        use crate::ui::dialog::{dialog_description, dialog_title};
+        let theme = UiTheme::read(cx).clone();
+        let main = cx.entity().downgrade();
+        let title = crate::t!("close-read-title", count = self.closing_read.len());
+        let popup = dialog_popup("close-read.popup", title.clone(), cx)
+            .child(dialog_title("close-read.title", cx).child(title))
+            .child(
+                dialog_description("close-read.description", cx)
+                    .child(crate::t!("close-read-detail")),
+            )
+            .child(
+                div()
+                    .flex()
+                    .justify_end()
+                    .gap(theme.space(2.))
+                    .pt(theme.space(2.))
+                    .child(
+                        alert_dialog_cancel("close-read.cancel")
+                            .variant(ButtonVariant::Outline)
+                            .label(crate::t!("prefs-cancel")),
+                    )
+                    .child(
+                        alert_dialog_action("close-read.confirm")
+                            .label(crate::t!("close-read-confirm")),
+                    ),
+            );
+        alert_dialog(
+            "close-read.dialog",
+            &self.close_read_dialog,
+            popup,
+            window,
+            cx,
+        )
+        .on_ok(move |_, _, cx| {
+            main.update(cx, |this, cx| this.close_read(cx)).ok();
+            true
+        })
+    }
+
+    /// Closes the read conversations the dialog named, in one change to
+    /// the sidebar.
+    fn close_read(&mut self, cx: &mut Context<Self>) {
+        let mut ids = std::mem::take(&mut self.closing_read);
+        // What changed while the dialog was up wins: a row that turned
+        // unread or got a draft stays, and so does one on screen.
+        let split = self
+            .split
+            .pane
+            .as_ref()
+            .map(|pane| pane.read(cx).channel_id().clone());
+        {
+            let model = self.sidebar.read(cx).model();
+            ids.retain(|id| {
+                let quiet = model
+                    .categories
+                    .iter()
+                    .flat_map(|category| category.rows.iter())
+                    .find(|row| row.id == *id)
+                    .is_some_and(|row| !row.unread && row.mentions == 0);
+                quiet
+                    && !model.drafted.contains(id)
+                    && self.selected_channel.as_ref() != Some(id)
+                    && split.as_ref() != Some(id)
+            });
+        }
+        if ids.is_empty() {
+            return;
+        }
+        if let Some(live) = &self.live {
+            for id in &ids {
+                live.send(matty_sync::Command::CloseDirect {
+                    channel_id: id.to_string(),
+                });
+            }
+        }
+        let mut model = self.sidebar.read(cx).model().clone();
+        for id in &ids {
+            model.remove(id);
+        }
+        self.sidebar
+            .update(cx, |sidebar, cx| sidebar.set_model(model, cx));
+        cx.notify();
     }
 
     fn go_online(&mut self, cx: &mut Context<Self>) {
@@ -7093,7 +7674,7 @@ impl MainWindow {
                 .then(|| self.selected_channel.as_ref().map(|id| id.to_string()))
                 .flatten(),
             visible_thread,
-            show_preview: true,
+            show_preview: self.settings.read(cx).get().notification_text,
             ..matty_notify::AppState::default()
         };
         let app = self.split_seen(app, cx);
@@ -7258,6 +7839,7 @@ impl MainWindow {
             excerpt,
             armed_ms: crate::channel::now_ms(),
             due_ms: request.due_ms,
+            awaited: live.mentioned_people(&request.body),
         };
         self.settings.update(cx, |store, cx| {
             store.update(cx, |s| crate::nudges::add(&mut s.nudges, nudge))
@@ -7287,7 +7869,12 @@ impl MainWindow {
         let account = self.nudge_account(cx);
         let answers = |nudge: &crate::nudges::Nudge| {
             Some(&nudge.account) == account.as_ref()
-                && crate::nudges::answers(nudge, &event.channel_id, &event.root_id)
+                && crate::nudges::answers(
+                    nudge,
+                    &event.channel_id,
+                    &event.root_id,
+                    &event.author_id,
+                )
         };
         if self.settings.read(cx).get().nudges.iter().any(answers) {
             self.settings.update(cx, |store, cx| {
@@ -7320,12 +7907,16 @@ impl MainWindow {
         self.settings.update(cx, |store, cx| {
             store.update(cx, |s| s.nudges.retain(|nudge| !is_due(nudge)))
         });
-        for nudge in due {
+        // One still on a pending id never reached the server.
+        for nudge in due
+            .into_iter()
+            .filter(|nudge| !crate::nudges::unsent(nudge))
+        {
             let channel = self
                 .live
                 .as_ref()
-                .and_then(|live| live.row(&nudge.channel_id))
-                .map(|row| row.name.to_string())
+                .and_then(|live| live.row_on_any_team(&nudge.channel_id).0)
+                .map(|row| row.real_name.unwrap_or(row.name).to_string())
                 .unwrap_or_default();
             // A reply while Matty was closed or offline came by catch-up,
             // which cancels nothing, so it may have been answered.
@@ -7342,9 +7933,14 @@ impl MainWindow {
             } else {
                 nudge.thread.clone()
             };
+            let body = if self.settings.read(cx).get().notification_text {
+                nudge.excerpt.clone()
+            } else {
+                String::new()
+            };
             self.notifier.show(&matty_notify::Notification {
                 title: title.to_string(),
-                body: nudge.excerpt.clone(),
+                body: body.clone(),
                 image: None,
                 channel_id: nudge.channel_id.clone(),
                 post_id: nudge.post_id.clone(),
@@ -7352,7 +7948,48 @@ impl MainWindow {
                 mention: false,
                 sound: None,
             });
+            // In the window too, with a way to keep waiting (#1604).
+            let view = cx.weak_entity();
+            let id = format!("nudge-due.{}", nudge.post_id);
+            self.toasts.update(cx, |toasts, cx| {
+                toasts.push(
+                    id,
+                    Notice::new(title)
+                        .description(body)
+                        .action(crate::t!("nudge-again"), move |_, cx| {
+                            let nudge = nudge.clone();
+                            view.update(cx, |this, cx| this.wait_again(nudge, cx)).ok();
+                        })
+                        .timeout(std::time::Duration::from_secs(30)),
+                    cx,
+                );
+            });
         }
+    }
+
+    /// Keeps waiting on a message whose reminder came due: tomorrow at
+    /// 9:00, counted from when the button is pressed.
+    fn wait_again(&mut self, mut nudge: crate::nudges::Nudge, cx: &mut Context<Self>) {
+        let now = crate::clock::now();
+        nudge.due_ms = crate::nudges::After::TomorrowMorning.due_ms(&now);
+        nudge.armed_ms = now.timestamp().as_millisecond();
+        let when = crate::scheduled::when_label(
+            nudge.due_ms,
+            &now,
+            crate::settings::ClockFormat::current(cx),
+        );
+        self.settings.update(cx, |store, cx| {
+            store.update(cx, |s| crate::nudges::add(&mut s.nudges, nudge))
+        });
+        self.time_nudges(cx);
+        self.toasts.update(cx, |toasts, cx| {
+            toasts.push(
+                "nudge-again",
+                Notice::new(crate::t!("nudge-set", when = when.to_string()))
+                    .timeout(std::time::Duration::from_secs(4)),
+                cx,
+            );
+        });
     }
 
     /// Undo send (#1489): when the user wants a moment to take a message
@@ -7434,6 +8071,8 @@ impl MainWindow {
         live.send(matty_sync::Command::Discard {
             pending_post_id: pending.to_string(),
         });
+        // A reminder on it would wait on a message that never went.
+        crate::nudges::cancel(pending, cx);
         let put_back = if root.is_empty() {
             let shown = self.selected_channel.as_ref() == Some(channel)
                 && !self.threads_open
@@ -7516,7 +8155,7 @@ impl MainWindow {
             Some((at, _)) => format!("{}…", &excerpt[..at]),
             None => excerpt,
         };
-        let excerpt = if excerpt.is_empty() {
+        let excerpt = if excerpt.is_empty() || !self.settings.read(cx).get().notification_text {
             crate::t!("reacted-your-message").to_string()
         } else {
             excerpt
@@ -8355,7 +8994,14 @@ impl Render for MainWindow {
             .map(|root| Self::on_server_actions(root, cx))
             .map(|root| Self::on_team_actions(root, cx))
             .map(|root| Self::on_split_actions(root, cx))
+            .on_action(
+                cx.listener(|this, _: &actions::ToggleFocusMode, window, cx| {
+                    this.toggle_focus_mode(window, cx)
+                }),
+            )
             .on_action(cx.listener(|this, _: &ToggleSidebar, window, cx| {
+                // Bringing a part back by hand ends focus mode.
+                this.focus_saved = None;
                 if Self::narrow_sidebar(window) {
                     this.sidebar_drawer_open = !this.sidebar_drawer_open;
                 } else {
@@ -8463,10 +9109,36 @@ impl Render for MainWindow {
                 cx.listener(|this, _: &QuickSwitcher, window, cx| this.open_switcher(window, cx)),
             )
             .on_action(cx.listener(|this, _: &CommandPalette, window, cx| {
+                let mut groups = Vec::new();
+                // In the thread pane, its selected message's commands
+                // (#1589).
+                let pane = this.right_pane.clone();
+                let in_pane = this.right_pane_open
+                    && gpui_kit::Focusable::focus_handle(pane.read(cx), cx)
+                        .contains_focused(window, cx);
+                if in_pane {
+                    groups.extend(pane.update(cx, |pane, cx| pane.selected_commands(cx)));
+                }
+                // The split's pane has a channel of its own, which the rows
+                // would not act on.
+                if this.selected_channel.is_some()
+                    && !this.threads_open
+                    && !this.drafts_open
+                    && !this.second_focused()
+                {
+                    if !in_pane {
+                        groups.extend(
+                            this.channel
+                                .update(cx, |channel, cx| channel.selected_commands(cx)),
+                        );
+                    }
+                    groups.push(this.channel.read(cx).commands());
+                }
                 this.palette
-                    .update(cx, |palette, cx| palette.open(window, cx))
+                    .update(cx, |palette, cx| palette.open(groups, window, cx))
             }))
             .on_action(cx.listener(|this, _: &ToggleRightPane, _, cx| {
+                this.focus_saved = None;
                 this.right_pane_open = !this.right_pane_open;
                 cx.notify();
             }))
@@ -8478,6 +9150,14 @@ impl Render for MainWindow {
             .on_action(cx.listener(|this, _: &ReactToLastMessage, _, cx| {
                 this.channel
                     .update(cx, |channel, cx| channel.react_to_last_message(cx))
+            }))
+            .on_action(cx.listener(|this, _: &actions::GoToMyLastMessage, _, cx| {
+                this.channel
+                    .update(cx, |channel, cx| channel.go_to_my_last_message(cx))
+            }))
+            .on_action(cx.listener(|this, _: &actions::JumpToNewMessages, _, cx| {
+                this.channel
+                    .update(cx, |channel, cx| channel.jump_to_new_messages(cx))
             }))
             .on_key_down(cx.listener(Self::type_to_composer))
             .on_action(cx.listener(|this, _: &ChannelInfo, _, cx| this.show_channel_info(cx)))
@@ -8585,6 +9265,7 @@ impl Render for MainWindow {
             .child(self.flag_dialog(window, cx))
             .child(self.burn_dialog(window, cx))
             .child(self.mark_all_dialog(window, cx))
+            .child(self.close_read_dialog(window, cx))
             .child(self.reset_status_dialog(window, cx))
             .child(self.crash_prompt.clone())
             .child(self.move_thread_dialog(window, cx))
@@ -8683,11 +9364,79 @@ fn fallback_folder() -> std::path::PathBuf {
     std::env::temp_dir()
 }
 
+/// The list an Undo toast puts a message back on (#1572).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Listing {
+    Saved,
+    Pinned,
+}
+
+/// What "Search in this channel" types for a channel of `kind` with the
+/// URL name (or, for a direct message, the username) `handle`.
+/// "@ada @grace" for the people in `ids` who can be mentioned: not the
+/// user, a bot or someone deactivated; at most 20, below the size that
+/// asks before notifying many people. `None` when nobody is left.
+pub(crate) fn thread_mentions(live: &Live, ids: &[SharedString]) -> Option<(String, bool)> {
+    const MAX: usize = 20;
+    let me = live.me_user().map(|me| me.id.clone()).unwrap_or_default();
+    let names: Vec<String> = ids
+        .iter()
+        .filter(|id| id.as_ref() != me)
+        .filter_map(|id| live.user(id))
+        .filter(|user| !user.is_bot && user.delete_at == 0)
+        .map(|user| format!("@{}", user.username))
+        .collect();
+    let cut = names.len() > MAX;
+    (!names.is_empty()).then(|| (names[..names.len().min(MAX)].join(" "), cut))
+}
+
+/// `from:` the user's username, and `in:` the channel when given.
+pub(crate) fn mine_query(live: &Live, channel: Option<&SharedString>) -> Option<String> {
+    let me = live.me_user()?;
+    let scope = match channel {
+        Some(channel) => {
+            // A pop-out's channel may be on another team.
+            let row = live.row_on_any_team(channel).0?;
+            search_scope(row.kind, row.handle?)?
+        }
+        None => String::new(),
+    };
+    Some(format!("from:{} {scope}", me.username).trim().to_string()) // i18n-ignore
+}
+
+fn search_scope(kind: crate::sidebar::ChannelKind, handle: SharedString) -> Option<String> {
+    use crate::sidebar::ChannelKind;
+    match kind {
+        ChannelKind::Public | ChannelKind::Private => Some(format!("in:{handle} ")),
+        ChannelKind::Direct { .. } => Some(format!("in:@{handle} ")),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::Path;
 
     use super::{ConnectionState, Seen, banner_text, opens_safely};
+
+    #[test]
+    fn search_in_this_channel_types_its_scope() {
+        use crate::sidebar::{ChannelKind, Presence};
+        assert_eq!(
+            super::search_scope(ChannelKind::Public, "town-square".into()).as_deref(),
+            Some("in:town-square ")
+        );
+        assert_eq!(
+            super::search_scope(
+                ChannelKind::Direct {
+                    presence: Presence::Offline
+                },
+                "ada".into()
+            )
+            .as_deref(),
+            Some("in:@ada ")
+        );
+    }
 
     #[test]
     fn announcements_keep_their_links_and_drop_other_markup() {

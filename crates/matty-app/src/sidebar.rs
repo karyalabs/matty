@@ -119,6 +119,115 @@ pub struct ChannelRow {
     /// Shared with other servers: the row shows two linked circles in place
     /// of `#` or the lock, as Mattermost's does.
     pub shared: bool,
+    /// The row's own name, when `name` is one the user gave it for
+    /// themselves (#1591).
+    pub real_name: Option<SharedString>,
+    /// The color the user tagged the row with for themselves (#1598).
+    pub color: Option<ColorTag>,
+}
+
+/// A color the user tags a sidebar row with, a dot after its name, as
+/// Finder's tags are (#1598). Kept by name in the account's preferences.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ColorTag {
+    Red,
+    Orange,
+    Yellow,
+    Green,
+    Blue,
+    Purple,
+}
+
+impl ColorTag {
+    pub const ALL: [Self; 6] = [
+        Self::Red,
+        Self::Orange,
+        Self::Yellow,
+        Self::Green,
+        Self::Blue,
+        Self::Purple,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Red => "red",
+            Self::Orange => "orange",
+            Self::Yellow => "yellow",
+            Self::Green => "green",
+            Self::Blue => "blue",
+            Self::Purple => "purple",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|tag| tag.name() == name)
+    }
+
+    pub fn label(self) -> SharedString {
+        match self {
+            Self::Red => t!("sidebar-tag-red"),
+            Self::Orange => t!("sidebar-tag-orange"),
+            Self::Yellow => t!("sidebar-tag-yellow"),
+            Self::Green => t!("sidebar-tag-green"),
+            Self::Blue => t!("sidebar-tag-blue"),
+            Self::Purple => t!("sidebar-tag-purple"),
+        }
+    }
+
+    /// Mid tones that hold up on light and dark sidebars alike.
+    pub fn color(self) -> gpui_kit::Hsla {
+        gpui_kit::rgb(match self {
+            Self::Red => 0xe5484d,
+            Self::Orange => 0xf76b15,
+            Self::Yellow => 0xe2a336,
+            Self::Green => 0x30a46c,
+            Self::Blue => 0x0090ff,
+            Self::Purple => 0x8e4ec6,
+        })
+        .into()
+    }
+
+    /// The dot itself, for the row and the menu.
+    pub fn dot(self, theme: &UiTheme) -> gpui_kit::Div {
+        div()
+            .flex_none()
+            .size(scaled(theme, 8.))
+            .rounded_full()
+            .bg(self.color())
+    }
+}
+
+/// Gives each row the color tag the user picked for it, if any.
+pub(crate) fn tag_rows(model: &mut SidebarModel, tags: &std::collections::HashMap<String, String>) {
+    for row in model
+        .categories
+        .iter_mut()
+        .flat_map(|category| category.rows.iter_mut())
+    {
+        row.color = tags
+            .get(row.id.as_ref())
+            .and_then(|name| ColorTag::from_name(name));
+    }
+}
+
+/// Shows each row under the name the user gave it, if any, keeping its own
+/// in `real_name`; again on the same model only changes what changed.
+pub(crate) fn name_rows(
+    model: &mut SidebarModel,
+    aliases: &std::collections::HashMap<String, SharedString>,
+) {
+    for row in model
+        .categories
+        .iter_mut()
+        .flat_map(|category| category.rows.iter_mut())
+    {
+        if let Some(real) = row.real_name.take() {
+            row.name = real;
+        }
+        if let Some(alias) = aliases.get(row.id.as_ref()) {
+            row.real_name = Some(std::mem::replace(&mut row.name, alias.clone()));
+        }
+    }
 }
 
 impl ChannelRow {
@@ -142,6 +251,8 @@ impl ChannelRow {
             tag: None,
             deactivated: false,
             shared: false,
+            real_name: None,
+            color: None,
         }
     }
 
@@ -645,6 +756,9 @@ pub enum SidebarEvent {
     Select(SharedString),
     /// "Copy link" from a row's menu (#754).
     CopyLink(SharedString),
+    /// "Copy channel ID" from a row's menu, for webhooks, commands and
+    /// the API (#1550).
+    CopyId(SharedString),
     /// "Add members" from a channel row's menu.
     AddMembers(SharedString),
     /// "New message" from the sidebar's plus menu.
@@ -679,6 +793,9 @@ pub enum SidebarEvent {
     Leave(SharedString),
     /// "Close conversation" from a direct or group message row's menu.
     Close(SharedString),
+    /// "Close read conversations" from the Direct messages category's
+    /// menu (#1560): the rows with nothing unread, no draft, and not open.
+    CloseRead(Vec<SharedString>),
     /// "Create new category" from the plus menu, or "New category…" in a
     /// row's Move to menu, which moves that channel into it (#208).
     NewCategory { channel_id: Option<SharedString> },
@@ -726,6 +843,7 @@ pub enum SidebarEvent {
 }
 
 pub struct SidebarView {
+    _aliases: gpui_kit::Subscription,
     model: SidebarModel,
     team_name: SharedString,
     /// The teams and servers the header's team name switches between.
@@ -738,6 +856,9 @@ pub struct SidebarView {
     row_menu: Entity<MenuState>,
     /// The Unreads filter is on: only rows that need reading show.
     unreads_only: bool,
+    /// The row the middle button went down on, so that only a full
+    /// middle click on one row pops it out.
+    middle_down: Option<SharedString>,
     /// A collapsed category hides its unread rows too (the setting, read
     /// each frame).
     collapse_unreads: bool,
@@ -867,7 +988,18 @@ impl SidebarView {
         let items = Self::plus_items(crate::teams::TeamRights::default(), cx);
         let menu = cx.new(|cx| MenuState::new(items, cx));
         let row_menu = cx.new(|cx| MenuState::new([], cx));
+        // Rows the user renames for themselves follow at once (#1591).
+        let aliases = cx.observe_global::<crate::user_notes::UserNotes>(|this, cx| {
+            let mut model = this.model.clone();
+            name_rows(&mut model, &crate::user_notes::aliases(cx));
+            tag_rows(&mut model, &crate::user_notes::tags(cx));
+            if model != this.model {
+                this.model = model;
+                cx.notify();
+            }
+        });
         Self {
+            _aliases: aliases,
             model,
             team_name: team_name.into(),
             switcher: None,
@@ -875,6 +1007,7 @@ impl SidebarView {
             rights: crate::teams::TeamRights::default(),
             row_menu,
             unreads_only: false,
+            middle_down: None,
             collapse_unreads: false,
             account: None,
             scroll: gpui_kit::ScrollHandle::new(),
@@ -1099,6 +1232,23 @@ impl SidebarView {
             t!("sidebar-copy-link"),
             SidebarEvent::CopyLink(row.id.clone()),
         ));
+        items.push(emit(
+            "sidebar.row.copy-id",
+            t!("sidebar-copy-id"),
+            SidebarEvent::CopyId(row.id.clone()),
+        ));
+        if crate::user_notes::editable(cx) {
+            let key: SharedString = crate::user_notes::alias_key(&row.id).into();
+            let name = row.real_name.clone().unwrap_or_else(|| row.name.clone());
+            items.push(
+                MenuItem::new("sidebar.row.rename", t!("sidebar-rename-for-me")).on_click(
+                    move |_, window, cx| {
+                        crate::user_notes::edit(key.clone(), name.clone(), window, cx)
+                    },
+                ),
+            );
+            items.push(Self::tag_menu(row, cx));
+        }
         if !direct && row.handle.as_deref() != Some(DEFAULT_CHANNEL) {
             items.push(emit(
                 "sidebar.row.add-members",
@@ -1268,6 +1418,30 @@ impl SidebarView {
                     })
             },
         ];
+        if category.kind == CategoryKind::Direct {
+            let read: Vec<SharedString> = category
+                .rows
+                .iter()
+                .filter(|row| {
+                    matches!(
+                        row.kind,
+                        ChannelKind::Direct { .. } | ChannelKind::Group { .. }
+                    ) && !row.unread
+                        && row.mentions == 0
+                        && !self.model.drafted.contains(&row.id)
+                        && self.model.selected.as_ref() != Some(&row.id)
+                })
+                .map(|row| row.id.clone())
+                .collect();
+            items.push(
+                emit(
+                    "sidebar.category.close-read",
+                    t!("sidebar-close-read", count = read.len()),
+                    SidebarEvent::CloseRead(read.clone()),
+                )
+                .disabled(read.is_empty()),
+            );
+        }
         // As in the web app, the direct messages category can't be muted.
         if category.kind != CategoryKind::Direct {
             items.push(emit(
@@ -1325,6 +1499,26 @@ impl SidebarView {
             t!("sidebar-sort"),
             sorts,
         ));
+        {
+            let (view, id) = (view.clone(), id.clone());
+            let collapsed = category.collapsed;
+            items.push(MenuItem::separator());
+            items.push(
+                MenuItem::new(
+                    "sidebar.category.fold-all",
+                    if collapsed {
+                        t!("sidebar-expand-all")
+                    } else {
+                        t!("sidebar-collapse-all")
+                    },
+                )
+                .shortcut("alt-click")
+                .on_click(move |_, _, cx| {
+                    view.update(cx, |this, cx| this.toggle_all_categories(&id, cx))
+                        .ok();
+                }),
+            );
+        }
         items.push(MenuItem::separator());
         items.push(emit(
             "sidebar.category.new",
@@ -1559,6 +1753,8 @@ impl SidebarView {
     /// Replaces the model, keeping the user's collapsed categories. Says
     /// whether anything changed; an equal model does not redraw (#787).
     pub fn set_model(&mut self, mut model: SidebarModel, cx: &mut Context<Self>) -> bool {
+        name_rows(&mut model, &crate::user_notes::aliases(cx));
+        tag_rows(&mut model, &crate::user_notes::tags(cx));
         for category in &mut model.categories {
             if let Some(old) = self.model.categories.iter().find(|c| c.id == category.id) {
                 category.collapsed = old.collapsed;
@@ -1630,7 +1826,8 @@ impl SidebarView {
             .map(|row| {
                 (
                     row.id.clone(),
-                    row.name.clone(),
+                    // Shared settings pick by the name everyone knows.
+                    row.real_name.clone().unwrap_or_else(|| row.name.clone()),
                     row.kind == ChannelKind::Public,
                 )
             })
@@ -1661,6 +1858,22 @@ impl SidebarView {
             category.collapsed = !category.collapsed;
             cx.notify();
         }
+    }
+
+    /// Folds every category, or opens them all when `id` was folded: an
+    /// Alt+click on a category's name. Unreads stays open, as it does for
+    /// a plain click.
+    fn toggle_all_categories(&mut self, id: &SharedString, cx: &mut Context<Self>) {
+        let Some(clicked) = self.model.categories.iter().find(|c| &c.id == id) else {
+            return;
+        };
+        let collapse = !clicked.collapsed;
+        for category in &mut self.model.categories {
+            if category.kind != CategoryKind::Unreads {
+                category.collapsed = collapse;
+            }
+        }
+        cx.notify();
     }
 
     /// The team name without a switcher, as in a test's sidebar.
@@ -2220,6 +2433,35 @@ impl SidebarView {
             )
     }
 
+    /// "Color tag" and its colors, the current one ticked, and a way to
+    /// take it off (#1598).
+    fn tag_menu(row: &ChannelRow, cx: &App) -> MenuItem {
+        let theme = UiTheme::read(cx).clone();
+        let key: SharedString = crate::user_notes::tag_key(&row.id).into();
+        let mut items: Vec<MenuItem> = ColorTag::ALL
+            .into_iter()
+            .map(|tag| {
+                let key = key.clone();
+                let theme = theme.clone();
+                MenuItem::new(
+                    gpui_kit::ElementId::Name(format!("sidebar.row.tag.{}", tag.name()).into()),
+                    tag.label(),
+                )
+                .leading(move |_, _| tag.dot(&theme).into_any_element())
+                .checked(row.color == Some(tag))
+                .on_click(move |_, _, cx| crate::user_notes::set(&key, tag.name(), cx))
+            })
+            .collect();
+        if row.color.is_some() {
+            items.push(MenuItem::separator());
+            items.push(
+                MenuItem::new("sidebar.row.tag.none", t!("sidebar-tag-none"))
+                    .on_click(move |_, _, cx| crate::user_notes::set(&key, "", cx)),
+            );
+        }
+        MenuItem::submenu("sidebar.row.tag", t!("sidebar-tag"), items)
+    }
+
     fn draft_icon(theme: &UiTheme) -> impl IntoElement + use<> {
         div()
             .size(scaled(theme, metrics::ROW_SLOT))
@@ -2372,6 +2614,11 @@ impl SidebarView {
         }
         // The status emoji follows the name, where the options button never
         // covers it, and its tooltip reads the status (#681).
+        if let (None, Some(tag)) = (&row.status, row.color) {
+            item = item
+                .label_suffix(tag.dot(&theme))
+                .label_suffix_tooltip(t!("sidebar-tag-tip", color = tag.label().to_string()));
+        }
         if let Some(status) = &row.status {
             let mut tooltip = status.label();
             let until = status.until_label(
@@ -2391,11 +2638,18 @@ impl SidebarView {
             };
             let hint: Option<SharedString> = until;
             item = item
-                .label_suffix(crate::custom_status::emoji(
-                    &status.emoji,
-                    scaled(&theme, metrics::ICON_SMALL),
-                    cx,
-                ))
+                .label_suffix(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(theme.space(1.5))
+                        .child(crate::custom_status::emoji(
+                            &status.emoji,
+                            scaled(&theme, metrics::ICON_SMALL),
+                            cx,
+                        ))
+                        .when_some(row.color, |this, tag| this.child(tag.dot(&theme))),
+                )
                 .label_suffix_tooltip(tooltip)
                 .label_suffix_tooltip_view(move |_, cx| {
                     let glyph =
@@ -2468,6 +2722,7 @@ impl SidebarView {
         }
         let menu_id = row.id.clone();
         let context_id = row.id.clone();
+        let pop_out_id = row.id.clone();
         let options = sidebar_menu_action(
             element_id("sidebar.channel.options", &row.id),
             t!("sidebar-row-options", name = row.name.to_string()),
@@ -2495,6 +2750,25 @@ impl SidebarView {
                 gpui_kit::MouseButton::Right,
                 cx.listener(move |this, event: &gpui_kit::MouseDownEvent, window, cx| {
                     this.open_row_menu(&context_id, event.position, window, cx)
+                }),
+            )
+            // A middle click opens the channel in its own window, as it
+            // opens a link in a new tab in a browser. Stopping it here keeps
+            // Linux from also pasting the primary selection.
+            .on_mouse_down(gpui_kit::MouseButton::Middle, {
+                let id = row.id.clone();
+                cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.middle_down = Some(id.clone());
+                })
+            })
+            .on_mouse_up(
+                gpui_kit::MouseButton::Middle,
+                cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    if this.middle_down.take().as_ref() == Some(&pop_out_id) {
+                        cx.emit(SidebarEvent::PopOut(pop_out_id.clone()));
+                    }
                 }),
             )
             .child(item)
@@ -2654,7 +2928,17 @@ impl SidebarView {
             .gap(theme.space(1.))
             .type_style(SECTION, &theme)
             .text_color(theme.colors.sidebar_muted_foreground())
-            .on_click(cx.listener(move |this, _, _, cx| this.toggle_category(&id, cx)))
+            // Alt+click folds or opens every category at once (#1549), as
+            // Slack does with its sections.
+            .on_click(
+                cx.listener(move |this, event: &gpui_kit::ClickEvent, _, cx| {
+                    if event.modifiers().alt {
+                        this.toggle_all_categories(&id, cx)
+                    } else {
+                        this.toggle_category(&id, cx)
+                    }
+                }),
+            )
             .on_mouse_down(
                 gpui_kit::MouseButton::Right,
                 cx.listener(move |this, event: &gpui_kit::MouseDownEvent, window, cx| {

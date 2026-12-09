@@ -128,6 +128,8 @@ pub struct ThreadsView {
     loading_more: bool,
     /// A row's options, from its ⋯ button or a right click (#1014).
     row_menu: Entity<MenuState>,
+    /// The row the middle button went down on (#1565).
+    middle_down: Option<SharedString>,
     /// Whether the user saved a post, for a row menu's Save or Unsave.
     is_saved: Option<SavedLookup>,
     /// Narrows the list to threads whose channel, people or root message
@@ -136,6 +138,8 @@ pub struct ThreadsView {
     /// Each thread's searchable text, lowercased, built with the model so
     /// filtering doesn't parse every root on every frame.
     haystacks: Vec<String>,
+    /// The rows Unfollow took out and where they were, for Undo (#1571).
+    unfollowed: Vec<(usize, ThreadRow)>,
 }
 
 /// Answers whether the user saved the post with this id.
@@ -173,9 +177,11 @@ impl ThreadsView {
             scroll: gpui_kit::ScrollHandle::new(),
             loading_more: false,
             row_menu: cx.new(|cx| MenuState::new([], cx)),
+            middle_down: None,
             is_saved: None,
             filter,
             haystacks: Vec::new(),
+            unfollowed: Vec::new(),
         };
         this.set_model(model, cx);
         this
@@ -204,6 +210,23 @@ impl ThreadsView {
             .filter(|id| self.model.threads.iter().any(|row| row.id() == *id))
             .cloned();
         self.select(keep, cx);
+    }
+
+    /// Undo on "Unfollowed thread" (#1571): the row is back where it was
+    /// until the server's list follows.
+    pub fn restore(&mut self, root: &str, cx: &mut Context<Self>) {
+        let Some(at) = self.unfollowed.iter().position(|(_, row)| row.id() == root) else {
+            return;
+        };
+        let (index, row) = self.unfollowed.remove(at);
+        if self.model.threads.iter().any(|shown| shown.id() == root) {
+            return;
+        }
+        let index = index.min(self.model.threads.len());
+        self.haystacks
+            .insert(index.min(self.haystacks.len()), haystack(&row));
+        self.model.threads.insert(index, row);
+        cx.notify();
     }
 
     /// Arriving at Threads starts with no thread open, so nothing is read
@@ -716,10 +739,12 @@ impl ThreadsView {
             }
             ThreadsEvent::Unfollow(root) => {
                 if let Some(index) = self.model.threads.iter().position(|row| row.id() == root) {
-                    self.model.threads.remove(index);
+                    let row = self.model.threads.remove(index);
                     if index < self.haystacks.len() {
                         self.haystacks.remove(index);
                     }
+                    // Only the latest has an Undo.
+                    self.unfollowed = vec![(index, row)];
                 }
                 if self.selected.as_ref() == Some(root) {
                     self.selected = None;
@@ -739,6 +764,8 @@ impl ThreadsView {
         let id = row.id().clone();
         let id_for_badge = id.clone();
         let (menu_id, context_id) = (id.clone(), id.clone());
+        let (press_id, release_id) = (id.clone(), id.clone());
+        let thread_channel = row.channel_id.clone();
         let initial: String = root.author.chars().take(1).collect();
         let channel = row.thread.place().to_string();
         let replies = replies_label(&row.summary);
@@ -771,6 +798,28 @@ impl ThreadsView {
                 gpui_kit::MouseButton::Right,
                 cx.listener(move |this, event: &gpui_kit::MouseDownEvent, window, cx| {
                     this.open_row_menu(&context_id, event.position, window, cx)
+                }),
+            )
+            // A middle click opens the thread in a window of its own
+            // (#1565), as one on a sidebar row or a thread footer does;
+            // the list stays as it was and nothing is read.
+            .on_mouse_down(
+                gpui_kit::MouseButton::Middle,
+                cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.middle_down = Some(press_id.clone());
+                }),
+            )
+            .on_mouse_up(
+                gpui_kit::MouseButton::Middle,
+                cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    if this.middle_down.take().as_ref() == Some(&release_id) {
+                        cx.emit(ThreadsEvent::OpenInWindow {
+                            channel: thread_channel.clone(),
+                            root: release_id.clone(),
+                        });
+                    }
                 }),
             )
             .on_click(cx.listener(move |this, _, _, cx| this.select(Some(id.clone()), cx)))

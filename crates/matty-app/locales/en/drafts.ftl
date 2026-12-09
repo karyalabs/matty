@@ -18,12 +18,29 @@ drafts-delete = Delete
 drafts-open = Open
 drafts-send = Send
 drafts-schedule = Schedule
+drafts-move = Move…
+drafts-copy = Copy
+drafts-copied = Draft copied
+drafts-moved = Draft moved to { $channel }
+drafts-move-files = A draft with files stays where it is: files belong to their channel.
 drafts-empty = No drafts
 drafts-empty-hint = Anything you type and leave unsent waits here.
 drafts-cancel = Cancel
 drafts-delete-title = Delete draft
 drafts-delete-text = Are you sure you want to delete this draft to { $name }?
 drafts-delete-confirm = Yes, delete
+drafts-delete-all = Delete all
+drafts-deleted = { $count ->
+    [one] Draft deleted
+   *[other] { $count } drafts deleted
+}
+drafts-deleted-undo = Undo
+drafts-delete-all-title = Delete all drafts
+drafts-delete-all-text = { $count ->
+    [one] Delete your draft? You can undo this for a few seconds.
+   *[other] Delete all { $count } drafts? You can undo this for a few seconds.
+}
+drafts-delete-all-confirm = Yes, delete all
 drafts-send-title = Send message now
 drafts-send-text = Are you sure you want to send this message to { $name }?
 drafts-send-confirm = Yes, send now

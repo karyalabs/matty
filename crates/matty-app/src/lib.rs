@@ -45,6 +45,7 @@ pub mod flag;
 pub mod fonts;
 pub mod forward;
 pub mod gifs;
+pub mod held_deletes;
 pub mod hidden_users;
 pub mod i18n;
 pub mod idle;
@@ -89,6 +90,7 @@ pub mod servers;
 pub mod settings;
 pub mod sidebar;
 pub mod slash;
+pub mod source_view;
 #[cfg(not(target_family = "wasm"))]
 mod spelling;
 pub mod style;

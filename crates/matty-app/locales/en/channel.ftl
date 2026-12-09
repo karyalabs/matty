@@ -42,6 +42,11 @@ chan-delete-description = { $replies ->
         [one] It is removed for everyone in { $place }, along with its reply. This cannot be undone.
        *[other] It is removed for everyone in { $place }, along with its { $replies } replies. This cannot be undone.
     }
+chan-delete-description-undo = { $replies ->
+        [0] It is removed for everyone in { $place } after { $seconds } seconds, unless you undo it.
+        [one] It is removed for everyone in { $place }, along with its reply, after { $seconds } seconds, unless you undo it.
+       *[other] It is removed for everyone in { $place }, along with its { $replies } replies, after { $seconds } seconds, unless you undo it.
+    }
 chan-discard-label = Discard message
 chan-discard-title = Discard this message?
 chan-discard-description = It has not been sent, so nobody else has seen it. This cannot be undone.
@@ -68,6 +73,7 @@ chan-remind-custom = Custom…
 
 chan-copy-text = Copy text
 chan-copy-markdown = Copy as Markdown
+chan-copy-table = Copy table
 chan-copy-quote = Copy as quote
 chan-reach = Notifies { $names }
 chan-reach-more = Notifies { $names } and { $count } more
@@ -89,13 +95,23 @@ chan-unfollow-thread = Unfollow thread
 chan-follow-message = Follow message
 chan-unfollow-message = Unfollow message
 chan-mark-unread = Mark as unread
+chan-search-selection = Search for “{ $text }”
+chan-mark-read-to-here = Mark as read up to here
 chan-remind = Remind me
 # Remind me if nobody replies (#1525).
 nudge-menu = Remind me if no reply
 nudge-1-hour = In 1 hour
 nudge-3-hours = In 3 hours
 nudge-tomorrow = Tomorrow at 9:00
+nudge-monday = Monday at 9:00
+nudge-again = Remind me tomorrow
+nudge-send-and-remind = Send, remind me if no reply
+nudge-next-monday = Next Monday at 9:00
+nudge-marker = Waiting for a reply
+nudge-marker-tip = Reminds you if no one replies · { $when }
+nudge-marker-due = Reminds you now if no one has replied
 nudge-cancel = Cancel reply reminder
+nudge-cancelled = Reply reminder cancelled
 nudge-failed = Couldn't set a reply reminder here. Try from the channel.
 nudge-set = Reply reminder set for { $when }.
 nudge-title = No reply yet in { $channel }
@@ -105,6 +121,8 @@ chan-unsave = Unsave
 chan-pin = Pin to channel
 chan-unpin = Unpin from channel
 chan-copy-link = Copy link
+chan-copy-titled-link = Copy link with text
+chan-view-source = View source
 chan-copy-image = Copy image
 chan-copy-public-link = Copy public link
 chan-public-link-failed = Couldn't get a public link: { $error }
@@ -377,7 +395,17 @@ chan-find-newer = Newer match
 chan-find-close = Close find
 chan-find-match-case = Match case
 chan-find-whole-word = Match whole word
+chan-day-jump = { $day }: jump to a date
 chan-jump-date = Jump to date…
+chan-links-channel = Links in this channel
+chan-links-conversation = Links in this conversation
+chan-links-placeholder = Find a link in the loaded messages
+chan-links-from = { $author } · { $when }
+chan-links-jump = Jump
+chan-links-none = No links in the loaded messages
+chan-search-here-channel = Search in this channel
+chan-search-here-conversation = Search in this conversation
+chan-search-mine-here = My messages here
 chan-jump-date-title = Jump to date
 chan-jump-date-description = Pick a day to read the channel from its first message.
 chan-jump-date-looking = Looking for messages…
@@ -386,10 +414,21 @@ chan-jump-date-cancel = Cancel
 
 undo-send-sending = Sending…
 undo-send-undo = Undo
+undo-read-done = Marked { $name } as read
+undo-read-undo = Undo
+# After saving an edit to a message, with Undo to put the old text back.
+undo-edit-done = Message edited
+chan-deleting = Deleting…
+chan-deleting-undo = Undo
+chan-deleting-now = Delete now
+chan-deleting-undo-label = Undo deleting “{ $text }”
+chan-deleting-now-label = Delete “{ $text }” now
 undo-send-copied = Message taken back and copied
 undo-send-late = Too late, it was already sent
 hidden-post = Message from someone you hid
 hidden-post-show = Show
+hidden-post-message = Message you hid
+chan-hide-message = Hide message
 chan-send-as-file = Send as a file
 chan-no-file-title = Send without a file?
 chan-no-file-description = Your message mentions an attachment, but nothing is attached.
@@ -441,3 +480,6 @@ chan-mentions-pill-label = { $count ->
 chan-suggest-dnd = Do not disturb
 chan-suggest-ooo = Out of office
 chan-suggest-night = { $time } their time
+focus-mode-on = Focus mode. { $keys } brings everything back.
+focus-mode-on-plain = Focus mode. Press it again to bring everything back.
+source-title = Message source
