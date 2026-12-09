@@ -3609,9 +3609,8 @@ impl MainWindow {
             self.sidebar
                 .update(cx, |sidebar, cx| sidebar.set_peek(id, posts, cx));
         }
-        // Unsaving leaves a done mark behind; an empty set may be one not
-        // loaded yet, so it drops nothing.
-        if let Some(saved) = update.saved.filter(|saved| !saved.is_empty()) {
+        // Unsaving, here or elsewhere, leaves a done mark behind.
+        if let Some(saved) = update.saved {
             let stale = crate::saved_done::stale(&saved, cx);
             if !stale.is_empty() {
                 crate::saved_done::set(&stale, false, cx);

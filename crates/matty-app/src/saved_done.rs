@@ -22,6 +22,9 @@ pub type Save = Rc<dyn Fn(Vec<Preference>, bool, &mut App)>;
 pub struct SavedDone {
     done: Rc<HashSet<String>>,
     save: Option<Save>,
+    /// The marks came from the user's preferences, which also hold the
+    /// saved list, so an empty saved list after this is real.
+    loaded: bool,
 }
 
 impl Global for SavedDone {}
@@ -32,6 +35,7 @@ impl SavedDone {
         Self {
             done: Rc::default(),
             save: Some(save),
+            loaded: false,
         }
     }
 }
@@ -59,8 +63,9 @@ pub fn preference(post_id: &str) -> Preference {
 pub fn load(preferences: &[Preference], cx: &mut App) {
     let done = from_preferences(preferences);
     let mut marks = cx.try_global::<SavedDone>().cloned().unwrap_or_default();
-    if *marks.done != done {
+    if *marks.done != done || !marks.loaded {
         marks.done = Rc::new(done);
+        marks.loaded = true;
         cx.set_global(marks);
     }
 }
@@ -107,14 +112,16 @@ pub fn set(post_ids: &[String], done: bool, cx: &mut App) {
 
 /// The marks on posts no longer saved, which unsaving leaves behind.
 pub fn stale(saved: &HashSet<String>, cx: &App) -> Vec<String> {
-    cx.try_global::<SavedDone>().map_or_else(Vec::new, |marks| {
-        marks
-            .done
-            .iter()
-            .filter(|id| !saved.contains(*id))
-            .cloned()
-            .collect()
-    })
+    cx.try_global::<SavedDone>()
+        .filter(|marks| marks.loaded)
+        .map_or_else(Vec::new, |marks| {
+            marks
+                .done
+                .iter()
+                .filter(|id| !saved.contains(*id))
+                .cloned()
+                .collect()
+        })
 }
 
 #[cfg(test)]

@@ -5650,7 +5650,8 @@ impl RightPaneView {
             })
     }
 
-    /// Unsaves every saved message marked done, and drops the marks.
+    /// Unsaves every saved message marked done. Their marks go once the
+    /// saved list changes, so an unsave refused offline keeps them.
     fn clear_done(&mut self, cx: &mut Context<Self>) {
         let Some(RightPaneContent::Saved(posts)) = &self.content else {
             return;
@@ -5660,13 +5661,12 @@ impl RightPaneView {
             .filter(|item| crate::saved_done::done(&item.post.id, cx))
             .map(|item| item.post.id.to_string())
             .collect();
-        for post in &done {
+        for post in done {
             cx.emit(RightPaneEvent::SetSaved {
-                post: post.clone().into(),
+                post: post.into(),
                 saved: false,
             });
         }
-        crate::saved_done::set(&done, false, cx);
     }
 
     /// Done, or Undo on the Done tab, beside a saved message's Jump.
