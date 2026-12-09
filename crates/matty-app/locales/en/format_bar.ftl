@@ -12,6 +12,7 @@ format-bullets = Bulleted list
 format-numbers = Numbered list
 format-tasks = Checklist
 format-table = Table
+format-tidy-table = Tidy table
 # The header cells of an inserted table, to type over.
 format-table-column = Column
 format-preview = Preview

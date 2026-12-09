@@ -15,7 +15,15 @@ threads-mark-unread = Mark as unread
 threads-save = Save
 threads-unsave = Remove from saved
 threads-unfollow = Unfollow thread
-threads-unfollowed = Unfollowed thread
+threads-unfollowed = { $count ->
+    [one] Unfollowed thread
+   *[other] Unfollowed { $count } threads
+}
+threads-quiet-count = { $count ->
+    [one] 1 thread quiet for { $days } days
+   *[other] { $count } threads quiet for { $days } days
+}
+threads-unfollow-quiet = Unfollow them
 threads-unfollowed-undo = Undo
 threads-more-failed = Couldn't load more threads.
 threads-retry = Retry

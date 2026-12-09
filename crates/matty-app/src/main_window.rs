@@ -1085,7 +1085,13 @@ impl MainWindow {
                     ThreadsEvent::MarkAllRead => live.read_all_threads(),
                     ThreadsEvent::Unfollow(root) => {
                         live.follow_thread(root, false);
-                        this.offer_undo_unfollow(root.clone(), cx);
+                        this.offer_undo_unfollow(vec![root.clone()], cx);
+                    }
+                    ThreadsEvent::UnfollowMany(roots) => {
+                        for root in roots {
+                            live.follow_thread(root, false);
+                        }
+                        this.offer_undo_unfollow(roots.clone(), cx);
                     }
                     ThreadsEvent::LoadMore => live.load_more_threads(),
                     ThreadsEvent::Open { root, unread } => {
@@ -3542,6 +3548,22 @@ impl MainWindow {
         });
     }
 
+    fn copy_checklist(&mut self, items: &[crate::channel::ChecklistItem], cx: &mut Context<Self>) {
+        let Some(text) = crate::channel::checklist(items, |post| self.permalink(post)) else {
+            self.copy_to_clipboard(None, cx);
+            return;
+        };
+        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text));
+        self.toasts.update(cx, |toasts, cx| {
+            toasts.push(
+                "copy-link",
+                Notice::new(crate::t!("notice-checklist-copied"))
+                    .timeout(std::time::Duration::from_secs(4)),
+                cx,
+            );
+        });
+    }
+
     /// Puts a post on the clipboard as a quote with its source (#1530).
     /// Without a link (offline, say) the quote still names who and when.
     fn copy_quote(&mut self, quote: &crate::channel::QuoteCopy, cx: &mut Context<Self>) {
@@ -5745,6 +5767,7 @@ impl MainWindow {
             RightPaneEvent::CopyLink(post) => self.copy_link(post, cx),
             RightPaneEvent::CopyTitledLink { post, text } => self.copy_titled_link(post, text, cx),
             RightPaneEvent::CopyTitledLinks(links) => self.copy_titled_links(links, cx),
+            RightPaneEvent::CopyChecklist(items) => self.copy_checklist(items, cx),
             RightPaneEvent::CopyQuote(quote) => self.copy_quote(quote, cx),
             RightPaneEvent::SetSaved { post, saved } => {
                 let action = if *saved {
@@ -6169,6 +6192,7 @@ impl MainWindow {
             searching: !preview && !offline && !query.is_empty(),
             all_teams: self.live.as_ref().and_then(|live| live.search_scope()),
             query,
+            muted: Default::default(),
         };
         self.threads_open = false;
         self.drafts_open = false;
@@ -7527,20 +7551,26 @@ impl MainWindow {
 
     /// "Unfollowed thread · Undo" (#1571): the row leaves the Threads view,
     /// the only place that listed it, so Undo follows it again.
-    fn offer_undo_unfollow(&mut self, root: SharedString, cx: &mut Context<Self>) {
+    fn offer_undo_unfollow(&mut self, roots: Vec<SharedString>, cx: &mut Context<Self>) {
         let view = cx.weak_entity();
+        let count = roots.len();
         self.toasts.update(cx, |toasts, cx| {
             toasts.push(
                 "undo-unfollow",
-                Notice::new(crate::t!("threads-unfollowed"))
+                Notice::new(crate::t!("threads-unfollowed", count = count))
                     .action(crate::t!("threads-unfollowed-undo"), move |_, cx| {
-                        let root = root.clone();
+                        let roots = roots.clone();
                         view.update(cx, |this, cx| {
                             if let Some(live) = &this.live {
-                                live.follow_thread(&root, true);
+                                for root in &roots {
+                                    live.follow_thread(root, true);
+                                }
                             }
-                            this.threads
-                                .update(cx, |threads, cx| threads.restore(&root, cx));
+                            this.threads.update(cx, |threads, cx| {
+                                for root in &roots {
+                                    threads.restore(root, cx);
+                                }
+                            });
                         })
                         .ok();
                     })

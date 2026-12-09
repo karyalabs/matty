@@ -2195,6 +2195,7 @@ pub fn drafts() -> DraftsModel {
                 thread_root: None,
                 body: "Proposal for the empty states: one icon in a tinted circle, a `title` line and **one** sentence, never a paragraph. Screens in the PR.".into(),
                 updated: "Today 10:12".into(),
+                stale: false,
             },
             Draft {
                 channel_id: "general".into(),
@@ -2203,6 +2204,7 @@ pub fn drafts() -> DraftsModel {
                 thread_root: Some("p5".into()),
                 body: "Also added it to the README so nobody has to ask again.".into(),
                 updated: "Yesterday 17:03".into(),
+                stale: false,
             },
         ],
     }

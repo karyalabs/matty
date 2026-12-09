@@ -1084,6 +1084,88 @@ impl ChannelView {
         )
     }
 
+    /// In a direct message with someone in another time zone, the first
+    /// time the draft names ("3pm", "15:30") as their time, with Add,
+    /// which writes it after the time: "15:30 (10:00 for Grace)".
+    pub(super) fn time_hint(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        use crate::style::{self, TypeStyleExt as _, metrics, scaled};
+        use crate::ui::button::{Button, ButtonSize, ButtonVariant};
+        use gpui_icons::{LucideIcon, lucide};
+        use gpui_kit::{IntoElement as _, ParentElement as _, Styled as _, div};
+        let channel = self.model.as_ref()?;
+        if !matches!(channel.kind, super::ChannelKind::Direct { .. }) || self.draft_len == 0 {
+            return None;
+        }
+        let person = channel.person.as_deref().filter(|person| !person.own)?;
+        let their_zone = jiff::tz::TimeZone::get(person.time_zone.as_deref()?).ok()?;
+        let text = self.composer.read(cx).value(cx);
+        let (range, minutes) = find_time(&text)?;
+        let now = crate::clock::now();
+        let (theirs, days) = their_time(&now, minutes, &their_zone)?;
+        let clock = crate::settings::ClockFormat::current(cx);
+        let name = person.display_name.to_string();
+        let their_text = match days {
+            0 => clock.format(theirs).to_string(),
+            1 => crate::t!(
+                "chan-time-next-day",
+                time = clock.format(theirs).to_string()
+            )
+            .to_string(),
+            _ => crate::t!(
+                "chan-time-day-before",
+                time = clock.format(theirs).to_string()
+            )
+            .to_string(),
+        };
+        let added = crate::t!(
+            "chan-time-added",
+            time = their_text.clone(),
+            name = name.clone()
+        );
+        let line = crate::t!(
+            "chan-time-hint",
+            mine = clock.format(minutes).to_string(),
+            theirs = their_text,
+            name = name
+        );
+        let theme = crate::ui::UiTheme::read(cx);
+        let composer = self.composer.clone();
+        let at = range.end;
+        Some(
+            div()
+                .pb(theme.space(1.5))
+                .flex()
+                .items_center()
+                .gap(theme.space(1.5))
+                .type_style(style::META, theme)
+                .text_color(theme.colors.muted_foreground)
+                .child(
+                    lucide(LucideIcon::Clock)
+                        .size(scaled(theme, metrics::ICON_TINY))
+                        .text_color(theme.colors.muted_foreground),
+                )
+                .child(div().min_w_0().truncate().child(line))
+                .child(
+                    Button::new("composer.time-hint.add")
+                        .variant(ButtonVariant::Link)
+                        .size(ButtonSize::Xs)
+                        .label(crate::t!("chan-time-add"))
+                        .on_click(move |_, window, cx| {
+                            let added = format!(" ({added})"); // i18n-ignore
+                            composer.update(cx, |composer, cx| {
+                                composer.input().update(cx, |input, cx| {
+                                    input.set_selected_range(at..at, cx);
+                                    input.replace(added.clone(), window, cx);
+                                    let end = at + added.len();
+                                    input.set_selected_range(end..end, cx);
+                                });
+                            });
+                        }),
+                )
+                .into_any_element(),
+        )
+    }
+
     /// The person a direct message would wait for (#1641): its other
     /// person, while they are not online.
     fn awaited_reader(&self) -> Option<&crate::profile::UserProfile> {
@@ -1297,8 +1379,146 @@ impl ChannelView {
     }
 }
 
+/// The first time of day `text` names, as minutes after midnight, and
+/// where it is: "15:30", "9:05 am", "3pm", "3 PM". A time already followed
+/// by a bracket (one Add wrote) is skipped, as are times inside numbers
+/// such as "12:30:45" or "v1:20".
+pub(super) fn find_time(text: &str) -> Option<(std::ops::Range<usize>, u16)> {
+    let bytes = text.as_bytes();
+    let mut at = 0;
+    while at < bytes.len() {
+        let start = at;
+        let boundary = start == 0
+            || !(bytes[start - 1].is_ascii_alphanumeric()
+                || bytes[start - 1] == b':'
+                || bytes[start - 1] == b'.');
+        if !boundary || !bytes[start].is_ascii_digit() {
+            at += 1;
+            continue;
+        }
+        let digits = |from: usize| {
+            bytes[from..]
+                .iter()
+                .take_while(|b| b.is_ascii_digit())
+                .count()
+        };
+        let hour_len = digits(start);
+        let mut end = start + hour_len;
+        let hour: u16 = text[start..end].parse().ok()?;
+        let mut minute = None;
+        if hour_len <= 2 && bytes.get(end) == Some(&b':') && digits(end + 1) == 2 {
+            minute = text[end + 1..end + 3].parse::<u16>().ok();
+            end += 3;
+        }
+        let after_number = end;
+        let mut probe = end;
+        if bytes.get(probe) == Some(&b' ') {
+            probe += 1;
+        }
+        let meridiem = text
+            .get(probe..probe + 2)
+            .map(str::to_ascii_lowercase)
+            .filter(|word| word == "am" || word == "pm")
+            .filter(|_| {
+                bytes
+                    .get(probe + 2)
+                    .is_none_or(|next| !next.is_ascii_alphanumeric())
+            });
+        if meridiem.is_some() {
+            end = probe + 2;
+        }
+        let clean_end = bytes
+            .get(after_number)
+            .is_none_or(|next| !(next.is_ascii_digit() || *next == b':'));
+        let valid = hour_len <= 2
+            && clean_end
+            && match (&meridiem, minute) {
+                (Some(_), minute) => (1..=12).contains(&hour) && minute.is_none_or(|m| m < 60),
+                (None, Some(m)) => hour < 24 && m < 60,
+                (None, None) => false,
+            };
+        if valid {
+            let rest = text[end..].trim_start_matches(' ');
+            if rest.starts_with('(') {
+                // Already given in their time: skip the bracket too.
+                let close = text.len() - rest.len() + rest.find(')').unwrap_or(rest.len());
+                at = close.max(end);
+                continue;
+            }
+            {
+                let mut hour = hour % 24;
+                match meridiem.as_deref() {
+                    Some("pm") if hour < 12 => hour += 12,
+                    Some("am") if hour == 12 => hour = 0,
+                    _ => {}
+                }
+                return Some((start..end, hour * 60 + minute.unwrap_or(0)));
+            }
+        }
+        at = end.max(start + 1);
+    }
+    None
+}
+
+/// `minutes` after midnight today where `now` is, as the time in `zone`,
+/// and whether that falls on their next day (1), the day before (-1) or
+/// the same day (0). `None` when the zones agree.
+pub(super) fn their_time(
+    now: &jiff::Zoned,
+    minutes: u16,
+    zone: &jiff::tz::TimeZone,
+) -> Option<(u16, i8)> {
+    let mine = now
+        .date()
+        .at((minutes / 60) as i8, (minutes % 60) as i8, 0, 0)
+        .to_zoned(now.time_zone().clone())
+        .ok()?;
+    let theirs = mine.with_time_zone(zone.clone());
+    if theirs.offset() == mine.offset() {
+        return None;
+    }
+    let days = match theirs.date().cmp(&mine.date()) {
+        std::cmp::Ordering::Greater => 1,
+        std::cmp::Ordering::Less => -1,
+        std::cmp::Ordering::Equal => 0,
+    };
+    Some((theirs.hour() as u16 * 60 + theirs.minute() as u16, days))
+}
+
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn find_time_reads_the_common_ways_of_writing_a_time() {
+        let minutes = |text: &str| find_time(text).map(|(_, minutes)| minutes);
+        assert_eq!(minutes("call at 15:30?"), Some(15 * 60 + 30));
+        assert_eq!(minutes("3pm works"), Some(15 * 60));
+        assert_eq!(minutes("how about 9:05 AM"), Some(9 * 60 + 5));
+        assert_eq!(minutes("12 am sharp"), Some(0));
+        assert_eq!(minutes("12pm lunch"), Some(12 * 60));
+        assert_eq!(minutes("v1:20 and 12:30:45 and 25:00 and 3 apples"), None);
+        assert_eq!(minutes("15:30 (10:00 for Grace)"), None);
+        let (range, _) = find_time("meet 3 pm then").unwrap();
+        assert_eq!(&"meet 3 pm then"[range], "3 pm");
+    }
+
+    #[test]
+    fn their_time_converts_today_and_names_the_day() {
+        let kolkata = jiff::tz::TimeZone::get("Asia/Kolkata").unwrap();
+        let new_york = jiff::tz::TimeZone::get("America/New_York").unwrap();
+        let now = jiff::civil::date(2026, 12, 9)
+            .at(9, 0, 0, 0)
+            .to_zoned(kolkata.clone())
+            .unwrap();
+        // 15:30 in Kolkata is 05:00 in New York (UTC-5 in December).
+        assert_eq!(their_time(&now, 15 * 60 + 30, &new_york), Some((5 * 60, 0)));
+        // 08:00 in Kolkata is 21:30 the day before in New York.
+        assert_eq!(
+            their_time(&now, 8 * 60, &new_york),
+            Some((21 * 60 + 30, -1))
+        );
+        assert_eq!(their_time(&now, 8 * 60, &kolkata), None);
+    }
 
     #[test]
     fn secrets_are_caught_in_code_too() {

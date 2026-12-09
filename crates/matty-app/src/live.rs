@@ -3237,8 +3237,19 @@ impl Live {
                     }
                 })
                 .collect(),
+            muted: Default::default(),
         };
         self.fill_listed(&mut model.results);
+        model.muted = model
+            .results
+            .iter()
+            .map(|item| item.channel_id.clone())
+            .filter(|channel_id| {
+                self.row_on_any_team(channel_id)
+                    .0
+                    .is_some_and(|row| row.muted)
+            })
+            .collect();
         Some(model)
     }
 

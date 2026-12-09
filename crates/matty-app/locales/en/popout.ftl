@@ -20,6 +20,7 @@ popout-search = Search results for “{ $query }”
 
 notice-link-copied = Link copied
 notice-links-copied = Links copied
+notice-checklist-copied = Checklist copied
 notice-id-copied = Channel ID copied
 notice-no-own-message = You haven't posted in this channel
 notice-no-own-message-loaded = None of your messages are loaded here yet. Scroll up to load older ones.

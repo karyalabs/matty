@@ -33,6 +33,18 @@ pub struct Draft {
     pub body: SharedString,
     /// When it was last edited ("Today 10:12", "Yesterday 16:40").
     pub updated: SharedString,
+    /// Untouched for [`STALE_DAYS`] and with no files: what "Delete old"
+    /// clears. A draft being typed is fresh, so the open composer's never is.
+    pub stale: bool,
+}
+
+/// How long a draft sits untouched before "Delete old" offers to clear it.
+pub const STALE_DAYS: i64 = 30;
+
+/// Whether a draft last edited at `update_at` (ms) is old enough at `now`
+/// (ms) for "Delete old". A draft with no time is never old.
+pub fn is_stale(update_at: i64, now: i64) -> bool {
+    update_at > 0 && now - update_at >= STALE_DAYS * 24 * 60 * 60 * 1000
 }
 
 /// The user's drafts, newest first.
@@ -94,6 +106,8 @@ enum Confirm {
     Delete(Draft),
     /// "Delete all" (#1564): every draft the list shows.
     DeleteAll,
+    /// "Delete old": every stale draft.
+    DeleteOld,
 }
 
 impl EventEmitter<DraftsEvent> for DraftsView {}
@@ -225,6 +239,16 @@ impl DraftsView {
                 }
                 cx.notify();
             }
+            Confirm::DeleteOld => {
+                let (old, kept) = std::mem::take(&mut self.model.drafts)
+                    .into_iter()
+                    .partition(|draft| draft.stale);
+                self.model.drafts = kept;
+                for draft in old {
+                    cx.emit(DraftsEvent::Delete(draft));
+                }
+                cx.notify();
+            }
         }
     }
 
@@ -239,6 +263,15 @@ impl DraftsView {
                 t!("drafts-delete-all-confirm"),
                 ButtonVariant::Destructive,
             ),
+            Some(Confirm::DeleteOld) => {
+                let count = self.model.drafts.iter().filter(|draft| draft.stale).count();
+                (
+                    t!("drafts-delete-old-title"),
+                    t!("drafts-delete-old-text", count = count, days = STALE_DAYS),
+                    t!("drafts-delete-old-confirm", count = count),
+                    ButtonVariant::Destructive,
+                )
+            }
             Some(Confirm::Send(draft)) => (
                 t!("drafts-send-title"),
                 t!("drafts-send-text", name = name(draft)),
@@ -360,17 +393,34 @@ impl DraftsView {
                     .child(tabs)
             }))
             .when(count > 0 && !self.scheduled_tab, |header| {
+                let stale = self.model.drafts.iter().filter(|draft| draft.stale).count();
                 header.child(
-                    crate::chrome::exclude_from_drag(div()).ml_auto().child(
-                        Button::new("drafts.delete-all")
-                            .variant(ButtonVariant::Ghost)
-                            .size(ButtonSize::Sm)
-                            .label(t!("drafts-delete-all"))
-                            .text_color(theme.colors.destructive)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.ask(Confirm::DeleteAll, window, cx);
-                            })),
-                    ),
+                    crate::chrome::exclude_from_drag(div())
+                        .ml_auto()
+                        .flex()
+                        .items_center()
+                        .gap(theme.space(1.))
+                        .when(stale > 0, |buttons| {
+                            buttons.child(
+                                Button::new("drafts.delete-old")
+                                    .variant(ButtonVariant::Ghost)
+                                    .size(ButtonSize::Sm)
+                                    .label(t!("drafts-delete-old", count = stale))
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.ask(Confirm::DeleteOld, window, cx);
+                                    })),
+                            )
+                        })
+                        .child(
+                            Button::new("drafts.delete-all")
+                                .variant(ButtonVariant::Ghost)
+                                .size(ButtonSize::Sm)
+                                .label(t!("drafts-delete-all"))
+                                .text_color(theme.colors.destructive)
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.ask(Confirm::DeleteAll, window, cx);
+                                })),
+                        ),
                 )
             })
     }
@@ -654,9 +704,19 @@ mod tests {
             thread_root: None,
             body: "Bring **seed trays** on Friday".into(),
             updated: "now".into(),
+            stale: false,
         };
         assert!(draft_matches(&draft, "seed"));
         assert!(draft_matches(&draft, "garden friday"));
         assert!(!draft_matches(&draft, "garden monday"));
+    }
+
+    #[test]
+    fn a_draft_is_old_after_thirty_days() {
+        let day = 24 * 60 * 60 * 1000;
+        let now = 1_000 * day;
+        assert!(is_stale(now - 30 * day, now));
+        assert!(!is_stale(now - 29 * day, now));
+        assert!(!is_stale(0, now));
     }
 }

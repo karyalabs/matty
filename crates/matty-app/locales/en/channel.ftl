@@ -284,6 +284,11 @@ chan-dm-dnd = { $name } is set to Do Not Disturb
 # The person has an automatic out of office reply on.
 chan-dm-ooo = { $name } is out of office
 chan-dm-late = The time for { $name } is { $time }
+chan-time-hint = { $mine } your time is { $theirs } for { $name }
+chan-time-add = Add
+chan-time-added = { $time } for { $name }
+chan-time-next-day = { $time } the next day
+chan-time-day-before = { $time } the day before
 chan-mention-here = Everyone online here
 chan-mention-channel = Everyone in the channel
 # Headings in the @ suggestions, as Mattermost groups them.

@@ -119,7 +119,8 @@ fn table_at(value: &str, at: usize, column: &str) -> (String, Range<usize>) {
 }
 
 /// Puts a table skeleton at the composer's caret, its first header cell
-/// selected.
+/// selected. With the caret in a table already, tidies that table instead
+/// (see [`tidy_table`]).
 pub(crate) fn insert_table(
     composer: &mut ComposerState,
     window: &mut Window,
@@ -127,6 +128,16 @@ pub(crate) fn insert_table(
 ) {
     let value = composer.value(cx);
     let at = composer.selection(cx).end;
+    if let Some((range, text, caret)) = tidy_table(&value, at) {
+        if value[range.clone()] != text {
+            composer.input().update(cx, |input, cx| {
+                input.set_selected_range(range, cx);
+                input.replace(text, window, cx);
+                input.set_selected_range(caret..caret, cx);
+            });
+        }
+        return;
+    }
     let (text, cell) = table_at(&value, at, &t!("format-table-column"));
     composer.input().update(cx, |input, cx| {
         input.set_selected_range(at..at, cx);
@@ -1067,6 +1078,180 @@ fn table_cells(line: &str, offset: usize) -> Vec<Range<usize>> {
     pipes.windows(2).map(|pair| pair[0] + 1..pair[1]).collect()
 }
 
+/// The Markdown table around `caret`: its lines as (start, text), from
+/// the first to the last row, and which of them holds the caret. `None`
+/// outside a table or inside code.
+fn table_around(value: &str, caret: usize) -> Option<(Vec<(usize, &str)>, usize)> {
+    if in_code(value, caret) {
+        return None;
+    }
+    let mut start = 0;
+    let rows: Vec<(usize, &str)> = value
+        .split('\n')
+        .map(|line| {
+            let row = (start, line);
+            start += line.len() + 1;
+            row
+        })
+        .collect();
+    let here = rows.iter().rposition(|(start, _)| *start <= caret)?;
+    let is_row = |line: &str| line.trim_start().starts_with('|');
+    if !is_row(rows[here].1) {
+        return None;
+    }
+    let first = rows[..here]
+        .iter()
+        .rposition(|(_, line)| !is_row(line))
+        .map_or(0, |index| index + 1);
+    let last = rows[here..]
+        .iter()
+        .position(|(_, line)| !is_row(line))
+        .map_or(rows.len(), |index| here + index)
+        - 1;
+    // A lone line of pipes is not a table.
+    if first == last {
+        return None;
+    }
+    Some((rows[first..=last].to_vec(), here - first))
+}
+
+/// Whether table row `line` is the delimiter row (`| --- | :-: |`).
+fn is_delimiter(line: &str) -> bool {
+    let cells = table_cells(line, 0);
+    !cells.is_empty()
+        && cells.iter().all(|cell| {
+            let cell = line[cell.clone()].trim();
+            !cell.is_empty() && cell.trim_matches(':').chars().all(|c| c == '-')
+        })
+}
+
+/// The table around `caret`, its pipes lined up: every row given as many
+/// cells as the widest, each column padded to its longest cell, and a
+/// delimiter row added under the header when missing or fixed when short.
+/// Alignment colons stay. Returns the table's span in `value`, its tidy
+/// text, and where the caret goes: the same cell, at the same place in its
+/// text. `None` outside a table or inside code.
+pub(crate) fn tidy_table(value: &str, caret: usize) -> Option<(Range<usize>, String, usize)> {
+    let (rows, here) = table_around(value, caret)?;
+    let span = rows[0].0..rows[rows.len() - 1].0 + rows[rows.len() - 1].1.len();
+    // Each row's cells, trimmed, and where the caret sits: (row, cell,
+    // offset into the cell's text).
+    let mut at = None;
+    let mut cells: Vec<Vec<String>> = Vec::new();
+    for (index, (start, line)) in rows.iter().enumerate() {
+        let mut row = Vec::new();
+        let mut ranges = table_cells(line, *start);
+        // A last cell left open (`| a | b`) is still a cell.
+        let end = start + line.trim_end().len();
+        let opened = ranges
+            .last()
+            .map_or(start + line.find('|').unwrap_or(0) + 1, |cell| cell.end + 1);
+        if opened < end {
+            ranges.push(opened..end);
+        }
+        for (column, range) in ranges.iter().enumerate() {
+            let raw = &value[range.clone()];
+            let lead = raw.len() - raw.trim_start().len();
+            let text = raw.trim();
+            if index == here && range.start <= caret && caret <= range.end {
+                let offset = caret.saturating_sub(range.start + lead).min(text.len());
+                let offset = (0..=offset)
+                    .rev()
+                    .find(|at| text.is_char_boundary(*at))
+                    .unwrap_or(0);
+                at = Some((index, column, offset));
+            }
+            row.push(text.to_string());
+        }
+        cells.push(row);
+    }
+    let columns = cells.iter().map(Vec::len).max()?.max(1);
+    let has_delimiter = rows.get(1).is_some_and(|(_, line)| is_delimiter(line));
+    let alignments: Vec<(bool, bool)> = (0..columns)
+        .map(|column| {
+            let cell = has_delimiter
+                .then(|| cells[1].get(column))
+                .flatten()
+                .map_or("", String::as_str);
+            (cell.starts_with(':'), cell.len() > 1 && cell.ends_with(':'))
+        })
+        .collect();
+    let body: Vec<(usize, &Vec<String>)> = cells
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| !(has_delimiter && *index == 1))
+        .collect();
+    let widths: Vec<usize> = (0..columns)
+        .map(|column| {
+            body.iter()
+                .filter_map(|(_, row)| row.get(column))
+                .map(|cell| cell.chars().count())
+                .max()
+                .unwrap_or(0)
+                .max(3)
+        })
+        .collect();
+    let render = |row: &[String]| -> (String, Vec<usize>) {
+        let mut line = String::from("|");
+        let mut starts = Vec::new();
+        for (column, width) in widths.iter().enumerate() {
+            let cell = row.get(column).map_or("", String::as_str);
+            line.push(' ');
+            starts.push(line.len());
+            line.push_str(cell);
+            line.push_str(&" ".repeat(width - cell.chars().count()));
+            line.push_str(" |");
+        }
+        (line, starts)
+    };
+    let delimiter = {
+        let mut line = String::from("|");
+        for (width, (left, right)) in widths.iter().zip(&alignments) {
+            let dashes = width - usize::from(*left) - usize::from(*right);
+            line.push(' ');
+            if *left {
+                line.push(':');
+            }
+            line.push_str(&"-".repeat(dashes));
+            if *right {
+                line.push(':');
+            }
+            line.push_str(" |");
+        }
+        line
+    };
+    let mut text = String::new();
+    let mut new_caret = None;
+    for (index, row) in cells.iter().enumerate() {
+        if index == 1 && has_delimiter {
+            text.push('\n');
+            text.push_str(&delimiter);
+            continue;
+        }
+        if index > 0 {
+            text.push('\n');
+        }
+        let (line, starts) = render(row);
+        match at {
+            Some((caret_row, column, offset)) if caret_row == index => {
+                new_caret = starts
+                    .get(column)
+                    .map(|start| span.start + text.len() + start + offset);
+            }
+            // Past the row's last pipe: the end of the same row.
+            None if index == here => new_caret = Some(span.start + text.len() + line.len()),
+            _ => {}
+        }
+        text.push_str(&line);
+        if index == 0 && !has_delimiter {
+            text.push('\n');
+            text.push_str(&delimiter);
+        }
+    }
+    let caret = new_caret.unwrap_or(span.start + text.len());
+    Some((span, text, caret))
+}
+
 /// A new table row: where it goes and its text.
 type RowInsert = (usize, String);
 
@@ -1296,6 +1481,11 @@ pub(crate) fn format_row(
     if !SettingsStore::global(cx).read(cx).get().format_bar {
         return None;
     }
+    // In a table, Table tidies it instead, and says so.
+    let in_table = {
+        let composer = composer.read(cx);
+        tidy_table(&composer.value(cx), composer.selection(cx).end).is_some()
+    };
     let theme = UiTheme::read(cx).clone();
     let inline = |before: &'static str, after: &'static str| {
         move |composer: &mut ComposerState, window: &mut Window, cx: &mut Context<_>| {
@@ -1391,7 +1581,11 @@ pub(crate) fn format_row(
             ))
             .child(format_button(
                 "composer.format.table",
-                t!("format-table"),
+                if in_table {
+                    t!("format-tidy-table")
+                } else {
+                    t!("format-table")
+                },
                 "",
                 LucideIcon::Table,
                 composer,
@@ -1479,6 +1673,46 @@ pub(crate) fn toggle_format_bar(cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::indent_lines;
+
+    #[test]
+    fn tidy_table_lines_up_pipes_and_keeps_the_caret_in_its_cell() {
+        let value = "Plan:\n\n|Name|Role|\n|-|:-:|\n| Ada | engineer|\n|Grace|admiral\n\nThanks";
+        let caret = value.find("engineer").unwrap() + 3;
+        let (range, text, after) = tidy_table(value, caret).unwrap();
+        assert_eq!(
+            text,
+            "| Name  | Role     |\n\
+             | ----- | :------: |\n\
+             | Ada   | engineer |\n\
+             | Grace | admiral  |"
+        );
+        assert_eq!(
+            &value[range.clone()],
+            "|Name|Role|\n|-|:-:|\n| Ada | engineer|\n|Grace|admiral"
+        );
+        let tidied = format!("{}{}{}", &value[..range.start], text, &value[range.end..]);
+        assert_eq!(&tidied[after - 3..after + 5], "engineer");
+        // Tidy is idempotent.
+        let (_, again, _) = tidy_table(&tidied, after).unwrap();
+        assert_eq!(again, text);
+    }
+
+    #[test]
+    fn tidy_table_adds_a_missing_delimiter_and_pads_short_rows() {
+        let value = "| a | b | c |\n| 1 |";
+        let (_, text, _) = tidy_table(value, 1).unwrap();
+        assert_eq!(
+            text,
+            "| a   | b   | c   |\n| --- | --- | --- |\n| 1   |     |     |"
+        );
+        // Past a row's last pipe the caret stays at the end of that row.
+        let value = "|a|b|\n|-|-|\n|1|2|";
+        let (_, text, after) = tidy_table(value, 5).unwrap();
+        assert_eq!(after, "| a   | b   |".len());
+        assert!(text.starts_with("| a   | b   |\n"));
+        assert_eq!(tidy_table("no table here", 3), None);
+        assert_eq!(tidy_table("```\n| a |\n| b |\n```", 6), None);
+    }
 
     #[test]
     fn checklist_marks_lines_and_turns_bullets_into_tasks() {

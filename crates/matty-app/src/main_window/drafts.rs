@@ -379,6 +379,7 @@ impl MainWindow {
         let zone = crate::clock::zone();
         let now = crate::clock::now();
         let today = now.date();
+        let now_ms = now.timestamp().as_millisecond();
         let drafts = all
             .into_iter()
             .filter_map(|(key, kept)| {
@@ -389,6 +390,8 @@ impl MainWindow {
                         | crate::sidebar::ChannelKind::Group { .. }
                 );
                 let (minutes, day, _) = crate::transcript::when(kept.update_at, &zone, today);
+                let stale =
+                    kept.uploads.is_empty() && crate::drafts::is_stale(kept.update_at, now_ms);
                 let thread_root = key.is_thread().then_some(key.root_id);
                 Some(Draft {
                     channel_id: key.channel_id,
@@ -399,6 +402,7 @@ impl MainWindow {
                     // As Mattermost's Drafts says it: "6 days ago".
                     updated: crate::threads::ago(kept.update_at, &now)
                         .unwrap_or_else(|| format!("{day} {}", clock.format(minutes)).into()),
+                    stale,
                 })
             })
             .collect::<Vec<_>>();
