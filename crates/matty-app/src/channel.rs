@@ -2053,7 +2053,7 @@ pub struct ChannelView {
     /// The open channel's place to go back to, once its post is loaded.
     restore_position: Option<(SharedString, Pixels)>,
     /// Find in channel's bar, while open.
-    find: Option<find::FindBar>,
+    find: Option<crate::find_bar::FindBar>,
     /// Redraws revealed burn-on-read posts' countdowns.
     burn_ticker: crate::burn::Ticker,
     /// The messages, drawn as a view of their own so that typing, which
@@ -8293,7 +8293,7 @@ impl Render for ChannelView {
             }))
             .on_action(cx.listener(|this, _: &MarkChannelRead, window, cx| {
                 if this.find.is_some() {
-                    this.close_find(window, cx);
+                    crate::find_bar::FindHost::close_find(this, window, cx);
                 } else if this.editing.is_some() {
                     this.cancel_edit(window, cx);
                 } else if this.selection.is_some() {

@@ -40,6 +40,7 @@ pub mod emoji_manager;
 pub mod fd_limit;
 pub mod file_preview;
 pub mod file_rename;
+pub mod find_bar;
 pub mod flag;
 pub mod fonts;
 pub mod forward;

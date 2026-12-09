@@ -876,6 +876,8 @@ pub struct RightPaneView {
     held_reply: Option<SharedString>,
     /// Renames a tray file (#1497).
     file_rename: Entity<crate::file_rename::FileRename>,
+    /// Find in thread (#1498).
+    find: Option<crate::find_bar::FindBar>,
     /// The reply a notification opened the thread at, tinted for a few
     /// seconds as the channel tints a permalink's post (#141).
     permalink: Option<SharedString>,
@@ -1602,6 +1604,7 @@ impl RightPaneView {
             no_attachment: DialogHandle::new(false),
             held_reply: None,
             file_rename,
+            find: None,
             permalink: None,
             popped_out: false,
             action_menus: Default::default(),
@@ -2826,6 +2829,7 @@ impl RightPaneView {
             _ => false,
         };
         if !same_thread {
+            self.find = None;
             self.link = Default::default();
             self._link_task = None;
             self.editing = None;
@@ -2989,6 +2993,9 @@ impl RightPaneView {
                 list.append(newer, cx);
             }
         });
+        if self.find.is_some() {
+            self.permalink = crate::find_bar::refresh(self);
+        }
         self.apply_pending_jump(cx);
         cx.notify();
     }
@@ -4303,6 +4310,7 @@ impl RightPaneView {
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
                 this.add_sources(paths.paths().iter().cloned().map(UploadSource::Path), cx)
             }))
+            .children(crate::find_bar::bar(self, "pane", cx))
             .child(div().flex_1().min_h_0().child(transcript))
             .map(|pane| match &thread.closed {
                 // An archived channel, or a deactivated person's direct
@@ -6296,7 +6304,21 @@ impl Render for RightPaneView {
             )
             .key_context(actions::RIGHT_PANE)
             .track_focus(&self.focus)
-            .on_action(cx.listener(|_, _: &CloseRightPane, _, cx| cx.emit(RightPaneEvent::Close)))
+            // Escape closes find in the thread before the pane.
+            .on_action(cx.listener(|this, _: &CloseRightPane, window, cx| {
+                if this.find.is_some() {
+                    crate::find_bar::FindHost::close_find(this, window, cx);
+                } else {
+                    cx.emit(RightPaneEvent::Close)
+                }
+            }))
+            .on_action(cx.listener(|this, _: &actions::FindInChannel, window, cx| {
+                if matches!(this.content, Some(RightPaneContent::Thread(_))) {
+                    crate::find_bar::open(this, window, cx);
+                } else {
+                    cx.propagate();
+                }
+            }))
             .size_full()
             .min_w_0()
             .flex()
@@ -6524,6 +6546,80 @@ fn archived_note(
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(RightPaneEvent::Unarchive))),
             )
         })
+}
+
+impl crate::find_bar::FindHost for RightPaneView {
+    fn find(&self) -> Option<&crate::find_bar::FindBar> {
+        self.find.as_ref()
+    }
+
+    fn find_mut(&mut self) -> Option<&mut crate::find_bar::FindBar> {
+        self.find.as_mut()
+    }
+
+    fn set_find(&mut self, find: Option<crate::find_bar::FindBar>) {
+        self.find = find;
+    }
+
+    /// The thread's posts the reader can read, root first.
+    fn find_matches(&self, query: &str) -> Vec<SharedString> {
+        let Some(RightPaneContent::Thread(thread)) = &self.content else {
+            return Vec::new();
+        };
+        crate::find_bar::matching(
+            std::iter::once(&thread.root)
+                .chain(thread.replies.iter())
+                .filter(|post| {
+                    !matches!(
+                        post.kind,
+                        PostKind::System { .. } | PostKind::Unsupported(_)
+                    ) && post.burn != Some(crate::channel::Burn::Concealed)
+                })
+                .map(|post| (&post.id, post.body.as_ref()))
+                .collect::<Vec<_>>()
+                .into_iter(),
+            query,
+        )
+    }
+
+    fn show_find_match(&mut self, cx: &mut Context<Self>) {
+        let post = self.find.as_ref().and_then(|find| find.shown().cloned());
+        let row = match (&self.content, &post) {
+            (Some(RightPaneContent::Thread(thread)), Some(post)) => {
+                if thread.root.id == *post {
+                    Some(0)
+                } else {
+                    thread
+                        .replies
+                        .iter()
+                        .position(|reply| reply.id == *post)
+                        .map(|index| index + THREAD_HEAD)
+                }
+            }
+            _ => None,
+        };
+        match row {
+            Some(row) => {
+                self.list
+                    .update(cx, |list, cx| list.scroll_to_item(row, cx));
+                // Tinted for as long as it is the match shown.
+                self.permalink = post;
+                self._permalink_task = None;
+            }
+            None => self.permalink = None,
+        }
+        cx.notify();
+    }
+
+    /// Closes the find bar and goes back to the reply box.
+    fn close_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.find.take().is_some() {
+            self.permalink = None;
+            self.composer
+                .update(cx, |composer, cx| composer.focus(window, cx));
+            cx.notify();
+        }
+    }
 }
 
 #[cfg(test)]
