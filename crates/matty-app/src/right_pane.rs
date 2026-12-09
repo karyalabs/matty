@@ -840,6 +840,11 @@ pub struct RightPaneView {
     /// The pane changed listings; the next frame, which has the window,
     /// empties `list_filter`.
     clear_list_filter: bool,
+    /// Which listing `list_filter` was typed for.
+    list_filter_for: Option<SharedString>,
+    /// Each listed post's lowercased searchable text, by post id, made once
+    /// per listing rather than every frame.
+    listed_text: std::collections::HashMap<SharedString, String>,
     /// The channel whose member list shows each person's role menu, after
     /// Manage in Channel info, as Mattermost's members pane has it.
     managing_members: Option<SharedString>,
@@ -1633,6 +1638,8 @@ impl RightPaneView {
             member_filter_channel: SharedString::default(),
             list_filter,
             clear_list_filter: false,
+            list_filter_for: None,
+            listed_text: std::collections::HashMap::new(),
             managing_members: None,
             back: None,
             loading: false,
@@ -2953,18 +2960,31 @@ impl RightPaneView {
         if !matches!(content, None | Some(RightPaneContent::Thread(_))) {
             self.focus_reply = false;
         }
-        let same_listing = match (&self.content, &content) {
-            (Some(RightPaneContent::Saved(_)), Some(RightPaneContent::Saved(_))) => true,
-            (
-                Some(RightPaneContent::Pinned {
-                    channel_name: was, ..
-                }),
-                Some(RightPaneContent::Pinned { channel_name, .. }),
-            ) => was == channel_name,
-            _ => false,
+        // The filter belongs to one listing: a thread opened from it and
+        // Back keep it, another listing empties it.
+        let listing_key = match &content {
+            Some(RightPaneContent::Saved(_)) => Some(SharedString::from("saved")),
+            Some(RightPaneContent::Pinned { channel_name, .. }) => {
+                Some(format!("pinned:{channel_name}").into())
+            }
+            _ => None,
         };
-        if !same_listing {
+        if content.is_none() {
+            self.list_filter_for = None;
+        }
+        if let Some(key) = listing_key
+            && self.list_filter_for.as_ref() != Some(&key)
+        {
             self.clear_list_filter = true;
+            self.list_filter_for = Some(key);
+        }
+        if let Some(RightPaneContent::Saved(posts) | RightPaneContent::Pinned { posts, .. }) =
+            &content
+        {
+            self.listed_text = posts
+                .iter()
+                .map(|item| (item.post.id.clone(), listed_text(item)))
+                .collect();
         }
         self.content = content;
         self.selection = None;
@@ -5131,7 +5151,17 @@ impl RightPaneView {
         }
         let shown = posts
             .iter()
-            .filter(|item| listed_matches(item, &query))
+            .filter(|item| {
+                let made;
+                let text = match self.listed_text.get(&item.post.id) {
+                    Some(text) => text,
+                    None => {
+                        made = listed_text(item);
+                        &made
+                    }
+                };
+                listed_matches(text, &query)
+            })
             .cloned()
             .collect();
         (shown, true)
@@ -5146,7 +5176,9 @@ impl RightPaneView {
         cx: &mut Context<Self>,
     ) -> gpui_kit::AnyElement {
         let theme = UiTheme::read(cx).clone();
-        if items.is_empty() && self.loading {
+        // A filter that matches nothing says so, loading or offline.
+        let filtered = empty.0 == LucideIcon::Funnel;
+        if items.is_empty() && self.loading && !filtered {
             return div()
                 .flex_1()
                 .px(theme.space(4.))
@@ -5156,7 +5188,7 @@ impl RightPaneView {
                 .child(t!("pane-loading"))
                 .into_any_element();
         }
-        if items.is_empty() && self.offline {
+        if items.is_empty() && self.offline && !filtered {
             let (title, text) = crate::offline::pane_empty(id.rsplit('.').next().unwrap_or(id));
             return style::centered_empty(LucideIcon::WifiOff, title, text, cx).into_any_element();
         }
@@ -6459,18 +6491,21 @@ fn filter_empty() -> (LucideIcon, SharedString, SharedString) {
     )
 }
 
-/// Whether a listed post holds every word of `query` (lowercased) in its
-/// text, author or channel (#1511). A concealed burn-on-read post's text
-/// stays out, as in Find.
-fn listed_matches(item: &ListedPost, query: &str) -> bool {
+/// A listed post's text, author and channel, lowercased, for the filter
+/// (#1511). A concealed burn-on-read post's text stays out, as in Find.
+fn listed_text(item: &ListedPost) -> String {
     let post = &item.post;
     let body = if post.burn == Some(crate::channel::Burn::Concealed) {
         String::new()
     } else {
         crate::channel::plain_text(&post.body)
     };
-    let haystack = format!("{}\n{}\n{}", item.channel_name, post.author, body).to_lowercase();
-    query.split_whitespace().all(|word| haystack.contains(word))
+    format!("{}\n{}\n{}", item.channel_name, post.author, body).to_lowercase()
+}
+
+/// Whether `text` holds every word of `query` (lowercased).
+fn listed_matches(text: &str, query: &str) -> bool {
+    query.split_whitespace().all(|word| text.contains(word))
 }
 
 impl Render for RightPaneView {
@@ -6862,11 +6897,11 @@ mod tests {
                 ..crate::preview::threads().threads.remove(0).thread.root
             },
         };
-        let plain = item("Release **notes** for Friday", None);
+        let plain = listed_text(&item("Release **notes** for Friday", None));
         assert!(listed_matches(&plain, "town notes"));
         assert!(listed_matches(&plain, "ada friday"));
         assert!(!listed_matches(&plain, "notes monday"));
-        let hidden = item("secret plans", Some(crate::channel::Burn::Concealed));
+        let hidden = listed_text(&item("secret plans", Some(crate::channel::Burn::Concealed)));
         assert!(!listed_matches(&hidden, "secret"));
         assert!(listed_matches(&hidden, "ada"));
     }

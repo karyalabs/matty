@@ -3077,13 +3077,6 @@ impl ChannelView {
             self.mention_hops.clear();
             self.mention_hops_for = None;
         }
-        // Gathered once the channel's messages load, not on each reload.
-        if let Some(model) = model.as_ref().filter(|model| !model.loading)
-            && self.mention_hops_for.as_ref() != Some(&model.id)
-        {
-            self.mention_hops_for = Some(model.id.clone());
-            self.mention_hops = unread_mentions(Some(model), &self.rows);
-        }
         if let Some(divider) = divider.filter(|_| !at_end) {
             // Something new since: the unread line wins over the old place.
             self.restore_position = None;
@@ -3139,6 +3132,7 @@ impl ChannelView {
             self.slash.reset();
         }
         self.model = model.map(Rc::new);
+        self.refresh_mention_hops();
         self.take_private_reply(window, cx);
         self.watch_burns(cx);
         self.index_profiles();
@@ -3227,6 +3221,35 @@ impl ChannelView {
     /// The mentions pill (#1513): goes to the next unread mention and
     /// tints it. The first hop keeps the place to come back to; later ones
     /// leave it.
+    /// Gathers the unread mentions when the messages load and again
+    /// whenever the unread line moves, not on each reload (#1513). No
+    /// unread line: nothing is unread.
+    fn refresh_mention_hops(&mut self) {
+        let Some(model) = self.model.as_deref().filter(|model| !model.loading) else {
+            return;
+        };
+        let first_unread = self
+            .rows
+            .iter()
+            .position(|row| *row == Row::NewMessages)
+            .and_then(|divider| self.rows.get(divider + 1))
+            .and_then(|row| match row {
+                Row::Post(index) => model.posts.get(*index),
+                _ => None,
+            })
+            .map(|post| SharedString::from(format!("{}:{}", model.id, post.id)));
+        if first_unread.is_none() {
+            self.mention_hops.clear();
+        } else if self.mention_hops_for != first_unread {
+            self.mention_hops = unread_mentions(Some(model), &self.rows);
+        }
+        self.mention_hops_for = first_unread;
+        // A mention deleted since has no row to jump to.
+        let rows = &self.rows;
+        self.mention_hops
+            .retain(|post| post_row(model, rows, post).is_some());
+    }
+
     fn next_mention(&mut self, cx: &mut Context<Self>) {
         if self.mention_hops.is_empty() {
             return;
@@ -3377,6 +3400,7 @@ impl ChannelView {
         debug_assert_eq!(*self.rows, model.rows());
         let added = self.rows.len().saturating_sub(before);
         self.history.loading_newer = false;
+        self.refresh_mention_hops();
         let scrolled_up = self.list.read(cx).is_scrolled_up();
         self.list.update(cx, |list, cx| {
             list.append(added, cx);
@@ -4019,6 +4043,7 @@ impl ChannelView {
         self.rows = Rc::new(model.rows());
         let (range, count) = changed_rows(&before, &model.row_keys(&self.rows));
         let rows = self.rows.len();
+        self.refresh_mention_hops();
         self.list.update(cx, |list, cx| {
             if !list.splice(range.clone(), count, cx) {
                 list.reset(rows, cx);

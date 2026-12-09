@@ -715,7 +715,12 @@ impl ThreadsView {
                 }
             }
             ThreadsEvent::Unfollow(root) => {
-                self.model.threads.retain(|row| row.id() != root);
+                if let Some(index) = self.model.threads.iter().position(|row| row.id() == root) {
+                    self.model.threads.remove(index);
+                    if index < self.haystacks.len() {
+                        self.haystacks.remove(index);
+                    }
+                }
                 if self.selected.as_ref() == Some(root) {
                     self.selected = None;
                 }
