@@ -94,7 +94,12 @@ fn mentioned_handles(text: &str) -> Vec<String> {
     let mut found: Vec<String> = Vec::new();
     for part in outside_code(text) {
         for (at, _) in part.match_indices('@') {
-            if part[..at].chars().next_back().is_some_and(word) {
+            // A word or path runs into it: mail@host, medium.com/@name.
+            if part[..at]
+                .chars()
+                .next_back()
+                .is_some_and(|c| word(c) || c == '/')
+            {
                 continue;
             }
             let rest = &part[at + 1..];
@@ -131,6 +136,114 @@ fn groups_to_ask_about(
                 .collect(),
             members,
         )
+    })
+}
+
+/// Whom sending `text` reaches (#1531), for the line above the composer:
+/// everyone for `@all` or `@channel`, those online for `@here`, a user
+/// group with its size, and each person `person` knows by name. Handles
+/// no one answers to, mentions moderation turned off, and the viewer's
+/// own mention reach nobody and are left out.
+pub(super) fn reach(
+    text: &str,
+    members: usize,
+    rights: (bool, bool),
+    person: impl Fn(&str) -> Option<String>,
+    groups: &[matty_api::models::Group],
+    me: &str,
+) -> Vec<Reach> {
+    let (no_channel_mentions, no_group_mentions) = rights;
+    let mut reached: Vec<Reach> = Vec::new();
+    let mut push = |item: Reach| {
+        if !reached.contains(&item) {
+            reached.push(item);
+        }
+    };
+    for handle in mentioned_handles(text) {
+        match handle.as_str() {
+            "all" | "channel" if !no_channel_mentions => push(Reach::Everyone(members)),
+            "here" if !no_channel_mentions => push(Reach::Online),
+            "all" | "channel" | "here" => {}
+            _ if handle.eq_ignore_ascii_case(me) => {}
+            _ => {
+                if let Some(group) = groups
+                    .iter()
+                    .find(|group| group.name.eq_ignore_ascii_case(&handle))
+                {
+                    if !no_group_mentions {
+                        push(Reach::Group {
+                            name: group.name.clone(),
+                            members: usize::try_from(group.member_count).unwrap_or(0),
+                        });
+                    }
+                    continue;
+                }
+                // A word no one answers to (a package scope, a typo)
+                // notifies nobody, so it is not named.
+                if let Some(name) = person(&handle) {
+                    push(Reach::Person(name));
+                }
+            }
+        }
+    }
+    // The widest reach leads: it is the one worth a second look.
+    reached.sort_by_key(|item| match item {
+        Reach::Everyone(_) => 0,
+        Reach::Online => 1,
+        Reach::Group { .. } => 2,
+        Reach::Person(_) => 3,
+    });
+    reached
+}
+
+/// One kind of recipient in [`reach`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Reach {
+    Everyone(usize),
+    Online,
+    Group { name: String, members: usize },
+    Person(String),
+}
+
+impl Reach {
+    /// A name in a list: a person, or a group with its size.
+    fn name(&self) -> Option<String> {
+        use crate::t;
+        match self {
+            Self::Group { name, members } => {
+                Some(t!("chan-reach-group", name = name.clone(), count = *members).to_string())
+            }
+            Self::Person(name) => Some(name.clone()),
+            Self::Everyone(_) | Self::Online => None,
+        }
+    }
+}
+
+/// The most recipients the line names before "and N more".
+const REACH_NAMED: usize = 4;
+
+/// "Notifies Ada Lovelace, @backend (14)", or `None` when the draft
+/// notifies nobody. Everyone in the channel covers every other name.
+pub(super) fn reach_line(reached: &[Reach]) -> Option<SharedString> {
+    use crate::t;
+    if let Some(Reach::Everyone(count)) = reached.first() {
+        return Some(t!("chan-reach-everyone", count = *count));
+    }
+    let online = reached.first() == Some(&Reach::Online);
+    let names: Vec<String> = reached.iter().filter_map(Reach::name).collect();
+    let more = names.len().saturating_sub(REACH_NAMED);
+    let names = names
+        .into_iter()
+        .take(REACH_NAMED)
+        .collect::<Vec<_>>()
+        .join(&t!("chan-reach-separator"));
+    Some(match (online, names.is_empty(), more) {
+        (true, true, _) => t!("chan-reach-online"),
+        (true, false, 0) => t!("chan-reach-online-and", names = names),
+        (true, false, more) => t!("chan-reach-online-and-more", names = names, count = more),
+        (false, true, _) => return None,
+        (false, false, 0) => t!("chan-reach", names = names),
+        (false, false, more) => t!("chan-reach-more", names = names, count = more),
     })
 }
 
@@ -824,6 +937,78 @@ impl ChannelView {
 
     /// "Message scheduled for …" or "2 scheduled messages in this channel"
     /// above the composer, with See all.
+    /// Who sending the draft notifies, above the composer of a channel
+    /// (#1531).
+    pub(super) fn reach_hint(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        use crate::style::{self, TypeStyleExt as _, metrics, scaled};
+        use gpui_icons::{LucideIcon, lucide};
+        use gpui_kit::{IntoElement as _, ParentElement as _, Styled as _, div};
+        let channel = self.model.as_ref()?;
+        if !matches!(
+            channel.kind,
+            super::ChannelKind::Public | super::ChannelKind::Private
+        ) || self.draft_len == 0
+        {
+            return None;
+        }
+        let text = self.composer.read(cx).value(cx);
+        if !text.contains('@') {
+            return None;
+        }
+        // The viewer's own profile is among the channel's; a post's
+        // mention marks name them too.
+        let me = channel
+            .profiles
+            .iter()
+            .find(|profile| profile.own)
+            .map(|profile| profile.username.to_string())
+            .or_else(|| {
+                channel
+                    .posts
+                    .iter()
+                    .map(|post| post.own_mentions.username.to_string())
+                    .find(|name| !name.is_empty())
+            })
+            .unwrap_or_default();
+        let person = |handle: &str| {
+            channel
+                .profiles
+                .iter()
+                .find(|profile| profile.username.eq_ignore_ascii_case(handle))
+                .map(|profile| profile.display_name.to_string())
+                .or_else(|| self.known_people.get(handle).map(ToString::to_string))
+        };
+        let reached = reach(
+            &text,
+            channel.members,
+            (
+                channel.rights.no_channel_mentions,
+                channel.rights.no_group_mentions,
+            ),
+            person,
+            crate::user_groups::UserGroups::read(cx),
+            &me,
+        );
+        let line = reach_line(&reached)?;
+        let theme = crate::ui::UiTheme::read(cx);
+        Some(
+            div()
+                .pb(theme.space(1.5))
+                .flex()
+                .items_center()
+                .gap(theme.space(1.5))
+                .type_style(style::META, theme)
+                .text_color(theme.colors.muted_foreground)
+                .child(
+                    lucide(LucideIcon::Bell)
+                        .size(scaled(theme, metrics::ICON_TINY))
+                        .text_color(theme.colors.muted_foreground),
+                )
+                .child(div().min_w_0().truncate().child(line))
+                .into_any_element(),
+        )
+    }
+
     pub(super) fn scheduled_hint(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let channel_id = self.model.as_ref()?.id.clone();
         let view = cx.entity().downgrade();
@@ -968,6 +1153,73 @@ mod tests {
         assert!(!mentions_channel_wide("mail ada@all.example"));
         assert!(!mentions_channel_wide("run `@channel` here"));
         assert!(!mentions_channel_wide("```\n@all\n```"));
+    }
+
+    #[test]
+    fn reach_names_whom_the_draft_notifies() {
+        let ada = crate::profile::UserProfile {
+            attributes: None,
+            user_id: "u1".into(),
+            username: "ada".into(),
+            display_name: "Ada Lovelace".into(),
+            position: None,
+            presence: crate::sidebar::Presence::Offline,
+            status: None,
+            time_zone: None,
+            tag: None,
+            email: None,
+            last_active: None,
+            full_name: None,
+            role: None,
+            own: false,
+        };
+        let backend = matty_api::models::Group {
+            name: "backend".into(),
+            member_count: 14,
+            allow_reference: true,
+            ..Default::default()
+        };
+        let people = [ada];
+        let groups = [backend];
+        let person = |handle: &str| {
+            people
+                .iter()
+                .find(|person| person.username.eq_ignore_ascii_case(handle))
+                .map(|person| person.display_name.to_string())
+        };
+        let reached = |text: &str, rights| reach(text, 24, rights, person, &groups, "me");
+        assert_eq!(
+            reached(
+                "@ada and @Backend, @sam. @me `@here` @ada see x.com/@ada",
+                (false, false)
+            ),
+            vec![
+                Reach::Group {
+                    name: "backend".into(),
+                    members: 14
+                },
+                Reach::Person("Ada Lovelace".into()),
+            ]
+        );
+        assert_eq!(
+            reached("@channel @all @here", (false, false)),
+            vec![Reach::Everyone(24), Reach::Online]
+        );
+        assert_eq!(reached("@channel @backend", (true, true)), vec![]);
+        assert_eq!(reach_line(&[]), None);
+        let many: Vec<Reach> = (0..6).map(|i| Reach::Person(format!("p{i}"))).collect();
+        assert_eq!(
+            reach_line(&many).as_deref(),
+            Some("Notifies p0, p1, p2, p3 and 2 more")
+        );
+        assert_eq!(
+            reach_line(&[Reach::Everyone(24), Reach::Person("Ada".into())]).as_deref(),
+            Some("Notifies everyone in the channel (24)")
+        );
+        assert_eq!(
+            reach_line(&[Reach::Online, Reach::Person("Ada".into())]).as_deref(),
+            Some("Notifies everyone online in the channel, and Ada")
+        );
     }
 
     #[test]

@@ -1325,6 +1325,14 @@ impl PopOutView {
         live.permalink(&channel, post_id)
     }
 
+    fn copy_quote(&mut self, quote: &crate::channel::QuoteCopy, cx: &mut Context<Self>) {
+        let link = self.permalink(&quote.post);
+        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
+            quote.text(link.as_deref()),
+        ));
+        self.toast("copy-link", t!("notice-quote-copied"), cx);
+    }
+
     fn copy_link(&mut self, post_id: &str, cx: &mut Context<Self>) {
         match self.permalink(post_id) {
             Some(link) => {
@@ -1552,6 +1560,7 @@ impl PopOutView {
         }
         match event {
             ChannelEvent::CopyLink(post) => return self.copy_link(post, cx),
+            ChannelEvent::CopyQuote(quote) => return self.copy_quote(quote, cx),
             ChannelEvent::OpenInBrowser(post) => {
                 if let Some(link) = self.permalink(post) {
                     cx.open_url(&link);
@@ -1900,6 +1909,7 @@ impl PopOutView {
         }
         match event {
             RightPaneEvent::CopyLink(post) => return self.copy_link(post, cx),
+            RightPaneEvent::CopyQuote(quote) => return self.copy_quote(quote, cx),
             RightPaneEvent::OpenInBrowser(post) => {
                 if let Some(link) = self.permalink(post) {
                     cx.open_url(&link);

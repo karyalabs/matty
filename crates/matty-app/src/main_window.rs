@@ -1405,6 +1405,7 @@ impl MainWindow {
                     }
                 }
                 ChannelEvent::CopyLink(post) => this.copy_link(post, cx),
+                ChannelEvent::CopyQuote(quote) => this.copy_quote(quote, cx),
                 ChannelEvent::OpenLink(url) => this.open_message_link(url.clone(), window, cx),
                 ChannelEvent::Bookmark(ask) => {
                     if let Some(live) = &this.live {
@@ -2336,7 +2337,47 @@ impl MainWindow {
                 });
             }),
         ));
+        // "Find their messages" (#1528) searches here, also from a card in
+        // a pop-out, and brings this window forward.
+        let find_view = cx.weak_entity();
+        cx.set_global(crate::profile::FindMessages(Some(std::rc::Rc::new(
+            move |username, channel, cx: &mut gpui_kit::App| {
+                let find_view = find_view.clone();
+                cx.defer(move |cx| {
+                    main_handle
+                        .update(cx, |_, window, cx| {
+                            window.activate_window();
+                            find_view
+                                .update(cx, |this, cx| {
+                                    this.find_messages_of(&username, channel, window, cx)
+                                })
+                                .ok();
+                        })
+                        .ok();
+                });
+            },
+        ))));
         let window_view = cx.weak_entity();
+        cx.set_global(crate::saved_done::SavedDone::new(std::rc::Rc::new({
+            let window_view = window_view.clone();
+            move |preferences, done, cx: &mut gpui_kit::App| {
+                // Marks change from inside this window's own update too.
+                let window_view = window_view.clone();
+                cx.defer(move |cx| {
+                    window_view
+                        .update(cx, |this, _| {
+                            if let Some(live) = &this.live {
+                                live.send(if done {
+                                    matty_sync::Command::SetPreferences { preferences }
+                                } else {
+                                    matty_sync::Command::DeletePreferences { preferences }
+                                });
+                            }
+                        })
+                        .ok();
+                });
+            }
+        })));
         cx.set_global(crate::online_watch::OnlineWatch::new(std::rc::Rc::new(
             move |preference, watch, cx: &mut gpui_kit::App| {
                 window_view
@@ -3156,6 +3197,23 @@ impl MainWindow {
         self.copy_to_clipboard(link, cx);
     }
 
+    /// Puts a post on the clipboard as a quote with its source (#1530).
+    /// Without a link (offline, say) the quote still names who and when.
+    fn copy_quote(&mut self, quote: &crate::channel::QuoteCopy, cx: &mut Context<Self>) {
+        let link = self.permalink(&quote.post);
+        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
+            quote.text(link.as_deref()),
+        ));
+        self.toasts.update(cx, |toasts, cx| {
+            toasts.push(
+                "copy-link",
+                Notice::new(crate::t!("notice-quote-copied"))
+                    .timeout(std::time::Duration::from_secs(4)),
+                cx,
+            );
+        });
+    }
+
     /// Puts a channel's link on the clipboard and says so (#754).
     fn copy_channel_link(&mut self, channel_id: &str, cx: &mut Context<Self>) {
         let link = self
@@ -3569,6 +3627,13 @@ impl MainWindow {
             self.sidebar
                 .update(cx, |sidebar, cx| sidebar.set_peek(id, posts, cx));
         }
+        // Unsaving, here or elsewhere, leaves a done mark behind.
+        if let Some(saved) = update.saved {
+            let stale = crate::saved_done::stale(&saved, cx);
+            if !stale.is_empty() {
+                crate::saved_done::set(&stale, false, cx);
+            }
+        }
         if let Some(listing) = update.listing
             && self.right_pane_open
             && self.right_pane.read(cx).content().is_some_and(|shown| {
@@ -3828,6 +3893,7 @@ impl MainWindow {
             crate::saved_replies::load(preferences, cx);
             crate::hidden_users::load(preferences, cx);
             crate::user_notes::load(preferences, cx);
+            crate::saved_done::load(preferences, cx);
             if let Some(ids) = crate::online_watch::load(preferences, cx)
                 && !ids.is_empty()
             {
@@ -3982,6 +4048,8 @@ impl MainWindow {
             cx.set_global(crate::online_watch::OnlineWatch::default());
             cx.set_global(crate::hidden_users::HiddenUsers::default());
             cx.set_global(crate::user_notes::UserNotes::default());
+            cx.set_global(crate::saved_done::SavedDone::default());
+            cx.set_global(crate::profile::FindMessages::default());
             self.mute_timer = None;
             cx.set_global(crate::nudges::Nudges::default());
             self.nudge_timer = None;
@@ -5135,6 +5203,7 @@ impl MainWindow {
             RightPaneEvent::PopOut(root) => self.pop_out_pane_thread(pane, root, cx),
             RightPaneEvent::PopOutListing(listing) => self.pop_out_listing(*listing, cx),
             RightPaneEvent::CopyLink(post) => self.copy_link(post, cx),
+            RightPaneEvent::CopyQuote(quote) => self.copy_quote(quote, cx),
             RightPaneEvent::SetSaved { post, saved } => {
                 let action = if *saved {
                     "save message"
@@ -5547,6 +5616,28 @@ impl MainWindow {
         });
         self.right_pane_open = true;
         cx.notify();
+    }
+
+    /// Searches for what `username` wrote (#1528), in `channel` when it is
+    /// a channel with a name to search in; a direct or group message has
+    /// none, so that searches everywhere.
+    fn find_messages_of(
+        &mut self,
+        username: &str,
+        channel: Option<SharedString>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let handle = channel.and_then(|channel| {
+            let row = self.live.as_ref()?.row(&channel)?;
+            matches!(
+                row.kind,
+                crate::sidebar::ChannelKind::Public | crate::sidebar::ChannelKind::Private
+            )
+            .then_some(row.handle?)
+        });
+        let query = crate::profile::find_query(username, handle.as_deref());
+        self.search(query.into(), window, cx);
     }
 
     /// Cmd+F: back to the search field, keeping a search that is open.
@@ -6355,6 +6446,8 @@ impl MainWindow {
         cx.set_global(crate::online_watch::OnlineWatch::default());
         cx.set_global(crate::hidden_users::HiddenUsers::default());
         cx.set_global(crate::user_notes::UserNotes::default());
+        cx.set_global(crate::saved_done::SavedDone::default());
+        cx.set_global(crate::profile::FindMessages::default());
         self.mute_timer = None;
         // Another account's messages are not this one's to wait on.
         cx.set_global(crate::nudges::Nudges::default());

@@ -579,6 +579,7 @@ pub enum RightPaneEvent {
     SuggestAuthors(SharedString),
     /// Message menu actions on a thread post, as in the channel (#213).
     CopyLink(SharedString),
+    CopyQuote(crate::channel::QuoteCopy),
     SetSaved {
         post: SharedString,
         saved: bool,
@@ -787,6 +788,8 @@ pub struct RightPaneView {
     content: Option<RightPaneContent>,
     /// Redraws revealed burn-on-read posts' countdowns.
     burn_ticker: crate::burn::Ticker,
+    /// Moves channel info's local times on each minute (#1532).
+    info_clock: Option<gpui_kit::Task<()>>,
     list: Entity<MessageListState>,
     composer: Entity<ComposerState>,
     /// The formatting row's text style menu over `composer`.
@@ -845,6 +848,8 @@ pub struct RightPaneView {
     clear_list_filter: bool,
     /// Which listing `list_filter` was typed for.
     list_filter_for: Option<SharedString>,
+    /// Saved messages shows the ones marked done (#1529).
+    saved_done_tab: bool,
     /// Each listed post's lowercased searchable text, by post id, made once
     /// per listing rather than every frame.
     listed_text: std::collections::HashMap<SharedString, String>,
@@ -1336,6 +1341,8 @@ impl RightPaneView {
         // A channel's note shows in its info (#1526).
         cx.observe_global::<crate::user_notes::UserNotes>(|_, cx| cx.notify())
             .detach();
+        cx.observe_global::<crate::saved_done::SavedDone>(|_, cx| cx.notify())
+            .detach();
         cx.subscribe(
             &SettingsStore::global(cx),
             |this, store, _: &SettingsChanged, cx| {
@@ -1625,6 +1632,7 @@ impl RightPaneView {
             chrome: Default::default(),
             menu_selection: String::new(),
             burn_ticker: Default::default(),
+            info_clock: None,
             expanded: false,
             composer_cap: px(320.),
             content: None,
@@ -1658,6 +1666,7 @@ impl RightPaneView {
             list_filter,
             clear_list_filter: false,
             list_filter_for: None,
+            saved_done_tab: false,
             listed_text: std::collections::HashMap::new(),
             history_changes: std::collections::HashMap::new(),
             managing_members: None,
@@ -2958,6 +2967,26 @@ impl RightPaneView {
         if !matches!(content, Some(RightPaneContent::EditHistory(_))) {
             self.history_changes.clear();
         }
+        if !matches!(content, Some(RightPaneContent::Saved(_))) {
+            self.saved_done_tab = false;
+        }
+        if matches!(content, Some(RightPaneContent::ChannelInfo(_))) {
+            if self.info_clock.is_none() {
+                self.info_clock = Some(cx.spawn(async move |this, cx| {
+                    loop {
+                        let past = jiff::Timestamp::now().as_second().rem_euclid(60);
+                        cx.background_executor()
+                            .timer(std::time::Duration::from_secs((60 - past) as u64))
+                            .await;
+                        if this.update(cx, |_, cx| cx.notify()).is_err() {
+                            break;
+                        }
+                    }
+                }));
+            }
+        } else {
+            self.info_clock = None;
+        }
         let rows = match &content {
             Some(RightPaneContent::Thread(thread)) => thread.replies.len() + THREAD_HEAD,
             _ => 0,
@@ -3824,6 +3853,17 @@ impl RightPaneView {
         }
         if sent {
             items.extend(copy_items);
+        }
+        if crate::channel::quotable(post) {
+            let (quote_view, quote) = (view.clone(), crate::channel::QuoteCopy::new(post, cx));
+            items.push(
+                MenuItem::new("thread.context.copy-quote", t!("pane-copy-quote")).on_click(
+                    move |_, _, cx| {
+                        let event = RightPaneEvent::CopyQuote(quote.clone());
+                        quote_view.update(cx, |_, cx| cx.emit(event)).ok();
+                    },
+                ),
+            );
         }
         if own_sent {
             let (delete_view, delete_id) = (view.clone(), post.id.clone());
@@ -5394,6 +5434,8 @@ impl RightPaneView {
                 let channel = item.channel_name.to_string();
                 let (jump_channel, jump_post) = (item.channel_id.clone(), item.post.id.clone());
                 let jump_view = view.clone();
+                let mark = (id == "right-pane.saved" && crate::saved_done::editable(cx))
+                    .then(|| Self::saved_mark(id, &item.post.id, cx));
                 div()
                     .pb(theme.space(2.))
                     .mb(theme.space(2.))
@@ -5417,19 +5459,28 @@ impl RightPaneView {
                                     }),
                             )
                             .child(
-                                Button::new(gpui_kit::ElementId::Name(
-                                    format!("{id}.{}.jump", item.post.id).into(),
-                                ))
-                                .variant(ButtonVariant::Link)
-                                .size(ButtonSize::Xs)
-                                .label(t!("pane-jump"))
-                                .on_click(move |_, _, cx| {
-                                    let event = RightPaneEvent::Jump {
-                                        channel: jump_channel.clone(),
-                                        post: jump_post.clone(),
-                                    };
-                                    jump_view.update(cx, |_, cx| cx.emit(event)).ok();
-                                }),
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(theme.space(3.))
+                                    .children(mark)
+                                    .child(
+                                        Button::new(gpui_kit::ElementId::Name(
+                                            format!("{id}.{}.jump", item.post.id).into(),
+                                        ))
+                                        .variant(ButtonVariant::Link)
+                                        .size(ButtonSize::Xs)
+                                        .label(t!("pane-jump"))
+                                        .on_click(
+                                            move |_, _, cx| {
+                                                let event = RightPaneEvent::Jump {
+                                                    channel: jump_channel.clone(),
+                                                    post: jump_post.clone(),
+                                                };
+                                                jump_view.update(cx, |_, cx| cx.emit(event)).ok();
+                                            },
+                                        ),
+                                    ),
                             ),
                     )
                     .child(Self::post_row(
@@ -5568,6 +5619,105 @@ impl RightPaneView {
                     .children(scope),
             )
             .child(body)
+    }
+
+    /// To do and Done in Saved messages, with Clear done on the Done tab
+    /// (#1529).
+    fn saved_tabs(
+        &self,
+        done_tab: bool,
+        (to_do, done): (usize, usize),
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let theme = UiTheme::read(cx);
+        let view = cx.entity().downgrade();
+        let tabs = crate::ui::toggle_group::ToggleGroup::new("right-pane.saved.tabs")
+            .aria_label(t!("pane-saved"))
+            .segmented(true)
+            .value([SharedString::from(if done_tab { "done" } else { "to-do" })])
+            .item(
+                crate::ui::toggle_group::ToggleGroupItem::new(
+                    "right-pane.saved.tabs.to-do",
+                    "to-do",
+                )
+                .aria_label(t!("pane-saved-to-do", count = to_do))
+                .child(t!("pane-saved-to-do", count = to_do)),
+            )
+            .item(
+                crate::ui::toggle_group::ToggleGroupItem::new("right-pane.saved.tabs.done", "done")
+                    .aria_label(t!("pane-saved-done", count = done))
+                    .child(t!("pane-saved-done", count = done)),
+            )
+            .on_change({
+                let view = view.clone();
+                move |next, _, cx| {
+                    let Some(value) = next.first() else {
+                        return;
+                    };
+                    let done = value.as_ref() == "done";
+                    view.update(cx, |pane, cx| {
+                        pane.saved_done_tab = done;
+                        cx.notify();
+                    })
+                    .ok();
+                }
+            });
+        div()
+            .px(theme.space(4.))
+            .pt(theme.space(2.))
+            .pb(theme.space(1.))
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(theme.space(2.))
+            .child(tabs)
+            .when(done_tab && done > 0, |row| {
+                row.child(
+                    Button::new("right-pane.saved.clear-done")
+                        .variant(ButtonVariant::Ghost)
+                        .size(ButtonSize::Sm)
+                        .label(t!("pane-saved-clear-done"))
+                        .on_click(move |_, _, cx| {
+                            view.update(cx, |pane, cx| pane.clear_done(cx)).ok();
+                        }),
+                )
+            })
+    }
+
+    /// Unsaves every saved message marked done. Their marks go once the
+    /// saved list changes, so an unsave refused offline keeps them.
+    fn clear_done(&mut self, cx: &mut Context<Self>) {
+        let Some(RightPaneContent::Saved(posts)) = &self.content else {
+            return;
+        };
+        let done: Vec<String> = posts
+            .iter()
+            .filter(|item| crate::saved_done::done(&item.post.id, cx))
+            .map(|item| item.post.id.to_string())
+            .collect();
+        for post in done {
+            cx.emit(RightPaneEvent::SetSaved {
+                post: post.into(),
+                saved: false,
+            });
+        }
+    }
+
+    /// Done, or Undo on the Done tab, beside a saved message's Jump.
+    fn saved_mark(id: &str, post_id: &SharedString, cx: &App) -> Button {
+        let done = crate::saved_done::done(post_id, cx);
+        let post = post_id.to_string();
+        Button::new(gpui_kit::ElementId::Name(
+            format!("{id}.{post_id}.done").into(),
+        ))
+        .variant(ButtonVariant::Link)
+        .size(ButtonSize::Xs)
+        .label(if done {
+            t!("pane-saved-undo-done")
+        } else {
+            t!("pane-saved-mark-done")
+        })
+        .on_click(move |_, _, cx| crate::saved_done::set(std::slice::from_ref(&post), !done, cx))
     }
 
     /// This team or All teams, as the web app's search offers someone on
@@ -6372,7 +6522,83 @@ impl RightPaneView {
             })
             .child(about)
             .child(actions)
-            .when(!direct, |pane| pane.child(members))
+            .when(!direct, |pane| {
+                pane.children(Self::local_times(channel, cx)).child(members)
+            })
+    }
+
+    /// The members' clocks, grouped, when they are in more than one
+    /// (#1532); night-time ones dimmed with a moon. It counts only the
+    /// members loaded with a time zone, and says so when that is not all of
+    /// them.
+    fn local_times(channel: &ChannelModel, cx: &App) -> Option<gpui_kit::Div> {
+        let times = crate::profile::local_times(&channel.profiles, jiff::Timestamp::now());
+        if times.len() < 2 {
+            return None;
+        }
+        let theme = UiTheme::read(cx);
+        let clock = crate::settings::ClockFormat::current(cx);
+        let muted = theme.colors.muted_foreground;
+        let known: usize = times.iter().map(|time| time.people).sum();
+        let partial = known < channel.members;
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap(theme.space(1.5))
+                .child(
+                    div()
+                        .type_style(style::LABEL, theme)
+                        .text_color(muted)
+                        .child(t!("pane-local-times").to_uppercase()),
+                )
+                .child(div().flex().flex_wrap().gap(theme.space(1.5)).children(
+                    times.into_iter().map(|time| {
+                        let color = if time.late {
+                            muted
+                        } else {
+                            theme.colors.foreground
+                        };
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(theme.space(1.))
+                            .px(theme.space(2.))
+                            .py(theme.space(0.5))
+                            .rounded(theme.radius.md)
+                            .border_1()
+                            .border_color(theme.colors.border)
+                            .type_style(style::META, theme)
+                            .text_color(color)
+                            .child(
+                                lucide(if time.late {
+                                    LucideIcon::Moon
+                                } else {
+                                    LucideIcon::Sun
+                                })
+                                .size(scaled(theme, metrics::ICON_TINY))
+                                .text_color(muted),
+                            )
+                            .child(t!(
+                                "pane-local-time",
+                                time = clock.format(time.minutes),
+                                count = time.people
+                            ))
+                    }),
+                ))
+                .when(partial, |block| {
+                    block.child(
+                        div()
+                            .type_style(style::META, theme)
+                            .text_color(muted)
+                            .child(t!(
+                                "pane-local-times-partial",
+                                known = known,
+                                count = channel.members
+                            )),
+                    )
+                }),
+        )
     }
 
     /// One member: avatar with presence, name and handle, opening the
@@ -6576,6 +6802,7 @@ impl RightPaneView {
         .content(move |_, _, cx| {
             let (message_profile, mention_profile) = (card_profile.clone(), card_profile.clone());
             let (message_view, mention_view) = (message_view.clone(), mention_view.clone());
+            let channel_view = mention_view.clone();
             if card_profile.attributes.is_none() {
                 let (view, user_id) = (message_view.clone(), card_profile.user_id.clone());
                 cx.defer(move |cx| {
@@ -6633,6 +6860,18 @@ impl RightPaneView {
                     on_close: Box::new(move |window, cx| {
                         close_card.update(cx, |state, cx| state.dismiss(window, cx));
                     }),
+                    channel: Some(Box::new({
+                        let view = channel_view;
+                        move |cx| match &view.upgrade()?.read(cx).content {
+                            Some(RightPaneContent::ChannelInfo(channel)) => {
+                                Some(channel.id.clone())
+                            }
+                            Some(RightPaneContent::Thread(thread)) => {
+                                Some(thread.channel_id.clone())
+                            }
+                            _ => None,
+                        }
+                    })),
                 },
                 cx,
             )
@@ -6894,29 +7133,50 @@ impl Render for RightPaneView {
             Some(RightPaneContent::EditHistory(versions)) => root
                 .child(self.chromed_header(window, t!("pane-edit-history"), None, cx))
                 .child(self.edit_history(&versions, cx)),
-            Some(RightPaneContent::Saved(posts)) => root
-                .child(self.chromed_header(window, t!("pane-saved"), None, cx))
-                .when(!posts.is_empty(), |root| {
-                    root.child(self.list_filter_row(cx))
-                })
-                .child({
-                    let (shown, filtered) = self.filtered_listing(&posts, cx);
-                    self.listing(
-                        "right-pane.saved",
-                        &shown,
-                        if filtered {
-                            filter_empty()
-                        } else {
-                            (
-                                LucideIcon::Bookmark,
-                                t!("pane-saved-empty"),
-                                t!("pane-saved-empty-detail"),
-                            )
-                        },
-                        None,
-                        cx,
-                    )
-                }),
+            Some(RightPaneContent::Saved(posts)) => {
+                let (done, to_do): (Vec<ListedPost>, Vec<ListedPost>) = posts
+                    .iter()
+                    .cloned()
+                    .partition(|item| crate::saved_done::done(&item.post.id, cx));
+                let done_tab = self.saved_done_tab;
+                let counts = (to_do.len(), done.len());
+                let tab = if done_tab { done } else { to_do };
+                root.child(self.chromed_header(window, t!("pane-saved"), None, cx))
+                    .when(!posts.is_empty(), |root| {
+                        root.child(self.saved_tabs(done_tab, counts, cx))
+                            .child(self.list_filter_row(cx))
+                    })
+                    .child({
+                        let (shown, filtered) = self.filtered_listing(&tab, cx);
+                        self.listing(
+                            "right-pane.saved",
+                            &shown,
+                            if filtered {
+                                filter_empty()
+                            } else if posts.is_empty() {
+                                (
+                                    LucideIcon::Bookmark,
+                                    t!("pane-saved-empty"),
+                                    t!("pane-saved-empty-detail"),
+                                )
+                            } else if done_tab {
+                                (
+                                    LucideIcon::CircleCheck,
+                                    t!("pane-saved-done-empty"),
+                                    t!("pane-saved-done-empty-detail"),
+                                )
+                            } else {
+                                (
+                                    LucideIcon::CircleCheck,
+                                    t!("pane-saved-to-do-empty"),
+                                    t!("pane-saved-to-do-empty-detail"),
+                                )
+                            },
+                            None,
+                            cx,
+                        )
+                    })
+            }
             Some(RightPaneContent::Mentions(posts)) => {
                 let (shown, filtered) = self.filtered_mentions(&posts, cx);
                 let empty = if filtered {

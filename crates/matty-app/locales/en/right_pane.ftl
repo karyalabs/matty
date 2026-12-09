@@ -51,6 +51,13 @@ pane-discard-place = the channel
 pane-add-reaction-menu = Add reaction…
 pane-copy-text = Copy text
 pane-copy-markdown = Copy as Markdown
+pane-copy-quote = Copy as quote
+pane-local-times = Local time
+pane-local-time = { $time } · { $count ->
+    [one] 1 person
+   *[other] { $count } people
+}
+pane-local-times-partial = Time zones known for { $known } of { $count } members.
 pane-dismiss = Dismiss message
 pane-forward = Forward…
 pane-mark-unread = Mark as unread
@@ -123,6 +130,15 @@ pane-pinned-empty = Nothing pinned yet
 pane-pinned-empty-detail = Pin a message from its More menu to keep it here for everyone.
 pane-saved-empty = Nothing saved yet
 pane-saved-empty-detail = Save a message from its hover toolbar to find it here later.
+pane-saved-to-do = To do ({ $count })
+pane-saved-done = Done ({ $count })
+pane-saved-mark-done = Done
+pane-saved-undo-done = Undo
+pane-saved-clear-done = Clear done
+pane-saved-to-do-empty = All done
+pane-saved-to-do-empty-detail = Every saved message is marked done. They wait on the Done tab until you clear them.
+pane-saved-done-empty = Nothing done yet
+pane-saved-done-empty-detail = Mark a saved message done to move it here without unsaving it.
 pane-mentions-empty = No mentions yet
 pane-mentions-empty-detail = Messages that mention you or your keywords show up here.
 pane-mentions-filtered-empty = No matching mentions
