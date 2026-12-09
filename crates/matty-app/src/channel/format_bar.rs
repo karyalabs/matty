@@ -434,6 +434,20 @@ pub(crate) fn indent_lines(
     if in_code(value, range.start) {
         return None;
     }
+    // A level deeper than the item above would read as a code block: the
+    // first line nests at most one step under the list line before it.
+    let deepest = value[..range.start]
+        .strip_suffix('\n')
+        .map(|above| above.rsplit('\n').next().unwrap_or(above))
+        .and_then(|above| {
+            let indent = above.len() - above.trim_start_matches(' ').len();
+            let (marker, rest) = list_marker(&above[indent..])?;
+            Some(match marker {
+                Marker::Fixed("> ") => return None,
+                Marker::Number(..) => above.len() - rest.len(),
+                Marker::Fixed(_) => indent + 2,
+            })
+        });
     let mut lines = Vec::new();
     let mut moved = false;
     // How far the first line's start and the whole text moved, for the
@@ -463,6 +477,9 @@ pub(crate) fn indent_lines(
             }
             (Marker::Fixed(_), false) => (format!("{}{line}", " ".repeat(width)), width as isize),
         };
+        if index == 0 && !outdent && deepest.is_none_or(|deepest| indent + width > deepest) {
+            return None;
+        }
         moved |= shift != 0;
         if index == 0 {
             first_shift = shift;
@@ -870,9 +887,13 @@ mod tests {
         );
         // A task box nests like its bullet.
         assert_eq!(
-            tab("- [ ] a", 7..7, false).map(|(value, _)| value),
-            Some("  - [ ] a".to_string())
+            tab("- [ ] a\n- [ ] b", 15..15, false).map(|(value, _)| value),
+            Some("- [ ] a\n  - [ ] b".to_string())
         );
+        // Never deeper than one step under the item above, or Markdown
+        // reads a code block; the first item has nothing to nest under.
+        assert_eq!(tab("- one\n  - two", 13..13, false), None);
+        assert_eq!(tab("- one", 5..5, false), None);
         // Shift+Tab lifts, and every selected line moves.
         assert_eq!(
             tab("  - a\n  - b", 0..11, true),
