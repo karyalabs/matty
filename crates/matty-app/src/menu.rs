@@ -30,7 +30,8 @@ gpui_kit::actions!(
         ZoomWindow,
         /// Open the folder with Matty's logs.
         OpenLogs,
-        /// Open a new issue on Matty's tracker.
+        /// Report a problem with Matty on its public tracker, with the
+        /// version, system and recent log lines filled in.
         ReportProblem,
         /// Check for a new version now and say what was found.
         CheckForUpdates,
@@ -39,9 +40,6 @@ gpui_kit::actions!(
 
 /// The first menu's title, the app's name in every language.
 const APP_NAME: &str = "Matty"; // i18n-ignore: a name
-
-/// Where "Report a problem" goes.
-const REPORT_URL: &str = "https://github.com/karyalabs/matty/issues/new";
 
 /// Installs the menu bar, the macOS-only shortcuts of its items and the
 /// app-wide handlers of the actions no view owns.
@@ -69,7 +67,6 @@ pub fn init(cx: &mut App) {
             cx.open_with_system(&dir);
         }
     });
-    cx.on_action(|_: &ReportProblem, cx| cx.open_url(REPORT_URL));
     // A focused text field copies its own selection; anywhere else the
     // menu's Copy takes the transcript's selection, as Cmd+C does.
     cx.on_action(|_: &Copy, cx| {

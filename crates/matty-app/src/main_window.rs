@@ -315,6 +315,7 @@ pub struct MainWindow {
     integrations: Entity<crate::integrations::IntegrationsView>,
     file_preview: Entity<crate::file_preview::FilePreviewView>,
     about: Entity<crate::about::AboutView>,
+    crash_prompt: Entity<crate::crash::CrashPrompt>,
     messaging_help: Entity<crate::messaging_help::MessagingHelpView>,
     team_members: Entity<crate::team_members::TeamMembersView>,
     user_groups: Entity<crate::user_groups::UserGroupsView>,
@@ -663,6 +664,7 @@ impl MainWindow {
         let team_settings = cx.new(|cx| crate::team_settings::TeamSettingsView::new(window, cx));
         let file_preview = cx.new(|_| crate::file_preview::FilePreviewView::new());
         let about = cx.new(|_| crate::about::AboutView::new());
+        let crash_prompt = cx.new(|cx| crate::crash::CrashPrompt::new(window, cx));
         let messaging_help = cx.new(|_| crate::messaging_help::MessagingHelpView::new());
         cx.subscribe_in(&team_settings, window, Self::on_team_settings_event)
             .detach();
@@ -1794,6 +1796,7 @@ impl MainWindow {
             integrations,
             file_preview,
             about,
+            crash_prompt,
             messaging_help,
             team_members,
             user_groups,
@@ -7269,6 +7272,7 @@ impl Render for MainWindow {
             .child(self.burn_dialog(window, cx))
             .child(self.mark_all_dialog(window, cx))
             .child(self.reset_status_dialog(window, cx))
+            .child(self.crash_prompt.clone())
             .child(self.move_thread_dialog(window, cx))
             .child(self.interactive_dialog.clone())
             .child(switcher_element)
