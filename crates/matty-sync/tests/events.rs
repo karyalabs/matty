@@ -116,7 +116,9 @@ async fn run(commands: Vec<Command>) -> (Vec<ChangeSet>, Store, tempfile::TempDi
     // The engine drains its queue before it stops and closes the stream.
     drop(sync);
     let mut seen = Vec::new();
-    tokio::time::timeout(Duration::from_secs(5), async {
+    // Only a guard against a hung engine: on a busy Windows runner, SQLite
+    // writes alone took longer than 5 s (merge queue run 48190448046).
+    tokio::time::timeout(Duration::from_secs(60), async {
         while let Ok(change) = changes.recv().await {
             seen.push(change);
         }

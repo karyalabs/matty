@@ -326,13 +326,11 @@ impl SettingsView {
             };
             t!("settings-signed-in-as", name = name, host = host)
         });
-        let version = match settings.update_channel {
-            crate::settings::UpdateChannel::Beta => {
-                t!("settings-version-beta", version = crate::VERSION)
-            }
-            crate::settings::UpdateChannel::Stable => {
-                t!("settings-version", version = crate::VERSION)
-            }
+        // The label names the build that is running; a stable build on the
+        // beta channel is still a stable build.
+        let version = match matty_update::Channel::default_for(crate::VERSION) {
+            matty_update::Channel::Beta => t!("settings-version-beta", version = crate::VERSION),
+            matty_update::Channel::Stable => t!("settings-version", version = crate::VERSION),
         };
         div()
             .flex()

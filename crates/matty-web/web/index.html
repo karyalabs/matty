@@ -12,7 +12,7 @@
       @media (prefers-color-scheme: dark) { html, body { background: #111214; } }
       canvas { display: block; width: 100%; height: 100%; outline: 0; touch-action: none; }
       #loading { position: fixed; inset: 0; display: grid; place-items: center;
-        font: 14px/1.4 system-ui, sans-serif; color: #6b7280; }
+        font: 14px/1.4 system-ui, sans-serif; color: #6b7280; padding: 24px; text-align: center; }
       #loading[hidden] { display: none; }
     </style>
   </head>
@@ -44,6 +44,25 @@
         // compiles as it downloads, so the demo's wait doesn't hold it up.
         // The demo is gzipped by scripts/web, since hosts only compress text.
         const app = WebAssembly.compileStreaming(fetch("./matty-web_bg.wasm"));
+        // A browser with neither WebGPU nor WebGL 2 (hardware acceleration
+        // off, or blocked by policy) gets GPUI's bare <p> with the
+        // renderer's error; say what to do instead, and keep the error for
+        // the console.
+        let graphicsFailed = false;
+        new MutationObserver((records, observer) => {
+          for (const node of records.flatMap((record) => [...record.addedNodes])) {
+            if (node.nodeName === "P" && node.textContent.startsWith("Failed to initialize browser graphics")) {
+              observer.disconnect();
+              graphicsFailed = true;
+              console.error(node.textContent);
+              node.hidden = true;
+              loading.textContent =
+                "Matty can't draw in this browser: it needs WebGL 2 or WebGPU. " +
+                "Turn on hardware acceleration in the browser's settings, or try another browser.";
+              loading.hidden = false;
+            }
+          }
+        }).observe(document.body, { childList: true });
         // The app keeps its settings and session in localStorage, which
         // Chrome writes to disk lazily: a browser quit or killed soon after
         // signing in could forget the session. The app hands every change
@@ -86,7 +105,7 @@
         Promise.all([demo, restored])
           .then(([bytes]) => { window.mattyDemo = bytes; return init({ module_or_path: app }); })
           .then(() => {
-            loading.hidden = true;
+            loading.hidden = !graphicsFailed;
             // sw.js keeps the app's files in the browser, so the next launch
             // downloads only this page, and opens offline too. Hosted builds
             // only, so a local build is never served stale; ?sw=1 tries it.

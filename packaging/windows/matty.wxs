@@ -12,7 +12,10 @@
            UpgradeCode="3bea92bd-4210-4e23-8dc7-abf0959a0b7a"
            Scope="perUser"
            Compressed="yes">
-    <MajorUpgrade DowngradeErrorMessage="A newer Matty is already installed." />
+    <!-- An MSI version drops the pre-release suffix (scripts/windows-package),
+         so 1.1.0-beta.2 and 1.1.0 share one version. Without this, the newer
+         one installs beside the older instead of replacing it. -->
+    <MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage="A newer Matty is already installed." />
     <MediaTemplate EmbedCab="yes" />
 
     <!-- The app icon (packaging/icons/make.py) for Installed apps and
