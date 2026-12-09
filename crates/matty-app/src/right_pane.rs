@@ -6170,6 +6170,7 @@ impl RightPaneView {
                 .text_color(muted)
                 .child(label)
         };
+        let full = pinned.len() >= crate::settings::PINNED_SEARCHES;
         let row =
             |list: &str, index: usize, query: &String, is_pinned: bool, cx: &mut Context<Self>| {
                 let run: SharedString = query.clone().into();
@@ -6209,41 +6210,45 @@ impl RightPaneView {
                             cx.emit(RightPaneEvent::Search(run.clone()))
                         })),
                     )
-                    .child({
-                        let tip = if is_pinned {
-                            t!("pane-search-unpin")
-                        } else {
-                            t!("pane-search-pin")
-                        };
-                        Button::new(gpui_kit::ElementId::Name(
-                            format!("right-pane.{list}.{index}.pin").into(),
-                        ))
-                        .variant(ButtonVariant::Ghost)
-                        .size(ButtonSize::IconSm)
-                        .aria_label(if is_pinned {
-                            t!("pane-search-unpin")
-                        } else {
-                            t!("pane-search-pin")
-                        })
-                        .child(
-                            lucide(if is_pinned {
-                                LucideIcon::PinOff
+                    // A full pinned list takes no more (#1590).
+                    .when(is_pinned || !full, |this| {
+                        this.child({
+                            let tip = if is_pinned {
+                                t!("pane-search-unpin")
                             } else {
-                                LucideIcon::Pin
+                                t!("pane-search-pin")
+                            };
+                            Button::new(gpui_kit::ElementId::Name(
+                                format!("right-pane.{list}.{index}.pin").into(),
+                            ))
+                            .variant(ButtonVariant::Ghost)
+                            .size(ButtonSize::IconSm)
+                            .aria_label(if is_pinned {
+                                t!("pane-search-unpin")
+                            } else {
+                                t!("pane-search-pin")
                             })
-                            .size(theme.space(3.5))
-                            .text_color(muted),
-                        )
-                        .on_click(cx.listener(move |_, _, _, cx| {
-                            let toggle = toggle.clone();
-                            SettingsStore::global(cx).update(cx, |store, cx| {
-                                store
-                                    .update(cx, |settings| settings.pin_search(&toggle, !is_pinned))
-                            });
-                            cx.notify();
-                        }))
-                        .anchored_tooltip(move |_, cx| {
-                            crate::ui::tooltip::text_tooltip(tip.clone(), cx)
+                            .child(
+                                lucide(if is_pinned {
+                                    LucideIcon::PinOff
+                                } else {
+                                    LucideIcon::Pin
+                                })
+                                .size(theme.space(3.5))
+                                .text_color(muted),
+                            )
+                            .on_click(cx.listener(move |_, _, _, cx| {
+                                let toggle = toggle.clone();
+                                SettingsStore::global(cx).update(cx, |store, cx| {
+                                    store.update(cx, |settings| {
+                                        settings.pin_search(&toggle, !is_pinned)
+                                    })
+                                });
+                                cx.notify();
+                            }))
+                            .anchored_tooltip(move |_, cx| {
+                                crate::ui::tooltip::text_tooltip(tip.clone(), cx)
+                            })
                         })
                     })
             };

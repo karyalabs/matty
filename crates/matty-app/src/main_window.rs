@@ -2811,7 +2811,8 @@ impl MainWindow {
         });
     }
 
-    /// The sidebar's name for `channel`, or "the channel".
+    /// The channel's real name, as others know it, for the dialogs that
+    /// confirm an action they see; or "the channel".
     fn channel_name(&self, channel: &SharedString, cx: &gpui_kit::App) -> SharedString {
         self.sidebar
             .read(cx)
@@ -2820,7 +2821,10 @@ impl MainWindow {
             .iter()
             .flat_map(|category| category.rows.iter())
             .find(|row| row.id == *channel)
-            .map_or_else(|| "the channel".into(), |row| row.name.clone())
+            .map_or_else(
+                || "the channel".into(),
+                |row| row.real_name.clone().unwrap_or_else(|| row.name.clone()),
+            )
     }
 
     /// Runs the keymap row labelled `label` that the palette picked, where
@@ -4868,8 +4872,12 @@ impl MainWindow {
     fn rename_row(&mut self, id: &str, name: SharedString, cx: &mut Context<Self>) {
         let mut model = self.sidebar.read(cx).model().clone();
         for row in model.categories.iter_mut().flat_map(|c| c.rows.iter_mut()) {
+            // A row the user renamed for themselves keeps that name.
             if row.id.as_ref() == id {
-                row.name = name.clone();
+                match &mut row.real_name {
+                    Some(real) => *real = name.clone(),
+                    None => row.name = name.clone(),
+                }
             }
         }
         self.sidebar

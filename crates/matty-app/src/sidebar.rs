@@ -1736,7 +1736,8 @@ impl SidebarView {
             .map(|row| {
                 (
                     row.id.clone(),
-                    row.name.clone(),
+                    // Shared settings pick by the name everyone knows.
+                    row.real_name.clone().unwrap_or_else(|| row.name.clone()),
                     row.kind == ChannelKind::Public,
                 )
             })

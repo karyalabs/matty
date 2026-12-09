@@ -573,7 +573,7 @@ pub struct Settings {
     /// The last searches, newest first, at most [`RECENT_SEARCHES`] (#129).
     pub recent_searches: Vec<String>,
     /// Searches pinned above the recent ones, at most [`PINNED_SEARCHES`]
-    /// (#1590); they never rotate out.
+    /// (#1590); they never rotate out, and a full list takes no more.
     pub pinned_searches: Vec<String>,
     /// Messages the user hid on this device, oldest first, at most
     /// [`HIDDEN_POSTS`] (#1566).
@@ -766,14 +766,15 @@ impl Settings {
         if query.is_empty() {
             return;
         }
+        if pin && self.pinned_searches.len() >= PINNED_SEARCHES {
+            return;
+        }
         self.pinned_searches
             .retain(|seen| !seen.eq_ignore_ascii_case(query));
         if pin {
             self.recent_searches
                 .retain(|seen| !seen.eq_ignore_ascii_case(query));
             self.pinned_searches.push(query.to_owned());
-            let over = self.pinned_searches.len().saturating_sub(PINNED_SEARCHES);
-            self.pinned_searches.drain(..over);
         } else {
             self.remember_search(query);
         }
@@ -1417,6 +1418,12 @@ mod tests {
         settings.pin_search("deploy", false);
         assert!(settings.pinned_searches.is_empty());
         assert_eq!(settings.recent_searches, ["deploy", "lunch"]);
+        // A full list takes no more rather than drop the oldest pin.
+        for n in 0..=PINNED_SEARCHES {
+            settings.pin_search(&format!("q{n}"), true);
+        }
+        assert_eq!(settings.pinned_searches.len(), PINNED_SEARCHES);
+        assert_eq!(settings.pinned_searches[0], "q0");
     }
 
     #[test]

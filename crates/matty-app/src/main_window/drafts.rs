@@ -262,6 +262,15 @@ impl MainWindow {
         );
         self.channel
             .update(cx, |view, cx| view.refresh_draft(window, cx));
+        // The split's channel too, should it show either place.
+        if let Some(second) = self
+            .split
+            .pane
+            .as_ref()
+            .and_then(|pane| pane.read(cx).channel_view().cloned())
+        {
+            second.update(cx, |view, cx| view.refresh_draft(window, cx));
+        }
         let name = self
             .sidebar
             .read(cx)
