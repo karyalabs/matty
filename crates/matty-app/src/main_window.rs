@@ -8818,8 +8818,11 @@ impl Render for MainWindow {
                 cx.listener(|this, _: &QuickSwitcher, window, cx| this.open_switcher(window, cx)),
             )
             .on_action(cx.listener(|this, _: &CommandPalette, window, cx| {
+                let channel =
+                    (this.selected_channel.is_some() && !this.threads_open && !this.drafts_open)
+                        .then(|| this.channel.read(cx).commands());
                 this.palette
-                    .update(cx, |palette, cx| palette.open(window, cx))
+                    .update(cx, |palette, cx| palette.open(channel, window, cx))
             }))
             .on_action(cx.listener(|this, _: &ToggleRightPane, _, cx| {
                 this.right_pane_open = !this.right_pane_open;

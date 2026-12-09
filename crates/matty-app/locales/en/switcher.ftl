@@ -23,3 +23,8 @@ switcher-deactivated = Deactivated
 
 ## Command palette (Cmd/Ctrl+Shift+P)
 palette-placeholder = Run a command…
+# A submenu's command in the palette, such as "Mute channel: For 1 hour".
+palette-submenu = { $menu }: { $item }
+# The heading over the open channel's commands.
+palette-group-channel = This channel
+palette-group-conversation = This conversation

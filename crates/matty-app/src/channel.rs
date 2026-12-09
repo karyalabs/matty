@@ -1904,6 +1904,18 @@ impl OtherChannels {
     }
 }
 
+/// What a channel command does when run.
+pub type CommandRun = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// One of the channel name menu's commands, which the command palette
+/// lists while the channel is open.
+#[derive(Clone)]
+pub struct ChannelCommand {
+    pub id: SharedString,
+    pub label: SharedString,
+    pub run: CommandRun,
+}
+
 /// What the channel view asks the window to do.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ChannelEvent {
@@ -2373,6 +2385,8 @@ pub struct ChannelView {
     /// Confirmations for archiving the channel and making it private.
     archive: DialogHandle,
     convert: DialogHandle,
+    /// The name menu's commands, for the command palette to list.
+    commands: Vec<ChannelCommand>,
     /// The full emoji picker, in a popover on the composer's emoji button.
     picker: Entity<EmojiPickerState>,
     /// The picker's GIFs tab, when the server offers GIFs (#958).
@@ -3131,6 +3145,7 @@ impl ChannelView {
             persistent: DialogHandle::new(false),
             persistent_ask: None,
             archive: DialogHandle::new(false),
+            commands: Vec::new(),
             convert: DialogHandle::new(false),
             picker,
             gifs,
@@ -6530,6 +6545,21 @@ impl ChannelView {
         }
     }
 
+    /// What the channel name menu offers now, for the command palette.
+    /// Under a heading naming what kind of place this is.
+    pub fn commands(&self) -> (SharedString, Vec<ChannelCommand>) {
+        let channel = self
+            .model
+            .as_ref()
+            .is_none_or(|model| matches!(model.kind, ChannelKind::Public | ChannelKind::Private));
+        let group = if channel {
+            t!("palette-group-channel")
+        } else {
+            t!("palette-group-conversation")
+        };
+        (group, self.commands.clone())
+    }
+
     /// Move to: the categories the channel may join, then a new one, as
     /// the sidebar row's menu offers them.
     fn move_to_menu(&self, model: &ChannelModel, cx: &mut Context<Self>) -> Option<MenuItem> {
@@ -6572,26 +6602,54 @@ impl ChannelView {
 
     fn refresh_header_menu(&mut self, model: Option<&ChannelModel>, cx: &mut Context<Self>) {
         let view = cx.weak_entity();
+        // Each item the palette can also run is kept with its handler;
+        // the menu takes no handler back out.
+        let commands = std::cell::RefCell::new(Vec::<ChannelCommand>::new());
+        let act = |id: SharedString,
+                   label: SharedString,
+                   palette: Option<SharedString>,
+                   run: CommandRun| {
+            if let Some(palette) = palette {
+                commands.borrow_mut().push(ChannelCommand {
+                    id: id.clone(),
+                    label: palette,
+                    run: run.clone(),
+                });
+            }
+            MenuItem::new(id, label).on_click(move |_, window, cx| run(window, cx))
+        };
+        let listed = |id: &'static str, label: SharedString, run: CommandRun| {
+            act(id.into(), label.clone(), Some(label), run)
+        };
+        let on_view = |run: fn(&mut Self, &mut Window, &mut Context<Self>)| {
+            let view = view.clone();
+            Rc::new(move |window: &mut Window, cx: &mut App| {
+                view.update(cx, |this, cx| run(this, window, cx)).ok();
+            }) as CommandRun
+        };
+        let emitting = |event: ChannelEvent| {
+            let view = view.clone();
+            Rc::new(move |_: &mut Window, cx: &mut App| {
+                view.update(cx, |_, cx| cx.emit(event.clone())).ok();
+            }) as CommandRun
+        };
         let edit = |id: &'static str, label: SharedString, field: ChannelField| {
             let view = view.clone();
-            MenuItem::new(id, label).on_click(move |_, window, cx| {
-                view.update(cx, |this, cx| this.edit_channel(field, window, cx))
-                    .ok();
-            })
+            listed(
+                id,
+                label,
+                Rc::new(move |window, cx| {
+                    view.update(cx, |this, cx| this.edit_channel(field, window, cx))
+                        .ok();
+                }),
+            )
+        };
+        let emit = |id: &'static str, label: SharedString, event: ChannelEvent| {
+            listed(id, label, emitting(event))
         };
         let is_channel =
             model.is_some_and(|m| matches!(m.kind, ChannelKind::Public | ChannelKind::Private));
         let rights = model.map(|m| m.rights).unwrap_or_default();
-        let notify_view = view.clone();
-        let emit_owned = |id: SharedString, label: SharedString, event: ChannelEvent| {
-            let view = view.clone();
-            MenuItem::new(id, label).on_click(move |_, _, cx| {
-                view.update(cx, |_, cx| cx.emit(event.clone())).ok();
-            })
-        };
-        let emit = |id: &'static str, label: SharedString, event: ChannelEvent| {
-            emit_owned(id.into(), label, event)
-        };
         let favorite = model.is_some_and(|m| m.favorite);
         let muted = model.is_some_and(|m| m.muted);
         // The official client's first block: info, favorite, mute, link.
@@ -6629,18 +6687,24 @@ impl ChannelView {
                     None => unmute,
                 }
             } else {
+                let mute = if is_channel {
+                    t!("chan-menu-mute-channel")
+                } else {
+                    t!("chan-menu-mute-conversation")
+                };
                 MenuItem::submenu(
                     "channel.menu.mute",
-                    if is_channel {
-                        t!("chan-menu-mute-channel")
-                    } else {
-                        t!("chan-menu-mute-conversation")
-                    },
+                    mute.clone(),
                     crate::timed_mute::MuteFor::ALL.map(|choice| {
-                        emit_owned(
+                        act(
                             choice.id("channel.menu.mute"),
                             choice.label(),
-                            ChannelEvent::MuteFor(choice),
+                            Some(t!(
+                                "palette-submenu",
+                                menu = mute.to_string(),
+                                item = choice.label().to_string()
+                            )),
+                            emitting(ChannelEvent::MuteFor(choice)),
                         )
                     }),
                 )
@@ -6650,15 +6714,11 @@ impl ChannelView {
                 t!("chan-copy-link"),
                 ChannelEvent::CopyChannelLink,
             ),
-            {
-                let view = view.clone();
-                MenuItem::new("channel.menu.jump-date", t!("chan-jump-date")).on_click(
-                    move |_, window, cx| {
-                        view.update(cx, |this, cx| this.open_jump_date(window, cx))
-                            .ok();
-                    },
-                )
-            },
+            listed(
+                "channel.menu.jump-date",
+                t!("chan-jump-date"),
+                on_view(Self::open_jump_date),
+            ),
         ];
         // A group message has no name for `in:` to take.
         let direct = model.is_some_and(|m| matches!(m.kind, ChannelKind::Direct { .. }));
@@ -6677,12 +6737,10 @@ impl ChannelView {
         items.extend(model.and_then(|model| self.move_to_menu(model, cx)));
         items.extend([
             MenuItem::separator(),
-            MenuItem::new("channel.menu.notifications", t!("chan-menu-notifications")).on_click(
-                move |_, window, cx| {
-                    notify_view
-                        .update(cx, |this, cx| this.open_notifications(window, cx))
-                        .ok();
-                },
+            listed(
+                "channel.menu.notifications",
+                t!("chan-menu-notifications"),
+                on_view(Self::open_notifications),
             ),
             MenuItem::separator(),
         ]);
@@ -6695,16 +6753,11 @@ impl ChannelView {
             ));
         }
         if model.is_some_and(|m| matches!(m.kind, ChannelKind::Group { .. })) {
-            let members_view = view.clone();
-            items.push(
-                MenuItem::new("channel.menu.add-members", t!("chan-menu-add-members")).on_click(
-                    move |_, window, cx| {
-                        members_view
-                            .update(cx, |this, cx| this.open_add_members(window, cx))
-                            .ok();
-                    },
-                ),
-            );
+            items.push(listed(
+                "channel.menu.add-members",
+                t!("chan-menu-add-members"),
+                on_view(Self::open_add_members),
+            ));
         }
         if model.is_some_and(|m| matches!(m.kind, ChannelKind::Group { .. })) {
             items.push(MenuItem::separator());
@@ -6741,30 +6794,21 @@ impl ChannelView {
                 ));
             }
             if rights.banner && model.is_some_and(|model| model.banner.is_some()) {
-                let banner_view = view.clone();
-                items.push(
-                    MenuItem::new("channel.menu.banner", t!("chan-menu-banner")).on_click(
-                        move |_, window, cx| {
-                            banner_view
-                                .update(cx, |this, cx| this.edit_banner(window, cx))
-                                .ok();
-                        },
-                    ),
-                );
+                items.push(listed(
+                    "channel.menu.banner",
+                    t!("chan-menu-banner"),
+                    on_view(Self::edit_banner),
+                ));
             }
             if rights.edit || rights.banner {
                 items.push(MenuItem::separator());
             }
             if rights.members {
-                let members_view = view.clone();
-                items.push(
-                    MenuItem::new("channel.menu.add-members", t!("chan-menu-add-members"))
-                        .on_click(move |_, window, cx| {
-                            members_view
-                                .update(cx, |this, cx| this.open_add_members(window, cx))
-                                .ok();
-                        }),
-                );
+                items.push(listed(
+                    "channel.menu.add-members",
+                    t!("chan-menu-add-members"),
+                    on_view(Self::open_add_members),
+                ));
             }
             if rights.members || rights.roles {
                 items.push(emit(
@@ -6773,12 +6817,19 @@ impl ChannelView {
                     ChannelEvent::ManageMembers,
                 ));
             }
+            let dialog = |handle: &DialogHandle| {
+                let handle = handle.clone();
+                Rc::new(move |window: &mut Window, cx: &mut App| handle.open(window, cx))
+                    as CommandRun
+            };
             if rights.leave {
-                let leave = self.leave.clone();
                 items.push(
-                    MenuItem::new("channel.menu.leave", t!("chan-menu-leave"))
-                        .destructive()
-                        .on_click(move |_, window, cx| leave.open(window, cx)),
+                    listed(
+                        "channel.menu.leave",
+                        t!("chan-menu-leave"),
+                        dialog(&self.leave),
+                    )
+                    .destructive(),
                 );
             }
             let convert = rights
@@ -6789,26 +6840,25 @@ impl ChannelView {
                 items.push(MenuItem::separator());
             }
             if let Some(kind) = convert {
-                let convert = self.convert.clone();
                 let label = if kind == ChannelKind::Private {
                     t!("chan-menu-convert-public")
                 } else {
                     t!("chan-menu-convert")
                 };
-                items.push(
-                    MenuItem::new("channel.menu.convert", label)
-                        .on_click(move |_, window, cx| convert.open(window, cx)),
-                );
+                items.push(listed("channel.menu.convert", label, dialog(&self.convert)));
             }
             if rights.archive {
-                let archive = self.archive.clone();
                 items.push(
-                    MenuItem::new("channel.menu.archive", t!("chan-menu-archive"))
-                        .destructive()
-                        .on_click(move |_, window, cx| archive.open(window, cx)),
+                    listed(
+                        "channel.menu.archive",
+                        t!("chan-menu-archive"),
+                        dialog(&self.archive),
+                    )
+                    .destructive(),
                 );
             }
         }
+        self.commands = commands.into_inner();
         self.header_menu
             .update(cx, |menu, cx| menu.set_items(items, cx));
     }

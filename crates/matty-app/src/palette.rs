@@ -9,6 +9,7 @@ use gpui_kit::{
 };
 
 use crate::actions::{self, Binding, KeyGroup, Platform};
+use crate::channel::ChannelCommand;
 use crate::style::{self, TypeStyleExt as _};
 use crate::t;
 use crate::ui::{
@@ -31,6 +32,8 @@ pub struct Palette {
     /// What had focus before the palette opened; its commands are listed
     /// and run there.
     origin: Option<FocusHandle>,
+    /// The open channel's name menu commands, listed after the keymap's.
+    channel: Vec<ChannelCommand>,
     focus_field: bool,
     _subscription: Subscription,
 }
@@ -66,6 +69,19 @@ fn items(
                 item = item.shortcut(keys);
             }
             item
+        })
+        .collect()
+}
+
+/// Rows for the open channel's commands, found by their words like the
+/// keymap's and keyed by their menu ids, which no keymap label matches.
+fn channel_items(group: &SharedString, commands: &[ChannelCommand]) -> Vec<CommandItem> {
+    commands
+        .iter()
+        .map(|command| {
+            CommandItem::new(command.id.clone(), command.label.clone())
+                .group(group.clone())
+                .icon(LucideIcon::Hash)
         })
         .collect()
 }
@@ -111,6 +127,13 @@ impl Palette {
                             .map(|binding| binding.label);
                         if let Some(label) = label {
                             cx.emit(PaletteEvent::Run(label));
+                        } else if let Some(command) =
+                            this.channel.iter().find(|command| command.id == *value)
+                        {
+                            // After the palette has handed focus back, so a
+                            // dialog the command opens keeps it.
+                            let run = command.run.clone();
+                            window.defer(cx, move |window, cx| run(window, cx));
                         }
                     }
                     CommandEvent::Cancel => {
@@ -124,13 +147,20 @@ impl Palette {
             handle,
             command,
             origin: None,
+            channel: Vec::new(),
             focus_field: false,
             _subscription: subscription,
         }
     }
 
-    /// Opens on what the focused view can run now.
-    pub fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Opens on what the focused view can run now, then `channel`'s
+    /// commands under its heading.
+    pub fn open(
+        &mut self,
+        channel: Option<(SharedString, Vec<ChannelCommand>)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         // Pressed again while open, the keys would list the palette's own
         // field's commands and lose where to run the pick.
         if self.handle.is_open() {
@@ -138,9 +168,12 @@ impl Palette {
         }
         self.origin = window.focused(cx);
         let bindings = actions::bindings();
-        let rows = items(&bindings, Platform::current(), |action| {
+        let mut rows = items(&bindings, Platform::current(), |action| {
             window.is_action_available(action, cx)
         });
+        let (group, commands) = channel.unwrap_or_default();
+        rows.extend(channel_items(&group, &commands));
+        self.channel = commands;
         self.command
             .update(cx, |state, cx| state.set_items(rows, cx));
         self.handle.open(window, cx);
@@ -196,5 +229,26 @@ mod tests {
             .find(|row| row.value.as_ref() == "Quick switcher")
             .expect("the switcher row");
         assert_eq!(switcher.shortcut.as_deref(), Some("ctrl-k"));
+    }
+
+    #[test]
+    fn channel_commands_follow_under_their_heading_by_menu_id() {
+        let run: crate::channel::CommandRun = std::rc::Rc::new(|_, _| {});
+        let commands = [ChannelCommand {
+            id: "channel.menu.copy-link".into(),
+            label: "Copy link".into(),
+            run,
+        }];
+        let rows = channel_items(&"This channel".into(), &commands);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].value.as_ref(), "channel.menu.copy-link");
+        assert_eq!(rows[0].group.as_deref(), Some("This channel"));
+        assert!(rows[0].shortcut.is_none(), "menu commands have no keys");
+        assert!(
+            actions::bindings()
+                .iter()
+                .all(|binding| binding.label != rows[0].value.as_ref()),
+            "a menu id never runs a keymap row"
+        );
     }
 }
