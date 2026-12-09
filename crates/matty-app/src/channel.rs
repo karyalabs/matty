@@ -6218,6 +6218,14 @@ impl ChannelView {
             t!("chan-mark-read-to-here"),
             Box::new(move |this, _, cx| this.read_up_to(&read_id, cx)),
         ));
+        if hideable(post) {
+            let hide_id = id.clone();
+            items.push(act(
+                "hide",
+                t!("chan-hide-message"),
+                Box::new(move |_, _, cx| crate::hidden_users::hide_post(&hide_id, true, cx)),
+            ));
+        }
         if post.mine && post.edited {
             let history_id = id.clone();
             items.push(act(
@@ -12224,6 +12232,12 @@ mod tests {
         assert!(!open);
         assert!(focused, "focus is back in the transcript");
     }
+}
+
+/// Whether "Hide message" (#1566) is on a post's menu: someone else's
+/// message, as the hidden-person fold takes only those.
+pub(crate) fn hideable(post: &Post) -> bool {
+    !post.mine && matches!(post.kind, PostKind::Regular) && post.status == PostStatus::Sent
 }
 
 /// "Search for …" on a post's menu while words in it are selected

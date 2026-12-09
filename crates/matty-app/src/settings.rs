@@ -572,6 +572,9 @@ pub struct Settings {
     pub opens_on: std::collections::BTreeMap<String, String>,
     /// The last searches, newest first, at most [`RECENT_SEARCHES`] (#129).
     pub recent_searches: Vec<String>,
+    /// Messages the user hid on this device, oldest first, at most
+    /// [`HIDDEN_POSTS`] (#1566).
+    pub hidden_posts: Vec<String>,
     /// Emoji picked, most used first and the latest first among equals,
     /// at most [`EMOJI_USAGE`] (#209). Names are in the default tone.
     pub emoji_usage: Vec<EmojiUse>,
@@ -671,6 +674,7 @@ impl Default for Settings {
             recent_servers: Vec::new(),
             opens_on: Default::default(),
             recent_searches: Vec::new(),
+            hidden_posts: Vec::new(),
             emoji_usage: Vec::new(),
             skin_tone: None,
             popouts: Vec::new(),
@@ -682,6 +686,9 @@ impl Default for Settings {
 
 /// How many searches the Search pane offers again.
 pub const RECENT_SEARCHES: usize = 10;
+
+/// How many hidden messages [`Settings::hidden_posts`] keeps.
+pub const HIDDEN_POSTS: usize = 200;
 
 /// How often an emoji was picked (#209).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -714,6 +721,17 @@ impl Settings {
             },
         );
         self.emoji_usage.truncate(EMOJI_USAGE);
+    }
+
+    /// Hides the message `post_id` on this device, or shows it again;
+    /// past [`HIDDEN_POSTS`] the oldest comes back.
+    pub fn hide_post(&mut self, post_id: &str, hide: bool) {
+        self.hidden_posts.retain(|id| id != post_id);
+        if hide {
+            self.hidden_posts.push(post_id.to_owned());
+            let over = self.hidden_posts.len().saturating_sub(HIDDEN_POSTS);
+            self.hidden_posts.drain(..over);
+        }
     }
 
     /// Puts `query` first among the recent searches, once, ignoring case.
@@ -1213,6 +1231,20 @@ mod tests {
             names(&settings),
             [("b".into(), 2), ("a".into(), 2), ("c".into(), 1)]
         );
+    }
+
+    #[test]
+    fn hidden_messages_keep_the_newest_two_hundred() {
+        let mut settings = Settings::default();
+        for n in 0..=HIDDEN_POSTS {
+            settings.hide_post(&format!("p{n}"), true);
+        }
+        assert_eq!(settings.hidden_posts.len(), HIDDEN_POSTS);
+        assert_eq!(settings.hidden_posts[0], "p1");
+        settings.hide_post("p1", true);
+        assert_eq!(settings.hidden_posts.last().map(String::as_str), Some("p1"));
+        settings.hide_post("p1", false);
+        assert!(!settings.hidden_posts.iter().any(|id| id == "p1"));
     }
 
     #[test]

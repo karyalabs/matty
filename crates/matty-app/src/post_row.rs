@@ -678,13 +678,20 @@ fn folded_body<H: PostHost>(
         .child(match fold {
             crate::hidden_users::Fold::Person => t!("hidden-post"),
             crate::hidden_users::Fold::Word => t!("hidden-post-word"),
+            crate::hidden_users::Fold::Message => t!("hidden-post-message"),
         })
         .child(
             Button::new(element_id::<H>(id, "show-hidden"))
                 .variant(ButtonVariant::Link)
                 .size(ButtonSize::Sm)
                 .label(t!("hidden-post-show"))
-                .on_click(move |_, _, cx| crate::hidden_users::show(&post, cx)),
+                .on_click(move |_, _, cx| match fold {
+                    // A message the user hid comes back for good.
+                    crate::hidden_users::Fold::Message => {
+                        crate::hidden_users::hide_post(&post, false, cx)
+                    }
+                    _ => crate::hidden_users::show(&post, cx),
+                }),
         )
         .into_any_element()
 }

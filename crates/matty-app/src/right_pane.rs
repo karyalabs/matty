@@ -3800,6 +3800,13 @@ impl RightPaneView {
                 t!("pane-mark-unread"),
                 RightPaneEvent::MarkUnread(id.clone()),
             )]);
+            if crate::channel::hideable(post) {
+                let id = id.clone();
+                items.push(
+                    MenuItem::new("thread.context.hide", t!("chan-hide-message"))
+                        .on_click(move |_, _, cx| crate::hidden_users::hide_post(&id, true, cx)),
+                );
+            }
             if post.mine && post.edited {
                 items.push(emit(
                     "history",
