@@ -3506,6 +3506,7 @@ impl RightPaneView {
                 cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(plain_text(&post.body)))
             }
             "l" if sent => cx.emit(RightPaneEvent::CopyLink(id)),
+            "h" if crate::channel::hideable(&post) => crate::hidden_users::hide_post(&id, true, cx),
             "q" if self.may_quote() && crate::channel::quotable(&post) => {
                 self.selection = None;
                 self.quote(&id, window, cx);
@@ -3804,6 +3805,7 @@ impl RightPaneView {
                 let id = id.clone();
                 items.push(
                     MenuItem::new("thread.context.hide", t!("chan-hide-message"))
+                        .shortcut("h")
                         .on_click(move |_, _, cx| crate::hidden_users::hide_post(&id, true, cx)),
                 );
             }

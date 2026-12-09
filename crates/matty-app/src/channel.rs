@@ -272,6 +272,7 @@ pub(crate) fn menu_key(name: &str) -> Option<&'static str> {
         "copy" => "c",
         "copy-link" => "l",
         "quote" => "q",
+        "hide" => "h",
         _ => return None,
     })
 }
@@ -8781,6 +8782,7 @@ impl ChannelView {
                 cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(plain_text(&post.body)))
             }
             "l" => cx.emit(ChannelEvent::CopyLink(id)),
+            "h" if hideable(&post) => crate::hidden_users::hide_post(&id, true, cx),
             "q" if self.post_rights().quote && quotable(&post) => {
                 self.selection = None;
                 self.quote(&id, window, cx);
