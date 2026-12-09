@@ -70,6 +70,17 @@ online-watch-body = You asked to hear when they're back.
 profile-note-add = Add a note
 profile-note-edit = Edit note
 note-title = Note about { $name }
+self-note-title = Note to self
+self-note-description = Posts to your own direct message. You stay where you are.
+self-note-placeholder = Jot something down
+self-note-cancel = Cancel
+self-note-send = Save note
+self-note-send-anyway = Save anyway
+self-note-secret = This looks like a password or key. It would be stored on the server. Save it anyway?
+self-note-too-long = A note can be at most { $max } characters.
+self-note-offline = You're offline. Your note stays here until you're back.
+self-note-saved = Saved to your notes
+self-note-open = Open
 # Searching for a person's messages (#1528).
 profile-find-messages = Find their messages
 note-title-channel = Note on { $name }

@@ -83,6 +83,7 @@ pub mod saved_replies;
 pub mod scheduled;
 pub mod secrets;
 pub mod security;
+pub mod self_note;
 pub mod server_links;
 pub mod servers;
 pub mod settings;
