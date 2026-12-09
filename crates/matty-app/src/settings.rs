@@ -761,6 +761,53 @@ impl Settings {
         self.recent_servers.truncate(RECENT_SERVERS);
     }
 
+    /// The settings another computer can take (#1587): everything but
+    /// this one's windows, accounts and servers, folders, and what it
+    /// keeps about messages and places on the servers.
+    pub fn portable(&self) -> Self {
+        let mut portable = self.clone();
+        portable.keep_local(self);
+        portable.window = None;
+        portable.settings_window = None;
+        portable.download_folder = None;
+        portable.account = None;
+        portable.servers = Vec::new();
+        portable.recent_servers = Vec::new();
+        portable.opens_on = Default::default();
+        portable.recent_searches = Vec::new();
+        portable.hidden_posts = Vec::new();
+        portable.nudges = Vec::new();
+        portable.popouts = Vec::new();
+        portable.splits = Vec::new();
+        portable.unknown = Default::default();
+        portable
+    }
+
+    /// `imported`, with what `portable` leaves out taken from `self`.
+    pub fn with_imported(&self, mut imported: Self) -> Self {
+        imported.keep_local(self);
+        imported.window = self.window;
+        imported.settings_window = self.settings_window;
+        imported.download_folder = self.download_folder.clone();
+        imported.account = self.account.clone();
+        imported.servers = self.servers.clone();
+        imported.recent_servers = self.recent_servers.clone();
+        imported.opens_on = self.opens_on.clone();
+        imported.recent_searches = self.recent_searches.clone();
+        imported.hidden_posts = self.hidden_posts.clone();
+        imported.nudges = self.nudges.clone();
+        imported.popouts = self.popouts.clone();
+        imported.splits = self.splits.clone();
+        imported.unknown = self.unknown.clone();
+        imported.sanitize()
+    }
+
+    /// What says this computer has been set up already.
+    fn keep_local(&mut self, from: &Self) {
+        self.welcome_seen = from.welcome_seen;
+        self.graphite_default_restored = from.graphite_default_restored;
+    }
+
     /// Clamps values a hand-edited file could put out of range.
     fn sanitize(mut self) -> Self {
         let clamp = |value: f32, min: f32, max: f32, default: f32| {
@@ -881,6 +928,23 @@ pub fn default_path() -> Option<PathBuf> {
     return Some(PathBuf::from("Matty/settings.json"));
     #[cfg(not(target_family = "wasm"))]
     dirs::config_dir().map(|dir| dir.join("Matty").join("settings.json"))
+}
+
+/// The key a settings export file carries, so a style or any other JSON
+/// is not taken for one (a `Settings` reads any object, filling defaults).
+const EXPORT_KEY: &str = "matty_settings";
+
+/// A settings export file's text.
+pub fn export_text(settings: &Settings) -> String {
+    let file = serde_json::json!({ EXPORT_KEY: 1, "settings": settings.portable() });
+    serde_json::to_string_pretty(&file).unwrap_or_default()
+}
+
+/// The settings in an export file's `text`; `None` for anything else.
+pub fn import_text(text: &str) -> Option<Settings> {
+    let mut file: serde_json::Value = serde_json::from_str(text).ok()?;
+    file.get(EXPORT_KEY)?;
+    serde_json::from_value(file.get_mut("settings")?.take()).ok()
 }
 
 /// Reads settings from `path`. A file that does not parse is renamed to
@@ -1231,6 +1295,38 @@ mod tests {
             names(&settings),
             [("b".into(), 2), ("a".into(), 2), ("c".into(), 1)]
         );
+    }
+
+    #[test]
+    fn an_export_carries_preferences_but_not_this_computers_accounts() {
+        let mine = Settings {
+            text_scale: 1.2,
+            send_on: SendKey::ModEnter,
+            recent_searches: vec!["deploy".into()],
+            hidden_posts: vec!["p1".into()],
+            servers: vec![SavedAccount {
+                server: "https://chat.example.com".into(),
+                ..SavedAccount::default()
+            }],
+            ..Settings::default()
+        };
+        let text = export_text(&mine);
+        assert!(!text.contains("chat.example.com"));
+        assert!(!text.contains("deploy"));
+        let imported = import_text(&text).expect("an export reads back");
+        assert_eq!(imported.send_on, SendKey::ModEnter);
+        // Another computer keeps its own servers and takes the rest.
+        let other = Settings {
+            recent_searches: vec!["lunch".into()],
+            ..Settings::default()
+        };
+        let merged = other.with_imported(imported);
+        assert_eq!(merged.text_scale, 1.2);
+        assert_eq!(merged.recent_searches, vec!["lunch".to_string()]);
+        assert!(merged.servers.is_empty());
+        // A style file, or any other JSON, is not an export.
+        assert!(import_text("{}").is_none());
+        assert!(import_text("{\"name\": \"Dusk\"}").is_none());
     }
 
     #[test]

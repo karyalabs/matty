@@ -461,6 +461,14 @@ prefs-clear-cache-button = Clear…
 prefs-clear-cache-confirm-title = Clear cached images and files?
 prefs-clear-cache-confirm-detail = Matty downloads them again when you see them. Your messages and drafts stay.
 prefs-clear-cache-confirm = Clear
+# Moving this computer's settings to another one (#1587).
+prefs-transfer = Move to another computer
+prefs-transfer-row = Settings file
+prefs-transfer-detail = Your preferences from every page here, without this computer's servers, windows or folders.
+prefs-transfer-save = Save to file…
+prefs-transfer-open = Open file…
+prefs-transfer-done = Settings opened. Your servers, windows and folders stayed as they were.
+prefs-transfer-not-settings = That file isn't a Matty settings file.
 prefs-reset = Reset
 prefs-reset-appearance = Reset appearance to defaults
 prefs-reset-appearance-detail = The theme, fonts and text size. Your saved themes stay.

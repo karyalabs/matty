@@ -337,6 +337,69 @@ pub(super) fn save_file(store: &Entity<SettingsStore>, cx: &mut App) {
     .detach();
 }
 
+/// Saves this computer's settings to a file for another one (#1587).
+pub(super) fn save_settings_file(store: &Entity<SettingsStore>, cx: &mut App) {
+    let settings = store.read(cx).get().clone();
+    let text = crate::settings::export_text(&settings);
+    let answer = cx.prompt_for_new_path(&start_folder(&settings), Some("matty-settings.json"));
+    cx.spawn(async move |cx| {
+        let Ok(Ok(Some(path))) = answer.await else {
+            return;
+        };
+        let written = std::fs::write(&path, text);
+        cx.update(|cx| match written {
+            Ok(()) => {
+                let file = path
+                    .file_name()
+                    .map(|f| f.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                say(t!("prefs-styles-file-saved", file = file), false, cx)
+            }
+            Err(error) => {
+                tracing::warn!(%error, "could not save the settings");
+                say(t!("prefs-styles-file-failed"), true, cx)
+            }
+        });
+    })
+    .detach();
+}
+
+/// Takes settings from a file another computer saved, keeping this one's
+/// servers, windows and folders.
+pub(super) fn open_settings_file(store: &Entity<SettingsStore>, cx: &mut App) {
+    let answer = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
+        files: true,
+        directories: false,
+        multiple: false,
+        prompt: Some(t!("prefs-transfer-open")),
+    });
+    let store = store.clone();
+    cx.spawn(async move |cx| {
+        let Ok(Ok(Some(paths))) = answer.await else {
+            return;
+        };
+        let Some(path) = paths.into_iter().next() else {
+            return;
+        };
+        // Settings are a few kilobytes; anything far bigger is not them.
+        let imported = std::fs::metadata(&path)
+            .ok()
+            .filter(|m| m.len() <= 1024 * 1024)
+            .and_then(|_| std::fs::read_to_string(&path).ok())
+            .and_then(|text| crate::settings::import_text(&text));
+        cx.update(|cx| match imported {
+            Some(imported) => {
+                store.update(cx, |store, cx| {
+                    store.update(cx, |settings| *settings = settings.with_imported(imported))
+                });
+                say(t!("prefs-transfer-done"), false, cx)
+            }
+            None => say(t!("prefs-transfer-not-settings"), true, cx),
+        });
+    })
+    .detach();
+}
+
 pub(super) fn open_file(store: &Entity<SettingsStore>, cx: &mut App) {
     let answer = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
         files: true,

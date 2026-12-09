@@ -3184,7 +3184,48 @@ impl MainWindow {
                             .on_click(move |_, window, cx| reset_all.open(window, cx)),
                     ),
             );
-        vec![logs, storage, reset]
+        let mut groups = vec![logs, storage];
+        // A browser has no files to save to here.
+        if !cfg!(target_family = "wasm") {
+            let (save_store, open_store) = (self.settings.clone(), self.settings.clone());
+            groups.push(
+                Group::new("preferences.transfer", t!("prefs-transfer")).row(
+                    Row::new("preferences.transfer", t!("prefs-transfer-row"))
+                        .description(t!("prefs-transfer-detail"))
+                        .control(
+                            div()
+                                .flex()
+                                .gap(theme.space(2.))
+                                .child(
+                                    Button::new("preferences.transfer.save")
+                                        .variant(ButtonVariant::Outline)
+                                        .size(ButtonSize::Sm)
+                                        .label(t!("prefs-transfer-save"))
+                                        .on_click(move |_, _, cx| {
+                                            super::style_library::save_settings_file(
+                                                &save_store,
+                                                cx,
+                                            )
+                                        }),
+                                )
+                                .child(
+                                    Button::new("preferences.transfer.open")
+                                        .variant(ButtonVariant::Outline)
+                                        .size(ButtonSize::Sm)
+                                        .label(t!("prefs-transfer-open"))
+                                        .on_click(move |_, _, cx| {
+                                            super::style_library::open_settings_file(
+                                                &open_store,
+                                                cx,
+                                            )
+                                        }),
+                                ),
+                        ),
+                ),
+            );
+        }
+        groups.push(reset);
+        groups
     }
 
     /// The confirmations Advanced's buttons open, drawn in the Settings
