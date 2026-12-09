@@ -1920,6 +1920,42 @@ impl RightPaneView {
             self.draft_len = 0;
             return;
         }
+        // `s/old/new/` fixes the user's last message in the thread (#1501).
+        if self.tray.is_empty()
+            && let Some(RightPaneContent::Thread(thread)) = &self.content
+            && let Some((id, body)) = crate::channel::substitution_edit(
+                std::iter::once(&thread.root).chain(thread.replies.iter()),
+                &text,
+                crate::channel::DEFAULT_MAX_POST_SIZE,
+                cx,
+            )
+        {
+            if self.refused_offline("edit", cx) {
+                return;
+            }
+            self.mutate_reply(
+                &id,
+                |post| {
+                    post.body = body.clone();
+                    post.edited = true;
+                },
+                cx,
+            );
+            cx.emit(RightPaneEvent::SaveEdit {
+                post: id,
+                text: body,
+                file_ids: None,
+                uploads: Vec::new(),
+            });
+            self._draft_task = None;
+            if let Some(cleared) = self.draft.sent(cx) {
+                cx.emit(RightPaneEvent::SaveDraft(cleared));
+            }
+            self.composer
+                .update(cx, |composer, cx| composer.set_value("", window, cx));
+            self.draft_len = 0;
+            return;
+        }
         if self.tray.is_empty()
             && SettingsStore::global(cx).read(cx).get().attachment_check
             && crate::channel::mentions_attachment(&text)

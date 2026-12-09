@@ -208,6 +208,26 @@ fn channel_wide_in(text: &str) -> bool {
     })
 }
 
+/// `s/old/new/` (#1501): the text to find and its replacement, when the
+/// whole message is one such line with something to find. A path like
+/// `s/foo/bar/baz` or a message with more in it is plain text.
+pub(crate) fn substitution(text: &str) -> Option<(&str, &str)> {
+    let text = text.trim();
+    if text.contains('\n') {
+        return None;
+    }
+    let inner = text.strip_prefix("s/")?.strip_suffix('/')?;
+    let (old, new) = inner.split_once('/')?;
+    (!old.is_empty() && !new.contains('/')).then_some((old, new))
+}
+
+/// `body` with the first `old` replaced by `new`, if it holds `old` and
+/// something is left.
+pub(crate) fn substituted(body: &str, old: &str, new: &str) -> Option<String> {
+    let changed = body.replacen(old, new, 1);
+    (body.contains(old) && !changed.trim().is_empty()).then_some(changed)
+}
+
 /// Whether `text` says a file is attached (#1492), as Gmail's check
 /// does: "attached", "attachment(s)" or "attaching" outside quotes and
 /// code. English only.
@@ -771,6 +791,24 @@ impl ChannelView {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn substitution_takes_one_whole_line_only() {
+        assert_eq!(substitution("s/teh/the/"), Some(("teh", "the")));
+        assert_eq!(substitution(" s/ teh/ the/ "), Some((" teh", " the")));
+        assert_eq!(substitution("s/typo//"), Some(("typo", "")));
+        assert_eq!(substitution("s//x/"), None);
+        assert_eq!(substitution("s/foo/bar/baz"), None);
+        assert_eq!(substitution("s/a/b/c/"), None);
+        assert_eq!(substitution("see s/a/b/"), None);
+        assert_eq!(substitution("s/a/b/\nmore"), None);
+        assert_eq!(
+            substituted("teh cat teh", "teh", "the").as_deref(),
+            Some("the cat teh")
+        );
+        assert_eq!(substituted("hello", "bye", "x"), None);
+        assert_eq!(substituted("hello", "hello", ""), None);
+    }
 
     #[test]
     fn channel_wide_mentions_outside_code_only() {

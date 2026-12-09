@@ -6,7 +6,7 @@ mod find;
 pub(crate) mod format_bar;
 mod jump_date;
 mod outgoing;
-pub(crate) use outgoing::mentions_attachment;
+pub(crate) use outgoing::{mentions_attachment, substituted, substitution};
 mod slash;
 
 use gpui_icons::{LucideIcon, lucide};
@@ -753,6 +753,26 @@ pub(crate) fn latest_reactable<'a>(
     posts.rev().find(|post| {
         post.status == PostStatus::Sent && !matches!(post.kind, PostKind::System { .. })
     })
+}
+
+/// The edit `s/old/new/` makes (#1501): the user's latest message in
+/// `posts`, with its new body, when that message is still editable and
+/// holds `old`. Only the latest one, as in Slack and Discord.
+pub(crate) fn substitution_edit<'a>(
+    posts: impl DoubleEndedIterator<Item = &'a Post>,
+    text: &str,
+    max: usize,
+    cx: &App,
+) -> Option<(SharedString, SharedString)> {
+    let (old, new) = substitution(text)?;
+    let post = posts.rev().find(|post| {
+        post.mine && post.status == PostStatus::Sent && post.kind == PostKind::Regular
+    })?;
+    if !editable_now(post, cx) {
+        return None;
+    }
+    let body = substituted(&post.body, old, new)?;
+    (body.chars().count() <= max).then(|| (post.id.clone(), body.into()))
 }
 
 /// Whether the user already reacted to `post` with `emoji`.
@@ -4594,6 +4614,42 @@ impl ChannelView {
             if add != has_my_reaction(post, &emoji) {
                 self.toggle_reaction(id, emoji, cx);
             }
+            self._draft_task = None;
+            if let Some(cleared) = self.draft.sent(cx) {
+                cx.emit(ChannelEvent::SaveDraft(cleared));
+            }
+            self.composer
+                .update(cx, |composer, cx| composer.set_value("", window, cx));
+            self.draft_len = 0;
+            return;
+        }
+        // `s/old/new/` fixes the last message instead of posting (#1501);
+        // with nothing to fix it goes out as written.
+        if self.tray.is_empty()
+            && let Some((id, body)) = substitution_edit(
+                self.model.iter().flat_map(|m| m.posts.iter()),
+                &text,
+                self.max_post_size(),
+                cx,
+            )
+        {
+            if self.refused_offline("edit", cx) {
+                return;
+            }
+            self.mutate_post(
+                &id,
+                |post| {
+                    post.body = body.clone();
+                    post.edited = true;
+                },
+                cx,
+            );
+            cx.emit(ChannelEvent::SaveEdit {
+                post: id,
+                text: body,
+                file_ids: None,
+                uploads: Vec::new(),
+            });
             self._draft_task = None;
             if let Some(cleared) = self.draft.sent(cx) {
                 cx.emit(ChannelEvent::SaveDraft(cleared));
