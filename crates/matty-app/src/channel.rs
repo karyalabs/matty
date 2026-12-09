@@ -6078,6 +6078,45 @@ impl ChannelView {
         self.stop_picking(window, cx);
     }
 
+    /// Copy new messages (#1637): every loaded message under the New
+    /// messages line as Markdown, each "Ada [12:24]: text", with day lines
+    /// when it spans days. Says when newer ones aren't loaded yet.
+    fn copy_new(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        let Some(model) = self.model.as_ref() else {
+            return;
+        };
+        let posts: Vec<Post> = model
+            .first_unread
+            .and_then(|first| model.posts.get(first..))
+            .unwrap_or_default()
+            .iter()
+            .filter(|post| {
+                crate::hidden_users::folds(&post.author_id, &post.id, &post.body, cx).is_none()
+            })
+            .cloned()
+            .collect();
+        let Some((first, rest)) = posts.split_first() else {
+            cx.emit(ChannelEvent::Notice(t!("chan-copy-new-none")));
+            return;
+        };
+        let text = thread_text(first, rest, 0, true, cx);
+        let count = posts
+            .iter()
+            .filter(|post| {
+                post.status == PostStatus::Sent
+                    && !matches!(post.kind, PostKind::System { .. })
+                    && post.burn != Some(Burn::Concealed)
+            })
+            .count();
+        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text));
+        let notice = if self.history.at_end {
+            t!("chan-copied-new", count = count)
+        } else {
+            t!("chan-copied-new-partial", count = count)
+        };
+        cx.emit(ChannelEvent::Notice(notice));
+    }
+
     fn copy_picked(&mut self, markdown: bool, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.picked_text(markdown, cx);
         cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text));
@@ -7022,6 +7061,14 @@ impl ChannelView {
                 on_view(Self::open_links),
             ),
         ];
+        // While there is a New messages line (#1637).
+        if model.is_some_and(|model| model.first_unread.is_some()) {
+            items.push(listed(
+                "channel.menu.copy-new",
+                t!("chan-copy-new"),
+                on_view(Self::copy_new),
+            ));
+        }
         // A group message has no name for `in:` to take.
         let direct = model.is_some_and(|m| matches!(m.kind, ChannelKind::Direct { .. }));
         if is_channel || direct {

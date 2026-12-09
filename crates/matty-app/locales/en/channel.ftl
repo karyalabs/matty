@@ -404,6 +404,16 @@ chan-links-placeholder = Find a link in the loaded messages
 chan-links-from = { $author } · { $when }
 chan-links-jump = Jump
 chan-links-none = No links in the loaded messages
+chan-copy-new = Copy new messages
+chan-copy-new-none = No new messages to copy
+chan-copied-new = { $count ->
+    [one] Copied 1 new message
+   *[other] Copied { $count } new messages
+}
+chan-copied-new-partial = { $count ->
+    [one] Copied 1 new message. Newer ones aren't loaded yet.
+   *[other] Copied { $count } new messages. Newer ones aren't loaded yet.
+}
 chan-search-here-channel = Search in this channel
 chan-search-here-conversation = Search in this conversation
 chan-search-mine-here = My messages here
