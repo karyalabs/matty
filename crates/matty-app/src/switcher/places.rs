@@ -58,6 +58,19 @@ pub struct Elsewhere {
     pub recent: Vec<SharedString>,
     /// The other saved servers, in rail order.
     pub servers: Vec<ServerChannels>,
+    /// Threads opened lately in the right pane, the latest first (#1636).
+    pub threads: Vec<RecentThread>,
+}
+
+/// A thread the right pane showed lately (#1632, #1636).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RecentThread {
+    pub channel: SharedString,
+    pub root: SharedString,
+    /// The root's first words, which the switcher finds it by.
+    pub excerpt: SharedString,
+    /// Where it is, filled in as the switcher opens.
+    pub channel_name: SharedString,
 }
 
 /// A channel the switcher may list, with where it comes from.
@@ -603,6 +616,7 @@ mod tests {
                     ("Engineering".into(), public("general-acme")),
                 ],
             }],
+            threads: Vec::new(),
         }
     }
 

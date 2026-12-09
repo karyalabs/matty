@@ -24,7 +24,7 @@ use crate::ui::{
 mod places;
 
 use places::{ALL_SERVERS, NO_SERVER_MATCH, SERVER_PREFIX, TEAM_PREFIX};
-pub use places::{Elsewhere, ServerChannels, TeamChannels};
+pub use places::{Elsewhere, RecentThread, ServerChannels, TeamChannels};
 
 /// What the switcher asks the window to do.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -70,10 +70,17 @@ pub enum SwitcherEvent {
     /// The user picked a channel with Alt+Enter: open it in split view
     /// (#1561).
     OpenInSplit(SharedString),
+    /// The user picked a recent thread (#1636).
+    OpenThread {
+        channel: SharedString,
+        root: SharedString,
+    },
 }
 
 /// The value of the search row; the query follows it.
 const SEARCH_PREFIX: &str = "~search:";
+/// The value of a recent thread's row; its place in the list follows it.
+const THREAD_PREFIX: &str = "~thread:";
 /// The value of the open-link row; the link follows it.
 const LINK_PREFIX: &str = "~link:";
 
@@ -226,6 +233,12 @@ impl Switcher {
         }
         Some(if let Some(query) = value.strip_prefix(SEARCH_PREFIX) {
             SwitcherEvent::Search(query.into())
+        } else if let Some(index) = value.strip_prefix(THREAD_PREFIX) {
+            let thread = self.elsewhere.threads.get(index.parse::<usize>().ok()?)?;
+            SwitcherEvent::OpenThread {
+                channel: thread.channel.clone(),
+                root: thread.root.clone(),
+            }
         } else if let Some(url) = value.strip_prefix(LINK_PREFIX) {
             SwitcherEvent::OpenLink(url.into())
         } else if let Some(team) = value.strip_prefix(TEAM_PREFIX) {
@@ -384,6 +397,30 @@ impl Switcher {
                     }),
             );
             items.extend(recent_items);
+            // Threads opened lately whose first words match (#1636).
+            if !wanted.is_empty() {
+                items.extend(
+                    self.elsewhere
+                        .threads
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, thread)| {
+                            let words = thread.excerpt.to_lowercase();
+                            wanted.split_whitespace().all(|word| words.contains(word))
+                        })
+                        .take(3)
+                        .map(|(index, thread)| {
+                            CommandItem::new(
+                                format!("{THREAD_PREFIX}{index}"),
+                                thread.excerpt.clone(),
+                            )
+                            .group(t!("switcher-group-recent-threads"))
+                            .icon(LucideIcon::MessageSquareText)
+                            .description(thread.channel_name.clone())
+                            .keywords([thread.excerpt.clone()])
+                        }),
+                );
+            }
         }
         self.command
             .update(cx, |state, cx| state.set_items(items, cx));

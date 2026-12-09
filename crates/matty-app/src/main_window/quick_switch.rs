@@ -58,10 +58,26 @@ impl MainWindow {
             }
             None => Default::default(),
         };
+        // Recent threads, named by where they are (#1636).
+        let threads = self
+            .recent_threads
+            .iter()
+            .filter_map(|thread| {
+                let name = match &self.live {
+                    Some(live) => live.row(&thread.channel)?.name,
+                    None => SharedString::default(),
+                };
+                (!thread.excerpt.is_empty()).then(|| crate::switcher::RecentThread {
+                    channel_name: name,
+                    ..thread.clone()
+                })
+            })
+            .collect();
         Elsewhere {
             teams,
             recent,
             servers,
+            threads,
         }
     }
 
@@ -84,6 +100,9 @@ impl MainWindow {
             SwitcherEvent::Team(team) => self.switch_team(team.clone(), window, cx),
             SwitcherEvent::PopOut(id) => self.pop_out_channel(id.clone(), cx),
             SwitcherEvent::OpenInSplit(id) => self.open_in_split(id.clone(), window, cx),
+            SwitcherEvent::OpenThread { channel, root } => {
+                self.open_recent_thread(channel.clone(), root.clone(), window, cx)
+            }
             SwitcherEvent::OpenOnServer { server, channel } => {
                 self.open_on_server(server, channel.clone(), window, cx);
                 self.focus_composer_in_pane(window, cx);

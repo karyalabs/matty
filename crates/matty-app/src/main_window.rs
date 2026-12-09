@@ -365,7 +365,7 @@ pub struct MainWindow {
     right_pane_open: bool,
     /// Threads opened in the right pane, newest first, as (channel, root),
     /// for Reopen closed thread (#1632).
-    recent_threads: Vec<(SharedString, SharedString)>,
+    recent_threads: Vec<crate::switcher::RecentThread>,
     /// Notifications shown this session, newest first (#1635).
     recent_notified: std::collections::VecDeque<recent_notifications::Recent>,
     recent_dialog: Option<(
@@ -5412,8 +5412,8 @@ impl MainWindow {
         let Some((channel, root)) = self
             .recent_threads
             .iter()
-            .find(|(_, root)| Some(root) != showing.as_ref())
-            .cloned()
+            .find(|thread| Some(&thread.root) != showing.as_ref())
+            .map(|thread| (thread.channel.clone(), thread.root.clone()))
         else {
             return;
         };
@@ -5423,8 +5423,30 @@ impl MainWindow {
             .is_none_or(|live| live.row(&channel).is_some());
         if !channel_known {
             // A channel left since: drop it and try the next.
-            self.recent_threads.retain(|(id, _)| id != &channel);
+            self.recent_threads
+                .retain(|thread| thread.channel != channel);
             self.reopen_thread(window, cx);
+            return;
+        }
+        self.open_recent_thread(channel, root, window, cx);
+    }
+
+    /// Opens a thread from [`Self::recent_threads`] in its channel; a
+    /// channel left since drops out of the list quietly.
+    fn open_recent_thread(
+        &mut self,
+        channel: SharedString,
+        root: SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self
+            .live
+            .as_ref()
+            .is_some_and(|live| live.row(&channel).is_none())
+        {
+            self.recent_threads
+                .retain(|thread| thread.channel != channel);
             return;
         }
         if self.selected_channel.as_ref() != Some(&channel) {
@@ -5439,10 +5461,21 @@ impl MainWindow {
         let Some(channel_id) = self.selected_channel.clone() else {
             return;
         };
+        let excerpt = self
+            .channel
+            .read(cx)
+            .model()
+            .and_then(|model| model.posts.iter().find(|post| post.id == post_id))
+            .map(|post| thread_excerpt(&post.body))
+            .unwrap_or_default();
         remember_thread(
             &mut self.recent_threads,
-            channel_id.clone(),
-            post_id.clone(),
+            crate::switcher::RecentThread {
+                channel: channel_id.clone(),
+                root: post_id.clone(),
+                excerpt,
+                channel_name: SharedString::default(),
+            },
         );
         // The thread is in the open channel: its people have the presence
         // the pane's avatars show.
@@ -9573,15 +9606,36 @@ fn search_scope(kind: crate::sidebar::ChannelKind, handle: SharedString) -> Opti
     }
 }
 
-/// Puts (`channel`, `root`) first in `recent`, once, keeping ten (#1632).
+/// Puts `thread` first in `recent`, once, keeping ten (#1632). A thread
+/// opened again keeps the words it was found by when this time has none.
 fn remember_thread(
-    recent: &mut Vec<(SharedString, SharedString)>,
-    channel: SharedString,
-    root: SharedString,
+    recent: &mut Vec<crate::switcher::RecentThread>,
+    mut thread: crate::switcher::RecentThread,
 ) {
-    recent.retain(|(_, seen)| seen != &root);
-    recent.insert(0, (channel, root));
+    if let Some(at) = recent.iter().position(|seen| seen.root == thread.root) {
+        let seen = recent.remove(at);
+        if thread.excerpt.is_empty() {
+            thread.excerpt = seen.excerpt;
+        }
+    }
+    recent.insert(0, thread);
     recent.truncate(10);
+}
+
+/// A thread root's first line, plain and short, for finding it again
+/// (#1636).
+fn thread_excerpt(body: &str) -> SharedString {
+    let plain = crate::channel::plain_text(body);
+    let line = plain
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or_default();
+    let mut excerpt: String = line.chars().take(80).collect();
+    if line.chars().count() > 80 {
+        excerpt = format!("{}…", excerpt.trim_end()); // i18n-ignore
+    }
+    excerpt.into()
 }
 
 #[cfg(test)]
@@ -9592,15 +9646,24 @@ mod tests {
 
     #[test]
     fn recent_threads_keep_the_newest_ten_once() {
+        let thread = |channel: &str, root: String, excerpt: &str| crate::switcher::RecentThread {
+            channel: channel.into(),
+            root: root.into(),
+            excerpt: excerpt.into(),
+            channel_name: Default::default(),
+        };
         let mut recent = Vec::new();
         for root in 0..12 {
-            remember_thread(&mut recent, "c".into(), root.to_string().into());
+            remember_thread(&mut recent, thread("c", root.to_string(), "words"));
         }
-        remember_thread(&mut recent, "d".into(), "5".into());
+        remember_thread(&mut recent, thread("d", "5".into(), ""));
         assert_eq!(recent.len(), 10);
-        assert_eq!(recent[0], ("d".into(), "5".into()));
-        assert_eq!(recent[1].1, "11");
-        assert_eq!(recent.iter().filter(|(_, root)| root == "5").count(), 1);
+        assert_eq!(recent[0].root, "5");
+        assert_eq!(recent[0].channel, "d");
+        assert_eq!(recent[0].excerpt, "words", "keeps the words it had");
+        assert_eq!(recent[1].root, "11");
+        assert_eq!(recent.iter().filter(|seen| seen.root == "5").count(), 1);
+        assert_eq!(super::thread_excerpt("**Plant** sale\nmore"), "Plant sale");
     }
 
     #[test]
