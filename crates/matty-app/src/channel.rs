@@ -5966,6 +5966,42 @@ impl ChannelView {
         picked_text(&model.posts, picked, markdown, cx)
     }
 
+    /// Quotes every picked message into the composer, each with who
+    /// wrote it and when, for one reply to several messages.
+    fn quote_picked(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(picked), Some(model)) = (self.picking.as_ref(), self.model.as_ref()) else {
+            return;
+        };
+        let quotes: Vec<String> = model
+            .posts
+            .iter()
+            .filter(|post| picked.contains(&post.id) && quotable(post))
+            .map(|post| QuoteCopy::new(post, cx).text(None))
+            .collect();
+        if quotes.is_empty() {
+            return;
+        }
+        let quotes = format!("{}\n\n", quotes.join("\n\n"));
+        let existing = self.composer.read(cx).value(cx).to_string();
+        let lead = match existing.as_str() {
+            text if text.trim().is_empty() || text.ends_with("\n\n") => "",
+            text if text.ends_with('\n') => "\n",
+            _ => "\n\n",
+        };
+        // Cut short, a quote would misquote: say so and keep the draft.
+        if (existing.len() + lead.len() + quotes.len()) > self.max_post_size() {
+            cx.emit(ChannelEvent::Notice(t!("notice-quote-too-long")));
+            return;
+        }
+        self.stop_picking(window, cx);
+        self.composer.update(cx, |composer, cx| {
+            let end = existing.len();
+            composer.set_selection(end..end, cx);
+            composer.insert(format!("{lead}{quotes}"), window, cx);
+            composer.focus(window, cx);
+        });
+    }
+
     fn copy_picked(&mut self, markdown: bool, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.picked_text(markdown, cx);
         cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text));
@@ -5997,7 +6033,15 @@ impl ChannelView {
                         .child(t!("chan-picked", count = count)),
                 )
                 .child(
+                    Button::new("channel.picking.quote")
+                        .size(ButtonSize::Sm)
+                        .disabled(count == 0)
+                        .label(t!("chan-quote"))
+                        .on_click(cx.listener(|this, _, window, cx| this.quote_picked(window, cx))),
+                )
+                .child(
                     Button::new("channel.picking.copy")
+                        .variant(ButtonVariant::Outline)
                         .size(ButtonSize::Sm)
                         .disabled(count == 0)
                         .label(t!("chan-copy-text"))

@@ -27,6 +27,7 @@ notice-no-own-reply = You haven't posted in this thread
 notice-no-new-replies = No new messages line in this thread
 notice-read-to-here-load = Newer messages aren't loaded yet. Scroll down to them first.
 notice-quote-copied = Quote copied
+notice-quote-too-long = Too long to quote in one message. Pick fewer messages.
 notice-version-restored = Message restored
 notice-undo = Undo
 notice-link-failed = Couldn't copy the link. Try again once you're connected.
