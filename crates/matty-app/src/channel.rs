@@ -8801,6 +8801,11 @@ impl ChannelView {
                 cx.notify();
             }))
             .on_action(
+                cx.listener(|this, _: &actions::PastePlainText, window, cx| {
+                    format_bar::paste_plain(&this.composer, window, cx)
+                }),
+            )
+            .on_action(
                 cx.listener(|this, _: &actions::ToggleEmojiPicker, window, cx| {
                     let features = crate::priority::Features::read(cx);
                     if features.no_emoji_picker && !features.gifs {

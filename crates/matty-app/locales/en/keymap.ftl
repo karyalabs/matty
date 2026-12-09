@@ -30,6 +30,7 @@ keymap-upload-files = Upload files
 keymap-bold = Bold
 keymap-preview-message = Preview message
 keymap-italic = Italic
+keymap-paste-as-plain-text = Paste as plain text
 keymap-link = Link
 keymap-strikethrough = Strikethrough
 keymap-inline-code = Inline code

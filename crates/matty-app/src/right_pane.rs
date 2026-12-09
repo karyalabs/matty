@@ -4670,6 +4670,11 @@ impl RightPaneView {
                             this.previewing = !this.previewing;
                             cx.notify();
                         }))
+                        .on_action(
+                            cx.listener(|this, _: &actions::PastePlainText, window, cx| {
+                                crate::channel::format_bar::paste_plain(&this.composer, window, cx)
+                            }),
+                        )
                         .on_action(cx.listener(
                             |this, _: &actions::ToggleEmojiPicker, window, cx| {
                                 let features = crate::priority::Features::read(cx);

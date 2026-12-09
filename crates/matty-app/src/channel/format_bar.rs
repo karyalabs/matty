@@ -416,6 +416,21 @@ pub(crate) fn paste_code(
     true
 }
 
+/// Pastes the clipboard's text as it was copied (#1548), skipping what a
+/// paste otherwise makes of it: a link over the selection, a table, a code
+/// block, a cleaned link.
+pub(crate) fn paste_plain(composer: &Entity<ComposerState>, window: &mut Window, cx: &mut App) {
+    let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
+        return;
+    };
+    let text = text.replace("\r\n", "\n");
+    composer.update(cx, |composer, cx| {
+        composer
+            .input()
+            .update(cx, |input, cx| input.replace(text, window, cx));
+    });
+}
+
 /// Whether `at` in `value` is inside a fenced code block or an inline
 /// code span, where pasted text stays as it is.
 fn in_code(value: &str, at: usize) -> bool {

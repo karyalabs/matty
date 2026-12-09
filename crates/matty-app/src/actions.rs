@@ -82,6 +82,9 @@ gpui_kit::actions!(
         FormatStrike,
         /// Show the message as it will post, above the composer. (MM)
         TogglePreview,
+        /// Paste the clipboard as it was copied, with no link, table or code
+        /// block made from it. (Slack)
+        PastePlainText,
         /// Wrap the composer selection in inline code. (Slack)
         FormatCode,
         /// Quote the composer's selected lines. (MM)
@@ -388,6 +391,7 @@ impl Binding {
             | "Bold"
             | "Preview message"
             | "Italic"
+            | "Paste as plain text"
             | "Link"
             | "Strikethrough"
             | "Inline code"
@@ -720,6 +724,13 @@ pub fn bindings() -> Vec<Binding> {
             "ctrl-alt-p"
         ),
         row!("Italic", FormatItalic, Some(COMPOSER), "cmd-i", "ctrl-i"),
+        row!(
+            "Paste as plain text",
+            PastePlainText,
+            Some(COMPOSER),
+            "cmd-shift-v",
+            "ctrl-shift-v"
+        ),
         row!(
             "Link",
             InsertLink,
@@ -1286,7 +1297,7 @@ mod tests {
         names.sort_unstable();
         names.dedup();
         assert_eq!(names.len(), count, "an action appears in two rows");
-        assert_eq!(count, 61);
+        assert_eq!(count, 62);
     }
 
     #[test]
