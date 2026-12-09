@@ -128,6 +128,53 @@ pub struct Request {
 /// Arms a nudge.
 pub type Arm = Rc<dyn Fn(Request, &mut App)>;
 
+/// A pending id for a message the user sends, as sync would make one.
+pub fn pending_id(me: &str) -> String {
+    format!("{me}:{}", jiff::Timestamp::now().as_millisecond())
+}
+
+/// Arms a reminder on a message about to go with the pending id
+/// `pending` (#1601); the window moves it to the post's own id once the
+/// server has it ([`rekey`]).
+pub fn arm_pending(pending: &str, channel: &str, body: &str, due_ms: i64, cx: &mut App) {
+    if let Some(arm) = cx
+        .try_global::<Nudges>()
+        .and_then(|nudges| nudges.arm.clone())
+    {
+        let request = Request {
+            post: pending.to_string().into(),
+            root: SharedString::default(),
+            channel: channel.to_string().into(),
+            body: body.to_string().into(),
+            due_ms,
+        };
+        arm(request, cx);
+    }
+}
+
+/// Moves reminders armed on a pending id to the post the server made of
+/// it. Says whether any moved.
+pub fn rekey(nudges: &mut [Nudge], posts: &[matty_api::models::Post]) -> bool {
+    let mut moved = false;
+    for nudge in nudges.iter_mut() {
+        let Some(post) = posts
+            .iter()
+            .find(|post| !post.pending_post_id.is_empty() && post.pending_post_id == nudge.post_id)
+        else {
+            continue;
+        };
+        if post.id.is_empty() || post.id == nudge.post_id {
+            continue;
+        }
+        if nudge.thread == nudge.post_id {
+            nudge.thread = post.id.clone();
+        }
+        nudge.post_id = post.id.clone();
+        moved = true;
+    }
+    moved
+}
+
 /// How the signed-in window arms nudges; None while signed out.
 #[derive(Clone, Default)]
 pub struct Nudges {
@@ -271,6 +318,23 @@ mod tests {
         let direct = nudge("d", "d", true, 0);
         assert!(answers(&direct, "c", ""));
         assert!(!answers(&direct, "elsewhere", ""));
+    }
+
+    #[test]
+    fn a_reminder_on_a_pending_message_moves_to_its_post() {
+        let post = |id: &str, pending: &str| matty_api::models::Post {
+            id: id.into(),
+            pending_post_id: pending.into(),
+            ..Default::default()
+        };
+        let mut nudges = vec![nudge("me:1", "me:1", false, 5), nudge("p0", "p0", false, 5)];
+        assert!(!rekey(&mut nudges, &[post("me:1", "me:1")]));
+        assert!(rekey(&mut nudges, &[post("p9", "me:1"), post("p0", "")]));
+        assert_eq!(
+            (nudges[0].post_id.as_str(), nudges[0].thread.as_str()),
+            ("p9", "p9")
+        );
+        assert_eq!(nudges[1].post_id, "p0");
     }
 
     #[test]

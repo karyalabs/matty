@@ -1675,10 +1675,19 @@ impl PopOutView {
                 unfurl,
                 priority,
                 burn,
+                remind,
             } => {
                 let (file_ids, local_files) = live.take_files(files);
+                let pending = match (remind, live.me_user()) {
+                    (Some(due), Some(me)) => {
+                        let pending = crate::nudges::pending_id(&me.id);
+                        crate::nudges::arm_pending(&pending, &channel_id, text, *due, cx);
+                        pending
+                    }
+                    _ => String::new(),
+                };
                 matty_sync::Command::SendPost {
-                    pending_post_id: String::new(),
+                    pending_post_id: pending,
                     channel_id,
                     root_id: String::new(),
                     message: text.to_string(),

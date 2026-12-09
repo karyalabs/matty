@@ -1963,6 +1963,8 @@ pub enum ChannelEvent {
         priority: Option<matty_api::models::PostPriority>,
         /// A burn-on-read message.
         burn: bool,
+        /// Remind the user at this time (ms) if no one replies (#1601).
+        remind: Option<i64>,
     },
     /// The user scheduled the composer's text and these uploads for `at`
     /// (ms since the epoch) (#220); the composer is already clear.
@@ -2398,6 +2400,11 @@ pub struct ChannelView {
     /// Renames a tray file (#1497).
     file_rename: Entity<crate::file_rename::FileRename>,
     held_send: Option<SharedString>,
+    /// "Send and remind me if no reply" (#1601): when the reminder comes
+    /// due (ms), for the next send; taken by `send`, kept through its
+    /// checks, and given to the message that goes.
+    remind_next: Option<i64>,
+    remind_send: Option<i64>,
     /// Checks persistent notifications before an urgent post goes, as the
     /// web app does; `held_send` holds the message meanwhile.
     persistent: DialogHandle,
@@ -3162,6 +3169,8 @@ impl ChannelView {
             held_schedule: None,
             file_rename,
             held_send: None,
+            remind_next: None,
+            remind_send: None,
             persistent: DialogHandle::new(false),
             persistent_ask: None,
             archive: DialogHandle::new(false),
@@ -5212,6 +5221,7 @@ impl ChannelView {
     /// composer and tells sync (PLAN §4.3: optimistic send through the
     /// outbox). Blank text and text over the limit stay in the composer.
     fn send(&mut self, text: SharedString, window: &mut Window, cx: &mut Context<Self>) {
+        self.remind_send = self.remind_next.take();
         crate::composer_history::record(&text, cx);
         self.sent.reset();
         if self.run_slash(&text, window, cx) {
@@ -5436,6 +5446,7 @@ impl ChannelView {
             unfurl,
             priority,
             burn,
+            remind: self.remind_send.take(),
         });
     }
 
@@ -6052,6 +6063,43 @@ impl ChannelView {
     }
 
     /// Opens the shared menu at the pointer with `items`.
+    /// "Send and remind me if no reply", and when (#1601).
+    pub(super) fn send_and_remind_items(
+        &self,
+        heading: bool,
+        cx: &mut Context<Self>,
+    ) -> Vec<MenuItem> {
+        let view = cx.entity().downgrade();
+        let now = crate::clock::now();
+        let mut items = Vec::new();
+        if heading {
+            items.push(MenuItem::label(
+                "composer.send-remind.heading",
+                t!("nudge-send-and-remind"),
+            ));
+        }
+        items.extend(
+            crate::nudges::After::offered(&now)
+                .into_iter()
+                .map(|after| {
+                    let view = view.clone();
+                    MenuItem::new(
+                        gpui_kit::ElementId::Name(format!("composer.send-remind.{after:?}").into()),
+                        after.label(&now),
+                    )
+                    .on_click(move |_, window, cx| {
+                        view.update(cx, |this, cx| {
+                            this.remind_next = Some(after.due_ms(&crate::clock::now()));
+                            let text = this.composer.read(cx).value(cx);
+                            this.send(text, window, cx)
+                        })
+                        .ok();
+                    })
+                }),
+        );
+        items
+    }
+
     pub(super) fn open_menu(
         &mut self,
         items: Vec<MenuItem>,
@@ -9198,29 +9246,42 @@ impl ChannelView {
                     .children(as_file)
                     .children(counter)
                     .children(self.schedule_button(cx))
-                    .child(style::tipped(
-                        "composer.send.tip",
-                        actions::send_tooltip(&t!("chan-send"), send_on),
-                        Button::new("composer.send")
-                            .variant(ButtonVariant::Default)
-                            .size(ButtonSize::IconSm)
-                            .aria_label(t!("chan-send"))
-                            .disabled(!self.can_send())
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                let text = this.composer.read(cx).value(cx);
-                                this.send(text, window, cx)
-                            }))
-                            .child(if self.tray.is_queued() {
-                                Spinner::new("composer.send.spinner")
-                                    .color(theme.colors.primary_foreground)
-                                    .into_any_element()
-                            } else {
-                                lucide(LucideIcon::SendHorizontal)
-                                    .size(scaled(&theme, metrics::ICON))
-                                    .text_color(theme.colors.primary_foreground)
-                                    .into_any_element()
+                    .child(
+                        style::tipped(
+                            "composer.send.tip",
+                            actions::send_tooltip(&t!("chan-send"), send_on),
+                            Button::new("composer.send")
+                                .variant(ButtonVariant::Default)
+                                .size(ButtonSize::IconSm)
+                                .aria_label(t!("chan-send"))
+                                .disabled(!self.can_send())
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    let text = this.composer.read(cx).value(cx);
+                                    this.send(text, window, cx)
+                                }))
+                                .child(if self.tray.is_queued() {
+                                    Spinner::new("composer.send.spinner")
+                                        .color(theme.colors.primary_foreground)
+                                        .into_any_element()
+                                } else {
+                                    lucide(LucideIcon::SendHorizontal)
+                                        .size(scaled(&theme, metrics::ICON))
+                                        .text_color(theme.colors.primary_foreground)
+                                        .into_any_element()
+                                }),
+                        )
+                        // Right-click: send and remind me if no reply (#1601).
+                        .on_mouse_down(
+                            gpui_kit::MouseButton::Right,
+                            cx.listener(|this, event: &gpui_kit::MouseDownEvent, window, cx| {
+                                if !this.can_send() || this.draft_len == 0 || this.burn {
+                                    return;
+                                }
+                                let items = this.send_and_remind_items(true, cx);
+                                this.open_menu(items, event.position, window, cx);
                             }),
-                    )),
+                        ),
+                    ),
             )
     }
 

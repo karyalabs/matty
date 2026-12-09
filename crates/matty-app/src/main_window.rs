@@ -1216,12 +1216,30 @@ impl MainWindow {
                     unfurl,
                     priority,
                     burn,
+                    remind,
                 } => {
                     let held = match &this.selected_channel {
                         Some(channel) if files.is_empty() => {
                             this.hold_for_undo(channel.clone(), SharedString::default(), text, cx)
                         }
                         _ => String::new(),
+                    };
+                    // A reminder needs the id the message goes with.
+                    let held = match (remind, &this.live, &this.selected_channel) {
+                        (Some(due), Some(live), Some(channel)) => {
+                            let held = if held.is_empty() {
+                                live.me_user()
+                                    .map(|me| crate::nudges::pending_id(&me.id))
+                                    .unwrap_or_default()
+                            } else {
+                                held
+                            };
+                            if !held.is_empty() {
+                                crate::nudges::arm_pending(&held, channel, text, *due, cx);
+                            }
+                            held
+                        }
+                        _ => held,
                     };
                     if let (Some(live), Some(channel)) = (&mut this.live, &this.selected_channel) {
                         let (file_ids, local_files) = live.take_files(files);
@@ -3572,6 +3590,18 @@ impl MainWindow {
                 dialog.apply(change, here, sources, window, cx)
             });
         }
+        if let matty_sync::ChangeSet::Posts { posts, .. } = change
+            && !self.settings.read(cx).get().nudges.is_empty()
+        {
+            let mut nudges = self.settings.read(cx).get().nudges.clone();
+            if crate::nudges::rekey(&mut nudges, posts) {
+                self.settings
+                    .update(cx, |store, cx| store.update(cx, |s| s.nudges = nudges));
+            }
+        }
+        let Some(live) = self.live.as_mut() else {
+            return;
+        };
         let update = live.apply(change);
         self.apply_update(update, window, cx);
         self.slash_change(change, window, cx);
