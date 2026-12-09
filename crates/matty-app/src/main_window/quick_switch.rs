@@ -82,6 +82,7 @@ impl MainWindow {
                 self.focus_composer_in_pane(window, cx);
             }
             SwitcherEvent::Team(team) => self.switch_team(team.clone(), window, cx),
+            SwitcherEvent::PopOut(id) => self.pop_out_channel(id.clone(), cx),
             SwitcherEvent::OpenOnServer { server, channel } => {
                 self.open_on_server(server, channel.clone(), window, cx);
                 self.focus_composer_in_pane(window, cx);

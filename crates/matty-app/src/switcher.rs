@@ -4,6 +4,7 @@
 //! Typing filters by name and keyword; Enter opens the highlighted row.
 
 use gpui_icons::LucideIcon;
+use gpui_kit::InteractiveElement as _;
 use gpui_kit::{
     App, AppContext as _, Context, Entity, EventEmitter, IntoElement, ParentElement as _,
     SharedString, Styled as _, Subscription, Window, div,
@@ -58,6 +59,9 @@ pub enum SwitcherEvent {
     },
     /// The user pasted a link and chose "Open link" (#85).
     OpenLink(SharedString),
+    /// The user picked a channel with Ctrl/Cmd+Enter: open it in a window
+    /// of its own (#1559).
+    PopOut(SharedString),
 }
 
 /// The value of the search row; the query follows it.
@@ -214,6 +218,32 @@ impl Switcher {
         } else {
             SwitcherEvent::Open(value.clone())
         })
+    }
+
+    /// Ctrl/Cmd+Enter (#1559): the highlighted channel opens in a new
+    /// window. A row that is not a channel here, such as another team or
+    /// server, a search or a link, does what Enter does.
+    fn pop_out_highlighted(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(value) = self
+            .command
+            .read(cx)
+            .highlighted()
+            .map(|item| item.value.clone())
+        else {
+            return;
+        };
+        if value.as_ref() == ALL_SERVERS || value.as_ref() == NO_SERVER_MATCH {
+            return;
+        }
+        self.handle.close(window, cx);
+        let event = match self.event_for(&value) {
+            Some(SwitcherEvent::Open(id)) => Some(SwitcherEvent::PopOut(id)),
+            other => other,
+        };
+        if let Some(event) = event {
+            cx.emit(event);
+        }
+        self.reset(window, cx);
     }
 
     /// Lists the rows for the query: the channels ranked, a pasted link's
@@ -492,9 +522,15 @@ impl Switcher {
 
     /// The dialog element; the window mounts it every frame so focus
     /// returns to the right place when it closes.
-    pub fn element(&mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    pub fn element(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = UiTheme::read(cx).clone();
         let popup = command_dialog_popup("switcher.popup", &self.command, cx)
+            .key_context("Switcher") // i18n-ignore: a key context
+            .on_action(cx.listener(
+                |this, _: &crate::actions::OpenResultInNewWindow, window, cx| {
+                    this.pop_out_highlighted(window, cx)
+                },
+            ))
             .max_w(style::scaled(&theme, style::metrics::SWITCHER_MAX_WIDTH))
             .type_style(style::UI, &theme);
         // Building the dialog moves focus onto it as it opens; the field

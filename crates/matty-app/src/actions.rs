@@ -72,6 +72,8 @@ gpui_kit::actions!(
         NextSentMessage,
         /// React to the last message. (MM)
         ReactToLastMessage,
+        /// Open the highlighted quick switcher result in a new window. (Slack)
+        OpenResultInNewWindow,
         /// Scroll to your own newest message in the channel. (Slack)
         GoToMyLastMessage,
         /// Scroll back to the "New messages" line. (Slack)
@@ -406,6 +408,7 @@ impl Binding {
             | "Previous sent message"
             | "Next sent message"
             | "React to last message"
+            | "Open result in new window"
             | "Go to my last message"
             | "Jump to new messages"
             | "Focus composer"
@@ -560,6 +563,9 @@ pub const SIDEBAR_SORTABLE: &str = "SidebarSortable";
 pub const CHANNEL_VIEW: &str = "ChannelView";
 pub const RIGHT_PANE: &str = "RightPane";
 pub const COMPOSER: &str = "Composer";
+/// The quick switcher's field: deep as the toolkit's Combobox, whose
+/// Ctrl/Cmd+Enter would otherwise confirm the row as Enter does.
+pub const SWITCHER: &str = "Switcher > Combobox";
 pub const COMPOSER_EMPTY: &str = "Composer && empty";
 /// A channel or thread in a window of its own (#222).
 pub const POP_OUT: &str = "PopOut";
@@ -827,6 +833,13 @@ pub fn bindings() -> Vec<Binding> {
             main,
             "cmd-shift-\\",
             "ctrl-shift-\\"
+        ),
+        row!(
+            "Open result in new window",
+            OpenResultInNewWindow,
+            Some(SWITCHER),
+            "cmd-enter",
+            "ctrl-enter"
         ),
         row!(
             "Go to my last message",
@@ -1317,7 +1330,7 @@ mod tests {
         names.sort_unstable();
         names.dedup();
         assert_eq!(names.len(), count, "an action appears in two rows");
-        assert_eq!(count, 64);
+        assert_eq!(count, 65);
     }
 
     #[test]

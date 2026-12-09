@@ -44,6 +44,7 @@ keymap-reply-to-last-message = Reply to last message
 keymap-previous-sent-message = Previous sent message
 keymap-next-sent-message = Next sent message
 keymap-react-to-last-message = React to last message
+keymap-open-result-in-new-window = Open result in new window
 keymap-go-to-my-last-message = Go to my last message
 keymap-jump-to-new-messages = Jump to new messages
 keymap-focus-composer = Focus composer
