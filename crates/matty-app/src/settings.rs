@@ -572,6 +572,9 @@ pub struct Settings {
     pub opens_on: std::collections::BTreeMap<String, String>,
     /// The last searches, newest first, at most [`RECENT_SEARCHES`] (#129).
     pub recent_searches: Vec<String>,
+    /// Searches pinned above the recent ones, at most [`PINNED_SEARCHES`]
+    /// (#1590); they never rotate out.
+    pub pinned_searches: Vec<String>,
     /// Messages the user hid on this device, oldest first, at most
     /// [`HIDDEN_POSTS`] (#1566).
     pub hidden_posts: Vec<String>,
@@ -674,6 +677,7 @@ impl Default for Settings {
             recent_servers: Vec::new(),
             opens_on: Default::default(),
             recent_searches: Vec::new(),
+            pinned_searches: Vec::new(),
             hidden_posts: Vec::new(),
             emoji_usage: Vec::new(),
             skin_tone: None,
@@ -686,6 +690,8 @@ impl Default for Settings {
 
 /// How many searches the Search pane offers again.
 pub const RECENT_SEARCHES: usize = 10;
+/// How many searches [`Settings::pinned_searches`] keeps.
+pub const PINNED_SEARCHES: usize = 20;
 
 /// How many hidden messages [`Settings::hidden_posts`] keeps.
 pub const HIDDEN_POSTS: usize = 200;
@@ -742,8 +748,35 @@ impl Settings {
         }
         self.recent_searches
             .retain(|seen| !seen.eq_ignore_ascii_case(query));
+        // A pinned search already has its place.
+        if self
+            .pinned_searches
+            .iter()
+            .any(|pinned| pinned.eq_ignore_ascii_case(query))
+        {
+            return;
+        }
         self.recent_searches.insert(0, query.to_owned());
         self.recent_searches.truncate(RECENT_SEARCHES);
+    }
+
+    /// Pins `query` above the recent searches, or puts it back among them.
+    pub fn pin_search(&mut self, query: &str, pin: bool) {
+        let query = query.trim();
+        if query.is_empty() {
+            return;
+        }
+        self.pinned_searches
+            .retain(|seen| !seen.eq_ignore_ascii_case(query));
+        if pin {
+            self.recent_searches
+                .retain(|seen| !seen.eq_ignore_ascii_case(query));
+            self.pinned_searches.push(query.to_owned());
+            let over = self.pinned_searches.len().saturating_sub(PINNED_SEARCHES);
+            self.pinned_searches.drain(..over);
+        } else {
+            self.remember_search(query);
+        }
     }
 
     /// Puts `url` first among the recent servers under `name`, dropping
@@ -793,6 +826,7 @@ impl Settings {
         self.recent_servers = from.recent_servers.clone();
         self.opens_on = from.opens_on.clone();
         self.recent_searches = from.recent_searches.clone();
+        self.pinned_searches = from.pinned_searches.clone();
         self.hidden_posts = from.hidden_posts.clone();
         self.preview_choices = from.preview_choices.clone();
         self.emoji_usage = from.emoji_usage.clone();
@@ -1367,6 +1401,22 @@ mod tests {
         assert_eq!(settings.hidden_posts.last().map(String::as_str), Some("p1"));
         settings.hide_post("p1", false);
         assert!(!settings.hidden_posts.iter().any(|id| id == "p1"));
+    }
+
+    #[test]
+    fn a_pinned_search_stays_out_of_the_recent_ones() {
+        let mut settings = Settings::default();
+        settings.remember_search("deploy");
+        settings.remember_search("lunch");
+        settings.pin_search("Deploy", true);
+        assert_eq!(settings.pinned_searches, ["Deploy"]);
+        assert_eq!(settings.recent_searches, ["lunch"]);
+        // Running it again leaves it pinned and out of the recent list.
+        settings.remember_search("deploy");
+        assert_eq!(settings.recent_searches, ["lunch"]);
+        settings.pin_search("deploy", false);
+        assert!(settings.pinned_searches.is_empty());
+        assert_eq!(settings.recent_searches, ["deploy", "lunch"]);
     }
 
     #[test]

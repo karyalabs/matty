@@ -5865,16 +5865,19 @@ impl RightPaneView {
     fn search(&self, model: &SearchModel, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
         let muted = theme.colors.muted_foreground;
-        let recent = SettingsStore::global(cx)
-            .read(cx)
-            .get()
-            .recent_searches
-            .clone();
+        let (recent, pinned) = {
+            let settings = SettingsStore::global(cx).read(cx).get();
+            (
+                settings.recent_searches.clone(),
+                settings.pinned_searches.clone(),
+            )
+        };
         let scope = model
             .all_teams
             .map(|all| self.search_scope(all, model.query.clone(), cx));
-        let body = if model.query.is_empty() && !recent.is_empty() {
-            self.recent_searches(&recent, cx).into_any_element()
+        let body = if model.query.is_empty() && !(recent.is_empty() && pinned.is_empty()) {
+            self.recent_searches(&recent, &pinned, cx)
+                .into_any_element()
         } else if model.query.is_empty() {
             style::centered_empty(
                 LucideIcon::Search,
@@ -6150,14 +6153,110 @@ impl RightPaneView {
             )
     }
 
-    /// The last searches, newest first, each one click from running again.
+    /// The pinned searches, then the last ones, newest first, each one
+    /// click from running again and one more from (un)pinning (#1590).
     fn recent_searches(
         &self,
         recent: &[String],
+        pinned: &[String],
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
+        use crate::ui::tooltip::AnchoredTooltip as _;
         let theme = UiTheme::read(cx).clone();
         let muted = theme.colors.muted_foreground;
+        let heading = |label: SharedString| {
+            div()
+                .type_style(style::LABEL, &theme)
+                .text_color(muted)
+                .child(label)
+        };
+        let row =
+            |list: &str, index: usize, query: &String, is_pinned: bool, cx: &mut Context<Self>| {
+                let run: SharedString = query.clone().into();
+                let toggle = query.clone();
+                div()
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .gap(theme.space(1.))
+                    .child(
+                        Button::new(gpui_kit::ElementId::Name(
+                            format!("right-pane.{list}.{index}").into(),
+                        ))
+                        .variant(ButtonVariant::Ghost)
+                        .flex_1()
+                        .min_w_0()
+                        .justify_start()
+                        .aria_label(t!("pane-recent-again", query = query.clone()))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(theme.space(2.))
+                                .min_w_0()
+                                .child(
+                                    lucide(if is_pinned {
+                                        LucideIcon::Pin
+                                    } else {
+                                        LucideIcon::Clock
+                                    })
+                                    .size(theme.space(4.))
+                                    .text_color(muted),
+                                )
+                                .child(div().truncate().child(query.clone())),
+                        )
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            cx.emit(RightPaneEvent::Search(run.clone()))
+                        })),
+                    )
+                    .child({
+                        let tip = if is_pinned {
+                            t!("pane-search-unpin")
+                        } else {
+                            t!("pane-search-pin")
+                        };
+                        Button::new(gpui_kit::ElementId::Name(
+                            format!("right-pane.{list}.{index}.pin").into(),
+                        ))
+                        .variant(ButtonVariant::Ghost)
+                        .size(ButtonSize::IconSm)
+                        .aria_label(if is_pinned {
+                            t!("pane-search-unpin")
+                        } else {
+                            t!("pane-search-pin")
+                        })
+                        .child(
+                            lucide(if is_pinned {
+                                LucideIcon::PinOff
+                            } else {
+                                LucideIcon::Pin
+                            })
+                            .size(theme.space(3.5))
+                            .text_color(muted),
+                        )
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            let toggle = toggle.clone();
+                            SettingsStore::global(cx).update(cx, |store, cx| {
+                                store
+                                    .update(cx, |settings| settings.pin_search(&toggle, !is_pinned))
+                            });
+                            cx.notify();
+                        }))
+                        .anchored_tooltip(move |_, cx| {
+                            crate::ui::tooltip::text_tooltip(tip.clone(), cx)
+                        })
+                    })
+            };
+        let pinned_rows: Vec<_> = pinned
+            .iter()
+            .enumerate()
+            .map(|(index, query)| row("pinned-searches", index, query, true, cx))
+            .collect();
+        let recent_rows: Vec<_> = recent
+            .iter()
+            .enumerate()
+            .map(|(index, query)| row("recent-searches", index, query, false, cx))
+            .collect();
         div()
             .id("right-pane.recent-searches")
             .flex_1()
@@ -6167,58 +6266,43 @@ impl RightPaneView {
             .py(theme.space(2.))
             .flex()
             .flex_col()
-            .child(
-                div()
-                    .px(theme.space(2.))
-                    .pb(theme.space(1.))
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        div()
-                            .type_style(style::LABEL, &theme)
-                            .text_color(muted)
-                            .child(t!("pane-recent-searches")),
-                    )
-                    .child(
-                        Button::new("right-pane.recent-searches.clear")
-                            .variant(ButtonVariant::Link)
-                            .size(ButtonSize::Xs)
-                            .label(t!("pane-recent-clear"))
-                            .on_click(cx.listener(|_, _, _, cx| {
-                                SettingsStore::global(cx).update(cx, |store, cx| {
-                                    store.update(cx, |settings| settings.recent_searches.clear())
-                                });
-                                cx.notify();
-                            })),
-                    ),
-            )
-            .children(recent.iter().enumerate().map(|(index, query)| {
-                let run: SharedString = query.clone().into();
-                Button::new(gpui_kit::ElementId::Name(
-                    format!("right-pane.recent-searches.{index}").into(),
-                ))
-                .variant(ButtonVariant::Ghost)
-                .w_full()
-                .justify_start()
-                .aria_label(t!("pane-recent-again", query = query.clone()))
-                .child(
+            .when(!pinned.is_empty(), |list| {
+                list.child(
                     div()
+                        .px(theme.space(2.))
+                        .pb(theme.space(1.))
+                        .child(heading(t!("pane-pinned-searches"))),
+                )
+                .children(pinned_rows)
+                .when(!recent.is_empty(), |list| {
+                    list.child(div().h(theme.space(3.)))
+                })
+            })
+            .when(!recent.is_empty(), |list| {
+                list.child(
+                    div()
+                        .px(theme.space(2.))
+                        .pb(theme.space(1.))
                         .flex()
                         .items_center()
-                        .gap(theme.space(2.))
-                        .min_w_0()
+                        .justify_between()
+                        .child(heading(t!("pane-recent-searches")))
                         .child(
-                            lucide(LucideIcon::Clock)
-                                .size(theme.space(4.))
-                                .text_color(muted),
-                        )
-                        .child(div().truncate().child(query.clone())),
+                            Button::new("right-pane.recent-searches.clear")
+                                .variant(ButtonVariant::Link)
+                                .size(ButtonSize::Xs)
+                                .label(t!("pane-recent-clear"))
+                                .on_click(cx.listener(|_, _, _, cx| {
+                                    SettingsStore::global(cx).update(cx, |store, cx| {
+                                        store
+                                            .update(cx, |settings| settings.recent_searches.clear())
+                                    });
+                                    cx.notify();
+                                })),
+                        ),
                 )
-                .on_click(
-                    cx.listener(move |_, _, _, cx| cx.emit(RightPaneEvent::Search(run.clone()))),
-                )
-            }))
+                .children(recent_rows)
+            })
     }
 
     /// Channel info (PLAN §3 M1 navigation): what the channel is for, the
