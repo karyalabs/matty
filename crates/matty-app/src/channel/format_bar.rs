@@ -495,6 +495,8 @@ pub(crate) enum LineFormat {
     Quote,
     Bullets,
     Numbers,
+    /// `- [ ] `, unticked.
+    Tasks,
 }
 
 impl LineFormat {
@@ -504,6 +506,7 @@ impl LineFormat {
             Self::Quote => "> ".into(),
             Self::Bullets => "- ".into(),
             Self::Numbers => format!("{}. ", index + 1),
+            Self::Tasks => "- [ ] ".into(),
         }
     }
 
@@ -516,6 +519,10 @@ impl LineFormat {
                 let digits = line.chars().take_while(char::is_ascii_digit).count();
                 (digits > 0 && line[digits..].starts_with(". ")).then_some(digits + 2)
             }
+            Self::Tasks => ["- [ ] ", "- [x] ", "- [X] "]
+                .iter()
+                .any(|task| line.starts_with(task))
+                .then_some(6),
         }
     }
 }
@@ -538,6 +545,10 @@ pub(crate) fn format_lines(
             (true, Some(marker)) => line[marker..].to_string(),
             // Lines already marked are not marked twice.
             (false, Some(_)) => (*line).to_string(),
+            // A bullet becomes a task rather than a task of a bullet.
+            (_, None) if format == LineFormat::Tasks && line.starts_with("- ") => {
+                format!("{}{}", format.marker(index), &line[2..])
+            }
             (_, None) => format!("{}{line}", format.marker(index)),
         })
         .collect::<Vec<_>>()
@@ -1112,6 +1123,15 @@ pub(crate) fn format_row(
                 composer,
                 lines(LineFormat::Numbers),
                 &theme,
+            ))
+            .child(format_button(
+                "composer.format.tasks",
+                t!("format-tasks"),
+                "", // No shortcut: the tooltip is the name alone.
+                LucideIcon::ListChecks,
+                composer,
+                lines(LineFormat::Tasks),
+                &theme,
             )),
     )
 }
@@ -1185,6 +1205,18 @@ pub(crate) fn toggle_format_bar(cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::indent_lines;
+
+    #[test]
+    fn checklist_marks_lines_and_turns_bullets_into_tasks() {
+        assert_eq!(
+            apply("milk\n- eggs", 0..10, LineFormat::Tasks),
+            "- [ ] milk\n- [ ] eggs"
+        );
+        assert_eq!(
+            apply("- [ ] milk\n- [x] eggs", 0..20, LineFormat::Tasks),
+            "milk\neggs"
+        );
+    }
 
     #[test]
     fn a_newline_under_an_opening_fence_closes_it() {

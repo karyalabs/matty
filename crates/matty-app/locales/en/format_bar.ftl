@@ -10,4 +10,5 @@ format-heading-level = Heading { $level }
 format-quote = Quote
 format-bullets = Bulleted list
 format-numbers = Numbered list
+format-tasks = Checklist
 format-preview = Preview
