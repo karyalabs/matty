@@ -9452,6 +9452,7 @@ impl ChannelView {
             .children(self.scheduled_hint(cx))
             .children(self.held_hint(cx))
             .children(self.reach_hint(cx))
+            .children(self.time_hint(cx))
             .children(self.priority_tag(cx))
             .children(self.burn_tag(cx))
             .children(link_preview)
