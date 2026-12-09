@@ -150,9 +150,13 @@ pub(crate) fn paste_table(
     let Some(table) = item.text().as_deref().and_then(pasted_table) else {
         return false;
     };
+    let (value, at) = composer.read_with(cx, |composer, cx| {
+        (composer.value(cx).to_string(), composer.selection(cx).start)
+    });
+    if in_code(&value, at) {
+        return false;
+    }
     composer.update(cx, |composer, cx| {
-        let value = composer.value(cx);
-        let at = composer.selection(cx).start;
         let mut text = table;
         // A table needs a line of its own above and below.
         if value
@@ -167,6 +171,23 @@ pub(crate) fn paste_table(
             .update(cx, |input, cx| input.replace(text, window, cx));
     });
     true
+}
+
+/// Whether `at` in `value` is inside a fenced code block or an inline
+/// code span, where pasted text stays as it is.
+fn in_code(value: &str, at: usize) -> bool {
+    let Some(before) = value.get(..at) else {
+        return false;
+    };
+    let fences = before
+        .lines()
+        .filter(|line| line.trim_start().starts_with("```"))
+        .count();
+    if fences % 2 == 1 {
+        return true;
+    }
+    let line = before.rsplit('\n').next().unwrap_or("");
+    line.matches('`').count() % 2 == 1
 }
 
 /// A block format that starts each line: a quote or a list.
@@ -631,6 +652,14 @@ mod tests {
             pasted_table("a\t\tc\r\nd\te\t\r\n").as_deref(),
             Some("| a |  | c |\n| --- | --- | --- |\n| d | e |  |")
         );
+    }
+
+    #[test]
+    fn code_keeps_pasted_cells_as_they_are() {
+        assert!(in_code("```\nfn x", 8));
+        assert!(in_code("see `a", 6));
+        assert!(!in_code("```\nx\n```\n", 10));
+        assert!(!in_code("see `a` and ", 12));
     }
 
     #[test]

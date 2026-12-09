@@ -444,9 +444,10 @@ pub struct Update {
     /// The user's own presence from the server, with when Do not disturb
     /// ends if the server said (#190).
     pub own_presence: Option<(Presence, Option<i64>)>,
-    /// People who just came online, or were first seen online, for
-    /// "Notify me when they're online" (#1487).
-    pub came_online: Vec<String>,
+    /// People seen online in this change, for "Notify me when they're
+    /// online" (#1487). The minute's status poll repeats them, so an ask
+    /// held back by Do not disturb goes once it ends.
+    pub online: Vec<String>,
     /// A status the user set themselves is still on at sign-in.
     pub reset_status: Option<ResetStatus>,
     /// The user's own custom status and their recent ones, newest first,
@@ -3336,6 +3337,11 @@ impl Live {
             .map(|user| self.profile(user))
     }
 
+    /// Someone's presence, once sync has it.
+    pub fn presence_of(&self, user_id: &str) -> Option<Presence> {
+        self.presence.get(user_id).copied()
+    }
+
     /// The profile of someone sync has, by id.
     pub fn profile_by_id(&self, user_id: &str) -> Option<UserProfile> {
         self.users.get(user_id).map(|user| self.profile(user))
@@ -3586,8 +3592,8 @@ impl Live {
                     if before.unwrap_or(Presence::Offline) != now {
                         changed.insert(status.user_id.as_str());
                     }
-                    if now == Presence::Online && before != Some(Presence::Online) {
-                        update.came_online.push(status.user_id.clone());
+                    if now == Presence::Online {
+                        update.online.push(status.user_id.clone());
                     }
                     if status.user_id == self.me.0 {
                         self.out_of_office = status.status == "ooo";
@@ -6902,7 +6908,7 @@ mod tests {
     }
 
     #[test]
-    fn coming_online_is_reported_once() {
+    fn being_online_is_reported_each_time() {
         let mut live = live();
         let status = |status: &str| {
             ChangeSet::Presence(Arc::from(vec![Status {
@@ -6911,10 +6917,10 @@ mod tests {
                 ..Status::default()
             }]))
         };
-        assert!(live.apply(&status("away")).came_online.is_empty());
-        assert_eq!(live.apply(&status("online")).came_online, vec!["grace"]);
+        assert!(live.apply(&status("away")).online.is_empty());
+        assert_eq!(live.apply(&status("online")).online, vec!["grace"]);
         // The minute's poll repeats it.
-        assert!(live.apply(&status("online")).came_online.is_empty());
+        assert_eq!(live.apply(&status("online")).online, vec!["grace"]);
     }
 
     #[test]

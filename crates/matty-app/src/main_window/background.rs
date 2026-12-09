@@ -236,7 +236,9 @@ impl MainWindow {
             return;
         };
         let app = matty_notify::AppState {
-            dnd: watch.dnd(jiff::Timestamp::now().as_second()),
+            dnd: watch.dnd(jiff::Timestamp::now().as_second())
+                || self.settings.read(cx).get().quiet_hours.holds_now(),
+            dnd_allowed: crate::dnd_allow::people(cx),
             show_preview: true,
             ..matty_notify::AppState::default()
         };

@@ -3604,9 +3604,21 @@ impl MainWindow {
             crate::saved_replies::load(preferences, cx);
             if let Some(ids) = crate::online_watch::load(preferences, cx)
                 && !ids.is_empty()
-                && let Some(live) = &self.live
             {
-                live.send(matty_sync::Command::WatchUsers { ids });
+                // Someone already online when the asks load has no
+                // change of status to come.
+                let online: Vec<String> = self.live.as_ref().map_or_else(Vec::new, |live| {
+                    ids.iter()
+                        .filter(|id| live.presence_of(id) == Some(crate::sidebar::Presence::Online))
+                        .cloned()
+                        .collect()
+                });
+                if let Some(live) = &self.live {
+                    live.send(matty_sync::Command::WatchUsers { ids });
+                }
+                for user_id in &online {
+                    self.say_online(user_id, cx);
+                }
             }
         }
         if let Some(thread) = update.thread {
@@ -3674,7 +3686,7 @@ impl MainWindow {
             self.account
                 .update(cx, |view, cx| view.set_server_status(status, recent, cx));
         }
-        for user_id in &update.came_online {
+        for user_id in &update.online {
             self.say_online(user_id, cx);
         }
         if let Some((presence, dnd_end)) = update.own_presence {
@@ -3736,7 +3748,6 @@ impl MainWindow {
             cx.set_global(MuteExpiries::default());
             cx.set_global(crate::dnd_allow::DndAllowed::default());
             cx.set_global(crate::saved_replies::SavedReplies::default());
-            cx.set_global(crate::online_watch::OnlineWatch::default());
             cx.set_global(crate::online_watch::OnlineWatch::default());
             self.mute_timer = None;
             self.forget_signed_out(cx);
@@ -6573,12 +6584,7 @@ impl MainWindow {
             })
             .flatten();
         let app = matty_notify::AppState {
-            dnd: {
-                let account = self.account.read(cx).account();
-                account.presence == crate::sidebar::Presence::Dnd
-                    && matty_notify::dnd_active(account.dnd_end, jiff::Timestamp::now().as_second())
-                    || self.settings.read(cx).get().quiet_hours.holds_now()
-            },
+            dnd: self.holding_notifications(cx),
             dnd_allowed: crate::dnd_allow::people(cx),
             focused: window.is_window_active(),
             visible_channel: (!self.threads_open && !self.drafts_open)
@@ -6601,11 +6607,21 @@ impl MainWindow {
         }
     }
 
-    /// `user_id` came online: if the user asked to hear about it, says so
+    /// Whether notifications wait: the user's Do not disturb, or quiet
+    /// hours (#1486).
+    pub(crate) fn holding_notifications(&self, cx: &gpui_kit::App) -> bool {
+        let account = self.account.read(cx).account();
+        account.presence == crate::sidebar::Presence::Dnd
+            && matty_notify::dnd_active(account.dnd_end, jiff::Timestamp::now().as_second())
+            || self.settings.read(cx).get().quiet_hours.holds_now()
+    }
+
+    /// `user_id` is online: if the user asked to hear about it, says so
     /// and forgets the ask (#1487). Clicking it opens the direct message,
-    /// when there is one.
+    /// when there is one. While notifications wait, so does this: the
+    /// minute's status poll brings it back.
     fn say_online(&mut self, user_id: &str, cx: &mut Context<Self>) {
-        if !crate::online_watch::watched(user_id, cx) {
+        if !crate::online_watch::watched(user_id, cx) || self.holding_notifications(cx) {
             return;
         }
         let Some(profile) = self

@@ -1147,7 +1147,6 @@ impl MainWindow {
         }
     }
 
-    /// A switch for a local setting.
     /// Quiet hours (#1486): this computer's notification schedule.
     fn quiet_hours_group(
         &mut self,
@@ -1247,6 +1246,7 @@ impl MainWindow {
             )
     }
 
+    /// A switch for a local setting.
     fn local_switch(
         &self,
         id: &'static str,
