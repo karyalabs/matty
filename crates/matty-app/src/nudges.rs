@@ -45,31 +45,43 @@ pub enum After {
     OneHour,
     ThreeHours,
     TomorrowMorning,
+    /// 9:00 next Monday, a week on from a Monday (#1596).
+    NextWeek,
 }
 
 impl After {
-    pub const ALL: [Self; 3] = [Self::OneHour, Self::ThreeHours, Self::TomorrowMorning];
+    pub const ALL: [Self; 4] = [
+        Self::OneHour,
+        Self::ThreeHours,
+        Self::TomorrowMorning,
+        Self::NextWeek,
+    ];
 
     pub fn label(self) -> SharedString {
         match self {
             Self::OneHour => t!("nudge-1-hour"),
             Self::ThreeHours => t!("nudge-3-hours"),
             Self::TomorrowMorning => t!("nudge-tomorrow"),
+            Self::NextWeek => t!("nudge-monday"),
         }
     }
 
     /// When it comes due, from `now`: tomorrow is 9:00 on the user's clock.
     pub fn due_ms(self, now: &jiff::Zoned) -> i64 {
         let hours = |hours: i64| now.timestamp().as_millisecond() + hours * 3_600_000;
+        let nine_on = |days: i64| {
+            now.date()
+                .checked_add(jiff::Span::new().days(days))
+                .ok()
+                .and_then(|day| day.at(9, 0, 0, 0).to_zoned(now.time_zone().clone()).ok())
+                .map_or_else(|| hours(24 * days), |at| at.timestamp().as_millisecond())
+        };
         match self {
             Self::OneHour => hours(1),
             Self::ThreeHours => hours(3),
-            Self::TomorrowMorning => now
-                .date()
-                .tomorrow()
-                .ok()
-                .and_then(|day| day.at(9, 0, 0, 0).to_zoned(now.time_zone().clone()).ok())
-                .map_or_else(|| hours(24), |at| at.timestamp().as_millisecond()),
+            Self::TomorrowMorning => nine_on(1),
+            // Monday is 1 to Sunday's 7; from Monday itself, a week on.
+            Self::NextWeek => nine_on(8 - i64::from(now.weekday().to_monday_one_offset())),
         }
     }
 }
@@ -233,6 +245,31 @@ mod tests {
         let direct = nudge("d", "d", true, 0);
         assert!(answers(&direct, "c", ""));
         assert!(!answers(&direct, "elsewhere", ""));
+    }
+
+    #[test]
+    fn next_week_is_the_coming_monday_at_nine() {
+        let zone = jiff::tz::TimeZone::UTC;
+        let at = |date: jiff::civil::Date| date.at(15, 0, 0, 0).to_zoned(zone.clone()).unwrap();
+        let nine = |date: jiff::civil::Date| {
+            date.at(9, 0, 0, 0)
+                .to_zoned(zone.clone())
+                .unwrap()
+                .timestamp()
+                .as_millisecond()
+        };
+        // 2026-12-09 is a Wednesday; a Monday goes a full week on.
+        let wednesday = jiff::civil::date(2026, 12, 9);
+        let monday = jiff::civil::date(2026, 12, 14);
+        assert_eq!(After::NextWeek.due_ms(&at(wednesday)), nine(monday));
+        assert_eq!(
+            After::NextWeek.due_ms(&at(monday)),
+            nine(jiff::civil::date(2026, 12, 21))
+        );
+        assert_eq!(
+            After::TomorrowMorning.due_ms(&at(wednesday)),
+            nine(jiff::civil::date(2026, 12, 10))
+        );
     }
 
     #[test]
