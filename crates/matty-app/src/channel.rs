@@ -224,6 +224,25 @@ pub(crate) fn editable(post: &Post, limit_secs: Option<u64>, now_ms: i64) -> boo
     }
 }
 
+/// The loaded messages under the "New messages" line that mention the
+/// user and are not theirs, oldest first (#1513). Older unread ones beyond
+/// the loaded page are not counted: the pill never claims what the client
+/// cannot see.
+fn unread_mentions(model: Option<&ChannelModel>, rows: &[Row]) -> Vec<SharedString> {
+    let Some(model) = model else {
+        return Vec::new();
+    };
+    rows.iter()
+        .skip_while(|row| **row != Row::NewMessages)
+        .filter_map(|row| match row {
+            Row::Post(index) => model.posts.get(*index),
+            _ => None,
+        })
+        .filter(|post| post.mentions_me && !post.mine)
+        .map(|post| post.id.clone())
+        .collect()
+}
+
 /// The row that shows `post` in `rows`.
 fn post_row(model: &ChannelModel, rows: &[Row], post: &str) -> Option<usize> {
     rows.iter().position(|row| {
@@ -2123,6 +2142,16 @@ pub struct ChannelView {
     /// Where the reader was before following a link or a quoted reply to
     /// another place in the channel (#1506): "Back" returns there.
     jumped_from: Option<JumpedFrom>,
+    /// Unread messages that mention the user, oldest first, not yet on
+    /// screen: the mentions pill steps through them (#1513).
+    mention_hops: Vec<SharedString>,
+    /// The channel `mention_hops` was gathered for, once its messages
+    /// loaded.
+    mention_hops_for: Option<SharedString>,
+    /// Hops whose message came on screen during the last frame.
+    seen_hops: Rc<std::cell::RefCell<Vec<SharedString>>>,
+    /// Where the transcript was drawn, to tell when a hop shows.
+    transcript_bounds: Rc<std::cell::Cell<gpui_kit::Bounds<Pixels>>>,
     /// The open channel's messages have been on screen: a jump before
     /// that opens the channel at a post, with nothing to go back to.
     shown_posts: bool,
@@ -2884,6 +2913,10 @@ impl ChannelView {
             read_positions: HashMap::new(),
             restore_position: None,
             jumped_from: None,
+            mention_hops: Vec::new(),
+            mention_hops_for: None,
+            seen_hops: Rc::default(),
+            transcript_bounds: Rc::default(),
             shown_posts: false,
             find: None,
             heading_menu: format_bar::heading_menu(&composer, cx),
@@ -3040,6 +3073,17 @@ impl ChannelView {
             || SettingsStore::try_global(cx)
                 .is_some_and(|store| store.read(cx).get().open_at_newest);
         let divider = self.rows.iter().position(|row| *row == Row::NewMessages);
+        if switched {
+            self.mention_hops.clear();
+            self.mention_hops_for = None;
+        }
+        // Gathered once the channel's messages load, not on each reload.
+        if let Some(model) = model.as_ref().filter(|model| !model.loading)
+            && self.mention_hops_for.as_ref() != Some(&model.id)
+        {
+            self.mention_hops_for = Some(model.id.clone());
+            self.mention_hops = unread_mentions(Some(model), &self.rows);
+        }
         if let Some(divider) = divider.filter(|_| !at_end) {
             // Something new since: the unread line wins over the old place.
             self.restore_position = None;
@@ -3178,6 +3222,64 @@ impl ChannelView {
                 }),
                 _ => None,
             })
+    }
+
+    /// The mentions pill (#1513): goes to the next unread mention and
+    /// tints it. The first hop keeps the place to come back to; later ones
+    /// leave it.
+    fn next_mention(&mut self, cx: &mut Context<Self>) {
+        if self.mention_hops.is_empty() {
+            return;
+        }
+        let post = self.mention_hops.remove(0);
+        if self.jumped_from.is_none() {
+            self.mark_jump_start(cx);
+        }
+        self.jump_without_back(post, cx);
+    }
+
+    /// Forgets the mentions that came on screen: they have been seen.
+    fn prune_seen_mentions(&mut self) {
+        let seen = std::mem::take(&mut *self.seen_hops.borrow_mut());
+        if !seen.is_empty() {
+            self.mention_hops.retain(|post| !seen.contains(post));
+        }
+    }
+
+    /// "2 mentions ↓" at the bottom right of the transcript while unread
+    /// mentions are off screen (#1513).
+    fn mentions_pill(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let next = self.mention_hops.first()?;
+        let model = self.model.as_ref()?;
+        let theme = UiTheme::read(cx).clone();
+        let top = self.list.read(cx).logical_scroll_top().item_ix;
+        let above = post_row(model, &self.rows, next).is_some_and(|row| row < top);
+        let count = self.mention_hops.len();
+        Some(
+            div()
+                .absolute()
+                .bottom(theme.space(3.))
+                .right(theme.space(4.))
+                .child(
+                    Button::new("channel.next-mention")
+                        .variant(ButtonVariant::Default)
+                        .size(ButtonSize::Sm)
+                        .rounded_full()
+                        .shadow_md()
+                        .aria_label(t!("chan-mentions-pill-label", count = count))
+                        .child(t!("chan-mentions-pill", count = count))
+                        .child(
+                            lucide(if above {
+                                LucideIcon::ArrowUp
+                            } else {
+                                LucideIcon::ArrowDown
+                            })
+                            .size(scaled(&theme, metrics::ICON_SMALL))
+                            .text_color(theme.colors.primary_foreground),
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.next_mention(cx))),
+                ),
+        )
     }
 
     /// "Back" (#1506): returns to where the reader was before the jump.
@@ -8090,7 +8192,7 @@ impl ChannelView {
                                 .read(cx)
                                 .get()
                                 .previews_collapsed(&post.id);
-                            Self::post_row(
+                            let row = Self::post_row(
                                 post,
                                 profile,
                                 editor.as_ref(),
@@ -8106,7 +8208,31 @@ impl ChannelView {
                                 &this.action_menus,
                                 cx,
                             )
-                            .into_any_element()
+                            .into_any_element();
+                            if !this.mention_hops.contains(&post.id) {
+                                return row;
+                            }
+                            // A hop counts as seen once its middle shows.
+                            let (id, seen, viewport) = (
+                                post.id.clone(),
+                                this.seen_hops.clone(),
+                                this.transcript_bounds.clone(),
+                            );
+                            let view = cx.entity().downgrade();
+                            div()
+                                .child(row)
+                                .on_prepaint(move |bounds, _, cx| {
+                                    let viewport = viewport.get();
+                                    let middle = bounds.center().y;
+                                    if middle > viewport.top()
+                                        && middle < viewport.bottom()
+                                        && !seen.borrow().contains(&id)
+                                    {
+                                        seen.borrow_mut().push(id.clone());
+                                        view.update(cx, |_, cx| cx.notify()).ok();
+                                    }
+                                })
+                                .into_any_element()
                         })
                     }
                     None => div().into_any_element(),
@@ -8915,6 +9041,7 @@ impl ChannelView {
         if self.unseen > 0 && !self.list.read(cx).is_scrolled_up() {
             self.unseen = 0;
         }
+        self.prune_seen_mentions();
         if channel.loading && channel.posts.is_empty() {
             Self::loading(cx).into_any_element()
         } else if channel.posts.is_empty() && channel.offline {
@@ -8934,10 +9061,12 @@ impl ChannelView {
                 self.jumped_from = None;
             }
             let width = self.list_width.clone();
+            let transcript_bounds = self.transcript_bounds.clone();
             let view = cx.entity().downgrade();
             div()
                 .size_full()
                 .on_prepaint(move |bounds, _, cx| {
+                    transcript_bounds.set(bounds);
                     let painted = f32::from(bounds.size.width);
                     if (width.get() - painted).abs() >= 1. {
                         width.set(painted);
@@ -8947,6 +9076,7 @@ impl ChannelView {
                 .relative()
                 .child(self.transcript(&channel, cx))
                 .when_some(self.back_pill(cx), |list, pill| list.child(pill))
+                .when_some(self.mentions_pill(cx), |list, pill| list.child(pill))
                 .into_any_element()
         }
     }
@@ -10550,6 +10680,33 @@ mod tests {
             events.borrow().as_slice(),
             [ChannelEvent::Send { text, .. }] if text == "+:not_an_emoji:"
         ));
+    }
+
+    #[test]
+    fn the_mentions_pill_counts_loaded_unread_mentions_of_others() {
+        let mut channel = crate::preview::channel("town-square")
+            .or_else(|| crate::preview::channel("general"))
+            .expect("a preview channel");
+        let mention = |id: &str, mine: bool| Post {
+            mentions_me: true,
+            mine,
+            ..post(id, "Today")
+        };
+        channel.posts = vec![
+            mention("read", false),
+            post("1", "Today"),
+            mention("theirs", false),
+            mention("mine", true),
+            mention("later", false),
+        ];
+        channel.first_unread = Some(1);
+        let rows = channel.rows();
+        assert_eq!(
+            unread_mentions(Some(&channel), &rows),
+            vec![SharedString::from("theirs"), SharedString::from("later")]
+        );
+        channel.first_unread = None;
+        assert!(unread_mentions(Some(&channel), &channel.rows()).is_empty());
     }
 
     #[test]

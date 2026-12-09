@@ -403,3 +403,12 @@ file-preview-table-view = Table view
 file-preview-table-cut = The first { $rows } rows and { $columns } columns. The downloaded file has the rest.
 file-preview-rows-cut = The first { $rows } rows. The downloaded file has the rest.
 file-preview-columns-cut = The first { $columns } columns. The downloaded file has the rest.
+# The pill that steps through unread mentions (#1513).
+chan-mentions-pill = { $count ->
+    [one] 1 mention
+   *[other] { $count } mentions
+}
+chan-mentions-pill-label = { $count ->
+    [one] Go to the unread message that mentions you
+   *[other] Go to the next of { $count } unread messages that mention you
+}
