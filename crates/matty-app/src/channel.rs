@@ -279,6 +279,14 @@ pub(crate) fn menu_key(name: &str) -> Option<&'static str> {
     })
 }
 
+/// The first web address `body` links to, for O on a selected message.
+pub(crate) fn first_web_link(body: &str) -> Option<SharedString> {
+    matty_markdown::web_links(&matty_markdown::parse(body))
+        .into_iter()
+        .next()
+        .map(SharedString::from)
+}
+
 /// Whether the post can be quoted into a composer that is open: a sent,
 /// ordinary message with words, as the official client's Quote.
 pub(crate) fn quotable(post: &Post) -> bool {
@@ -8840,6 +8848,10 @@ impl ChannelView {
                 cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(plain_text(&post.body)))
             }
             "l" => cx.emit(ChannelEvent::CopyLink(id)),
+            "o" => match first_web_link(&post.body) {
+                Some(url) => self.open_post_link(url, cx),
+                None => return false,
+            },
             "h" if hideable(&post) => crate::hidden_users::hide_post(&id, true, cx),
             "q" if self.post_rights().quote && quotable(&post) => {
                 self.selection = None;

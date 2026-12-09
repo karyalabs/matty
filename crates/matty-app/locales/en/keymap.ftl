@@ -82,6 +82,7 @@ message-key-save-or-unsave = Save or unsave
 message-key-pin-or-unpin = Pin or unpin
 message-key-copy-text = Copy text
 message-key-copy-link = Copy link
+message-key-open-link = Open link
 message-key-quote = Quote
 message-key-hide-message = Hide message
 message-key-view-images = View images

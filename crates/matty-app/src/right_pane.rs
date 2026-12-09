@@ -3508,6 +3508,10 @@ impl RightPaneView {
                 cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(plain_text(&post.body)))
             }
             "l" if sent => cx.emit(RightPaneEvent::CopyLink(id)),
+            "o" => match crate::channel::first_web_link(&post.body) {
+                Some(url) => cx.emit(RightPaneEvent::OpenLink(url)),
+                None => return false,
+            },
             "h" if crate::channel::hideable(&post) => crate::hidden_users::hide_post(&id, true, cx),
             "q" if self.may_quote() && crate::channel::quotable(&post) => {
                 self.selection = None;

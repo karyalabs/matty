@@ -24,6 +24,53 @@ pub fn tables_tsv(document: &Document) -> Option<String> {
     (!tables.is_empty()).then(|| tables.join("\n\n"))
 }
 
+/// The web addresses the message links to, in reading order and once
+/// each: written links, bare URLs and emails' `mailto:`, not the app's own
+/// mention and channel links. Links in code are not links.
+pub fn web_links(document: &Document) -> Vec<String> {
+    fn inlines(items: &[Inline], out: &mut Vec<String>) {
+        for inline in items {
+            match inline {
+                Inline::Link { url, children, .. } => {
+                    let web = ["http://", "https://", "mailto:"]
+                        .iter()
+                        .any(|scheme| url.starts_with(scheme));
+                    if web && !out.contains(url) {
+                        out.push(url.clone());
+                    }
+                    inlines(children, out);
+                }
+                Inline::Emphasis(children)
+                | Inline::Strong(children)
+                | Inline::Strikethrough(children) => inlines(children, out),
+                _ => {}
+            }
+        }
+    }
+    fn blocks(items: &[Block], out: &mut Vec<String>) {
+        for block in items {
+            match block {
+                Block::Paragraph(content) | Block::Heading { content, .. } => inlines(content, out),
+                Block::BlockQuote(children) => blocks(children, out),
+                Block::List { items, .. } => {
+                    for item in items {
+                        blocks(&item.blocks, out);
+                    }
+                }
+                Block::Table { header, rows, .. } => {
+                    for cell in header.iter().chain(rows.iter().flatten()) {
+                        inlines(cell, out);
+                    }
+                }
+                Block::CodeBlock { .. } | Block::ThematicBreak => {}
+            }
+        }
+    }
+    let mut out = Vec::new();
+    blocks(&document.blocks, &mut out);
+    out
+}
+
 fn collect_tables(blocks: &[Block], tables: &mut Vec<String>) {
     for block in blocks {
         match block {
@@ -170,7 +217,7 @@ fn inlines_plain(inlines: &[Inline], out: &mut String) {
 
 #[cfg(test)]
 mod tests {
-    use super::{tables_tsv, to_plain};
+    use super::{tables_tsv, to_plain, web_links};
     use crate::parse;
 
     #[test]
@@ -201,6 +248,18 @@ mod tests {
             ))
             .as_deref(),
             Some("A\tB\n'=SUM(1)\t-3\n'-x\t'@me")
+        );
+    }
+
+    #[test]
+    fn web_links_in_reading_order_without_code_or_mentions() {
+        let document = parse(
+            "See [the docs](https://example.com/docs) and https://example.org.\n\n\
+             `https://in.code` @ada.lovelace\n\n> again https://example.com/docs",
+        );
+        assert_eq!(
+            web_links(&document),
+            ["https://example.com/docs", "https://example.org"]
         );
     }
 }
