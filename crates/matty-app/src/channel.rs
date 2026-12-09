@@ -523,13 +523,16 @@ pub(crate) fn edit_composer(
         let this = cx.weak_entity();
         let mut state = ComposerState::new(12, window, cx);
         state.set_value(body, window, cx);
+        let input = state.input().clone();
         state.set_on_key(move |keystroke, window, cx| {
             if keystroke.key == "escape" {
                 cancel(window, cx);
                 return true;
             }
-            this.upgrade()
-                .is_some_and(|editor| apply_format(&editor, keystroke, window, cx))
+            this.upgrade().is_some_and(|editor| {
+                format_bar::indent_key(&editor, &input, keystroke, window, cx)
+                    || apply_format(&editor, keystroke, window, cx)
+            })
         });
         state
     });
@@ -2666,6 +2669,7 @@ impl ChannelView {
             let mut state = ComposerState::new(8, window, cx);
             state.set_triggers(['@', '~', ':', '/'], cx);
             state.set_submit_on_enter(send_on.submits_on_enter(""));
+            let input = state.input().clone();
             // Up in an empty composer edits the last own post, Shift+Up
             // replies to the newest one; the editor sees arrows first, so
             // the keymap rows alone never fire. Ctrl+Enter (Cmd+Enter on
@@ -2673,7 +2677,8 @@ impl ChannelView {
             // preference puts a newline on Enter.
             state.set_on_key(move |keystroke, window, cx| {
                 if let Some(composer) = keys.upgrade().map(|view| view.read(cx).composer.clone())
-                    && apply_format(&composer, keystroke, window, cx)
+                    && (format_bar::indent_key(&composer, &input, keystroke, window, cx)
+                        || apply_format(&composer, keystroke, window, cx))
                 {
                     return true;
                 }

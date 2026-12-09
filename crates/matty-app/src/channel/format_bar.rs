@@ -419,6 +419,76 @@ fn list_marker(line: &str) -> Option<(Marker<'_>, &str)> {
     Some((Marker::Number(number, delimiter), rest))
 }
 
+/// Tab or Shift+Tab on list lines (#1521): every line `selection` touches
+/// nested one level, or lifted one level, as Slack and Teams do. A level is
+/// the item's marker width, so Markdown reads it as nested; a numbered item
+/// nested starts again at 1. `None`, so the key keeps its job, unless every
+/// line is a list item outside code and, for Shift+Tab, one is indented.
+/// The range replaced, its text, and the selection after.
+pub(crate) fn indent_lines(
+    value: &str,
+    selection: Range<usize>,
+    outdent: bool,
+) -> Option<(Range<usize>, String, Range<usize>)> {
+    let range = line_range(value, &selection);
+    if in_code(value, range.start) {
+        return None;
+    }
+    let mut lines = Vec::new();
+    let mut moved = false;
+    // How far the first line's start and the whole text moved, for the
+    // selection after.
+    let mut first_shift: isize = 0;
+    for (index, line) in value[range.clone()].split('\n').enumerate() {
+        let indent = line.len() - line.trim_start_matches(' ').len();
+        let (marker, rest) = list_marker(&line[indent..])?;
+        // A bullet's level is its two characters, even under a task box.
+        let width = match marker {
+            Marker::Number(..) => line.len() - indent - rest.len(),
+            Marker::Fixed(_) => 2,
+        };
+        let (text, shift) = match (marker, outdent) {
+            (Marker::Fixed("> "), _) => return None,
+            (_, true) => {
+                let lift = indent.min(width);
+                (line[lift..].to_string(), -(lift as isize))
+            }
+            (Marker::Number(_, delimiter), false) => {
+                let item = format!("1{delimiter} ");
+                let added = width + item.len();
+                (
+                    format!("{}{}{item}{rest}", &line[..indent], " ".repeat(width)),
+                    added as isize - width as isize,
+                )
+            }
+            (Marker::Fixed(_), false) => (format!("{}{line}", " ".repeat(width)), width as isize),
+        };
+        moved |= shift != 0;
+        if index == 0 {
+            first_shift = shift;
+        }
+        lines.push(text);
+    }
+    if !moved {
+        return None;
+    }
+    let text = lines.join("\n");
+    let total = text.len() as isize - range.len() as isize;
+    let at = |offset: usize, shift: isize| {
+        offset
+            .saturating_add_signed(shift)
+            .max(range.start)
+            .min(range.start + text.len())
+    };
+    let after = if selection.is_empty() {
+        let caret = at(selection.start, first_shift);
+        caret..caret
+    } else {
+        at(selection.start, first_shift)..at(selection.end, total)
+    };
+    Some((range, text, after))
+}
+
 /// The next task's marker after a task under `bullet`: always unticked.
 fn task_marker(bullet: &str) -> &'static str {
     match bullet {
@@ -515,6 +585,41 @@ pub(crate) fn toggle_lines(
         input.replace(text, window, cx);
         input.set_selected_range(selection.end..selection.end, cx);
     });
+}
+
+/// Tab or Shift+Tab with the caret on list lines: nests or lifts them
+/// (see `indent_lines`) and reports whether it took the key. `input` is the
+/// composer's text, read here because the composer itself is mid-update.
+pub(crate) fn indent_key(
+    composer: &Entity<ComposerState>,
+    input: &Entity<crate::ui::input::TextareaState>,
+    keystroke: &gpui_kit::Keystroke,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    let mods = &keystroke.modifiers;
+    // Ctrl+Tab and Ctrl+Shift+Tab switch servers.
+    if keystroke.key != "tab" || mods.control || mods.alt || mods.platform {
+        return false;
+    }
+    let (value, selection) = {
+        let input = input.read(cx);
+        (input.value(), input.selected_range())
+    };
+    let Some((range, text, after)) = indent_lines(&value, selection, mods.shift) else {
+        return false;
+    };
+    let composer = composer.clone();
+    window.defer(cx, move |window, cx| {
+        composer.update(cx, |composer, cx| {
+            composer.input().update(cx, |input, cx| {
+                input.set_selected_range(range, cx);
+                input.replace(text, window, cx);
+                input.set_selected_range(after, cx);
+            });
+        });
+    });
+    true
 }
 
 /// Continues the list or quote above the composer's cursor, after a
@@ -742,6 +847,45 @@ pub(crate) fn toggle_format_bar(cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
+    use super::indent_lines;
+
+    #[test]
+    fn tab_nests_list_items_and_shift_tab_lifts_them() {
+        let tab = |value: &str, selection: std::ops::Range<usize>, outdent: bool| {
+            indent_lines(value, selection, outdent).map(|(range, text, after)| {
+                let mut value = value.to_string();
+                value.replace_range(range, &text);
+                (value, after)
+            })
+        };
+        // A bullet nests by two spaces, the caret keeping its place.
+        assert_eq!(
+            tab("- one\n- two", 9..9, false),
+            Some(("- one\n  - two".to_string(), 11..11))
+        );
+        // A numbered item nests by its marker's width and starts again at 1.
+        assert_eq!(
+            tab("1. one\n2. two", 10..10, false),
+            Some(("1. one\n   1. two".to_string(), 13..13))
+        );
+        // A task box nests like its bullet.
+        assert_eq!(
+            tab("- [ ] a", 7..7, false).map(|(value, _)| value),
+            Some("  - [ ] a".to_string())
+        );
+        // Shift+Tab lifts, and every selected line moves.
+        assert_eq!(
+            tab("  - a\n  - b", 0..11, true),
+            Some(("- a\n- b".to_string(), 0..7))
+        );
+        // Not a list, a top-level item lifted, a quote or code: the key
+        // keeps its job.
+        assert_eq!(tab("plain text", 3..3, false), None);
+        assert_eq!(tab("- top", 3..3, true), None);
+        assert_eq!(tab("> quote", 3..3, false), None);
+        assert_eq!(tab("```\n- a", 7..7, false), None);
+    }
+
     #[test]
     fn clean_link_drops_only_tracking_keys() {
         use super::clean_link;

@@ -1339,10 +1339,13 @@ impl RightPaneView {
             state.set_placeholder(t!("pane-reply-placeholder"), window, cx);
             state.set_triggers(['@', '~', ':', '/'], cx);
             state.set_submit_on_enter(send_on.submits_on_enter(""));
+            let input = state.input().clone();
             // Ctrl+Enter (Cmd+Enter on macOS) always sends; see ChannelView.
             state.set_on_key(move |keystroke, window, cx| {
                 if let Some(composer) = keys.upgrade().map(|view| view.read(cx).composer.clone())
-                    && crate::channel::apply_format(&composer, keystroke, window, cx)
+                    && (crate::channel::format_bar::indent_key(
+                        &composer, &input, keystroke, window, cx,
+                    ) || crate::channel::apply_format(&composer, keystroke, window, cx))
                 {
                     return true;
                 }
