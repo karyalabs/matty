@@ -4769,6 +4769,22 @@ impl RightPaneView {
                         .text_color(theme.colors.muted_foreground),
                 )
                 .child(t!("pane-waiting-on", names = names.join(", ")))
+                // The next step: ask them again, by name, where a reply
+                // can be written.
+                .when(thread.closed.is_none(), |line| {
+                    let view = view.clone();
+                    let mentions = names.join(" ");
+                    let button = Button::new("right-pane.ask-again")
+                        .variant(ButtonVariant::Ghost)
+                        .size(ButtonSize::Xs)
+                        .label(t!("pane-ask-again"))
+                        .aria_label(t!("pane-ask-again-label", names = names.join(", ")))
+                        .on_click(move |_, window, cx| {
+                            view.update(cx, |this, cx| this.append_to_reply(&mentions, window, cx))
+                                .ok();
+                        });
+                    line.child(button)
+                })
         });
         div().flex().flex_col().children(waiting).child(
             div()
