@@ -389,10 +389,35 @@ pub(super) fn open_settings_file(store: &Entity<SettingsStore>, cx: &mut App) {
             .and_then(|text| crate::settings::import_text(&text));
         cx.update(|cx| match imported {
             Some(imported) => {
+                let previous = store.read(cx).get().clone();
                 store.update(cx, |store, cx| {
                     store.update(cx, |settings| *settings = settings.with_imported(imported))
                 });
-                say(t!("prefs-transfer-done"), false, cx)
+                let Some(toasts) = cx
+                    .try_global::<StyleToasts>()
+                    .and_then(|toasts| toasts.0.upgrade())
+                else {
+                    return;
+                };
+                // Every preference changed at once, so one click puts them back.
+                let store = store.downgrade();
+                toasts.update(cx, |toasts, cx| {
+                    toasts.dismiss(&SharedString::from("settings.style"), cx);
+                    toasts.push(
+                        "settings.style",
+                        Notice::new(t!("prefs-transfer-done"))
+                            .action(t!("undo-read-undo"), move |_, cx| {
+                                let previous = previous.clone();
+                                store
+                                    .update(cx, |store, cx| {
+                                        store.update(cx, |settings| *settings = previous)
+                                    })
+                                    .ok();
+                            })
+                            .timeout(std::time::Duration::from_secs(15)),
+                        cx,
+                    );
+                });
             }
             None => say(t!("prefs-transfer-not-settings"), true, cx),
         });

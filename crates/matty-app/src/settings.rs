@@ -762,50 +762,61 @@ impl Settings {
     }
 
     /// The settings another computer can take (#1587): everything but
-    /// this one's windows, accounts and servers, folders, and what it
-    /// keeps about messages and places on the servers.
+    /// what [`take_local`](Self::take_local) keeps to this one.
     pub fn portable(&self) -> Self {
         let mut portable = self.clone();
-        portable.keep_local(self);
-        portable.window = None;
-        portable.settings_window = None;
-        portable.download_folder = None;
-        portable.account = None;
-        portable.servers = Vec::new();
-        portable.recent_servers = Vec::new();
-        portable.opens_on = Default::default();
-        portable.recent_searches = Vec::new();
-        portable.hidden_posts = Vec::new();
-        portable.nudges = Vec::new();
-        portable.popouts = Vec::new();
-        portable.splits = Vec::new();
-        portable.unknown = Default::default();
+        portable.take_local(&Settings::default());
         portable
     }
 
-    /// `imported`, with what `portable` leaves out taken from `self`.
+    /// `imported`, with what stays on this computer taken from `self`.
     pub fn with_imported(&self, mut imported: Self) -> Self {
-        imported.keep_local(self);
-        imported.window = self.window;
-        imported.settings_window = self.settings_window;
-        imported.download_folder = self.download_folder.clone();
-        imported.account = self.account.clone();
-        imported.servers = self.servers.clone();
-        imported.recent_servers = self.recent_servers.clone();
-        imported.opens_on = self.opens_on.clone();
-        imported.recent_searches = self.recent_searches.clone();
-        imported.hidden_posts = self.hidden_posts.clone();
-        imported.nudges = self.nudges.clone();
-        imported.popouts = self.popouts.clone();
-        imported.splits = self.splits.clone();
-        imported.unknown = self.unknown.clone();
+        imported.take_local(self);
         imported.sanitize()
     }
 
-    /// What says this computer has been set up already.
-    fn keep_local(&mut self, from: &Self) {
+    /// Copies from `from` what belongs to one computer: its windows,
+    /// folders and login item, its servers and accounts, what it keeps
+    /// about their messages and places, and the copies of account
+    /// preferences, which the server owns and sends back on sign-in.
+    fn take_local(&mut self, from: &Self) {
         self.welcome_seen = from.welcome_seen;
         self.graphite_default_restored = from.graphite_default_restored;
+        self.window = from.window;
+        self.settings_window = from.settings_window;
+        self.download_folder = from.download_folder.clone();
+        self.launch_at_login = from.launch_at_login;
+        self.launch_minimized = from.launch_minimized;
+        self.close_to_tray = from.close_to_tray;
+        self.account = from.account.clone();
+        self.servers = from.servers.clone();
+        self.recent_servers = from.recent_servers.clone();
+        self.opens_on = from.opens_on.clone();
+        self.recent_searches = from.recent_searches.clone();
+        self.hidden_posts = from.hidden_posts.clone();
+        self.preview_choices = from.preview_choices.clone();
+        self.emoji_usage = from.emoji_usage.clone();
+        self.nudges = from.nudges.clone();
+        self.popouts = from.popouts.clone();
+        self.splits = from.splits.clone();
+        self.unknown = from.unknown.clone();
+        self.mattermost_theme = from.mattermost_theme.clone();
+        self.name_format = from.name_format;
+        self.collapse_previews = from.collapse_previews;
+        self.link_previews = from.link_previews;
+        self.join_leave = from.join_leave;
+        self.email_interval = from.email_interval;
+        self.visible_dms = from.visible_dms;
+        self.unread_section = from.unread_section;
+        self.quick_reactions = from.quick_reactions;
+        self.avatar_status = from.avatar_status;
+        self.colorize_names = from.colorize_names;
+        self.open_at_newest = from.open_at_newest;
+        self.click_to_reply = from.click_to_reply;
+        self.centered = from.centered;
+        self.formatting = from.formatting;
+        self.emoticons = from.emoticons;
+        self.sync_drafts = from.sync_drafts;
     }
 
     /// Clamps values a hand-edited file could put out of range.
@@ -1324,6 +1335,21 @@ mod tests {
         assert_eq!(merged.text_scale, 1.2);
         assert_eq!(merged.recent_searches, vec!["lunch".to_string()]);
         assert!(merged.servers.is_empty());
+        // Per-computer and server-owned choices never travel.
+        let set_up = Settings {
+            launch_at_login: true,
+            click_to_reply: false,
+            emoji_usage: vec![EmojiUse {
+                name: "partyparrot".into(),
+                count: 3,
+            }],
+            ..Settings::default()
+        };
+        let carried = import_text(&export_text(&set_up)).expect("reads back");
+        let taken = Settings::default().with_imported(carried);
+        assert!(!taken.launch_at_login);
+        assert!(taken.click_to_reply);
+        assert!(taken.emoji_usage.is_empty());
         // A style file, or any other JSON, is not an export.
         assert!(import_text("{}").is_none());
         assert!(import_text("{\"name\": \"Dusk\"}").is_none());

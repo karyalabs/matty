@@ -6590,9 +6590,11 @@ impl ChannelView {
     /// The keyboard-selected message's "More" menu, for the command
     /// palette, under its own heading.
     pub fn selected_commands(
-        &self,
+        &mut self,
         cx: &Context<Self>,
     ) -> Option<(SharedString, Vec<ChannelCommand>)> {
+        // Words picked for an earlier menu are not this message's quote.
+        self.menu_selection.clear();
         let Some(Row::Post(index)) = self.selection.and_then(|row| self.rows.get(row).cloned())
         else {
             return None;

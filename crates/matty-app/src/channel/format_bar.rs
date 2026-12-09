@@ -1055,9 +1055,22 @@ pub(crate) fn table_tab(
         .filter(|(_, line)| !delimiter(line))
         .flat_map(|(start, line)| table_cells(line, *start))
         .collect();
-    let current = cells
+    let current = match cells
         .iter()
-        .position(|cell| cell.start <= caret && caret <= cell.end)?;
+        .position(|cell| cell.start <= caret && caret <= cell.end)
+    {
+        Some(current) => current,
+        // Just past a row's closing pipe, where typing a row ends, counts
+        // as its last cell.
+        None => {
+            let row_cells = table_cells(rows[here].1, rows[here].0);
+            let last_cell = row_cells.last()?;
+            if caret < last_cell.end {
+                return None;
+            }
+            cells.iter().position(|cell| cell == last_cell)?
+        }
+    };
     let text_of = |cell: &Range<usize>| {
         let inner = &value[cell.clone()];
         let start = cell.start + (inner.len() - inner.trim_start().len());
@@ -1070,12 +1083,9 @@ pub(crate) fn table_tab(
         }
     };
     if back {
-        return Some((
-            None,
-            current
-                .checked_sub(1)
-                .map_or(selection.clone(), |previous| text_of(&cells[previous])),
-        ));
+        // Shift+Tab from the first cell leaves the composer as usual.
+        let previous = current.checked_sub(1)?;
+        return Some((None, text_of(&cells[previous])));
     }
     if let Some(next) = cells.get(current + 1) {
         return Some((None, text_of(next)));
@@ -1104,7 +1114,12 @@ pub(crate) fn indent_key(
         let input = input.read(cx);
         (input.value(), input.selected_range())
     };
-    if let Some((insert, after)) = table_tab(&value, &selection, mods.shift) {
+    let table = if in_code(&value, selection.start) {
+        None
+    } else {
+        table_tab(&value, &selection, mods.shift)
+    };
+    if let Some((insert, after)) = table {
         let composer = composer.clone();
         window.defer(cx, move |window, cx| {
             composer.update(cx, |composer, cx| {
@@ -1427,8 +1442,8 @@ mod tests {
         assert_eq!(tab(3, false), Some((None, 9..12)));
         assert_eq!(tab(10, false), Some((None, 31..35)));
         assert_eq!(tab(33, true), Some((None, 9..12)));
-        // The first cell stays put going back.
-        assert_eq!(tab(3, true), Some((None, 3..3)));
+        // Going back from the first cell leaves Shift+Tab to the composer.
+        assert_eq!(tab(3, true), None);
         // The last cell adds an empty row and goes to its first cell.
         assert_eq!(
             tab(40, false),
@@ -1437,6 +1452,8 @@ mod tests {
                 table.len() + 3..table.len() + 3
             ))
         );
+        // Just past the closing pipe, where typing a row ends, is the last cell.
+        assert_eq!(tab(table.len(), false), tab(40, false));
         // Not in a table: a lone pipe line or prose.
         assert_eq!(table_tab("| a |", &(2..2), false), None);
         assert_eq!(table_tab("hello", &(2..2), false), None);
