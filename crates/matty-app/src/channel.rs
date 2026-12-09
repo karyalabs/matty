@@ -2296,6 +2296,8 @@ pub struct ChannelView {
     day_shown: bool,
     /// The pointer is on the floating date, which keeps it.
     day_hovered: bool,
+    /// The thread footer the middle button went down on (#1551).
+    middle_down: Option<SharedString>,
     _day_hide: Option<gpui_kit::Task<()>>,
     /// Unread messages that mention the user, oldest first, not yet on
     /// screen: the mentions pill steps through them (#1513).
@@ -3080,6 +3082,7 @@ impl ChannelView {
             day_scroll_top: None,
             day_shown: false,
             day_hovered: false,
+            middle_down: None,
             _day_hide: None,
             mention_hops: Vec::new(),
             mention_hops_for: None,
@@ -8280,10 +8283,30 @@ impl ChannelView {
         let label = t!("chan-replies", count = summary.count);
         let open_id = id.clone();
         let follow_id = id.clone();
+        let (press_id, window_id) = (id.clone(), id.clone());
         div()
             .id(gpui_kit::ElementId::Name(
                 format!("post.{id}.thread").into(),
             ))
+            // A middle click opens the thread in its own window (#1551),
+            // as one on a sidebar row does for a channel: only a press and
+            // release on the same footer counts.
+            .on_mouse_down(
+                gpui_kit::MouseButton::Middle,
+                cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.middle_down = Some(press_id.clone());
+                }),
+            )
+            .on_mouse_up(
+                gpui_kit::MouseButton::Middle,
+                cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    if this.middle_down.take().as_ref() == Some(&window_id) {
+                        cx.emit(ChannelEvent::OpenThreadWindow(window_id.clone()));
+                    }
+                }),
+            )
             .role(gpui_kit::Role::Button)
             .aria_label(t!("chan-open-thread", replies = label.to_string()))
             .mt(theme.space(1.))

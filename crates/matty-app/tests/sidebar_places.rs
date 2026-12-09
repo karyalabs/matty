@@ -180,3 +180,67 @@ fn an_alt_click_folds_every_category(cx: &mut gpui_kit::TestAppContext) {
     assert!(shown(&mut cx, "random"));
     assert!(shown(&mut cx, "Priya, Sam"));
 }
+
+/// A middle click on a message's replies opens the thread in a window of
+/// its own; a release alone, from a press elsewhere, does nothing.
+#[gpui_kit::test]
+fn a_middle_click_pops_a_thread_out(cx: &mut gpui_kit::TestAppContext) {
+    matty_app::preview::set("1".into());
+    cx.update(matty_app::test_support::init);
+    let window = cx.add_window(|window, cx| Root(matty_app::test_support::main_window(window, cx)));
+    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    cx.run_until_parked();
+
+    let before = cx.update(|_, cx| cx.windows().len());
+    // Scroll back through the channel until a message with replies shows.
+    let find = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.update(|window, _| {
+            use gpui_kit::test::TestQueryExt as _;
+            window
+                .elements()
+                .into_iter()
+                // The footer's Follow button; the footer runs to its left.
+                .find(|element| element.label().is_some_and(|l| l == "Follow"))
+                .map(|element| {
+                    let bounds = element.bounds();
+                    gpui_kit::point(bounds.left() - gpui_kit::px(40.), bounds.center().y)
+                })
+        })
+    };
+    let transcript = cx.update(|window, _| {
+        let size = window.viewport_size();
+        gpui_kit::point(size.width * 0.6, size.height * 0.5)
+    });
+    let mut center = find(&mut cx);
+    for _ in 0..20 {
+        if center.is_some() {
+            break;
+        }
+        cx.simulate_event(gpui_kit::ScrollEvent {
+            position: transcript,
+            delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(
+                gpui_kit::px(0.),
+                gpui_kit::px(300.),
+            )),
+            ..Default::default()
+        });
+        cx.run_until_parked();
+        center = find(&mut cx);
+    }
+    let center = center.unwrap_or_else(|| panic!("{:?}", labels(&mut cx)));
+    let closes =
+        |cx: &mut VisualTestContext| labels(cx).iter().filter(|label| *label == "Close").count();
+    let panes = closes(&mut cx);
+    cx.simulate_mouse_move(center, None, Modifiers::none());
+    cx.simulate_mouse_up(center, MouseButton::Middle, Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(cx.update(|_, cx| cx.windows().len()), before);
+
+    cx.simulate_mouse_down(center, MouseButton::Middle, Modifiers::none());
+    cx.simulate_mouse_up(center, MouseButton::Middle, Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(cx.update(|_, cx| cx.windows().len()), before + 1);
+    // The thread did not also open in the main window's pane.
+    assert_eq!(closes(&mut cx), panes);
+}
