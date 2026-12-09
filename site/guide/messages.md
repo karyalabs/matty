@@ -29,7 +29,7 @@ Messages use Markdown, as in Mattermost: `**bold**`, `*italic*`, `~~strike~~`, `
 
 ## Mentions
 
-Type `@` and a name to mention someone. They get a notification, depending on their settings. `@channel`, `@here` and `@all` reach everyone in the channel, and `@` followed by a user group's name reaches the group. Type `~` and a channel's name to link to it.
+Type `@` and a name to mention someone. They get a notification, depending on their settings. `@channel`, `@here` and `@all` reach everyone in the channel (in a large channel Matty asks first), and `@` followed by a user group's name reaches the group. Type `~` and a channel's name to link to it.
 
 ## Files and images
 
@@ -39,16 +39,18 @@ Drag files onto a channel, paste an image, click the paperclip, or press [[Ctrl+
 
 Hover a message, or select it, for its actions. The **More** menu has the rest.
 
-- **Edit**: press [[Up]] in an empty box to edit your last message, or choose Edit. Edits don't notify anyone mentioned again.
+- **Edit**: press [[Up]] in an empty box to edit your last message, or choose Edit. Edits don't notify anyone mentioned again. An edited message's **View edit history** shows earlier versions, and you can restore one of your own.
 - **Delete** removes the message for everyone.
 - **Reply** opens the message's thread. See [Threads](/matty/guide/threads/).
 - **Save** keeps a message in your Saved list. **Pin to channel** shows it in the channel's Pinned messages for everyone.
 - **Forward** sends it to another channel or person as a quoted card, with your comment above it.
 - **Remind me** brings it back as a reminder in 30 minutes, an hour, two hours, tomorrow, or at a time you pick.
 - **Mark as unread** marks the channel unread from that message.
-- **Copy link**, **Copy text** and **Copy as Markdown**.
+- **Copy link**, **Copy text** and **Copy as Markdown**. A file's menu also has **Copy public link** where your server allows public links, and a message with several files has **Download all**.
 - **Move thread** moves a message and its replies to another channel, where the server allows it.
 - **Quarantine for Review** sends a message to your server's content reviewers, where your admin has turned that on.
+
+To work from the keyboard, press [[Shift+Tab]] in the message box to select the last message, move with [[Up]] and [[Down]], and press a key: [[R]] reply, [[E]] edit, [[+]] react, [[S]] save, [[P]] pin and more, listed on the [shortcuts page](/matty/guide/keyboard/#a-selected-message).
 
 [[Ctrl+Up]] and [[Ctrl+Down]] in the box bring back messages you sent earlier, and [[Shift+Up]] in an empty box replies to the last message.
 
@@ -59,6 +61,10 @@ Click the clock button beside Send to post later: tomorrow morning, next Monday,
 ## Priority and acknowledgements
 
 Where your server allows it, the priority button in the box marks a message **Important** or **Urgent**, asks people to **acknowledge** it, or keeps notifying the people mentioned until they read it (persistent notifications). An **Acknowledge** button appears on such messages.
+
+## Burn-on-read messages
+
+Where your server has it on, the flame button in the box sends a message that each person sees only after clicking it, and that is deleted for them a set time after they open it. As the sender you can delete it for everyone at once.
 
 ## Slash commands
 

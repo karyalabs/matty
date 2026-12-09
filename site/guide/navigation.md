@@ -17,7 +17,7 @@ Press [[Ctrl+K]] and start typing. The switcher finds channels, people, teams an
 - **Unreads filter** ([[Ctrl+Shift+U]]) shows only unread channels. **Settings › Messages** can also group unread channels at the top, and sets how many direct messages show.
 - [[Ctrl+Shift+D]], or [[Ctrl+B]] when you're not typing, hides or shows the sidebar.
 
-Muted channels fade and don't notify you.
+Muted channels fade and don't notify you. Hover an unread channel for a **peek** at its newest messages without opening it, and mark it read from there. When unread channels are scrolled out of sight, a "3 unread above" or "below" pill takes you to them.
 
 ## Keys for getting around
 
@@ -40,7 +40,7 @@ Open a second channel beside the first: choose **Open in split view** from a cha
 
 A channel, thread, search, mentions or saved list can open in a window of its own ([[Ctrl+Shift+O]] for the current channel, or **Open in new window** from a menu). Each window stays live and remembers where it was. [[Ctrl+W]] closes it.
 
-On macOS, closing the main window keeps Matty running so notifications still arrive; click the Dock icon to bring it back. On Linux and Windows, **Settings › General › Keep running when closed** keeps Matty in the system tray.
+On macOS, closing the main window keeps Matty running so notifications still arrive; click the Dock icon to bring it back. On Linux and Windows, **Settings › General › Keep running when closed** keeps Matty in the system tray, where its icon shows unread messages and its menu opens Matty or Settings, or quits. The window's title also starts with the number of mentions, or a `*` for unread messages.
 
 ## Zoom and full screen
 

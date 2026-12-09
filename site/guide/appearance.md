@@ -4,7 +4,7 @@ order: 8
 ---
 # Making Matty yours
 
-Everything here is in **Settings › Appearance** and **Settings › Messages** ([[Ctrl+,]]). Settings marked "This computer only" stay on this computer; the rest are your Mattermost account's and follow you to its other apps.
+Everything here is in **Settings › Appearance** and **Settings › Messages** ([[Ctrl+,]]). The search box at the top of Settings finds any setting by name. Settings marked "This computer only" stay on this computer; the rest are your Mattermost account's and follow you to its other apps.
 
 ## Themes
 
