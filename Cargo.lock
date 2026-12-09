@@ -3130,7 +3130,7 @@ dependencies = [
 [[package]]
 name = "gpui-pre"
 version = "0.3.16"
-source = "git+https://github.com/karyalabs/zed?branch=crates%2Fgpui-pre-0.3.16-perf#47348f098e7c5a91891999a47ee05f75314022f5"
+source = "git+https://github.com/karyalabs/zed?branch=crates%2Fgpui-pre-0.3.16-perf#ccda7dc2d4a704f72a9b703287551fca85d31207"
 dependencies = [
  "accesskit 0.25.2",
  "anyhow",
@@ -3201,7 +3201,7 @@ dependencies = [
 [[package]]
 name = "gpui-pre-apple"
 version = "0.3.16"
-source = "git+https://github.com/karyalabs/zed?branch=crates%2Fgpui-pre-0.3.16-perf#47348f098e7c5a91891999a47ee05f75314022f5"
+source = "git+https://github.com/karyalabs/zed?branch=crates%2Fgpui-pre-0.3.16-perf#ccda7dc2d4a704f72a9b703287551fca85d31207"
 dependencies = [
  "anyhow",
  "async-task",
@@ -3365,7 +3365,7 @@ dependencies = [
 [[package]]
 name = "gpui-pre-macos"
 version = "0.3.16"
-source = "git+https://github.com/karyalabs/zed?branch=crates%2Fgpui-pre-0.3.16-perf#47348f098e7c5a91891999a47ee05f75314022f5"
+source = "git+https://github.com/karyalabs/zed?branch=crates%2Fgpui-pre-0.3.16-perf#ccda7dc2d4a704f72a9b703287551fca85d31207"
 dependencies = [
  "accesskit 0.25.2",
  "accesskit_macos 0.27.3",
@@ -3573,7 +3573,7 @@ dependencies = [
 [[package]]
 name = "gpui-pre-wgpu"
 version = "0.3.16"
-source = "git+https://github.com/karyalabs/zed?branch=crates%2Fgpui-pre-0.3.16-perf#47348f098e7c5a91891999a47ee05f75314022f5"
+source = "git+https://github.com/karyalabs/zed?branch=crates%2Fgpui-pre-0.3.16-perf#ccda7dc2d4a704f72a9b703287551fca85d31207"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -7585,7 +7585,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b8050abb251097357e24aff63ba2c52a6309ecb7d23a5474023df960a02694d8"
 dependencies = [
  "annotate-snippets",
- "base64 0.23.1",
+ "base64 0.22.1",
  "encoding_rs_io",
  "granit-parser",
  "nohash-hasher",
@@ -7905,7 +7905,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0d204abcbdf8e88729306a8d0ca01a79d8a49969fe1f84696909d6dbc4321c1a"
 dependencies = [
  "foldhash",
- "hashbrown 0.16.1",
+ "hashbrown 0.17.1",
 ]
 
 [[package]]
