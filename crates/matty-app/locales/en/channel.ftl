@@ -396,3 +396,5 @@ chan-original-message = Original message
 # Asked before a message that looks like it holds a key or token goes (#1504).
 chan-secret-title = Send what looks like a secret?
 chan-secret-description = Your message looks like it holds a private key or access token. Anyone in this conversation will be able to read it.
+# Over the list after following a link or quoted reply within the channel (#1506).
+chan-jump-back = Back to where you were

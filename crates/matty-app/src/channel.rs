@@ -265,6 +265,15 @@ pub(crate) fn quotable(post: &Post) -> bool {
         && !post.body.trim().is_empty()
 }
 
+/// Where "Back" returns after a jump (#1506).
+#[derive(Clone, Debug, PartialEq)]
+enum JumpedFrom {
+    /// The newest messages, followed as they come.
+    Newest,
+    /// This post, this far into it from the list's top.
+    Post(SharedString, Pixels),
+}
+
 /// "Reply privately" (#1502): the person whose direct message the quote
 /// goes into, and the quote, until that conversation shows.
 #[derive(Default)]
@@ -2111,6 +2120,12 @@ pub struct ChannelView {
     read_positions: HashMap<SharedString, (SharedString, Pixels)>,
     /// The open channel's place to go back to, once its post is loaded.
     restore_position: Option<(SharedString, Pixels)>,
+    /// Where the reader was before following a link or a quoted reply to
+    /// another place in the channel (#1506): "Back" returns there.
+    jumped_from: Option<JumpedFrom>,
+    /// The open channel's messages have been on screen: a jump before
+    /// that opens the channel at a post, with nothing to go back to.
+    shown_posts: bool,
     /// Find in channel's bar, while open.
     find: Option<crate::find_bar::FindBar>,
     /// Redraws revealed burn-on-read posts' countdowns.
@@ -2868,6 +2883,8 @@ impl ChannelView {
             list,
             read_positions: HashMap::new(),
             restore_position: None,
+            jumped_from: None,
+            shown_posts: false,
             find: None,
             heading_menu: format_bar::heading_menu(&composer, cx),
             composer,
@@ -2987,6 +3004,8 @@ impl ChannelView {
         if switched {
             self.find = None;
             self.picking = None;
+            self.jumped_from = None;
+            self.shown_posts = false;
             self.remember_position(cx);
             self.restore_position = model
                 .as_ref()
@@ -3121,6 +3140,80 @@ impl ChannelView {
     /// is loaded without it, `ChannelEvent::JumpMissing` asks sync for the
     /// posts around it.
     pub fn jump_to(&mut self, post: SharedString, cx: &mut Context<Self>) {
+        // A fresh jump, not the retry of one waiting for its post.
+        if self.pending_jump.as_ref() != Some(&post) {
+            self.mark_jump_start(cx);
+        }
+        self.jump_without_back(post, cx);
+    }
+
+    /// Keeps where the reader is for "Back" (#1506), before a jump that
+    /// may reload the channel first.
+    pub fn mark_jump_start(&mut self, cx: &App) {
+        if self.shown_posts
+            && let Some(here) = self.here(cx)
+        {
+            self.jumped_from = Some(here);
+        }
+    }
+
+    /// Where the reader is now, for "Back" (#1506); nothing before the
+    /// channel's messages show.
+    fn here(&self, cx: &App) -> Option<JumpedFrom> {
+        let model = self
+            .model
+            .as_ref()
+            .filter(|model| !model.posts.is_empty())?;
+        let list = self.list.read(cx);
+        if self.history.at_end && (!list.is_scrolled_up() || list.is_following_tail()) {
+            return Some(JumpedFrom::Newest);
+        }
+        let top = list.logical_scroll_top();
+        match self.rows.get(top.item_ix) {
+            Some(Row::Post(index)) => model
+                .posts
+                .get(*index)
+                .map(|post| JumpedFrom::Post(post.id.clone(), top.offset_in_item)),
+            _ => None,
+        }
+    }
+
+    /// "Back" (#1506): returns to where the reader was before the jump.
+    fn jump_back(&mut self, cx: &mut Context<Self>) {
+        let Some(from) = self.jumped_from.take() else {
+            return;
+        };
+        match from {
+            JumpedFrom::Newest if self.history.at_end => {
+                self.list.update(cx, |list, cx| list.scroll_to_end(cx));
+            }
+            JumpedFrom::Newest => self.jump_latest(cx),
+            JumpedFrom::Post(post, offset) => {
+                let row = self
+                    .model
+                    .as_ref()
+                    .and_then(|model| post_row(model, &self.rows, &post));
+                match row {
+                    Some(row) => {
+                        self.list.update(cx, |list, cx| {
+                            list.scroll_to_offset(
+                                gpui_kit::ListOffset {
+                                    item_ix: row,
+                                    offset_in_item: offset,
+                                },
+                                cx,
+                            );
+                        });
+                    }
+                    // Out of the loaded page: load it, as a jump does.
+                    None => self.jump_without_back(post, cx),
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    fn jump_without_back(&mut self, post: SharedString, cx: &mut Context<Self>) {
         let row = self.rows.iter().position(|row| {
             matches!(row, Row::Post(index)
                 if self.model.as_ref().is_some_and(|m| m.posts[*index].id == post))
@@ -4874,6 +4967,7 @@ impl ChannelView {
         // Your own message always shows, as in Mattermost, even when the
         // list was scrolled up (#678).
         self.unseen = 0;
+        self.jumped_from = None;
         if self.history.at_end {
             self.list.update(cx, |list, cx| list.scroll_to_end(cx));
         } else {
@@ -8771,6 +8865,37 @@ impl Render for Transcript {
 
 impl ChannelView {
     /// What [`Transcript`] draws: the messages, or what stands in for them.
+    /// "Back to where you were" over the top of the list after a jump
+    /// (#1506).
+    fn back_pill(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        self.jumped_from.as_ref()?;
+        let theme = UiTheme::read(cx).clone();
+        Some(
+            div()
+                .absolute()
+                .top(theme.space(3.))
+                .left_0()
+                .right_0()
+                .flex()
+                .justify_center()
+                .child(
+                    Button::new("channel.jump-back")
+                        .variant(ButtonVariant::Outline)
+                        .size(ButtonSize::Sm)
+                        .rounded_full()
+                        .shadow_md()
+                        .bg(theme.colors.background)
+                        .child(
+                            lucide(LucideIcon::ArrowLeft)
+                                .size(scaled(&theme, metrics::ICON_SMALL))
+                                .text_color(theme.colors.foreground),
+                        )
+                        .child(t!("chan-jump-back"))
+                        .on_click(cx.listener(|this, _, _, cx| this.jump_back(cx))),
+                ),
+        )
+    }
+
     fn transcript_body(
         &mut self,
         window: &mut Window,
@@ -8794,6 +8919,7 @@ impl ChannelView {
         } else if channel.posts.is_empty() {
             Self::empty_channel(&channel, cx).into_any_element()
         } else {
+            self.shown_posts = true;
             let width = self.list_width.clone();
             let view = cx.entity().downgrade();
             div()
@@ -8805,7 +8931,9 @@ impl ChannelView {
                         view.update(cx, |_, cx| cx.notify()).ok();
                     }
                 })
+                .relative()
                 .child(self.transcript(&channel, cx))
+                .when_some(self.back_pill(cx), |list, pill| list.child(pill))
                 .into_any_element()
         }
     }

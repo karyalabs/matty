@@ -7364,6 +7364,11 @@ impl MainWindow {
             .as_ref()
             .is_none_or(|live| live.team_of(&channel).is_some());
         if member {
+            // Opening the channel it is already in reloads it: keep the
+            // place first, for Back (#1506).
+            if self.selected_channel.as_ref() == Some(&channel) {
+                self.channel.update(cx, |view, cx| view.mark_jump_start(cx));
+            }
             self.open_channel(channel, window, cx);
             self.channel
                 .update(cx, |channel, cx| channel.jump_to(post, cx));
