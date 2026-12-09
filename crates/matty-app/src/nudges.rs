@@ -130,6 +130,18 @@ impl Nudges {
 }
 
 /// Whether `post_id` waits for a reply.
+/// When the reminder waiting on this post is due, if one is.
+pub fn due(post_id: &str, cx: &App) -> Option<i64> {
+    let store = SettingsStore::try_global(cx)?;
+    store
+        .read(cx)
+        .get()
+        .nudges
+        .iter()
+        .find(|nudge| nudge.post_id == post_id)
+        .map(|nudge| nudge.due_ms)
+}
+
 pub fn armed(post_id: &str, cx: &App) -> bool {
     SettingsStore::try_global(cx).is_some_and(|store| {
         store

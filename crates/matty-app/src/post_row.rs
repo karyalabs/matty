@@ -334,6 +334,13 @@ pub(crate) fn post_message<H: PostHost>(
     for marker in post_markers(post, &theme) {
         row = row.header_child(marker);
     }
+    if let Some(due_ms) = post
+        .mine
+        .then(|| crate::nudges::due(&post.id, cx))
+        .flatten()
+    {
+        row = row.header_child(waiting_marker::<H>(&id, due_ms, &theme, cx));
+    }
     if let Some(burn) = post.burn {
         let (burn_view, burn_id) = (view.clone(), id.clone());
         let mine = burn == crate::channel::Burn::Mine;
@@ -572,6 +579,37 @@ fn edit_box<H: PostHost>(
 }
 
 /// An icon button above the edit box, with its tooltip.
+/// An alarm clock on the user's own message while "Remind me if no reply"
+/// waits on it, its tip saying when (#1597).
+fn waiting_marker<H: PostHost>(id: &str, due_ms: i64, theme: &UiTheme, cx: &App) -> AnyElement {
+    let now = crate::clock::now();
+    let tip = if due_ms <= now.timestamp().as_millisecond() {
+        t!("nudge-marker-due")
+    } else {
+        let when =
+            crate::scheduled::when_label(due_ms, &now, crate::settings::ClockFormat::current(cx));
+        t!("nudge-marker-tip", when = when.to_string())
+    };
+    let muted = theme.colors.muted_foreground;
+    style::tipped(
+        element_id::<H>(id, "nudge-marker"),
+        tip,
+        div()
+            .flex()
+            .items_center()
+            .gap(theme.space(1.))
+            .type_style(style::META, theme)
+            .text_color(muted)
+            .child(
+                gpui_icons::lucide(LucideIcon::AlarmClock)
+                    .size(style::scaled(theme, style::metrics::ICON_TINY))
+                    .text_color(muted),
+            )
+            .child(t!("nudge-marker")),
+    )
+    .into_any_element()
+}
+
 fn edit_tool(
     prefix: &str,
     name: &str,
