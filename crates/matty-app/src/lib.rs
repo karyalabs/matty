@@ -78,6 +78,7 @@ pub mod quiet_hours;
 pub mod remote_images;
 pub mod report;
 pub mod right_pane;
+pub mod saved_done;
 pub mod saved_replies;
 pub mod scheduled;
 pub mod secrets;

@@ -2357,6 +2357,26 @@ impl MainWindow {
             },
         ))));
         let window_view = cx.weak_entity();
+        cx.set_global(crate::saved_done::SavedDone::new(std::rc::Rc::new({
+            let window_view = window_view.clone();
+            move |preferences, done, cx: &mut gpui_kit::App| {
+                // Marks change from inside this window's own update too.
+                let window_view = window_view.clone();
+                cx.defer(move |cx| {
+                    window_view
+                        .update(cx, |this, _| {
+                            if let Some(live) = &this.live {
+                                live.send(if done {
+                                    matty_sync::Command::SetPreferences { preferences }
+                                } else {
+                                    matty_sync::Command::DeletePreferences { preferences }
+                                });
+                            }
+                        })
+                        .ok();
+                });
+            }
+        })));
         cx.set_global(crate::online_watch::OnlineWatch::new(std::rc::Rc::new(
             move |preference, watch, cx: &mut gpui_kit::App| {
                 window_view
@@ -3589,6 +3609,14 @@ impl MainWindow {
             self.sidebar
                 .update(cx, |sidebar, cx| sidebar.set_peek(id, posts, cx));
         }
+        // Unsaving leaves a done mark behind; an empty set may be one not
+        // loaded yet, so it drops nothing.
+        if let Some(saved) = update.saved.filter(|saved| !saved.is_empty()) {
+            let stale = crate::saved_done::stale(&saved, cx);
+            if !stale.is_empty() {
+                crate::saved_done::set(&stale, false, cx);
+            }
+        }
         if let Some(listing) = update.listing
             && self.right_pane_open
             && self.right_pane.read(cx).content().is_some_and(|shown| {
@@ -3848,6 +3876,7 @@ impl MainWindow {
             crate::saved_replies::load(preferences, cx);
             crate::hidden_users::load(preferences, cx);
             crate::user_notes::load(preferences, cx);
+            crate::saved_done::load(preferences, cx);
             if let Some(ids) = crate::online_watch::load(preferences, cx)
                 && !ids.is_empty()
             {
@@ -4002,6 +4031,7 @@ impl MainWindow {
             cx.set_global(crate::online_watch::OnlineWatch::default());
             cx.set_global(crate::hidden_users::HiddenUsers::default());
             cx.set_global(crate::user_notes::UserNotes::default());
+            cx.set_global(crate::saved_done::SavedDone::default());
             cx.set_global(crate::profile::FindMessages::default());
             self.mute_timer = None;
             cx.set_global(crate::nudges::Nudges::default());
@@ -6398,6 +6428,7 @@ impl MainWindow {
         cx.set_global(crate::online_watch::OnlineWatch::default());
         cx.set_global(crate::hidden_users::HiddenUsers::default());
         cx.set_global(crate::user_notes::UserNotes::default());
+        cx.set_global(crate::saved_done::SavedDone::default());
         cx.set_global(crate::profile::FindMessages::default());
         self.mute_timer = None;
         // Another account's messages are not this one's to wait on.

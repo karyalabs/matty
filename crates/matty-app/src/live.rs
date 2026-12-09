@@ -551,6 +551,8 @@ pub struct Update {
     /// The saved, pinned or mentions listing on screen, once loaded or
     /// changed.
     pub listing: Option<crate::right_pane::RightPaneContent>,
+    /// Every saved post's id, once that changed.
+    pub saved: Option<std::collections::HashSet<String>>,
     /// A file's full-size image, for the lightbox.
     pub full_image: Option<(SharedString, Arc<gpui_kit::Image>)>,
     /// A download's progress, where it was saved, or the failure, by file id.
@@ -4117,6 +4119,7 @@ impl Live {
                 let saved: std::collections::HashSet<String> = ids.iter().cloned().collect();
                 if saved != self.saved {
                     self.saved = saved;
+                    update.saved = Some(self.saved.clone());
                     if self.posts.is_some() {
                         update.channel = self.channel_update();
                     }

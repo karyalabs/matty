@@ -845,6 +845,8 @@ pub struct RightPaneView {
     clear_list_filter: bool,
     /// Which listing `list_filter` was typed for.
     list_filter_for: Option<SharedString>,
+    /// Saved messages shows the ones marked done (#1529).
+    saved_done_tab: bool,
     /// Each listed post's lowercased searchable text, by post id, made once
     /// per listing rather than every frame.
     listed_text: std::collections::HashMap<SharedString, String>,
@@ -1336,6 +1338,8 @@ impl RightPaneView {
         // A channel's note shows in its info (#1526).
         cx.observe_global::<crate::user_notes::UserNotes>(|_, cx| cx.notify())
             .detach();
+        cx.observe_global::<crate::saved_done::SavedDone>(|_, cx| cx.notify())
+            .detach();
         cx.subscribe(
             &SettingsStore::global(cx),
             |this, store, _: &SettingsChanged, cx| {
@@ -1658,6 +1662,7 @@ impl RightPaneView {
             list_filter,
             clear_list_filter: false,
             list_filter_for: None,
+            saved_done_tab: false,
             listed_text: std::collections::HashMap::new(),
             history_changes: std::collections::HashMap::new(),
             managing_members: None,
@@ -2957,6 +2962,9 @@ impl RightPaneView {
         }
         if !matches!(content, Some(RightPaneContent::EditHistory(_))) {
             self.history_changes.clear();
+        }
+        if !matches!(content, Some(RightPaneContent::Saved(_))) {
+            self.saved_done_tab = false;
         }
         let rows = match &content {
             Some(RightPaneContent::Thread(thread)) => thread.replies.len() + THREAD_HEAD,
@@ -5394,6 +5402,8 @@ impl RightPaneView {
                 let channel = item.channel_name.to_string();
                 let (jump_channel, jump_post) = (item.channel_id.clone(), item.post.id.clone());
                 let jump_view = view.clone();
+                let mark = (id == "right-pane.saved" && crate::saved_done::editable(cx))
+                    .then(|| Self::saved_mark(id, &item.post.id, cx));
                 div()
                     .pb(theme.space(2.))
                     .mb(theme.space(2.))
@@ -5417,19 +5427,28 @@ impl RightPaneView {
                                     }),
                             )
                             .child(
-                                Button::new(gpui_kit::ElementId::Name(
-                                    format!("{id}.{}.jump", item.post.id).into(),
-                                ))
-                                .variant(ButtonVariant::Link)
-                                .size(ButtonSize::Xs)
-                                .label(t!("pane-jump"))
-                                .on_click(move |_, _, cx| {
-                                    let event = RightPaneEvent::Jump {
-                                        channel: jump_channel.clone(),
-                                        post: jump_post.clone(),
-                                    };
-                                    jump_view.update(cx, |_, cx| cx.emit(event)).ok();
-                                }),
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(theme.space(3.))
+                                    .children(mark)
+                                    .child(
+                                        Button::new(gpui_kit::ElementId::Name(
+                                            format!("{id}.{}.jump", item.post.id).into(),
+                                        ))
+                                        .variant(ButtonVariant::Link)
+                                        .size(ButtonSize::Xs)
+                                        .label(t!("pane-jump"))
+                                        .on_click(
+                                            move |_, _, cx| {
+                                                let event = RightPaneEvent::Jump {
+                                                    channel: jump_channel.clone(),
+                                                    post: jump_post.clone(),
+                                                };
+                                                jump_view.update(cx, |_, cx| cx.emit(event)).ok();
+                                            },
+                                        ),
+                                    ),
                             ),
                     )
                     .child(Self::post_row(
@@ -5568,6 +5587,103 @@ impl RightPaneView {
                     .children(scope),
             )
             .child(body)
+    }
+
+    /// To do and Done in Saved messages, with Clear done on the Done tab
+    /// (#1529).
+    fn saved_tabs(
+        &self,
+        done_tab: bool,
+        (to_do, done): (usize, usize),
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let theme = UiTheme::read(cx);
+        let view = cx.entity().downgrade();
+        let tabs = crate::ui::toggle_group::ToggleGroup::new("right-pane.saved.tabs")
+            .aria_label(t!("pane-saved"))
+            .segmented(true)
+            .value([SharedString::from(if done_tab { "done" } else { "to-do" })])
+            .item(
+                crate::ui::toggle_group::ToggleGroupItem::new(
+                    "right-pane.saved.tabs.to-do",
+                    "to-do",
+                )
+                .child(t!("pane-saved-to-do", count = to_do)),
+            )
+            .item(
+                crate::ui::toggle_group::ToggleGroupItem::new("right-pane.saved.tabs.done", "done")
+                    .child(t!("pane-saved-done", count = done)),
+            )
+            .on_change({
+                let view = view.clone();
+                move |next, _, cx| {
+                    let Some(value) = next.first() else {
+                        return;
+                    };
+                    let done = value.as_ref() == "done";
+                    view.update(cx, |pane, cx| {
+                        pane.saved_done_tab = done;
+                        cx.notify();
+                    })
+                    .ok();
+                }
+            });
+        div()
+            .px(theme.space(4.))
+            .pt(theme.space(2.))
+            .pb(theme.space(1.))
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(theme.space(2.))
+            .child(tabs)
+            .when(done_tab && done > 0, |row| {
+                row.child(
+                    Button::new("right-pane.saved.clear-done")
+                        .variant(ButtonVariant::Ghost)
+                        .size(ButtonSize::Sm)
+                        .label(t!("pane-saved-clear-done"))
+                        .on_click(move |_, _, cx| {
+                            view.update(cx, |pane, cx| pane.clear_done(cx)).ok();
+                        }),
+                )
+            })
+    }
+
+    /// Unsaves every saved message marked done, and drops the marks.
+    fn clear_done(&mut self, cx: &mut Context<Self>) {
+        let Some(RightPaneContent::Saved(posts)) = &self.content else {
+            return;
+        };
+        let done: Vec<String> = posts
+            .iter()
+            .filter(|item| crate::saved_done::done(&item.post.id, cx))
+            .map(|item| item.post.id.to_string())
+            .collect();
+        for post in &done {
+            cx.emit(RightPaneEvent::SetSaved {
+                post: post.clone().into(),
+                saved: false,
+            });
+        }
+        crate::saved_done::set(&done, false, cx);
+    }
+
+    /// Done, or Undo on the Done tab, beside a saved message's Jump.
+    fn saved_mark(id: &str, post_id: &SharedString, cx: &App) -> Button {
+        let done = crate::saved_done::done(post_id, cx);
+        let post = post_id.to_string();
+        Button::new(gpui_kit::ElementId::Name(
+            format!("{id}.{post_id}.done").into(),
+        ))
+        .variant(ButtonVariant::Link)
+        .size(ButtonSize::Xs)
+        .label(if done {
+            t!("pane-saved-undo-done")
+        } else {
+            t!("pane-saved-mark-done")
+        })
+        .on_click(move |_, _, cx| crate::saved_done::set(std::slice::from_ref(&post), !done, cx))
     }
 
     /// This team or All teams, as the web app's search offers someone on
@@ -6907,29 +7023,50 @@ impl Render for RightPaneView {
             Some(RightPaneContent::EditHistory(versions)) => root
                 .child(self.chromed_header(window, t!("pane-edit-history"), None, cx))
                 .child(self.edit_history(&versions, cx)),
-            Some(RightPaneContent::Saved(posts)) => root
-                .child(self.chromed_header(window, t!("pane-saved"), None, cx))
-                .when(!posts.is_empty(), |root| {
-                    root.child(self.list_filter_row(cx))
-                })
-                .child({
-                    let (shown, filtered) = self.filtered_listing(&posts, cx);
-                    self.listing(
-                        "right-pane.saved",
-                        &shown,
-                        if filtered {
-                            filter_empty()
-                        } else {
-                            (
-                                LucideIcon::Bookmark,
-                                t!("pane-saved-empty"),
-                                t!("pane-saved-empty-detail"),
-                            )
-                        },
-                        None,
-                        cx,
-                    )
-                }),
+            Some(RightPaneContent::Saved(posts)) => {
+                let (done, to_do): (Vec<ListedPost>, Vec<ListedPost>) = posts
+                    .iter()
+                    .cloned()
+                    .partition(|item| crate::saved_done::done(&item.post.id, cx));
+                let done_tab = self.saved_done_tab;
+                let counts = (to_do.len(), done.len());
+                let tab = if done_tab { done } else { to_do };
+                root.child(self.chromed_header(window, t!("pane-saved"), None, cx))
+                    .when(!posts.is_empty(), |root| {
+                        root.child(self.saved_tabs(done_tab, counts, cx))
+                            .child(self.list_filter_row(cx))
+                    })
+                    .child({
+                        let (shown, filtered) = self.filtered_listing(&tab, cx);
+                        self.listing(
+                            "right-pane.saved",
+                            &shown,
+                            if filtered {
+                                filter_empty()
+                            } else if posts.is_empty() {
+                                (
+                                    LucideIcon::Bookmark,
+                                    t!("pane-saved-empty"),
+                                    t!("pane-saved-empty-detail"),
+                                )
+                            } else if done_tab {
+                                (
+                                    LucideIcon::CircleCheck,
+                                    t!("pane-saved-done-empty"),
+                                    t!("pane-saved-done-empty-detail"),
+                                )
+                            } else {
+                                (
+                                    LucideIcon::CircleCheck,
+                                    t!("pane-saved-to-do-empty"),
+                                    t!("pane-saved-to-do-empty-detail"),
+                                )
+                            },
+                            None,
+                            cx,
+                        )
+                    })
+            }
             Some(RightPaneContent::Mentions(posts)) => {
                 let (shown, filtered) = self.filtered_mentions(&posts, cx);
                 let empty = if filtered {
