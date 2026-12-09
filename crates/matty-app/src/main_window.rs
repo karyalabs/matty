@@ -1238,7 +1238,7 @@ impl MainWindow {
                                 held
                             };
                             if !held.is_empty() {
-                                crate::nudges::arm_pending(&held, channel, text, *due, cx);
+                                crate::nudges::arm_pending(&held, channel, "", text, *due, cx);
                             }
                             held
                         }
@@ -5670,12 +5670,31 @@ impl MainWindow {
                 text,
                 files,
                 unfurl,
+                remind,
             } => {
-                let held = match self.live.as_ref().and_then(|live| live.thread_channel()) {
+                let channel = self.live.as_ref().and_then(|live| live.thread_channel());
+                let held = match &channel {
                     Some(channel) if files.is_empty() => {
-                        self.hold_for_undo(channel.into(), root.clone(), text, cx)
+                        self.hold_for_undo(channel.clone().into(), root.clone(), text, cx)
                     }
                     _ => String::new(),
+                };
+                // A reminder needs the id the reply goes with.
+                let held = match (remind, &self.live, &channel) {
+                    (Some(due), Some(live), Some(channel)) => {
+                        let held = if held.is_empty() {
+                            live.me_user()
+                                .map(|me| crate::nudges::pending_id(&me.id))
+                                .unwrap_or_default()
+                        } else {
+                            held
+                        };
+                        if !held.is_empty() {
+                            crate::nudges::arm_pending(&held, channel, root, text, *due, cx);
+                        }
+                        held
+                    }
+                    _ => held,
                 };
                 if let Some(live) = &mut self.live
                     && let Some(channel_id) = live.thread_channel()

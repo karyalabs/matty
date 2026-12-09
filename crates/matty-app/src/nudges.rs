@@ -128,6 +128,32 @@ pub struct Request {
 /// Arms a nudge.
 pub type Arm = Rc<dyn Fn(Request, &mut App)>;
 
+/// "Send, remind me if no reply" and its times (#1601), for a composer
+/// whose `send` sends with a reminder due at the given time (ms).
+pub fn send_menu_items(
+    prefix: &str,
+    heading: bool,
+    send: impl Fn(i64, &mut gpui_kit::Window, &mut App) + Clone + 'static,
+) -> Vec<MenuItem> {
+    let now = crate::clock::now();
+    let mut items = Vec::new();
+    if heading {
+        items.push(MenuItem::label(
+            gpui_kit::ElementId::Name(format!("{prefix}.send-remind.heading").into()),
+            t!("nudge-send-and-remind"),
+        ));
+    }
+    items.extend(After::offered(&now).into_iter().map(|after| {
+        let send = send.clone();
+        MenuItem::new(
+            gpui_kit::ElementId::Name(format!("{prefix}.send-remind.{after:?}").into()),
+            after.label(&now),
+        )
+        .on_click(move |_, window, cx| send(after.due_ms(&crate::clock::now()), window, cx))
+    }));
+    items
+}
+
 /// A pending id for a message the user sends, as sync would make one.
 pub fn pending_id(me: &str) -> String {
     format!("{me}:{}", jiff::Timestamp::now().as_millisecond())
@@ -136,14 +162,21 @@ pub fn pending_id(me: &str) -> String {
 /// Arms a reminder on a message about to go with the pending id
 /// `pending` (#1601); the window moves it to the post's own id once the
 /// server has it ([`rekey`]).
-pub fn arm_pending(pending: &str, channel: &str, body: &str, due_ms: i64, cx: &mut App) {
+pub fn arm_pending(
+    pending: &str,
+    channel: &str,
+    root: &str,
+    body: &str,
+    due_ms: i64,
+    cx: &mut App,
+) {
     if let Some(arm) = cx
         .try_global::<Nudges>()
         .and_then(|nudges| nudges.arm.clone())
     {
         let request = Request {
             post: pending.to_string().into(),
-            root: SharedString::default(),
+            root: root.to_string().into(),
             channel: channel.to_string().into(),
             body: body.to_string().into(),
             due_ms,

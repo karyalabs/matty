@@ -69,8 +69,17 @@ impl RightPaneView {
                     None,
                     cx,
                 );
-                view.update(cx, |this, cx| this.open_menu(items, at, window, cx))
-                    .ok();
+                view.update(cx, |this, cx| {
+                    let mut items = items;
+                    items.push(crate::ui::menu::MenuItem::separator());
+                    items.push(crate::ui::menu::MenuItem::submenu(
+                        "right-pane.send-remind",
+                        crate::t!("nudge-send-and-remind"),
+                        this.send_and_remind_items(false, cx),
+                    ));
+                    this.open_menu(items, at, window, cx)
+                })
+                .ok();
             },
             cx,
         )

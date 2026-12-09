@@ -6070,34 +6070,14 @@ impl ChannelView {
         cx: &mut Context<Self>,
     ) -> Vec<MenuItem> {
         let view = cx.entity().downgrade();
-        let now = crate::clock::now();
-        let mut items = Vec::new();
-        if heading {
-            items.push(MenuItem::label(
-                "composer.send-remind.heading",
-                t!("nudge-send-and-remind"),
-            ));
-        }
-        items.extend(
-            crate::nudges::After::offered(&now)
-                .into_iter()
-                .map(|after| {
-                    let view = view.clone();
-                    MenuItem::new(
-                        gpui_kit::ElementId::Name(format!("composer.send-remind.{after:?}").into()),
-                        after.label(&now),
-                    )
-                    .on_click(move |_, window, cx| {
-                        view.update(cx, |this, cx| {
-                            this.remind_next = Some(after.due_ms(&crate::clock::now()));
-                            let text = this.composer.read(cx).value(cx);
-                            this.send(text, window, cx)
-                        })
-                        .ok();
-                    })
-                }),
-        );
-        items
+        crate::nudges::send_menu_items("composer", heading, move |due, window, cx| {
+            view.update(cx, |this, cx| {
+                this.remind_next = Some(due);
+                let text = this.composer.read(cx).value(cx);
+                this.send(text, window, cx)
+            })
+            .ok();
+        })
     }
 
     pub(super) fn open_menu(

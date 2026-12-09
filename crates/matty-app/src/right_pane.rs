@@ -608,6 +608,8 @@ pub enum RightPaneEvent {
         files: Vec<SharedString>,
         /// False when the user removed the link's preview while replying.
         unfurl: bool,
+        /// Remind the user at this time (ms) if no one replies (#1603).
+        remind: Option<i64>,
     },
     /// The user scheduled the reply composer's text and these uploads for
     /// `at` (ms since the epoch) under `root` in `channel` (#220); the
@@ -824,6 +826,10 @@ pub struct RightPaneView {
     /// Who is typing a reply in the thread (#137).
     typing: Vec<SharedString>,
     draft_len: usize,
+    /// "Send, remind me if no reply" (#1603), as in the channel's
+    /// composer: set for the next reply, kept through its checks.
+    remind_next: Option<i64>,
+    remind_send: Option<i64>,
     /// Whether the reply's preview shows above its composer (#906).
     previewing: bool,
     /// Which thread's draft the composer holds, and what was saved of it.
@@ -1683,6 +1689,8 @@ impl RightPaneView {
             directory: std::sync::Arc::default(),
             typing: Vec::new(),
             draft_len: 0,
+            remind_next: None,
+            remind_send: None,
             previewing: false,
             draft: Default::default(),
             _draft_task: None,
@@ -2022,6 +2030,7 @@ impl RightPaneView {
     }
 
     fn reply(&mut self, text: SharedString, window: &mut Window, cx: &mut Context<Self>) {
+        self.remind_send = self.remind_next.take();
         crate::composer_history::record(&text, cx);
         self.sent.reset();
         if self.run_slash(&text, window, cx) {
@@ -2212,6 +2221,7 @@ impl RightPaneView {
             text: body,
             files: file_ids,
             unfurl,
+            remind: self.remind_send.take(),
         });
     }
 
@@ -3618,6 +3628,23 @@ impl RightPaneView {
             window.focus(&self.thread_focus, cx);
             cx.notify();
         }
+    }
+
+    /// "Send, remind me if no reply" for the reply box (#1603).
+    pub(super) fn send_and_remind_items(
+        &self,
+        heading: bool,
+        cx: &mut Context<Self>,
+    ) -> Vec<MenuItem> {
+        let view = cx.entity().downgrade();
+        crate::nudges::send_menu_items("right-pane", heading, move |due, window, cx| {
+            view.update(cx, |this, cx| {
+                this.remind_next = Some(due);
+                let text = this.composer.read(cx).value(cx);
+                this.reply(text, window, cx)
+            })
+            .ok();
+        })
     }
 
     /// Opens the shared menu at the pointer with `items`.
@@ -5045,11 +5072,26 @@ impl RightPaneView {
                                 .children(self.saved_replies_button(cx))
                                 .child(div().flex_1())
                                 .children(self.schedule_button(cx))
-                                .child(style::tipped(
-                                    "right-pane.send.tip",
-                                    actions::send_tooltip(&t!("pane-reply"), send_on),
-                                    send,
-                                )),
+                                .child(
+                                    style::tipped(
+                                        "right-pane.send.tip",
+                                        actions::send_tooltip(&t!("pane-reply"), send_on),
+                                        send,
+                                    )
+                                    // Right-click: send and remind me if no reply.
+                                    .on_mouse_down(
+                                        gpui_kit::MouseButton::Right,
+                                        cx.listener(
+                                            |this, event: &gpui_kit::MouseDownEvent, window, cx| {
+                                                if this.draft_len == 0 {
+                                                    return;
+                                                }
+                                                let items = this.send_and_remind_items(true, cx);
+                                                this.open_menu(items, event.position, window, cx);
+                                            },
+                                        ),
+                                    ),
+                                ),
                         ),
                 ),
             })
