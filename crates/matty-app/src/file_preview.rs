@@ -2,8 +2,9 @@
 //! client previews them, instead of handing a source file to the OS.
 
 use gpui_kit::{
-    Context, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, div,
+    Context, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 
 use crate::style::{self, TypeStyleExt as _};
@@ -54,6 +55,141 @@ pub fn language(path: &std::path::Path) -> Option<&'static str> {
     })
 }
 
+/// Rows a spreadsheet preview shows (#1508): a table draws every cell, so
+/// it stops well before [`MAX_LINES`].
+const MAX_ROWS: usize = 200;
+/// Columns a spreadsheet preview shows; the rest are left out.
+const MAX_COLUMNS: usize = 20;
+/// Cells a spreadsheet preview draws: every cell is a text view of its own,
+/// and a few thousand make the dialog slow to scroll, so a wide table
+/// shows fewer rows.
+const MAX_CELLS: usize = 1500;
+
+/// The cell separator for a spreadsheet file previewed as a table
+/// (#1508): `,` for `.csv`, a tab for `.tsv`.
+fn table_delimiter(path: &std::path::Path) -> Option<char> {
+    let extension = path.extension()?.to_str()?.to_ascii_lowercase();
+    match extension.as_str() {
+        "csv" => Some(','),
+        "tsv" => Some('\t'),
+        _ => None,
+    }
+}
+
+/// The rows of a CSV or TSV text, as RFC 4180 reads them: a field in
+/// double quotes may hold the separator, line breaks and `""` for a quote.
+/// Stops after `limit` rows; the flag says whether there were more.
+fn read_rows(text: &str, delimiter: char, limit: usize) -> (Vec<Vec<String>>, bool) {
+    const QUOTE: char = '\u{22}';
+    let mut rows = Vec::new();
+    let mut row = Vec::new();
+    let mut field = String::new();
+    let mut quoted = false;
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if quoted {
+            match c {
+                QUOTE if chars.peek() == Some(&QUOTE) => {
+                    chars.next();
+                    field.push(QUOTE);
+                }
+                QUOTE => quoted = false,
+                _ => field.push(c),
+            }
+            continue;
+        }
+        match c {
+            QUOTE if field.is_empty() => quoted = true,
+            '\r' => {}
+            '\n' => {
+                row.push(std::mem::take(&mut field));
+                rows.push(std::mem::take(&mut row));
+                if rows.len() > limit {
+                    rows.truncate(limit);
+                    return (rows, true);
+                }
+            }
+            c if c == delimiter => row.push(std::mem::take(&mut field)),
+            _ => field.push(c),
+        }
+    }
+    if !field.is_empty() || !row.is_empty() {
+        row.push(field);
+        rows.push(row);
+    }
+    let cut = rows.len() > limit;
+    rows.truncate(limit);
+    (rows, cut)
+}
+
+/// A spreadsheet file read for the preview (#1508).
+#[derive(Debug)]
+pub(crate) struct Table {
+    /// The rows as a Markdown table, the first row its header.
+    pub markdown: String,
+    /// Rows shown under the header.
+    pub rows: usize,
+    pub rows_cut: bool,
+    pub columns_cut: bool,
+    /// The widest cell of each shown column, in characters, so the preview
+    /// can scroll sideways instead of squeezing a wide table.
+    pub widths: Vec<usize>,
+}
+
+/// A CSV or TSV text as a Markdown table (#1508); `None` when it does not
+/// read as a table of at least two columns.
+pub(crate) fn table(text: &str, delimiter: char) -> Option<Table> {
+    let (mut rows, mut rows_cut) = read_rows(text, delimiter, MAX_ROWS + 1);
+    let columns = rows.iter().map(Vec::len).max()?;
+    if columns < 2 || rows.is_empty() {
+        return None;
+    }
+    let shown = columns.min(MAX_COLUMNS);
+    let row_limit = (MAX_CELLS / shown).min(MAX_ROWS) + 1;
+    if rows.len() > row_limit {
+        rows.truncate(row_limit);
+        rows_cut = true;
+    }
+    let cell = |text: &str| {
+        let mut out = String::with_capacity(text.len());
+        for c in text.chars() {
+            match c {
+                '\n' | '\r' | '\t' => out.push(' '),
+                '\\' | '|' | '*' | '_' | '`' | '[' | ']' | '<' | '>' | '#' | '~' | '!' => {
+                    out.push('\\');
+                    out.push(c);
+                }
+                _ => out.push(c),
+            }
+        }
+        out.trim().to_string()
+    };
+    let line = |row: &[String]| {
+        let cells: Vec<String> = (0..shown)
+            .map(|at| row.get(at).map_or(String::new(), |text| cell(text)))
+            .collect();
+        format!("| {} |", cells.join(" | "))
+    };
+    let mut lines = vec![line(&rows[0]), format!("|{}", " --- |".repeat(shown))];
+    lines.extend(rows[1..].iter().map(|row| line(row)));
+    let widths = (0..shown)
+        .map(|at| {
+            rows.iter()
+                .filter_map(|row| row.get(at))
+                .map(|text| text.trim().chars().count())
+                .max()
+                .unwrap_or(0)
+        })
+        .collect();
+    Some(Table {
+        markdown: lines.join("\n"),
+        rows: rows.len() - 1,
+        rows_cut,
+        columns_cut: columns > MAX_COLUMNS,
+        widths,
+    })
+}
+
 /// The Markdown that shows `text` as one fenced block, with a fence longer
 /// than any run of backticks in it, and whether it was cut short.
 fn fenced(text: &str, language: &str) -> (String, bool) {
@@ -72,6 +208,14 @@ pub struct FilePreviewView {
     /// A Markdown file's own text, shown rendered unless `code` is on, as
     /// the official client's Code and Preview switch.
     rendered: Option<SharedString>,
+    /// `rendered` is a spreadsheet's table (#1508), not Markdown.
+    table: bool,
+    /// The table left rows out after this many.
+    rows_cut: Option<usize>,
+    /// The table left columns out.
+    columns_cut: bool,
+    /// How wide the table is drawn, so a wide one scrolls sideways.
+    table_width: Option<Pixels>,
     code: bool,
     cut: bool,
     handle: DialogHandle,
@@ -92,6 +236,10 @@ impl FilePreviewView {
             path: std::path::PathBuf::new(),
             source: SharedString::default(),
             rendered: None,
+            table: false,
+            rows_cut: None,
+            columns_cut: false,
+            table_width: None,
             code: false,
             cut: false,
             handle: DialogHandle::new(false),
@@ -116,12 +264,31 @@ impl FilePreviewView {
             .file_name()
             .map(|name| name.to_string_lossy().into_owned().into())
             .unwrap_or_default();
+        let table = table_delimiter(&path).and_then(|delimiter| table(text, delimiter));
         self.path = path;
         self.source = source.into();
-        self.rendered = (language == "markdown").then(|| {
-            let lines: Vec<&str> = text.lines().take(MAX_LINES).collect();
-            lines.join("\n").into()
+        self.table = table.is_some();
+        self.rows_cut = table
+            .as_ref()
+            .filter(|table| table.rows_cut)
+            .map(|table| table.rows);
+        self.columns_cut = table.as_ref().is_some_and(|table| table.columns_cut);
+        // An upper bound on the drawn width: gpuicn squeezes a table to its
+        // container, so the container is made this wide and scrolls.
+        self.table_width = table.as_ref().map(|table| {
+            px(table
+                .widths
+                .iter()
+                .map(|chars| (*chars).max(1) as f32 * 8.5 + 30.)
+                .sum::<f32>())
         });
+        self.rendered = match table {
+            Some(table) => Some(table.markdown.into()),
+            None => (language == "markdown").then(|| {
+                let lines: Vec<&str> = text.lines().take(MAX_LINES).collect();
+                lines.join("\n").into()
+            }),
+        };
         self.code = false;
         self.cut = cut;
         self.pending = true;
@@ -148,7 +315,11 @@ impl Render for FilePreviewView {
             use crate::ui::toggle_group::{ToggleGroup, ToggleGroupItem};
             let view = cx.weak_entity();
             ToggleGroup::new("file-preview.view")
-                .aria_label(t!("file-preview-view"))
+                .aria_label(if self.table {
+                    t!("file-preview-table-view")
+                } else {
+                    t!("file-preview-view")
+                })
                 .segmented(true)
                 .value([SharedString::from(if self.code {
                     "code"
@@ -185,21 +356,45 @@ impl Render for FilePreviewView {
                     .flex_col()
                     .gap(theme.space(1.))
                     .child(dialog_title("file-preview.title", cx).child(self.name.clone()))
-                    .child(
-                        dialog_description("file-preview.description", cx).child(if self.cut {
+                    .child(dialog_description("file-preview.description", cx).child(
+                        if self.table && !self.code {
+                            match (self.rows_cut, self.columns_cut) {
+                                (Some(rows), true) => {
+                                    t!("file-preview-table-cut", rows = rows, columns = MAX_COLUMNS)
+                                }
+                                (Some(rows), false) => t!("file-preview-rows-cut", rows = rows),
+                                (None, true) => {
+                                    t!("file-preview-columns-cut", columns = MAX_COLUMNS)
+                                }
+                                (None, false) => t!("file-preview-detail"),
+                            }
+                        } else if self.cut {
                             t!("file-preview-cut", lines = MAX_LINES)
                         } else {
                             t!("file-preview-detail")
-                        }),
-                    ),
+                        },
+                    )),
             )
             .child(
                 div()
                     .id("file-preview.body")
                     .max_h(theme.space(120.))
-                    .overflow_y_scroll()
-                    .type_style(style::UI, &theme)
-                    .child(markdown("file-preview.markdown", shown, cx)),
+                    .map(|body| match self.table_width.filter(|_| !self.code) {
+                        Some(width) => {
+                            body.overflow_scroll()
+                                .child(div().min_w(width).child(markdown(
+                                    "file-preview.markdown",
+                                    shown.clone(),
+                                    cx,
+                                )))
+                        }
+                        None => body.overflow_y_scroll().child(markdown(
+                            "file-preview.markdown",
+                            shown.clone(),
+                            cx,
+                        )),
+                    })
+                    .type_style(style::UI, &theme),
             )
             .child(
                 div()
@@ -237,6 +432,51 @@ mod tests {
         assert_eq!(language(std::path::Path::new("notes.txt")), Some(""));
         assert_eq!(language(std::path::Path::new("photo.png")), None);
         assert_eq!(language(std::path::Path::new("Makefile")), None);
+    }
+
+    #[test]
+    fn csv_reads_as_a_table_with_quotes_and_escapes() {
+        let super::Table {
+            markdown: table,
+            rows_cut,
+            columns_cut,
+            widths,
+            ..
+        } = table(
+            "name,note,qty\r\nAda,\"says \"\"hi\"\", ok\",2\nBob,a|b *c*\n",
+            ',',
+        )
+        .unwrap();
+        assert_eq!(
+            table,
+            "| name | note | qty |\n| --- | --- | --- |\n| Ada | says \"hi\", ok | 2 |\n| Bob | a\\|b \\*c\\* |  |"
+        );
+        assert!(!rows_cut && !columns_cut);
+        assert_eq!(widths, [4, 13, 3]);
+        let table = table_of("a\tb\n1\t2", '\t');
+        assert_eq!(table, "| a | b |\n| --- | --- |\n| 1 | 2 |");
+        assert!(super::table("just one column\nrow", ',').is_none());
+        let long = "a,b\n".repeat(MAX_ROWS + 10);
+        let long = super::table(&long, ',').unwrap();
+        assert!(long.rows_cut && !long.columns_cut);
+        assert_eq!(long.rows, MAX_ROWS);
+        let wide = vec!["x"; MAX_COLUMNS + 5].join(",");
+        let wide = super::table(&format!("{wide}\n{wide}"), ',').unwrap();
+        assert!(!wide.rows_cut && wide.columns_cut);
+        assert_eq!(wide.widths.len(), MAX_COLUMNS);
+        let many = format!("{}\n", vec!["1"; MAX_COLUMNS].join(",")).repeat(MAX_ROWS);
+        let many = super::table(&many, ',').unwrap();
+        assert!(many.rows_cut);
+        assert!((many.rows + 1) * MAX_COLUMNS <= MAX_CELLS + MAX_COLUMNS);
+        let quoted_break = "a,b\n\"line one\nline two\",x\n";
+        assert_eq!(
+            table_of(quoted_break, ','),
+            "| a | b |\n| --- | --- |\n| line one line two | x |"
+        );
+    }
+
+    fn table_of(text: &str, delimiter: char) -> String {
+        super::table(text, delimiter).unwrap().markdown
     }
 
     #[test]

@@ -398,3 +398,8 @@ chan-secret-title = Send what looks like a secret?
 chan-secret-description = Your message looks like it holds a private key or access token. Anyone in this conversation will be able to read it.
 # Over the list after following a link or quoted reply within the channel (#1506).
 chan-jump-back = Back to where you were
+# A CSV or TSV file previewed as a table (#1508).
+file-preview-table-view = Table view
+file-preview-table-cut = The first { $rows } rows and { $columns } columns. The downloaded file has the rest.
+file-preview-rows-cut = The first { $rows } rows. The downloaded file has the rest.
+file-preview-columns-cut = The first { $columns } columns. The downloaded file has the rest.
