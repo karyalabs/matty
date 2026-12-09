@@ -29,7 +29,7 @@
   if (card) card.classList.add("detected");
   const choices = {
     mac: ["/matty/download/mac", "Download for macOS", "macOS 13 or later, Apple silicon and Intel."],
-    windows: ["/matty/download/windows", "Download for Windows", "For Windows on x86_64. It installs without an administrator prompt."],
+    windows: ["/matty/download/windows", "Download for Windows (preview)", "A preview for Windows on x86_64. It installs without an administrator prompt."],
     linux: ["/matty/download/deb", "Download .deb for Linux", "Debian and Ubuntu. Fedora, AppImage and more are below."],
     web: ["/matty/app/", "Open Matty in your browser", "Matty runs on desktops and in the browser."],
   };

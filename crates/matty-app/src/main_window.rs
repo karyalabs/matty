@@ -227,9 +227,13 @@ mod sso;
 mod style_editor;
 mod style_library;
 mod style_preview;
+#[cfg(target_os = "windows")]
+mod taskbar;
 mod teams;
 mod terms;
 mod triage;
+#[cfg(target_os = "windows")]
+mod window_geometry;
 
 /// A thread the user is about to move, once the switcher picked where.
 #[derive(Clone, Debug)]
@@ -295,6 +299,8 @@ pub struct MainWindow {
     account_chose_names: bool,
     /// Where notifications go on this platform (#141).
     notifier: Box<dyn matty_notify::Notifier>,
+    #[cfg(target_os = "windows")]
+    taskbar_badge: Option<taskbar::TaskbarBadge>,
     /// What the dock badge shows now (#141).
     badge: matty_notify::Badge,
     /// The Browse channels dialog, opened from the sidebar's plus menu.
@@ -538,8 +544,6 @@ impl MainWindow {
             window.focus(&this.focus, cx);
         })
         .detach();
-        // The red button hides Matty where closing should keep it running
-        // (#929); Cmd+W does the same through `CloseWindow` below.
         #[cfg(target_family = "wasm")]
         {
             // Files dropped or pasted in the browser go to the reply box
@@ -580,21 +584,8 @@ impl MainWindow {
             })
             .detach();
         }
-        window.on_window_should_close(cx, |window, cx| {
-            if crate::close_hides(cx) {
-                crate::hide_for_close(cx);
-                return false;
-            }
-            // The window owns every server's sync and the notifier (#932),
-            // and GPUI cannot hide one window on Linux or Windows: with the
-            // tray icon up, closing minimizes it, so messages keep coming
-            // and notifying until Quit.
-            if crate::tray_up(cx) {
-                crate::minimize_for_close(window, cx);
-                return false;
-            }
-            true
-        });
+        // The system close button and `CloseWindow` below use the same policy.
+        window.on_window_should_close(cx, |window, cx| !crate::keep_running_on_close(window, cx));
         if crate::preview::enabled() {
             // Nothing to fetch in preview: its cards bring their images,
             // and "Ask" shows the placeholders (#159).
@@ -1787,6 +1778,8 @@ impl MainWindow {
             } else {
                 matty_notify::backend::platform(clicked_tx)
             },
+            #[cfg(target_os = "windows")]
+            taskbar_badge: taskbar::TaskbarBadge::new(window),
             badge: matty_notify::Badge::Clear,
             notify_props: preview_props,
             zone_checked: false,
@@ -1902,6 +1895,8 @@ impl MainWindow {
             .detach();
         cx.observe(&this.teams_model, |this, _, cx| this.update_badge(cx))
             .detach();
+        #[cfg(target_os = "windows")]
+        this.update_badge(cx);
         this.restore_split(window, cx);
         // `matty --offline` opens the last account's cache without a session;
         // otherwise a saved session opens it and connects (PLAN §6.6).
@@ -5375,8 +5370,6 @@ impl MainWindow {
     }
 
     fn remember_bounds(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let maximized = window.is_maximized();
-        let bounds = window.window_bounds().get_bounds();
         if window.is_fullscreen() {
             // Keep the windowed size to come back to.
             self.settings.update(cx, |store, cx| {
@@ -5390,6 +5383,13 @@ impl MainWindow {
             });
             return;
         }
+        let maximized = window.is_maximized();
+        #[cfg(target_os = "windows")]
+        let Some(bounds) = window_geometry::bounds_to_save(window, maximized) else {
+            return;
+        };
+        #[cfg(not(target_os = "windows"))]
+        let bounds = window.window_bounds().get_bounds();
         let geometry = WindowGeometry {
             x: f32::from(bounds.origin.x),
             y: f32::from(bounds.origin.y),
@@ -5583,8 +5583,8 @@ impl MainWindow {
         TitleBar::new().page(true).h(px(metrics::TITLE_BAR_HEIGHT))
     }
 
-    /// Puts the unread and mention totals on the dock icon (#141); signed
-    /// out, the sidebar is loading and the badge clears.
+    /// Updates the app icon badge (#141); signed out, the sidebar is
+    /// loading and the badge clears.
     fn update_badge(&mut self, cx: &mut Context<Self>) {
         let rail = self.teams_model.read(cx);
         let badge =
@@ -5595,6 +5595,10 @@ impl MainWindow {
             self.badge = badge;
             self.notifier.set_badge(badge);
             crate::badge_tray(badge, cx);
+            #[cfg(target_os = "windows")]
+            if let Some(taskbar) = &self.taskbar_badge {
+                taskbar.set(badge != matty_notify::Badge::Clear);
+            }
         }
         #[cfg(target_family = "wasm")]
         self.set_page_title(cx);
@@ -7177,12 +7181,7 @@ impl Render for MainWindow {
             .on_action(cx.listener(|this, _: &ChannelInfo, _, cx| this.show_channel_info(cx)))
             .on_action(cx.listener(|_, _: &actions::CloseWindow, window, cx| {
                 // Elsewhere the app-wide handler closes the window.
-                if crate::close_hides(cx) {
-                    crate::hide_for_close(cx);
-                } else if crate::tray_up(cx) {
-                    // As the window's close button does (#932).
-                    crate::minimize_for_close(window, cx);
-                } else {
+                if !crate::keep_running_on_close(window, cx) {
                     cx.propagate();
                 }
             }))

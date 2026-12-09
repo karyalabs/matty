@@ -150,6 +150,7 @@ section { padding: 96px 0; }
 .platforms { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; margin-top: 44px; }
 .platform { display: grid; grid-template-rows: auto auto 1fr auto; align-content: start; gap: 12px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 24px; }
 .platform h3 { display: flex; align-items: center; gap: 10px; font-size: 21px; }
+.platform h3 .tag { font-size: 12px; font-weight: 600; letter-spacing: .02em; color: var(--accent); background: var(--accent-soft); border-radius: 999px; padding: 2px 8px; margin-left: 2px; }
 .platform > p { color: var(--muted); font-size: 15px; }
 .platform .btn { width: 100%; }
 @supports (grid-template-rows: subgrid) {

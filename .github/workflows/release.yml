@@ -472,7 +472,7 @@ jobs:
             echo "::warning::the Linux packages did not build; this release has none"
           fi
           if [[ "$WINDOWS" == success ]]; then
-            notes+=$'\n\n'"**Windows:** the MSI installs Matty for you alone, with no administrator prompt. It is not code signed yet, so SmartScreen may warn: choose More info, then Run anyway."
+            notes+=$'\n\n'"**Windows (preview):** the MSI installs Matty for you alone, with no administrator prompt. Windows builds are a preview and not code signed, so SmartScreen may warn: choose More info, then Run anyway."
           else
             echo "::warning::the Windows installer did not build; this release has none"
           fi
