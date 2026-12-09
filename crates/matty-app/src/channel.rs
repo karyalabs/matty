@@ -1975,6 +1975,8 @@ pub enum ChannelEvent {
     /// U on a selected post: unread from this post on (PLAN §4.2); sync
     /// tells the server.
     MarkUnread(SharedString),
+    /// "Mark as read up to here" on the newest message: the whole channel.
+    MarkRead,
     /// "Copy link" on a post: the window puts its permalink on the
     /// clipboard, since only sync knows the server and the team (#133).
     CopyLink(SharedString),
@@ -3516,6 +3518,32 @@ impl ChannelView {
         self.list
             .update(cx, |list, cx| list.scroll_to_item(divider, cx));
         cx.notify();
+    }
+
+    /// "Mark as read up to here" (#1555): the channel is unread from the
+    /// next message on, so a backlog can be read in parts. The next one is
+    /// a root, as the server counts unreads by roots under collapsed
+    /// threads; with none after it, the whole channel is read.
+    fn read_up_to(&mut self, post: &str, cx: &mut Context<Self>) {
+        let Some(model) = self.model.as_ref() else {
+            return;
+        };
+        let next = model
+            .posts
+            .iter()
+            .skip_while(|candidate| candidate.id != post)
+            .skip(1)
+            .find(|candidate| {
+                candidate.root_id.is_empty()
+                    && candidate.kind == PostKind::Regular
+                    && candidate.status == PostStatus::Sent
+            })
+            .map(|candidate| candidate.id.clone());
+        match next {
+            Some(next) => cx.emit(ChannelEvent::MarkUnread(next)),
+            None if self.history.at_end => cx.emit(ChannelEvent::MarkRead),
+            None => {}
+        }
     }
 
     /// "Back" (#1506): returns to where the reader was before the jump.
@@ -6154,6 +6182,12 @@ impl ChannelView {
             "unread",
             t!("chan-mark-unread"),
             Box::new(move |_, _, cx| cx.emit(ChannelEvent::MarkUnread(unread_id.clone()))),
+        ));
+        let read_id = id.clone();
+        items.push(act(
+            "read-to-here",
+            t!("chan-mark-read-to-here"),
+            Box::new(move |this, _, cx| this.read_up_to(&read_id, cx)),
         ));
         if post.mine && post.edited {
             let history_id = id.clone();

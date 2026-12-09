@@ -1587,6 +1587,16 @@ impl PopOutView {
                 return;
             }
             ChannelEvent::MarkUnread(post) => return self.mark_unread(post, cx),
+            ChannelEvent::MarkRead => {
+                if let (Some(live), Target::Channel(id)) = (&self.live, &self.target) {
+                    live.send(matty_sync::Command::ViewChannel {
+                        channel_id: id.to_string(),
+                        prev_channel_id: String::new(),
+                    });
+                }
+                self.kept_unread = false;
+                return;
+            }
             ChannelEvent::Remind { post, at } => return self.remind(post, *at, cx),
             ChannelEvent::OpenFile(id) => return self.download_file(id, cx),
             ChannelEvent::CopyPublicLink(id) => return self.copy_public_link(id, cx),

@@ -1433,6 +1433,9 @@ impl MainWindow {
                 }
                 ChannelEvent::OpenInBrowser(post) => this.open_in_browser(post, cx),
                 ChannelEvent::MarkUnread(post) => this.mark_unread(post, cx),
+                ChannelEvent::MarkRead => {
+                    this.mark_open_channel_read(cx);
+                }
                 ChannelEvent::Leave => {
                     if let Some(id) = this.selected_channel.clone() {
                         this.leave_channel(id, window, cx);
@@ -4563,8 +4566,11 @@ impl MainWindow {
         }
         self.drafts_open = false;
         let previous = self.selected_channel.replace(id.clone());
+        // A channel marked unread stays unread when the user leaves it, as
+        // in Mattermost: the server reads the previous channel otherwise.
+        let mut kept = None;
         if previous.as_ref() != Some(&id) {
-            self.kept_unread = None;
+            kept = self.kept_unread.take();
         }
         self.notifier.withdraw(&id);
         self.paused.read(&id);
@@ -4575,6 +4581,7 @@ impl MainWindow {
                 channel_id: id.to_string(),
                 prev_channel_id: previous
                     .as_ref()
+                    .filter(|previous| kept.as_ref() != Some(*previous))
                     .map(ToString::to_string)
                     .unwrap_or_default(),
             });
@@ -6865,6 +6872,10 @@ impl MainWindow {
         if self.threads_open || self.drafts_open {
             return false;
         }
+        self.mark_open_channel_read(cx)
+    }
+
+    fn mark_open_channel_read(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(id) = self.selected_channel.clone() else {
             return false;
         };
