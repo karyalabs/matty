@@ -6524,10 +6524,16 @@ impl RightPaneView {
             .collect();
         shown.sort_by_cached_key(|(profile, _)| profile.display_name.to_lowercase());
         let (admins, others): (Vec<_>, Vec<_>) = shown.into_iter().partition(|(_, admin)| *admin);
-        let sections = if is_channel && !admins.is_empty() {
+        let sections = if is_channel {
+            // Who is around now comes first (#1568), as Discord's member
+            // list has it; Mattermost lists everyone A to Z.
+            let (online, offline): (Vec<_>, Vec<_>) = others
+                .into_iter()
+                .partition(|(profile, _)| around(profile.presence));
             vec![
                 (t!("pane-channel-admins"), admins),
-                (t!("pane-channel-members"), others),
+                (t!("pane-members-online", count = online.len()), online),
+                (t!("pane-members-offline", count = offline.len()), offline),
             ]
         } else {
             vec![(
@@ -7197,6 +7203,15 @@ fn listed_text(item: &ListedPost) -> String {
         crate::channel::plain_text(&post.body)
     };
     format!("{}\n{}\n{}", item.channel_name, post.author, body).to_lowercase()
+}
+
+/// Whether someone with `presence` is around: on, away for a moment, or
+/// busy, but not signed off or out of office.
+fn around(presence: crate::sidebar::Presence) -> bool {
+    !matches!(
+        presence,
+        crate::sidebar::Presence::Offline | crate::sidebar::Presence::OutOfOffice
+    )
 }
 
 /// Whether `text` holds every word of `query` (lowercased).
