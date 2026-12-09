@@ -1085,7 +1085,13 @@ impl MainWindow {
                     ThreadsEvent::MarkAllRead => live.read_all_threads(),
                     ThreadsEvent::Unfollow(root) => {
                         live.follow_thread(root, false);
-                        this.offer_undo_unfollow(root.clone(), cx);
+                        this.offer_undo_unfollow(vec![root.clone()], cx);
+                    }
+                    ThreadsEvent::UnfollowMany(roots) => {
+                        for root in roots {
+                            live.follow_thread(root, false);
+                        }
+                        this.offer_undo_unfollow(roots.clone(), cx);
                     }
                     ThreadsEvent::LoadMore => live.load_more_threads(),
                     ThreadsEvent::Open { root, unread } => {
@@ -7545,20 +7551,26 @@ impl MainWindow {
 
     /// "Unfollowed thread · Undo" (#1571): the row leaves the Threads view,
     /// the only place that listed it, so Undo follows it again.
-    fn offer_undo_unfollow(&mut self, root: SharedString, cx: &mut Context<Self>) {
+    fn offer_undo_unfollow(&mut self, roots: Vec<SharedString>, cx: &mut Context<Self>) {
         let view = cx.weak_entity();
+        let count = roots.len();
         self.toasts.update(cx, |toasts, cx| {
             toasts.push(
                 "undo-unfollow",
-                Notice::new(crate::t!("threads-unfollowed"))
+                Notice::new(crate::t!("threads-unfollowed", count = count))
                     .action(crate::t!("threads-unfollowed-undo"), move |_, cx| {
-                        let root = root.clone();
+                        let roots = roots.clone();
                         view.update(cx, |this, cx| {
                             if let Some(live) = &this.live {
-                                live.follow_thread(&root, true);
+                                for root in &roots {
+                                    live.follow_thread(root, true);
+                                }
                             }
-                            this.threads
-                                .update(cx, |threads, cx| threads.restore(&root, cx));
+                            this.threads.update(cx, |threads, cx| {
+                                for root in &roots {
+                                    threads.restore(root, cx);
+                                }
+                            });
                         })
                         .ok();
                     })

@@ -41,6 +41,16 @@ impl ThreadRow {
     }
 }
 
+/// How long a read thread goes without a reply before "Unfollow quiet
+/// threads" offers to let it go.
+pub const QUIET_DAYS: i64 = 30;
+
+/// Whether a thread whose last reply came at `last_at` (ms) is quiet at
+/// `now` (ms). A thread with no time is never quiet.
+pub fn is_quiet(last_at: i64, now: i64) -> bool {
+    last_at > 0 && now - last_at >= QUIET_DAYS * 24 * 60 * 60 * 1000
+}
+
 /// The user's followed threads, newest reply first.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ThreadsModel {
@@ -78,6 +88,8 @@ pub enum ThreadsEvent {
     MarkAllRead,
     /// The user stopped following `root`.
     Unfollow(SharedString),
+    /// "Unfollow quiet threads": the user stopped following these.
+    UnfollowMany(Vec<SharedString>),
     /// The thread under `root` opened beside the list; `unread` when it
     /// had replies the user had not read, which opening reads.
     Open { root: SharedString, unread: bool },
@@ -498,6 +510,48 @@ impl ThreadsView {
         )
     }
 
+    /// Atop the list while some read threads have had no reply in
+    /// [`QUIET_DAYS`]: how many, and Unfollow, which lets them all go with
+    /// one Undo. Offline it waits, rather than half-finish.
+    fn quiet_row(&self, cx: &mut Context<Self>) -> Option<gpui_kit::AnyElement> {
+        if crate::offline() {
+            return None;
+        }
+        let count = self.quiet(cx).len();
+        if count == 0 {
+            return None;
+        }
+        let theme = UiTheme::read(cx).clone();
+        Some(
+            div()
+                .flex()
+                .items_center()
+                .gap(theme.space(1.5))
+                .px(theme.space(5.))
+                .pb(theme.space(1.))
+                .type_style(style::META, &theme)
+                .text_color(theme.colors.muted_foreground)
+                .child(
+                    lucide(LucideIcon::BellMinus)
+                        .size(scaled(&theme, metrics::ICON_SMALL))
+                        .text_color(theme.colors.muted_foreground),
+                )
+                .child(div().min_w_0().truncate().child(t!(
+                    "threads-quiet-count",
+                    count = count,
+                    days = QUIET_DAYS
+                )))
+                .child(
+                    Button::new("threads.unfollow-quiet")
+                        .variant(ButtonVariant::Link)
+                        .size(ButtonSize::Xs)
+                        .label(t!("threads-unfollow-quiet"))
+                        .on_click(cx.listener(|this, _, _, cx| this.unfollow_quiet(cx))),
+                )
+                .into_any_element(),
+        )
+    }
+
     /// Atop the list while threads are snoozed: how many, and a button
     /// that shows or hides them (#1640).
     fn snoozed_row(&self, count: usize, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
@@ -553,6 +607,53 @@ impl ThreadsView {
             .ok();
         });
         self.snooze_wake = Some((next, task));
+    }
+
+    /// The loaded threads with no reply in [`QUIET_DAYS`]: read, and
+    /// neither pinned nor snoozed.
+    fn quiet(&self, cx: &App) -> Vec<SharedString> {
+        let now = crate::clock::now().timestamp().as_millisecond();
+        self.model
+            .threads
+            .iter()
+            .filter(|row| {
+                let root = row.id().as_ref();
+                !row.summary.unread()
+                    && is_quiet(row.summary.last_at, now)
+                    && crate::thread_snooze::pinned_at(root, cx).is_none()
+                    && crate::thread_snooze::until(root, now, cx).is_none()
+            })
+            .map(|row| row.id().clone())
+            .collect()
+    }
+
+    /// Unfollows every quiet thread at once, with one Undo for them all.
+    fn unfollow_quiet(&mut self, cx: &mut Context<Self>) {
+        let quiet = self.quiet(cx);
+        if quiet.is_empty() {
+            return;
+        }
+        let mut unfollowed = Vec::new();
+        let mut index = 0;
+        while index < self.model.threads.len() {
+            if quiet.contains(self.model.threads[index].id()) {
+                let row = self.model.threads.remove(index);
+                if index < self.haystacks.len() {
+                    self.haystacks.remove(index);
+                }
+                // Where it sat in the full list, so Undo, restoring in
+                // this order, puts each back in place.
+                unfollowed.push((index + unfollowed.len(), row));
+            } else {
+                index += 1;
+            }
+        }
+        self.unfollowed = unfollowed;
+        if self.selected.as_ref().is_some_and(|id| quiet.contains(id)) {
+            self.selected = None;
+        }
+        cx.emit(ThreadsEvent::UnfollowMany(quiet));
+        cx.notify();
     }
 
     fn mark_all_read(&mut self, cx: &mut Context<Self>) {
@@ -1358,6 +1459,7 @@ impl Render for ThreadsView {
                     .flex_col()
                     .gap(theme.space(0.5))
                     .children(snoozed_row)
+                    .children(self.quiet_row(cx))
                     .children(rows.iter().map(|row| self.row(row, cx)))
                     .children(self.more_row(cx))
                     .children(self.end_row(cx))
@@ -1393,6 +1495,15 @@ mod tests {
     use super::*;
     use std::cell::RefCell;
     use std::rc::Rc;
+
+    #[test]
+    fn a_thread_is_quiet_after_thirty_days_without_a_reply() {
+        let day = 24 * 60 * 60 * 1000;
+        let now = 1_000 * day;
+        assert!(is_quiet(now - 30 * day, now));
+        assert!(!is_quiet(now - 29 * day, now));
+        assert!(!is_quiet(0, now));
+    }
 
     #[test]
     fn rows_say_how_long_ago_the_thread_moved() {
