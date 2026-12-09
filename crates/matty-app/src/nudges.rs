@@ -57,11 +57,24 @@ impl After {
         Self::NextWeek,
     ];
 
-    pub fn label(self) -> SharedString {
+    /// The choices on offer `now`: on a Sunday, Monday is tomorrow.
+    pub fn offered(now: &jiff::Zoned) -> Vec<Self> {
+        let sunday = now.weekday() == jiff::civil::Weekday::Sunday;
+        Self::ALL
+            .into_iter()
+            .filter(|after| !(sunday && *after == Self::NextWeek))
+            .collect()
+    }
+
+    pub fn label(self, now: &jiff::Zoned) -> SharedString {
         match self {
             Self::OneHour => t!("nudge-1-hour"),
             Self::ThreeHours => t!("nudge-3-hours"),
             Self::TomorrowMorning => t!("nudge-tomorrow"),
+            // From a Monday it is a week on, and says so.
+            Self::NextWeek if now.weekday() == jiff::civil::Weekday::Monday => {
+                t!("nudge-next-monday")
+            }
             Self::NextWeek => t!("nudge-monday"),
         }
     }
@@ -129,7 +142,6 @@ impl Nudges {
     }
 }
 
-/// Whether `post_id` waits for a reply.
 /// When the reminder waiting on this post is due, if one is.
 pub fn due(post_id: &str, cx: &App) -> Option<i64> {
     let store = SettingsStore::try_global(cx)?;
@@ -142,6 +154,7 @@ pub fn due(post_id: &str, cx: &App) -> Option<i64> {
         .map(|nudge| nudge.due_ms)
 }
 
+/// Whether `post_id` waits for a reply.
 pub fn armed(post_id: &str, cx: &App) -> bool {
     SettingsStore::try_global(cx).is_some_and(|store| {
         store
@@ -198,7 +211,8 @@ pub fn menu_item(prefix: &str, post: &Post, channel: &SharedString, cx: &App) ->
         );
     }
     let arm = cx.try_global::<Nudges>()?.arm.clone()?;
-    let items = After::ALL.map(|after| {
+    let now = crate::clock::now();
+    let items = After::offered(&now).into_iter().map(|after| {
         let (arm, id, root, body, channel) = (
             arm.clone(),
             post.id.clone(),
@@ -208,7 +222,7 @@ pub fn menu_item(prefix: &str, post: &Post, channel: &SharedString, cx: &App) ->
         );
         MenuItem::new(
             gpui_kit::ElementId::Name(format!("{prefix}.nudge.{after:?}").into()),
-            after.label(),
+            after.label(&now),
         )
         .on_click(move |_, _, cx| {
             let request = Request {
@@ -278,6 +292,9 @@ mod tests {
             After::NextWeek.due_ms(&at(monday)),
             nine(jiff::civil::date(2026, 12, 21))
         );
+        let sunday = jiff::civil::date(2026, 12, 13);
+        assert!(!After::offered(&at(sunday)).contains(&After::NextWeek));
+        assert!(After::offered(&at(monday)).contains(&After::NextWeek));
         assert_eq!(
             After::TomorrowMorning.due_ms(&at(wednesday)),
             nine(jiff::civil::date(2026, 12, 10))

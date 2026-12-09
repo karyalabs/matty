@@ -237,6 +237,10 @@ pub(crate) fn post_message<H: PostHost>(
     let away = parts.away;
     let time = post_time(post, away, cx);
     let held = post.status == PostStatus::Sent && crate::held_deletes::held(&id, cx);
+    let waiting = post
+        .mine
+        .then(|| crate::nudges::due(&post.id, cx))
+        .flatten();
     let row = Message::new(gpui_kit::ElementId::Name(
         format!("{}.{id}", H::PREFIX).into(),
     ))
@@ -278,8 +282,9 @@ pub(crate) fn post_message<H: PostHost>(
             ))
         },
     )
-    // A queued post keeps its header so the clock shows (#195).
-    .continuation(parts.continuation && !queued(post, away))
+    // A queued post (#195), or one waiting for a reply, keeps its header so its
+    // clock shows.
+    .continuation(parts.continuation && !queued(post, away) && waiting.is_none())
     .density(message_density(cx))
     .highlight(parts.highlight)
     .avatar(parts.avatar)
@@ -334,11 +339,7 @@ pub(crate) fn post_message<H: PostHost>(
     for marker in post_markers(post, &theme) {
         row = row.header_child(marker);
     }
-    if let Some(due_ms) = post
-        .mine
-        .then(|| crate::nudges::due(&post.id, cx))
-        .flatten()
-    {
+    if let Some(due_ms) = waiting {
         row = row.header_child(waiting_marker::<H>(&id, due_ms, &theme, cx));
     }
     if let Some(burn) = post.burn {
@@ -578,7 +579,6 @@ fn edit_box<H: PostHost>(
     .into_any_element()
 }
 
-/// An icon button above the edit box, with its tooltip.
 /// An alarm clock on the user's own message while "Remind me if no reply"
 /// waits on it, its tip saying when (#1597).
 fn waiting_marker<H: PostHost>(id: &str, due_ms: i64, theme: &UiTheme, cx: &App) -> AnyElement {
@@ -610,6 +610,7 @@ fn waiting_marker<H: PostHost>(id: &str, due_ms: i64, theme: &UiTheme, cx: &App)
     .into_any_element()
 }
 
+/// An icon button above the edit box, with its tooltip.
 fn edit_tool(
     prefix: &str,
     name: &str,

@@ -104,6 +104,7 @@ nudge-1-hour = In 1 hour
 nudge-3-hours = In 3 hours
 nudge-tomorrow = Tomorrow at 9:00
 nudge-monday = Monday at 9:00
+nudge-next-monday = Next Monday at 9:00
 nudge-marker = Waiting for a reply
 nudge-marker-tip = Reminds you if no one replies · { $when }
 nudge-marker-due = Reminds you now if no one has replied
