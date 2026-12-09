@@ -2294,6 +2294,8 @@ pub struct ChannelView {
     day_scroll_top: Option<(usize, Pixels)>,
     /// The floating date shows: the transcript scrolled a moment ago.
     day_shown: bool,
+    /// The pointer is on the floating date, which keeps it.
+    day_hovered: bool,
     _day_hide: Option<gpui_kit::Task<()>>,
     /// Unread messages that mention the user, oldest first, not yet on
     /// screen: the mentions pill steps through them (#1513).
@@ -3077,6 +3079,7 @@ impl ChannelView {
             jumped_from: None,
             day_scroll_top: None,
             day_shown: false,
+            day_hovered: false,
             _day_hide: None,
             mention_hops: Vec::new(),
             mention_hops_for: None,
@@ -3234,6 +3237,7 @@ impl ChannelView {
         self.list = cx.new(|cx| MessageListState::new(count, cx));
         self.day_scroll_top = None;
         self.day_shown = false;
+        self.day_hovered = false;
         self._day_hide = None;
         self.unseen = 0;
         self.editing = None;
@@ -8418,12 +8422,26 @@ impl ChannelView {
                         this.request_newer(cx);
                         this.newer_row(cx).into_any_element()
                     }),
-                    Some(Row::Day(label)) => day_divider(
-                        gpui_kit::ElementId::Name(format!("day.{label}").into()),
-                        label.clone(),
-                        cx,
-                    )
-                    .into_any_element(),
+                    // A click on a day opens Jump to date, as in Slack.
+                    Some(Row::Day(label)) => div()
+                        .id(gpui_kit::ElementId::Name(
+                            format!("day.jump.{label}").into(),
+                        ))
+                        .role(gpui_kit::Role::Button)
+                        .aria_label(t!("chan-day-jump", day = label.to_string()))
+                        .cursor_pointer()
+                        .on_click({
+                            let view = view.clone();
+                            move |_, window, cx| {
+                                view.update(cx, |this, cx| this.open_jump_date(window, cx));
+                            }
+                        })
+                        .child(day_divider(
+                            gpui_kit::ElementId::Name(format!("day.{label}").into()),
+                            label.clone(),
+                            cx,
+                        ))
+                        .into_any_element(),
                     Some(Row::NewMessages) => {
                         new_messages_divider("new-messages", t!("chan-new-messages"), cx)
                             .into_any_element()
@@ -9302,7 +9320,7 @@ impl ChannelView {
                 .ok();
             }));
         }
-        if !self.day_shown || !scrolled_up || self.jumped_from.is_some() {
+        if !(self.day_shown || self.day_hovered) || !scrolled_up || self.jumped_from.is_some() {
             return None;
         }
         let label = day_above(&self.rows, top.item_ix, top.offset_in_item > px(0.))?;
@@ -9318,6 +9336,21 @@ impl ChannelView {
                 .child(
                     div()
                         .id("channel.floating-day")
+                        // The message under it neither hovers nor opens.
+                        .occlude()
+                        .role(gpui_kit::Role::Button)
+                        .aria_label(t!("chan-day-jump", day = label.to_string()))
+                        .cursor_pointer()
+                        // It stays while the pointer is on it, to be clicked.
+                        .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                            this.day_hovered = *hovered;
+                            cx.notify();
+                        }))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            cx.stop_propagation();
+                            this.day_hovered = false;
+                            this.open_jump_date(window, cx);
+                        }))
                         .px(theme.space(3.))
                         .h(theme.space(6.))
                         .flex()

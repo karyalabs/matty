@@ -383,6 +383,7 @@ chan-find-newer = Newer match
 chan-find-close = Close find
 chan-find-match-case = Match case
 chan-find-whole-word = Match whole word
+chan-day-jump = { $day }: jump to a date
 chan-jump-date = Jump to date…
 chan-jump-date-title = Jump to date
 chan-jump-date-description = Pick a day to read the channel from its first message.
