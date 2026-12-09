@@ -3,6 +3,9 @@
 //! one is the user's own preference (category [`CATEGORY`], the root's id
 //! as name, the time it ends in milliseconds as value), which syncs to
 //! their other Matty windows and devices.
+//!
+//! Pinned threads (#1646) keep to the top of the list the same way, in
+//! [`PIN_CATEGORY`] with the time they were pinned as value.
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -12,6 +15,8 @@ use matty_api::models::Preference;
 
 /// The preference category that holds the snoozes.
 pub const CATEGORY: &str = "matty_thread_snooze";
+/// The preference category that holds the pins (#1646).
+pub const PIN_CATEGORY: &str = "matty_thread_pin";
 
 /// Saves snoozes (true) or deletes them (false).
 pub type Save = Rc<dyn Fn(Vec<Preference>, bool, &mut App)>;
@@ -21,6 +26,8 @@ pub type Save = Rc<dyn Fn(Vec<Preference>, bool, &mut App)>;
 #[derive(Clone, Default)]
 pub struct ThreadSnooze {
     until: Rc<HashMap<String, i64>>,
+    /// When each pinned thread was pinned (#1646).
+    pins: Rc<HashMap<String, i64>>,
     save: Option<Save>,
 }
 
@@ -30,6 +37,7 @@ impl ThreadSnooze {
     pub fn new(save: Save) -> Self {
         Self {
             until: Rc::default(),
+            pins: Rc::default(),
             save: Some(save),
         }
     }
@@ -37,17 +45,25 @@ impl ThreadSnooze {
 
 /// The snoozes in the user's preferences.
 pub fn from_preferences(preferences: &[Preference]) -> HashMap<String, i64> {
+    times_in(preferences, CATEGORY)
+}
+
+fn times_in(preferences: &[Preference], category: &str) -> HashMap<String, i64> {
     preferences
         .iter()
-        .filter(|p| p.category == CATEGORY)
+        .filter(|p| p.category == category)
         .filter_map(|p| Some((p.name.clone(), p.value.parse().ok()?)))
         .collect()
 }
 
 fn preference(root: &str, until_ms: i64) -> Preference {
+    preference_in(CATEGORY, root, until_ms)
+}
+
+fn preference_in(category: &str, root: &str, until_ms: i64) -> Preference {
     Preference {
         user_id: String::new(),
-        category: CATEGORY.to_string(),
+        category: category.to_string(),
         name: root.to_string(),
         value: until_ms.to_string(),
     }
@@ -56,9 +72,11 @@ fn preference(root: &str, until_ms: i64) -> Preference {
 /// Takes the snoozes from the user's preferences.
 pub fn load(preferences: &[Preference], cx: &mut App) {
     let until = from_preferences(preferences);
+    let pins = times_in(preferences, PIN_CATEGORY);
     let mut snoozes = cx.try_global::<ThreadSnooze>().cloned().unwrap_or_default();
-    if *snoozes.until != until {
+    if *snoozes.until != until || *snoozes.pins != pins {
         snoozes.until = Rc::new(until);
+        snoozes.pins = Rc::new(pins);
         cx.set_global(snoozes);
     }
 }
@@ -68,6 +86,7 @@ pub fn load(preferences: &[Preference], cx: &mut App) {
 pub fn clear(cx: &mut App) {
     if let Some(mut snoozes) = cx.try_global::<ThreadSnooze>().cloned() {
         snoozes.until = Rc::default();
+        snoozes.pins = Rc::default();
         cx.set_global(snoozes);
     }
 }
@@ -115,6 +134,36 @@ pub fn set(root: &str, until_ms: Option<i64>, cx: &mut App) {
         },
     };
     snoozes.until = Rc::new(until);
+    let save = snoozes.save.clone();
+    cx.set_global(snoozes);
+    if let Some(save) = save {
+        save(vec![changed], saving, cx);
+    }
+}
+
+/// When the thread under `root` was pinned to the top (#1646), if it is.
+pub fn pinned_at(root: &str, cx: &App) -> Option<i64> {
+    cx.try_global::<ThreadSnooze>()
+        .and_then(|snoozes| snoozes.pins.get(root).copied())
+}
+
+/// Pins the thread under `root` to the top at `now_ms`, or unpins it.
+pub fn set_pin(root: &str, pin: Option<i64>, cx: &mut App) {
+    let Some(mut snoozes) = cx.try_global::<ThreadSnooze>().cloned() else {
+        return;
+    };
+    let mut pins = (*snoozes.pins).clone();
+    let (changed, saving) = match pin {
+        Some(at) => {
+            pins.insert(root.to_string(), at);
+            (preference_in(PIN_CATEGORY, root, at), true)
+        }
+        None => match pins.remove(root) {
+            Some(at) => (preference_in(PIN_CATEGORY, root, at), false),
+            None => return,
+        },
+    };
+    snoozes.pins = Rc::new(pins);
     let save = snoozes.save.clone();
     cx.set_global(snoozes);
     if let Some(save) = save {

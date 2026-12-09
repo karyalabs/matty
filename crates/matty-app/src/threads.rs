@@ -779,6 +779,16 @@ impl ThreadsView {
             },
         ));
         if crate::thread_snooze::editable(cx) {
+            let pin_root = root.to_string();
+            items.push(if crate::thread_snooze::pinned_at(&root, cx).is_some() {
+                MenuItem::new("threads.row.unpin", t!("threads-unpin"))
+                    .on_click(move |_, _, cx| crate::thread_snooze::set_pin(&pin_root, None, cx))
+            } else {
+                MenuItem::new("threads.row.pin", t!("threads-pin")).on_click(move |_, _, cx| {
+                    let now = jiff::Timestamp::now().as_millisecond();
+                    crate::thread_snooze::set_pin(&pin_root, Some(now), cx)
+                })
+            });
             let now = crate::clock::now();
             items.push(
                 if crate::thread_snooze::until(&root, now.timestamp().as_millisecond(), cx)
@@ -866,6 +876,7 @@ impl ThreadsView {
         let replies = replies_label(&row.summary);
         let unread = row.summary.unread();
         let mentions = row.summary.unread_mentions;
+        let pinned = crate::thread_snooze::pinned_at(id.as_ref(), cx).is_some();
         let now = crate::clock::now();
         let snoozed =
             crate::thread_snooze::until(id.as_ref(), now.timestamp().as_millisecond(), cx)
@@ -974,6 +985,19 @@ impl ThreadsView {
                             .flex()
                             .items_baseline()
                             .gap(theme.space(1.5))
+                            .when(pinned, |line| {
+                                line.child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .self_center()
+                                        .debug_selector(|| "threads.row.pinned".into())
+                                        .child(
+                                            lucide(LucideIcon::Pin)
+                                                .size(scaled(&theme, metrics::ICON_TINY))
+                                                .text_color(theme.colors.muted_foreground),
+                                        ),
+                                )
+                            })
                             .child(
                                 div()
                                     .type_style(style::UI_STRONG, &theme)
@@ -1286,6 +1310,12 @@ impl Render for ThreadsView {
             })
             .map(|(row, _)| row.clone())
             .collect();
+        // Pinned threads first, the latest pinned on top (#1646); the
+        // rest keep the server's order, newest reply first.
+        let mut rows = rows;
+        rows.sort_by_key(|row| {
+            std::cmp::Reverse(crate::thread_snooze::pinned_at(row.id(), cx).unwrap_or(i64::MIN))
+        });
         let snoozed_row = (snoozed > 0 && !filtering).then(|| self.snoozed_row(snoozed, cx));
         let list = div()
             .w(scaled(&theme, metrics::THREADS_LIST_WIDTH))
