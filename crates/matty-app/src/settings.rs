@@ -432,6 +432,9 @@ pub struct Settings {
     /// official client's "Disable 'User is typing…' messages", it stays
     /// empty.
     pub show_typing: bool,
+    /// The user's own messages get a faint background (#1645), to find
+    /// their side of a long exchange at a glance.
+    pub tint_own: bool,
     /// Collapsing a sidebar category hides its unread channels too, as
     /// the official client's "Collapse category with unread channels".
     pub collapse_unreads: bool,
@@ -643,6 +646,7 @@ impl Default for Settings {
             quiet_hours: crate::quiet_hours::QuietHours::default(),
             unread_badge: true,
             show_typing: true,
+            tint_own: false,
             collapse_unreads: false,
             cache_size_mb: 500,
             download_folder: None,

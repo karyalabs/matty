@@ -28,47 +28,63 @@ pub fn tables_tsv(document: &Document) -> Option<String> {
 /// each: written links, bare URLs and emails' `mailto:`, not the app's own
 /// mention and channel links. Links in code are not links.
 pub fn web_links(document: &Document) -> Vec<String> {
-    fn inlines(items: &[Inline], out: &mut Vec<String>) {
+    let mut out: Vec<String> = Vec::new();
+    each_link(&document.blocks, &mut |url, _| {
+        let web = ["http://", "https://", "mailto:"]
+            .iter()
+            .any(|scheme| url.starts_with(scheme));
+        if web && !out.iter().any(|seen| seen == url) {
+            out.push(url.to_string());
+        }
+    });
+    out
+}
+
+/// Each link's address with its label as plain text, in reading order,
+/// for telling a label that names one site from a link to another.
+pub fn link_labels(document: &Document) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    each_link(&document.blocks, &mut |url, children| {
+        let mut label = String::new();
+        inlines_plain(children, &mut label);
+        out.push((url.to_string(), label));
+    });
+    out
+}
+
+/// Calls `found` with every link outside code, outer links first.
+fn each_link(blocks: &[Block], found: &mut dyn FnMut(&str, &[Inline])) {
+    fn inlines(items: &[Inline], found: &mut dyn FnMut(&str, &[Inline])) {
         for inline in items {
             match inline {
                 Inline::Link { url, children, .. } => {
-                    let web = ["http://", "https://", "mailto:"]
-                        .iter()
-                        .any(|scheme| url.starts_with(scheme));
-                    if web && !out.contains(url) {
-                        out.push(url.clone());
-                    }
-                    inlines(children, out);
+                    found(url, children);
+                    inlines(children, found);
                 }
                 Inline::Emphasis(children)
                 | Inline::Strong(children)
-                | Inline::Strikethrough(children) => inlines(children, out),
+                | Inline::Strikethrough(children) => inlines(children, found),
                 _ => {}
             }
         }
     }
-    fn blocks(items: &[Block], out: &mut Vec<String>) {
-        for block in items {
-            match block {
-                Block::Paragraph(content) | Block::Heading { content, .. } => inlines(content, out),
-                Block::BlockQuote(children) => blocks(children, out),
-                Block::List { items, .. } => {
-                    for item in items {
-                        blocks(&item.blocks, out);
-                    }
+    for block in blocks {
+        match block {
+            Block::Paragraph(content) | Block::Heading { content, .. } => inlines(content, found),
+            Block::BlockQuote(children) => each_link(children, found),
+            Block::List { items, .. } => {
+                for item in items {
+                    each_link(&item.blocks, found);
                 }
-                Block::Table { header, rows, .. } => {
-                    for cell in header.iter().chain(rows.iter().flatten()) {
-                        inlines(cell, out);
-                    }
-                }
-                Block::CodeBlock { .. } | Block::ThematicBreak => {}
             }
+            Block::Table { header, rows, .. } => {
+                for cell in header.iter().chain(rows.iter().flatten()) {
+                    inlines(cell, found);
+                }
+            }
+            Block::CodeBlock { .. } | Block::ThematicBreak => {}
         }
     }
-    let mut out = Vec::new();
-    blocks(&document.blocks, &mut out);
-    out
 }
 
 fn collect_tables(blocks: &[Block], tables: &mut Vec<String>) {

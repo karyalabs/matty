@@ -2280,6 +2280,16 @@ impl MainWindow {
                     )),
             )
             .row(
+                Row::new("preferences.tint-own", t!("prefs-tint-own"))
+                    .description(t!("prefs-tint-own-detail"))
+                    .control(self.local_switch(
+                        "preferences.tint-own.switch",
+                        t!("prefs-tint-own"),
+                        settings.tint_own,
+                        |s, v| s.tint_own = v,
+                    )),
+            )
+            .row(
                 Row::new("preferences.open-at", t!("prefs-open-at"))
                     .description(t!("prefs-open-at-detail"))
                     .control(select(&open_at, t!("prefs-open-at"), &theme)),

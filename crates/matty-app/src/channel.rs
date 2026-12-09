@@ -6,7 +6,7 @@ mod find;
 pub(crate) mod format_bar;
 mod jump_date;
 pub(crate) mod links_dialog;
-mod outgoing;
+pub(crate) mod outgoing;
 pub(crate) use outgoing::{
     CheckTexts, check_dialog, mentions_attachment, mentions_secret, repeats_recent, substituted,
     substitution,
@@ -2451,6 +2451,8 @@ pub struct ChannelView {
     /// Asks before the same message goes twice in a row (#1537), holding
     /// it in `held_send`.
     duplicate: DialogHandle,
+    /// Asks before a link whose text names another site opens (#1644).
+    link_check: crate::link_check::LinkCheck,
     /// Asks before a message that looks like it holds a secret goes
     /// (#1504), holding it in `held_send`, or the time it was to be
     /// scheduled for in `held_schedule`.
@@ -2689,6 +2691,17 @@ impl PostHost for ChannelView {
 
     fn open_post_link(&mut self, url: SharedString, cx: &mut Context<Self>) {
         cx.emit(ChannelEvent::OpenLink(url));
+    }
+
+    fn confirm_link(
+        &mut self,
+        url: SharedString,
+        mismatch: crate::link_check::Mismatch,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.link_check.ask(url, mismatch, window, cx);
+        cx.notify();
     }
 
     fn open_link_menu(
@@ -3238,6 +3251,7 @@ impl ChannelView {
             channel_wide: DialogHandle::new(false),
             no_attachment: DialogHandle::new(false),
             duplicate: DialogHandle::new(false),
+            link_check: Default::default(),
             secret_check: DialogHandle::new(false),
             held_schedule: None,
             file_rename,
@@ -9860,6 +9874,14 @@ impl Render for ChannelView {
             .child(self.channel_wide_dialog(window, cx))
             .child(self.no_attachment_dialog(window, cx))
             .child(self.duplicate_dialog(window, cx))
+            .child(self.link_check.dialog(
+                "channel.link-check",
+                cx.entity().downgrade(),
+                |this| &mut this.link_check,
+                Self::open_post_link,
+                window,
+                cx,
+            ))
             .child(self.secret_dialog(window, cx))
             .child({
                 let handle = self.file_rename.read(cx).handle().clone();

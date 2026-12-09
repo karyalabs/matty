@@ -77,6 +77,14 @@ pub(crate) trait PostHost: Sized + 'static {
     );
     /// Opens a link in a post's text.
     fn open_post_link(&mut self, url: SharedString, cx: &mut Context<Self>);
+    /// Asks before opening a link whose text names another site (#1644).
+    fn confirm_link(
+        &mut self,
+        url: SharedString,
+        mismatch: crate::link_check::Mismatch,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    );
     /// Opens the right-click menu of post `id` for a link `url` in its
     /// text: [`link_items`] first, then the post's own menu (#757).
     fn open_link_menu(
@@ -287,6 +295,15 @@ pub(crate) fn post_message<H: PostHost>(
     .continuation(parts.continuation && !queued(post, away) && waiting.is_none())
     .density(message_density(cx))
     .highlight(parts.highlight)
+    // A faint tint on the user's own messages (#1645), under any other
+    // highlight; continuation rows get it too, so a run reads as one block.
+    .when(
+        post.mine
+            && parts.highlight == MessageHighlight::None
+            && crate::settings::SettingsStore::try_global(cx)
+                .is_some_and(|store| store.read(cx).get().tint_own),
+        |row| row.bg(theme.colors.primary.opacity(0.05)),
+    )
     .avatar(parts.avatar)
     .status(match post.status {
         // Dimmed while its delete waits (#1542).
@@ -675,9 +692,19 @@ fn body<H: PostHost>(
         element_id::<H>(id, "body"),
         &post.body,
         &post.image_sizes,
-        move |url, _, cx| {
-            let url = url.clone();
-            with(&link_view, cx, |this, cx| this.open_post_link(url, cx))
+        {
+            let body = post.body.clone();
+            move |url, window, cx| {
+                let url = url.clone();
+                match crate::link_check::mismatch(&body, &url) {
+                    Some(mismatch) => {
+                        link_view
+                            .update(cx, |this, cx| this.confirm_link(url, mismatch, window, cx))
+                            .ok();
+                    }
+                    None => with(&link_view, cx, |this, cx| this.open_post_link(url, cx)),
+                }
+            }
         },
         Some(link_menu),
         &post.own_mentions,

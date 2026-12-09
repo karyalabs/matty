@@ -931,6 +931,8 @@ pub struct RightPaneView {
     lightbox_items: Vec<LightboxItem>,
     /// The "Leave channel?" confirmation.
     leave: DialogHandle,
+    /// Asks before a link whose text names another site opens (#1644).
+    link_check: crate::link_check::LinkCheck,
     /// "View source": the dialog, and the text it shows.
     source: DialogHandle,
     source_body: Option<SharedString>,
@@ -1134,6 +1136,17 @@ impl PostHost for RightPaneView {
 
     fn open_post_link(&mut self, url: SharedString, cx: &mut Context<Self>) {
         cx.emit(RightPaneEvent::OpenLink(url));
+    }
+
+    fn confirm_link(
+        &mut self,
+        url: SharedString,
+        mismatch: crate::link_check::Mismatch,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.link_check.ask(url, mismatch, window, cx);
+        cx.notify();
     }
 
     fn open_link_menu(
@@ -1813,6 +1826,7 @@ impl RightPaneView {
             lightbox_handle: DialogHandle::new(false),
             lightbox_items: Vec::new(),
             leave: DialogHandle::new(false),
+            link_check: Default::default(),
             source: DialogHandle::new(false),
             source_body: None,
             away: crate::preview::connection() != crate::main_window::ConnectionState::Online,
@@ -2295,9 +2309,15 @@ impl RightPaneView {
             image_sizes: vec![],
             priority: None,
         };
+        // A reply answers the mentions of the user in the thread so far
+        // (#1643): they move to Recent mentions' Handled tab.
+        let answered = answered_mentions(thread);
         thread.replies.push(reply);
         let content = self.content.clone();
         self.set_content(content, cx);
+        if !answered.is_empty() {
+            crate::saved_done::set_mentions(&answered, true, cx);
+        }
         self._draft_task = None;
         if let Some(cleared) = self.draft.sent(cx) {
             cx.emit(RightPaneEvent::SaveDraft(cleared));
@@ -8194,6 +8214,14 @@ impl Render for RightPaneView {
         let root = div()
             .child(self.lightbox(window, cx))
             .child(self.leave_dialog(window, cx))
+            .child(self.link_check.dialog(
+                "right-pane.link-check",
+                cx.entity().downgrade(),
+                |this| &mut this.link_check,
+                Self::open_post_link,
+                window,
+                cx,
+            ))
             .child(crate::source_view::source_dialog(
                 "right-pane.source",
                 &self.source,
@@ -8675,6 +8703,16 @@ pub(crate) fn set_waiting_shown(root: &str, shown: bool, cx: &mut App) {
     });
 }
 
+/// The posts in `thread` that mention the user and aren't theirs, which a
+/// reply there answers (#1643).
+fn answered_mentions(thread: &ThreadModel) -> Vec<String> {
+    std::iter::once(&thread.root)
+        .chain(&thread.replies)
+        .filter(|post| post.mentions_me && !post.mine)
+        .map(|post| post.id.to_string())
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -8847,6 +8885,16 @@ mod tests {
             image_sizes: vec![],
             priority: None,
         }
+    }
+
+    #[test]
+    fn a_reply_answers_the_threads_mentions_of_others() {
+        let mut model = thread(0..3, false, false);
+        model.root.mentions_me = true;
+        model.replies[1].mentions_me = true;
+        model.replies[2].mentions_me = true;
+        model.replies[2].mine = true;
+        assert_eq!(answered_mentions(&model), vec!["root", "r1"]);
     }
 
     /// The thread with replies `r{from}` to `r{to - 1}` of 500 loaded.

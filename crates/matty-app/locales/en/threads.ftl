@@ -99,3 +99,5 @@ threads-snoozed-count = { $count ->
 }
 threads-snoozed-show = Show
 threads-snoozed-hide = Hide
+threads-pin = Pin to top
+threads-unpin = Unpin

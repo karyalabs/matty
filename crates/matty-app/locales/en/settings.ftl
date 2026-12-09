@@ -558,3 +558,5 @@ prefs-font-add-failed = Matty couldn’t add that font. Try again, or choose ano
 prefs-reactions = Reactions
 prefs-reactions-label = Notify me when someone reacts to my messages
 prefs-reactions-detail = Not in muted channels, during Do not disturb or quiet hours, or while the message is in view.
+prefs-tint-own = Tint my messages
+prefs-tint-own-detail = Your own messages get a faint background, so your side of a conversation stands out. Only this computer.
