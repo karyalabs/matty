@@ -469,6 +469,13 @@ prefs-transfer-save = Save to file…
 prefs-transfer-open = Open file…
 prefs-transfer-done = Settings opened. Your servers, windows and folders stayed as they were.
 prefs-transfer-not-settings = That file isn't a Matty settings file.
+# Messages waiting for a reply (#1594).
+prefs-reminders = Waiting for a reply
+prefs-reminders-where = { $channel } · reminds you { $when }
+prefs-reminders-today = at { $time }
+prefs-reminders-later = tomorrow at { $time }
+prefs-reminders-no-text = A message with only files
+prefs-reminders-cancel = Stop waiting
 # Names the user gave sidebar rows for themselves (#1593).
 prefs-aliases = Names you gave
 prefs-aliases-none = Right-click a channel or conversation in the sidebar and choose Rename for me… to give it a name only you see.

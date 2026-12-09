@@ -1267,6 +1267,74 @@ impl MainWindow {
             .row(row)
     }
 
+    /// The messages waiting for a reply (#1594): what "Remind me if no
+    /// reply" armed for the signed-in account, soonest first, each with
+    /// where, when, and a way to stop waiting. None when there are none.
+    fn reply_reminders_group(&self, cx: &mut Context<Self>) -> Option<Group> {
+        let settings = self.settings.read(cx).get().clone();
+        let account = settings.account.as_ref()?.data_key();
+        let now = crate::clock::now();
+        let clock = crate::settings::ClockFormat::current(cx);
+        let mut group = Group::new("preferences.reply-reminders", t!("prefs-reminders"))
+            .note(t!("prefs-this-computer"));
+        let mut any = false;
+        for nudge in settings
+            .nudges
+            .iter()
+            .filter(|nudge| nudge.account == account)
+        {
+            any = true;
+            let place = self
+                .live
+                .as_ref()
+                .and_then(|live| live.row(&nudge.channel_id))
+                .map(|row| row.real_name.unwrap_or(row.name).to_string())
+                .unwrap_or_default();
+            let when = jiff::Timestamp::from_millisecond(nudge.due_ms)
+                .ok()
+                .map(|due| due.to_zoned(now.time_zone().clone()))
+                .map(|due| {
+                    let time = clock.format((due.hour() as u16) * 60 + due.minute() as u16);
+                    if due.date() == now.date() {
+                        t!("prefs-reminders-today", time = time)
+                    } else {
+                        t!("prefs-reminders-later", time = time)
+                    }
+                })
+                .unwrap_or_default();
+            let excerpt = match nudge.excerpt.trim() {
+                "" => t!("prefs-reminders-no-text"),
+                text => SharedString::from(text.to_string()),
+            };
+            let post = nudge.post_id.clone();
+            let view = cx.entity().downgrade();
+            group = group.row(
+                Row::new(
+                    SharedString::from(format!("preferences.reply-reminders.{post}")),
+                    excerpt,
+                )
+                .description(t!(
+                    "prefs-reminders-where",
+                    channel = place,
+                    when = when.to_string()
+                ))
+                .control(
+                    Button::new(SharedString::from(format!(
+                        "preferences.reply-reminders.{post}.cancel"
+                    )))
+                    .variant(ButtonVariant::Outline)
+                    .size(ButtonSize::Sm)
+                    .label(t!("prefs-reminders-cancel"))
+                    .on_click(move |_, _, cx| {
+                        crate::nudges::cancel(&post, cx);
+                        view.update(cx, |_, cx| cx.notify()).ok();
+                    }),
+                ),
+            );
+        }
+        any.then_some(group)
+    }
+
     /// The names the user gave sidebar rows for themselves (#1593), each
     /// with the real name and a way to drop it; a row the user is no
     /// longer in says so.
@@ -2923,6 +2991,7 @@ impl MainWindow {
             groups.push(self.muted_words_group(cx));
         }
         groups.extend(self.hidden_groups(synced, cx));
+        groups.extend(self.reply_reminders_group(cx));
         groups.push(self.quiet_hours_group(selects, window, cx));
         let label = t!("prefs-reactions-label");
         groups.push(
