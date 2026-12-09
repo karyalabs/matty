@@ -584,6 +584,11 @@ pub struct Settings {
     /// Messages the user hid on this device, oldest first, at most
     /// [`HIDDEN_POSTS`] (#1566).
     pub hidden_posts: Vec<String>,
+    /// Threads whose "Waiting on" line the user put away, by root id,
+    /// oldest first, at most [`WAITING_DISMISSED`] (#1619). An edit that
+    /// names new people does not bring the line back: the user said the
+    /// thread needs no answer.
+    pub waiting_dismissed: Vec<String>,
     /// Emoji picked, most used first and the latest first among equals,
     /// at most [`EMOJI_USAGE`] (#209). Names are in the default tone.
     pub emoji_usage: Vec<EmojiUse>,
@@ -687,6 +692,7 @@ impl Default for Settings {
             recent_searches: Vec::new(),
             pinned_searches: Vec::new(),
             hidden_posts: Vec::new(),
+            waiting_dismissed: Vec::new(),
             emoji_usage: Vec::new(),
             skin_tone: None,
             popouts: Vec::new(),
@@ -703,6 +709,9 @@ pub const PINNED_SEARCHES: usize = 20;
 
 /// How many hidden messages [`Settings::hidden_posts`] keeps.
 pub const HIDDEN_POSTS: usize = 200;
+
+/// How many threads [`Settings::waiting_dismissed`] keeps.
+pub const WAITING_DISMISSED: usize = 200;
 
 /// How often an emoji was picked (#209).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -735,6 +744,20 @@ impl Settings {
             },
         );
         self.emoji_usage.truncate(EMOJI_USAGE);
+    }
+
+    /// Puts away the "Waiting on" line of the thread `root_id`; past
+    /// [`WAITING_DISMISSED`] the oldest comes back.
+    pub fn dismiss_waiting(&mut self, root_id: &str) {
+        if self.waiting_dismissed.iter().any(|id| id == root_id) {
+            return;
+        }
+        self.waiting_dismissed.push(root_id.to_owned());
+        let over = self
+            .waiting_dismissed
+            .len()
+            .saturating_sub(WAITING_DISMISSED);
+        self.waiting_dismissed.drain(..over);
     }
 
     /// Hides the message `post_id` on this device, or shows it again;
@@ -837,6 +860,7 @@ impl Settings {
         self.recent_searches = from.recent_searches.clone();
         self.pinned_searches = from.pinned_searches.clone();
         self.hidden_posts = from.hidden_posts.clone();
+        self.waiting_dismissed = from.waiting_dismissed.clone();
         self.preview_choices = from.preview_choices.clone();
         self.emoji_usage = from.emoji_usage.clone();
         self.nudges = from.nudges.clone();
@@ -1409,6 +1433,12 @@ mod tests {
             settings.hide_post(&format!("p{n}"), true);
         }
         assert_eq!(settings.hidden_posts.len(), HIDDEN_POSTS);
+        for n in 0..=WAITING_DISMISSED {
+            settings.dismiss_waiting(&format!("r{n}"));
+        }
+        settings.dismiss_waiting("r200");
+        assert_eq!(settings.waiting_dismissed.len(), WAITING_DISMISSED);
+        assert_eq!(settings.waiting_dismissed[0], "r1");
         assert_eq!(settings.hidden_posts[0], "p1");
         settings.hide_post("p1", true);
         assert_eq!(settings.hidden_posts.last().map(String::as_str), Some("p1"));

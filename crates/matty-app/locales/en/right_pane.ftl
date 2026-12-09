@@ -39,6 +39,7 @@ pane-following = Following
 pane-waiting-on = Waiting on { $names }
 pane-ask-again = Ask again
 pane-ask-again-label = Ask { $names } again
+pane-waiting-dismiss-label = Stop showing that this thread waits on { $names }
 pane-follow = Follow
 pane-older-offline = Older replies load when you're back online.
 pane-older-failed = Couldn't load older replies.

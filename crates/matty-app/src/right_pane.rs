@@ -4935,7 +4935,13 @@ impl RightPaneView {
         // Older replies may not be loaded yet; the server's count holds.
         let count = thread.reply_count.max(thread.replies.len());
         let label = t!("pane-replies", count = count);
-        let waiting = (!thread.waiting_on.is_empty()).then(|| {
+        let dismissed = SettingsStore::global(cx)
+            .read(cx)
+            .get()
+            .waiting_dismissed
+            .iter()
+            .any(|id| *id == *thread.root.id);
+        let waiting = (!thread.waiting_on.is_empty() && !dismissed).then(|| {
             let names: Vec<String> = thread
                 .waiting_on
                 .iter()
@@ -4971,6 +4977,33 @@ impl RightPaneView {
                                 .ok();
                         });
                     line.child(button)
+                })
+                // An FYI mention ("thanks @ada") waits on nobody: the
+                // line can go for this thread.
+                .child({
+                    let (view, root) = (view.clone(), thread.root.id.clone());
+                    Button::new("right-pane.waiting-dismiss")
+                        .variant(ButtonVariant::Ghost)
+                        .size(ButtonSize::IconSm)
+                        .aria_label(t!("pane-waiting-dismiss-label", names = names.join(", ")))
+                        .child(
+                            lucide(LucideIcon::X)
+                                .size(theme.space(3.5))
+                                .text_color(theme.colors.muted_foreground),
+                        )
+                        .on_click(move |_, _, cx| {
+                            let Some(store) = SettingsStore::try_global(cx) else {
+                                return;
+                            };
+                            store.update(cx, |store, cx| {
+                                store.update(cx, |settings| settings.dismiss_waiting(&root))
+                            });
+                            view.update(cx, |this, cx| {
+                                this.list.update(cx, |list, cx| list.remeasure(cx));
+                                cx.notify();
+                            })
+                            .ok();
+                        })
                 })
         });
         div().flex().flex_col().children(waiting).child(
