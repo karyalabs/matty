@@ -542,6 +542,7 @@ fn searching(query: &SharedString, live: Option<&Live>) -> crate::right_pane::Se
         searching: !preview,
         all_teams: live.and_then(Live::search_scope),
         query: query.clone(),
+        muted: Default::default(),
     }
 }
 

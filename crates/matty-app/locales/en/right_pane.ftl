@@ -99,6 +99,12 @@ pane-search-count = { $count ->
     }
 pane-search-nothing = Nothing matched
 pane-search-nothing-detail = Try fewer words, or narrow with from: and in:.
+pane-search-hide-muted = { $count ->
+    [one] Hide 1 result from muted channels
+   *[other] Hide { $count } results from muted channels
+}
+pane-search-all-muted = Only muted channels matched
+pane-search-all-muted-detail = Untick the box above to see those results.
 pane-search-results = Search results
 pane-search-messages-tab = Messages ({ $count }{ $more })
 pane-search-files-tab = Files ({ $count })

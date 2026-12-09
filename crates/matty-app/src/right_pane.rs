@@ -333,6 +333,8 @@ pub struct SearchModel {
     /// Whether the search covers every team, for someone on more than
     /// one; `None` leaves the choice out.
     pub all_teams: Option<bool>,
+    /// The channels among the results that the user muted.
+    pub muted: std::collections::HashSet<SharedString>,
 }
 
 /// What search's `in:` and `from:` suggest: channels as (handle, shown
@@ -5664,6 +5666,14 @@ impl RightPaneView {
         cx: &mut Context<Self>,
     ) -> gpui_kit::Div {
         let theme = UiTheme::read(cx).clone();
+        let hide_muted = SettingsStore::try_global(cx)
+            .is_some_and(|store| store.read(cx).get().search_hide_muted);
+        let (shown, hidden) = without_muted(&model.results, &model.muted, hide_muted);
+        let in_muted = model
+            .results
+            .iter()
+            .filter(|item| model.muted.contains(&item.channel_id))
+            .count();
         body.when(
             !model.results.is_empty() && model.files.is_empty(),
             |body| {
@@ -5681,14 +5691,52 @@ impl RightPaneView {
                 )
             },
         )
+        .when(in_muted > 0, |body| {
+            body.child(
+                div()
+                    .px(theme.space(4.))
+                    .pt(theme.space(2.))
+                    .flex()
+                    .items_center()
+                    .gap(theme.space(2.))
+                    .child(
+                        crate::ui::checkbox::Checkbox::new("right-pane.search.hide-muted")
+                            .checked(hide_muted)
+                            .aria_label(t!("pane-search-hide-muted", count = in_muted))
+                            .on_change(|&next, _, cx| {
+                                if let Some(store) = SettingsStore::try_global(cx) {
+                                    store.update(cx, |store, cx| {
+                                        store.update(cx, |settings| {
+                                            settings.search_hide_muted = next
+                                        })
+                                    });
+                                }
+                            }),
+                    )
+                    .child(
+                        div()
+                            .type_style(style::META, &theme)
+                            .text_color(theme.colors.muted_foreground)
+                            .child(t!("pane-search-hide-muted", count = in_muted)),
+                    ),
+            )
+        })
         .child(self.listing(
             "right-pane.search",
-            &model.results,
-            (
-                LucideIcon::SearchX,
-                t!("pane-search-nothing"),
-                t!("pane-search-nothing-detail"),
-            ),
+            &shown,
+            if hidden > 0 {
+                (
+                    LucideIcon::BellOff,
+                    t!("pane-search-all-muted"),
+                    t!("pane-search-all-muted-detail"),
+                )
+            } else {
+                (
+                    LucideIcon::SearchX,
+                    t!("pane-search-nothing"),
+                    t!("pane-search-nothing-detail"),
+                )
+            },
             model.more.then_some(model.loading_more),
             cx,
         ))
@@ -8704,6 +8752,25 @@ impl crate::find_bar::FindHost for RightPaneView {
 
 /// "Copy list" in a channel's members (#1562): one person a line, A to Z,
 /// as "Ada Lovelace (@ada)", for an invite or meeting notes.
+/// Search results without those from `muted` channels when `hide` is on,
+/// and how many that left out.
+fn without_muted(
+    results: &[ListedPost],
+    muted: &std::collections::HashSet<SharedString>,
+    hide: bool,
+) -> (Vec<ListedPost>, usize) {
+    if !hide || muted.is_empty() {
+        return (results.to_vec(), 0);
+    }
+    let shown: Vec<ListedPost> = results
+        .iter()
+        .filter(|item| !muted.contains(&item.channel_id))
+        .cloned()
+        .collect();
+    let hidden = results.len() - shown.len();
+    (shown, hidden)
+}
+
 fn member_list(profiles: &[crate::profile::UserProfile]) -> String {
     let mut people: Vec<_> = profiles.iter().collect();
     people.sort_by_cached_key(|profile| {
@@ -9882,6 +9949,22 @@ mod tests {
         assert_eq!(with("@channel the demo moved"), MentionType::Group);
         assert_eq!(with("thanks @developers"), MentionType::Group);
         assert_eq!(with("the deploy is done, `@ada`"), MentionType::Keyword);
+    }
+
+    #[test]
+    fn hiding_muted_leaves_out_their_results() {
+        let listed = |channel: &str| ListedPost {
+            channel_id: channel.to_string().into(),
+            channel_name: channel.to_string().into(),
+            post: post("p"),
+        };
+        let results = vec![listed("alerts"), listed("town"), listed("alerts")];
+        let muted: std::collections::HashSet<SharedString> = ["alerts".into()].into();
+        let (shown, hidden) = without_muted(&results, &muted, true);
+        assert_eq!(hidden, 2);
+        assert_eq!(shown.len(), 1);
+        assert_eq!(shown[0].channel_id.as_ref(), "town");
+        assert_eq!(without_muted(&results, &muted, false).1, 0);
     }
 
     #[test]

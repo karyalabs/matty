@@ -435,6 +435,8 @@ pub struct Settings {
     /// The user's own messages get a faint background (#1645), to find
     /// their side of a long exchange at a glance.
     pub tint_own: bool,
+    /// Search results leave out messages from muted channels.
+    pub search_hide_muted: bool,
     /// Collapsing a sidebar category hides its unread channels too, as
     /// the official client's "Collapse category with unread channels".
     pub collapse_unreads: bool,
@@ -647,6 +649,7 @@ impl Default for Settings {
             unread_badge: true,
             show_typing: true,
             tint_own: false,
+            search_hide_muted: false,
             collapse_unreads: false,
             cache_size_mb: 500,
             download_folder: None,

@@ -6186,6 +6186,7 @@ impl MainWindow {
             searching: !preview && !offline && !query.is_empty(),
             all_teams: self.live.as_ref().and_then(|live| live.search_scope()),
             query,
+            muted: Default::default(),
         };
         self.threads_open = false;
         self.drafts_open = false;
