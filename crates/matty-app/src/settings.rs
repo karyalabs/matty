@@ -316,6 +316,46 @@ pub struct RecentServer {
 /// How many servers the server step remembers.
 pub const RECENT_SERVERS: usize = 3;
 
+/// Issue keys as links (#1507): `prefix` then digits, as in `PROJ-123`,
+/// opens `url` with `{id}` the digits.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkRule {
+    pub prefix: String,
+    pub url: String,
+}
+
+/// How many link rules a computer keeps.
+pub const LINK_RULES_MAX: usize = 20;
+
+impl LinkRule {
+    /// A rule from what the settings field holds: the prefix and the
+    /// address, apart by a space, as `PROJ- https://tracker.example/PROJ-{id}`.
+    /// The prefix starts with a letter and has no spaces; the address is a
+    /// web address with `{id}` in it.
+    pub fn parse(typed: &str) -> Option<Self> {
+        let mut parts = typed.split_whitespace();
+        let (prefix, url) = (parts.next()?, parts.next()?);
+        let prefix_ok = prefix.chars().next().is_some_and(char::is_alphabetic)
+            && prefix.len() <= 20
+            && prefix
+                .chars()
+                .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '#' | '/'))
+            && !prefix.ends_with(|c: char| c.is_ascii_digit());
+        let url_ok = (url.starts_with("https://") || url.starts_with("http://"))
+            && url.contains("{id}")
+            && !url.contains([')', '(', '<', '>']);
+        (parts.next().is_none() && prefix_ok && url_ok).then(|| Self {
+            prefix: prefix.to_string(),
+            url: url.to_string(),
+        })
+    }
+
+    /// What the settings show for the rule.
+    pub fn label(&self) -> String {
+        format!("{}123 → {}", self.prefix, self.url.replace("{id}", "123"))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -399,6 +439,8 @@ pub struct Settings {
     pub attachment_check: bool,
     /// Pasted links lose their tracking parameters (#1505).
     pub clean_links: bool,
+    /// Issue keys such as `PROJ-123` that show as links (#1507).
+    pub link_rules: Vec<LinkRule>,
     /// Asks before a message that looks like it holds a key or token
     /// goes (#1504).
     pub secret_check: bool,
@@ -559,6 +601,7 @@ impl Default for Settings {
             undo_send: 0,
             attachment_check: true,
             clean_links: true,
+            link_rules: Vec::new(),
             secret_check: true,
             check_spelling: true,
             spelling_language: None,

@@ -2151,7 +2151,66 @@ impl MainWindow {
                     })
                     .control(select(&images, t!("prefs-remote-images"), &theme)),
             );
-        vec![reading, writing, privacy]
+        vec![reading, self.link_rules_group(cx), writing, privacy]
+    }
+
+    /// Issue keys as links (#1507): the rules, each a tag, and a field to
+    /// add one.
+    fn link_rules_group(&self, cx: &mut Context<Self>) -> Group {
+        let theme = UiTheme::read(cx).clone();
+        let label = t!("prefs-link-rules");
+        let rules = self.settings.read(cx).get().link_rules.clone();
+        let labels: Vec<String> = rules.iter().map(crate::settings::LinkRule::label).collect();
+        let store = self.settings.clone();
+        Group::new("preferences.link-rules", label.clone())
+            .note(t!("prefs-this-computer"))
+            .row(
+                Row::new("preferences.link-rules", label.clone())
+                    .description(t!("prefs-link-rules-detail"))
+                    .stacked()
+                    .control(keyword_editor(
+                        "preferences.link-rules",
+                        label,
+                        &self.link_rules,
+                        labels,
+                        move |removed, cx| {
+                            store.update(cx, |store, cx| {
+                                store.update(cx, |s| {
+                                    s.link_rules.retain(|rule| rule.label() != removed)
+                                })
+                            });
+                        },
+                        &theme,
+                    )),
+            )
+    }
+
+    /// Adds the link rule the field holds (#1507), or says what is wrong
+    /// with it.
+    pub(super) fn add_link_rule(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let typed = self.link_rules.read(cx).value().to_string();
+        if typed.trim().is_empty() {
+            return;
+        }
+        let Some(rule) = crate::settings::LinkRule::parse(&typed) else {
+            self.push_error(t!("prefs-link-rules-invalid").to_string(), cx);
+            return;
+        };
+        let rules = &self.settings.read(cx).get().link_rules;
+        if rules.len() >= crate::settings::LINK_RULES_MAX {
+            self.push_error(t!("prefs-link-rules-full").to_string(), cx);
+            return;
+        }
+        self.settings.update(cx, |store, cx| {
+            store.update(cx, |s| {
+                // A prefix already set takes the new address.
+                s.link_rules.retain(|kept| kept.prefix != rule.prefix);
+                s.link_rules.push(rule);
+            })
+        });
+        self.link_rules
+            .update(cx, |input, cx| input.set_value("", window, cx));
+        cx.notify();
     }
 
     /// Which installed dictionary checks spelling, as the desktop app's

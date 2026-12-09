@@ -284,6 +284,8 @@ pub struct MainWindow {
     highlight_keywords: Entity<InputState>,
     /// Preferences' field for a new muted word (#1493).
     muted_words: Entity<InputState>,
+    /// The field that adds an issue-key link rule (#1507).
+    link_rules: Entity<InputState>,
     /// The automatic reply's message (#969).
     auto_reply: Entity<InputState>,
     /// The server takes `highlight_keys`: it is licensed (#192).
@@ -1810,6 +1812,19 @@ impl MainWindow {
             },
         )
         .detach();
+        let link_rules = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(crate::t!("prefs-link-rules-placeholder"))
+        });
+        cx.subscribe_in(
+            &link_rules,
+            window,
+            |this, _, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    this.add_link_rule(window, cx);
+                }
+            },
+        )
+        .detach();
         let auto_reply = cx.new(|cx| {
             InputState::new(window, cx).placeholder(crate::t!("prefs-auto-reply-default"))
         });
@@ -1854,6 +1869,7 @@ impl MainWindow {
             keywords,
             highlight_keywords,
             muted_words,
+            link_rules,
             auto_reply,
             highlight_keys: crate::preview::enabled(),
             ui_font,
