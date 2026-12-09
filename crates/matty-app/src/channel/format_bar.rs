@@ -981,6 +981,113 @@ pub(crate) fn wrap_typed_mark(
 /// Tab or Shift+Tab with the caret on list lines: nests or lifts them
 /// (see `indent_lines`) and reports whether it took the key. `input` is the
 /// composer's text, read here because the composer itself is mid-update.
+/// The cells of table row `line` that starts at `offset` in the text: each
+/// cell's span between its pipes, absolute. An escaped `\|` is text.
+fn table_cells(line: &str, offset: usize) -> Vec<Range<usize>> {
+    let mut pipes = Vec::new();
+    let mut escaped = false;
+    for (at, c) in line.char_indices() {
+        match c {
+            '\\' if !escaped => {
+                escaped = true;
+                continue;
+            }
+            '|' if !escaped => pipes.push(offset + at),
+            _ => {}
+        }
+        escaped = false;
+    }
+    pipes.windows(2).map(|pair| pair[0] + 1..pair[1]).collect()
+}
+
+/// A new table row: where it goes and its text.
+type RowInsert = (usize, String);
+
+/// Where Tab (or Shift+Tab, `back`) at `selection` in a Markdown table
+/// goes: the next or previous cell's text, selected, skipping the
+/// delimiter row. Tab in the last cell adds a row: the insertion and the
+/// caret after it. `None` outside a table.
+pub(crate) fn table_tab(
+    value: &str,
+    selection: &Range<usize>,
+    back: bool,
+) -> Option<(Option<RowInsert>, Range<usize>)> {
+    let caret = selection.start;
+    let rows: Vec<(usize, &str)> = {
+        let mut start = 0;
+        value
+            .split('\n')
+            .map(|line| {
+                let row = (start, line);
+                start += line.len() + 1;
+                row
+            })
+            .collect()
+    };
+    let here = rows.iter().rposition(|(start, _)| *start <= caret)?;
+    let is_row = |line: &str| line.trim_start().starts_with('|');
+    if !is_row(rows[here].1) {
+        return None;
+    }
+    let first = rows[..here]
+        .iter()
+        .rposition(|(_, line)| !is_row(line))
+        .map_or(0, |index| index + 1);
+    let last = rows[here..]
+        .iter()
+        .position(|(_, line)| !is_row(line))
+        .map_or(rows.len(), |index| here + index)
+        - 1;
+    // A lone line of pipes is not a table.
+    if first == last {
+        return None;
+    }
+    let delimiter = |line: &str| {
+        let cells = table_cells(line, 0);
+        !cells.is_empty()
+            && cells.iter().all(|cell| {
+                let cell = line[cell.clone()].trim();
+                !cell.is_empty() && cell.trim_matches(':').chars().all(|c| c == '-')
+            })
+    };
+    let cells: Vec<Range<usize>> = rows[first..=last]
+        .iter()
+        .filter(|(_, line)| !delimiter(line))
+        .flat_map(|(start, line)| table_cells(line, *start))
+        .collect();
+    let current = cells
+        .iter()
+        .position(|cell| cell.start <= caret && caret <= cell.end)?;
+    let text_of = |cell: &Range<usize>| {
+        let inner = &value[cell.clone()];
+        let start = cell.start + (inner.len() - inner.trim_start().len());
+        let end = cell.start + inner.trim_end().len();
+        if start < end {
+            start..end
+        } else {
+            let at = (cell.start + 1).min(cell.end);
+            at..at
+        }
+    };
+    if back {
+        return Some((
+            None,
+            current
+                .checked_sub(1)
+                .map_or(selection.clone(), |previous| text_of(&cells[previous])),
+        ));
+    }
+    if let Some(next) = cells.get(current + 1) {
+        return Some((None, text_of(next)));
+    }
+    let (start, line) = rows[last];
+    let columns = table_cells(line, 0).len().max(1);
+    let at = start + line.len();
+    let row = format!("\n{}|", "|  ".repeat(columns));
+    let caret = at + 3;
+    Some((Some((at, row)), caret..caret))
+}
+
 pub(crate) fn indent_key(
     composer: &Entity<ComposerState>,
     input: &Entity<crate::ui::input::TextareaState>,
@@ -997,6 +1104,21 @@ pub(crate) fn indent_key(
         let input = input.read(cx);
         (input.value(), input.selected_range())
     };
+    if let Some((insert, after)) = table_tab(&value, &selection, mods.shift) {
+        let composer = composer.clone();
+        window.defer(cx, move |window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.input().update(cx, |input, cx| {
+                    if let Some((at, row)) = insert {
+                        input.set_selected_range(at..at, cx);
+                        input.replace(row, window, cx);
+                    }
+                    input.set_selected_range(after, cx);
+                });
+            });
+        });
+        return true;
+    }
     let Some((range, text, after)) = indent_lines(&value, selection, mods.shift) else {
         return false;
     };
@@ -1295,6 +1417,29 @@ mod tests {
         assert_eq!(&text[cell], "Column");
         let (text, _) = table_at("a\nb", 2, "Column");
         assert_eq!(text, "\n| Column | Column |\n| --- | --- |\n|  |  |\n\n");
+    }
+
+    #[test]
+    fn tab_walks_table_cells_and_adds_a_row_at_the_end() {
+        let table = "| Task | Who |\n| --- | --- |\n| ship | ada |";
+        let tab = |at: usize, back: bool| table_tab(table, &(at..at), back);
+        // Task -> Who, skipping nothing; Who -> ship, past the delimiter row.
+        assert_eq!(tab(3, false), Some((None, 9..12)));
+        assert_eq!(tab(10, false), Some((None, 31..35)));
+        assert_eq!(tab(33, true), Some((None, 9..12)));
+        // The first cell stays put going back.
+        assert_eq!(tab(3, true), Some((None, 3..3)));
+        // The last cell adds an empty row and goes to its first cell.
+        assert_eq!(
+            tab(40, false),
+            Some((
+                Some((table.len(), "\n|  |  |".to_string())),
+                table.len() + 3..table.len() + 3
+            ))
+        );
+        // Not in a table: a lone pipe line or prose.
+        assert_eq!(table_tab("| a |", &(2..2), false), None);
+        assert_eq!(table_tab("hello", &(2..2), false), None);
     }
 
     #[test]
