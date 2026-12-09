@@ -1,0 +1,268 @@
+//! "Remind me if nobody replies" (#1525), as Gmail's nudges: on one of
+//! their own messages the user asks to hear back if no one has answered
+//! by a time. A reply from someone else in the thread, or in a direct or
+//! group message any message from someone else, cancels it quietly.
+//! Otherwise Matty notifies when the time comes and clicking opens the
+//! message. Mattermost's own post reminders fire whatever happens, so this
+//! is Matty's: a promise this computer keeps, in its settings.
+
+use std::rc::Rc;
+use std::sync::LazyLock;
+
+use gpui_kit::{App, Global, SharedString};
+use serde::{Deserialize, Serialize};
+
+use crate::channel::{Post, PostStatus};
+use crate::settings::SettingsStore;
+use crate::t;
+use crate::ui::menu::MenuItem;
+
+/// One message waiting for a reply.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Nudge {
+    pub post_id: String,
+    pub channel_id: String,
+    /// The server and user it was armed for (the signed-in account's
+    /// data key): it fires and cancels only while they are signed in.
+    #[serde(default)]
+    pub account: String,
+    /// The thread a reply lands in: the post's root, or the post itself.
+    pub thread: String,
+    /// A direct or group message, where any message counts as a reply.
+    pub direct: bool,
+    /// The start of the message, for the notification.
+    pub excerpt: String,
+    pub armed_ms: i64,
+    pub due_ms: i64,
+}
+
+/// At most this many messages wait at once; the soonest due stay.
+pub const MAX: usize = 50;
+
+/// When a nudge comes due.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum After {
+    OneHour,
+    ThreeHours,
+    TomorrowMorning,
+}
+
+impl After {
+    pub const ALL: [Self; 3] = [Self::OneHour, Self::ThreeHours, Self::TomorrowMorning];
+
+    pub fn label(self) -> SharedString {
+        match self {
+            Self::OneHour => t!("nudge-1-hour"),
+            Self::ThreeHours => t!("nudge-3-hours"),
+            Self::TomorrowMorning => t!("nudge-tomorrow"),
+        }
+    }
+
+    /// When it comes due, from `now`: tomorrow is 9:00 on the user's clock.
+    pub fn due_ms(self, now: &jiff::Zoned) -> i64 {
+        let hours = |hours: i64| now.timestamp().as_millisecond() + hours * 3_600_000;
+        match self {
+            Self::OneHour => hours(1),
+            Self::ThreeHours => hours(3),
+            Self::TomorrowMorning => now
+                .date()
+                .tomorrow()
+                .ok()
+                .and_then(|day| day.at(9, 0, 0, 0).to_zoned(now.time_zone().clone()).ok())
+                .map_or_else(|| hours(24), |at| at.timestamp().as_millisecond()),
+        }
+    }
+}
+
+/// When this run of Matty started: a nudge armed before it may have been
+/// answered while Matty was closed, which it cannot have seen.
+static STARTED_MS: LazyLock<i64> = LazyLock::new(|| jiff::Timestamp::now().as_millisecond());
+
+/// Starts the clock [`STARTED_MS`] keeps.
+pub fn started() {
+    LazyLock::force(&STARTED_MS);
+}
+
+/// Whether Matty has run the whole time since `nudge` was armed, so a
+/// reply would have cancelled it.
+pub fn watched_throughout(nudge: &Nudge) -> bool {
+    nudge.armed_ms >= *STARTED_MS
+}
+
+/// What the menu knows of the post a nudge is for.
+pub struct Request {
+    pub post: SharedString,
+    /// Its root; empty for a root.
+    pub root: SharedString,
+    /// Its channel, when the view knows it; else the window looks it up.
+    pub channel: SharedString,
+    pub body: SharedString,
+    pub due_ms: i64,
+}
+
+/// Arms a nudge.
+pub type Arm = Rc<dyn Fn(Request, &mut App)>;
+
+/// How the signed-in window arms nudges; None while signed out.
+#[derive(Clone, Default)]
+pub struct Nudges {
+    arm: Option<Arm>,
+}
+
+impl Global for Nudges {}
+
+impl Nudges {
+    pub fn new(arm: Arm) -> Self {
+        Self { arm: Some(arm) }
+    }
+}
+
+/// Whether `post_id` waits for a reply.
+pub fn armed(post_id: &str, cx: &App) -> bool {
+    SettingsStore::try_global(cx).is_some_and(|store| {
+        store
+            .read(cx)
+            .get()
+            .nudges
+            .iter()
+            .any(|nudge| nudge.post_id == post_id)
+    })
+}
+
+/// Stops waiting for a reply to `post_id`.
+pub fn cancel(post_id: &str, cx: &mut App) {
+    let Some(store) = SettingsStore::try_global(cx) else {
+        return;
+    };
+    if !armed(post_id, cx) {
+        return;
+    }
+    let post_id = post_id.to_string();
+    store.update(cx, |store, cx| {
+        store.update(cx, |s| s.nudges.retain(|nudge| nudge.post_id != post_id))
+    });
+}
+
+/// Whether a message from someone else in `channel_id`, in the thread
+/// `root_id` (empty for none), answers `nudge`.
+pub fn answers(nudge: &Nudge, channel_id: &str, root_id: &str) -> bool {
+    channel_id == nudge.channel_id && (root_id == nudge.thread || nudge.direct)
+}
+
+/// Adds `nudge`, replacing one for the same post, keeping at most [`MAX`].
+pub fn add(nudges: &mut Vec<Nudge>, nudge: Nudge) {
+    nudges.retain(|kept| kept.post_id != nudge.post_id);
+    nudges.push(nudge);
+    nudges.sort_by_key(|nudge| nudge.due_ms);
+    nudges.truncate(MAX);
+}
+
+/// The post menu's entry: "Remind me if no reply" and when, on the user's
+/// own sent message, or a way to cancel one waiting.
+pub fn menu_item(prefix: &str, post: &Post, channel: &SharedString, cx: &App) -> Option<MenuItem> {
+    if !post.mine || post.status != PostStatus::Sent {
+        return None;
+    }
+    if armed(&post.id, cx) {
+        let id = post.id.clone();
+        return Some(
+            MenuItem::new(
+                gpui_kit::ElementId::Name(format!("{prefix}.nudge.cancel").into()),
+                t!("nudge-cancel"),
+            )
+            .on_click(move |_, _, cx| cancel(&id, cx)),
+        );
+    }
+    let arm = cx.try_global::<Nudges>()?.arm.clone()?;
+    let items = After::ALL.map(|after| {
+        let (arm, id, root, body, channel) = (
+            arm.clone(),
+            post.id.clone(),
+            post.root_id.clone(),
+            post.body.clone(),
+            channel.clone(),
+        );
+        MenuItem::new(
+            gpui_kit::ElementId::Name(format!("{prefix}.nudge.{after:?}").into()),
+            after.label(),
+        )
+        .on_click(move |_, _, cx| {
+            let request = Request {
+                post: id.clone(),
+                root: root.clone(),
+                channel: channel.clone(),
+                body: body.clone(),
+                due_ms: after.due_ms(&crate::clock::now()),
+            };
+            arm(request, cx)
+        })
+    });
+    Some(MenuItem::submenu(
+        gpui_kit::ElementId::Name(format!("{prefix}.nudge").into()),
+        t!("nudge-menu"),
+        items,
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn nudge(post: &str, thread: &str, direct: bool, due_ms: i64) -> Nudge {
+        Nudge {
+            post_id: post.into(),
+            channel_id: "c".into(),
+            account: String::new(),
+            thread: thread.into(),
+            direct,
+            excerpt: String::new(),
+            armed_ms: 0,
+            due_ms,
+        }
+    }
+
+    #[test]
+    fn only_a_reply_in_the_thread_answers_except_in_direct_messages() {
+        let channel = nudge("p", "p", false, 0);
+        assert!(answers(&channel, "c", "p"));
+        assert!(!answers(&channel, "c", ""), "a new message in the channel");
+        assert!(!answers(&channel, "c", "other"));
+        assert!(!answers(&channel, "elsewhere", "p"));
+        let reply = nudge("r", "p", false, 0);
+        assert!(answers(&reply, "c", "p"), "a later reply in its thread");
+        let direct = nudge("d", "d", true, 0);
+        assert!(answers(&direct, "c", ""));
+        assert!(!answers(&direct, "elsewhere", ""));
+    }
+
+    #[test]
+    fn adding_replaces_and_keeps_the_soonest() {
+        let mut nudges = Vec::new();
+        add(&mut nudges, nudge("a", "a", false, 5));
+        add(&mut nudges, nudge("a", "a", false, 9));
+        assert_eq!(nudges.len(), 1);
+        assert_eq!(nudges[0].due_ms, 9);
+        for at in 0..MAX as i64 + 5 {
+            add(&mut nudges, nudge(&format!("p{at}"), "x", false, 100 - at));
+        }
+        assert_eq!(nudges.len(), MAX);
+        assert!(
+            nudges
+                .windows(2)
+                .all(|pair| pair[0].due_ms <= pair[1].due_ms)
+        );
+    }
+
+    #[test]
+    fn tomorrow_is_nine_on_the_users_clock() {
+        let now: jiff::Zoned = "2026-12-09T22:30[Asia/Kolkata]".parse().unwrap();
+        let due = jiff::Timestamp::from_millisecond(After::TomorrowMorning.due_ms(&now))
+            .unwrap()
+            .to_zoned(now.time_zone().clone());
+        assert_eq!(due.to_string(), "2026-12-10T09:00:00+05:30[Asia/Kolkata]");
+        assert_eq!(
+            After::OneHour.due_ms(&now) - now.timestamp().as_millisecond(),
+            3_600_000
+        );
+    }
+}

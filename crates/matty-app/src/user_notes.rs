@@ -3,6 +3,9 @@
 //! seen by no one else. Mattermost has no such field, so each note is the
 //! user's own preference (category [`CATEGORY`], the person's id as name,
 //! the note as value), synced to their other Matty windows and devices.
+//!
+//! Notes on channels (#1526) work the same way, in [`CHANNEL_CATEGORY`]
+//! by channel id, and are kept here under [`channel_key`].
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -23,6 +26,17 @@ use crate::ui::{
 
 /// The preference category that holds the notes.
 pub const CATEGORY: &str = "matty_user_notes";
+
+/// The preference category that holds the notes on channels.
+pub const CHANNEL_CATEGORY: &str = "matty_channel_notes";
+
+/// How a channel's note is keyed among the notes, apart from people's.
+const CHANNEL_PREFIX: &str = "channel:";
+
+/// The key of the note on `channel_id`, for [`note`], [`edit`] and [`set`].
+pub fn channel_key(channel_id: &str) -> String {
+    format!("{CHANNEL_PREFIX}{channel_id}")
+}
 
 /// At most this many characters in a note.
 pub const NOTE_MAX: usize = 300;
@@ -59,17 +73,26 @@ impl UserNotes {
 pub fn from_preferences(preferences: &[Preference]) -> HashMap<String, String> {
     preferences
         .iter()
-        .filter(|p| p.category == CATEGORY && !p.value.trim().is_empty())
-        .map(|p| (p.name.clone(), p.value.clone()))
+        .filter(|p| !p.value.trim().is_empty())
+        .filter_map(|p| match p.category.as_str() {
+            CATEGORY => Some((p.name.clone(), p.value.clone())),
+            CHANNEL_CATEGORY => Some((channel_key(&p.name), p.value.clone())),
+            _ => None,
+        })
         .collect()
 }
 
-/// The preference that holds `note` about `user_id`.
-pub fn preference(user_id: &str, note: &str) -> Preference {
+/// The preference that holds `note` under `key`: a person's id, or a
+/// [`channel_key`].
+pub fn preference(key: &str, note: &str) -> Preference {
+    let (category, name) = match key.strip_prefix(CHANNEL_PREFIX) {
+        Some(channel_id) => (CHANNEL_CATEGORY, channel_id),
+        None => (CATEGORY, key),
+    };
     Preference {
         user_id: String::new(),
-        category: CATEGORY.to_string(),
-        name: user_id.to_string(),
+        category: category.to_string(),
+        name: name.to_string(),
         value: note.to_string(),
     }
 }
@@ -175,9 +198,16 @@ impl NoteEditor {
         cx: &mut Context<Self>,
     ) {
         let current = note(&user_id, cx).unwrap_or_default();
+        let placeholder = if user_id.starts_with(CHANNEL_PREFIX) {
+            t!("note-placeholder-channel")
+        } else {
+            t!("note-placeholder")
+        };
         self.person = Some((user_id, name));
-        self.input
-            .update(cx, |input, cx| input.set_value(current, window, cx));
+        self.input.update(cx, |input, cx| {
+            input.set_placeholder(placeholder, window, cx);
+            input.set_value(current, window, cx)
+        });
         self.handle.open(window, cx);
         self.focus_input = true;
         cx.notify();
@@ -209,12 +239,20 @@ impl Render for NoteEditor {
             .as_ref()
             .map(|(_, name)| name.to_string())
             .unwrap_or_default();
+        let on_channel = self
+            .person
+            .as_ref()
+            .is_some_and(|(key, _)| key.starts_with(CHANNEL_PREFIX));
         let length = self.input.read(cx).value().chars().count();
         div()
             .flex()
             .flex_col()
             .gap(theme.space(2.))
-            .child(dialog_title("note.title", cx).child(t!("note-title", name = name)))
+            .child(dialog_title("note.title", cx).child(if on_channel {
+                t!("note-title-channel", name = name)
+            } else {
+                t!("note-title", name = name)
+            }))
             .child(dialog_description("note.description", cx).child(t!("note-description")))
             .child(Input::new(&self.input).aria_label(t!("note-label")))
             .child(
@@ -271,5 +309,16 @@ mod tests {
             from_preferences(&[preference("ada", "Likes tea"), preference("cy", " "), other]);
         assert_eq!(notes.len(), 1);
         assert_eq!(notes["ada"], "Likes tea");
+    }
+
+    #[test]
+    fn channel_notes_keep_apart_from_people() {
+        let saved = preference(&channel_key("c1"), "Runbook is pinned");
+        assert_eq!(saved.category, CHANNEL_CATEGORY);
+        assert_eq!(saved.name, "c1");
+        assert_eq!(preference("c1", "x").category, CATEGORY);
+        let notes = from_preferences(&[saved, preference("c1", "A person called c1")]);
+        assert_eq!(notes[&channel_key("c1")], "Runbook is pinned");
+        assert_eq!(notes["c1"], "A person called c1");
     }
 }

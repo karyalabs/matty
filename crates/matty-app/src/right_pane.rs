@@ -54,6 +54,9 @@ pub const UPLOAD_PREFIX: &str = "thread-upload";
 /// [`UPLOAD_PREFIX`], so their progress comes to the pane.
 const EDIT_UPLOAD_PREFIX: &str = "thread-upload-edit";
 
+/// An earlier version's comparison with the next (#1524).
+type VersionChanges = std::rc::Rc<Vec<(matty_markdown::Change, String)>>;
+
 /// A thread: its root post and the replies loaded for it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ThreadModel {
@@ -845,6 +848,10 @@ pub struct RightPaneView {
     /// Each listed post's lowercased searchable text, by post id, made once
     /// per listing rather than every frame.
     listed_text: std::collections::HashMap<SharedString, String>,
+    /// Earlier versions in the edit history showing what changed, by
+    /// their post id (#1524).
+    /// The comparison is made once, when it is asked for.
+    history_changes: std::collections::HashMap<SharedString, Option<VersionChanges>>,
     /// The channel whose member list shows each person's role menu, after
     /// Manage in Channel info, as Mattermost's members pane has it.
     managing_members: Option<SharedString>,
@@ -1054,8 +1061,8 @@ impl PostHost for RightPaneView {
             self.away,
             reply,
             self.may_react(),
-            self.quote_rights(),
-            crate::priority::Features::read(cx),
+            self.menu_rights(),
+            cx,
         );
         self.open_menu(items, at, window, cx);
     }
@@ -1087,8 +1094,8 @@ impl PostHost for RightPaneView {
             self.away,
             reply,
             self.may_react(),
-            self.quote_rights(),
-            crate::priority::Features::read(cx),
+            self.menu_rights(),
+            cx,
         ));
         self.select_post(&id, window, cx);
         self.open_menu(items, at, window, cx);
@@ -1125,8 +1132,8 @@ impl PostHost for RightPaneView {
             self.away,
             reply,
             self.may_react(),
-            self.quote_rights(),
-            crate::priority::Features::read(cx),
+            self.menu_rights(),
+            cx,
         ));
         self.select_post(&id, window, cx);
         self.open_menu(items, at, window, cx);
@@ -1269,6 +1276,12 @@ impl RightPaneView {
 
     /// Quote the thread's posts, and reply to them privately (#1502): not
     /// in a direct or group message.
+    /// [`Self::quote_rights`] and the thread's channel, for the menus.
+    fn menu_rights(&self) -> (bool, bool, SharedString) {
+        let (quote, private) = self.quote_rights();
+        (quote, private, self.menu_channel())
+    }
+
     fn quote_rights(&self) -> (bool, bool) {
         let private =
             matches!(&self.content, Some(RightPaneContent::Thread(thread)) if !thread.direct);
@@ -1320,6 +1333,9 @@ impl RightPaneView {
             cx.notify();
         })
         .detach();
+        // A channel's note shows in its info (#1526).
+        cx.observe_global::<crate::user_notes::UserNotes>(|_, cx| cx.notify())
+            .detach();
         cx.subscribe(
             &SettingsStore::global(cx),
             |this, store, _: &SettingsChanged, cx| {
@@ -1643,6 +1659,7 @@ impl RightPaneView {
             clear_list_filter: false,
             list_filter_for: None,
             listed_text: std::collections::HashMap::new(),
+            history_changes: std::collections::HashMap::new(),
             managing_members: None,
             back: None,
             loading: false,
@@ -2938,6 +2955,9 @@ impl RightPaneView {
         if !keep_back {
             self.back = None;
         }
+        if !matches!(content, Some(RightPaneContent::EditHistory(_))) {
+            self.history_changes.clear();
+        }
         let rows = match &content {
             Some(RightPaneContent::Thread(thread)) => thread.replies.len() + THREAD_HEAD,
             _ => 0,
@@ -3550,15 +3570,25 @@ impl RightPaneView {
     /// The right-click menu of a thread row: a reaction submenu and copy;
     /// on a reply the server does not have yet, copy, Retry if it failed,
     /// and the channel's Edit and Discard… while it waits to send (#195).
+    /// The channel of the thread on show, for a reply reminder (#1525);
+    /// empty in a listing, where the window finds it by the post.
+    fn menu_channel(&self) -> SharedString {
+        match &self.content {
+            Some(RightPaneContent::Thread(thread)) => thread.channel_id.clone(),
+            _ => SharedString::default(),
+        }
+    }
+
     fn thread_items_for(
         view: &gpui_kit::WeakEntity<Self>,
         post: &Post,
         away: bool,
         reply: bool,
         react: bool,
-        (quote, private): (bool, bool),
-        features: crate::priority::Features,
+        (quote, private, channel): (bool, bool, SharedString),
+        cx: &gpui_kit::App,
     ) -> Vec<MenuItem> {
+        let features = crate::priority::Features::read(cx);
         let body = post.body.clone();
         let markdown_body = post.body.clone();
         // The server does not have an unsent reply yet: nothing to react to.
@@ -3670,37 +3700,43 @@ impl RightPaneView {
                     RightPaneEvent::OpenEditHistory(id.clone()),
                 ));
             }
-            items.extend([
-                MenuItem::submenu(
-                    "thread.context.remind",
-                    t!("pane-remind"),
-                    crate::channel::RemindAt::ALL
-                        .map(|at| {
-                            emit(
-                                &format!("remind.{at:?}"),
-                                at.label(),
-                                RightPaneEvent::Remind {
-                                    post: id.clone(),
-                                    at,
-                                },
-                            )
-                        })
-                        .into_iter()
-                        .chain([{
-                            let id = id.clone();
-                            let view = view.clone();
-                            MenuItem::new("thread.context.remind.custom", t!("chan-remind-custom"))
-                                .on_click(move |_, window, cx| {
-                                    view.update(cx, |this, cx| {
-                                        this.remind_post = Some(id.clone());
-                                        this.remind_dialog.update(cx, |dialog, cx| {
-                                            dialog.open(None, None, window, cx)
-                                        });
-                                    })
-                                    .ok();
+            items.extend([MenuItem::submenu(
+                "thread.context.remind",
+                t!("pane-remind"),
+                crate::channel::RemindAt::ALL
+                    .map(|at| {
+                        emit(
+                            &format!("remind.{at:?}"),
+                            at.label(),
+                            RightPaneEvent::Remind {
+                                post: id.clone(),
+                                at,
+                            },
+                        )
+                    })
+                    .into_iter()
+                    .chain([{
+                        let id = id.clone();
+                        let view = view.clone();
+                        MenuItem::new("thread.context.remind.custom", t!("chan-remind-custom"))
+                            .on_click(move |_, window, cx| {
+                                view.update(cx, |this, cx| {
+                                    this.remind_post = Some(id.clone());
+                                    this.remind_dialog.update(cx, |dialog, cx| {
+                                        dialog.open(None, None, window, cx)
+                                    });
                                 })
-                        }]),
-                ),
+                                .ok();
+                            })
+                    }]),
+            )]);
+            items.extend(crate::nudges::menu_item(
+                "thread.context",
+                post,
+                &channel,
+                cx,
+            ));
+            items.extend([
                 emit(
                     "save",
                     if post.saved {
@@ -4253,9 +4289,9 @@ impl RightPaneView {
                             .is_none_or(|pane| pane.read(cx).may_react()),
                         menu_view
                             .upgrade()
-                            .map(|pane| pane.read(cx).quote_rights())
+                            .map(|pane| pane.read(cx).menu_rights())
                             .unwrap_or_default(),
-                        crate::priority::Features::read(cx),
+                        cx,
                     );
                     let selected = gpui_kit::base::TextSelection::selected_text(window, cx);
                     menu_view
@@ -5006,6 +5042,48 @@ impl RightPaneView {
                         view.update(cx, |_, cx| cx.emit(event)).ok();
                     })
                 });
+                // An earlier version against the one that replaced it.
+                let newer = index
+                    .checked_sub(1)
+                    .and_then(|newer| versions.get(newer))
+                    .map(|newer| newer.post.body.clone());
+                let showing = newer.is_some() && self.history_changes.contains_key(&item.post.id);
+                let toggle = newer.clone().map(|newer| {
+                    let (view, id, older) =
+                        (view.clone(), item.post.id.clone(), item.post.body.clone());
+                    Button::new(gpui_kit::ElementId::Name(
+                        format!("right-pane.edit-history.{index}.changes").into(),
+                    ))
+                    .variant(ButtonVariant::Link)
+                    .size(ButtonSize::Xs)
+                    .label(if showing {
+                        t!("pane-hide-changes")
+                    } else {
+                        t!("pane-show-changes")
+                    })
+                    .on_click(move |_, _, cx| {
+                        let id = id.clone();
+                        view.update(cx, |this, cx| {
+                            if this.history_changes.remove(&id).is_none() {
+                                let changes = matty_markdown::word_diff(&older, &newer);
+                                this.history_changes
+                                    .insert(id, changes.map(std::rc::Rc::new));
+                            }
+                            cx.notify();
+                        })
+                        .ok();
+                    })
+                });
+                let changes = self
+                    .history_changes
+                    .get(&item.post.id)
+                    .filter(|_| showing)
+                    .map(|pieces| {
+                        Self::version_changes(
+                            pieces.as_ref().map(|pieces| pieces.as_slice()),
+                            &theme,
+                        )
+                    });
                 div()
                     .pb(theme.space(2.))
                     .mb(theme.space(2.))
@@ -5024,23 +5102,78 @@ impl RightPaneView {
                                     .text_color(theme.colors.muted_foreground)
                                     .child(caption),
                             )
-                            .children(restore),
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(theme.space(3.))
+                                    .children(toggle)
+                                    .children(restore),
+                            ),
                     )
-                    .child(Self::post_row(
-                        &view,
-                        &Post {
-                            continues: false,
-                            // An earlier version has no actions of its own.
-                            mine: index == 0 && item.post.mine,
-                            ..item.post.clone()
-                        },
-                        true,
-                        MessageHighlight::None,
-                        (false, None, None, false, self.inline_image_width(cx)),
-                        self.presence_of(&item.post.author),
-                        cx,
-                    ))
+                    .children(changes)
+                    .when(!showing, |this| {
+                        this.child(Self::post_row(
+                            &view,
+                            &Post {
+                                continues: false,
+                                // An earlier version has no actions of its own.
+                                mine: index == 0 && item.post.mine,
+                                ..item.post.clone()
+                            },
+                            true,
+                            MessageHighlight::None,
+                            (false, None, None, false, self.inline_image_width(cx)),
+                            self.presence_of(&item.post.author),
+                            cx,
+                        ))
+                    })
             }))
+            .into_any_element()
+    }
+
+    /// An earlier version's text with what the next version changed:
+    /// added words tinted, removed ones struck through (#1524). The
+    /// Markdown shows as typed, since a change may be in its marks.
+    fn version_changes(
+        pieces: Option<&[(matty_markdown::Change, String)]>,
+        theme: &UiTheme,
+    ) -> gpui_kit::AnyElement {
+        let body = div()
+            .px(theme.space(4.))
+            .pl(scaled(theme, metrics::GUTTER) + theme.space(9.5))
+            .type_style(style::BODY, theme)
+            .whitespace_normal();
+        let Some(pieces) = pieces else {
+            return body
+                .text_color(theme.colors.muted_foreground)
+                .child(t!("pane-changes-too-long"))
+                .into_any_element();
+        };
+        let added = gpui_kit::HighlightStyle {
+            background_color: Some(theme.colors.success.opacity(0.22).into()),
+            ..Default::default()
+        };
+        let removed = gpui_kit::HighlightStyle {
+            background_color: Some(theme.colors.destructive.opacity(0.16).into()),
+            strikethrough: Some(gpui_kit::StrikethroughStyle {
+                thickness: gpui_kit::px(1.),
+                color: None,
+            }),
+            ..Default::default()
+        };
+        let mut text = String::new();
+        let mut highlights = Vec::new();
+        for (change, piece) in pieces {
+            let start = text.len();
+            text.push_str(piece);
+            match change {
+                matty_markdown::Change::Same => {}
+                matty_markdown::Change::Added => highlights.push((start..text.len(), added)),
+                matty_markdown::Change::Removed => highlights.push((start..text.len(), removed)),
+            }
+        }
+        body.child(gpui_kit::StyledText::new(text).with_highlights(highlights))
             .into_any_element()
     }
 
@@ -5614,6 +5747,70 @@ impl RightPaneView {
 
     /// Channel info (PLAN §3 M1 navigation): what the channel is for, the
     /// actions on it, then its members with their presence.
+    /// The user's private note on the channel (#1526), seen by no one
+    /// else, with a way to add or edit it. The editor is the main window's,
+    /// also from a pop-out.
+    fn channel_note(
+        channel: &ChannelModel,
+        theme: &UiTheme,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::AnyElement {
+        let key = crate::user_notes::channel_key(&channel.id);
+        let note = crate::user_notes::note(&key, cx);
+        let label = if note.is_some() {
+            t!("pane-note-edit")
+        } else {
+            t!("pane-note-add")
+        };
+        let has_note = note.is_some();
+        let name = channel.name.clone();
+        div()
+            .w_full()
+            .flex()
+            .when(has_note, |row| row.items_start())
+            .when(!has_note, |row| row.items_center())
+            .gap(theme.space(2.))
+            .child(
+                lucide(LucideIcon::StickyNote)
+                    .size(scaled(theme, metrics::ICON_SMALL))
+                    .text_color(theme.colors.muted_foreground),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(theme.space(0.5))
+                    .children(note.map(|note| {
+                        div()
+                            .whitespace_normal()
+                            .type_style(style::META, theme)
+                            .child(note)
+                    }))
+                    .child(
+                        div().flex().child(
+                            Button::new("info.note")
+                                .variant(ButtonVariant::Link)
+                                .size(ButtonSize::Sm)
+                                .h_auto()
+                                .px_0()
+                                .aria_label(label.clone())
+                                .child(label)
+                                .on_click(move |_, window, cx| {
+                                    crate::user_notes::edit(
+                                        key.clone().into(),
+                                        name.clone(),
+                                        window,
+                                        cx,
+                                    )
+                                }),
+                        ),
+                    ),
+            )
+            .into_any_element()
+    }
+
     fn channel_info(
         &self,
         channel: &ChannelModel,
@@ -5961,6 +6158,7 @@ impl RightPaneView {
                     cx.emit(RightPaneEvent::CopyChannelLink(channel_id.clone()))
                 }))
             });
+        let note = crate::user_notes::editable(cx).then(|| Self::channel_note(channel, &theme, cx));
         // Leaving sits on its own line, away from the toggles.
         let actions = div()
             .flex()
@@ -5968,6 +6166,7 @@ impl RightPaneView {
             .gap(theme.space(2.))
             .items_start()
             .child(actions)
+            .children(note)
             .when(kind_icon.is_some(), |actions| {
                 actions.child(
                     Button::new("info.leave")

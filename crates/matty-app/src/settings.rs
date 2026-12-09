@@ -459,6 +459,8 @@ pub struct Settings {
     /// Sites whose links show no preview card or image, lowercase hosts
     /// (#1522).
     pub preview_muted_sites: Vec<String>,
+    /// The user's messages waiting for a reply (#1525).
+    pub nudges: Vec<crate::nudges::Nudge>,
     /// Asks before a message that looks like it holds a key or token
     /// goes (#1504).
     pub secret_check: bool,
@@ -627,6 +629,7 @@ impl Default for Settings {
             clean_links: true,
             link_rules: Vec::new(),
             preview_muted_sites: Vec::new(),
+            nudges: Vec::new(),
             secret_check: true,
             paused_summary: true,
             check_spelling: true,

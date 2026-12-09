@@ -80,6 +80,16 @@ chan-follow-message = Follow message
 chan-unfollow-message = Unfollow message
 chan-mark-unread = Mark as unread
 chan-remind = Remind me
+# Remind me if nobody replies (#1525).
+nudge-menu = Remind me if no reply
+nudge-1-hour = In 1 hour
+nudge-3-hours = In 3 hours
+nudge-tomorrow = Tomorrow at 9:00
+nudge-cancel = Cancel reply reminder
+nudge-failed = Couldn't set a reply reminder here. Try from the channel.
+nudge-set = Reply reminder set for { $when }.
+nudge-title = No reply yet in { $channel }
+nudge-title-unsure = Your message in { $channel } may still need a reply
 chan-save = Save
 chan-unsave = Unsave
 chan-pin = Pin to channel

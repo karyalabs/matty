@@ -180,6 +180,9 @@ pane-leave-this-channel = this channel
 pane-leave-title = Leave { $name }?
 pane-leave-description = You stop receiving its messages and it leaves your sidebar. You can join again later.
 pane-leave-cancel = Cancel
+# Your private note on a channel (#1526).
+pane-note-add = Add a private note
+pane-note-edit = Edit note
 
 ## Edit history (#963)
 
@@ -187,6 +190,10 @@ pane-edit-history = Edit history
 pane-current-version = Current version
 pane-earlier-version = Earlier version
 pane-restore = Restore
+# Comparing an earlier version with the next (#1524).
+pane-show-changes = Show changes
+pane-hide-changes = Hide changes
+pane-changes-too-long = This version is too long to compare.
 # Filtering Saved and Pinned messages (#1511).
 pane-filter-placeholder = Filter messages
 pane-filter-empty = No messages match

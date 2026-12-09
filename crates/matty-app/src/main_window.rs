@@ -260,6 +260,11 @@ pub struct MainWindow {
     palette: Entity<Palette>,
     /// Unmutes the channel whose timed mute ends first, when it does.
     mute_timer: Option<gpui_kit::Task<()>>,
+    /// Looks for messages still waiting for a reply (#1525).
+    nudge_timer: Option<gpui_kit::Task<()>>,
+    /// When the connection last dropped: replies in a gap reach the
+    /// store by catch-up, not as arrivals, so they cannot cancel nudges.
+    connection_lost_ms: i64,
     right_pane: Entity<RightPaneView>,
     /// The title bar avatar and its menu: presence, status, sign out.
     account: Entity<AccountView>,
@@ -1863,6 +1868,8 @@ impl MainWindow {
             switcher,
             palette,
             mute_timer: None,
+            nudge_timer: None,
+            connection_lost_ms: 0,
             right_pane,
             account,
             focus,
@@ -2214,6 +2221,7 @@ impl MainWindow {
         // Another account's timed mutes are not this one's.
         cx.set_global(MuteExpiries::default());
         self.mute_timer = None;
+        self.start_nudges(cx);
         let window_view = cx.weak_entity();
         cx.set_global(crate::dnd_allow::DndAllowed::new(std::rc::Rc::new(
             move |user_id: &str, allow, cx: &mut gpui_kit::App| {
@@ -3975,6 +3983,8 @@ impl MainWindow {
             cx.set_global(crate::hidden_users::HiddenUsers::default());
             cx.set_global(crate::user_notes::UserNotes::default());
             self.mute_timer = None;
+            cx.set_global(crate::nudges::Nudges::default());
+            self.nudge_timer = None;
             self.forget_signed_out(cx);
         }
         // The account's Mattermost theme, for the team on screen (#214).
@@ -4782,6 +4792,8 @@ impl MainWindow {
     }
 
     fn leave_channel(&mut self, id: SharedString, window: &mut Window, cx: &mut Context<Self>) {
+        // A note on a channel left behind would only linger (#1526).
+        crate::user_notes::set(&crate::user_notes::channel_key(&id), "", cx);
         if let Some(live) = &self.live {
             live.send(matty_sync::Command::LeaveChannel {
                 channel_id: id.to_string(),
@@ -6344,6 +6356,11 @@ impl MainWindow {
         cx.set_global(crate::hidden_users::HiddenUsers::default());
         cx.set_global(crate::user_notes::UserNotes::default());
         self.mute_timer = None;
+        // Another account's messages are not this one's to wait on.
+        cx.set_global(crate::nudges::Nudges::default());
+        self.nudge_timer = None;
+        self.settings
+            .update(cx, |store, cx| store.update(cx, |s| s.nudges.clear()));
         self.terms = None;
         self.mfa_setup = false;
         self._live_task = None;
@@ -6377,6 +6394,7 @@ impl MainWindow {
         if self.connection != state {
             if state != ConnectionState::Online {
                 self.banner_last = state.clone();
+                self.connection_lost_ms = crate::channel::now_ms();
             }
             self.connection = state;
             let away = self.connection != ConnectionState::Online;
@@ -6916,6 +6934,9 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // Someone answered: stop waiting for a reply (#1525), before any
+        // reason not to notify, since a muted reply is still a reply.
+        self.answer_nudges(arrival, cx);
         // A hidden person doesn't notify (#1490).
         if crate::hidden_users::hidden(&arrival.event.author_id, cx)
             || crate::hidden_users::muted(&arrival.event.message, cx)
@@ -6956,6 +6977,209 @@ impl MainWindow {
                 window.request_attention();
             }
             self.repeat_if_persistent(arrival, notification, window, cx);
+        }
+    }
+
+    /// Lets the post menus arm nudges (#1525), and looks for ones that
+    /// come due.
+    fn start_nudges(&mut self, cx: &mut Context<Self>) {
+        crate::nudges::started();
+        let window_view = cx.weak_entity();
+        cx.set_global(crate::nudges::Nudges::new(std::rc::Rc::new(
+            move |request, cx: &mut gpui_kit::App| {
+                // A menu's click can come from inside this window's update.
+                let window_view = window_view.clone();
+                cx.defer(move |cx| {
+                    window_view
+                        .update(cx, |this, cx| this.arm_nudge(request, cx))
+                        .ok();
+                });
+            },
+        )));
+        self.time_nudges(cx);
+    }
+
+    /// The account nudges belong to: the server and user signed in here.
+    fn nudge_account(&self, cx: &gpui_kit::App) -> Option<String> {
+        self.settings
+            .read(cx)
+            .get()
+            .account
+            .as_ref()
+            .map(|account| account.data_key())
+    }
+
+    /// Looks for due nudges while any wait for this account, and stops
+    /// when none do. The executor's clock stops while the computer
+    /// sleeps, so it looks at least every 20 seconds by the wall clock.
+    fn time_nudges(&mut self, cx: &mut Context<Self>) {
+        let account = self.nudge_account(cx);
+        let next = self
+            .settings
+            .read(cx)
+            .get()
+            .nudges
+            .iter()
+            .filter(|nudge| Some(&nudge.account) == account.as_ref())
+            .map(|nudge| nudge.due_ms)
+            .min();
+        let Some(next) = next else {
+            self.nudge_timer = None;
+            return;
+        };
+        let wait = (next - crate::channel::now_ms()).clamp(0, 20_000) as u64;
+        self.nudge_timer = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(wait))
+                .await;
+            this.update(cx, |this, cx| {
+                this.fire_nudges(cx);
+                this.time_nudges(cx);
+            })
+            .ok();
+        }));
+    }
+
+    /// Waits for a reply to the post `request` names (#1525).
+    fn arm_nudge(&mut self, request: crate::nudges::Request, cx: &mut Context<Self>) {
+        let Some(account) = self.nudge_account(cx) else {
+            return;
+        };
+        let Some(live) = &self.live else {
+            return;
+        };
+        let channel_id = if request.channel.is_empty() {
+            live.post_channel(&request.post)
+        } else {
+            Some(request.channel.to_string())
+        };
+        let Some(channel_id) = channel_id else {
+            self.push_error(crate::t!("nudge-failed").to_string(), cx);
+            return;
+        };
+        let direct = live.row(&channel_id).is_some_and(|row| {
+            matches!(
+                row.kind,
+                crate::sidebar::ChannelKind::Direct { .. }
+                    | crate::sidebar::ChannelKind::Group { .. }
+            )
+        });
+        let excerpt: String = crate::channel::plain_text(&request.body)
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        let excerpt = match excerpt.char_indices().nth(120) {
+            Some((at, _)) => format!("{}…", &excerpt[..at]),
+            None => excerpt,
+        };
+        let post = request.post.to_string();
+        let nudge = crate::nudges::Nudge {
+            thread: if request.root.is_empty() {
+                post.clone()
+            } else {
+                request.root.to_string()
+            },
+            post_id: post.clone(),
+            channel_id,
+            account,
+            direct,
+            excerpt,
+            armed_ms: crate::channel::now_ms(),
+            due_ms: request.due_ms,
+        };
+        self.settings.update(cx, |store, cx| {
+            store.update(cx, |s| crate::nudges::add(&mut s.nudges, nudge))
+        });
+        self.time_nudges(cx);
+        let clock = self.settings.read(cx).get().clock;
+        let when = crate::scheduled::when_label(request.due_ms, &crate::clock::now(), clock);
+        self.toasts.update(cx, |toasts, cx| {
+            toasts.push(
+                format!("nudge.{post}"),
+                Notice::new(crate::t!("nudge-set", when = when.to_string()))
+                    .timeout(std::time::Duration::from_secs(4)),
+                cx,
+            );
+        });
+    }
+
+    /// Stops waiting on the messages `arrival`, from someone else,
+    /// answers (#1525).
+    fn answer_nudges(&mut self, arrival: &crate::live::Arrival, cx: &mut Context<Self>) {
+        let event = &arrival.event;
+        // The user's own posts (a webhook's under their name) and system
+        // lines such as joins answer nothing.
+        if event.author_id == arrival.me || event.system {
+            return;
+        }
+        let account = self.nudge_account(cx);
+        let answers = |nudge: &crate::nudges::Nudge| {
+            Some(&nudge.account) == account.as_ref()
+                && crate::nudges::answers(nudge, &event.channel_id, &event.root_id)
+        };
+        if self.settings.read(cx).get().nudges.iter().any(answers) {
+            self.settings.update(cx, |store, cx| {
+                store.update(cx, |s| s.nudges.retain(|nudge| !answers(nudge)))
+            });
+            self.time_nudges(cx);
+        }
+    }
+
+    /// Says which of the user's messages still have no reply, once they
+    /// come due (#1525). While notifications wait, so do these.
+    fn fire_nudges(&mut self, cx: &mut Context<Self>) {
+        let now = crate::channel::now_ms();
+        let Some(account) = self.nudge_account(cx) else {
+            return;
+        };
+        let is_due = |nudge: &crate::nudges::Nudge| nudge.account == account && nudge.due_ms <= now;
+        let due: Vec<crate::nudges::Nudge> = self
+            .settings
+            .read(cx)
+            .get()
+            .nudges
+            .iter()
+            .filter(|nudge| is_due(nudge))
+            .cloned()
+            .collect();
+        if due.is_empty() || self.live.is_none() || self.holding_notifications(cx) {
+            return;
+        }
+        self.settings.update(cx, |store, cx| {
+            store.update(cx, |s| s.nudges.retain(|nudge| !is_due(nudge)))
+        });
+        for nudge in due {
+            let channel = self
+                .live
+                .as_ref()
+                .and_then(|live| live.row(&nudge.channel_id))
+                .map(|row| row.name.to_string())
+                .unwrap_or_default();
+            // A reply while Matty was closed or offline came by catch-up,
+            // which cancels nothing, so it may have been answered.
+            let sure = crate::nudges::watched_throughout(&nudge)
+                && self.connection_lost_ms < nudge.armed_ms
+                && self.connection == ConnectionState::Online;
+            let title = if sure {
+                crate::t!("nudge-title", channel = channel)
+            } else {
+                crate::t!("nudge-title-unsure", channel = channel)
+            };
+            let root_id = if nudge.thread == nudge.post_id {
+                String::new()
+            } else {
+                nudge.thread.clone()
+            };
+            self.notifier.show(&matty_notify::Notification {
+                title: title.to_string(),
+                body: nudge.excerpt.clone(),
+                image: None,
+                channel_id: nudge.channel_id.clone(),
+                post_id: nudge.post_id.clone(),
+                root_id,
+                mention: false,
+                sound: None,
+            });
         }
     }
 
