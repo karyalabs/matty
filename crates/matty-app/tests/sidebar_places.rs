@@ -244,3 +244,34 @@ fn a_middle_click_pops_a_thread_out(cx: &mut gpui_kit::TestAppContext) {
     // The thread did not also open in the main window's pane.
     assert_eq!(closes(&mut cx), panes);
 }
+
+#[gpui_kit::test]
+fn close_read_conversations_keeps_the_unread_ones(cx: &mut gpui_kit::TestAppContext) {
+    matty_app::preview::set("1".into());
+    cx.update(matty_app::test_support::init);
+    let window = cx.add_window(|window, cx| Root(matty_app::test_support::main_window(window, cx)));
+    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    cx.run_until_parked();
+    let rows = |cx: &mut VisualTestContext| -> Vec<String> {
+        labels(cx)
+            .into_iter()
+            .filter_map(|label| label.strip_prefix("Options for ").map(str::to_owned))
+            .filter(|row| {
+                ["Sam Okafor", "Jonas Weber", "Lena Fischer", "Priya, Sam"].contains(&row.as_str())
+            })
+            .collect()
+    };
+    assert_eq!(rows(&mut cx).len(), 4, "{:?}", rows(&mut cx));
+
+    click(&mut cx, "Direct messages options");
+    click(&mut cx, "Close read conversations (3)");
+    // It asks first; Cancel keeps them.
+    click(&mut cx, "Cancel");
+    assert_eq!(rows(&mut cx).len(), 4);
+
+    click(&mut cx, "Direct messages options");
+    click(&mut cx, "Close read conversations (3)");
+    click(&mut cx, "Close");
+    // The unread one stays.
+    assert_eq!(rows(&mut cx), vec!["Lena Fischer".to_owned()]);
+}

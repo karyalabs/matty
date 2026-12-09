@@ -98,3 +98,10 @@ mark-all-read-title = Mark all messages as read?
 mark-all-read-detail = { $shortcut } marks every message in this team's channels, direct messages and threads as read. Are you sure?
 mark-all-read-quiet = Don't ask me again
 mark-all-read-confirm = Mark all read
+sidebar-close-read = Close read conversations ({ $count })
+close-read-title = Close { $count ->
+    [one] 1 read conversation
+   *[other] { $count } read conversations
+}?
+close-read-detail = They leave the sidebar. Each comes back when someone writes, or from New message.
+close-read-confirm = Close

@@ -682,6 +682,9 @@ pub enum SidebarEvent {
     Leave(SharedString),
     /// "Close conversation" from a direct or group message row's menu.
     Close(SharedString),
+    /// "Close read conversations" from the Direct messages category's
+    /// menu (#1560): the rows with nothing unread, no draft, and not open.
+    CloseRead(Vec<SharedString>),
     /// "Create new category" from the plus menu, or "New category…" in a
     /// row's Move to menu, which moves that channel into it (#208).
     NewCategory { channel_id: Option<SharedString> },
@@ -1280,6 +1283,30 @@ impl SidebarView {
                     })
             },
         ];
+        if category.kind == CategoryKind::Direct {
+            let read: Vec<SharedString> = category
+                .rows
+                .iter()
+                .filter(|row| {
+                    matches!(
+                        row.kind,
+                        ChannelKind::Direct { .. } | ChannelKind::Group { .. }
+                    ) && !row.unread
+                        && row.mentions == 0
+                        && !self.model.drafted.contains(&row.id)
+                        && self.model.selected.as_ref() != Some(&row.id)
+                })
+                .map(|row| row.id.clone())
+                .collect();
+            items.push(
+                emit(
+                    "sidebar.category.close-read",
+                    t!("sidebar-close-read", count = read.len()),
+                    SidebarEvent::CloseRead(read.clone()),
+                )
+                .disabled(read.is_empty()),
+            );
+        }
         // As in the web app, the direct messages category can't be muted.
         if category.kind != CategoryKind::Direct {
             items.push(emit(

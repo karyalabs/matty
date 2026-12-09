@@ -476,6 +476,9 @@ pub struct MainWindow {
     /// "Mark all messages as read?" before Shift+Esc clears the team,
     /// and its "Don't ask me again" box.
     mark_all_dialog: DialogHandle,
+    /// "Close read conversations" asks first (#1560): these rows.
+    close_read_dialog: DialogHandle,
+    closing_read: Vec<SharedString>,
     mark_all_quiet: bool,
     /// Asks at sign-in whether to leave a status set by hand.
     reset_dialog: DialogHandle,
@@ -1703,6 +1706,11 @@ impl MainWindow {
                         return this.open_in_split(id.clone(), window, cx);
                     }
                     SidebarEvent::Close(id) => return this.close_direct(id.clone(), window, cx),
+                    SidebarEvent::CloseRead(ids) => {
+                        this.closing_read = ids.clone();
+                        this.close_read_dialog.open(window, cx);
+                        return cx.notify();
+                    }
                     SidebarEvent::NewCategory { channel_id } => {
                         let channel_id = channel_id.clone();
                         return this
@@ -2022,6 +2030,8 @@ impl MainWindow {
             flag,
             burn_dialog: DialogHandle::new(false),
             mark_all_dialog: DialogHandle::new(false),
+            close_read_dialog: DialogHandle::new(false),
+            closing_read: Vec::new(),
             mark_all_quiet: false,
             reset_dialog: DialogHandle::new(false),
             reset_from: crate::sidebar::Presence::Away,
@@ -7040,6 +7050,70 @@ impl MainWindow {
         })
     }
 
+    fn close_read_dialog(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        use crate::ui::alert_dialog::{alert_dialog, alert_dialog_action, alert_dialog_cancel};
+        use crate::ui::dialog::{dialog_description, dialog_title};
+        let theme = UiTheme::read(cx).clone();
+        let main = cx.entity().downgrade();
+        let title = crate::t!("close-read-title", count = self.closing_read.len());
+        let popup = dialog_popup("close-read.popup", title.clone(), cx)
+            .child(dialog_title("close-read.title", cx).child(title))
+            .child(
+                dialog_description("close-read.description", cx)
+                    .child(crate::t!("close-read-detail")),
+            )
+            .child(
+                div()
+                    .flex()
+                    .justify_end()
+                    .gap(theme.space(2.))
+                    .pt(theme.space(2.))
+                    .child(
+                        alert_dialog_cancel("close-read.cancel")
+                            .variant(ButtonVariant::Outline)
+                            .label(crate::t!("prefs-cancel")),
+                    )
+                    .child(
+                        alert_dialog_action("close-read.confirm")
+                            .label(crate::t!("close-read-confirm")),
+                    ),
+            );
+        alert_dialog(
+            "close-read.dialog",
+            &self.close_read_dialog,
+            popup,
+            window,
+            cx,
+        )
+        .on_ok(move |_, _, cx| {
+            main.update(cx, |this, cx| this.close_read(cx)).ok();
+            true
+        })
+    }
+
+    /// Closes the read conversations the dialog named, in one change to
+    /// the sidebar.
+    fn close_read(&mut self, cx: &mut Context<Self>) {
+        let ids = std::mem::take(&mut self.closing_read);
+        if ids.is_empty() {
+            return;
+        }
+        if let Some(live) = &self.live {
+            for id in &ids {
+                live.send(matty_sync::Command::CloseDirect {
+                    channel_id: id.to_string(),
+                });
+            }
+        }
+        let mut model = self.sidebar.read(cx).model().clone();
+        for id in &ids {
+            model.remove(id);
+        }
+        self.sidebar
+            .update(cx, |sidebar, cx| sidebar.set_model(model, cx));
+        cx.notify();
+    }
+
     fn go_online(&mut self, cx: &mut Context<Self>) {
         self.account.update(cx, |view, cx| {
             view.set_presence(crate::sidebar::Presence::Online, None, cx)
@@ -8706,6 +8780,7 @@ impl Render for MainWindow {
             .child(self.flag_dialog(window, cx))
             .child(self.burn_dialog(window, cx))
             .child(self.mark_all_dialog(window, cx))
+            .child(self.close_read_dialog(window, cx))
             .child(self.reset_status_dialog(window, cx))
             .child(self.crash_prompt.clone())
             .child(self.move_thread_dialog(window, cx))
