@@ -2509,7 +2509,18 @@ impl MainWindow {
                         RemoteImages::Ask => t!("prefs-remote-images-ask-hint"),
                     })
                     .control(select(&images, t!("prefs-remote-images"), &theme)),
-            );
+            )
+            .row({
+                let typing = t!("prefs-send-typing");
+                Row::new("preferences.send-typing", typing.clone())
+                    .description(t!("prefs-send-typing-detail"))
+                    .control(self.local_switch(
+                        "preferences.send-typing.switch",
+                        typing,
+                        self.settings.read(cx).get().send_typing,
+                        |s, v| s.send_typing = v,
+                    ))
+            });
         vec![reading, self.link_rules_group(cx), writing, privacy]
     }
 

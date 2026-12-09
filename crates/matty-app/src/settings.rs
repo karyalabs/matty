@@ -477,6 +477,9 @@ pub struct Settings {
     /// Notifications quote the message; off, they say only who wrote
     /// and where, for sharing a screen (#1600).
     pub notification_text: bool,
+    /// Others see when the user is typing; off, Matty sends no typing
+    /// events, while still showing other people's.
+    pub send_typing: bool,
     /// The composer shows its formatting row: strikethrough, link,
     /// heading, quote and lists (#219).
     pub format_bar: bool,
@@ -652,6 +655,7 @@ impl Default for Settings {
             secret_check: true,
             paused_summary: true,
             notification_text: true,
+            send_typing: true,
             check_spelling: true,
             spelling_language: None,
             dictionary: Vec::new(),
@@ -859,6 +863,7 @@ impl Settings {
         // Hidden for screen sharing here; another computer's file must not
         // show it again.
         self.notification_text = from.notification_text;
+        self.send_typing = from.send_typing;
     }
 
     /// Clamps values a hand-edited file could put out of range.

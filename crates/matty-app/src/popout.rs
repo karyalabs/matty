@@ -1647,6 +1647,12 @@ impl PopOutView {
             }
             ChannelEvent::Bookmark(ask) => return live.bookmark(ask),
             ChannelEvent::App(ask) => return live.run_app(ask),
+            // The user asked not to show others when they type.
+            ChannelEvent::Typing { .. }
+                if !SettingsStore::global(cx).read(cx).get().send_typing =>
+            {
+                return;
+            }
             _ => {}
         }
         let channel_id = channel.to_string();

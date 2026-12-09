@@ -1299,6 +1299,9 @@ impl MainWindow {
                     }
                 }
                 ChannelEvent::Typing { root } => {
+                    if !this.settings.read(cx).get().send_typing {
+                        return;
+                    }
                     if let (Some(live), Some(channel)) = (&this.live, &this.selected_channel) {
                         live.send(matty_sync::Command::Typing {
                             channel_id: channel.to_string(),
