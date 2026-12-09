@@ -205,6 +205,53 @@ pub fn time_apart(
     })
 }
 
+/// One clock among a channel's members (#1532): minutes since midnight
+/// there, how many share it, and whether it is night there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LocalTime {
+    pub minutes: u16,
+    pub people: usize,
+    pub late: bool,
+}
+
+/// `people`'s clocks at `at`, people grouped by their zone's offset (so
+/// Berlin and Paris are one), most people first. Bots and people with no
+/// zone are left out.
+pub fn local_times(people: &[UserProfile], at: jiff::Timestamp) -> Vec<LocalTime> {
+    let mut by_offset: Vec<(i32, LocalTime)> = Vec::new();
+    for person in people {
+        if person.tag == Some(AuthorTag::Bot) {
+            continue;
+        }
+        let Some(zone) = person
+            .time_zone
+            .as_deref()
+            .and_then(|zone| jiff::tz::TimeZone::get(zone).ok())
+        else {
+            continue;
+        };
+        let offset = zone.to_offset(at).seconds();
+        match by_offset.iter_mut().find(|(seen, _)| *seen == offset) {
+            Some((_, time)) => time.people += 1,
+            None => {
+                let there = at.to_zoned(zone);
+                by_offset.push((
+                    offset,
+                    LocalTime {
+                        minutes: there.hour() as u16 * 60 + there.minute() as u16,
+                        people: 1,
+                        late: crate::channel::late_hour(there.hour()),
+                    },
+                ));
+            }
+        }
+    }
+    by_offset.sort_by(|(a_offset, a), (b_offset, b)| {
+        b.people.cmp(&a.people).then(a_offset.cmp(b_offset))
+    });
+    by_offset.into_iter().map(|(_, time)| time).collect()
+}
+
 /// The zone this device is set to, by its IANA name.
 pub fn device_zone() -> Option<String> {
     jiff::tz::TimeZone::system().iana_name().map(str::to_owned)
@@ -1274,6 +1321,51 @@ pub fn profile_pane(
 mod tests {
     use super::*;
     use std::collections::HashMap;
+
+    #[test]
+    fn local_times_group_people_by_clock() {
+        let person = |zone: Option<&str>, tag| UserProfile {
+            attributes: None,
+            user_id: "u".into(),
+            username: "u".into(),
+            display_name: "u".into(),
+            position: None,
+            presence: crate::sidebar::Presence::Offline,
+            status: None,
+            time_zone: zone.map(Into::into),
+            tag,
+            email: None,
+            last_active: None,
+            full_name: None,
+            role: None,
+            own: false,
+        };
+        let people = [
+            person(Some("Europe/Berlin"), None),
+            person(Some("Europe/Paris"), None),
+            person(Some("Asia/Kolkata"), None),
+            person(Some("Asia/Kolkata"), Some(AuthorTag::Bot)),
+            person(None, None),
+        ];
+        // 12:00 UTC on a winter day: 13:00 in Berlin and Paris, 17:30 in
+        // Kolkata.
+        let at: jiff::Timestamp = "2026-12-09T12:00:00Z".parse().unwrap_or_default();
+        assert_eq!(
+            local_times(&people, at),
+            vec![
+                LocalTime {
+                    minutes: 13 * 60,
+                    people: 2,
+                    late: false
+                },
+                LocalTime {
+                    minutes: 17 * 60 + 30,
+                    people: 1,
+                    late: false
+                },
+            ]
+        );
+    }
 
     #[test]
     fn finding_messages_names_the_person_and_channel() {

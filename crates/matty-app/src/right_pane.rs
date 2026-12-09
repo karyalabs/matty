@@ -788,6 +788,8 @@ pub struct RightPaneView {
     content: Option<RightPaneContent>,
     /// Redraws revealed burn-on-read posts' countdowns.
     burn_ticker: crate::burn::Ticker,
+    /// Moves channel info's local times on each minute (#1532).
+    info_clock: Option<gpui_kit::Task<()>>,
     list: Entity<MessageListState>,
     composer: Entity<ComposerState>,
     /// The formatting row's text style menu over `composer`.
@@ -1630,6 +1632,7 @@ impl RightPaneView {
             chrome: Default::default(),
             menu_selection: String::new(),
             burn_ticker: Default::default(),
+            info_clock: None,
             expanded: false,
             composer_cap: px(320.),
             content: None,
@@ -2966,6 +2969,23 @@ impl RightPaneView {
         }
         if !matches!(content, Some(RightPaneContent::Saved(_))) {
             self.saved_done_tab = false;
+        }
+        if matches!(content, Some(RightPaneContent::ChannelInfo(_))) {
+            if self.info_clock.is_none() {
+                self.info_clock = Some(cx.spawn(async move |this, cx| {
+                    loop {
+                        let past = jiff::Timestamp::now().as_second().rem_euclid(60);
+                        cx.background_executor()
+                            .timer(std::time::Duration::from_secs((60 - past) as u64))
+                            .await;
+                        if this.update(cx, |_, cx| cx.notify()).is_err() {
+                            break;
+                        }
+                    }
+                }));
+            }
+        } else {
+            self.info_clock = None;
         }
         let rows = match &content {
             Some(RightPaneContent::Thread(thread)) => thread.replies.len() + THREAD_HEAD,
@@ -6500,7 +6520,83 @@ impl RightPaneView {
             })
             .child(about)
             .child(actions)
-            .when(!direct, |pane| pane.child(members))
+            .when(!direct, |pane| {
+                pane.children(Self::local_times(channel, cx)).child(members)
+            })
+    }
+
+    /// The members' clocks, grouped, when they are in more than one
+    /// (#1532); night-time ones dimmed with a moon. It counts only the
+    /// members loaded with a time zone, and says so when that is not all of
+    /// them.
+    fn local_times(channel: &ChannelModel, cx: &App) -> Option<gpui_kit::Div> {
+        let times = crate::profile::local_times(&channel.profiles, jiff::Timestamp::now());
+        if times.len() < 2 {
+            return None;
+        }
+        let theme = UiTheme::read(cx);
+        let clock = crate::settings::ClockFormat::current(cx);
+        let muted = theme.colors.muted_foreground;
+        let known: usize = times.iter().map(|time| time.people).sum();
+        let partial = known < channel.members;
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap(theme.space(1.5))
+                .child(
+                    div()
+                        .type_style(style::LABEL, theme)
+                        .text_color(muted)
+                        .child(t!("pane-local-times").to_uppercase()),
+                )
+                .child(div().flex().flex_wrap().gap(theme.space(1.5)).children(
+                    times.into_iter().map(|time| {
+                        let color = if time.late {
+                            muted
+                        } else {
+                            theme.colors.foreground
+                        };
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(theme.space(1.))
+                            .px(theme.space(2.))
+                            .py(theme.space(0.5))
+                            .rounded(theme.radius.md)
+                            .border_1()
+                            .border_color(theme.colors.border)
+                            .type_style(style::META, theme)
+                            .text_color(color)
+                            .child(
+                                lucide(if time.late {
+                                    LucideIcon::Moon
+                                } else {
+                                    LucideIcon::Sun
+                                })
+                                .size(scaled(theme, metrics::ICON_TINY))
+                                .text_color(muted),
+                            )
+                            .child(t!(
+                                "pane-local-time",
+                                time = clock.format(time.minutes),
+                                count = time.people
+                            ))
+                    }),
+                ))
+                .when(partial, |block| {
+                    block.child(
+                        div()
+                            .type_style(style::META, theme)
+                            .text_color(muted)
+                            .child(t!(
+                                "pane-local-times-partial",
+                                known = known,
+                                count = channel.members
+                            )),
+                    )
+                }),
+        )
     }
 
     /// One member: avatar with presence, name and handle, opening the

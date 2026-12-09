@@ -9361,7 +9361,7 @@ const LATE_FROM: i8 = 22;
 const LATE_UNTIL: i8 = 6;
 
 /// Whether `hour` (0 to 23) is late at night.
-fn late_hour(hour: i8) -> bool {
+pub(crate) fn late_hour(hour: i8) -> bool {
     !(LATE_UNTIL..LATE_FROM).contains(&hour)
 }
 
