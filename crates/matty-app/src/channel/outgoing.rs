@@ -134,6 +134,106 @@ fn groups_to_ask_about(
     })
 }
 
+/// Whom sending `text` reaches (#1531), for the line above the composer:
+/// everyone for `@all` or `@channel`, those online for `@here`, a user
+/// group with its size, and each other person by name where `people`
+/// knows them, else as written. Mentions moderation turned off, and the
+/// viewer's own mention, reach nobody and are left out.
+pub(super) fn reach(
+    text: &str,
+    members: usize,
+    rights: (bool, bool),
+    people: &[crate::profile::UserProfile],
+    groups: &[matty_api::models::Group],
+    me: &str,
+) -> Vec<Reach> {
+    let (no_channel_mentions, no_group_mentions) = rights;
+    let mut reached: Vec<Reach> = Vec::new();
+    let mut push = |item: Reach| {
+        if !reached.contains(&item) {
+            reached.push(item);
+        }
+    };
+    for handle in mentioned_handles(text) {
+        match handle.as_str() {
+            "all" | "channel" if !no_channel_mentions => push(Reach::Everyone(members)),
+            "here" if !no_channel_mentions => push(Reach::Online),
+            "all" | "channel" | "here" => {}
+            _ if handle.eq_ignore_ascii_case(me) => {}
+            _ => {
+                if let Some(group) = groups
+                    .iter()
+                    .find(|group| group.name.eq_ignore_ascii_case(&handle))
+                {
+                    if !no_group_mentions {
+                        push(Reach::Group {
+                            name: group.name.clone(),
+                            members: usize::try_from(group.member_count).unwrap_or(0),
+                        });
+                    }
+                    continue;
+                }
+                let name = people
+                    .iter()
+                    .find(|person| person.username.eq_ignore_ascii_case(&handle))
+                    .map_or_else(
+                        || format!("@{handle}"),
+                        |person| person.display_name.to_string(),
+                    );
+                push(Reach::Person(name));
+            }
+        }
+    }
+    // The widest reach leads: it is the one worth a second look.
+    reached.sort_by_key(|item| match item {
+        Reach::Everyone(_) => 0,
+        Reach::Online => 1,
+        Reach::Group { .. } => 2,
+        Reach::Person(_) => 3,
+    });
+    reached
+}
+
+/// One kind of recipient in [`reach`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Reach {
+    Everyone(usize),
+    Online,
+    Group { name: String, members: usize },
+    Person(String),
+}
+
+impl Reach {
+    fn label(&self) -> String {
+        use crate::t;
+        match self {
+            Self::Everyone(count) => t!("chan-reach-everyone", count = *count).to_string(),
+            Self::Online => t!("chan-reach-online").to_string(),
+            Self::Group { name, members } => {
+                t!("chan-reach-group", name = name.clone(), count = *members).to_string()
+            }
+            Self::Person(name) => name.clone(),
+        }
+    }
+}
+
+/// The most recipients the line names before "and N more".
+const REACH_NAMED: usize = 4;
+
+/// "Notifies Ada Lovelace, @backend (14 people)", or `None` when the
+/// draft mentions nobody.
+pub(super) fn reach_line(reached: &[Reach]) -> Option<SharedString> {
+    use crate::t;
+    if reached.is_empty() {
+        return None;
+    }
+    let mut who: Vec<String> = reached.iter().take(REACH_NAMED).map(Reach::label).collect();
+    if reached.len() > REACH_NAMED {
+        who.push(t!("chan-reach-more", count = reached.len() - REACH_NAMED).to_string());
+    }
+    Some(t!("chan-reach", who = who.join(", ")))
+}
+
 /// What sending an urgent post with persistent notifications needs first,
 /// as the web app checks it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -824,6 +924,60 @@ impl ChannelView {
 
     /// "Message scheduled for …" or "2 scheduled messages in this channel"
     /// above the composer, with See all.
+    /// Who sending the draft notifies, above the composer of a channel
+    /// (#1531).
+    pub(super) fn reach_hint(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        use crate::style::{self, TypeStyleExt as _, metrics, scaled};
+        use gpui_icons::{LucideIcon, lucide};
+        use gpui_kit::{IntoElement as _, ParentElement as _, Styled as _, div};
+        let channel = self.model.as_ref()?;
+        if !matches!(
+            channel.kind,
+            super::ChannelKind::Public | super::ChannelKind::Private
+        ) || self.draft_len == 0
+        {
+            return None;
+        }
+        let text = self.composer.read(cx).value(cx);
+        if !text.contains('@') {
+            return None;
+        }
+        let me = channel
+            .posts
+            .first()
+            .map(|post| post.own_mentions.username.to_string())
+            .unwrap_or_default();
+        let reached = reach(
+            &text,
+            channel.members,
+            (
+                channel.rights.no_channel_mentions,
+                channel.rights.no_group_mentions,
+            ),
+            &channel.profiles,
+            crate::user_groups::UserGroups::read(cx),
+            &me,
+        );
+        let line = reach_line(&reached)?;
+        let theme = crate::ui::UiTheme::read(cx);
+        Some(
+            div()
+                .pb(theme.space(1.5))
+                .flex()
+                .items_center()
+                .gap(theme.space(1.5))
+                .type_style(style::META, theme)
+                .text_color(theme.colors.muted_foreground)
+                .child(
+                    lucide(LucideIcon::Bell)
+                        .size(scaled(theme, metrics::ICON_TINY))
+                        .text_color(theme.colors.muted_foreground),
+                )
+                .child(div().min_w_0().truncate().child(line))
+                .into_any_element(),
+        )
+    }
+
     pub(super) fn scheduled_hint(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let channel_id = self.model.as_ref()?.id.clone();
         let view = cx.entity().downgrade();
@@ -968,6 +1122,57 @@ mod tests {
         assert!(!mentions_channel_wide("mail ada@all.example"));
         assert!(!mentions_channel_wide("run `@channel` here"));
         assert!(!mentions_channel_wide("```\n@all\n```"));
+    }
+
+    #[test]
+    fn reach_names_whom_the_draft_notifies() {
+        let ada = crate::profile::UserProfile {
+            attributes: None,
+            user_id: "u1".into(),
+            username: "ada".into(),
+            display_name: "Ada Lovelace".into(),
+            position: None,
+            presence: crate::sidebar::Presence::Offline,
+            status: None,
+            time_zone: None,
+            tag: None,
+            email: None,
+            last_active: None,
+            full_name: None,
+            role: None,
+            own: false,
+        };
+        let backend = matty_api::models::Group {
+            name: "backend".into(),
+            member_count: 14,
+            allow_reference: true,
+            ..Default::default()
+        };
+        let people = [ada];
+        let groups = [backend];
+        let reached = |text: &str, rights| reach(text, 24, rights, &people, &groups, "me");
+        assert_eq!(
+            reached("@ada and @Backend, @sam. @me `@here` @ada", (false, false)),
+            vec![
+                Reach::Group {
+                    name: "backend".into(),
+                    members: 14
+                },
+                Reach::Person("Ada Lovelace".into()),
+                Reach::Person("@sam".into()),
+            ]
+        );
+        assert_eq!(
+            reached("@channel @all @here", (false, false)),
+            vec![Reach::Everyone(24), Reach::Online]
+        );
+        assert_eq!(reached("@channel @backend", (true, true)), vec![]);
+        assert_eq!(reach_line(&[]), None);
+        let many: Vec<Reach> = (0..6).map(|i| Reach::Person(format!("p{i}"))).collect();
+        assert_eq!(
+            reach_line(&many).as_deref(),
+            Some("Notifies p0, p1, p2, p3, 2 more")
+        );
     }
 
     #[test]

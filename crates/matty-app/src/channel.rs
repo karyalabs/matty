@@ -8688,6 +8688,7 @@ impl ChannelView {
             .px(scaled(&theme, metrics::GUTTER))
             .pt(theme.space(1.))
             .children(self.scheduled_hint(cx))
+            .children(self.reach_hint(cx))
             .children(self.priority_tag(cx))
             .children(self.burn_tag(cx))
             .children(link_preview)
