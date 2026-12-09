@@ -242,3 +242,12 @@ pane-copy-thread-unloaded = { $count ->
     [one] (1 earlier reply not loaded)
    *[other] ({ $count } earlier replies not loaded)
 }
+pane-mentions-to-do = To answer ({ $count })
+pane-mentions-done = Handled ({ $count })
+pane-mentions-mark-done = Handled
+pane-mentions-mark-done-label = Mark { $author }'s mention as handled
+pane-mentions-undo-done-label = Move { $author }'s mention back to To answer
+pane-mentions-to-do-empty = All caught up
+pane-mentions-to-do-empty-detail = Every mention here is marked handled.
+pane-mentions-done-empty = Nothing handled yet
+pane-mentions-done-empty-detail = Mark a mention as handled and it moves here.

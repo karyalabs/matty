@@ -888,6 +888,8 @@ pub struct RightPaneView {
     list_filter_for: Option<SharedString>,
     /// Saved messages shows the ones marked done (#1529).
     saved_done_tab: bool,
+    /// Recent mentions shows those marked handled (#1638).
+    mentions_done_tab: bool,
     /// Each listed post's lowercased searchable text, by post id, made once
     /// per listing rather than every frame.
     listed_text: std::collections::HashMap<SharedString, String>,
@@ -1792,6 +1794,7 @@ impl RightPaneView {
             clear_list_filter: false,
             list_filter_for: None,
             saved_done_tab: false,
+            mentions_done_tab: false,
             listed_text: std::collections::HashMap::new(),
             history_changes: std::collections::HashMap::new(),
             managing_members: None,
@@ -3142,6 +3145,9 @@ impl RightPaneView {
         }
         if !matches!(content, Some(RightPaneContent::Saved(_))) {
             self.saved_done_tab = false;
+        }
+        if !matches!(content, Some(RightPaneContent::Mentions(_))) {
+            self.mentions_done_tab = false;
         }
         if matches!(content, Some(RightPaneContent::ChannelInfo(_))) {
             if self.info_clock.is_none() {
@@ -6277,8 +6283,12 @@ impl RightPaneView {
                 let (jump_channel, jump_post) = (item.channel_id.clone(), item.post.id.clone());
                 let jump_view = view.clone();
                 let saved = id == "right-pane.saved";
-                let mark = (saved && crate::saved_done::editable(cx))
-                    .then(|| Self::saved_mark(id, &item.post.id, cx));
+                let mark = if id == "right-pane.mentions" {
+                    crate::saved_done::editable(cx).then(|| Self::mention_mark(id, &item.post, cx))
+                } else {
+                    (saved && crate::saved_done::editable(cx))
+                        .then(|| Self::saved_mark(id, &item.post.id, cx))
+                };
                 let note_key = crate::user_notes::saved_key(&item.post.id);
                 let note = saved
                     .then(|| crate::user_notes::note(&note_key, cx))
@@ -6630,6 +6640,84 @@ impl RightPaneView {
             t!("pane-saved-mark-done")
         })
         .on_click(move |_, _, cx| crate::saved_done::set(std::slice::from_ref(&post), !done, cx))
+    }
+
+    /// Handled, or Undo on the Handled tab, beside a mention's Jump
+    /// (#1638). Its label names whose message it is, as every row has one.
+    fn mention_mark(id: &str, post: &crate::channel::Post, cx: &App) -> Button {
+        let done = crate::saved_done::mention_done(&post.id, cx);
+        let post_id = post.id.to_string();
+        Button::new(gpui_kit::ElementId::Name(
+            format!("{id}.{}.done", post.id).into(),
+        ))
+        .variant(ButtonVariant::Link)
+        .size(ButtonSize::Xs)
+        .label(if done {
+            t!("pane-saved-undo-done")
+        } else {
+            t!("pane-mentions-mark-done")
+        })
+        .aria_label(if done {
+            t!(
+                "pane-mentions-undo-done-label",
+                author = post.author.to_string()
+            )
+        } else {
+            t!(
+                "pane-mentions-mark-done-label",
+                author = post.author.to_string()
+            )
+        })
+        .on_click(move |_, _, cx| {
+            crate::saved_done::set_mentions(std::slice::from_ref(&post_id), !done, cx)
+        })
+    }
+
+    /// To answer and Handled in Recent mentions (#1638).
+    fn mention_tabs(
+        &self,
+        done_tab: bool,
+        (to_do, done): (usize, usize),
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let theme = UiTheme::read(cx);
+        let view = cx.entity().downgrade();
+        let tabs = crate::ui::toggle_group::ToggleGroup::new("right-pane.mentions.tabs")
+            .aria_label(t!("pane-mentions"))
+            .segmented(true)
+            .value([SharedString::from(if done_tab { "done" } else { "to-do" })])
+            .item(
+                crate::ui::toggle_group::ToggleGroupItem::new(
+                    "right-pane.mentions.tabs.to-do",
+                    "to-do",
+                )
+                .aria_label(t!("pane-mentions-to-do", count = to_do))
+                .child(t!("pane-mentions-to-do", count = to_do)),
+            )
+            .item(
+                crate::ui::toggle_group::ToggleGroupItem::new(
+                    "right-pane.mentions.tabs.done",
+                    "done",
+                )
+                .aria_label(t!("pane-mentions-done", count = done))
+                .child(t!("pane-mentions-done", count = done)),
+            )
+            .on_change(move |next, _, cx| {
+                let Some(value) = next.first() else {
+                    return;
+                };
+                let done = value.as_ref() == "done";
+                view.update(cx, |pane, cx| {
+                    pane.mentions_done_tab = done;
+                    cx.notify();
+                })
+                .ok();
+            });
+        div()
+            .px(theme.space(4.))
+            .pt(theme.space(2.))
+            .pb(theme.space(1.))
+            .child(tabs)
     }
 
     /// This team or All teams, as the web app's search offers someone on
@@ -8286,7 +8374,14 @@ impl Render for RightPaneView {
                     })
             }
             Some(RightPaneContent::Mentions(posts)) => {
-                let (shown, filtered) = self.filtered_mentions(&posts, cx);
+                let (done, to_do): (Vec<ListedPost>, Vec<ListedPost>) = posts
+                    .iter()
+                    .cloned()
+                    .partition(|item| crate::saved_done::mention_done(&item.post.id, cx));
+                let done_tab = self.mentions_done_tab;
+                let counts = (to_do.len(), done.len());
+                let tab = if done_tab { done } else { to_do };
+                let (shown, filtered) = self.filtered_mentions(&tab, cx);
                 let empty = if filtered {
                     (
                         LucideIcon::Funnel,
@@ -8300,7 +8395,26 @@ impl Render for RightPaneView {
                         t!("pane-mentions-empty-detail"),
                     )
                 };
+                let empty = if posts.is_empty() || filtered {
+                    empty
+                } else if done_tab {
+                    (
+                        LucideIcon::CircleCheck,
+                        t!("pane-mentions-done-empty"),
+                        t!("pane-mentions-done-empty-detail"),
+                    )
+                } else {
+                    (
+                        LucideIcon::CircleCheck,
+                        t!("pane-mentions-to-do-empty"),
+                        t!("pane-mentions-to-do-empty-detail"),
+                    )
+                };
+                let marking = crate::saved_done::editable(cx);
                 root.child(self.chromed_header(window, t!("pane-mentions"), None, cx))
+                    .when(!posts.is_empty() && marking, |root| {
+                        root.child(self.mention_tabs(done_tab, counts, cx))
+                    })
                     .when(!posts.is_empty(), |root| {
                         root.child(self.mention_filters(cx))
                     })
