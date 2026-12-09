@@ -751,6 +751,7 @@ pub(crate) fn delete_popup(
     place: &str,
     replies: usize,
     remote: Option<Remote>,
+    mine: bool,
     cx: &App,
 ) -> impl IntoElement + use<> {
     let theme = UiTheme::read(cx).clone();
@@ -769,7 +770,11 @@ pub(crate) fn delete_popup(
             delete_description(
                 place,
                 replies,
-                SettingsStore::global(cx).read(cx).get().undo_delete,
+                if crate::held_deletes::waits(mine, cx) {
+                    SettingsStore::global(cx).read(cx).get().undo_delete
+                } else {
+                    0
+                },
             ),
             t!("chan-delete"),
         )
@@ -6332,7 +6337,12 @@ impl ChannelView {
                         .find(|post| &post.id == id)?,
                 )
             });
-            delete_popup("post.delete", unsent, &channel, replies, remote, cx)
+            let mine = self.deleting.as_ref().is_some_and(|id| {
+                self.model
+                    .as_ref()
+                    .is_some_and(|model| model.posts.iter().any(|post| &post.id == id && post.mine))
+            });
+            delete_popup("post.delete", unsent, &channel, replies, remote, mine, cx)
         };
         let view = cx.entity().downgrade();
         alert_dialog_with("post.delete", &self.delete, popup, window, cx).on_ok(

@@ -65,12 +65,13 @@ pub fn keep(post: &str, cx: &mut App) {
     );
 }
 
-/// Delete now: no more waiting.
+/// Delete now: the hold ends at once, and stays on disk until the
+/// server has it, as any held delete does.
 pub fn delete_now(post: &str, cx: &mut App) {
-    keep(post, cx);
     send(
-        matty_sync::Command::DeletePost {
+        matty_sync::Command::HoldDelete {
             post_id: post.to_string(),
+            seconds: 0,
         },
         cx,
     );

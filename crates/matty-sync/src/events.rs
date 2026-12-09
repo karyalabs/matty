@@ -91,6 +91,11 @@ pub(crate) fn apply(
             touch_posts(&post, dirty);
         }
         WsEvent::PostDeleted(post) => {
+            // Deleted elsewhere while its delete was held here: nothing
+            // is left to send (#1542).
+            if matty_store::outbox::release_delete(conn, &post.id)? {
+                crate::engine::publish_held_deletes(conn, dirty)?;
+            }
             let Some(stored) = posts::post(conn, &post.id)? else {
                 return Ok(());
             };

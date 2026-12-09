@@ -9,8 +9,7 @@ use std::rc::Rc;
 use gpui_icons::LucideIcon;
 use gpui_kit::{
     AnyElement, App, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    Pixels, Point, SharedString, StatefulInteractiveElement as _, Styled as _, WeakEntity, Window,
-    div, prelude::FluentBuilder as _,
+    Pixels, Point, SharedString, Styled as _, WeakEntity, Window, div, prelude::FluentBuilder as _,
 };
 
 use crate::channel::{
@@ -418,19 +417,29 @@ pub(crate) fn post_message<H: PostHost>(
         ));
     }
     if held {
-        row = row.child(deleting_bar::<H>(&id, &theme));
+        row = row.child(deleting_bar::<H>(&id, &post.body, &theme));
     }
     row
 }
 
 /// "Deleting… Undo · Delete now" under a post whose delete waits (#1542).
-fn deleting_bar<H: PostHost>(id: &SharedString, theme: &UiTheme) -> AnyElement {
-    let button = |part: &str, label: SharedString, now: bool| {
+fn deleting_bar<H: PostHost>(id: &SharedString, body: &str, theme: &UiTheme) -> AnyElement {
+    // Spoken names say which message, as two may wait at once.
+    let excerpt: String = {
+        let line = body.lines().next().unwrap_or_default();
+        let mut short: String = line.chars().take(40).collect();
+        if line.chars().count() > 40 {
+            short.push('…');
+        }
+        short
+    };
+    let button = |part: &str, label: SharedString, spoken: SharedString, now: bool| {
         let post = id.clone();
         Button::new(element_id::<H>(id, part))
             .variant(ButtonVariant::Link)
             .size(ButtonSize::Sm)
             .label(label)
+            .aria_label(spoken)
             .on_click(move |_, _, cx| {
                 // The row under it opens the thread on a click.
                 cx.stop_propagation();
@@ -442,17 +451,24 @@ fn deleting_bar<H: PostHost>(id: &SharedString, theme: &UiTheme) -> AnyElement {
             })
     };
     div()
-        .id(element_id::<H>(id, "deleting"))
-        .role(gpui_kit::Role::Status)
-        .aria_label(t!("chan-deleting"))
         .flex()
         .items_center()
         .gap(theme.space(2.))
         .type_style(style::META, theme)
         .text_color(theme.colors.muted_foreground)
         .child(t!("chan-deleting"))
-        .child(button("deleting.undo", t!("chan-deleting-undo"), false))
-        .child(button("deleting.now", t!("chan-deleting-now"), true))
+        .child(button(
+            "deleting.undo",
+            t!("chan-deleting-undo"),
+            t!("chan-deleting-undo-label", text = excerpt.clone()),
+            false,
+        ))
+        .child(button(
+            "deleting.now",
+            t!("chan-deleting-now"),
+            t!("chan-deleting-now-label", text = excerpt.clone()),
+            true,
+        ))
         .into_any_element()
 }
 

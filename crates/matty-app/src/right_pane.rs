@@ -2723,7 +2723,12 @@ impl RightPaneView {
             .discarding
             .as_ref()
             .and_then(|id| crate::channel::Remote::of(self.reply_post(id)?));
-        let popup = delete_popup("thread.discard", unsent, &place, 0, remote, cx);
+        let mine = self
+            .discarding
+            .as_ref()
+            .and_then(|id| self.reply_post(id))
+            .is_some_and(|post| post.mine);
+        let popup = delete_popup("thread.discard", unsent, &place, 0, remote, mine, cx);
         let view = cx.entity().downgrade();
         alert_dialog("thread.discard", &self.discard, popup, window, cx).on_ok(move |_, _, cx| {
             view.update(cx, |this, cx| {

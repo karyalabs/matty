@@ -2582,16 +2582,13 @@ impl Engine {
                     }
                     // A held delete is one the user asked for: it goes
                     // before the session ends, not under the next (#1542).
+                    // Each hold ends only when its delete went through, so
+                    // one that fails waits for this user's next sign in
+                    // (the store is the user's own).
                     let held: Vec<String> = queue::held_deletes(&tx)?
                         .into_iter()
                         .map(|(post_id, _)| post_id)
                         .collect();
-                    for post_id in &held {
-                        queue::release_delete(&tx, post_id)?;
-                    }
-                    if !held.is_empty() {
-                        held_deletes_changed = true;
-                    }
                     match self.session.take() {
                         Some(old) => {
                             old.load.abort();
@@ -2601,8 +2598,13 @@ impl Engine {
                             let loaded = self.loaded.clone();
                             matty_api::rt::spawn(async move {
                                 for post_id in held {
-                                    if let Err(error) = client.delete_post(&post_id).await {
-                                        tracing::warn!(%error, "a held delete failed at sign out");
+                                    match client.delete_post(&post_id).await {
+                                        Ok(()) => {
+                                            let _ = loaded.send(Loaded::Deleted { post_id });
+                                        }
+                                        Err(error) => {
+                                            tracing::warn!(%error, "a held delete failed at sign out");
+                                        }
                                     }
                                 }
                                 if let Err(error) = client.logout().await {
@@ -4610,12 +4612,29 @@ impl Engine {
             return Ok(());
         }
         let now = posts::now_ms();
+        let mut next_due: Option<i64> = None;
         for (post_id, due) in queue::held_deletes(self.store.conn())? {
-            if due <= now && self.deleting.insert(post_id.clone()) {
+            if due > now {
+                // Held before a restart, or the clock moved: its own wake
+                // may be gone, so one wake covers the soonest.
+                next_due = Some(next_due.map_or(due, |next| next.min(due)));
+            } else if self.deleting.insert(post_id.clone()) {
                 self.write(Write::Delete { post_id }, dirty);
             }
         }
+        if let Some(due) = next_due {
+            self.wake_for_deletes(u64::try_from(due - now).unwrap_or(0));
+        }
         Ok(())
+    }
+
+    /// Looks at the held deletes again after `millis`.
+    fn wake_for_deletes(&self, millis: u64) {
+        let loaded = self.loaded.clone();
+        matty_api::rt::spawn(async move {
+            matty_api::rt::sleep(std::time::Duration::from_millis(millis)).await;
+            let _ = loaded.send(Loaded::DeleteDue);
+        });
     }
 
     fn write(&self, write: Write, dirty: &mut Dirty) {
@@ -5166,6 +5185,8 @@ impl Engine {
                     self.drain(&channel_id, dirty)?;
                 }
                 self.send_held_deletes(dirty)?;
+                // Holds from an earlier run show as held from the start.
+                publish_held_deletes(self.store.conn(), dirty)?;
                 dirty.direct.push(ChangeSet::Connection(Connection::Loaded));
                 if self
                     .session
@@ -5968,9 +5989,13 @@ impl Engine {
                 // A held delete the server refused is not tried again; one
                 // that did not reach it waits for the next connection
                 // (#1542).
-                if action == "delete" && self.deleting.remove(&target) && error.is_some() {
-                    queue::release_delete(self.store.conn(), &target)?;
-                    publish_held_deletes(self.store.conn(), dirty)?;
+                if action == "delete" && self.deleting.remove(&target) {
+                    if error.is_some() {
+                        queue::release_delete(self.store.conn(), &target)?;
+                        publish_held_deletes(self.store.conn(), dirty)?;
+                    } else {
+                        self.wake_for_deletes(15_000);
+                    }
                 }
                 // An edit or delete the view already showed goes back to
                 // what the cache holds.
@@ -7258,7 +7283,7 @@ fn in_flight(sending: &std::collections::HashMap<String, String>, pending_post_i
 }
 
 /// Tells the app which posts wait on a held delete (#1542).
-fn publish_held_deletes(conn: &Db, dirty: &mut Dirty) -> Result<(), StoreError> {
+pub(crate) fn publish_held_deletes(conn: &Db, dirty: &mut Dirty) -> Result<(), StoreError> {
     let held: Vec<String> = queue::held_deletes(conn)?
         .into_iter()
         .map(|(post_id, _)| post_id)
