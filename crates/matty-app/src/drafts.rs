@@ -51,6 +51,8 @@ pub enum DraftsEvent {
     Delete(Draft),
     /// Pick another channel for the draft (#1588).
     Move(Draft),
+    /// Copied the draft's Markdown to the clipboard (#1599).
+    Copied,
     /// Schedule the draft for `at` (ms); the view already removed it.
     Schedule { draft: Draft, at: i64 },
 }
@@ -371,6 +373,7 @@ impl DraftsView {
             draft.clone(),
             draft.clone(),
         );
+        let copy = draft.body.clone();
         // A reply belongs to its thread.
         let can_move = draft.thread_root.is_none();
         let can_schedule = crate::priority::Features::read(cx).scheduled;
@@ -455,6 +458,21 @@ impl DraftsView {
                             .flex()
                             .items_center()
                             .gap(theme.space(2.))
+                            .child(
+                                action(
+                                    format!("drafts.{index}.copy"),
+                                    t!("drafts-copy"),
+                                    ButtonVariant::Ghost,
+                                )
+                                .on_click(cx.listener(
+                                    move |_, _, _, cx| {
+                                        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
+                                            copy.to_string(),
+                                        ));
+                                        cx.emit(DraftsEvent::Copied)
+                                    },
+                                )),
+                            )
                             .when(can_move, |row| {
                                 row.child(
                                     action(

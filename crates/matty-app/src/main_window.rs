@@ -1018,6 +1018,14 @@ impl MainWindow {
                     DraftsEvent::Schedule { draft, at } => {
                         this.schedule_draft(draft, *at, window, cx)
                     }
+                    DraftsEvent::Copied => this.toasts.update(cx, |toasts, cx| {
+                        toasts.push(
+                            "copy-draft",
+                            Notice::new(crate::t!("drafts-copied"))
+                                .timeout(std::time::Duration::from_secs(4)),
+                            cx,
+                        );
+                    }),
                 }
             },
         )
