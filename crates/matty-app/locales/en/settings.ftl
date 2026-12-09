@@ -469,6 +469,12 @@ prefs-transfer-save = Save to file…
 prefs-transfer-open = Open file…
 prefs-transfer-done = Settings opened. Your servers, windows and folders stayed as they were.
 prefs-transfer-not-settings = That file isn't a Matty settings file.
+# Names the user gave sidebar rows for themselves (#1593).
+prefs-aliases = Names you gave
+prefs-aliases-none = Right-click a channel or conversation in the sidebar and choose Rename for me… to give it a name only you see.
+prefs-aliases-detail = Only you see these names, in the sidebar and the quick switcher. Remove one to see the real name again.
+prefs-aliases-tag = { $alias } ({ $name })
+prefs-aliases-gone = { $alias } (a channel you're no longer in)
 prefs-reset = Reset
 prefs-reset-appearance = Reset appearance to defaults
 prefs-reset-appearance-detail = The theme, fonts and text size. Your saved themes stay.

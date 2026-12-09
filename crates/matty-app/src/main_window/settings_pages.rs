@@ -1267,6 +1267,62 @@ impl MainWindow {
             .row(row)
     }
 
+    /// The names the user gave sidebar rows for themselves (#1593), each
+    /// with the real name and a way to drop it; a row the user is no
+    /// longer in says so.
+    fn aliases_group(&self, cx: &mut Context<Self>) -> Group {
+        let theme = UiTheme::read(cx).clone();
+        let view = cx.entity().downgrade();
+        let mut aliases: Vec<(String, SharedString)> = crate::user_notes::aliases(cx)
+            .into_iter()
+            .map(|(id, alias)| {
+                let real = self
+                    .live
+                    .as_ref()
+                    .and_then(|live| live.row(&id))
+                    .map(|row| row.name.to_string());
+                let label = match real {
+                    Some(name) => t!("prefs-aliases-tag", alias = alias.to_string(), name = name),
+                    None => t!("prefs-aliases-gone", alias = alias.to_string()),
+                };
+                (id, label)
+            })
+            .collect();
+        aliases.sort_by_key(|a| a.1.to_lowercase());
+        let label = t!("prefs-aliases");
+        let mut row =
+            Row::new("preferences.aliases", label.clone()).description(if aliases.is_empty() {
+                t!("prefs-aliases-none")
+            } else {
+                t!("prefs-aliases-detail")
+            });
+        if !aliases.is_empty() {
+            let tags = aliases.into_iter().map(|(id, name)| {
+                let view = view.clone();
+                let tag_id: SharedString = format!("preferences.aliases.{id}").into();
+                div()
+                    .debug_selector({
+                        let tag_id = tag_id.clone();
+                        move || tag_id.to_string()
+                    })
+                    .child(Tag::new(tag_id, name).on_remove(move |_, _, cx| {
+                        crate::user_notes::set(&crate::user_notes::alias_key(&id), "", cx);
+                        view.update(cx, |_, cx| cx.notify()).ok();
+                    }))
+            });
+            row = row.stacked().control(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(theme.space(1.5))
+                    .children(tags),
+            );
+        }
+        Group::new("preferences.aliases", label).synced().row(row)
+    }
+
     /// Adds what the muted-words field holds, split at commas (#1493).
     pub(super) fn add_muted_words(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let typed = self.muted_words.read(cx).value().to_string();
@@ -4189,7 +4245,11 @@ impl MainWindow {
                         |s, v| s.reduce_motion = v,
                     )),
             );
-        vec![light_dark, style, customise, text, motion]
+        let mut groups = vec![light_dark, style, customise, text, motion];
+        if crate::user_notes::editable(cx) {
+            groups.push(self.aliases_group(cx));
+        }
+        groups
     }
 
     /// A saved style's ⋯ menu: Rename… and Delete….
