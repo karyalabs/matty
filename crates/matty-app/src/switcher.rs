@@ -220,6 +220,14 @@ impl Switcher {
         })
     }
 
+    fn in_shown_team(&self, id: &SharedString) -> bool {
+        self.model
+            .categories
+            .iter()
+            .flat_map(|category| category.rows.iter())
+            .any(|row| row.id == *id)
+    }
+
     /// Ctrl/Cmd+Enter (#1559): the highlighted channel opens in a new
     /// window. A row that is not a channel here, such as another team or
     /// server, a search or a link, does what Enter does.
@@ -236,8 +244,12 @@ impl Switcher {
             return;
         }
         self.handle.close(window, cx);
+        // A window of its own shows the shown team's channels; another
+        // team's opens as Enter opens it, switching team first.
         let event = match self.event_for(&value) {
-            Some(SwitcherEvent::Open(id)) => Some(SwitcherEvent::PopOut(id)),
+            Some(SwitcherEvent::Open(id)) if self.in_shown_team(&id) => {
+                Some(SwitcherEvent::PopOut(id))
+            }
             other => other,
         };
         if let Some(event) = event {

@@ -23,6 +23,7 @@ notice-id-copied = Channel ID copied
 notice-no-own-message = You haven't posted in this channel
 notice-no-own-message-loaded = None of your messages are loaded here yet. Scroll up to load older ones.
 notice-no-new-messages = No new messages line in this channel
+notice-read-to-here-load = Newer messages aren't loaded yet. Scroll down to them first.
 notice-quote-copied = Quote copied
 notice-version-restored = Message restored
 notice-undo = Undo

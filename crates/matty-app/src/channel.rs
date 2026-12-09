@@ -3529,9 +3529,10 @@ impl ChannelView {
     }
 
     /// "Mark as read up to here" (#1555): the channel is unread from the
-    /// next message on, so a backlog can be read in parts. The next one is
-    /// a root, as the server counts unreads by roots under collapsed
-    /// threads; with none after it, the whole channel is read.
+    /// next message on, so a backlog can be read in parts; with none after
+    /// it, the whole channel is read. Under collapsed threads the
+    /// transcript holds roots alone, which is what the server counts
+    /// there; without them it counts replies too, and so does this.
     fn read_up_to(&mut self, post: &str, cx: &mut Context<Self>) {
         let Some(model) = self.model.as_ref() else {
             return;
@@ -3542,15 +3543,15 @@ impl ChannelView {
             .skip_while(|candidate| candidate.id != post)
             .skip(1)
             .find(|candidate| {
-                candidate.root_id.is_empty()
-                    && candidate.kind == PostKind::Regular
-                    && candidate.status == PostStatus::Sent
+                candidate.kind == PostKind::Regular && candidate.status == PostStatus::Sent
             })
             .map(|candidate| candidate.id.clone());
         match next {
             Some(next) => cx.emit(ChannelEvent::MarkUnread(next)),
             None if self.history.at_end => cx.emit(ChannelEvent::MarkRead),
-            None => {}
+            // Newer messages exist but are not loaded: which one comes
+            // next is not known here.
+            None => cx.emit(ChannelEvent::Notice(t!("notice-read-to-here-load"))),
         }
     }
 
@@ -12223,7 +12224,9 @@ pub(crate) fn selection_search(selected: &str) -> Option<(String, String)> {
     } else {
         text.clone()
     };
-    let query = if text.contains(' ') {
+    // A phrase, or anything Mattermost would read as a modifier, such
+    // as `from:ada` or `-flag`, is quoted.
+    let query = if text.chars().any(|c| !c.is_alphanumeric()) {
         format!("\"{text}\"")
     } else {
         text
@@ -12248,6 +12251,10 @@ mod selection_search_tests {
                 "\"staging server down\"".to_owned(),
                 "staging server down".to_owned()
             ))
+        );
+        assert_eq!(
+            selection_search("from:ada").map(|(query, _)| query),
+            Some("\"from:ada\"".to_owned())
         );
         let long = "a".repeat(40);
         let (query, shown) = selection_search(&long).unwrap();

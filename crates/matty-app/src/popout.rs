@@ -1587,6 +1587,16 @@ impl PopOutView {
                 return;
             }
             ChannelEvent::MarkUnread(post) => return self.mark_unread(post, cx),
+            ChannelEvent::Notice(text) => {
+                let text = text.clone();
+                return self.toasts.update(cx, |toasts, cx| {
+                    toasts.push(
+                        "channel-notice",
+                        Notice::new(text).timeout(std::time::Duration::from_secs(4)),
+                        cx,
+                    );
+                });
+            }
             ChannelEvent::MarkRead => {
                 if let (Some(live), Target::Channel(id)) = (&self.live, &self.target) {
                     live.send(matty_sync::Command::ViewChannel {

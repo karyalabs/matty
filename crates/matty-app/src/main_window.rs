@@ -7094,7 +7094,29 @@ impl MainWindow {
     /// Closes the read conversations the dialog named, in one change to
     /// the sidebar.
     fn close_read(&mut self, cx: &mut Context<Self>) {
-        let ids = std::mem::take(&mut self.closing_read);
+        let mut ids = std::mem::take(&mut self.closing_read);
+        // What changed while the dialog was up wins: a row that turned
+        // unread or got a draft stays, and so does one on screen.
+        let split = self
+            .split
+            .pane
+            .as_ref()
+            .map(|pane| pane.read(cx).channel_id().clone());
+        {
+            let model = self.sidebar.read(cx).model();
+            ids.retain(|id| {
+                let quiet = model
+                    .categories
+                    .iter()
+                    .flat_map(|category| category.rows.iter())
+                    .find(|row| row.id == *id)
+                    .is_some_and(|row| !row.unread && row.mentions == 0);
+                quiet
+                    && !model.drafted.contains(id)
+                    && self.selected_channel.as_ref() != Some(id)
+                    && split.as_ref() != Some(id)
+            });
+        }
         if ids.is_empty() {
             return;
         }
