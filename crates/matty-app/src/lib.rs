@@ -241,7 +241,9 @@ pub fn run_with_links(links: Vec<String>) {
 ///
 /// GPUI's web text system has no system fonts and falls back to IBM Plex
 /// Sans for `.SystemUIFont`, which inputs use before the first render sets
-/// Matty's own Plex, so the page passes that font in. `webgl` skips WebGPU.
+/// Matty's own Plex. [`fonts::load`] adds the bundled Plex, the same files
+/// as the desktop app's, in `launch` before any window opens, so the page
+/// embeds no second copy of it. `webgl` skips WebGPU.
 ///
 /// `demo` is a sample workspace `matty-demo` wrote; it opens instead of the
 /// sign-in card while no account is saved. `connect_url` is the page its
@@ -253,7 +255,6 @@ pub fn run_with_links(links: Vec<String>) {
 /// background parser), `Atomics.wait` traps and the app stops for good.
 #[cfg(target_family = "wasm")]
 pub fn run_web(
-    fallback_font: &'static [u8],
     webgl: bool,
     threads: bool,
     demo: Option<&'static [u8]>,
@@ -279,9 +280,6 @@ pub fn run_web(
         .with_http_client(http_client)
         .with_assets(LucideAssetSource);
     std::mem::forget(app.run_embedded(move |cx: &mut App| {
-        cx.text_system()
-            .add_fonts(vec![std::borrow::Cow::Borrowed(fallback_font)])
-            .expect("load the fallback font");
         // The browser opens no `mattermost://` links.
         let (_, links_rx) = async_channel::unbounded::<String>();
         launch(links_rx, cx);
