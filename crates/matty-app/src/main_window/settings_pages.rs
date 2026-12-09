@@ -1270,21 +1270,57 @@ impl MainWindow {
     /// The messages waiting for a reply (#1594): what "Remind me if no
     /// reply" armed for the signed-in account, soonest first, each with
     /// where, when, and a way to stop waiting. None when there are none.
-    fn reply_reminders_group(&self, cx: &mut Context<Self>) -> Option<Group> {
+    fn reply_reminders_group(
+        &self,
+        selects: &mut PageSelects,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Group {
         let settings = self.settings.read(cx).get().clone();
-        let account = settings.account.as_ref()?.data_key();
+        let account = settings
+            .account
+            .as_ref()
+            .map(|account| account.data_key())
+            .unwrap_or_default();
         let now = crate::clock::now();
         let clock = crate::settings::ClockFormat::current(cx);
         let theme = UiTheme::read(cx).clone();
+        // What the W key sets (#1625).
+        let choices: Vec<(&'static str, SharedString)> = crate::nudges::After::ALL
+            .into_iter()
+            .map(|after| (after.key(), after.label(&now)))
+            .collect();
+        let chosen = crate::nudges::After::from_key(&settings.nudge_default)
+            .unwrap_or(crate::nudges::After::TomorrowMorning)
+            .key();
+        let default = selects.get(
+            "preferences.reply-reminders.default",
+            &choices,
+            chosen,
+            |value, this, cx| {
+                let value = value.to_string();
+                this.settings.update(cx, |store, cx| {
+                    store.update(cx, |s| s.nudge_default = value)
+                });
+            },
+            window,
+            cx,
+        );
         let mut group = Group::new("preferences.reply-reminders", t!("prefs-reminders"))
-            .note(t!("prefs-this-computer"));
-        let mut any = false;
+            .note(t!("prefs-this-computer"))
+            .row(
+                Row::new(
+                    "preferences.reply-reminders.default",
+                    t!("prefs-reminders-default"),
+                )
+                .description(t!("prefs-reminders-default-detail"))
+                .control(select(&default, t!("prefs-reminders-default"), &theme)),
+            );
         for nudge in settings
             .nudges
             .iter()
             .filter(|nudge| nudge.account == account)
         {
-            any = true;
             let place = self
                 .live
                 .as_ref()
@@ -1392,7 +1428,7 @@ impl MainWindow {
                 ),
             );
         }
-        any.then_some(group)
+        group
     }
 
     /// The names the user gave sidebar rows for themselves (#1593), each
@@ -3157,7 +3193,7 @@ impl MainWindow {
             groups.push(self.muted_words_group(cx));
         }
         groups.extend(self.hidden_groups(synced, cx));
-        groups.extend(self.reply_reminders_group(cx));
+        groups.push(self.reply_reminders_group(selects, window, cx));
         groups.push(self.quiet_hours_group(selects, window, cx));
         let label = t!("prefs-reactions-label");
         groups.push(

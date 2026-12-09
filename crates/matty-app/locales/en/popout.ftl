@@ -19,6 +19,7 @@ popout-pinned-in = Pinned messages in { $place }
 popout-search = Search results for “{ $query }”
 
 notice-link-copied = Link copied
+notice-links-copied = Links copied
 notice-id-copied = Channel ID copied
 notice-no-own-message = You haven't posted in this channel
 notice-no-own-message-loaded = None of your messages are loaded here yet. Scroll up to load older ones.
@@ -38,6 +39,7 @@ notice-mention-nobody = No one else to mention in this thread.
 notice-mention-cut = Mentioned the first 20 people. Add others by hand.
 notice-version-restored = Message restored
 notice-undo = Undo
+notice-waiting-put-away = Waiting on line hidden for this thread
 notice-link-failed = Couldn't copy the link. Try again once you're connected.
 notice-integration-refused = The integration couldn't take that: { $error }
 # An integration dialog's empty date field, its empty date and time field, and its empty

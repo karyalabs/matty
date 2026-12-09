@@ -468,6 +468,9 @@ pub struct Settings {
     pub preview_muted_sites: Vec<String>,
     /// The user's messages waiting for a reply (#1525).
     pub nudges: Vec<crate::nudges::Nudge>,
+    /// When the W key's reply reminder comes due, by
+    /// [`crate::nudges::After::key`] (#1625).
+    pub nudge_default: String,
     /// Asks before a message that looks like it holds a key or token
     /// goes (#1504).
     pub secret_check: bool,
@@ -657,6 +660,7 @@ impl Default for Settings {
             link_rules: Vec::new(),
             preview_muted_sites: Vec::new(),
             nudges: Vec::new(),
+            nudge_default: "tomorrow".into(),
             secret_check: true,
             paused_summary: true,
             notification_text: true,
@@ -758,6 +762,11 @@ impl Settings {
             .len()
             .saturating_sub(WAITING_DISMISSED);
         self.waiting_dismissed.drain(..over);
+    }
+
+    /// Shows the "Waiting on" line of the thread `root_id` again (#1624).
+    pub fn show_waiting(&mut self, root_id: &str) {
+        self.waiting_dismissed.retain(|id| id != root_id);
     }
 
     /// Hides the message `post_id` on this device, or shows it again;

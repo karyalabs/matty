@@ -1366,6 +1366,23 @@ impl PopOutView {
         }
     }
 
+    fn copy_titled_links(&mut self, links: &[(SharedString, String)], cx: &mut Context<Self>) {
+        let lines: Option<Vec<String>> = links
+            .iter()
+            .map(|(post, text)| {
+                self.permalink(post)
+                    .map(|link| crate::channel::titled_link(text, &link))
+            })
+            .collect();
+        match lines {
+            Some(lines) => {
+                cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(lines.join("\n")));
+                self.toast("copy-link", t!("notice-links-copied"), cx);
+            }
+            None => self.toast("copy-link", t!("notice-link-failed"), cx),
+        }
+    }
+
     fn copy_titled_link(&mut self, post_id: &str, text: &str, cx: &mut Context<Self>) {
         match self.permalink(post_id) {
             Some(link) => {
@@ -1600,6 +1617,7 @@ impl PopOutView {
             ChannelEvent::CopyTitledLink { post, text } => {
                 return self.copy_titled_link(post, text, cx);
             }
+            ChannelEvent::CopyTitledLinks(links) => return self.copy_titled_links(links, cx),
             ChannelEvent::CopyQuote(quote) => return self.copy_quote(quote, cx),
             ChannelEvent::OpenInBrowser(post) => {
                 if let Some(link) = self.permalink(post) {
@@ -1960,6 +1978,20 @@ impl PopOutView {
             _ => {}
         }
         let ask = match event {
+            RightPaneEvent::WaitingPutAway(root) => {
+                let root = root.clone();
+                return self.toasts.update(cx, |toasts, cx| {
+                    toasts.push(
+                        "waiting-put-away",
+                        Notice::new(crate::t!("notice-waiting-put-away"))
+                            .action(crate::t!("notice-undo"), move |_, cx| {
+                                crate::right_pane::set_waiting_shown(&root, true, cx)
+                            })
+                            .timeout(std::time::Duration::from_secs(6)),
+                        cx,
+                    );
+                });
+            }
             RightPaneEvent::Notice(text) => {
                 let text = text.clone();
                 return self.toasts.update(cx, |toasts, cx| {
@@ -2027,6 +2059,7 @@ impl PopOutView {
             RightPaneEvent::CopyTitledLink { post, text } => {
                 return self.copy_titled_link(post, text, cx);
             }
+            RightPaneEvent::CopyTitledLinks(links) => return self.copy_titled_links(links, cx),
             RightPaneEvent::CopyQuote(quote) => return self.copy_quote(quote, cx),
             RightPaneEvent::OpenInBrowser(post) => {
                 if let Some(link) = self.permalink(post) {

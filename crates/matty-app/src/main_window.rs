@@ -1476,6 +1476,7 @@ impl MainWindow {
                 ChannelEvent::CopyTitledLink { post, text } => {
                     this.copy_titled_link(post, text, cx)
                 }
+                ChannelEvent::CopyTitledLinks(links) => this.copy_titled_links(links, cx),
                 ChannelEvent::CopyQuote(quote) => this.copy_quote(quote, cx),
                 ChannelEvent::OpenLink(url) => this.open_message_link(url.clone(), window, cx),
                 ChannelEvent::Bookmark(ask) => {
@@ -3404,11 +3405,69 @@ impl MainWindow {
 
     /// Puts a post's permalink on the clipboard as a Markdown link named
     /// by its first line.
+    /// Palette commands for Matty itself (#1626): "Messages waiting for a
+    /// reply" while any of this account's are.
+    fn app_commands(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> Option<(SharedString, Vec<crate::channel::ChannelCommand>)> {
+        let settings = self.settings.read(cx).get();
+        let account = settings.account.as_ref()?.data_key();
+        let waiting = settings
+            .nudges
+            .iter()
+            .filter(|nudge| nudge.account == account)
+            .count();
+        if waiting == 0 {
+            return None;
+        }
+        let main = cx.weak_entity();
+        let run: crate::channel::CommandRun = std::rc::Rc::new(move |window, cx| {
+            main.update(cx, |this, cx| {
+                this.open_settings_search(crate::t!("prefs-reminders"), window, cx)
+            })
+            .ok();
+        });
+        Some((
+            crate::t!("palette-group-matty"),
+            vec![crate::channel::ChannelCommand {
+                id: "app.waiting-for-reply".into(),
+                label: crate::t!("palette-waiting", count = waiting),
+                run,
+            }],
+        ))
+    }
+
     fn copy_titled_link(&mut self, post_id: &str, text: &str, cx: &mut Context<Self>) {
         let link = self
             .permalink(post_id)
             .map(|link| crate::channel::titled_link(text, &link));
         self.copy_to_clipboard(link, cx);
+    }
+
+    /// One titled link per line (#1627); none at all when any link is
+    /// missing (offline), rather than half a list.
+    fn copy_titled_links(&mut self, links: &[(SharedString, String)], cx: &mut Context<Self>) {
+        let lines: Option<Vec<String>> = links
+            .iter()
+            .map(|(post, text)| {
+                self.permalink(post)
+                    .map(|link| crate::channel::titled_link(text, &link))
+            })
+            .collect();
+        let Some(lines) = lines else {
+            self.copy_to_clipboard(None, cx);
+            return;
+        };
+        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(lines.join("\n")));
+        self.toasts.update(cx, |toasts, cx| {
+            toasts.push(
+                "copy-link",
+                Notice::new(crate::t!("notice-links-copied"))
+                    .timeout(std::time::Duration::from_secs(4)),
+                cx,
+            );
+        });
     }
 
     /// Puts a post on the clipboard as a quote with its source (#1530).
@@ -5449,6 +5508,20 @@ impl MainWindow {
     ) {
         match event {
             RightPaneEvent::OpenScheduled => self.show_scheduled(cx),
+            RightPaneEvent::WaitingPutAway(root) => {
+                let root = root.clone();
+                self.toasts.update(cx, |toasts, cx| {
+                    toasts.push(
+                        "waiting-put-away",
+                        Notice::new(crate::t!("notice-waiting-put-away"))
+                            .action(crate::t!("notice-undo"), move |_, cx| {
+                                crate::right_pane::set_waiting_shown(&root, true, cx)
+                            })
+                            .timeout(std::time::Duration::from_secs(6)),
+                        cx,
+                    );
+                });
+            }
             RightPaneEvent::Notice(text) => {
                 let text = text.clone();
                 self.toasts.update(cx, |toasts, cx| {
@@ -5503,6 +5576,7 @@ impl MainWindow {
             RightPaneEvent::PopOutListing(listing) => self.pop_out_listing(*listing, cx),
             RightPaneEvent::CopyLink(post) => self.copy_link(post, cx),
             RightPaneEvent::CopyTitledLink { post, text } => self.copy_titled_link(post, text, cx),
+            RightPaneEvent::CopyTitledLinks(links) => self.copy_titled_links(links, cx),
             RightPaneEvent::CopyQuote(quote) => self.copy_quote(quote, cx),
             RightPaneEvent::SetSaved { post, saved } => {
                 let action = if *saved {
@@ -9134,6 +9208,7 @@ impl Render for MainWindow {
                     }
                     groups.push(this.channel.read(cx).commands());
                 }
+                groups.extend(this.app_commands(cx));
                 this.palette
                     .update(cx, |palette, cx| palette.open(groups, window, cx))
             }))

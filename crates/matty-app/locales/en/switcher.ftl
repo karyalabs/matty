@@ -30,5 +30,10 @@ palette-placeholder = Run a command…
 palette-submenu = { $menu }: { $item }
 # The heading over the open channel's commands.
 palette-group-channel = This channel
+palette-group-matty = Matty
+palette-waiting = { $count ->
+    [one] 1 message waiting for a reply
+   *[other] { $count } messages waiting for a reply
+}
 palette-group-conversation = This conversation
 palette-group-message = Selected message

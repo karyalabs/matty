@@ -106,7 +106,13 @@ impl LinksDialog {
         }
     }
 
-    pub fn open(&mut self, links: Vec<Link>, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn open(
+        &mut self,
+        links: Vec<Link>,
+        placeholder: SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let items: Vec<CommandItem> = links
             .iter()
             .map(|link| {
@@ -123,6 +129,7 @@ impl LinksDialog {
         self.links = Rc::new(links);
         let (links, view, handle) = (self.links.clone(), cx.weak_entity(), self.handle.clone());
         self.command.update(cx, |state, cx| {
+            state.set_placeholder(placeholder, window, cx);
             state.set_items(items, cx);
             // Jump to the message a link came from, beside each row.
             state.set_trailing(
@@ -192,7 +199,8 @@ impl ChannelView {
             cx.emit(super::ChannelEvent::Notice(t!("chan-links-none")));
             return;
         }
-        self.links_dialog
-            .update(cx, |dialog, cx| dialog.open(found, window, cx));
+        self.links_dialog.update(cx, |dialog, cx| {
+            dialog.open(found, t!("chan-links-placeholder"), window, cx)
+        });
     }
 }

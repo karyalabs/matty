@@ -476,6 +476,8 @@ prefs-transfer-done = Settings opened. Your servers, windows and folders stayed 
 prefs-transfer-not-settings = That file isn't a Matty settings file.
 # Messages waiting for a reply (#1594).
 prefs-reminders = Waiting for a reply
+prefs-reminders-default = Remind me with W
+prefs-reminders-default-detail = When the W key on your own message reminds you if no one replies
 prefs-reminders-where = { $channel } · { $when }
 prefs-reminders-overdue = Due now
 prefs-reminders-when = { $when }

@@ -5,7 +5,7 @@
 mod find;
 pub(crate) mod format_bar;
 mod jump_date;
-mod links_dialog;
+pub(crate) mod links_dialog;
 mod outgoing;
 pub(crate) use outgoing::{
     CheckTexts, check_dialog, mentions_attachment, mentions_secret, repeats_recent, substituted,
@@ -2063,6 +2063,9 @@ pub enum ChannelEvent {
     /// "Copy link with text": the permalink as a Markdown link named by
     /// the post's first line.
     CopyTitledLink { post: SharedString, text: String },
+    /// "Copy links" on the Select messages bar (#1627): one titled link
+    /// per picked post, in channel order.
+    CopyTitledLinks(Vec<(SharedString, String)>),
     /// "Copy as quote" on a post: the window adds the permalink (#1530).
     CopyQuote(QuoteCopy),
     /// "Open in browser" on a post Matty cannot draw: the window opens its
@@ -6058,6 +6061,23 @@ impl ChannelView {
         self.stop_picking(window, cx);
     }
 
+    fn copy_picked_links(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(picked), Some(model)) = (self.picking.as_ref(), self.model.as_ref()) else {
+            return;
+        };
+        let links: Vec<(SharedString, String)> = model
+            .posts
+            .iter()
+            .filter(|post| picked.contains(&post.id) && post.status == PostStatus::Sent)
+            .map(|post| (post.id.clone(), plain_text(&post.body)))
+            .collect();
+        if links.is_empty() {
+            return;
+        }
+        cx.emit(ChannelEvent::CopyTitledLinks(links));
+        self.stop_picking(window, cx);
+    }
+
     fn copy_picked(&mut self, markdown: bool, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.picked_text(markdown, cx);
         cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text));
@@ -6102,6 +6122,16 @@ impl ChannelView {
                         .disabled(count == 0)
                         .label(t!("chan-save"))
                         .on_click(cx.listener(|this, _, window, cx| this.save_picked(window, cx))),
+                )
+                .child(
+                    Button::new("channel.picking.copy-links")
+                        .variant(ButtonVariant::Outline)
+                        .size(ButtonSize::Sm)
+                        .disabled(count == 0)
+                        .label(t!("chan-copy-links"))
+                        .on_click(
+                            cx.listener(|this, _, window, cx| this.copy_picked_links(window, cx)),
+                        ),
                 )
                 .child(
                     Button::new("channel.picking.copy")

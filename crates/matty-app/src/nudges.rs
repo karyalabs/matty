@@ -61,6 +61,20 @@ impl After {
         Self::NextWeek,
     ];
 
+    /// Its name in settings (#1625), which never changes.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::OneHour => "1h",
+            Self::ThreeHours => "3h",
+            Self::TomorrowMorning => "tomorrow",
+            Self::NextWeek => "monday",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|after| after.key() == key)
+    }
+
     /// The choices on offer `now`: on a Sunday, Monday is tomorrow.
     pub fn offered(now: &jiff::Zoned) -> Vec<Self> {
         let sunday = now.weekday() == jiff::civil::Weekday::Sunday;
@@ -279,8 +293,21 @@ pub fn add(nudges: &mut Vec<Nudge>, nudge: Nudge) {
     nudges.truncate(MAX);
 }
 
-/// The W message key (#1620): arms the default reply reminder (tomorrow at
-/// 9:00) on the user's own sent message, or cancels the one waiting.
+/// The user's default reminder time (#1625), tomorrow at 9:00 unless they
+/// chose another; one not on offer `now` (Monday, on a Sunday) is tomorrow.
+pub fn default_after(now: &jiff::Zoned, cx: &App) -> After {
+    let chosen = SettingsStore::try_global(cx)
+        .and_then(|store| After::from_key(&store.read(cx).get().nudge_default))
+        .unwrap_or(After::TomorrowMorning);
+    if After::offered(now).contains(&chosen) {
+        chosen
+    } else {
+        After::TomorrowMorning
+    }
+}
+
+/// The W message key (#1620): arms the default reply reminder (#1625) on
+/// the user's own sent message, or cancels the one waiting.
 /// Returns whether it armed one, or None where it does not apply.
 pub fn toggle_default(post: &Post, channel: &SharedString, cx: &mut App) -> Option<bool> {
     if !post.mine || post.status != PostStatus::Sent {
@@ -291,13 +318,14 @@ pub fn toggle_default(post: &Post, channel: &SharedString, cx: &mut App) -> Opti
         return Some(false);
     }
     let arm = cx.try_global::<Nudges>()?.arm.clone()?;
+    let now = crate::clock::now();
     arm(
         Request {
             post: post.id.clone(),
             root: post.root_id.clone(),
             channel: channel.clone(),
             body: post.body.clone(),
-            due_ms: After::TomorrowMorning.due_ms(&crate::clock::now()),
+            due_ms: default_after(&now, cx).due_ms(&now),
         },
         cx,
     );
@@ -355,6 +383,14 @@ pub fn menu_item(prefix: &str, post: &Post, channel: &SharedString, cx: &App) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reminder_times_keep_their_names() {
+        for after in After::ALL {
+            assert_eq!(After::from_key(after.key()), Some(after));
+        }
+        assert_eq!(After::from_key("later"), None);
+    }
 
     fn nudge(post: &str, thread: &str, direct: bool, due_ms: i64) -> Nudge {
         Nudge {

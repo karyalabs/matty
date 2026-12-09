@@ -72,6 +72,7 @@ chan-remind-custom = Custom…
 ## A message's menus and hover toolbar
 
 chan-copy-text = Copy text
+chan-copy-links = Copy links
 chan-copy-markdown = Copy as Markdown
 chan-copy-table = Copy table
 chan-copy-quote = Copy as quote

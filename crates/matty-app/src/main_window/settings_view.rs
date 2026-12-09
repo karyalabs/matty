@@ -72,6 +72,8 @@ pub(super) struct SettingsHost {
     /// The section to show in a window asked for that has not opened yet,
     /// so a second quick request doesn't open a second window.
     pub(super) opening: Option<Section>,
+    /// A search to show once a window asked for has opened (#1626).
+    pub(super) search_on_open: Option<SharedString>,
 }
 
 /// What a page select does with the value picked.
@@ -272,6 +274,19 @@ impl SettingsView {
             self.search
                 .update(cx, |search, cx| search.set_value("", window, cx));
         }
+        cx.notify();
+    }
+
+    /// Shows the rows matching `query`, as typed in the search field
+    /// (#1626).
+    pub(crate) fn search_for(
+        &mut self,
+        query: SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.search
+            .update(cx, |search, cx| search.set_value(query, window, cx));
         cx.notify();
     }
 
@@ -593,6 +608,13 @@ impl MainWindow {
                         Ok(handle) => main.update(cx, |main, cx| {
                             let asked = main.settings_host.opening.take();
                             main.settings_host.window = Some(handle);
+                            if let Some(query) = main.settings_host.search_on_open.take()
+                                && let Err(error) = handle.update(cx, |view, window, cx| {
+                                    view.search_for(query, window, cx)
+                                })
+                            {
+                                tracing::warn!(%error, "could not search Settings");
+                            }
                             if let Some(asked) = asked.filter(|asked| *asked != section)
                                 && let Err(error) = handle
                                     .update(cx, |view, window, cx| view.show(asked, window, cx))
@@ -609,6 +631,31 @@ impl MainWindow {
                 });
             }
         }
+    }
+
+    /// Opens Settings on the rows matching `query` (#1626): the search
+    /// shows a whole group when its title matches.
+    pub(crate) fn open_settings_search(
+        &mut self,
+        query: SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_settings(Section::Notifications, window, cx);
+        if let Some(handle) = self.settings_host.window {
+            let query = query.clone();
+            if handle
+                .update(cx, |view, window, cx| view.search_for(query, window, cx))
+                .is_ok()
+            {
+                return;
+            }
+        }
+        if let Some(overlay) = &self.settings_host.overlay {
+            overlay.update(cx, |view, cx| view.search_for(query, window, cx));
+            return;
+        }
+        self.settings_host.search_on_open = Some(query);
     }
 
     /// Closes Settings wherever it is open.

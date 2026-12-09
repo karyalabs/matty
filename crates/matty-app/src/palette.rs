@@ -83,6 +83,8 @@ fn channel_items(group: &SharedString, commands: &[ChannelCommand]) -> Vec<Comma
                 .group(group.clone())
                 .icon(if command.id.starts_with("post.") {
                     LucideIcon::MessageSquare
+                } else if command.id.starts_with("app.") {
+                    LucideIcon::AlarmClock
                 } else {
                     LucideIcon::Hash
                 })

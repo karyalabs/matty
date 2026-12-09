@@ -553,6 +553,9 @@ pub enum RightPaneEvent {
     /// "Mention everyone in this thread": the user ids of who wrote in
     /// it, first post first, for the window to name by username; `partial`
     /// when older replies are not loaded.
+    /// The user put away a thread's "Waiting on" line (#1624): the
+    /// window offers Undo.
+    WaitingPutAway(SharedString),
     MentionPeople {
         ids: Vec<SharedString>,
         partial: bool,
@@ -601,6 +604,8 @@ pub enum RightPaneEvent {
         post: SharedString,
         text: String,
     },
+    /// "Copy links" on the Select messages bar (#1627).
+    CopyTitledLinks(Vec<(SharedString, String)>),
     CopyQuote(crate::channel::QuoteCopy),
     SetSaved {
         post: SharedString,
@@ -826,6 +831,8 @@ pub struct RightPaneView {
     /// "Select messages" in a thread: the posts picked to copy or quote
     /// together, while the user is picking (#1617).
     picking: Option<Vec<SharedString>>,
+    /// Links in this thread (#1623).
+    links_dialog: Entity<crate::channel::links_dialog::LinksDialog>,
     /// An older page of the thread's replies is on its way (#122).
     loading_older: bool,
     /// The shared right-click menu over thread rows.
@@ -1596,7 +1603,23 @@ impl RightPaneView {
             state.set_value(Some(MentionType::All.id().into()), window, cx);
             state
         });
+        let links_dialog = cx.new(|cx| crate::channel::links_dialog::LinksDialog::new(window, cx));
         let subscriptions = vec![
+            cx.subscribe(
+                &links_dialog,
+                |this: &mut Self, _, event: &crate::channel::links_dialog::LinksEvent, cx| {
+                    use crate::channel::links_dialog::LinksEvent;
+                    match event {
+                        LinksEvent::Open(url) => cx.emit(RightPaneEvent::OpenLink(url.clone())),
+                        LinksEvent::Jump(post) => {
+                            if let Some(RightPaneContent::Thread(thread)) = &this.content {
+                                let root = thread.root.id.clone();
+                                this.jump_to(root, post.clone(), cx);
+                            }
+                        }
+                    }
+                },
+            ),
             cx.subscribe(&list_filter, |_, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
                     cx.notify();
@@ -1741,6 +1764,7 @@ impl RightPaneView {
             thread_focus: cx.focus_handle(),
             selection: None,
             picking: None,
+            links_dialog,
             loading_older: false,
             menu: cx.new(|cx| MenuState::new([], cx)),
             me: me.into(),
@@ -3685,6 +3709,30 @@ impl RightPaneView {
         cx.notify();
     }
 
+    /// Links in this thread (#1623): the links in its root and loaded
+    /// replies, as the channel's Links dialog (#1621) lists them.
+    fn open_links(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(RightPaneContent::Thread(thread)) = &self.content else {
+            return;
+        };
+        let posts: Vec<Post> = std::iter::once(thread.root.clone())
+            .chain(thread.replies.iter().cloned())
+            .collect();
+        let found = crate::channel::links_dialog::links(&posts, cx);
+        if found.is_empty() {
+            cx.emit(RightPaneEvent::Notice(t!("chan-links-none")));
+            return;
+        }
+        // Earlier replies not loaded yet are not searched: say so.
+        let placeholder = if thread.older {
+            t!("pane-links-placeholder-older")
+        } else {
+            t!("pane-links-placeholder")
+        };
+        self.links_dialog
+            .update(cx, |dialog, cx| dialog.open(found, placeholder, window, cx));
+    }
+
     /// "Select messages" from a thread post's menu (#1617), as in the
     /// channel (#1499): picking starts with that post, and a click on a
     /// row picks or unpicks it.
@@ -3730,6 +3778,46 @@ impl RightPaneView {
             .chain(thread.replies.iter())
             .filter(|post| picked.contains(&post.id))
             .collect()
+    }
+
+    fn copy_picked_links(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let links: Vec<(SharedString, String)> = self
+            .picked_posts()
+            .into_iter()
+            .filter(|post| post.status == PostStatus::Sent)
+            .map(|post| (post.id.clone(), plain_text(&post.body)))
+            .collect();
+        if links.is_empty() {
+            return;
+        }
+        cx.emit(RightPaneEvent::CopyTitledLinks(links));
+        self.stop_picking(window, cx);
+    }
+
+    /// Saves every picked reply not saved yet (#1627), as the channel's
+    /// bar does (#1618).
+    fn save_picked(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let ids: Vec<SharedString> = self
+            .picked_posts()
+            .into_iter()
+            .filter(|post| {
+                !post.saved
+                    && post.status == PostStatus::Sent
+                    && !matches!(post.kind, PostKind::System { .. })
+            })
+            .map(|post| post.id.clone())
+            .collect();
+        for id in &ids {
+            cx.emit(RightPaneEvent::SetSaved {
+                post: id.clone(),
+                saved: true,
+            });
+        }
+        cx.emit(RightPaneEvent::Notice(t!(
+            "notice-saved-picked",
+            count = ids.len()
+        )));
+        self.stop_picking(window, cx);
     }
 
     fn copy_picked(&mut self, markdown: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -3806,6 +3894,24 @@ impl RightPaneView {
                         .disabled(count == 0)
                         .label(t!("chan-quote"))
                         .on_click(cx.listener(|this, _, window, cx| this.quote_picked(window, cx))),
+                )
+                .child(
+                    Button::new("right-pane.picking.save")
+                        .variant(ButtonVariant::Outline)
+                        .size(ButtonSize::Sm)
+                        .disabled(count == 0)
+                        .label(t!("chan-save"))
+                        .on_click(cx.listener(|this, _, window, cx| this.save_picked(window, cx))),
+                )
+                .child(
+                    Button::new("right-pane.picking.copy-links")
+                        .variant(ButtonVariant::Outline)
+                        .size(ButtonSize::Sm)
+                        .disabled(count == 0)
+                        .label(t!("chan-copy-links"))
+                        .on_click(
+                            cx.listener(|this, _, window, cx| this.copy_picked_links(window, cx)),
+                        ),
                 )
                 .child(
                     Button::new("right-pane.picking.copy")
@@ -4365,6 +4471,37 @@ impl RightPaneView {
                 ),
                 MenuItem::separator(),
             ]);
+            // A "Waiting on" line put away comes back from here (#1624).
+            if !reply
+                && waiting_dismissed(&post.id, cx)
+                && view.upgrade().is_some_and(|pane| {
+                    matches!(&pane.read(cx).content,
+                        Some(RightPaneContent::Thread(thread)) if !thread.waiting_on.is_empty())
+                })
+            {
+                let root = post.id.clone();
+                items.insert(
+                    items.len() - 1,
+                    rec(
+                        "show-waiting",
+                        t!("pane-waiting-show"),
+                        Rc::new(move |_, cx| set_waiting_shown(&root, true, cx)),
+                    ),
+                );
+            }
+            {
+                let view = view.clone();
+                items.insert(
+                    items.len() - 1,
+                    rec(
+                        "links",
+                        t!("pane-links-thread"),
+                        Rc::new(move |window, cx| {
+                            view.update(cx, |this, cx| this.open_links(window, cx)).ok();
+                        }),
+                    ),
+                );
+            }
             // Only where the reply box shows: the names go into it.
             if quote {
                 let view = view.clone();
@@ -4946,12 +5083,7 @@ impl RightPaneView {
         // Older replies may not be loaded yet; the server's count holds.
         let count = thread.reply_count.max(thread.replies.len());
         let label = t!("pane-replies", count = count);
-        let dismissed = SettingsStore::global(cx)
-            .read(cx)
-            .get()
-            .waiting_dismissed
-            .iter()
-            .any(|id| *id == *thread.root.id);
+        let dismissed = waiting_dismissed(&thread.root.id, cx);
         let waiting = (!thread.waiting_on.is_empty() && !dismissed).then(|| {
             let names: Vec<String> = thread
                 .waiting_on
@@ -5003,15 +5135,10 @@ impl RightPaneView {
                                 .text_color(theme.colors.muted_foreground),
                         )
                         .on_click(move |_, _, cx| {
-                            let Some(store) = SettingsStore::try_global(cx) else {
-                                return;
-                            };
-                            store.update(cx, |store, cx| {
-                                store.update(cx, |settings| settings.dismiss_waiting(&root))
-                            });
-                            view.update(cx, |this, cx| {
-                                this.list.update(cx, |list, cx| list.remeasure(cx));
-                                cx.notify();
+                            set_waiting_shown(&root, false, cx);
+                            // A mis-click can be undone (#1624).
+                            view.update(cx, |_, cx| {
+                                cx.emit(RightPaneEvent::WaitingPutAway(root.clone()))
                             })
                             .ok();
                         })
@@ -7985,6 +8112,7 @@ impl Render for RightPaneView {
             .child(self.discard_dialog(window, cx))
             .child(self.schedule_dialog.clone())
             .child(self.remind_dialog.clone())
+            .child(self.links_dialog.clone())
             .children(self.post_picker(window, cx))
             .child(
                 Menu::new(&self.menu, t!("pane-message-actions"))
@@ -8390,6 +8518,36 @@ fn member_list(profiles: &[crate::profile::UserProfile]) -> String {
         .collect::<Vec<_>>()
         .join("\n")
 }
+/// Whether the user put away the "Waiting on" line of the thread `root`
+/// (#1619).
+fn waiting_dismissed(root: &str, cx: &App) -> bool {
+    SettingsStore::try_global(cx).is_some_and(|store| {
+        store
+            .read(cx)
+            .get()
+            .waiting_dismissed
+            .iter()
+            .any(|id| id == root)
+    })
+}
+
+/// Puts away the "Waiting on" line of the thread `root` (#1619), or shows
+/// it again (#1624). Open panes remeasure on the settings change.
+pub(crate) fn set_waiting_shown(root: &str, shown: bool, cx: &mut App) {
+    let Some(store) = SettingsStore::try_global(cx) else {
+        return;
+    };
+    store.update(cx, |store, cx| {
+        store.update(cx, |settings| {
+            if shown {
+                settings.show_waiting(root);
+            } else {
+                settings.dismiss_waiting(root);
+            }
+        })
+    });
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
