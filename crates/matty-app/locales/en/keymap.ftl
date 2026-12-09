@@ -70,12 +70,14 @@ keymap-close-pane = Close pane
 
 # Keys on a selected message, listed in the shortcuts sheet.
 message-key-reply-in-thread = Reply in thread
+message-key-open-thread-in-new-window = Open thread in new window
 message-key-edit-your-message = Edit your message
 message-key-delete-your-message = Delete your message
 message-key-add-reaction = Add reaction
 message-key-forward = Forward
 message-key-follow-or-unfollow-thread = Follow or unfollow thread
 message-key-mark-as-unread = Mark as unread
+message-key-mark-as-read-up-to-here = Mark as read up to here
 message-key-save-or-unsave = Save or unsave
 message-key-pin-or-unpin = Pin or unpin
 message-key-copy-text = Copy text

@@ -273,6 +273,8 @@ pub(crate) fn menu_key(name: &str) -> Option<&'static str> {
         "copy-link" => "l",
         "quote" => "q",
         "hide" => "h",
+        "read-to-here" => "shift-u",
+        "thread-window" => "shift-r",
         _ => return None,
     })
 }
@@ -8812,6 +8814,8 @@ impl ChannelView {
         };
         let id = post.id.clone();
         match keystroke.key.as_str() {
+            "r" if modifiers.shift => cx.emit(ChannelEvent::OpenThreadWindow(post.thread_root())),
+            "u" if modifiers.shift => self.read_up_to(&id, cx),
             "r" => cx.emit(ChannelEvent::OpenThread(post.thread_root())),
             "e" if editable_now(&post, cx) => {
                 self.selection = None;
