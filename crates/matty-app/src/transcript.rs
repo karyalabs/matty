@@ -843,6 +843,7 @@ pub fn thread_row(
             older: false,
             failed_older: false,
             no_reactions: false,
+            waiting_on: Vec::new(),
         },
         summary: crate::channel::ReplySummary {
             count: usize::try_from(thread.reply_count).unwrap_or(0),

@@ -2943,6 +2943,42 @@ impl Live {
         }
     }
 
+    /// The people `root` @mentions by username who have not replied in
+    /// `replies`: not the author, not `@channel`-style or group mentions
+    /// (no such user), not bots or deactivated people.
+    fn waiting_on(
+        &self,
+        root: &matty_api::models::Post,
+        replies: &[matty_api::models::Post],
+    ) -> Vec<SharedString> {
+        let text = crate::channel::plain_text(&root.message);
+        let mut waiting: Vec<SharedString> = Vec::new();
+        for word in text.split(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | '(' | ')')) {
+            let Some(name) = word.strip_prefix('@') else {
+                continue;
+            };
+            let name = name
+                .trim_end_matches(|c: char| !c.is_alphanumeric())
+                .to_lowercase();
+            let Some(user) = self.users.values().find(|user| user.username == name) else {
+                continue;
+            };
+            let answered = replies
+                .iter()
+                .any(|reply| reply.user_id == user.id && reply.delete_at == 0);
+            if user.id == root.user_id
+                || user.is_bot
+                || user.delete_at != 0
+                || answered
+                || waiting.iter().any(|known| known.as_ref() == user.username)
+            {
+                continue;
+            }
+            waiting.push(user.username.clone().into());
+        }
+        waiting
+    }
+
     /// The open thread as the pane shows it.
     fn thread_model(&mut self) -> Option<crate::right_pane::ThreadModel> {
         let (_, Some(posts)) = self.thread.as_ref()? else {
@@ -3007,6 +3043,11 @@ impl Live {
             reply_count: usize::try_from(root.reply_count).unwrap_or(0),
             older: self.thread_pages.0,
             failed_older: self.thread_pages.1,
+            waiting_on: if self.thread_pages.0 || root.user_id != self.me.0 {
+                Vec::new()
+            } else {
+                self.waiting_on(root, replies)
+            },
             no_reactions: self
                 .open
                 .as_ref()

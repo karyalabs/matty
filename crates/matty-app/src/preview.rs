@@ -2408,6 +2408,7 @@ pub fn thread(channel_id: &str, post_id: &str) -> Option<ThreadModel> {
             older: false,
             failed_older: false,
             no_reactions: false,
+            waiting_on: Vec::new(),
         });
     }
     Some(ThreadModel {
@@ -2453,6 +2454,7 @@ pub fn thread(channel_id: &str, post_id: &str) -> Option<ThreadModel> {
         older: post_id == "p5",
         failed_older: false,
         no_reactions: false,
+        waiting_on: Vec::new(),
     })
 }
 

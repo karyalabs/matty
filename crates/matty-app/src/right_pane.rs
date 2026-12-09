@@ -87,6 +87,10 @@ pub struct ThreadModel {
     /// A moderated channel took `add_reaction` from the user: no
     /// reacting in the thread either.
     pub no_reactions: bool,
+    /// On the user's own root: the people it @mentions who have not
+    /// replied, by username; empty while older replies are unloaded,
+    /// which may hold their answers.
+    pub waiting_on: Vec<SharedString>,
 }
 
 impl ThreadModel {
@@ -4720,36 +4724,60 @@ impl RightPaneView {
         // Older replies may not be loaded yet; the server's count holds.
         let count = thread.reply_count.max(thread.replies.len());
         let label = t!("pane-replies", count = count);
-        div()
-            .flex()
-            .items_center()
-            .gap(theme.space(3.))
-            .px(theme.space(4.))
-            .py(theme.space(2.))
-            .child(
-                div()
-                    .type_style(style::META, &theme)
-                    .text_color(theme.colors.muted_foreground)
-                    .child(label),
-            )
-            .child(div().flex_1().h(style::hairline()).bg(theme.colors.border))
-            .child(
-                Button::new("right-pane.follow")
-                    .variant(if thread.following {
-                        ButtonVariant::Secondary
-                    } else {
-                        ButtonVariant::Outline
-                    })
-                    .size(ButtonSize::Xs)
-                    .label(if thread.following {
-                        t!("pane-following")
-                    } else {
-                        t!("pane-follow")
-                    })
-                    .on_click(move |_, _, cx| {
-                        view.update(cx, |this, cx| this.toggle_follow(cx)).ok();
-                    }),
-            )
+        let waiting = (!thread.waiting_on.is_empty()).then(|| {
+            let names: Vec<String> = thread
+                .waiting_on
+                .iter()
+                .map(|name| format!("@{name}"))
+                .collect();
+            div()
+                .id("right-pane.waiting-on")
+                .px(theme.space(4.))
+                .pt(theme.space(2.))
+                .flex()
+                .items_center()
+                .gap(theme.space(1.5))
+                .type_style(style::META, &theme)
+                .text_color(theme.colors.muted_foreground)
+                .child(
+                    lucide(LucideIcon::Hourglass)
+                        .size(theme.space(3.5))
+                        .text_color(theme.colors.muted_foreground),
+                )
+                .child(t!("pane-waiting-on", names = names.join(", ")))
+        });
+        div().flex().flex_col().children(waiting).child(
+            div()
+                .flex()
+                .items_center()
+                .gap(theme.space(3.))
+                .px(theme.space(4.))
+                .py(theme.space(2.))
+                .child(
+                    div()
+                        .type_style(style::META, &theme)
+                        .text_color(theme.colors.muted_foreground)
+                        .child(label),
+                )
+                .child(div().flex_1().h(style::hairline()).bg(theme.colors.border))
+                .child(
+                    Button::new("right-pane.follow")
+                        .variant(if thread.following {
+                            ButtonVariant::Secondary
+                        } else {
+                            ButtonVariant::Outline
+                        })
+                        .size(ButtonSize::Xs)
+                        .label(if thread.following {
+                            t!("pane-following")
+                        } else {
+                            t!("pane-follow")
+                        })
+                        .on_click(move |_, _, cx| {
+                            view.update(cx, |this, cx| this.toggle_follow(cx)).ok();
+                        }),
+                ),
+        )
     }
 
     fn thread(&self, thread: &ThreadModel, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -8264,6 +8292,7 @@ mod tests {
             older,
             failed_older: failed,
             no_reactions: false,
+            waiting_on: Vec::new(),
         }
     }
 
@@ -8606,6 +8635,7 @@ mod tests {
             older: false,
             failed_older: false,
             no_reactions: false,
+            waiting_on: Vec::new(),
         };
         let window = cx.add_window(|window, cx| RightPaneView::new("me", window, cx));
         let view = window.root(cx).unwrap();
@@ -8683,6 +8713,7 @@ mod tests {
             older: false,
             failed_older: false,
             no_reactions: false,
+            waiting_on: Vec::new(),
         };
         let window = cx.add_window(|window, cx| RightPaneView::new("me", window, cx));
         let view = window.root(cx).unwrap();
@@ -8766,6 +8797,7 @@ mod tests {
             older: false,
             failed_older: false,
             no_reactions: false,
+            waiting_on: Vec::new(),
         };
         let window = cx.add_window(|window, cx| RightPaneView::new("me", window, cx));
         let view = window.root(cx).unwrap();
@@ -8841,6 +8873,7 @@ mod tests {
             older: false,
             failed_older: false,
             no_reactions: false,
+            waiting_on: Vec::new(),
         };
         let window = cx.add_window(|window, cx| RightPaneView::new("me", window, cx));
         let view = window.root(cx).unwrap();
