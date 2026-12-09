@@ -6108,14 +6108,35 @@ impl ChannelView {
         rights: PostRights,
         cx: &Context<Self>,
     ) -> Vec<MenuItem> {
+        Self::more_items_recording(post, away, rights, None, cx)
+    }
+
+    /// The "More" menu's items, each also kept in `record` (when given)
+    /// for the command palette to run.
+    fn more_items_recording(
+        post: &Post,
+        away: bool,
+        rights: PostRights,
+        record: Option<&std::cell::RefCell<Vec<ChannelCommand>>>,
+        cx: &Context<Self>,
+    ) -> Vec<MenuItem> {
         let view = cx.entity().downgrade();
         let id = post.id.clone();
         let act = |name: &'static str, label: SharedString, run: MenuAction| {
+            let run: Rc<MenuAction> = Rc::new(run);
+            let item_id: SharedString = format!("post.menu.{name}").into();
+            if let Some(record) = record {
+                let (view, run) = (view.clone(), run.clone());
+                record.borrow_mut().push(ChannelCommand {
+                    id: item_id.clone(),
+                    label: label.clone(),
+                    run: Rc::new(move |window: &mut Window, cx: &mut App| {
+                        view.update(cx, |this, cx| run(this, window, cx)).ok();
+                    }),
+                });
+            }
             let view = view.clone();
-            let item = MenuItem::new(
-                gpui_kit::ElementId::Name(format!("post.menu.{name}").into()),
-                label,
-            );
+            let item = MenuItem::new(gpui_kit::ElementId::Name(item_id), label);
             match menu_key(name) {
                 Some(key) => item.shortcut(key),
                 None => item,
@@ -6566,6 +6587,22 @@ impl ChannelView {
     }
 
     /// What the channel name menu offers now, for the command palette.
+    /// The keyboard-selected message's "More" menu, for the command
+    /// palette, under its own heading.
+    pub fn selected_commands(
+        &self,
+        cx: &Context<Self>,
+    ) -> Option<(SharedString, Vec<ChannelCommand>)> {
+        let Some(Row::Post(index)) = self.selection.and_then(|row| self.rows.get(row).cloned())
+        else {
+            return None;
+        };
+        let post = self.model.as_ref()?.posts.get(index)?;
+        let record = std::cell::RefCell::new(Vec::new());
+        Self::more_items_recording(post, self.away, self.post_rights(), Some(&record), cx);
+        Some((t!("palette-group-message"), record.into_inner()))
+    }
+
     /// Under a heading naming what kind of place this is.
     pub fn commands(&self) -> (SharedString, Vec<ChannelCommand>) {
         let channel = self

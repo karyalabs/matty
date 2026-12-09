@@ -8867,16 +8867,22 @@ impl Render for MainWindow {
                 cx.listener(|this, _: &QuickSwitcher, window, cx| this.open_switcher(window, cx)),
             )
             .on_action(cx.listener(|this, _: &CommandPalette, window, cx| {
-                let channel =
-                    // The split's pane has a channel of its own, which the
-                    // rows would not act on.
-                    (this.selected_channel.is_some()
-                        && !this.threads_open
-                        && !this.drafts_open
-                        && !this.second_focused())
-                    .then(|| this.channel.read(cx).commands());
+                let mut groups = Vec::new();
+                // The split's pane has a channel of its own, which the rows
+                // would not act on.
+                if this.selected_channel.is_some()
+                    && !this.threads_open
+                    && !this.drafts_open
+                    && !this.second_focused()
+                {
+                    groups.extend(
+                        this.channel
+                            .update(cx, |channel, cx| channel.selected_commands(cx)),
+                    );
+                    groups.push(this.channel.read(cx).commands());
+                }
                 this.palette
-                    .update(cx, |palette, cx| palette.open(channel, window, cx))
+                    .update(cx, |palette, cx| palette.open(groups, window, cx))
             }))
             .on_action(cx.listener(|this, _: &ToggleRightPane, _, cx| {
                 this.right_pane_open = !this.right_pane_open;

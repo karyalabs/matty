@@ -28,3 +28,4 @@ palette-submenu = { $menu }: { $item }
 # The heading over the open channel's commands.
 palette-group-channel = This channel
 palette-group-conversation = This conversation
+palette-group-message = Selected message

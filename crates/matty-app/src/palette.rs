@@ -81,7 +81,11 @@ fn channel_items(group: &SharedString, commands: &[ChannelCommand]) -> Vec<Comma
         .map(|command| {
             CommandItem::new(command.id.clone(), command.label.clone())
                 .group(group.clone())
-                .icon(LucideIcon::Hash)
+                .icon(if command.id.starts_with("post.") {
+                    LucideIcon::MessageSquare
+                } else {
+                    LucideIcon::Hash
+                })
         })
         .collect()
 }
@@ -153,11 +157,12 @@ impl Palette {
         }
     }
 
-    /// Opens on what the focused view can run now, then `channel`'s
-    /// commands under its heading.
+    /// Opens on what the focused view can run now, then each group of
+    /// menu commands (the selected message's, the channel's) under its
+    /// heading.
     pub fn open(
         &mut self,
-        channel: Option<(SharedString, Vec<ChannelCommand>)>,
+        groups: Vec<(SharedString, Vec<ChannelCommand>)>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -171,9 +176,11 @@ impl Palette {
         let mut rows = items(&bindings, Platform::current(), |action| {
             window.is_action_available(action, cx)
         });
-        let (group, commands) = channel.unwrap_or_default();
-        rows.extend(channel_items(&group, &commands));
-        self.channel = commands;
+        self.channel.clear();
+        for (group, commands) in groups {
+            rows.extend(channel_items(&group, &commands));
+            self.channel.extend(commands);
+        }
         self.command
             .update(cx, |state, cx| state.set_items(rows, cx));
         self.handle.open(window, cx);
