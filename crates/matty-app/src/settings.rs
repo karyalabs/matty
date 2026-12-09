@@ -474,6 +474,9 @@ pub struct Settings {
     /// One notification sums up what Do not disturb or quiet hours held
     /// back, when they end (#1509).
     pub paused_summary: bool,
+    /// Notifications quote the message; off, they say only who wrote
+    /// and where, for sharing a screen (#1600).
+    pub notification_text: bool,
     /// The composer shows its formatting row: strikethrough, link,
     /// heading, quote and lists (#219).
     pub format_bar: bool,
@@ -648,6 +651,7 @@ impl Default for Settings {
             nudges: Vec::new(),
             secret_check: true,
             paused_summary: true,
+            notification_text: true,
             check_spelling: true,
             spelling_language: None,
             dictionary: Vec::new(),

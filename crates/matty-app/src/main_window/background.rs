@@ -239,7 +239,7 @@ impl MainWindow {
             dnd: watch.dnd(jiff::Timestamp::now().as_second())
                 || self.settings.read(cx).get().quiet_hours.holds_now(),
             dnd_allowed: crate::dnd_allow::people(cx),
-            show_preview: true,
+            show_preview: self.settings.read(cx).get().notification_text,
             ..matty_notify::AppState::default()
         };
         // Only quiet hours, which the summary watches for its end; this

@@ -7521,7 +7521,7 @@ impl MainWindow {
                 .then(|| self.selected_channel.as_ref().map(|id| id.to_string()))
                 .flatten(),
             visible_thread,
-            show_preview: true,
+            show_preview: self.settings.read(cx).get().notification_text,
             ..matty_notify::AppState::default()
         };
         let app = self.split_seen(app, cx);
@@ -7772,7 +7772,11 @@ impl MainWindow {
             };
             self.notifier.show(&matty_notify::Notification {
                 title: title.to_string(),
-                body: nudge.excerpt.clone(),
+                body: if self.settings.read(cx).get().notification_text {
+                    nudge.excerpt.clone()
+                } else {
+                    String::new()
+                },
                 image: None,
                 channel_id: nudge.channel_id.clone(),
                 post_id: nudge.post_id.clone(),
@@ -7944,7 +7948,7 @@ impl MainWindow {
             Some((at, _)) => format!("{}…", &excerpt[..at]),
             None => excerpt,
         };
-        let excerpt = if excerpt.is_empty() {
+        let excerpt = if excerpt.is_empty() || !self.settings.read(cx).get().notification_text {
             crate::t!("reacted-your-message").to_string()
         } else {
             excerpt

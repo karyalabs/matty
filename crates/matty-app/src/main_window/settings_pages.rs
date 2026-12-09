@@ -2834,7 +2834,23 @@ impl MainWindow {
             .try_global::<crate::priority::Features>()
             .copied()
             .unwrap_or_default();
-        let mut groups = vec![status, desktop_group, mentions];
+        let text = t!("prefs-notification-text");
+        let privacy = Group::new(
+            "preferences.notification-text",
+            t!("prefs-notification-privacy"),
+        )
+        .note(t!("prefs-this-computer"))
+        .row(
+            Row::new("preferences.notification-text", text.clone())
+                .description(t!("prefs-notification-text-detail"))
+                .control(self.local_switch(
+                    "preferences.notification-text.switch",
+                    text,
+                    self.settings.read(cx).get().notification_text,
+                    |s, v| s.notification_text = v,
+                )),
+        );
+        let mut groups = vec![status, desktop_group, privacy, mentions];
         if features.push {
             let push = selects.get(
                 "preferences.push",
