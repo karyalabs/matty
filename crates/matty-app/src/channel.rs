@@ -417,7 +417,12 @@ pub(crate) fn copy_prefix(post: &Post, cx: &App) -> String {
 }
 
 /// Picked posts as one text, in channel order (#1499).
-fn picked_text(posts: &[Post], picked: &[SharedString], markdown: bool, cx: &App) -> String {
+pub(crate) fn picked_text(
+    posts: &[Post],
+    picked: &[SharedString],
+    markdown: bool,
+    cx: &App,
+) -> String {
     posts
         .iter()
         .filter(|post| picked.contains(&post.id))

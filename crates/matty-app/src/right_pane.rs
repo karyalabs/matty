@@ -823,6 +823,9 @@ pub struct RightPaneView {
     thread_focus: FocusHandle,
     /// The keyboard-selected row of the thread transcript (PLAN §4.2).
     selection: Option<usize>,
+    /// "Select messages" in a thread: the posts picked to copy or quote
+    /// together, while the user is picking (#1617).
+    picking: Option<Vec<SharedString>>,
     /// An older page of the thread's replies is on its way (#122).
     loading_older: bool,
     /// The shared right-click menu over thread rows.
@@ -1737,6 +1740,7 @@ impl RightPaneView {
             focus: cx.focus_handle(),
             thread_focus: cx.focus_handle(),
             selection: None,
+            picking: None,
             loading_older: false,
             menu: cx.new(|cx| MenuState::new([], cx)),
             me: me.into(),
@@ -3145,6 +3149,7 @@ impl RightPaneView {
         };
         if !same_thread {
             self.find = None;
+            self.picking = None;
             self.link = Default::default();
             self._link_task = None;
             self.editing = None;
@@ -3669,6 +3674,159 @@ impl RightPaneView {
         cx.notify();
     }
 
+    /// "Select messages" from a thread post's menu (#1617), as in the
+    /// channel (#1499): picking starts with that post, and a click on a
+    /// row picks or unpicks it.
+    fn start_picking(&mut self, id: SharedString, window: &mut Window, cx: &mut Context<Self>) {
+        self.picking = Some(vec![id]);
+        self.selection = None;
+        // The reply box goes while picking: Escape needs focus in the pane.
+        window.focus(&self.thread_focus, cx);
+        self.list.update(cx, |list, cx| list.remeasure(cx));
+        cx.notify();
+    }
+
+    fn toggle_picked(&mut self, id: &SharedString, cx: &mut Context<Self>) {
+        let Some(picked) = self.picking.as_mut() else {
+            return;
+        };
+        match picked.iter().position(|picked| picked == id) {
+            Some(index) => {
+                picked.remove(index);
+            }
+            None => picked.push(id.clone()),
+        }
+        self.list.update(cx, |list, cx| list.remeasure(cx));
+        cx.notify();
+    }
+
+    fn stop_picking(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.picking = None;
+        self.list.update(cx, |list, cx| list.remeasure(cx));
+        self.composer
+            .update(cx, |composer, cx| composer.focus(window, cx));
+        cx.notify();
+    }
+
+    /// The thread's picked posts, root first, in thread order.
+    fn picked_posts(&self) -> Vec<&Post> {
+        let (Some(picked), Some(RightPaneContent::Thread(thread))) =
+            (self.picking.as_ref(), &self.content)
+        else {
+            return Vec::new();
+        };
+        std::iter::once(&thread.root)
+            .chain(thread.replies.iter())
+            .filter(|post| picked.contains(&post.id))
+            .collect()
+    }
+
+    fn copy_picked(&mut self, markdown: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let posts: Vec<Post> = self.picked_posts().into_iter().cloned().collect();
+        let ids: Vec<SharedString> = posts.iter().map(|post| post.id.clone()).collect();
+        let text = crate::channel::picked_text(&posts, &ids, markdown, cx);
+        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text));
+        self.stop_picking(window, cx);
+    }
+
+    /// Quotes every picked message into the reply box, each with who
+    /// wrote it and when, for one reply to several messages.
+    fn quote_picked(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let quotes: Vec<String> = self
+            .picked_posts()
+            .into_iter()
+            .filter(|post| crate::channel::quotable(post))
+            .map(|post| crate::channel::QuoteCopy::new(post, cx).text(None))
+            .collect();
+        if quotes.is_empty() {
+            return;
+        }
+        let quotes = format!("{}\n\n", quotes.join("\n\n"));
+        let existing = self.composer.read(cx).value(cx).to_string();
+        let lead = match existing.as_str() {
+            text if text.trim().is_empty() || text.ends_with("\n\n") => "",
+            text if text.ends_with('\n') => "\n",
+            _ => "\n\n",
+        };
+        // Cut short, a quote would misquote: say so and keep the draft.
+        // The server counts characters, not bytes.
+        let length = existing.chars().count() + lead.chars().count() + quotes.chars().count();
+        if length > crate::channel::DEFAULT_MAX_POST_SIZE {
+            cx.emit(RightPaneEvent::Notice(t!("notice-quote-too-long")));
+            return;
+        }
+        self.stop_picking(window, cx);
+        self.composer.update(cx, |composer, cx| {
+            let end = existing.len();
+            composer.set_selection(end..end, cx);
+            composer.insert(format!("{lead}{quotes}"), window, cx);
+            composer.focus(window, cx);
+        });
+    }
+
+    /// The bar in place of the reply box while picking messages.
+    fn picking_bar(&self, cx: &mut Context<Self>) -> Option<gpui_kit::AnyElement> {
+        let count = self.picking.as_ref()?.len();
+        let theme = UiTheme::read(cx).clone();
+        Some(
+            div()
+                .id("right-pane.picking")
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_2()
+                .px_3()
+                .py_2()
+                .mb_3()
+                .rounded_lg()
+                .border_1()
+                .border_color(theme.colors.border)
+                .bg(theme.colors.background)
+                .child(
+                    div()
+                        .flex_1()
+                        .type_style(style::BODY, &theme)
+                        .text_color(theme.colors.foreground)
+                        .child(t!("chan-picked", count = count)),
+                )
+                .child(
+                    Button::new("right-pane.picking.quote")
+                        .size(ButtonSize::Sm)
+                        .disabled(count == 0)
+                        .label(t!("chan-quote"))
+                        .on_click(cx.listener(|this, _, window, cx| this.quote_picked(window, cx))),
+                )
+                .child(
+                    Button::new("right-pane.picking.copy")
+                        .variant(ButtonVariant::Outline)
+                        .size(ButtonSize::Sm)
+                        .disabled(count == 0)
+                        .label(t!("chan-copy-text"))
+                        .on_click(
+                            cx.listener(|this, _, window, cx| this.copy_picked(false, window, cx)),
+                        ),
+                )
+                .child(
+                    Button::new("right-pane.picking.copy-markdown")
+                        .variant(ButtonVariant::Outline)
+                        .size(ButtonSize::Sm)
+                        .disabled(count == 0)
+                        .label(t!("chan-copy-markdown"))
+                        .on_click(
+                            cx.listener(|this, _, window, cx| this.copy_picked(true, window, cx)),
+                        ),
+                )
+                .child(
+                    Button::new("right-pane.picking.cancel")
+                        .variant(ButtonVariant::Ghost)
+                        .size(ButtonSize::Sm)
+                        .label(t!("chan-cancel"))
+                        .on_click(cx.listener(|this, _, window, cx| this.stop_picking(window, cx))),
+                )
+                .into_any_element(),
+        )
+    }
+
     /// Selects the row showing `id`.
     fn select_post(&mut self, id: &SharedString, window: &mut Window, cx: &mut Context<Self>) {
         let Some(RightPaneContent::Thread(thread)) = &self.content else {
@@ -4036,6 +4194,17 @@ impl RightPaneView {
                     t!("chan-reply-privately"),
                     Rc::new(move |window, cx| {
                         view.update(cx, |this, cx| this.reply_privately(&id, window, cx))
+                            .ok();
+                    }),
+                ));
+            }
+            {
+                let (view, id) = (view.clone(), id.clone());
+                items.push(rec(
+                    "select-messages",
+                    t!("chan-select-messages"),
+                    Rc::new(move |window, cx| {
+                        view.update(cx, |this, cx| this.start_picking(id.clone(), window, cx))
                             .ok();
                     }),
                 ));
@@ -4657,6 +4826,10 @@ impl RightPaneView {
             .read(cx)
             .get()
             .previews_collapsed(&id);
+        let picking = in_thread
+            && view
+                .upgrade()
+                .is_some_and(|pane| pane.read(cx).picking.is_some());
         let row = post_message(
             view,
             post,
@@ -4678,17 +4851,25 @@ impl RightPaneView {
         )
         // The hover toolbar is built only for the hovered or selected row
         // (#674).
-        .when(in_thread, |row| {
+        // No toolbar while picking messages: a click picks (#1617).
+        .when(in_thread && !picking, |row| {
             let (view, post) = (view.clone(), post.clone());
             row.actions_with(move |_, cx| post_row::hover_actions(&view, &post, Vec::new(), cx))
         })
-        // Alt+click marks the message unread, as in the channel (#1004).
+        // Alt+click marks the message unread, as in the channel (#1004);
+        // while picking messages, a click picks (#1617).
         .when(
             in_thread && post.status == PostStatus::Sent && editor.is_none(),
             |row| {
                 let (view, unread) = (view.clone(), id.clone());
                 row.on_click(move |event, _, cx| {
-                    if event.modifiers().alt {
+                    if view
+                        .upgrade()
+                        .is_some_and(|pane| pane.read(cx).picking.is_some())
+                    {
+                        view.update(cx, |this, cx| this.toggle_picked(&unread, cx))
+                            .ok();
+                    } else if event.modifiers().alt {
                         view.update(cx, |_, cx| {
                             cx.emit(RightPaneEvent::MarkUnread(unread.clone()))
                         })
@@ -4711,6 +4892,12 @@ impl RightPaneView {
             .on_mouse_up(
                 gpui_kit::MouseButton::Right,
                 move |event: &gpui_kit::MouseUpEvent, window, cx| {
+                    if menu_view
+                        .upgrade()
+                        .is_some_and(|pane| pane.read(cx).picking.is_some())
+                    {
+                        return;
+                    }
                     let items = Self::thread_items_for(
                         &menu_view,
                         &menu_post,
@@ -4826,8 +5013,15 @@ impl RightPaneView {
         let view = cx.entity().downgrade();
         let selection = self.selection;
         let permalink = self.permalink.clone();
+        let picking = self.picking.clone();
         let highlight = move |index: usize, post: &Post| {
-            if selection == Some(index) {
+            if let Some(picked) = &picking {
+                if picked.contains(&post.id) {
+                    MessageHighlight::Selected
+                } else {
+                    MessageHighlight::None
+                }
+            } else if selection == Some(index) {
                 MessageHighlight::Selected
             } else if permalink.as_ref() == Some(&post.id) {
                 MessageHighlight::Permalink
@@ -5041,12 +5235,15 @@ impl RightPaneView {
             }))
             .children(crate::find_bar::bar(self, "pane", cx))
             .child(div().flex_1().min_h_0().child(transcript))
-            .map(|pane| match &thread.closed {
+            .map(|pane| match (self.picking_bar(cx), &thread.closed) {
+                (Some(bar), _) => {
+                    pane.child(div().px(theme.space(4.)).pt(theme.space(1.)).child(bar))
+                }
                 // An archived channel, or a deactivated person's direct
                 // message, takes no replies: a note stands in for the
                 // composer, as in the channel.
-                Some(note) => pane.child(closed_note(note.clone(), &theme)),
-                None => pane.child(
+                (None, Some(note)) => pane.child(closed_note(note.clone(), &theme)),
+                (None, None) => pane.child(
                     div()
                         .flex_shrink_0()
                         .on_action(cx.listener(|this, _: &UploadFiles, window, cx| {
@@ -7754,7 +7951,9 @@ impl Render for RightPaneView {
             .track_focus(&self.focus)
             // Escape closes find in the thread before the pane.
             .on_action(cx.listener(|this, _: &CloseRightPane, window, cx| {
-                if this.find.is_some() {
+                if this.picking.is_some() {
+                    this.stop_picking(window, cx);
+                } else if this.find.is_some() {
                     crate::find_bar::FindHost::close_find(this, window, cx);
                 } else {
                     cx.emit(RightPaneEvent::Close)
