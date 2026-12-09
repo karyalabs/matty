@@ -2021,6 +2021,9 @@ pub enum ChannelEvent {
     /// The user asked for the channel info pane (header info button or the
     /// members count).
     OpenInfo,
+    /// "Search in this channel": the search field, ready with `in:` and
+    /// this channel's name.
+    SearchHere,
     /// The user picked "Manage members": the info pane opens with its
     /// members list in manage mode, as Mattermost's does.
     ManageMembers,
@@ -6647,6 +6650,19 @@ impl ChannelView {
                 )
             },
         ];
+        // A group message has no name for `in:` to take.
+        let direct = model.is_some_and(|m| matches!(m.kind, ChannelKind::Direct { .. }));
+        if is_channel || direct {
+            items.push(emit(
+                "channel.menu.search-here",
+                if is_channel {
+                    t!("chan-search-here-channel")
+                } else {
+                    t!("chan-search-here-conversation")
+                },
+                ChannelEvent::SearchHere,
+            ));
+        }
         // As in Mattermost, right after the first block.
         items.extend(model.and_then(|model| self.move_to_menu(model, cx)));
         items.extend([

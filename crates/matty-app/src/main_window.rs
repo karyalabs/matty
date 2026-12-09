@@ -1102,6 +1102,11 @@ impl MainWindow {
                 ChannelEvent::OpenFiles => this.show_channel_files(cx),
                 ChannelEvent::OpenEditHistory(post) => this.show_edit_history(post, cx),
                 ChannelEvent::OpenInfo => this.show_channel_info(cx),
+                ChannelEvent::SearchHere => {
+                    if let Some(id) = this.selected_channel.clone() {
+                        this.search_in(&id, window, cx);
+                    }
+                }
                 ChannelEvent::SetCustomStatus => this
                     .account
                     .update(cx, |account, cx| account.open_status(window, cx)),
@@ -5800,6 +5805,23 @@ impl MainWindow {
         self.search(query.into(), window, cx);
     }
 
+    /// "Search in this channel": the search field with `in:` and the
+    /// channel's URL name (or `@username` for a direct message) typed,
+    /// waiting for the words. Nothing runs until the user presses Enter.
+    fn search_in(&mut self, channel: &SharedString, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(scope) = self
+            .live
+            .as_ref()
+            .and_then(|live| live.row(channel))
+            .and_then(|row| search_scope(row.kind, row.handle?))
+        else {
+            return;
+        };
+        self.search("".into(), window, cx);
+        self.right_pane
+            .update(cx, |pane, cx| pane.type_search(scope.into(), window, cx));
+    }
+
     /// Cmd+F: back to the search field, keeping a search that is open.
     fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let current = match self.right_pane.read(cx).content() {
@@ -8901,11 +8923,41 @@ fn fallback_folder() -> std::path::PathBuf {
     std::env::temp_dir()
 }
 
+/// What "Search in this channel" types for a channel of `kind` with the
+/// URL name (or, for a direct message, the username) `handle`.
+fn search_scope(kind: crate::sidebar::ChannelKind, handle: SharedString) -> Option<String> {
+    use crate::sidebar::ChannelKind;
+    match kind {
+        ChannelKind::Public | ChannelKind::Private => Some(format!("in:{handle} ")),
+        ChannelKind::Direct { .. } => Some(format!("in:@{handle} ")),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::Path;
 
     use super::{ConnectionState, Seen, banner_text, opens_safely};
+
+    #[test]
+    fn search_in_this_channel_types_its_scope() {
+        use crate::sidebar::{ChannelKind, Presence};
+        assert_eq!(
+            super::search_scope(ChannelKind::Public, "town-square".into()).as_deref(),
+            Some("in:town-square ")
+        );
+        assert_eq!(
+            super::search_scope(
+                ChannelKind::Direct {
+                    presence: Presence::Offline
+                },
+                "ada".into()
+            )
+            .as_deref(),
+            Some("in:@ada ")
+        );
+    }
 
     #[test]
     fn announcements_keep_their_links_and_drop_other_markup() {

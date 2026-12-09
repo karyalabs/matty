@@ -152,6 +152,8 @@ pub enum Ask {
     ViewProfile(Box<UserProfile>),
     Pinned(SharedString),
     Info(SharedString),
+    /// "Search in this channel" for this channel.
+    SearchIn(SharedString),
     Files(SharedString),
     Forward {
         channel: SharedString,
@@ -1549,6 +1551,7 @@ impl PopOutView {
             ChannelEvent::OpenPinned => Some(Ask::Pinned(channel.clone())),
             ChannelEvent::OpenFiles => Some(Ask::Files(channel.clone())),
             ChannelEvent::OpenInfo => Some(Ask::Info(channel.clone())),
+            ChannelEvent::SearchHere => Some(Ask::SearchIn(channel.clone())),
             ChannelEvent::OpenDirect { user_id, .. } => Some(Ask::OpenDirect(user_id.clone())),
             ChannelEvent::ReplyPrivately {
                 user_id,

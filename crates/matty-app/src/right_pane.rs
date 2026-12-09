@@ -2966,6 +2966,15 @@ impl RightPaneView {
         }
     }
 
+    /// Types `text` into the search field, caret at its end, and focuses
+    /// it without searching.
+    pub fn type_search(&mut self, text: SharedString, window: &mut Window, cx: &mut Context<Self>) {
+        self.search
+            .update(cx, |input, cx| input.set_value(text, window, cx));
+        let handle = self.search.read(cx).focus_handle(cx);
+        window.on_next_frame(move |window, cx| window.focus(&handle, cx));
+    }
+
     fn submit_search(&mut self, cx: &mut Context<Self>) {
         let query: SharedString = self.search.read(cx).value().trim().to_string().into();
         if query.is_empty() {

@@ -149,6 +149,7 @@ impl MainWindow {
                 self.open_channel(channel, window, cx);
                 self.show_channel_info(cx);
             }
+            Ask::SearchIn(channel) => self.search_in(&channel, window, cx),
             Ask::Files(channel) => {
                 self.open_channel(channel, window, cx);
                 self.show_channel_files(cx);
