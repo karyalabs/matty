@@ -59,7 +59,7 @@ OVH box, which is as good as root there.
 ## Linux: the OVH box
 
 The script installs the packages the jobs expect (the ones GitHub's image
-has), Docker if missing, Rust 1.99.1 and the web build's nightly, creates a
+has), Docker if missing, Rust 1.100.1 and the web build's nightly, creates a
 `matty-ci` user and registers the runners as systemd services.
 
 1. Open <https://github.com/karyalabs/matty/settings/actions/runners/new>,
@@ -95,7 +95,7 @@ use. A runner belongs to one repository, so this does not touch them.
 
      ```sh
      curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
-     ~/.cargo/bin/rustup toolchain install 1.99.1 --profile minimal \
+     ~/.cargo/bin/rustup toolchain install 1.100.1 --profile minimal \
        -c rustfmt,clippy -t aarch64-apple-darwin,x86_64-apple-darwin
      ```
 

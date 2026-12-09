@@ -208,6 +208,9 @@ impl EventEmitter<Request> for Requests {}
 #[derive(Default)]
 struct PopOuts {
     windows: Vec<WindowHandle<PopOutView>>,
+    /// Pop-outs asked for whose windows have not opened yet, by server and
+    /// target, so a second quick request doesn't open a second window.
+    opening: Vec<(String, Target)>,
     /// Servers whose saved pop-outs opened again this run.
     restored: HashSet<String>,
     requests: Option<Entity<Requests>>,
@@ -290,7 +293,7 @@ pub fn open(live: Option<&Live>, target: Target, cx: &mut App) {
     let server = live
         .map(|live| live.server().to_owned())
         .unwrap_or_default();
-    if activate(&server, &target, cx) {
+    if activate(&server, &target, cx) || is_opening(&server, &target, cx) {
         return;
     }
     let fork = live.map(Live::fork);
@@ -438,12 +441,15 @@ fn open_window(
 ) {
     let options = window_options(saved, cx);
     let shown = target.clone();
+    let request = (server.clone(), target);
+    pop_outs(cx).opening.push(request.clone());
     let opened = cx.open_window(options, |window, cx| {
         crate::apply_theme(window, cx);
         cx.new(|cx| PopOutView::new(shown, server, live, Host::Window, window, cx))
     });
-    match opened {
-        Ok(handle) => {
+    cx.spawn(async move |cx| match opened.await {
+        Ok(handle) => cx.update(|cx| {
+            pop_outs(cx).opening.retain(|opening| *opening != request);
             let windows = &mut pop_outs(cx).windows;
             windows.push(handle);
             // Closed windows' handles go as new ones come.
@@ -453,9 +459,22 @@ fn open_window(
                 .filter(|window| window.read(cx).is_ok())
                 .collect();
             pop_outs(cx).windows = open;
+        }),
+        Err(error) => {
+            cx.update(|cx| pop_outs(cx).opening.retain(|opening| *opening != request));
+            tracing::warn!(%error, "could not open a window");
         }
-        Err(error) => tracing::warn!(%error, "could not open a window"),
-    }
+    })
+    .detach();
+}
+
+/// Whether a window for `target` on `server` was asked for and is still
+/// opening.
+fn is_opening(server: &str, target: &Target, cx: &mut App) -> bool {
+    pop_outs(cx)
+        .opening
+        .iter()
+        .any(|(shown, open)| shown == server && open == target)
 }
 
 /// What a pane pop-out shows before sync answers: the preview's

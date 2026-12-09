@@ -69,6 +69,9 @@ pub(super) struct SettingsHost {
     pub(super) window: Option<WindowHandle<SettingsView>>,
     /// The open overlay, on the web.
     pub(super) overlay: Option<Entity<SettingsView>>,
+    /// The section to show in a window asked for that has not opened yet,
+    /// so a second quick request doesn't open a second window.
+    pub(super) opening: Option<Section>,
 }
 
 /// What a page select does with the value picked.
@@ -555,6 +558,10 @@ impl MainWindow {
             overlay.update(cx, |view, cx| view.show(section, window, cx));
             return;
         }
+        if let Some(opening) = self.settings_host.opening.as_mut() {
+            *opening = section;
+            return;
+        }
         let main = cx.entity();
         match Host::current() {
             Host::Overlay => {
@@ -568,21 +575,37 @@ impl MainWindow {
             Host::Window => {
                 let saved = self.settings.read(cx).get().settings_window;
                 let options = window_options(saved, cx);
+                self.settings_host.opening = Some(section);
                 cx.defer(move |cx| {
-                    let opened = cx.open_window(options, |window, cx| {
-                        crate::apply_theme(window, cx);
-                        let view = cx
-                            .new(|cx| SettingsView::new(&main, Host::Window, section, window, cx));
-                        let focus = view.read(cx).focus.clone();
-                        window.focus(&focus, cx);
-                        view
+                    let opened = cx.open_window(options, {
+                        let main = main.clone();
+                        move |window, cx| {
+                            crate::apply_theme(window, cx);
+                            let view = cx.new(|cx| {
+                                SettingsView::new(&main, Host::Window, section, window, cx)
+                            });
+                            let focus = view.read(cx).focus.clone();
+                            window.focus(&focus, cx);
+                            view
+                        }
                     });
-                    match opened {
-                        Ok(handle) => main.update(cx, |main, _| {
+                    cx.spawn(async move |cx| match opened.await {
+                        Ok(handle) => main.update(cx, |main, cx| {
+                            let asked = main.settings_host.opening.take();
                             main.settings_host.window = Some(handle);
+                            if let Some(asked) = asked.filter(|asked| *asked != section)
+                                && let Err(error) = handle
+                                    .update(cx, |view, window, cx| view.show(asked, window, cx))
+                            {
+                                tracing::warn!(%error, "could not show a Settings section");
+                            }
                         }),
-                        Err(error) => tracing::warn!(%error, "could not open Settings"),
-                    }
+                        Err(error) => {
+                            main.update(cx, |main, _| main.settings_host.opening = None);
+                            tracing::warn!(%error, "could not open Settings");
+                        }
+                    })
+                    .detach();
                 });
             }
         }

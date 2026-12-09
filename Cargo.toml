@@ -8,7 +8,7 @@ resolver = "3"
 # a release PR bumps it (docs/releasing.md).
 version = "0.1.0-beta.35"
 edition = "2024"
-rust-version = "1.98"
+rust-version = "1.100"
 license = "MIT"
 repository = "https://github.com/karyalabs/matty"
 publish = false
@@ -16,12 +16,12 @@ publish = false
 # Every shared dependency version lives here. Upstream UI pins are exact and
 # move together; see docs/PINS.md before changing any of them.
 [workspace.dependencies]
-gpuicn = "=0.13.25"
-gpui-kit = { version = "=0.10.0", default-features = false, features = ["component"] }
+gpuicn = "=0.14.0"
+gpui-kit = { version = "=0.13.0", default-features = false, features = ["gpui-pre", "x11", "component"] }
 # Compiles matty.exe's icon and version resource (crates/matty/build.rs).
 embed-resource = "=3.0.12"
-gpui_platform = { package = "gpui-pre-platform", version = "=0.3.12", features = ["font-kit"] }
-gpui-icons = "=0.7.0"
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.16", features = ["font-kit"] }
+gpui-icons = "=0.9.0"
 web-time = "1.1"
 fluent-bundle = "0.16"
 unic-langid = "0.9"
@@ -91,10 +91,10 @@ matty-spell = { path = "crates/matty-spell" }
 # Only the crates the fork changes are listed; the rest stay on crates.io. A
 # gpui-pre pin bump also moves this branch; see docs/PINS.md.
 [patch.crates-io]
-gpui-pre = { git = "https://github.com/karyalabs/zed", branch = "crates/gpui-pre-0.3.12-perf" }
-gpui-pre-apple = { git = "https://github.com/karyalabs/zed", branch = "crates/gpui-pre-0.3.12-perf" }
-gpui-pre-macos = { git = "https://github.com/karyalabs/zed", branch = "crates/gpui-pre-0.3.12-perf" }
-gpui-pre-wgpu = { git = "https://github.com/karyalabs/zed", branch = "crates/gpui-pre-0.3.12-perf" }
+gpui-pre = { git = "https://github.com/karyalabs/zed", branch = "crates/gpui-pre-0.3.16-perf" }
+gpui-pre-apple = { git = "https://github.com/karyalabs/zed", branch = "crates/gpui-pre-0.3.16-perf" }
+gpui-pre-macos = { git = "https://github.com/karyalabs/zed", branch = "crates/gpui-pre-0.3.16-perf" }
+gpui-pre-wgpu = { git = "https://github.com/karyalabs/zed", branch = "crates/gpui-pre-0.3.16-perf" }
 
 [workspace.lints.rust]
 missing_docs = "warn"

@@ -4068,7 +4068,7 @@ impl RightPaneView {
                             action(
                                 "right-pane.pop-out",
                                 t!("pane-open-in-window"),
-                                LucideIcon::SquareArrowOutUpRight,
+                                LucideIcon::SquareArrowUpRightExit,
                             )
                             .on_click(cx.listener(
                                 move |_, _, _, cx| cx.emit(RightPaneEvent::PopOut(root.clone())),
@@ -4082,7 +4082,7 @@ impl RightPaneView {
                             action(
                                 "right-pane.pop-out-listing",
                                 t!("pane-open-in-window"),
-                                LucideIcon::SquareArrowOutUpRight,
+                                LucideIcon::SquareArrowUpRightExit,
                             )
                             .on_click(cx.listener(
                                 move |_, _, _, cx| cx.emit(RightPaneEvent::PopOutListing(listing)),
@@ -4700,7 +4700,7 @@ impl RightPaneView {
                                     "right-pane.bold",
                                     t!("chan-bold"),
                                     "Bold", // i18n-ignore: the shortcut table's action name
-                                    LucideIcon::Bold,
+                                    LucideIcon::LetterB,
                                     ("**", "**"),
                                 ))
                                 .child(format_tool(

@@ -665,7 +665,7 @@ impl LoginView {
                 .type_style(style::META, &theme)
                 .text_color(theme.colors.destructive)
                 .child(
-                    lucide(LucideIcon::CircleAlert)
+                    lucide(LucideIcon::CircleExclamationPoint)
                         .size(scaled(&theme, 14.))
                         .text_color(theme.colors.destructive)
                         .flex_shrink_0()

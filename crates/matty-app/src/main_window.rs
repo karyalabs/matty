@@ -2758,7 +2758,7 @@ impl MainWindow {
         // closed as the palette opened is not, and an action dispatched
         // from a handle that is gone reaches none of the window's handlers.
         let target = origin
-            .filter(|origin| window.is_action_available_in(action.as_ref(), origin))
+            .filter(|origin| window.is_action_available_in(action.as_ref(), origin, cx))
             .unwrap_or_else(|| self.focus.clone());
         window.focus(&target, cx);
         window.dispatch_action(action, cx);

@@ -133,7 +133,7 @@ fn main() {
                 ])
                 .expect("load IBM Plex Sans");
             let bounds = Bounds::centered(None, size(px(1200.), px(800.)), cx);
-            cx.open_window(
+            let opened = cx.open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
                     ..Default::default()
@@ -150,8 +150,9 @@ fn main() {
                         }
                     })
                 },
-            )
-            .expect("open the S1 window");
+            );
+            cx.spawn(async move |_| opened.await.expect("open the S1 window"))
+                .detach();
             cx.activate(true);
         });
 }

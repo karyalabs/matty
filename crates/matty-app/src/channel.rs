@@ -767,7 +767,7 @@ pub(crate) fn delete_popup(
             this.child(
                 crate::ui::alert::Alert::new(id("shared"))
                     .variant(crate::ui::alert::AlertVariant::Warning)
-                    .icon(gpui_icons::LucideIcon::TriangleAlert)
+                    .icon(gpui_icons::LucideIcon::TriangleExclamationPoint)
                     .title(t!("chan-delete-shared-title"))
                     .description(match remote {
                         Remote::Message => t!("chan-delete-shared-message"),
@@ -8729,7 +8729,7 @@ impl ChannelView {
                     .child(style::tipped(
                         "composer.bold.tip",
                         actions::tooltip_text(&t!("chan-bold"), "Bold"),
-                        tool("composer.bold", t!("chan-bold"), LucideIcon::Bold).on_click(
+                        tool("composer.bold", t!("chan-bold"), LucideIcon::LetterB).on_click(
                             cx.listener(|this, _, window, cx| this.wrap("**", "**", window, cx)),
                         ),
                     ))

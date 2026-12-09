@@ -795,7 +795,7 @@ impl ScheduledView {
                             },
                         )
                         .icon(if failed {
-                            LucideIcon::CircleAlert
+                            LucideIcon::CircleExclamationPoint
                         } else {
                             LucideIcon::CalendarClock
                         })

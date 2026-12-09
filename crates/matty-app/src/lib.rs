@@ -126,8 +126,8 @@ mod when;
 
 use gpui_icons::LucideAssetSource;
 use gpui_kit::{
-    App, AppContext as _, Bounds, Entity, Window, WindowAppearance, WindowBounds, WindowOptions,
-    point, px, size,
+    App, AppContext as _, Bounds, Entity, Task, Window, WindowAppearance, WindowBounds,
+    WindowHandle, WindowOptions, point, px, size,
 };
 use settings::{SettingsStore, ThemeChoice, ThemeSource};
 use style::title_bar_window_options;
@@ -242,7 +242,9 @@ pub fn run_with_links(links: Vec<String>) {
 ///
 /// GPUI's web text system has no system fonts and falls back to IBM Plex
 /// Sans for `.SystemUIFont`, which inputs use before the first render sets
-/// Matty's own Plex, so the page passes that font in. `webgl` skips WebGPU.
+/// Matty's own Plex. [`fonts::load`] adds the bundled Plex, the same files
+/// as the desktop app's, in `launch` before any window opens, so the page
+/// embeds no second copy of it. `webgl` skips WebGPU.
 ///
 /// `demo` is a sample workspace `matty-demo` wrote; it opens instead of the
 /// sign-in card while no account is saved. `connect_url` is the page its
@@ -254,7 +256,6 @@ pub fn run_with_links(links: Vec<String>) {
 /// background parser), `Atomics.wait` traps and the app stops for good.
 #[cfg(target_family = "wasm")]
 pub fn run_web(
-    fallback_font: &'static [u8],
     webgl: bool,
     threads: bool,
     demo: Option<&'static [u8]>,
@@ -280,9 +281,6 @@ pub fn run_web(
         .with_http_client(http_client)
         .with_assets(LucideAssetSource);
     std::mem::forget(app.run_embedded(move |cx: &mut App| {
-        cx.text_system()
-            .add_fonts(vec![std::borrow::Cow::Borrowed(fallback_font)])
-            .expect("load the fallback font");
         // The browser opens no `mattermost://` links.
         let (_, links_rx) = async_channel::unbounded::<String>();
         launch(links_rx, cx);
@@ -820,8 +818,8 @@ fn reopen_full_screen(window: &mut Window, cx: &App) {
 
 fn open_main_window(cx: &mut App) {
     let options = window_options(cx);
-    let opened = if perf::enabled() {
-        cx.open_window(options, |window, cx| {
+    if perf::enabled() {
+        let opened = cx.open_window(options, |window, cx| {
             apply_theme(window, cx);
             let started = web_time::Instant::now();
             let main = cx.new(|cx| main_window::MainWindow::new(window, cx));
@@ -832,20 +830,29 @@ fn open_main_window(cx: &mut App) {
             #[cfg(feature = "gpui-profiler")]
             perf::start_gpui_profile(window, cx);
             cx.new(|cx| perf::PerfRoot::new(main, cx))
-        })
-        .map(|_| ())
+        });
+        expect_opened(opened, cx);
     } else {
-        cx.open_window(options, |window, cx| {
+        let opened = cx.open_window(options, |window, cx| {
             apply_theme(window, cx);
             let main = cx.new(|cx| main_window::MainWindow::new(window, cx));
             track_main_window(&main, window, cx);
             start_minimized_at_login(window, cx);
             reopen_full_screen(window, cx);
             main
+        });
+        expect_opened(opened, cx);
+    }
+}
+
+/// Matty cannot run without its main window, which GPUI opens on the next
+/// turn of the event loop.
+fn expect_opened<V: 'static>(opened: Task<gpui_kit::Result<WindowHandle<V>>>, cx: &App) {
+    cx.foreground_executor()
+        .spawn(async move {
+            opened.await.expect("open the main window");
         })
-        .map(|_| ())
-    };
-    opened.expect("open the main window");
+        .detach();
 }
 
 /// Minimizes the main window after its first frame when the system opened
