@@ -367,3 +367,4 @@ undo-send-copied = Message taken back and copied
 undo-send-late = Too late, it was already sent
 hidden-post = Message from someone you hid
 hidden-post-show = Show
+chan-send-as-file = Send as a file

@@ -4042,6 +4042,23 @@ impl ChannelView {
 
     /// Adds what passes the size and count checks to the tray and asks
     /// sync to upload it; the tray says why the rest stayed out.
+    /// Moves a draft too long to send into the tray as `message.txt`
+    /// (#1491), leaving the composer empty for a line about it.
+    fn draft_to_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.composer.read(cx).value(cx).to_string();
+        if text.trim().is_empty() {
+            return;
+        }
+        let file = crate::attachments::PickedFile::new("message.txt", text.into_bytes());
+        self.add_sources([UploadSource::Picked(Arc::new(file))], cx);
+        self.composer.update(cx, |composer, cx| {
+            let end = composer.value(cx).len();
+            composer.set_selection(0..end, cx);
+            composer.insert("", window, cx);
+            composer.focus(window, cx);
+        });
+    }
+
     pub(crate) fn add_sources(
         &mut self,
         sources: impl IntoIterator<Item = UploadSource>,
@@ -7765,6 +7782,15 @@ impl ChannelView {
                 })
                 .child(format!("{} / {}", self.draft_len, max))
         });
+        // Too long to send: offer it as a text file instead, as Discord
+        // and Slack do (#1491).
+        let as_file = (over && !crate::priority::Features::read(cx).no_attachments).then(|| {
+            Button::new("composer.send-as-file")
+                .variant(ButtonVariant::Link)
+                .size(ButtonSize::Sm)
+                .label(t!("chan-send-as-file"))
+                .on_click(cx.listener(|this, _, window, cx| this.draft_to_file(window, cx)))
+        });
         let picker = self.picker.clone();
         let gifs = self.gifs.clone();
         // A reaction picked from the keyboard opens here too; reactions
@@ -7966,6 +7992,7 @@ impl ChannelView {
                     .children(self.priority_button(cx))
                     .children(self.burn_button(cx))
                     .child(div().flex_1())
+                    .children(as_file)
                     .children(counter)
                     .children(self.schedule_button(cx))
                     .child(style::tipped(
