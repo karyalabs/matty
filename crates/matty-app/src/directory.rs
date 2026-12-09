@@ -48,7 +48,7 @@ pub struct DirectoryChannel {
 }
 
 /// How long a channel goes unopened before "Not opened lately" lists it.
-const STALE_AFTER_MS: i64 = 60 * 24 * 60 * 60 * 1000;
+pub(crate) const STALE_AFTER_MS: i64 = 60 * 24 * 60 * 60 * 1000;
 
 /// Whether "Not opened lately" lists `channel` at `now` (Unix ms): one the
 /// user is in and has not opened for [`STALE_AFTER_MS`], leaving out the
@@ -62,6 +62,15 @@ fn stale(channel: &DirectoryChannel, now: i64) -> bool {
         && channel
             .last_viewed_at
             .is_some_and(|seen| now - seen >= STALE_AFTER_MS)
+}
+
+/// Whether the browse search (lowercased) finds `channel`.
+fn matches_query(channel: &DirectoryChannel, query: &str) -> bool {
+    channel.name.to_lowercase().contains(query)
+        || channel
+            .purpose
+            .as_ref()
+            .is_some_and(|purpose| purpose.to_lowercase().contains(query))
 }
 
 /// "Last opened August 3", or "Never opened" (#1514).
@@ -217,6 +226,7 @@ impl BrowseView {
 
     pub fn set_channels(&mut self, channels: Vec<DirectoryChannel>, cx: &mut Context<Self>) {
         self.channels = channels;
+        self.ticked = self.ticked_shown(cx);
         cx.notify();
     }
 
@@ -260,9 +270,28 @@ impl BrowseView {
         cx.notify();
     }
 
+    /// The ticked channels still listed under "Not opened lately" and the
+    /// search: what Mute and Leave act on.
+    fn ticked_shown(&self, cx: &App) -> Vec<SharedString> {
+        let now = crate::clock::now().timestamp().as_millisecond();
+        let query = self.search.read(cx).value().trim().to_lowercase();
+        self.ticked
+            .iter()
+            .filter(|id| {
+                self.channels.iter().any(|channel| {
+                    channel.id == **id
+                        && stale(channel, now)
+                        && (query.is_empty() || matches_query(channel, &query))
+                })
+            })
+            .cloned()
+            .collect()
+    }
+
     /// Leaves the ticked channels; they drop off the list at once.
     fn leave_ticked(&mut self, cx: &mut Context<Self>) {
-        let ids = std::mem::take(&mut self.ticked);
+        let ids = self.ticked_shown(cx);
+        self.ticked.clear();
         self.confirm_leave = false;
         for channel in self.channels.iter_mut() {
             if ids.contains(&channel.id) {
@@ -277,7 +306,8 @@ impl BrowseView {
     }
 
     fn mute_ticked(&mut self, cx: &mut Context<Self>) {
-        let ids = std::mem::take(&mut self.ticked);
+        let ids = self.ticked_shown(cx);
+        self.ticked.clear();
         self.confirm_leave = false;
         for channel in self.channels.iter_mut() {
             if ids.contains(&channel.id) {
@@ -477,7 +507,13 @@ impl BrowseView {
     /// "3 selected · Mute · Leave", and Leave asks once for the batch.
     fn stale_footer(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
-        let count = self.ticked.len();
+        let shown = self.ticked_shown(cx);
+        let count = shown.len();
+        let private = self
+            .channels
+            .iter()
+            .filter(|channel| channel.private && shown.contains(&channel.id))
+            .count();
         let none = count == 0;
         let row = div()
             .flex()
@@ -495,7 +531,7 @@ impl BrowseView {
                         .min_w_0()
                         .type_style(style::UI, &theme)
                         .text_color(theme.colors.foreground)
-                        .child(t!("browse-leave-confirm", count = count)),
+                        .child(t!("browse-leave-confirm", count = count, private = private)),
                 )
                 .child(
                     div()
@@ -577,14 +613,7 @@ impl Render for BrowseView {
             .iter()
             .filter(|channel| kind.lists(channel, now_ms))
             .filter(|channel| !(hide_joined && channel.joined))
-            .filter(|channel| {
-                query.is_empty()
-                    || channel.name.to_lowercase().contains(&query)
-                    || channel
-                        .purpose
-                        .as_ref()
-                        .is_some_and(|purpose| purpose.to_lowercase().contains(&query))
-            })
+            .filter(|channel| query.is_empty() || matches_query(channel, &query))
             .collect();
         // Longest unopened first; never opened before all.
         if picking {

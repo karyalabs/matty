@@ -144,4 +144,8 @@ browse-cancel = Cancel
 browse-leave-confirm = { $count ->
     [one] Leave this channel? It goes from your sidebar.
    *[other] Leave these { $count } channels? They go from your sidebar.
+}{ $private ->
+    [0] {""}
+    [one] {" "}A private channel needs an invite to rejoin.
+   *[other] {" "}{ $private } private channels need an invite to rejoin.
 }

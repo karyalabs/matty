@@ -2969,7 +2969,9 @@ impl RightPaneView {
             }
             _ => None,
         };
-        if content.is_none() {
+        // Closed, not passing through on the way to a thread opened from
+        // the listing.
+        if content.is_none() && self.back.is_none() {
             self.list_filter_for = None;
         }
         if let Some(key) = listing_key

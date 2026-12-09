@@ -3674,7 +3674,15 @@ impl Live {
                 let mut rows: Vec<_> = channels
                     .iter()
                     .map(|channel| crate::directory::DirectoryChannel {
-                        last_viewed_at: viewed.get(channel.id.as_str()).map(|seen| seen.0),
+                        // Never opened counts only for a channel that has
+                        // been around as long as "lately" lasts.
+                        last_viewed_at: viewed.get(channel.id.as_str()).map(|seen| seen.0).filter(
+                            |&seen| {
+                                seen > 0
+                                    || crate::channel::now_ms() - channel.create_at
+                                        >= crate::directory::STALE_AFTER_MS
+                            },
+                        ),
                         muted: viewed.get(channel.id.as_str()).is_some_and(|seen| seen.1),
                         id: channel.id.clone().into(),
                         name: channel.display_name.clone().into(),
