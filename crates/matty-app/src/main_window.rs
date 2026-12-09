@@ -451,6 +451,8 @@ pub struct MainWindow {
     /// "Forward to …" with an optional comment, once the switcher picked
     /// where (#213).
     forward: Entity<crate::forward::ForwardView>,
+    /// The private note editor a profile card opens (#1494).
+    note_editor: Entity<crate::user_notes::NoteEditor>,
     /// "Quarantine for Review": a reason and a comment for the content
     /// reviewers.
     flag: Entity<crate::flag::FlagView>,
@@ -1763,6 +1765,7 @@ impl MainWindow {
             },
         )
         .detach();
+        let note_editor = cx.new(|cx| crate::user_notes::NoteEditor::new(window, cx));
         let flag = cx.new(|cx| crate::flag::FlagView::new(window, cx));
         cx.subscribe(&flag, |this, _, event: &crate::flag::FlagEvent, cx| {
             this.flag_post(event, cx)
@@ -1935,6 +1938,7 @@ impl MainWindow {
             web_path: None,
             link_join: DialogHandle::new(false),
             forward,
+            note_editor,
             flag,
             burn_dialog: DialogHandle::new(false),
             mark_all_dialog: DialogHandle::new(false),
@@ -2165,6 +2169,39 @@ impl MainWindow {
                 });
             },
         )));
+        let window_view = cx.weak_entity();
+        let editor_view = cx.weak_entity();
+        cx.set_global(crate::user_notes::UserNotes::new(
+            std::rc::Rc::new(move |preference, keep, cx: &mut gpui_kit::App| {
+                // Deferred: the editor saves from inside its own update.
+                let window_view = window_view.clone();
+                cx.defer(move |cx| {
+                    window_view
+                        .update(cx, |this, _| {
+                            if let Some(live) = &this.live {
+                                let preferences = vec![preference];
+                                live.send(if keep {
+                                    matty_sync::Command::SetPreferences { preferences }
+                                } else {
+                                    matty_sync::Command::DeletePreferences { preferences }
+                                });
+                            }
+                        })
+                        .ok();
+                });
+            }),
+            std::rc::Rc::new(move |user_id, name, window, cx: &mut gpui_kit::App| {
+                let editor_view = editor_view.clone();
+                window.defer(cx, move |window, cx| {
+                    editor_view
+                        .update(cx, |this, cx| {
+                            this.note_editor
+                                .update(cx, |editor, cx| editor.open(user_id, name, window, cx))
+                        })
+                        .ok();
+                });
+            }),
+        ));
         let window_view = cx.weak_entity();
         cx.set_global(crate::online_watch::OnlineWatch::new(std::rc::Rc::new(
             move |preference, watch, cx: &mut gpui_kit::App| {
@@ -2620,6 +2657,13 @@ impl MainWindow {
                 .ok();
         })
         .detach();
+    }
+
+    fn note_dialog(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let handle = self.note_editor.read(cx).handle().clone();
+        let popup =
+            dialog_popup("note.popup", crate::t!("note-label"), cx).child(self.note_editor.clone());
+        dialog("note", &handle, popup, window, cx)
     }
 
     fn forward_dialog(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -3647,6 +3691,7 @@ impl MainWindow {
             crate::dnd_allow::load(preferences, cx);
             crate::saved_replies::load(preferences, cx);
             crate::hidden_users::load(preferences, cx);
+            crate::user_notes::load(preferences, cx);
             if let Some(ids) = crate::online_watch::load(preferences, cx)
                 && !ids.is_empty()
             {
@@ -3795,6 +3840,7 @@ impl MainWindow {
             cx.set_global(crate::saved_replies::SavedReplies::default());
             cx.set_global(crate::online_watch::OnlineWatch::default());
             cx.set_global(crate::hidden_users::HiddenUsers::default());
+            cx.set_global(crate::user_notes::UserNotes::default());
             self.mute_timer = None;
             self.forget_signed_out(cx);
         }
@@ -6107,6 +6153,7 @@ impl MainWindow {
         cx.set_global(crate::saved_replies::SavedReplies::default());
         cx.set_global(crate::online_watch::OnlineWatch::default());
         cx.set_global(crate::hidden_users::HiddenUsers::default());
+        cx.set_global(crate::user_notes::UserNotes::default());
         self.mute_timer = None;
         self.terms = None;
         self.mfa_setup = false;
@@ -7782,6 +7829,7 @@ impl Render for MainWindow {
             .child(self.directory_dialogs(window, cx))
             .child(self.link_join_dialog(window, cx))
             .child(self.forward_dialog(window, cx))
+            .child(self.note_dialog(window, cx))
             .child(self.flag_dialog(window, cx))
             .child(self.burn_dialog(window, cx))
             .child(self.mark_all_dialog(window, cx))

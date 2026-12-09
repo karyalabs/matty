@@ -65,3 +65,12 @@ profile-online-watch = Notify me when they're online
 profile-hide = Hide their messages
 online-watch-title = { $name } is online
 online-watch-body = You asked to hear when they're back.
+# A private note the user keeps about someone, on their profile card.
+profile-note-add = Add a note
+profile-note-edit = Edit note
+note-title = Note about { $name }
+note-description = Only you can see this. It follows you to your other devices.
+note-label = Private note
+note-placeholder = Where you met, what they work on…
+note-cancel = Cancel
+note-save = Save

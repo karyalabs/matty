@@ -105,6 +105,7 @@ mod updater;
 mod updater;
 pub mod url_handler;
 pub mod user_groups;
+pub mod user_notes;
 pub mod watch;
 #[cfg(target_family = "wasm")]
 pub mod web_files;

@@ -320,6 +320,9 @@ pub struct ProfileActions {
     /// "Set a status" on the user's own card while they have none, which
     /// callers do by closing the card and dispatching [`SetStatus`].
     pub on_set_status: Option<ProfileAction>,
+    /// Closes the card, before an action the card does itself, such as
+    /// opening the note editor.
+    pub on_close: ProfileAction,
 }
 
 gpui_kit::actions!(
@@ -784,6 +787,69 @@ fn hide_switch(id: &SharedString, user_id: &SharedString, cx: &App) -> impl Into
     )
 }
 
+/// The user's private note about this person, or a way to add one (see
+/// [`crate::user_notes`]).
+fn note_row(
+    id: &SharedString,
+    profile: &UserProfile,
+    on_close: ProfileAction,
+    cx: &App,
+) -> impl IntoElement {
+    let theme = UiTheme::read(cx).clone();
+    let note = crate::user_notes::note(&profile.user_id, cx);
+    let user_id = profile.user_id.clone();
+    let name = profile.display_name.clone();
+    let label = if note.is_some() {
+        t!("profile-note-edit")
+    } else {
+        t!("profile-note-add")
+    };
+    let has_note = note.is_some();
+    div()
+        .flex()
+        .when(has_note, |row| row.items_start())
+        .when(!has_note, |row| row.items_center())
+        .gap(theme.space(2.))
+        .child(
+            lucide(LucideIcon::StickyNote)
+                .size(scaled(&theme, metrics::ICON))
+                .text_color(theme.colors.muted_foreground),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(theme.space(0.5))
+                .children(note.map(|note| {
+                    div()
+                        .whitespace_normal()
+                        .line_clamp(8)
+                        .type_style(style::META, &theme)
+                        .text_color(theme.colors.popover_foreground)
+                        .child(note)
+                }))
+                .child(
+                    div().flex().child(
+                        Button::new(gpui_kit::ElementId::Name(
+                            format!("profile.{id}.note").into(),
+                        ))
+                        .variant(ButtonVariant::Link)
+                        .size(ButtonSize::Sm)
+                        .h_auto()
+                        .px_0()
+                        .aria_label(label.clone())
+                        .child(label)
+                        .on_click(move |_, window, cx| {
+                            on_close(window, cx);
+                            crate::user_notes::edit(user_id.clone(), name.clone(), window, cx)
+                        }),
+                    ),
+                ),
+        )
+}
+
 /// The popover body for `profile`.
 pub fn profile_card(
     id: &SharedString,
@@ -798,6 +864,7 @@ pub fn profile_card(
         on_view,
         on_add_to_channel,
         on_set_status,
+        on_close,
     } = actions;
     popover_popup(
         gpui_kit::ElementId::Name(format!("profile.{id}").into()),
@@ -819,6 +886,10 @@ pub fn profile_card(
     .child(details(profile, on_set_status, cx))
     .children(attributes(id, profile, cx))
     .child(buttons(id, profile.own, on_message, on_mention, cx))
+    .when(
+        !profile.own && !profile.user_id.is_empty() && crate::user_notes::editable(cx),
+        |card| card.child(note_row(id, profile, on_close, cx)),
+    )
     .when(
         !profile.own && !profile.user_id.is_empty() && crate::dnd_allow::editable(cx),
         |card| card.child(dnd_allow_switch(id, &profile.user_id, cx)),

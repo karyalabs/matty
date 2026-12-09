@@ -6063,7 +6063,7 @@ impl RightPaneView {
             let (add_view, add_profile, close_add) =
                 (mention_view.clone(), card_profile.clone(), cx.entity());
             let own = card_profile.own;
-            let close_status = cx.entity();
+            let (close_status, close_card) = (cx.entity(), cx.entity());
             profile_card(
                 &username,
                 &card_profile,
@@ -6103,6 +6103,9 @@ impl RightPaneView {
                             close_status.update(cx, |state, cx| state.dismiss(window, cx));
                             window.dispatch_action(Box::new(crate::profile::SetStatus), cx);
                         })
+                    }),
+                    on_close: Box::new(move |window, cx| {
+                        close_card.update(cx, |state, cx| state.dismiss(window, cx));
                     }),
                 },
                 cx,

@@ -7031,6 +7031,7 @@ impl ChannelView {
                 profile.clone(),
             );
             let own = profile.own;
+            let close_view = view.clone();
             if profile.attributes.is_none() {
                 let (view, user_id) = (view.clone(), profile.user_id.clone());
                 cx.defer(move |cx| {
@@ -7102,6 +7103,9 @@ impl ChannelView {
                                 })
                                 .ok();
                         })
+                    }),
+                    on_close: Box::new(move |_, cx| {
+                        close_view.update(cx, |this, cx| close(this, cx)).ok();
                     }),
                 },
                 cx,
