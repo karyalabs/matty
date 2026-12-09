@@ -138,13 +138,17 @@ impl MainWindow {
         self.deleted_drafts.retain(|(deleted, _)| deleted != &key);
         self.deleted_drafts.push((key, kept));
         let count = self.deleted_drafts.len();
+        let deleted = self.deleted_drafts.clone();
         let view = cx.weak_entity();
         self.toasts.update(cx, |toasts, cx| {
             toasts.push(
                 "undo-drafts",
                 Notice::new(crate::t!("drafts-deleted", count = count))
+                    // Its own copy: a hovered toast outlives the batch's
+                    // timer.
                     .action(crate::t!("drafts-deleted-undo"), move |window, cx| {
-                        view.update(cx, |this, cx| this.undo_drafts(window, cx))
+                        let deleted = deleted.clone();
+                        view.update(cx, |this, cx| this.undo_drafts(deleted, window, cx))
                             .ok();
                     })
                     .timeout(UNDO_DRAFTS),
@@ -160,9 +164,15 @@ impl MainWindow {
 
     /// Undo on "Draft deleted": each draft comes back, unless the user has
     /// typed a new one in its place since.
-    fn undo_drafts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn undo_drafts(
+        &mut self,
+        deleted: Vec<(DraftKey, Kept)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self._deleted_drafts_task = None;
-        for (key, kept) in std::mem::take(&mut self.deleted_drafts) {
+        self.deleted_drafts.clear();
+        for (key, kept) in deleted {
             if DraftBook::get(cx, &key).is_some_and(|now| !now.text.trim().is_empty()) {
                 continue;
             }

@@ -808,7 +808,12 @@ pub(crate) fn wrap_typed_mark(
     };
     // Spaces a word-wise selection takes along stay outside the marks,
     // where Markdown needs them.
-    let Some(words) = trimmed(&value, range) else {
+    // Inline marks don't span lines in Markdown.
+    let Some(words) = trimmed(&value, range).filter(|words| {
+        value
+            .get(words.clone())
+            .is_some_and(|text| !text.contains('\n'))
+    }) else {
         return false;
     };
     if in_code(&value, words.start) {

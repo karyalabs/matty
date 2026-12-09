@@ -743,8 +743,8 @@ impl ThreadsView {
                     if index < self.haystacks.len() {
                         self.haystacks.remove(index);
                     }
-                    self.unfollowed.retain(|(_, gone)| gone.id() != root);
-                    self.unfollowed.push((index, row));
+                    // Only the latest has an Undo.
+                    self.unfollowed = vec![(index, row)];
                 }
                 if self.selected.as_ref() == Some(root) {
                     self.selected = None;

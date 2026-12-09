@@ -32,8 +32,8 @@ drafts-deleted = { $count ->
 drafts-deleted-undo = Undo
 drafts-delete-all-title = Delete all drafts
 drafts-delete-all-text = { $count ->
-    [one] Delete your draft? It can't be brought back.
-   *[other] Delete all { $count } drafts? They can't be brought back.
+    [one] Delete your draft? You can undo this for a few seconds.
+   *[other] Delete all { $count } drafts? You can undo this for a few seconds.
 }
 drafts-delete-all-confirm = Yes, delete all
 drafts-send-title = Send message now

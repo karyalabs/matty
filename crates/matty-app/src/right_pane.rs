@@ -6567,7 +6567,6 @@ impl RightPaneView {
                             // to load, "all members" below comes first.
                             .when(channel.members_loaded, |row| {
                                 let copied = self.members_copied.as_ref() == Some(&channel.id);
-                                let list = member_list(&channel.profiles);
                                 let copied_channel = channel.id.clone();
                                 row.child(
                                     Button::new("info.members.copy")
@@ -6580,11 +6579,30 @@ impl RightPaneView {
                                             t!("pane-copy-list")
                                         })
                                         .on_click(cx.listener(move |this, _, _, cx| {
+                                            // Made on the click, not on every draw.
+                                            let Some(RightPaneContent::ChannelInfo(channel)) =
+                                                &this.content
+                                            else {
+                                                return;
+                                            };
                                             cx.write_to_clipboard(
-                                                gpui_kit::ClipboardItem::new_string(list.clone()),
+                                                gpui_kit::ClipboardItem::new_string(member_list(
+                                                    &channel.profiles,
+                                                )),
                                             );
                                             this.members_copied = Some(copied_channel.clone());
                                             cx.notify();
+                                            cx.spawn(async move |this, cx| {
+                                                cx.background_executor()
+                                                    .timer(std::time::Duration::from_secs(2))
+                                                    .await;
+                                                this.update(cx, |this, cx| {
+                                                    this.members_copied = None;
+                                                    cx.notify();
+                                                })
+                                                .ok();
+                                            })
+                                            .detach();
                                         })),
                                 )
                             })

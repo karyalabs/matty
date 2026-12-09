@@ -5404,10 +5404,8 @@ impl MainWindow {
                     && let Some(live) = self.live.as_mut()
                 {
                     live.set_saved(post, *saved);
-                    let listed = matches!(
-                        self.right_pane.read(cx).content(),
-                        Some(RightPaneContent::Saved(_))
-                    );
+                    let listed =
+                        matches!(pane.read(cx).content(), Some(RightPaneContent::Saved(_)));
                     if !*saved && listed {
                         self.offer_undo_listing(post.clone(), Listing::Saved, cx);
                     }
@@ -5424,7 +5422,7 @@ impl MainWindow {
                 {
                     live.set_pinned(post, *pinned);
                     let listed = matches!(
-                        self.right_pane.read(cx).content(),
+                        pane.read(cx).content(),
                         Some(RightPaneContent::Pinned { .. })
                     );
                     if !*pinned && listed {
@@ -7017,7 +7015,7 @@ impl MainWindow {
                 })
                 .action(crate::t!("pane-undo"), move |_, cx| {
                     let (post, kept) = (post.clone(), kept.clone());
-                    view.update(cx, |this, _| {
+                    view.update(cx, |this, cx| {
                         let Some(live) = this.live.as_mut() else {
                             return;
                         };
@@ -7026,6 +7024,24 @@ impl MainWindow {
                                 live.set_saved(&post, true);
                                 if let Some((note, done)) = kept {
                                     this.resaving = Some((post.to_string(), note, done));
+                                    // A save the server refused leaves
+                                    // nothing to wait for.
+                                    cx.spawn(async move |this, cx| {
+                                        cx.background_executor()
+                                            .timer(std::time::Duration::from_secs(30))
+                                            .await;
+                                        this.update(cx, |this, _| {
+                                            if this
+                                                .resaving
+                                                .as_ref()
+                                                .is_some_and(|(id, _, _)| *id == *post)
+                                            {
+                                                this.resaving = None;
+                                            }
+                                        })
+                                        .ok();
+                                    })
+                                    .detach();
                                 }
                             }
                             Listing::Pinned => live.set_pinned(&post, true),
