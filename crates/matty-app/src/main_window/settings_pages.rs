@@ -1177,7 +1177,39 @@ impl MainWindow {
 
     /// Hidden people and messages (#1574): what the user hid, and a way
     /// back that doesn't mean finding each card or row again.
-    fn hidden_groups(&self, cx: &mut Context<Self>) -> Vec<Group> {
+    /// Hidden people need the synced preferences; hidden messages are this
+    /// computer's and show without them.
+    fn hidden_groups(&self, people: bool, cx: &mut Context<Self>) -> Vec<Group> {
+        let mut groups = Vec::new();
+        if people {
+            groups.push(self.hidden_people_group(cx));
+        }
+        let posts = crate::hidden_users::hidden_posts(cx);
+        if posts > 0 {
+            let label = t!("prefs-hidden-messages");
+            groups.push(
+                Group::new("preferences.hidden-messages", label.clone())
+                    .note(t!("prefs-this-computer"))
+                    .row(
+                        Row::new("preferences.hidden-messages", label)
+                            .description(t!("prefs-hidden-messages-detail", count = posts))
+                            .control(
+                                Button::new("preferences.hidden-messages.show")
+                                    .variant(ButtonVariant::Outline)
+                                    .size(ButtonSize::Sm)
+                                    .label(t!("prefs-hidden-messages-show"))
+                                    .on_click(cx.listener(|_, _, _, cx| {
+                                        crate::hidden_users::show_all_posts(cx);
+                                        cx.notify();
+                                    })),
+                            ),
+                    ),
+            );
+        }
+        groups
+    }
+
+    fn hidden_people_group(&self, cx: &mut Context<Self>) -> Group {
         let theme = UiTheme::read(cx).clone();
         let view = cx.entity().downgrade();
         let people: Vec<(String, SharedString)> = crate::hidden_users::people(cx)
@@ -1230,34 +1262,9 @@ impl MainWindow {
                     .children(tags),
             );
         }
-        let mut groups = vec![
-            Group::new("preferences.hidden-people", label)
-                .synced()
-                .row(row),
-        ];
-        let posts = crate::hidden_users::hidden_posts(cx);
-        if posts > 0 {
-            let label = t!("prefs-hidden-messages");
-            groups.push(
-                Group::new("preferences.hidden-messages", label.clone())
-                    .note(t!("prefs-this-computer"))
-                    .row(
-                        Row::new("preferences.hidden-messages", label)
-                            .description(t!("prefs-hidden-messages-detail", count = posts))
-                            .control(
-                                Button::new("preferences.hidden-messages.show")
-                                    .variant(ButtonVariant::Outline)
-                                    .size(ButtonSize::Sm)
-                                    .label(t!("prefs-hidden-messages-show"))
-                                    .on_click(cx.listener(|_, _, _, cx| {
-                                        crate::hidden_users::show_all_posts(cx);
-                                        cx.notify();
-                                    })),
-                            ),
-                    ),
-            );
-        }
-        groups
+        Group::new("preferences.hidden-people", label)
+            .synced()
+            .row(row)
     }
 
     /// Adds what the muted-words field holds, split at commas (#1493).
@@ -2855,10 +2862,11 @@ impl MainWindow {
                     .row(self.keyword_row(matty_notify::KeywordList::Highlight, &props, cx)),
             );
         }
-        if crate::hidden_users::editable(cx) {
+        let synced = crate::hidden_users::editable(cx);
+        if synced {
             groups.push(self.muted_words_group(cx));
-            groups.extend(self.hidden_groups(cx));
         }
+        groups.extend(self.hidden_groups(synced, cx));
         groups.push(self.quiet_hours_group(selects, window, cx));
         let label = t!("prefs-reactions-label");
         groups.push(

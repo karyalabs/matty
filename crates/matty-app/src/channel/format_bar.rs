@@ -65,11 +65,27 @@ pub(crate) const FENCE_CLOSE: &str = "\n```";
 /// selection that starts or ends partway through a line gets a newline
 /// to break it there.
 fn fence_for(value: &str, selection: Range<usize>) -> (String, String) {
-    let mut before = String::from(FENCE_OPEN);
+    let selected = &value[selection.clone()];
+    // A fence inside the selection would close the block early; a longer
+    // one outside holds it.
+    let inner = selected
+        .lines()
+        .map(|line| {
+            let line = line.trim_start();
+            line.len() - line.trim_start_matches('`').len()
+        })
+        .filter(|run| *run >= 3)
+        .max();
+    let fence = "`".repeat(inner.map_or(3, |run| run + 1));
+    let mut before = format!("{fence}\n");
     if selection.start > 0 && !value[..selection.start].ends_with('\n') {
         before.insert(0, '\n');
     }
-    let mut after = String::from(FENCE_CLOSE);
+    let mut after = if selected.ends_with('\n') {
+        fence
+    } else {
+        format!("\n{fence}")
+    };
     if selection.end < value.len() && !value[selection.end..].starts_with('\n') {
         after.push('\n');
     }
@@ -551,8 +567,13 @@ pub(crate) fn close_fence(value: &str, cursor: usize) -> Option<&'static str> {
             .count()
     };
     // An even count above means this fence opens; any fence below means
-    // the block is already closed.
-    (fence(&before[..line_start]) % 2 == 0 && fence(&value[cursor..]) == 0).then_some("\n```")
+    // the block is already closed. Text after the caret on its line would
+    // be glued to the closing fence, which then opens a block instead.
+    let rest = &value[cursor..];
+    (fence(&before[..line_start]) % 2 == 0
+        && fence(rest) == 0
+        && (rest.is_empty() || rest.starts_with('\n')))
+    .then_some("\n```")
 }
 
 /// After a newline typed at `cursor` in `value`, the edit that continues
@@ -846,12 +867,17 @@ pub(crate) fn wrap_typed_mark(
     cx: &mut App,
 ) -> bool {
     let mods = &keystroke.modifiers;
-    if mods.control || mods.platform || mods.alt {
+    if mods.control || mods.platform {
         return false;
     }
     let Some((before, after)) = keystroke.key_char.as_deref().and_then(typed_wrap) else {
         return false;
     };
+    // Many layouts type `[` with AltGr, which arrives as Alt; Alt with the
+    // other marks is a shortcut (Shift+Alt+9 quotes the lines).
+    if mods.alt && before != "[" {
+        return false;
+    }
     let (range, value) = {
         let input = input.read(cx);
         (input.selected_range(), input.value())
@@ -1169,6 +1195,7 @@ mod tests {
         assert_eq!(close_fence("```\n\nx\n```", 4), None);
         assert_eq!(close_fence("```js run\n", 10), None);
         assert_eq!(close_fence("a ```\n", 6), None);
+        assert_eq!(close_fence("```\nlet x", 4), None);
     }
 
     #[test]
@@ -1189,6 +1216,8 @@ mod tests {
         );
         assert_eq!(fence("a\nb\nc", 2..3), "a\n```\nb\n```\nc");
         assert_eq!(fence("", 0..0), "```\n\n```");
+        assert_eq!(fence("```\nx\n```", 0..9), "````\n```\nx\n```\n````");
+        assert_eq!(fence("x\ny", 0..2), "```\nx\n```\ny");
     }
 
     #[test]

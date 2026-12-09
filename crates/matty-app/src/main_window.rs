@@ -8819,8 +8819,13 @@ impl Render for MainWindow {
             )
             .on_action(cx.listener(|this, _: &CommandPalette, window, cx| {
                 let channel =
-                    (this.selected_channel.is_some() && !this.threads_open && !this.drafts_open)
-                        .then(|| this.channel.read(cx).commands());
+                    // The split's pane has a channel of its own, which the
+                    // rows would not act on.
+                    (this.selected_channel.is_some()
+                        && !this.threads_open
+                        && !this.drafts_open
+                        && !this.second_focused())
+                    .then(|| this.channel.read(cx).commands());
                 this.palette
                     .update(cx, |palette, cx| palette.open(channel, window, cx))
             }))
