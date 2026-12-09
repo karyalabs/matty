@@ -546,6 +546,13 @@ pub enum RightPaneEvent {
     OpenScheduled,
     /// A short notice for the window to show, such as "nothing to jump to".
     Notice(SharedString),
+    /// "Mention everyone in this thread": the user ids of who wrote in
+    /// it, first post first, for the window to name by username; `partial`
+    /// when older replies are not loaded.
+    MentionPeople {
+        ids: Vec<SharedString>,
+        partial: bool,
+    },
     /// Offline, the user asked for this action (as sync names it), which
     /// needs the server; nothing changed, and the window says so (#163).
     Offline(&'static str),
@@ -1346,6 +1353,43 @@ impl RightPaneView {
     }
 
     /// Quote: the post's Markdown, quoted, at the end of the reply box.
+    /// Asks the window to mention who wrote in the open thread.
+    fn mention_everyone(&mut self, cx: &mut Context<Self>) {
+        let Some(RightPaneContent::Thread(thread)) = self.content.as_ref() else {
+            return;
+        };
+        let mut ids: Vec<SharedString> = Vec::new();
+        for post in std::iter::once(&thread.root).chain(&thread.replies) {
+            let person = post.status == PostStatus::Sent
+                && post.webhook.is_none()
+                && !matches!(post.kind, crate::channel::PostKind::System { .. })
+                && !post.author_id.is_empty();
+            if person && !ids.contains(&post.author_id) {
+                ids.push(post.author_id.clone());
+            }
+        }
+        cx.emit(RightPaneEvent::MentionPeople {
+            ids,
+            partial: thread.older,
+        });
+    }
+
+    /// Adds `text` to the end of the reply draft and focuses it.
+    pub fn append_to_reply(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.composer.update(cx, |composer, cx| {
+            let existing = composer.value(cx).to_string();
+            let end = existing.len();
+            let lead = if existing.is_empty() || existing.ends_with(char::is_whitespace) {
+                ""
+            } else {
+                " "
+            };
+            composer.set_selection(end..end, cx);
+            composer.insert(format!("{lead}{text} "), window, cx);
+            composer.focus(window, cx);
+        });
+    }
+
     fn quote(&mut self, id: &SharedString, window: &mut Window, cx: &mut Context<Self>) {
         let Some(body) = self.thread_post(id).map(|post| post.body.clone()) else {
             return;
@@ -4073,6 +4117,12 @@ impl RightPaneView {
                         text: plain_text(&post.body),
                     },
                 ),
+                rec("mention-thread", t!("pane-mention-thread"), {
+                    let view = view.clone();
+                    Rc::new(move |_, cx| {
+                        view.update(cx, |this, cx| this.mention_everyone(cx)).ok();
+                    })
+                }),
                 MenuItem::submenu(
                     "thread.context.copy-thread",
                     t!("pane-copy-thread"),

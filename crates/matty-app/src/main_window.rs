@@ -5468,6 +5468,27 @@ impl MainWindow {
             RightPaneEvent::ToggleExpand => self.toggle_right_pane_expanded(cx),
             RightPaneEvent::Search(query) => self.search(query.clone(), window, cx),
             RightPaneEvent::SearchMine => self.search_mine(None, window, cx),
+            RightPaneEvent::MentionPeople { ids, partial } => {
+                let Some(live) = self.live.as_ref() else {
+                    return;
+                };
+                let notice = match thread_mentions(live, ids) {
+                    Some(text) => {
+                        pane.update(cx, |pane, cx| pane.append_to_reply(&text, window, cx));
+                        partial.then(|| crate::t!("notice-mention-loaded"))
+                    }
+                    None => Some(crate::t!("notice-mention-nobody")),
+                };
+                if let Some(text) = notice {
+                    self.toasts.update(cx, |toasts, cx| {
+                        toasts.push(
+                            "channel-notice",
+                            Notice::new(text).timeout(std::time::Duration::from_secs(4)),
+                            cx,
+                        );
+                    });
+                }
+            }
             RightPaneEvent::SearchScope { all, query } => {
                 if let Some(live) = self.live.as_mut() {
                     live.set_search_all_teams(*all);
@@ -9342,6 +9363,22 @@ enum Listing {
 
 /// What "Search in this channel" types for a channel of `kind` with the
 /// URL name (or, for a direct message, the username) `handle`.
+/// "@ada @grace" for the people in `ids` who can be mentioned: not the
+/// user, a bot or someone deactivated; at most 20, below the size that
+/// asks before notifying many people. `None` when nobody is left.
+pub(crate) fn thread_mentions(live: &Live, ids: &[SharedString]) -> Option<String> {
+    let me = live.me_user().map(|me| me.id.clone()).unwrap_or_default();
+    let names: Vec<String> = ids
+        .iter()
+        .filter(|id| id.as_ref() != me)
+        .filter_map(|id| live.user(id))
+        .filter(|user| !user.is_bot && user.delete_at == 0)
+        .map(|user| format!("@{}", user.username))
+        .take(20)
+        .collect();
+    (!names.is_empty()).then(|| names.join(" "))
+}
+
 /// `from:` the user's username, and `in:` the channel when given.
 pub(crate) fn mine_query(live: &Live, channel: Option<&SharedString>) -> Option<String> {
     let me = live.me_user()?;

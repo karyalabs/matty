@@ -3385,6 +3385,11 @@ impl Live {
             .locks(self.me_user().map_or("", |me| me.auth_service.as_str()))
     }
 
+    /// A person sync knows, by id.
+    pub fn user(&self, id: &str) -> Option<&User> {
+        self.users.get(id)
+    }
+
     pub fn me_user(&self) -> Option<&User> {
         self.users.get(&self.me.0)
     }

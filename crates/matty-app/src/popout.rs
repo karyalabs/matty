@@ -1970,6 +1970,21 @@ impl PopOutView {
                     );
                 });
             }
+            RightPaneEvent::MentionPeople { ids, partial } => {
+                let Some(live) = self.live.as_ref() else {
+                    return;
+                };
+                match crate::main_window::thread_mentions(live, ids) {
+                    Some(text) => {
+                        pane.update(cx, |pane, cx| pane.append_to_reply(&text, window, cx));
+                        if *partial {
+                            self.toast("channel-notice", t!("notice-mention-loaded"), cx);
+                        }
+                    }
+                    None => self.toast("channel-notice", t!("notice-mention-nobody"), cx),
+                }
+                return;
+            }
             RightPaneEvent::Close => return self.close(window, cx),
             RightPaneEvent::Slash(request) => return self.slash(request, cx),
             RightPaneEvent::Offline(action) => Some(Ask::Offline(action)),
