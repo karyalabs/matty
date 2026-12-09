@@ -86,6 +86,7 @@ nudge-1-hour = In 1 hour
 nudge-3-hours = In 3 hours
 nudge-tomorrow = Tomorrow at 9:00
 nudge-cancel = Cancel reply reminder
+nudge-failed = Couldn't set a reply reminder here. Try from the channel.
 nudge-set = Reply reminder set for { $when }.
 nudge-title = No reply yet in { $channel }
 nudge-title-unsure = Your message in { $channel } may still need a reply

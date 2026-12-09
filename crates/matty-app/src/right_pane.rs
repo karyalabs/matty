@@ -54,6 +54,9 @@ pub const UPLOAD_PREFIX: &str = "thread-upload";
 /// [`UPLOAD_PREFIX`], so their progress comes to the pane.
 const EDIT_UPLOAD_PREFIX: &str = "thread-upload-edit";
 
+/// An earlier version's comparison with the next (#1524).
+type VersionChanges = std::rc::Rc<Vec<(matty_markdown::Change, String)>>;
+
 /// A thread: its root post and the replies loaded for it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ThreadModel {
@@ -847,7 +850,8 @@ pub struct RightPaneView {
     listed_text: std::collections::HashMap<SharedString, String>,
     /// Earlier versions in the edit history showing what changed, by
     /// their post id (#1524).
-    history_changes: std::collections::HashSet<SharedString>,
+    /// The comparison is made once, when it is asked for.
+    history_changes: std::collections::HashMap<SharedString, Option<VersionChanges>>,
     /// The channel whose member list shows each person's role menu, after
     /// Manage in Channel info, as Mattermost's members pane has it.
     managing_members: Option<SharedString>,
@@ -1057,7 +1061,7 @@ impl PostHost for RightPaneView {
             self.away,
             reply,
             self.may_react(),
-            self.quote_rights(),
+            self.menu_rights(),
             cx,
         );
         self.open_menu(items, at, window, cx);
@@ -1090,7 +1094,7 @@ impl PostHost for RightPaneView {
             self.away,
             reply,
             self.may_react(),
-            self.quote_rights(),
+            self.menu_rights(),
             cx,
         ));
         self.select_post(&id, window, cx);
@@ -1128,7 +1132,7 @@ impl PostHost for RightPaneView {
             self.away,
             reply,
             self.may_react(),
-            self.quote_rights(),
+            self.menu_rights(),
             cx,
         ));
         self.select_post(&id, window, cx);
@@ -1272,6 +1276,12 @@ impl RightPaneView {
 
     /// Quote the thread's posts, and reply to them privately (#1502): not
     /// in a direct or group message.
+    /// [`Self::quote_rights`] and the thread's channel, for the menus.
+    fn menu_rights(&self) -> (bool, bool, SharedString) {
+        let (quote, private) = self.quote_rights();
+        (quote, private, self.menu_channel())
+    }
+
     fn quote_rights(&self) -> (bool, bool) {
         let private =
             matches!(&self.content, Some(RightPaneContent::Thread(thread)) if !thread.direct);
@@ -1649,7 +1659,7 @@ impl RightPaneView {
             clear_list_filter: false,
             list_filter_for: None,
             listed_text: std::collections::HashMap::new(),
-            history_changes: std::collections::HashSet::new(),
+            history_changes: std::collections::HashMap::new(),
             managing_members: None,
             back: None,
             loading: false,
@@ -3560,13 +3570,22 @@ impl RightPaneView {
     /// The right-click menu of a thread row: a reaction submenu and copy;
     /// on a reply the server does not have yet, copy, Retry if it failed,
     /// and the channel's Edit and Discard… while it waits to send (#195).
+    /// The channel of the thread on show, for a reply reminder (#1525);
+    /// empty in a listing, where the window finds it by the post.
+    fn menu_channel(&self) -> SharedString {
+        match &self.content {
+            Some(RightPaneContent::Thread(thread)) => thread.channel_id.clone(),
+            _ => SharedString::default(),
+        }
+    }
+
     fn thread_items_for(
         view: &gpui_kit::WeakEntity<Self>,
         post: &Post,
         away: bool,
         reply: bool,
         react: bool,
-        (quote, private): (bool, bool),
+        (quote, private, channel): (bool, bool, SharedString),
         cx: &gpui_kit::App,
     ) -> Vec<MenuItem> {
         let features = crate::priority::Features::read(cx);
@@ -3711,7 +3730,12 @@ impl RightPaneView {
                             })
                     }]),
             )]);
-            items.extend(crate::nudges::menu_item("thread.context", post, cx));
+            items.extend(crate::nudges::menu_item(
+                "thread.context",
+                post,
+                &channel,
+                cx,
+            ));
             items.extend([
                 emit(
                     "save",
@@ -4265,7 +4289,7 @@ impl RightPaneView {
                             .is_none_or(|pane| pane.read(cx).may_react()),
                         menu_view
                             .upgrade()
-                            .map(|pane| pane.read(cx).quote_rights())
+                            .map(|pane| pane.read(cx).menu_rights())
                             .unwrap_or_default(),
                         cx,
                     );
@@ -5023,9 +5047,10 @@ impl RightPaneView {
                     .checked_sub(1)
                     .and_then(|newer| versions.get(newer))
                     .map(|newer| newer.post.body.clone());
-                let showing = newer.is_some() && self.history_changes.contains(&item.post.id);
-                let toggle = newer.is_some().then(|| {
-                    let (view, id) = (view.clone(), item.post.id.clone());
+                let showing = newer.is_some() && self.history_changes.contains_key(&item.post.id);
+                let toggle = newer.clone().map(|newer| {
+                    let (view, id, older) =
+                        (view.clone(), item.post.id.clone(), item.post.body.clone());
                     Button::new(gpui_kit::ElementId::Name(
                         format!("right-pane.edit-history.{index}.changes").into(),
                     ))
@@ -5039,17 +5064,26 @@ impl RightPaneView {
                     .on_click(move |_, _, cx| {
                         let id = id.clone();
                         view.update(cx, |this, cx| {
-                            if !this.history_changes.remove(&id) {
-                                this.history_changes.insert(id);
+                            if this.history_changes.remove(&id).is_none() {
+                                let changes = matty_markdown::word_diff(&older, &newer);
+                                this.history_changes
+                                    .insert(id, changes.map(std::rc::Rc::new));
                             }
                             cx.notify();
                         })
                         .ok();
                     })
                 });
-                let changes = newer
+                let changes = self
+                    .history_changes
+                    .get(&item.post.id)
                     .filter(|_| showing)
-                    .map(|newer| Self::version_changes(&item.post.body, &newer, &theme));
+                    .map(|pieces| {
+                        Self::version_changes(
+                            pieces.as_ref().map(|pieces| pieces.as_slice()),
+                            &theme,
+                        )
+                    });
                 div()
                     .pb(theme.space(2.))
                     .mb(theme.space(2.))
@@ -5101,13 +5135,16 @@ impl RightPaneView {
     /// An earlier version's text with what the next version changed:
     /// added words tinted, removed ones struck through (#1524). The
     /// Markdown shows as typed, since a change may be in its marks.
-    fn version_changes(old: &str, new: &str, theme: &UiTheme) -> gpui_kit::AnyElement {
+    fn version_changes(
+        pieces: Option<&[(matty_markdown::Change, String)]>,
+        theme: &UiTheme,
+    ) -> gpui_kit::AnyElement {
         let body = div()
             .px(theme.space(4.))
             .pl(scaled(theme, metrics::GUTTER) + theme.space(9.5))
             .type_style(style::BODY, theme)
             .whitespace_normal();
-        let Some(pieces) = matty_markdown::word_diff(old, new) else {
+        let Some(pieces) = pieces else {
             return body
                 .text_color(theme.colors.muted_foreground)
                 .child(t!("pane-changes-too-long"))
@@ -5129,7 +5166,7 @@ impl RightPaneView {
         let mut highlights = Vec::new();
         for (change, piece) in pieces {
             let start = text.len();
-            text.push_str(&piece);
+            text.push_str(piece);
             match change {
                 matty_markdown::Change::Same => {}
                 matty_markdown::Change::Added => highlights.push((start..text.len(), added)),

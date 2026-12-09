@@ -22,6 +22,10 @@ use crate::ui::menu::MenuItem;
 pub struct Nudge {
     pub post_id: String,
     pub channel_id: String,
+    /// The server and user it was armed for (the signed-in account's
+    /// data key): it fires and cancels only while they are signed in.
+    #[serde(default)]
+    pub account: String,
     /// The thread a reply lands in: the post's root, or the post itself.
     pub thread: String,
     /// A direct or group message, where any message counts as a reply.
@@ -85,9 +89,19 @@ pub fn watched_throughout(nudge: &Nudge) -> bool {
     nudge.armed_ms >= *STARTED_MS
 }
 
-/// Arms a nudge for a post: its id, its root (empty for a root), its
-/// text and when it comes due. The signed-in window knows the channel.
-pub type Arm = Rc<dyn Fn(SharedString, SharedString, SharedString, i64, &mut App)>;
+/// What the menu knows of the post a nudge is for.
+pub struct Request {
+    pub post: SharedString,
+    /// Its root; empty for a root.
+    pub root: SharedString,
+    /// Its channel, when the view knows it; else the window looks it up.
+    pub channel: SharedString,
+    pub body: SharedString,
+    pub due_ms: i64,
+}
+
+/// Arms a nudge.
+pub type Arm = Rc<dyn Fn(Request, &mut App)>;
 
 /// How the signed-in window arms nudges; None while signed out.
 #[derive(Clone, Default)]
@@ -145,7 +159,7 @@ pub fn add(nudges: &mut Vec<Nudge>, nudge: Nudge) {
 
 /// The post menu's entry: "Remind me if no reply" and when, on the user's
 /// own sent message, or a way to cancel one waiting.
-pub fn menu_item(prefix: &str, post: &Post, cx: &App) -> Option<MenuItem> {
+pub fn menu_item(prefix: &str, post: &Post, channel: &SharedString, cx: &App) -> Option<MenuItem> {
     if !post.mine || post.status != PostStatus::Sent {
         return None;
     }
@@ -161,19 +175,26 @@ pub fn menu_item(prefix: &str, post: &Post, cx: &App) -> Option<MenuItem> {
     }
     let arm = cx.try_global::<Nudges>()?.arm.clone()?;
     let items = After::ALL.map(|after| {
-        let (arm, id, root, body) = (
+        let (arm, id, root, body, channel) = (
             arm.clone(),
             post.id.clone(),
             post.root_id.clone(),
             post.body.clone(),
+            channel.clone(),
         );
         MenuItem::new(
             gpui_kit::ElementId::Name(format!("{prefix}.nudge.{after:?}").into()),
             after.label(),
         )
         .on_click(move |_, _, cx| {
-            let due = after.due_ms(&jiff::Zoned::now());
-            arm(id.clone(), root.clone(), body.clone(), due, cx)
+            let request = Request {
+                post: id.clone(),
+                root: root.clone(),
+                channel: channel.clone(),
+                body: body.clone(),
+                due_ms: after.due_ms(&crate::clock::now()),
+            };
+            arm(request, cx)
         })
     });
     Some(MenuItem::submenu(
@@ -191,6 +212,7 @@ mod tests {
         Nudge {
             post_id: post.into(),
             channel_id: "c".into(),
+            account: String::new(),
             thread: thread.into(),
             direct,
             excerpt: String::new(),

@@ -1141,8 +1141,10 @@ pub struct ChannelRights {
 }
 
 /// What the post menus may offer beyond the user's own posts.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 struct PostRights {
+    /// The channel the posts are in, for a reply reminder (#1525).
+    channel: SharedString,
     /// Delete other people's posts.
     delete_others: bool,
     /// Move a thread to another channel.
@@ -3653,6 +3655,7 @@ impl ChannelView {
                 ..PostRights::default()
             },
             |model| PostRights {
+                channel: model.id.clone(),
                 delete_others: model.delete_others,
                 move_thread: model.rights.move_thread,
                 react: !model.rights.no_reactions,
@@ -6000,7 +6003,12 @@ impl ChannelView {
                     )
                 }]),
         ));
-        items.extend(crate::nudges::menu_item("post.menu", post, cx));
+        items.extend(crate::nudges::menu_item(
+            "post.menu",
+            post,
+            &rights.channel,
+            cx,
+        ));
         items.extend([
             {
                 let id = id.clone();
