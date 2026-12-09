@@ -341,11 +341,34 @@ impl Switcher {
         }
         // Pinned searches, one Enter from running (#1592).
         if self.forwarding.is_none() {
-            let pinned = crate::settings::SettingsStore::global(cx)
-                .read(cx)
-                .get()
-                .pinned_searches
-                .clone();
+            let (pinned, recent) = {
+                let settings = crate::settings::SettingsStore::global(cx).read(cx).get();
+                (
+                    settings.pinned_searches.clone(),
+                    settings.recent_searches.clone(),
+                )
+            };
+            let mut recent_items = Vec::new();
+            // And recent ones the typed words find, once something is
+            // typed: the empty switcher stays about channels.
+            if !wanted.is_empty() {
+                let recent: Vec<String> = recent
+                    .into_iter()
+                    .filter(|search| {
+                        let search = search.to_lowercase();
+                        search != wanted
+                            && search.contains(&wanted)
+                            && !pinned.iter().any(|pin| pin.to_lowercase() == search)
+                    })
+                    .take(3)
+                    .collect();
+                recent_items.extend(recent.into_iter().map(|search| {
+                    CommandItem::new(format!("{SEARCH_PREFIX}{search}"), search.clone())
+                        .group(t!("switcher-group-recent-searches"))
+                        .icon(LucideIcon::Clock)
+                        .keywords([SharedString::from(search)])
+                }));
+            }
             items.extend(
                 pinned
                     .into_iter()
@@ -360,6 +383,7 @@ impl Switcher {
                             .keywords([SharedString::from(pin)])
                     }),
             );
+            items.extend(recent_items);
         }
         self.command
             .update(cx, |state, cx| state.set_items(items, cx));
