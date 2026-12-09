@@ -187,6 +187,10 @@ pane-edit-history = Edit history
 pane-current-version = Current version
 pane-earlier-version = Earlier version
 pane-restore = Restore
+# Comparing an earlier version with the next (#1524).
+pane-show-changes = Show changes
+pane-hide-changes = Hide changes
+pane-changes-too-long = This version is too long to compare.
 # Filtering Saved and Pinned messages (#1511).
 pane-filter-placeholder = Filter messages
 pane-filter-empty = No messages match

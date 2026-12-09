@@ -845,6 +845,9 @@ pub struct RightPaneView {
     /// Each listed post's lowercased searchable text, by post id, made once
     /// per listing rather than every frame.
     listed_text: std::collections::HashMap<SharedString, String>,
+    /// Earlier versions in the edit history showing what changed, by
+    /// their post id (#1524).
+    history_changes: std::collections::HashSet<SharedString>,
     /// The channel whose member list shows each person's role menu, after
     /// Manage in Channel info, as Mattermost's members pane has it.
     managing_members: Option<SharedString>,
@@ -1643,6 +1646,7 @@ impl RightPaneView {
             clear_list_filter: false,
             list_filter_for: None,
             listed_text: std::collections::HashMap::new(),
+            history_changes: std::collections::HashSet::new(),
             managing_members: None,
             back: None,
             loading: false,
@@ -2937,6 +2941,9 @@ impl RightPaneView {
         };
         if !keep_back {
             self.back = None;
+        }
+        if !matches!(content, Some(RightPaneContent::EditHistory(_))) {
+            self.history_changes.clear();
         }
         let rows = match &content {
             Some(RightPaneContent::Thread(thread)) => thread.replies.len() + THREAD_HEAD,
@@ -5006,6 +5013,38 @@ impl RightPaneView {
                         view.update(cx, |_, cx| cx.emit(event)).ok();
                     })
                 });
+                // An earlier version against the one that replaced it.
+                let newer = index
+                    .checked_sub(1)
+                    .and_then(|newer| versions.get(newer))
+                    .map(|newer| newer.post.body.clone());
+                let showing = newer.is_some() && self.history_changes.contains(&item.post.id);
+                let toggle = newer.is_some().then(|| {
+                    let (view, id) = (view.clone(), item.post.id.clone());
+                    Button::new(gpui_kit::ElementId::Name(
+                        format!("right-pane.edit-history.{index}.changes").into(),
+                    ))
+                    .variant(ButtonVariant::Link)
+                    .size(ButtonSize::Xs)
+                    .label(if showing {
+                        t!("pane-hide-changes")
+                    } else {
+                        t!("pane-show-changes")
+                    })
+                    .on_click(move |_, _, cx| {
+                        let id = id.clone();
+                        view.update(cx, |this, cx| {
+                            if !this.history_changes.remove(&id) {
+                                this.history_changes.insert(id);
+                            }
+                            cx.notify();
+                        })
+                        .ok();
+                    })
+                });
+                let changes = newer
+                    .filter(|_| showing)
+                    .map(|newer| Self::version_changes(&item.post.body, &newer, &theme));
                 div()
                     .pb(theme.space(2.))
                     .mb(theme.space(2.))
@@ -5024,23 +5063,75 @@ impl RightPaneView {
                                     .text_color(theme.colors.muted_foreground)
                                     .child(caption),
                             )
-                            .children(restore),
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(theme.space(3.))
+                                    .children(toggle)
+                                    .children(restore),
+                            ),
                     )
-                    .child(Self::post_row(
-                        &view,
-                        &Post {
-                            continues: false,
-                            // An earlier version has no actions of its own.
-                            mine: index == 0 && item.post.mine,
-                            ..item.post.clone()
-                        },
-                        true,
-                        MessageHighlight::None,
-                        (false, None, None, false, self.inline_image_width(cx)),
-                        self.presence_of(&item.post.author),
-                        cx,
-                    ))
+                    .children(changes)
+                    .when(!showing, |this| {
+                        this.child(Self::post_row(
+                            &view,
+                            &Post {
+                                continues: false,
+                                // An earlier version has no actions of its own.
+                                mine: index == 0 && item.post.mine,
+                                ..item.post.clone()
+                            },
+                            true,
+                            MessageHighlight::None,
+                            (false, None, None, false, self.inline_image_width(cx)),
+                            self.presence_of(&item.post.author),
+                            cx,
+                        ))
+                    })
             }))
+            .into_any_element()
+    }
+
+    /// An earlier version's text with what the next version changed:
+    /// added words tinted, removed ones struck through (#1524). The
+    /// Markdown shows as typed, since a change may be in its marks.
+    fn version_changes(old: &str, new: &str, theme: &UiTheme) -> gpui_kit::AnyElement {
+        let body = div()
+            .px(theme.space(4.))
+            .pl(scaled(theme, metrics::GUTTER) + theme.space(9.5))
+            .type_style(style::BODY, theme)
+            .whitespace_normal();
+        let Some(pieces) = matty_markdown::word_diff(old, new) else {
+            return body
+                .text_color(theme.colors.muted_foreground)
+                .child(t!("pane-changes-too-long"))
+                .into_any_element();
+        };
+        let added = gpui_kit::HighlightStyle {
+            background_color: Some(theme.colors.success.opacity(0.22).into()),
+            ..Default::default()
+        };
+        let removed = gpui_kit::HighlightStyle {
+            background_color: Some(theme.colors.destructive.opacity(0.16).into()),
+            strikethrough: Some(gpui_kit::StrikethroughStyle {
+                thickness: gpui_kit::px(1.),
+                color: None,
+            }),
+            ..Default::default()
+        };
+        let mut text = String::new();
+        let mut highlights = Vec::new();
+        for (change, piece) in pieces {
+            let start = text.len();
+            text.push_str(&piece);
+            match change {
+                matty_markdown::Change::Same => {}
+                matty_markdown::Change::Added => highlights.push((start..text.len(), added)),
+                matty_markdown::Change::Removed => highlights.push((start..text.len(), removed)),
+            }
+        }
+        body.child(gpui_kit::StyledText::new(text).with_highlights(highlights))
             .into_any_element()
     }
 
