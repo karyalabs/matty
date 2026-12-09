@@ -2,6 +2,8 @@
 # Scheduled tab of the Drafts view.
 
 schedule-message = Schedule message
+schedule-preset-hour = In 1 hour ({ $time })
+schedule-preset-today = Today at { $time }
 schedule-preset-tomorrow = Tomorrow at { $time }
 schedule-preset-monday = Monday at { $time }
 # Offered on a Monday, for the Monday a week away.
