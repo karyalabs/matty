@@ -14,6 +14,8 @@ gpui_kit::actions!(
     [
         /// Open the quick switcher. (MM)
         QuickSwitcher,
+        /// Run any command by name. (VS Code, Slack)
+        CommandPalette,
         /// Open the direct messages menu. (MM)
         DirectMessagesMenu,
         /// Browse the team's channels. (Matty)
@@ -357,6 +359,7 @@ impl Binding {
     pub fn group(&self) -> KeyGroup {
         match self.label {
             "Quick switcher"
+            | "Command palette"
             | "Direct messages"
             | "Browse channels"
             | "Create channel"
@@ -568,6 +571,13 @@ pub fn bindings() -> Vec<Binding> {
     let main = Some(MAIN_WINDOW);
     vec![
         row!("Quick switcher", QuickSwitcher, main, "cmd-k", "ctrl-k"),
+        row!(
+            "Command palette",
+            CommandPalette,
+            main,
+            "cmd-shift-p",
+            "ctrl-shift-p"
+        ),
         row!(
             "Direct messages",
             DirectMessagesMenu,
@@ -1263,7 +1273,7 @@ mod tests {
         names.sort_unstable();
         names.dedup();
         assert_eq!(names.len(), count, "an action appears in two rows");
-        assert_eq!(count, 58);
+        assert_eq!(count, 59);
     }
 
     #[test]

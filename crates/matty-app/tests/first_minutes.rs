@@ -394,3 +394,39 @@ fn a_reply_previews_like_a_message(cx: &mut TestAppContext) {
     click_at(&mut cx, button);
     assert!(!shown(&mut cx), "the button turns it off");
 }
+
+/// Cmd/Ctrl+Shift+P from the composer runs the command picked by name and
+/// hands focus back to the composer, also after a second press of the
+/// keys while the palette is open.
+#[gpui_kit::test]
+fn the_command_palette_runs_a_command_and_returns_to_the_composer(cx: &mut TestAppContext) {
+    let mut cx = open(cx);
+    cx.simulate_input("hi");
+    settle(&mut cx);
+    assert!(pinned(&mut cx));
+
+    let palette = primary("shift-p");
+    cx.simulate_keystrokes(&palette);
+    settle(&mut cx);
+    cx.simulate_keystrokes(&palette);
+    settle(&mut cx);
+    // The field takes focus on a frame a test window never asks for.
+    click(&mut cx, "Search commands");
+    assert!(
+        find(&mut cx, "Mark channel read").is_none(),
+        "Escape's rows stay out"
+    );
+    cx.simulate_input("toggle side");
+    settle(&mut cx);
+    cx.simulate_keystrokes("enter");
+    settle(&mut cx);
+    assert!(!pinned(&mut cx), "the sidebar is hidden");
+    assert!(
+        find(&mut cx, "Search commands").is_none(),
+        "the palette closed"
+    );
+
+    cx.simulate_input("!");
+    settle(&mut cx);
+    assert_eq!(message(&mut cx), "hi!");
+}

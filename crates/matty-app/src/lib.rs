@@ -59,6 +59,7 @@ mod memory_pressure;
 pub mod menu;
 pub mod messaging_help;
 pub mod offline;
+pub mod palette;
 pub mod perf;
 pub mod popout;
 mod post_row;

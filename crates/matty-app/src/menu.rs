@@ -153,6 +153,7 @@ pub fn menus() -> Vec<Menu> {
         ]),
         Menu::new(t!("menu-go")).items([
             dialog(&actions::QuickSwitcher),
+            dialog(&actions::CommandPalette),
             dialog(&actions::DirectMessagesMenu),
             MenuItem::separator(),
             item(&actions::PreviousChannel),
