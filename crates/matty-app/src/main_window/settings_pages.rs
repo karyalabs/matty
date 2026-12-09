@@ -1340,6 +1340,10 @@ impl MainWindow {
                                 .variant(ButtonVariant::Outline)
                                 .size(ButtonSize::Sm)
                                 .label(t!("prefs-reminders-open"))
+                                .aria_label(t!(
+                                    "prefs-reminders-open-label",
+                                    excerpt = nudge.excerpt.clone()
+                                ))
                                 .on_click(move |_, _, cx| {
                                     let clicked = clicked.clone();
                                     view.update(cx, |this, cx| {
@@ -1358,6 +1362,10 @@ impl MainWindow {
                             .variant(ButtonVariant::Outline)
                             .size(ButtonSize::Sm)
                             .label(t!("prefs-reminders-cancel"))
+                            .aria_label(t!(
+                                "prefs-reminders-cancel-label",
+                                excerpt = nudge.excerpt.clone()
+                            ))
                             .on_click(move |_, _, cx| {
                                 crate::nudges::cancel(&post, cx);
                                 view.update(cx, |_, cx| cx.notify()).ok();

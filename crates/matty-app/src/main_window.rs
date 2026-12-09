@@ -9347,7 +9347,8 @@ pub(crate) fn mine_query(live: &Live, channel: Option<&SharedString>) -> Option<
     let me = live.me_user()?;
     let scope = match channel {
         Some(channel) => {
-            let row = live.row(channel)?;
+            // A pop-out's channel may be on another team.
+            let row = live.row_on_any_team(channel).0?;
             search_scope(row.kind, row.handle?)?
         }
         None => String::new(),

@@ -1860,6 +1860,11 @@ pub fn titled_link(text: &str, link: &str) -> String {
     if line.is_empty() {
         return link.to_string();
     }
+    // A web address in the label would make a link inside the link.
+    let line = match line.find("http") {
+        Some(0) | None => line,
+        Some(at) => line[..at].trim_end(),
+    };
     let mut label: String = line.chars().take(MAX).collect();
     if line.chars().count() > MAX {
         label = format!("{}…", label.trim_end()); // i18n-ignore
@@ -1867,7 +1872,11 @@ pub fn titled_link(text: &str, link: &str) -> String {
     let label = label
         .replace('\\', "\\\\")
         .replace('[', "\\[")
-        .replace(']', "\\]");
+        .replace(']', "\\]")
+        .replace('*', "\\*")
+        .replace('_', "\\_")
+        .replace('`', "\\`")
+        .replace('<', "\\<");
     format!("[{label}]({link})") // i18n-ignore
 }
 
@@ -10443,6 +10452,14 @@ mod tests {
         let titled = titled_link(&long, link);
         assert!(titled.starts_with("[word word"));
         assert!(titled.contains("…]("));
+        assert_eq!(
+            titled_link("deploy_prod is *done*", link),
+            format!("[deploy\\_prod is \\*done\\*]({link})")
+        );
+        assert_eq!(
+            titled_link("Notes at https://example.com/x", link),
+            format!("[Notes at]({link})")
+        );
     }
     use super::*;
 
