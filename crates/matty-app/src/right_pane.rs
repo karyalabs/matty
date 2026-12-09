@@ -6576,6 +6576,7 @@ impl RightPaneView {
         .content(move |_, _, cx| {
             let (message_profile, mention_profile) = (card_profile.clone(), card_profile.clone());
             let (message_view, mention_view) = (message_view.clone(), mention_view.clone());
+            let channel_view = mention_view.clone();
             if card_profile.attributes.is_none() {
                 let (view, user_id) = (message_view.clone(), card_profile.user_id.clone());
                 cx.defer(move |cx| {
@@ -6633,6 +6634,18 @@ impl RightPaneView {
                     on_close: Box::new(move |window, cx| {
                         close_card.update(cx, |state, cx| state.dismiss(window, cx));
                     }),
+                    channel: Some(Box::new({
+                        let view = channel_view;
+                        move |cx| match &view.upgrade()?.read(cx).content {
+                            Some(RightPaneContent::ChannelInfo(channel)) => {
+                                Some(channel.id.clone())
+                            }
+                            Some(RightPaneContent::Thread(thread)) => {
+                                Some(thread.channel_id.clone())
+                            }
+                            _ => None,
+                        }
+                    })),
                 },
                 cx,
             )

@@ -70,6 +70,8 @@ online-watch-body = You asked to hear when they're back.
 profile-note-add = Add a note
 profile-note-edit = Edit note
 note-title = Note about { $name }
+# Searching for a person's messages (#1528).
+profile-find-messages = Find their messages
 note-title-channel = Note on { $name }
 note-description = Only you can see this. It follows you to your other devices.
 note-label = Private note

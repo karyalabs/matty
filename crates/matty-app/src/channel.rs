@@ -7768,6 +7768,16 @@ impl ChannelView {
                     on_close: Box::new(move |_, cx| {
                         close_view.update(cx, |this, cx| close(this, cx)).ok();
                     }),
+                    channel: Some(Box::new({
+                        let view = view.clone();
+                        move |cx| {
+                            view.upgrade()?
+                                .read(cx)
+                                .model
+                                .as_ref()
+                                .map(|model| model.id.clone())
+                        }
+                    })),
                 },
                 cx,
             )

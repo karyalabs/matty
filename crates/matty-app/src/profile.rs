@@ -305,6 +305,9 @@ pub fn last_online(at: i64, now: &jiff::Zoned) -> Option<SharedString> {
 /// A card action: the view that opens the card decides what it does.
 pub type ProfileAction = Box<dyn Fn(&mut Window, &mut App)>;
 
+/// A [`ProfileAction`] the card hands to more than one of its buttons.
+type SharedAction = std::rc::Rc<dyn Fn(&mut Window, &mut App)>;
+
 /// The card's actions, wired by the view that opens it.
 pub struct ProfileActions {
     pub on_message: ProfileAction,
@@ -323,6 +326,70 @@ pub struct ProfileActions {
     /// Closes the card, before an action the card does itself, such as
     /// opening the note editor.
     pub on_close: ProfileAction,
+    /// The channel the card was opened in, which "Find their messages"
+    /// searches (#1528); `None` searches everywhere.
+    pub channel: Option<ChannelOfCard>,
+}
+
+/// Reads, when the card's button is pressed, which channel its view shows.
+pub type ChannelOfCard = Box<dyn Fn(&App) -> Option<SharedString>>;
+
+/// Runs a search for a person's messages in the window that searches:
+/// their username and the channel's id, if any (#1528).
+pub type Find = std::rc::Rc<dyn Fn(SharedString, Option<SharedString>, &mut App)>;
+
+/// How the signed-in window runs "Find their messages"; None while signed
+/// out.
+#[derive(Clone, Default)]
+pub struct FindMessages(pub Option<Find>);
+
+impl gpui_kit::Global for FindMessages {}
+
+/// The search for `username`'s messages, in the channel with the URL name
+/// `channel` when there is one.
+pub fn find_query(username: &str, channel: Option<&str>) -> String {
+    match channel {
+        Some(channel) => format!("from:{username} in:{channel}"),
+        None => format!("from:{username}"),
+    }
+}
+
+/// "Find their messages" (#1528): a quiet button that searches for what
+/// the person wrote, in the card's channel when it has one.
+fn find_messages(
+    id: &SharedString,
+    profile: &UserProfile,
+    on_close: Option<ProfileAction>,
+    channel: Option<ChannelOfCard>,
+    cx: &App,
+) -> Option<Button> {
+    if profile.own || profile.username.is_empty() {
+        return None;
+    }
+    let find = cx.try_global::<FindMessages>()?.0.clone()?;
+    let theme = UiTheme::read(cx).clone();
+    let username = profile.username.clone();
+    Some(
+        Button::new(gpui_kit::ElementId::Name(
+            format!("profile.{id}.find").into(),
+        ))
+        .variant(ButtonVariant::Ghost)
+        .size(ButtonSize::Sm)
+        .aria_label(t!("profile-find-messages"))
+        .child(
+            lucide(LucideIcon::Search)
+                .size(scaled(&theme, metrics::ICON))
+                .text_color(theme.colors.foreground),
+        )
+        .child(t!("profile-find-messages"))
+        .on_click(move |_, window, cx| {
+            let channel = channel.as_ref().and_then(|channel| channel(cx));
+            if let Some(on_close) = &on_close {
+                on_close(window, cx);
+            }
+            find(username.clone(), channel, cx)
+        }),
+    )
 }
 
 gpui_kit::actions!(
@@ -977,7 +1044,14 @@ pub fn profile_card(
         on_add_to_channel,
         on_set_status,
         on_close,
+        channel,
     } = actions;
+    let on_close: SharedAction = on_close.into();
+    let close = || -> ProfileAction {
+        let on_close = on_close.clone();
+        Box::new(move |window, cx| on_close(window, cx))
+    };
+    let find = find_messages(id, profile, Some(close()), channel, cx);
     popover_popup(
         gpui_kit::ElementId::Name(format!("profile.{id}").into()),
         t!(
@@ -1000,7 +1074,7 @@ pub fn profile_card(
     .child(buttons(id, profile.own, on_message, on_mention, cx))
     .when(
         !profile.own && !profile.user_id.is_empty() && crate::user_notes::editable(cx),
-        |card| card.child(note_row(id, profile, on_close, cx)),
+        |card| card.child(note_row(id, profile, close(), cx)),
     )
     .when(
         !profile.own && !profile.user_id.is_empty() && crate::vip::editable(cx),
@@ -1023,24 +1097,29 @@ pub fn profile_card(
         !profile.own && !profile.user_id.is_empty() && crate::hidden_users::editable(cx),
         |card| card.child(hide_switch(id, &profile.user_id, cx)),
     )
-    .when(on_view.is_some() || on_add_to_channel.is_some(), |card| {
-        card.child(
-            div()
-                .flex()
-                .gap(theme.space(2.))
-                .children(on_view.map(|on_view| {
-                    Button::new(gpui_kit::ElementId::Name(
-                        format!("profile.{id}.view").into(),
-                    ))
-                    .variant(ButtonVariant::Ghost)
-                    .size(ButtonSize::Sm)
-                    .aria_label(t!("profile-view"))
-                    .child(t!("profile-view"))
-                    .on_click(move |_, window, cx| on_view(window, cx))
-                }))
-                .children(on_add_to_channel.map(|on_add| add_to_channel(id, on_add, cx))),
-        )
-    })
+    .when(
+        on_view.is_some() || on_add_to_channel.is_some() || find.is_some(),
+        |card| {
+            card.child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(theme.space(2.))
+                    .children(on_view.map(|on_view| {
+                        Button::new(gpui_kit::ElementId::Name(
+                            format!("profile.{id}.view").into(),
+                        ))
+                        .variant(ButtonVariant::Ghost)
+                        .size(ButtonSize::Sm)
+                        .aria_label(t!("profile-view"))
+                        .child(t!("profile-view"))
+                        .on_click(move |_, window, cx| on_view(window, cx))
+                    }))
+                    .children(on_add_to_channel.map(|on_add| add_to_channel(id, on_add, cx)))
+                    .children(find),
+            )
+        },
+    )
 }
 
 /// The custom profile attributes an admin defined, each its label over its
@@ -1150,9 +1229,16 @@ pub fn profile_pane(
             cx,
         ))
         .child(buttons(&id, profile.own, on_message, on_mention, cx))
-        .children(
-            on_add_to_channel.map(|on_add| div().flex().child(add_to_channel(&id, on_add, cx))),
-        )
+        .when(on_add_to_channel.is_some() || !profile.own, |pane| {
+            pane.child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(theme.space(2.))
+                    .children(on_add_to_channel.map(|on_add| add_to_channel(&id, on_add, cx)))
+                    .children(find_messages(&id, profile, None, None, cx)),
+            )
+        })
         .child(details(
             profile,
             Some(Box::new(|window, cx| {
@@ -1188,6 +1274,15 @@ pub fn profile_pane(
 mod tests {
     use super::*;
     use std::collections::HashMap;
+
+    #[test]
+    fn finding_messages_names_the_person_and_channel() {
+        assert_eq!(
+            find_query("ada", Some("town-square")),
+            "from:ada in:town-square"
+        );
+        assert_eq!(find_query("ada", None), "from:ada");
+    }
 
     #[test]
     fn bots_guests_and_remote_people_are_tagged() {

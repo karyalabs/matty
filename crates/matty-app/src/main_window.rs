@@ -2336,6 +2336,26 @@ impl MainWindow {
                 });
             }),
         ));
+        // "Find their messages" (#1528) searches here, also from a card in
+        // a pop-out, and brings this window forward.
+        let find_view = cx.weak_entity();
+        cx.set_global(crate::profile::FindMessages(Some(std::rc::Rc::new(
+            move |username, channel, cx: &mut gpui_kit::App| {
+                let find_view = find_view.clone();
+                cx.defer(move |cx| {
+                    main_handle
+                        .update(cx, |_, window, cx| {
+                            window.activate_window();
+                            find_view
+                                .update(cx, |this, cx| {
+                                    this.find_messages_of(&username, channel, window, cx)
+                                })
+                                .ok();
+                        })
+                        .ok();
+                });
+            },
+        ))));
         let window_view = cx.weak_entity();
         cx.set_global(crate::online_watch::OnlineWatch::new(std::rc::Rc::new(
             move |preference, watch, cx: &mut gpui_kit::App| {
@@ -3982,6 +4002,7 @@ impl MainWindow {
             cx.set_global(crate::online_watch::OnlineWatch::default());
             cx.set_global(crate::hidden_users::HiddenUsers::default());
             cx.set_global(crate::user_notes::UserNotes::default());
+            cx.set_global(crate::profile::FindMessages::default());
             self.mute_timer = None;
             cx.set_global(crate::nudges::Nudges::default());
             self.nudge_timer = None;
@@ -5549,6 +5570,28 @@ impl MainWindow {
         cx.notify();
     }
 
+    /// Searches for what `username` wrote (#1528), in `channel` when it is
+    /// a channel with a name to search in; a direct or group message has
+    /// none, so that searches everywhere.
+    fn find_messages_of(
+        &mut self,
+        username: &str,
+        channel: Option<SharedString>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let handle = channel.and_then(|channel| {
+            let row = self.live.as_ref()?.row(&channel)?;
+            matches!(
+                row.kind,
+                crate::sidebar::ChannelKind::Public | crate::sidebar::ChannelKind::Private
+            )
+            .then_some(row.handle?)
+        });
+        let query = crate::profile::find_query(username, handle.as_deref());
+        self.search(query.into(), window, cx);
+    }
+
     /// Cmd+F: back to the search field, keeping a search that is open.
     fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let current = match self.right_pane.read(cx).content() {
@@ -6355,6 +6398,7 @@ impl MainWindow {
         cx.set_global(crate::online_watch::OnlineWatch::default());
         cx.set_global(crate::hidden_users::HiddenUsers::default());
         cx.set_global(crate::user_notes::UserNotes::default());
+        cx.set_global(crate::profile::FindMessages::default());
         self.mute_timer = None;
         // Another account's messages are not this one's to wait on.
         cx.set_global(crate::nudges::Nudges::default());
