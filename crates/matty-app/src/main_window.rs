@@ -6671,13 +6671,30 @@ impl MainWindow {
         });
         let view = cx.weak_entity();
         let (held, text) = (pending.clone(), text.clone());
+        // The toast can outlast the hold (its timer pauses while hovered),
+        // so Undo checks the hold's own end, a little early to allow for
+        // the trip to sync.
+        let deadline = web_time::Instant::now()
+            + std::time::Duration::from_secs(u64::from(seconds))
+            - std::time::Duration::from_millis(300);
         self.toasts.update(cx, |toasts, cx| {
             toasts.push(
-                "undo-send",
+                format!("undo-send.{pending}"),
                 Notice::new(crate::t!("undo-send-sending"))
                     .action(crate::t!("undo-send-undo"), move |window, cx| {
                         view.update(cx, |this, cx| {
-                            this.undo_send(&held, &channel, &root, &text, window, cx)
+                            if web_time::Instant::now() < deadline {
+                                this.undo_send(&held, &channel, &root, &text, window, cx);
+                            } else {
+                                this.toasts.update(cx, |toasts, cx| {
+                                    toasts.push(
+                                        "undo-send-late",
+                                        Notice::new(crate::t!("undo-send-late"))
+                                            .timeout(std::time::Duration::from_secs(4)),
+                                        cx,
+                                    );
+                                });
+                            }
                         })
                         .ok();
                     })
@@ -6724,7 +6741,7 @@ impl MainWindow {
             cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text.to_string()));
             self.toasts.update(cx, |toasts, cx| {
                 toasts.push(
-                    "undo-send",
+                    "undo-send-copied",
                     Notice::new(crate::t!("undo-send-copied"))
                         .timeout(std::time::Duration::from_secs(4)),
                     cx,

@@ -2782,7 +2782,11 @@ impl Engine {
                                 post_id: pending_post_id,
                             }));
                     } else {
+                        // Posts queued behind a held one go now (#1489).
+                        let channel_id =
+                            queue::get(&tx, &pending_post_id)?.map(|outgoing| outgoing.channel_id);
                         outbox::discard(&tx, &pending_post_id, dirty)?;
+                        sends.extend(channel_id);
                     }
                 }
                 Message::Command(Command::EditPost {
