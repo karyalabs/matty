@@ -1430,6 +1430,23 @@ fn group_notice(muted: bool, level: NotifyLevel, account: Option<NotifyLevel>) -
 /// intro Mattermost words differently.
 const OFF_TOPIC: &str = "off-topic";
 
+/// The day of the row at the top of the transcript: the nearest day
+/// divider at or above `top`, or `None` while that divider is itself fully
+/// on screen at the top (`into_top` is false), where a floating copy would
+/// only cover it.
+fn day_above(rows: &[Row], top: usize, into_top: bool) -> Option<SharedString> {
+    let (index, label) = rows
+        .iter()
+        .enumerate()
+        .take(top.saturating_add(1))
+        .rev()
+        .find_map(|(index, row)| match row {
+            Row::Day(label) => Some((index, label.clone())),
+            _ => None,
+        })?;
+    (index < top || into_top).then_some(label)
+}
+
 /// A row in the transcript: posts interleaved with dividers.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Row {
@@ -2272,6 +2289,12 @@ pub struct ChannelView {
     /// Where the reader was before following a link or a quoted reply to
     /// another place in the channel (#1506): "Back" returns there.
     jumped_from: Option<JumpedFrom>,
+    /// The transcript's top row and offset when last drawn, to tell a
+    /// scroll from a redraw for the floating date (#1546).
+    day_scroll_top: Option<(usize, Pixels)>,
+    /// The floating date shows: the transcript scrolled a moment ago.
+    day_shown: bool,
+    _day_hide: Option<gpui_kit::Task<()>>,
     /// Unread messages that mention the user, oldest first, not yet on
     /// screen: the mentions pill steps through them (#1513).
     mention_hops: Vec<SharedString>,
@@ -3052,6 +3075,9 @@ impl ChannelView {
             read_positions: HashMap::new(),
             restore_position: None,
             jumped_from: None,
+            day_scroll_top: None,
+            day_shown: false,
+            _day_hide: None,
             mention_hops: Vec::new(),
             mention_hops_for: None,
             seen_hops: Rc::default(),
@@ -3206,6 +3232,8 @@ impl ChannelView {
         let add_members = self.add_members_for.take();
         let count = self.rows.len();
         self.list = cx.new(|cx| MessageListState::new(count, cx));
+        self.day_scroll_top = None;
+        self.day_shown = false;
         self.unseen = 0;
         self.editing = None;
         // Open at the "New messages" line when there is one, as Mattermost
@@ -9245,6 +9273,67 @@ impl ChannelView {
     /// What [`Transcript`] draws: the messages, or what stands in for them.
     /// "Back to where you were" over the top of the list after a jump
     /// (#1506).
+    /// The day of the messages at the top of the transcript, floating
+    /// there while the reader scrolls back through older days (#1546),
+    /// as the official clients show it. It fades a moment after the
+    /// scrolling stops, and stays away at the newest messages and while
+    /// the Back pill takes its place.
+    fn floating_day(&mut self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let list = self.list.read(cx);
+        let top = list.logical_scroll_top();
+        let scrolled_up = list.is_scrolled_up();
+        let at = (top.item_ix, top.offset_in_item);
+        if self
+            .day_scroll_top
+            .replace(at)
+            .is_some_and(|before| before != at)
+            && scrolled_up
+        {
+            self.day_shown = true;
+            self._day_hide = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(1500))
+                    .await;
+                this.update(cx, |this, cx| {
+                    this.day_shown = false;
+                    cx.notify();
+                })
+                .ok();
+            }));
+        }
+        if !self.day_shown || !scrolled_up || self.jumped_from.is_some() {
+            return None;
+        }
+        let label = day_above(&self.rows, top.item_ix, top.offset_in_item > px(0.))?;
+        let theme = UiTheme::read(cx).clone();
+        Some(
+            div()
+                .absolute()
+                .top(theme.space(2.))
+                .left_0()
+                .right_0()
+                .flex()
+                .justify_center()
+                .child(
+                    div()
+                        .id("channel.floating-day")
+                        .px(theme.space(3.))
+                        .h(theme.space(6.))
+                        .flex()
+                        .items_center()
+                        .rounded_full()
+                        .border_1()
+                        .border_color(theme.colors.border)
+                        .bg(theme.colors.background)
+                        .shadow_md()
+                        .text_size(theme.text(12.))
+                        .font_weight(gpui_kit::FontWeight::MEDIUM)
+                        .text_color(theme.colors.foreground)
+                        .child(label),
+                ),
+        )
+    }
+
     fn back_pill(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         self.jumped_from.as_ref()?;
         let theme = UiTheme::read(cx).clone();
@@ -9324,6 +9413,7 @@ impl ChannelView {
                 })
                 .relative()
                 .child(self.transcript(&channel, cx))
+                .when_some(self.floating_day(cx), |list, day| list.child(day))
                 .when_some(self.back_pill(cx), |list, pill| list.child(pill))
                 .when_some(self.mentions_pill(cx), |list, pill| list.child(pill))
                 .into_any_element()
@@ -11944,5 +12034,29 @@ mod tests {
         });
         assert!(!open);
         assert!(focused, "focus is back in the transcript");
+    }
+}
+
+#[cfg(test)]
+mod floating_day_tests {
+    use super::{Row, day_above};
+
+    #[test]
+    fn the_floating_day_names_the_day_above_and_never_covers_its_divider() {
+        let rows = [
+            Row::History,
+            Row::Day("Monday".into()),
+            Row::Post(0),
+            Row::Post(1),
+            Row::Day("Yesterday".into()),
+            Row::Post(2),
+        ];
+        assert_eq!(day_above(&rows, 0, true), None);
+        // The divider itself at the top: shown as it is, unless scrolled into.
+        assert_eq!(day_above(&rows, 1, false), None);
+        assert_eq!(day_above(&rows, 1, true).as_deref(), Some("Monday"));
+        assert_eq!(day_above(&rows, 3, false).as_deref(), Some("Monday"));
+        assert_eq!(day_above(&rows, 5, false).as_deref(), Some("Yesterday"));
+        assert_eq!(day_above(&rows, 99, false).as_deref(), Some("Yesterday"));
     }
 }
