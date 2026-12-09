@@ -3234,6 +3234,7 @@ impl ChannelView {
         self.list = cx.new(|cx| MessageListState::new(count, cx));
         self.day_scroll_top = None;
         self.day_shown = false;
+        self._day_hide = None;
         self.unseen = 0;
         self.editing = None;
         // Open at the "New messages" line when there is one, as Mattermost
