@@ -275,6 +275,123 @@ pub(crate) fn paste_table(
     true
 }
 
+/// Pasted text that reads as code (#1544) in a fenced block, or `None`
+/// for prose, lists, logs and anything already fenced. Code here is at
+/// least three lines, most of them shaped like code (brackets, `;`,
+/// operators or a leading keyword), with indentation or brackets
+/// somewhere, and no sentence of prose.
+pub(crate) fn pasted_code(pasted: &str) -> Option<String> {
+    let text = pasted.replace("\r\n", "\n");
+    let text = text.trim_matches('\n').trim_end();
+    if text.contains("```") {
+        return None;
+    }
+    let lines: Vec<&str> = text
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .collect();
+    if lines.len() < 3 {
+        return None;
+    }
+    let markdown = |line: &str| {
+        ["- ", "* ", "+ ", "> ", "# ", "## ", "### "]
+            .iter()
+            .any(|marker| line.starts_with(marker))
+            || line.split_once(". ").is_some_and(|(number, _)| {
+                !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit())
+            })
+    };
+    let prose = |line: &str| {
+        let line = line.trim();
+        line.ends_with(['.', '?', '!'])
+            && line.split_whitespace().count() >= 6
+            && !line.starts_with(['/', '#', '*', '-'])
+    };
+    if lines.iter().any(|line| markdown(line) || prose(line)) {
+        return None;
+    }
+    let shaped = lines.iter().filter(|line| code_line(line)).count();
+    let indented = lines
+        .iter()
+        .any(|line| line.starts_with("  ") || line.starts_with('\t'));
+    let brackets = text.contains(['{', '}', '(', ')', '[', ']']);
+    (shaped * 5 >= lines.len() * 3 && (indented || brackets)).then(|| format!("```\n{text}\n```"))
+}
+
+/// Whether one line looks like code: a comment, a leading keyword, a
+/// closing bracket or `;`, or an operator prose does not use.
+fn code_line(line: &str) -> bool {
+    const KEYWORDS: [&str; 34] = [
+        "fn", "pub", "let", "const", "var", "def", "class", "import", "from", "return", "if",
+        "else", "elif", "for", "while", "struct", "enum", "impl", "use", "function", "async",
+        "await", "package", "func", "#include", "public", "private", "static", "SELECT", "echo",
+        "export", "try", "catch", "match",
+    ];
+    let line = line.trim();
+    let keyword = KEYWORDS.iter().any(|keyword| {
+        line.strip_prefix(keyword)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with([' ', '(', '{', ':', '<']))
+    });
+    keyword
+        || line.starts_with("//")
+        || line.starts_with("/*")
+        || line.ends_with([';', '{', '}', '(', ')', '[', ']', ','])
+        || ["=>", "->", "::", "==", "!=", "&&", "||", " = ", "</", "/>"]
+            .iter()
+            .any(|operator| line.contains(operator))
+}
+
+/// Whether pasted code becomes a code block: the setting.
+fn fences_code(cx: &App) -> bool {
+    SettingsStore::try_global(cx).is_none_or(|store| store.read(cx).get().paste_code_blocks)
+}
+
+/// Pastes code as a fenced block on lines of its own (see
+/// [`pasted_code`]), except inside code. The text goes in first and the
+/// fence second, as two edits, so one undo leaves the paste as it was
+/// copied. `false` leaves the paste to the composer.
+pub(crate) fn paste_code(
+    composer: &Entity<ComposerState>,
+    item: &gpui_kit::ClipboardItem,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    if !fences_code(cx) {
+        return false;
+    }
+    let Some(pasted) = item.text() else {
+        return false;
+    };
+    let Some(block) = pasted_code(&pasted) else {
+        return false;
+    };
+    let (value, selection) = composer.read_with(cx, |composer, cx| {
+        (composer.value(cx).to_string(), composer.selection(cx))
+    });
+    if in_code(&value, selection.start) {
+        return false;
+    }
+    let mut fenced = block;
+    // A fence needs a line of its own above and below.
+    if value
+        .get(..selection.start)
+        .is_some_and(|before| !before.is_empty() && !before.ends_with('\n'))
+    {
+        fenced.insert(0, '\n');
+    }
+    fenced.push('\n');
+    let plain = pasted.replace("\r\n", "\n");
+    composer.update(cx, |composer, cx| {
+        composer.input().update(cx, |input, cx| {
+            input.replace(plain.clone(), window, cx);
+            let start = selection.start;
+            input.set_selected_range(start..start + plain.len(), cx);
+            input.replace(fenced, window, cx);
+        });
+    });
+    true
+}
+
 /// Whether `at` in `value` is inside a fenced code block or an inline
 /// code span, where pasted text stays as it is.
 fn in_code(value: &str, at: usize) -> bool {
@@ -945,6 +1062,36 @@ mod tests {
         assert!(in_code("see `a", 6));
         assert!(!in_code("```\nx\n```\n", 10));
         assert!(!in_code("see `a` and ", 12));
+    }
+
+    #[test]
+    fn code_pastes_as_a_block_and_prose_does_not() {
+        let rust = "fn main() {\n    let x = 1;\n    println!(\"{x}\");\n}\n";
+        assert_eq!(
+            pasted_code(rust).as_deref(),
+            Some("```\nfn main() {\n    let x = 1;\n    println!(\"{x}\");\n}\n```")
+        );
+        let python = "def area(r):\r\n    import math\r\n    return math.pi * r ** 2\r\n";
+        assert!(pasted_code(python).is_some());
+        let json = "{\n  \"name\": \"matty\",\n  \"version\": 2\n}";
+        assert!(pasted_code(json).is_some());
+        // Prose, a list, two lines, a log, and code already fenced.
+        assert_eq!(
+            pasted_code(
+                "Hi all,\nthe build is green again (finally).\nShip it when you are ready to go."
+            ),
+            None
+        );
+        assert_eq!(pasted_code("- one();\n- two();\n- three();"), None);
+        assert_eq!(pasted_code("let a = 1;\nlet b = 2;"), None);
+        assert_eq!(
+            pasted_code("12:00 INFO started\n12:01 INFO ready\n12:02 WARN slow"),
+            None
+        );
+        assert_eq!(
+            pasted_code("```\nfn a() {}\nfn b() {}\nfn c() {}\n```"),
+            None
+        );
     }
 
     #[test]

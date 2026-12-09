@@ -2113,6 +2113,16 @@ impl MainWindow {
                     )),
             )
             .row(
+                Row::new("preferences.paste-code", t!("prefs-paste-code"))
+                    .description(t!("prefs-paste-code-detail"))
+                    .control(self.local_switch(
+                        "preferences.paste-code.switch",
+                        t!("prefs-paste-code"),
+                        settings.paste_code_blocks,
+                        |s, v| s.paste_code_blocks = v,
+                    )),
+            )
+            .row(
                 Row::new("preferences.secret-check", t!("prefs-secret-check"))
                     .description(t!("prefs-secret-check-detail"))
                     .control(self.local_switch(

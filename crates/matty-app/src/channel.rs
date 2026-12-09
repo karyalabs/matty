@@ -2830,6 +2830,7 @@ impl ChannelView {
                 if let Some(composer) = links.upgrade().map(|view| view.read(cx).composer.clone())
                     && (format_bar::paste_link_over_selection(&composer, item, window, cx)
                         || format_bar::paste_table(&composer, item, window, cx)
+                        || format_bar::paste_code(&composer, item, window, cx)
                         || format_bar::paste_clean_link(&composer, item, window, cx))
                 {
                     return true;

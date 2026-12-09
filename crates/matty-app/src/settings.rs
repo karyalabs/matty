@@ -459,6 +459,8 @@ pub struct Settings {
     pub duplicate_check: bool,
     /// Pasted links lose their tracking parameters (#1505).
     pub clean_links: bool,
+    /// Pasted code goes in as a fenced code block (#1544).
+    pub paste_code_blocks: bool,
     /// Issue keys such as `PROJ-123` that show as links (#1507).
     pub link_rules: Vec<LinkRule>,
     /// Sites whose links show no preview card or image, lowercase hosts
@@ -634,6 +636,7 @@ impl Default for Settings {
             undo_delete: 0,
             duplicate_check: true,
             clean_links: true,
+            paste_code_blocks: true,
             link_rules: Vec::new(),
             preview_muted_sites: Vec::new(),
             nudges: Vec::new(),
