@@ -128,6 +128,8 @@ pub struct ThreadsView {
     loading_more: bool,
     /// A row's options, from its ⋯ button or a right click (#1014).
     row_menu: Entity<MenuState>,
+    /// The row the middle button went down on (#1565).
+    middle_down: Option<SharedString>,
     /// Whether the user saved a post, for a row menu's Save or Unsave.
     is_saved: Option<SavedLookup>,
     /// Narrows the list to threads whose channel, people or root message
@@ -173,6 +175,7 @@ impl ThreadsView {
             scroll: gpui_kit::ScrollHandle::new(),
             loading_more: false,
             row_menu: cx.new(|cx| MenuState::new([], cx)),
+            middle_down: None,
             is_saved: None,
             filter,
             haystacks: Vec::new(),
@@ -739,6 +742,8 @@ impl ThreadsView {
         let id = row.id().clone();
         let id_for_badge = id.clone();
         let (menu_id, context_id) = (id.clone(), id.clone());
+        let (press_id, release_id) = (id.clone(), id.clone());
+        let thread_channel = row.channel_id.clone();
         let initial: String = root.author.chars().take(1).collect();
         let channel = row.thread.place().to_string();
         let replies = replies_label(&row.summary);
@@ -771,6 +776,28 @@ impl ThreadsView {
                 gpui_kit::MouseButton::Right,
                 cx.listener(move |this, event: &gpui_kit::MouseDownEvent, window, cx| {
                     this.open_row_menu(&context_id, event.position, window, cx)
+                }),
+            )
+            // A middle click opens the thread in a window of its own
+            // (#1565), as one on a sidebar row or a thread footer does;
+            // the list stays as it was and nothing is read.
+            .on_mouse_down(
+                gpui_kit::MouseButton::Middle,
+                cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.middle_down = Some(press_id.clone());
+                }),
+            )
+            .on_mouse_up(
+                gpui_kit::MouseButton::Middle,
+                cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    if this.middle_down.take().as_ref() == Some(&release_id) {
+                        cx.emit(ThreadsEvent::OpenInWindow {
+                            channel: thread_channel.clone(),
+                            root: release_id.clone(),
+                        });
+                    }
                 }),
             )
             .on_click(cx.listener(move |this, _, _, cx| this.select(Some(id.clone()), cx)))
