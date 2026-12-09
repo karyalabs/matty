@@ -412,3 +412,6 @@ chan-mentions-pill-label = { $count ->
     [one] Go to the unread message that mentions you
    *[other] Go to the next of { $count } unread messages that mention you
 }
+chan-suggest-dnd = Do not disturb
+chan-suggest-ooo = Out of office
+chan-suggest-night = { $time } their time

@@ -4010,6 +4010,7 @@ impl RightPaneView {
             true,
             crate::user_groups::UserGroups::read(cx),
             &crate::emoji::frequent(cx),
+            Some(&crate::channel::SuggestClock::now(cx)),
         )
     }
 

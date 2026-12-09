@@ -5358,6 +5358,7 @@ impl ChannelView {
             crate::user_groups::UserGroups::read(cx),
             &crate::emoji::frequent(cx),
             &OtherChannels::read(cx),
+            Some(&SuggestClock::now(cx)),
         )
     }
 
@@ -5368,6 +5369,7 @@ impl ChannelView {
         user_groups: &[matty_api::models::Group],
         frequent: &[SharedString],
         others: &[ChannelRow],
+        clock: Option<&SuggestClock>,
     ) -> Vec<ComposerSuggestion> {
         let in_channel = self
             .model
@@ -5383,6 +5385,7 @@ impl ChannelView {
             in_channel,
             user_groups,
             frequent,
+            clock,
         )
     }
 
@@ -9406,6 +9409,7 @@ pub(crate) fn composer_suggestions<'a>(
     groups: bool,
     user_groups: &[matty_api::models::Group],
     frequent: &[SharedString],
+    clock: Option<&SuggestClock>,
 ) -> Vec<ComposerSuggestion> {
     const LIMIT: usize = 8;
     let query = query.to_lowercase();
@@ -9440,6 +9444,7 @@ pub(crate) fn composer_suggestions<'a>(
                     .filter(|profile| seen.insert(profile.username.clone())),
                 &query,
                 LIMIT - mentions.len(),
+                clock,
             );
             for suggestion in &mut found {
                 let member = suggestion
@@ -9512,10 +9517,56 @@ pub(crate) fn composer_suggestions<'a>(
     }
 }
 
+/// Now and the user's clock, for the availability a person suggestion
+/// shows (#1516).
+pub(crate) struct SuggestClock {
+    now: jiff::Zoned,
+    format: ClockFormat,
+}
+
+impl SuggestClock {
+    pub(crate) fn now(cx: &App) -> Self {
+        Self {
+            now: crate::clock::now(),
+            format: ClockFormat::current(cx),
+        }
+    }
+}
+
+/// "Do not disturb", "Out of office", or "02:40 their time" when their
+/// clock reads night and differs from the user's (#1516). Nothing for
+/// anyone available, offline or unknown: only what would stop a ping
+/// being seen.
+fn availability(profile: &UserProfile, clock: &SuggestClock) -> Option<SharedString> {
+    match profile.presence {
+        crate::sidebar::Presence::Dnd => return Some(t!("chan-suggest-dnd")),
+        crate::sidebar::Presence::OutOfOffice => return Some(t!("chan-suggest-ooo")),
+        _ => {}
+    }
+    if profile.tag == Some(crate::profile::AuthorTag::Bot) {
+        return None;
+    }
+    let zone = jiff::tz::TimeZone::get(profile.time_zone.as_deref()?).ok()?;
+    let at = clock.now.timestamp();
+    if zone.to_offset(at) == clock.now.time_zone().to_offset(at) {
+        return None;
+    }
+    let theirs = at.to_zoned(zone);
+    (theirs.hour() < 7 || theirs.hour() >= 21).then(|| {
+        t!(
+            "chan-suggest-night",
+            time = clock
+                .format
+                .format(theirs.hour() as u16 * 60 + theirs.minute() as u16)
+        )
+    })
+}
+
 fn people_suggestions<'a>(
     profiles: impl Iterator<Item = &'a UserProfile>,
     query: &str,
     limit: usize,
+    clock: Option<&SuggestClock>,
 ) -> Vec<ComposerSuggestion> {
     // As in Mattermost: a username, or a word of the name, that starts
     // with what was typed; "a" finds ada and Alan, not ivan.konrad.
@@ -9540,13 +9591,18 @@ fn people_suggestions<'a>(
                 format!("@{}", profile.username),
                 profile.display_name.clone(),
             );
-            if profile.display_name != profile.username {
-                suggestion.description(format!("@{}", profile.username))
-            } else if let Some(full_name) = &profile.full_name {
-                // Names show as usernames: the full name says who it is.
-                suggestion.description(full_name.clone())
+            let who = if profile.display_name != profile.username {
+                Some(SharedString::from(format!("@{}", profile.username)))
             } else {
-                suggestion
+                // Names show as usernames: the full name says who it is.
+                profile.full_name.clone()
+            };
+            let away = clock.and_then(|clock| availability(profile, clock));
+            match (who, away) {
+                // The availability first: the popup cuts long lines.
+                (Some(who), Some(away)) => suggestion.description(format!("{away} · {who}")),
+                (Some(text), None) | (None, Some(text)) => suggestion.description(text),
+                (None, None) => suggestion,
             }
         })
         .collect()
@@ -9864,6 +9920,7 @@ mod tests {
                 true,
                 &[],
                 &[],
+                None,
             )
             .into_iter()
             .map(|s| {
@@ -9961,6 +10018,7 @@ mod tests {
             true,
             &[],
             &[],
+            None,
         )
         .into_iter()
         .map(|s| (s.value.to_string(), s.section.map(|s| s.to_string())))
@@ -10018,7 +10076,7 @@ mod tests {
             own: false,
         };
         let shown = |format, query: &str| {
-            people_suggestions(std::iter::once(&profile(format)), query, 8)
+            people_suggestions(std::iter::once(&profile(format)), query, 8, None)
                 .into_iter()
                 .map(|s| (s.value, s.label, s.description))
                 .collect::<Vec<_>>()
@@ -10044,9 +10102,9 @@ mod tests {
             display_name: "ivan.konrad".into(),
             ..profile(NameFormat::Username)
         };
-        assert!(people_suggestions(std::iter::once(&ivan), "a", 8).is_empty());
+        assert!(people_suggestions(std::iter::once(&ivan), "a", 8, None).is_empty());
         assert_eq!(
-            people_suggestions(std::iter::once(&ivan), "kon", 8).len(),
+            people_suggestions(std::iter::once(&ivan), "kon", 8, None).len(),
             1
         );
         // Shown by username, the full name says who it is, and matches.
@@ -10056,9 +10114,52 @@ mod tests {
             own: false,
             ..profile(NameFormat::Username)
         };
-        let found = people_suggestions(std::iter::once(&named), "love", 8);
+        let found = people_suggestions(std::iter::once(&named), "love", 8, None);
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].description, Some("Ada Lovelace".into()));
+
+        // It says when the person will not see a ping (#1516).
+        // 23:40 in Kolkata is 18:10 UTC.
+        let clock = SuggestClock {
+            now: "2026-12-09T18:10:00[UTC]".parse().unwrap(),
+            format: ClockFormat::TwentyFourHour,
+        };
+        let ada = |presence, zone: Option<&str>| UserProfile {
+            presence,
+            time_zone: zone.map(Into::into),
+            ..profile(NameFormat::Username)
+        };
+        let shown = |person: &UserProfile| {
+            people_suggestions(std::iter::once(person), "ad", 8, Some(&clock))
+                .remove(0)
+                .description
+                .map(|text| text.to_string())
+        };
+        assert_eq!(
+            shown(&ada(crate::sidebar::Presence::Dnd, None)).as_deref(),
+            Some("Do not disturb")
+        );
+        assert_eq!(
+            shown(&ada(crate::sidebar::Presence::OutOfOffice, None)).as_deref(),
+            Some("Out of office")
+        );
+        assert_eq!(
+            shown(&ada(crate::sidebar::Presence::Online, Some("Asia/Kolkata"))).as_deref(),
+            Some("23:40 their time")
+        );
+        // Daytime there, or the user's own clock: nothing to say.
+        assert_eq!(
+            shown(&ada(
+                crate::sidebar::Presence::Online,
+                Some("Europe/Berlin")
+            )),
+            None
+        );
+        assert_eq!(
+            shown(&ada(crate::sidebar::Presence::Online, Some("UTC"))),
+            None
+        );
+        assert_eq!(shown(&ada(crate::sidebar::Presence::Offline, None)), None);
     }
 
     #[test]
@@ -10255,7 +10356,7 @@ mod tests {
             .detach();
         });
         let values = |view: &ChannelView, query: &str| {
-            view.suggestions_with('@', query, &[], &[], &[])
+            view.suggestions_with('@', query, &[], &[], &[], None)
                 .into_iter()
                 .map(|s| s.value.to_string())
                 .collect::<Vec<_>>()
