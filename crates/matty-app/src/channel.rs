@@ -3140,21 +3140,14 @@ impl ChannelView {
     /// is loaded without it, `ChannelEvent::JumpMissing` asks sync for the
     /// posts around it.
     pub fn jump_to(&mut self, post: SharedString, cx: &mut Context<Self>) {
-        // A fresh jump, not the retry of one waiting for its post.
-        if self.pending_jump.as_ref() != Some(&post) {
-            self.mark_jump_start(cx);
-        }
         self.jump_without_back(post, cx);
     }
 
-    /// Keeps where the reader is for "Back" (#1506), before a jump that
-    /// may reload the channel first.
+    /// Keeps where the reader is for "Back" (#1506), before following a
+    /// link to another message in this channel; the window calls it
+    /// before the jump, which may reload the channel first.
     pub fn mark_jump_start(&mut self, cx: &App) {
-        if self.shown_posts
-            && let Some(here) = self.here(cx)
-        {
-            self.jumped_from = Some(here);
-        }
+        self.jumped_from = self.shown_posts.then(|| self.here(cx)).flatten();
     }
 
     /// Where the reader is now, for "Back" (#1506); nothing before the
@@ -3169,13 +3162,22 @@ impl ChannelView {
             return Some(JumpedFrom::Newest);
         }
         let top = list.logical_scroll_top();
-        match self.rows.get(top.item_ix) {
-            Some(Row::Post(index)) => model
-                .posts
-                .get(*index)
-                .map(|post| JumpedFrom::Post(post.id.clone(), top.offset_in_item)),
-            _ => None,
-        }
+        // A divider at the top: the first message under it, at its top.
+        self.rows
+            .iter()
+            .enumerate()
+            .skip(top.item_ix)
+            .find_map(|(at, row)| match row {
+                Row::Post(index) => model.posts.get(*index).map(|post| {
+                    let offset = if at == top.item_ix {
+                        top.offset_in_item
+                    } else {
+                        Pixels::default()
+                    };
+                    JumpedFrom::Post(post.id.clone(), offset)
+                }),
+                _ => None,
+            })
     }
 
     /// "Back" (#1506): returns to where the reader was before the jump.
@@ -3497,6 +3499,7 @@ impl ChannelView {
     }
 
     fn jump_latest(&mut self, cx: &mut Context<Self>) {
+        self.jumped_from = None;
         self.open_at_end = true;
         cx.emit(ChannelEvent::JumpLatest);
     }
@@ -8920,6 +8923,16 @@ impl ChannelView {
             Self::empty_channel(&channel, cx).into_any_element()
         } else {
             self.shown_posts = true;
+            // Back at the newest messages by hand: nothing to go back to,
+            // once the jump's own scroll has settled (its tint shows).
+            if self.jumped_from.is_some()
+                && self.permalink.is_none()
+                && self.pending_jump.is_none()
+                && self.history.at_end
+                && !self.list.read(cx).is_scrolled_up()
+            {
+                self.jumped_from = None;
+            }
             let width = self.list_width.clone();
             let view = cx.entity().downgrade();
             div()

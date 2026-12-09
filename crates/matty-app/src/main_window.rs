@@ -7533,6 +7533,9 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if post.is_some() && self.selected_channel.as_ref() == Some(&id) {
+            self.channel.update(cx, |view, cx| view.mark_jump_start(cx));
+        }
         self.open_channel(id, window, cx);
         if let Some(post) = post {
             self.channel

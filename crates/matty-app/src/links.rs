@@ -536,13 +536,16 @@ fn cached_source(body: &SharedString, cx: &App) -> SharedString {
             let settings = store.read(cx).get();
             (settings.formatting, settings.emoticons)
         });
-    let rules = link_rules(cx);
+    let store = crate::settings::SettingsStore::try_global(cx);
+    let rules = store
+        .as_ref()
+        .map_or(&[][..], |store| store.read(cx).get().link_rules.as_slice());
     SOURCES.with_borrow_mut(|cache| {
         if cache.emoji != emoji
             || cache.channels != channels
             || cache.formatting != formatting
             || cache.emoticons != emoticons
-            || *cache.rules != *rules
+            || cache.rules != rules
             || cache.sources.len() >= SOURCE_CACHE_LIMIT
         {
             cache.emoji = emoji;
@@ -557,7 +560,7 @@ fn cached_source(body: &SharedString, cx: &App) -> SharedString {
         }
         let is_custom = |name: &str| custom.is_some_and(|known| known.contains(name));
         let source: SharedString = if formatting {
-            let source = body_source_with(body, emoticons, &is_custom, &rules);
+            let source = body_source_with(body, emoticons, &is_custom, rules);
             match channel_names {
                 Some(names) => names.label(&source),
                 None => source,

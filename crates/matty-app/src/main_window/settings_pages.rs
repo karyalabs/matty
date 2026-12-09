@@ -2197,7 +2197,8 @@ impl MainWindow {
             return;
         };
         let rules = &self.settings.read(cx).get().link_rules;
-        if rules.len() >= crate::settings::LINK_RULES_MAX {
+        let replaces = rules.iter().any(|kept| kept.prefix == rule.prefix);
+        if !replaces && rules.len() >= crate::settings::LINK_RULES_MAX {
             self.push_error(t!("prefs-link-rules-full").to_string(), cx);
             return;
         }
