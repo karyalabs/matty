@@ -65,6 +65,7 @@ pub mod messaging_help;
 pub mod offline;
 pub mod online_watch;
 pub mod palette;
+pub mod paused_summary;
 pub mod perf;
 pub mod popout;
 mod post_row;

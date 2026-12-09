@@ -444,6 +444,9 @@ pub struct Settings {
     /// Asks before a message that looks like it holds a key or token
     /// goes (#1504).
     pub secret_check: bool,
+    /// One notification sums up what Do not disturb or quiet hours held
+    /// back, when they end (#1509).
+    pub paused_summary: bool,
     /// The composer shows its formatting row: strikethrough, link,
     /// heading, quote and lists (#219).
     pub format_bar: bool,
@@ -603,6 +606,7 @@ impl Default for Settings {
             clean_links: true,
             link_rules: Vec::new(),
             secret_check: true,
+            paused_summary: true,
             check_spelling: true,
             spelling_language: None,
             dictionary: Vec::new(),

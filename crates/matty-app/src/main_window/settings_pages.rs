@@ -1219,8 +1219,18 @@ impl MainWindow {
                         |s, v| s.quiet_hours.on = v,
                     )),
             );
+        let summary = t!("prefs-paused-summary");
+        // Do not disturb pauses too, so it shows with quiet hours off.
+        let summary = Row::new("preferences.paused-summary", summary.clone())
+            .description(t!("prefs-paused-summary-detail"))
+            .control(self.local_switch(
+                "preferences.paused-summary.switch",
+                summary,
+                self.settings.read(cx).get().paused_summary,
+                |s, v| s.paused_summary = v,
+            ));
         if !quiet.on {
-            return group;
+            return group.row(summary);
         }
         let clock = self.settings.read(cx).get().clock;
         let hours: Vec<(&'static str, SharedString)> = crate::quiet_hours::HOURS
@@ -1290,6 +1300,7 @@ impl MainWindow {
                         |s, v| s.quiet_hours.weekends = v,
                     )),
             )
+            .row(summary)
     }
 
     /// A switch for a local setting.

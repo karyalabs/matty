@@ -410,6 +410,10 @@ pub struct MainWindow {
     /// Reads the computer's idle time and tells the servers, for their
     /// automatic Away.
     _idle_task: gpui_kit::Task<()>,
+    /// What Do not disturb or quiet hours held back, summed up when they
+    /// end (#1509), and the timer that looks for the end.
+    paused: crate::paused_summary::Tally,
+    _paused_task: gpui_kit::Task<()>,
     /// Every saved server's sync, the shown one's included (#206).
     watches: background::Watches,
     /// The signed-out account's database and media folder, deleted once
@@ -1942,6 +1946,8 @@ impl MainWindow {
             live: None,
             _live_task: None,
             _idle_task: Self::watch_idle(cx),
+            paused: crate::paused_summary::Tally::default(),
+            _paused_task: Self::watch_paused(cx),
             watches: Default::default(),
             forget: None,
             _typing_task: None,
@@ -2085,6 +2091,51 @@ impl MainWindow {
         }
     }
 
+    /// Every half minute, looks whether a pause of notifications ended
+    /// and, if it did, sums up what it held back (#1509).
+    fn watch_paused(cx: &mut Context<Self>) -> gpui_kit::Task<()> {
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_secs(30))
+                    .await;
+                if this.update(cx, |this, cx| this.look_paused(cx)).is_err() {
+                    break;
+                }
+            }
+        })
+    }
+
+    fn look_paused(&mut self, cx: &mut Context<Self>) {
+        let paused = self.live.is_some() && self.holding_notifications(cx);
+        let sidebar = self.sidebar.read(cx);
+        let threads_unread = sidebar.model().unread_threads > 0;
+        let summary = self.paused.look(paused, |held| {
+            if held.in_thread {
+                threads_unread
+            } else {
+                // A channel of another team has no row; keep it.
+                !sidebar.has_row(&held.channel_id) || sidebar.is_unread(&held.channel_id)
+            }
+        });
+        let Some(summary) = summary else {
+            return;
+        };
+        if !self.settings.read(cx).get().paused_summary {
+            return;
+        }
+        self.notifier.show(&matty_notify::Notification {
+            title: crate::t!("paused-summary-title").to_string(),
+            body: summary.body().to_string(),
+            image: None,
+            channel_id: summary.first.channel_id,
+            post_id: summary.first.post_id,
+            root_id: summary.first.root_id,
+            mention: true,
+            sound: None,
+        });
+    }
+
     /// Every [`crate::idle::CHECK_EVERY`], reads how long the computer has
     /// been idle and tells the servers when the user goes away or comes
     /// back.
@@ -2119,6 +2170,7 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.paused = crate::paused_summary::Tally::default();
         let (live, changes) = match started {
             Ok(started) => started,
             Err(error) => {
@@ -3890,6 +3942,7 @@ impl MainWindow {
             self._live_task = None;
             cx.set_global(MuteExpiries::default());
             cx.set_global(crate::dnd_allow::DndAllowed::default());
+            self.paused = crate::paused_summary::Tally::default();
             cx.set_global(crate::vip::Vips::default());
             cx.set_global(crate::saved_replies::SavedReplies::default());
             cx.set_global(crate::online_watch::OnlineWatch::default());
@@ -6247,6 +6300,7 @@ impl MainWindow {
         self.live = None;
         cx.set_global(MuteExpiries::default());
         cx.set_global(crate::dnd_allow::DndAllowed::default());
+        self.paused = crate::paused_summary::Tally::default();
         cx.set_global(crate::vip::Vips::default());
         cx.set_global(crate::saved_replies::SavedReplies::default());
         cx.set_global(crate::online_watch::OnlineWatch::default());
@@ -6822,6 +6876,24 @@ impl MainWindow {
         } else {
             arrival
         };
+        if app.dnd
+            && let Some(held) = arrival.decide(matty_notify::AppState {
+                dnd: false,
+                ..app.clone()
+            })
+        {
+            use matty_notify::ChannelKind;
+            self.paused.hold(crate::paused_summary::Held {
+                direct: matches!(
+                    arrival.event.channel_kind,
+                    ChannelKind::Direct | ChannelKind::Group
+                ),
+                in_thread: arrival.collapsed_threads && !held.root_id.is_empty(),
+                channel_id: held.channel_id,
+                post_id: held.post_id,
+                root_id: held.root_id,
+            });
+        }
         if let Some(mut notification) = arrival.decide(app) {
             notification.image = crate::avatars::notification_file(&arrival.event.author_id, cx);
             self.notifier.show(&notification);
