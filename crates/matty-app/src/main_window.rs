@@ -1136,6 +1136,11 @@ impl MainWindow {
                         this.search_in(&id, window, cx);
                     }
                 }
+                ChannelEvent::SearchMineHere => {
+                    if let Some(id) = this.selected_channel.clone() {
+                        this.search_mine(Some(&id), window, cx);
+                    }
+                }
                 ChannelEvent::SetCustomStatus => this
                     .account
                     .update(cx, |account, cx| account.open_status(window, cx)),
@@ -5462,6 +5467,7 @@ impl MainWindow {
             }
             RightPaneEvent::ToggleExpand => self.toggle_right_pane_expanded(cx),
             RightPaneEvent::Search(query) => self.search(query.clone(), window, cx),
+            RightPaneEvent::SearchMine => self.search_mine(None, window, cx),
             RightPaneEvent::SearchScope { all, query } => {
                 if let Some(live) = self.live.as_mut() {
                     live.set_search_all_teams(*all);
@@ -5949,6 +5955,23 @@ impl MainWindow {
         self.search("".into(), window, cx);
         self.right_pane
             .update(cx, |pane, cx| pane.type_search(scope.into(), window, cx));
+    }
+
+    /// What the user wrote, newest first: in `channel` when given, else
+    /// everywhere search reaches.
+    pub(super) fn search_mine(
+        &mut self,
+        channel: Option<&SharedString>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(live) = self.live.as_ref() else {
+            return;
+        };
+        let Some(query) = mine_query(live, channel) else {
+            return;
+        };
+        self.search(query.into(), window, cx);
     }
 
     /// Cmd+F: back to the search field, keeping a search that is open.
@@ -9319,6 +9342,19 @@ enum Listing {
 
 /// What "Search in this channel" types for a channel of `kind` with the
 /// URL name (or, for a direct message, the username) `handle`.
+/// `from:` the user's username, and `in:` the channel when given.
+pub(crate) fn mine_query(live: &Live, channel: Option<&SharedString>) -> Option<String> {
+    let me = live.me_user()?;
+    let scope = match channel {
+        Some(channel) => {
+            let row = live.row(channel)?;
+            search_scope(row.kind, row.handle?)?
+        }
+        None => String::new(),
+    };
+    Some(format!("from:{} {scope}", me.username).trim().to_string()) // i18n-ignore
+}
+
 fn search_scope(kind: crate::sidebar::ChannelKind, handle: SharedString) -> Option<String> {
     use crate::sidebar::ChannelKind;
     match kind {

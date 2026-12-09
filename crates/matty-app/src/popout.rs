@@ -154,6 +154,8 @@ pub enum Ask {
     Info(SharedString),
     /// "Search in this channel" for this channel.
     SearchIn(SharedString),
+    /// "My messages here" for this channel.
+    SearchMineIn(SharedString),
     Files(SharedString),
     Forward {
         channel: SharedString,
@@ -1564,6 +1566,7 @@ impl PopOutView {
             ChannelEvent::OpenFiles => Some(Ask::Files(channel.clone())),
             ChannelEvent::OpenInfo => Some(Ask::Info(channel.clone())),
             ChannelEvent::SearchHere => Some(Ask::SearchIn(channel.clone())),
+            ChannelEvent::SearchMineHere => Some(Ask::SearchMineIn(channel.clone())),
             ChannelEvent::OpenDirect { user_id, .. } => Some(Ask::OpenDirect(user_id.clone())),
             ChannelEvent::ReplyPrivately {
                 user_id,
@@ -1932,6 +1935,16 @@ impl PopOutView {
                 return;
             }
             RightPaneEvent::Search(query) => return self.search(pane, query, window, cx),
+            RightPaneEvent::SearchMine => {
+                let query = self
+                    .live
+                    .as_ref()
+                    .and_then(|live| crate::main_window::mine_query(live, None));
+                if let Some(query) = query {
+                    self.search(pane, &query.into(), window, cx);
+                }
+                return;
+            }
             RightPaneEvent::SearchScope { all, query } => {
                 if let Some(live) = self.live.as_mut() {
                     live.set_search_all_teams(*all);

@@ -568,6 +568,9 @@ pub enum RightPaneEvent {
     /// The user submitted a message search; sync runs it and calls
     /// `set_search` with the results.
     Search(SharedString),
+    /// "My messages" on the empty search: everything the user wrote,
+    /// newest first.
+    SearchMine,
     /// The user asked for the search's next page.
     SearchMore,
     /// The user picked This team or All teams; `query` runs again.
@@ -5932,6 +5935,29 @@ impl RightPaneView {
         let scope = model
             .all_teams
             .map(|all| self.search_scope(all, model.query.clone(), cx));
+        // Searching for what you wrote means knowing `from:` and your own
+        // username; one button does it.
+        let mine = model.query.is_empty().then(|| {
+            div().flex().px(theme.space(4.)).pt(theme.space(3.)).child(
+                Button::new("right-pane.search-mine")
+                    .variant(ButtonVariant::Outline)
+                    .size(ButtonSize::Sm)
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(theme.space(1.5))
+                            .child(
+                                lucide(LucideIcon::UserRound)
+                                    .size(theme.space(3.5))
+                                    .text_color(muted),
+                            )
+                            .child(t!("pane-search-mine")),
+                    )
+                    .aria_label(t!("pane-search-mine"))
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(RightPaneEvent::SearchMine))),
+            )
+        });
         let body = if model.query.is_empty() && !(recent.is_empty() && pinned.is_empty()) {
             self.recent_searches(&recent, &pinned, cx)
                 .into_any_element()
@@ -6004,6 +6030,7 @@ impl RightPaneView {
                     )
                     .children(scope),
             )
+            .children(mine)
             .child(body)
     }
 

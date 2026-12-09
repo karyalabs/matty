@@ -397,6 +397,7 @@ chan-day-jump = { $day }: jump to a date
 chan-jump-date = Jump to date…
 chan-search-here-channel = Search in this channel
 chan-search-here-conversation = Search in this conversation
+chan-search-mine-here = My messages here
 chan-jump-date-title = Jump to date
 chan-jump-date-description = Pick a day to read the channel from its first message.
 chan-jump-date-looking = Looking for messages…

@@ -2089,6 +2089,9 @@ pub enum ChannelEvent {
     /// "Search in this channel": the search field, ready with `in:` and
     /// this channel's name.
     SearchHere,
+    /// "My messages here": what the user wrote in this channel, newest
+    /// first.
+    SearchMineHere,
     /// The user picked "Manage members": the info pane opens with its
     /// members list in manage mode, as Mattermost's does.
     ManageMembers,
@@ -6864,6 +6867,11 @@ impl ChannelView {
                     t!("chan-search-here-conversation")
                 },
                 ChannelEvent::SearchHere,
+            ));
+            items.push(emit(
+                "channel.menu.search-mine-here",
+                t!("chan-search-mine-here"),
+                ChannelEvent::SearchMineHere,
             ));
         }
         // As in Mattermost, right after the first block.

@@ -96,6 +96,7 @@ pane-search-messages-tab = Messages ({ $count }{ $more })
 pane-search-files-tab = Files ({ $count })
 pane-search-suggestion = Search { $query }
 pane-search-more = Show more results
+pane-search-mine = My messages
 pane-search-scope = Search in
 pane-search-this-team = This team
 pane-search-all-teams = All teams
