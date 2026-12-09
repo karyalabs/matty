@@ -123,6 +123,9 @@ gpui_kit::actions!(
         ToggleFocusMode,
         /// Close the right pane. (MM)
         CloseRightPane,
+        /// Open again the thread last closed or replaced in the right
+        /// pane. (Matty, from browsers' Reopen closed tab)
+        ReopenThread,
         /// Zoom in. (Matty)
         ZoomIn,
         /// Zoom out. (Matty)
@@ -399,7 +402,8 @@ impl Binding {
             | "Channel info"
             | "Recent mentions"
             | "All unreads"
-            | "Saved messages" => KeyGroup::Navigation,
+            | "Saved messages"
+            | "Reopen closed thread" => KeyGroup::Navigation,
             "Previous team" | "Next team" | "Previous server" | "Next server" => {
                 KeyGroup::TeamsAndServers
             }
@@ -931,6 +935,13 @@ pub fn bindings() -> Vec<Binding> {
             "ctrl-shift-h"
         ),
         row!(
+            "Reopen closed thread",
+            ReopenThread,
+            main,
+            "cmd-shift-t",
+            "ctrl-shift-t"
+        ),
+        row!(
             "Close right pane",
             CloseRightPane,
             Some(RIGHT_PANE),
@@ -1377,7 +1388,7 @@ mod tests {
         names.sort_unstable();
         names.dedup();
         assert_eq!(names.len(), count, "an action appears in two rows");
-        assert_eq!(count, 69);
+        assert_eq!(count, 70);
     }
 
     #[test]
