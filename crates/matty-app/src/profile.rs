@@ -771,6 +771,19 @@ fn online_watch_switch(id: &SharedString, user_id: &SharedString, cx: &App) -> i
     )
 }
 
+/// "Hide their messages" for this person (see [`crate::hidden_users`]).
+fn hide_switch(id: &SharedString, user_id: &SharedString, cx: &App) -> impl IntoElement {
+    let user_id = user_id.clone();
+    profile_switch(
+        format!("profile.{id}.hide").into(),
+        LucideIcon::EyeOff,
+        t!("profile-hide"),
+        crate::hidden_users::hidden(&user_id, cx),
+        move |hide, cx| crate::hidden_users::set(&user_id, hide, cx),
+        cx,
+    )
+}
+
 /// The popover body for `profile`.
 pub fn profile_card(
     id: &SharedString,
@@ -818,6 +831,10 @@ pub fn profile_card(
             && (profile.presence != Presence::Online
                 || crate::online_watch::watched(&profile.user_id, cx)),
         |card| card.child(online_watch_switch(id, &profile.user_id, cx)),
+    )
+    .when(
+        !profile.own && !profile.user_id.is_empty() && crate::hidden_users::editable(cx),
+        |card| card.child(hide_switch(id, &profile.user_id, cx)),
     )
     .when(on_view.is_some() || on_add_to_channel.is_some(), |card| {
         card.child(

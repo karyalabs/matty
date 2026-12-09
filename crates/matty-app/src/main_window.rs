@@ -2128,6 +2128,23 @@ impl MainWindow {
             },
         )));
         let window_view = cx.weak_entity();
+        cx.set_global(crate::hidden_users::HiddenUsers::new(std::rc::Rc::new(
+            move |preference, hide, cx: &mut gpui_kit::App| {
+                window_view
+                    .update(cx, |this, _| {
+                        if let Some(live) = &this.live {
+                            let preferences = vec![preference];
+                            live.send(if hide {
+                                matty_sync::Command::SetPreferences { preferences }
+                            } else {
+                                matty_sync::Command::DeletePreferences { preferences }
+                            });
+                        }
+                    })
+                    .ok();
+            },
+        )));
+        let window_view = cx.weak_entity();
         cx.set_global(crate::online_watch::OnlineWatch::new(std::rc::Rc::new(
             move |preference, watch, cx: &mut gpui_kit::App| {
                 window_view
@@ -3608,6 +3625,7 @@ impl MainWindow {
             self.load_timed_mutes(preferences, cx);
             crate::dnd_allow::load(preferences, cx);
             crate::saved_replies::load(preferences, cx);
+            crate::hidden_users::load(preferences, cx);
             if let Some(ids) = crate::online_watch::load(preferences, cx)
                 && !ids.is_empty()
             {
@@ -3755,6 +3773,7 @@ impl MainWindow {
             cx.set_global(crate::dnd_allow::DndAllowed::default());
             cx.set_global(crate::saved_replies::SavedReplies::default());
             cx.set_global(crate::online_watch::OnlineWatch::default());
+            cx.set_global(crate::hidden_users::HiddenUsers::default());
             self.mute_timer = None;
             self.forget_signed_out(cx);
         }
@@ -6066,6 +6085,7 @@ impl MainWindow {
         cx.set_global(crate::dnd_allow::DndAllowed::default());
         cx.set_global(crate::saved_replies::SavedReplies::default());
         cx.set_global(crate::online_watch::OnlineWatch::default());
+        cx.set_global(crate::hidden_users::HiddenUsers::default());
         self.mute_timer = None;
         self.terms = None;
         self.mfa_setup = false;
@@ -6606,6 +6626,10 @@ impl MainWindow {
             show_preview: true,
             ..matty_notify::AppState::default()
         };
+        // A hidden person doesn't notify (#1490).
+        if crate::hidden_users::hidden(&arrival.event.author_id, cx) {
+            return;
+        }
         // A pop-out with focus shows its own channel or thread (#222).
         let app = self.split_seen(app, cx);
         let app = crate::popout::seen_by_focused(app, cx);

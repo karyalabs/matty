@@ -17,7 +17,7 @@ use crate::channel::{
     queued, queued_marker, quick_reaction_buttons, reaction_tooltip,
 };
 use crate::interactive::{ActionChoice, Menus};
-use crate::style;
+use crate::style::{self, TypeStyleExt as _};
 use crate::t;
 use crate::ui::menu::MenuItem;
 use crate::ui::{
@@ -236,7 +236,7 @@ pub(crate) fn post_message<H: PostHost>(
     let id = post.id.clone();
     let away = parts.away;
     let time = post_time(post, away, cx);
-    let mut row = Message::new(gpui_kit::ElementId::Name(
+    let row = Message::new(gpui_kit::ElementId::Name(
         format!("{}.{id}", H::PREFIX).into(),
     ))
     .author(post.author.clone())
@@ -312,8 +312,16 @@ pub(crate) fn post_message<H: PostHost>(
             with(&view, cx, |this, cx| this.react_to(id.clone(), emoji, cx))
         }
     })
-    .children(parts.above_body)
-    .child(body(view, post, parts.editor, parts.image_width, cx));
+    .children(parts.above_body);
+    // A hidden person's post folds to one line (#1490).
+    let folded = !post.mine
+        && matches!(post.kind, PostKind::Regular)
+        && parts.editor.is_none()
+        && crate::hidden_users::folds(&post.author_id, &post.id, cx);
+    if folded {
+        return row.child(folded_body::<H>(&id, cx));
+    }
+    let mut row = row.child(body(view, post, parts.editor, parts.image_width, cx));
     if queued(post, away) {
         // Queued: a clock marks "Will send when back online" (#195).
         row = row.header_child(queued_marker(&theme));
@@ -592,6 +600,28 @@ fn body<H: PostHost>(
         cx,
     )
     .into_any_element()
+}
+
+/// A hidden person's post: a muted line and Show, which shows it for this
+/// session.
+fn folded_body<H: PostHost>(id: &SharedString, cx: &App) -> AnyElement {
+    let theme = UiTheme::read(cx).clone();
+    let post = id.clone();
+    gpui_kit::div()
+        .flex()
+        .items_center()
+        .gap(theme.space(2.))
+        .type_style(style::META, &theme)
+        .text_color(theme.colors.muted_foreground)
+        .child(t!("hidden-post"))
+        .child(
+            Button::new(element_id::<H>(id, "show-hidden"))
+                .variant(ButtonVariant::Link)
+                .size(ButtonSize::Sm)
+                .label(t!("hidden-post-show"))
+                .on_click(move |_, _, cx| crate::hidden_users::show(&post, cx)),
+        )
+        .into_any_element()
 }
 
 /// Whether an edited post says so after its words, as Mattermost does;

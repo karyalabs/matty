@@ -1261,6 +1261,13 @@ impl RightPaneView {
     }
 
     pub fn new(me: impl Into<SharedString>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        // Hiding someone, or showing one of their posts, changes rows'
+        // heights (#1490).
+        cx.observe_global::<crate::hidden_users::HiddenUsers>(|this, cx| {
+            this.list.update(cx, |list, cx| list.remeasure(cx));
+            cx.notify();
+        })
+        .detach();
         cx.subscribe(
             &SettingsStore::global(cx),
             |this, store, _: &SettingsChanged, cx| {
