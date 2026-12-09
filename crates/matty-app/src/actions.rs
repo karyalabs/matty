@@ -74,6 +74,8 @@ gpui_kit::actions!(
         ReactToLastMessage,
         /// Open the highlighted quick switcher result in a new window. (Slack)
         OpenResultInNewWindow,
+        /// Open the highlighted quick switcher result in split view. (Matty)
+        OpenResultInSplit,
         /// Scroll to your own newest message in the channel. (Slack)
         GoToMyLastMessage,
         /// Scroll back to the "New messages" line. (Slack)
@@ -409,6 +411,7 @@ impl Binding {
             | "Next sent message"
             | "React to last message"
             | "Open result in new window"
+            | "Open result in split view"
             | "Go to my last message"
             | "Jump to new messages"
             | "Focus composer"
@@ -840,6 +843,13 @@ pub fn bindings() -> Vec<Binding> {
             Some(SWITCHER),
             "cmd-enter",
             "ctrl-enter"
+        ),
+        row!(
+            "Open result in split view",
+            OpenResultInSplit,
+            Some(SWITCHER),
+            "alt-enter",
+            "alt-enter"
         ),
         row!(
             "Go to my last message",
@@ -1330,7 +1340,7 @@ mod tests {
         names.sort_unstable();
         names.dedup();
         assert_eq!(names.len(), count, "an action appears in two rows");
-        assert_eq!(count, 65);
+        assert_eq!(count, 66);
     }
 
     #[test]

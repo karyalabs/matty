@@ -236,3 +236,26 @@ fn ctrl_enter_opens_the_pick_in_a_new_window(cx: &mut gpui_kit::TestAppContext) 
     assert_eq!(open_row(&mut cx), "general");
     assert!(options(&mut cx).is_empty(), "the switcher closed");
 }
+
+#[gpui_kit::test]
+fn alt_enter_opens_the_pick_in_split_view(cx: &mut gpui_kit::TestAppContext) {
+    matty_app::preview::set("servers".into());
+    cx.update(matty_app::test_support::init);
+    let window = cx.add_window(|window, cx| Root(matty_app::test_support::main_window(window, cx)));
+    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    let composers =
+        |cx: &mut VisualTestContext| labels(cx).iter().filter(|l| *l == "Message").count();
+    assert_eq!(composers(&mut cx), 1);
+    let open = if cfg!(target_os = "macos") {
+        "cmd-k"
+    } else {
+        "ctrl-k"
+    };
+    cx.simulate_keystrokes(&format!("{open} r a n d o m alt-enter"));
+    cx.run_until_parked();
+    // A second pane, with a composer of its own, beside general.
+    assert_eq!(composers(&mut cx), 2, "{:?}", labels(&mut cx));
+    assert!(options(&mut cx).is_empty(), "the switcher closed");
+}

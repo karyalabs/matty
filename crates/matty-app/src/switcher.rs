@@ -62,6 +62,9 @@ pub enum SwitcherEvent {
     /// The user picked a channel with Ctrl/Cmd+Enter: open it in a window
     /// of its own (#1559).
     PopOut(SharedString),
+    /// The user picked a channel with Alt+Enter: open it in split view
+    /// (#1561).
+    OpenInSplit(SharedString),
 }
 
 /// The value of the search row; the query follows it.
@@ -228,10 +231,16 @@ impl Switcher {
             .any(|row| row.id == *id)
     }
 
-    /// Ctrl/Cmd+Enter (#1559): the highlighted channel opens in a new
-    /// window. A row that is not a channel here, such as another team or
-    /// server, a search or a link, does what Enter does.
-    fn pop_out_highlighted(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Ctrl/Cmd+Enter (#1559) and Alt+Enter (#1561): the highlighted
+    /// channel opens in a window of its own or in split view. A row that
+    /// is not a channel of the shown team, such as another team's or
+    /// server's, a search or a link, does what Enter does.
+    fn open_highlighted(
+        &mut self,
+        how: fn(SharedString) -> SwitcherEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(value) = self
             .command
             .read(cx)
@@ -244,12 +253,8 @@ impl Switcher {
             return;
         }
         self.handle.close(window, cx);
-        // A window of its own shows the shown team's channels; another
-        // team's opens as Enter opens it, switching team first.
         let event = match self.event_for(&value) {
-            Some(SwitcherEvent::Open(id)) if self.in_shown_team(&id) => {
-                Some(SwitcherEvent::PopOut(id))
-            }
+            Some(SwitcherEvent::Open(id)) if self.in_shown_team(&id) => Some(how(id)),
             other => other,
         };
         if let Some(event) = event {
@@ -540,9 +545,14 @@ impl Switcher {
             .key_context("Switcher") // i18n-ignore: a key context
             .on_action(cx.listener(
                 |this, _: &crate::actions::OpenResultInNewWindow, window, cx| {
-                    this.pop_out_highlighted(window, cx)
+                    this.open_highlighted(SwitcherEvent::PopOut, window, cx)
                 },
             ))
+            .on_action(
+                cx.listener(|this, _: &crate::actions::OpenResultInSplit, window, cx| {
+                    this.open_highlighted(SwitcherEvent::OpenInSplit, window, cx)
+                }),
+            )
             .max_w(style::scaled(&theme, style::metrics::SWITCHER_MAX_WIDTH))
             .type_style(style::UI, &theme);
         // Building the dialog moves focus onto it as it opens; the field
