@@ -1085,6 +1085,16 @@ impl MainWindow {
                     this.right_pane.update(cx, |pane, cx| pane.focus_reply(cx));
                 }
                 ChannelEvent::OpenThreadWindow(root) => this.pop_out_thread(root.clone(), None, cx),
+                ChannelEvent::Notice(text) => {
+                    let text = text.clone();
+                    this.toasts.update(cx, |toasts, cx| {
+                        toasts.push(
+                            "channel-notice",
+                            Notice::new(text).timeout(std::time::Duration::from_secs(4)),
+                            cx,
+                        );
+                    });
+                }
                 ChannelEvent::OpenPinned => this.show_pinned(cx),
                 ChannelEvent::OpenFiles => this.show_channel_files(cx),
                 ChannelEvent::OpenEditHistory(post) => this.show_edit_history(post, cx),
@@ -8570,6 +8580,14 @@ impl Render for MainWindow {
             .on_action(cx.listener(|this, _: &ReactToLastMessage, _, cx| {
                 this.channel
                     .update(cx, |channel, cx| channel.react_to_last_message(cx))
+            }))
+            .on_action(cx.listener(|this, _: &actions::GoToMyLastMessage, _, cx| {
+                this.channel
+                    .update(cx, |channel, cx| channel.go_to_my_last_message(cx))
+            }))
+            .on_action(cx.listener(|this, _: &actions::JumpToNewMessages, _, cx| {
+                this.channel
+                    .update(cx, |channel, cx| channel.jump_to_new_messages(cx))
             }))
             .on_key_down(cx.listener(Self::type_to_composer))
             .on_action(cx.listener(|this, _: &ChannelInfo, _, cx| this.show_channel_info(cx)))

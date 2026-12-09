@@ -1970,6 +1970,8 @@ pub enum ChannelEvent {
     /// "Open thread in new window" on a post: the thread under this root
     /// gets a window of its own (#222).
     OpenThreadWindow(SharedString),
+    /// A short notice for the window to show, such as "nothing to jump to".
+    Notice(SharedString),
     /// U on a selected post: unread from this post on (PLAN §4.2); sync
     /// tells the server.
     MarkUnread(SharedString),
@@ -3481,6 +3483,39 @@ impl ChannelView {
                         .on_click(cx.listener(|this, _, _, cx| this.next_mention(cx))),
                 ),
         )
+    }
+
+    /// Scrolls to the reader's own newest message (#1553), keeping the
+    /// place for "Back". Only loaded messages count.
+    pub fn go_to_my_last_message(&mut self, cx: &mut Context<Self>) {
+        let Some(post) = self.last_own_post() else {
+            let notice = if self.history.at_start {
+                t!("notice-no-own-message")
+            } else {
+                t!("notice-no-own-message-loaded")
+            };
+            cx.emit(ChannelEvent::Notice(notice));
+            return;
+        };
+        if self.jumped_from.is_none() {
+            self.mark_jump_start(cx);
+        }
+        self.jump_without_back(post, cx);
+    }
+
+    /// Scrolls back to the "New messages" line (#1554), keeping the place
+    /// for "Back".
+    pub fn jump_to_new_messages(&mut self, cx: &mut Context<Self>) {
+        let Some(divider) = self.rows.iter().position(|row| *row == Row::NewMessages) else {
+            cx.emit(ChannelEvent::Notice(t!("notice-no-new-messages")));
+            return;
+        };
+        if self.jumped_from.is_none() {
+            self.mark_jump_start(cx);
+        }
+        self.list
+            .update(cx, |list, cx| list.scroll_to_item(divider, cx));
+        cx.notify();
     }
 
     /// "Back" (#1506): returns to where the reader was before the jump.
@@ -9196,6 +9231,12 @@ impl Render for ChannelView {
             )
             .on_action(cx.listener(|this, _: &actions::ReactToLastMessage, _, cx| {
                 this.react_to_last_message(cx)
+            }))
+            .on_action(cx.listener(|this, _: &actions::GoToMyLastMessage, _, cx| {
+                this.go_to_my_last_message(cx)
+            }))
+            .on_action(cx.listener(|this, _: &actions::JumpToNewMessages, _, cx| {
+                this.jump_to_new_messages(cx)
             }));
         let Some(channel) = self.model.clone() else {
             return root.child(Self::empty(self.connected, cx));
@@ -9414,6 +9455,7 @@ impl ChannelView {
                         .rounded_full()
                         .shadow_md()
                         .bg(theme.colors.background)
+                        .aria_label(t!("chan-jump-back"))
                         .child(
                             lucide(LucideIcon::ArrowLeft)
                                 .size(scaled(&theme, metrics::ICON_SMALL))

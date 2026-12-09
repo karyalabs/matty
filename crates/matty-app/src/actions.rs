@@ -72,6 +72,10 @@ gpui_kit::actions!(
         NextSentMessage,
         /// React to the last message. (MM)
         ReactToLastMessage,
+        /// Scroll to your own newest message in the channel. (Slack)
+        GoToMyLastMessage,
+        /// Scroll back to the "New messages" line. (Slack)
+        JumpToNewMessages,
         /// Wrap the composer selection in bold. (MM)
         FormatBold,
         /// Wrap the composer selection in italics. (MM)
@@ -402,6 +406,8 @@ impl Binding {
             | "Previous sent message"
             | "Next sent message"
             | "React to last message"
+            | "Go to my last message"
+            | "Jump to new messages"
             | "Focus composer"
             | "Mark channel read"
             | "Mark all read" => KeyGroup::Messages,
@@ -821,6 +827,20 @@ pub fn bindings() -> Vec<Binding> {
             main,
             "cmd-shift-\\",
             "ctrl-shift-\\"
+        ),
+        row!(
+            "Go to my last message",
+            GoToMyLastMessage,
+            main,
+            "cmd-shift-g",
+            "ctrl-shift-g"
+        ),
+        row!(
+            "Jump to new messages",
+            JumpToNewMessages,
+            main,
+            "cmd-alt-u",
+            "ctrl-alt-u"
         ),
         row!(
             "Focus composer",
@@ -1297,7 +1317,7 @@ mod tests {
         names.sort_unstable();
         names.dedup();
         assert_eq!(names.len(), count, "an action appears in two rows");
-        assert_eq!(count, 62);
+        assert_eq!(count, 64);
     }
 
     #[test]

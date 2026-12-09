@@ -20,6 +20,9 @@ popout-search = Search results for “{ $query }”
 
 notice-link-copied = Link copied
 notice-id-copied = Channel ID copied
+notice-no-own-message = You haven't posted in this channel
+notice-no-own-message-loaded = None of your messages are loaded here yet. Scroll up to load older ones.
+notice-no-new-messages = No new messages line in this channel
 notice-quote-copied = Quote copied
 notice-version-restored = Message restored
 notice-undo = Undo
