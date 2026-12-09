@@ -94,7 +94,12 @@ fn mentioned_handles(text: &str) -> Vec<String> {
     let mut found: Vec<String> = Vec::new();
     for part in outside_code(text) {
         for (at, _) in part.match_indices('@') {
-            if part[..at].chars().next_back().is_some_and(word) {
+            // A word or path runs into it: mail@host, medium.com/@name.
+            if part[..at]
+                .chars()
+                .next_back()
+                .is_some_and(|c| word(c) || c == '/')
+            {
                 continue;
             }
             let rest = &part[at + 1..];
@@ -136,14 +141,14 @@ fn groups_to_ask_about(
 
 /// Whom sending `text` reaches (#1531), for the line above the composer:
 /// everyone for `@all` or `@channel`, those online for `@here`, a user
-/// group with its size, and each other person by name where `people`
-/// knows them, else as written. Mentions moderation turned off, and the
-/// viewer's own mention, reach nobody and are left out.
+/// group with its size, and each person `person` knows by name. Handles
+/// no one answers to, mentions moderation turned off, and the viewer's
+/// own mention reach nobody and are left out.
 pub(super) fn reach(
     text: &str,
     members: usize,
     rights: (bool, bool),
-    people: &[crate::profile::UserProfile],
+    person: impl Fn(&str) -> Option<String>,
     groups: &[matty_api::models::Group],
     me: &str,
 ) -> Vec<Reach> {
@@ -173,14 +178,11 @@ pub(super) fn reach(
                     }
                     continue;
                 }
-                let name = people
-                    .iter()
-                    .find(|person| person.username.eq_ignore_ascii_case(&handle))
-                    .map_or_else(
-                        || format!("@{handle}"),
-                        |person| person.display_name.to_string(),
-                    );
-                push(Reach::Person(name));
+                // A word no one answers to (a package scope, a typo)
+                // notifies nobody, so it is not named.
+                if let Some(name) = person(&handle) {
+                    push(Reach::Person(name));
+                }
             }
         }
     }
@@ -204,15 +206,15 @@ pub(super) enum Reach {
 }
 
 impl Reach {
-    fn label(&self) -> String {
+    /// A name in a list: a person, or a group with its size.
+    fn name(&self) -> Option<String> {
         use crate::t;
         match self {
-            Self::Everyone(count) => t!("chan-reach-everyone", count = *count).to_string(),
-            Self::Online => t!("chan-reach-online").to_string(),
             Self::Group { name, members } => {
-                t!("chan-reach-group", name = name.clone(), count = *members).to_string()
+                Some(t!("chan-reach-group", name = name.clone(), count = *members).to_string())
             }
-            Self::Person(name) => name.clone(),
+            Self::Person(name) => Some(name.clone()),
+            Self::Everyone(_) | Self::Online => None,
         }
     }
 }
@@ -220,18 +222,29 @@ impl Reach {
 /// The most recipients the line names before "and N more".
 const REACH_NAMED: usize = 4;
 
-/// "Notifies Ada Lovelace, @backend (14 people)", or `None` when the
-/// draft mentions nobody.
+/// "Notifies Ada Lovelace, @backend (14)", or `None` when the draft
+/// notifies nobody. Everyone in the channel covers every other name.
 pub(super) fn reach_line(reached: &[Reach]) -> Option<SharedString> {
     use crate::t;
-    if reached.is_empty() {
-        return None;
+    if let Some(Reach::Everyone(count)) = reached.first() {
+        return Some(t!("chan-reach-everyone", count = *count));
     }
-    let mut who: Vec<String> = reached.iter().take(REACH_NAMED).map(Reach::label).collect();
-    if reached.len() > REACH_NAMED {
-        who.push(t!("chan-reach-more", count = reached.len() - REACH_NAMED).to_string());
-    }
-    Some(t!("chan-reach", who = who.join(", ")))
+    let online = reached.first() == Some(&Reach::Online);
+    let names: Vec<String> = reached.iter().filter_map(Reach::name).collect();
+    let more = names.len().saturating_sub(REACH_NAMED);
+    let names = names
+        .into_iter()
+        .take(REACH_NAMED)
+        .collect::<Vec<_>>()
+        .join(&t!("chan-reach-separator"));
+    Some(match (online, names.is_empty(), more) {
+        (true, true, _) => t!("chan-reach-online"),
+        (true, false, 0) => t!("chan-reach-online-and", names = names),
+        (true, false, more) => t!("chan-reach-online-and-more", names = names, count = more),
+        (false, true, _) => return None,
+        (false, false, 0) => t!("chan-reach", names = names),
+        (false, false, more) => t!("chan-reach-more", names = names, count = more),
+    })
 }
 
 /// What sending an urgent post with persistent notifications needs first,
@@ -942,11 +955,29 @@ impl ChannelView {
         if !text.contains('@') {
             return None;
         }
+        // The viewer's own profile is among the channel's; a post's
+        // mention marks name them too.
         let me = channel
-            .posts
-            .first()
-            .map(|post| post.own_mentions.username.to_string())
+            .profiles
+            .iter()
+            .find(|profile| profile.own)
+            .map(|profile| profile.username.to_string())
+            .or_else(|| {
+                channel
+                    .posts
+                    .iter()
+                    .map(|post| post.own_mentions.username.to_string())
+                    .find(|name| !name.is_empty())
+            })
             .unwrap_or_default();
+        let person = |handle: &str| {
+            channel
+                .profiles
+                .iter()
+                .find(|profile| profile.username.eq_ignore_ascii_case(handle))
+                .map(|profile| profile.display_name.to_string())
+                .or_else(|| self.known_people.get(handle).map(ToString::to_string))
+        };
         let reached = reach(
             &text,
             channel.members,
@@ -954,7 +985,7 @@ impl ChannelView {
                 channel.rights.no_channel_mentions,
                 channel.rights.no_group_mentions,
             ),
-            &channel.profiles,
+            person,
             crate::user_groups::UserGroups::read(cx),
             &me,
         );
@@ -1150,16 +1181,24 @@ mod tests {
         };
         let people = [ada];
         let groups = [backend];
-        let reached = |text: &str, rights| reach(text, 24, rights, &people, &groups, "me");
+        let person = |handle: &str| {
+            people
+                .iter()
+                .find(|person| person.username.eq_ignore_ascii_case(handle))
+                .map(|person| person.display_name.to_string())
+        };
+        let reached = |text: &str, rights| reach(text, 24, rights, person, &groups, "me");
         assert_eq!(
-            reached("@ada and @Backend, @sam. @me `@here` @ada", (false, false)),
+            reached(
+                "@ada and @Backend, @sam. @me `@here` @ada see x.com/@ada",
+                (false, false)
+            ),
             vec![
                 Reach::Group {
                     name: "backend".into(),
                     members: 14
                 },
                 Reach::Person("Ada Lovelace".into()),
-                Reach::Person("@sam".into()),
             ]
         );
         assert_eq!(
@@ -1171,7 +1210,15 @@ mod tests {
         let many: Vec<Reach> = (0..6).map(|i| Reach::Person(format!("p{i}"))).collect();
         assert_eq!(
             reach_line(&many).as_deref(),
-            Some("Notifies p0, p1, p2, p3, 2 more")
+            Some("Notifies p0, p1, p2, p3 and 2 more")
+        );
+        assert_eq!(
+            reach_line(&[Reach::Everyone(24), Reach::Person("Ada".into())]).as_deref(),
+            Some("Notifies everyone in the channel (24)")
+        );
+        assert_eq!(
+            reach_line(&[Reach::Online, Reach::Person("Ada".into())]).as_deref(),
+            Some("Notifies everyone online in the channel, and Ada")
         );
     }
 

@@ -69,14 +69,15 @@ chan-remind-custom = Custom…
 chan-copy-text = Copy text
 chan-copy-markdown = Copy as Markdown
 chan-copy-quote = Copy as quote
-chan-reach = Notifies { $who }
-chan-reach-everyone = everyone in the channel ({ $count })
-chan-reach-online = everyone online in the channel
-chan-reach-group = @{ $name } ({ $count ->
-    [one] 1 person
-   *[other] { $count } people
-})
-chan-reach-more = { $count } more
+chan-reach = Notifies { $names }
+chan-reach-more = Notifies { $names } and { $count } more
+chan-reach-everyone = Notifies everyone in the channel ({ $count })
+chan-reach-online = Notifies everyone online in the channel
+chan-reach-online-and = Notifies everyone online in the channel, and { $names }
+chan-reach-online-and-more = Notifies everyone online in the channel, { $names } and { $count } more
+# Between the names in a chan-reach list.
+chan-reach-separator = {", "}
+chan-reach-group = @{ $name } ({ $count })
 chan-dismiss = Dismiss message
 chan-forward = Forward…
 chan-quote = Quote

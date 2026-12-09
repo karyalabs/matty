@@ -2325,6 +2325,9 @@ pub struct ChannelView {
     directory: std::sync::Arc<[ChannelRow]>,
     /// What the server said about typed `@` names.
     people: PeopleAsk,
+    /// Everyone the server named for a typed `@` here, by lowercase
+    /// username, so the draft's reach names only real people (#1531).
+    known_people: std::collections::HashMap<String, SharedString>,
     /// Files waiting in the composer tray, and a send waiting on them.
     tray: UploadTray,
     /// The image viewer over the clicked post's images.
@@ -3054,6 +3057,7 @@ impl ChannelView {
             picker_target: None,
             directory: std::sync::Arc::default(),
             people: PeopleAsk::default(),
+            known_people: std::collections::HashMap::new(),
             tray: UploadTray::new("upload"),
             transcript: None,
             lightbox: cx.new(|_| LightboxState::new([])),
@@ -3208,6 +3212,7 @@ impl ChannelView {
         self.selection = None;
         // The server ranked its matches for the channel that was open.
         self.people = PeopleAsk::default();
+        self.known_people.clear();
         // Preview has no server to page from, so it starts at the beginning.
         self.history = History {
             at_start: crate::preview::enabled(),
@@ -5442,6 +5447,10 @@ impl ChannelView {
         people: Vec<UserProfile>,
         cx: &mut Context<Self>,
     ) {
+        for person in &people {
+            self.known_people
+                .insert(person.username.to_lowercase(), person.display_name.clone());
+        }
         if self.people.answer(&term, people) {
             let suggestions = self.suggestions('@', &term, cx);
             self.composer
