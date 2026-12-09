@@ -763,6 +763,68 @@ pub(crate) fn toggle_lines(
 /// Tab or Shift+Tab with the caret on list lines: nests or lifts them
 /// (see `indent_lines`) and reports whether it took the key. `input` is the
 /// composer's text, read here because the composer itself is mid-update.
+/// The Markdown a typed mark wraps a selection in (#1573): `*` italic,
+/// `_` italic, `~` strikethrough (Mattermost's is doubled) and `` ` ``
+/// code.
+pub(crate) fn typed_wrap(typed: &str) -> Option<&'static str> {
+    Some(match typed {
+        "*" => "*",
+        "_" => "_",
+        "~" => "~~",
+        "`" => "`",
+        _ => return None,
+    })
+}
+
+/// `range` of `value` without the whitespace at its ends; `None` when
+/// nothing else is selected.
+fn trimmed(value: &str, range: Range<usize>) -> Option<Range<usize>> {
+    let selected = value.get(range.clone())?;
+    let start = range.start + (selected.len() - selected.trim_start().len());
+    let end = range.start + selected.trim_end().len();
+    (start < end).then_some(start..end)
+}
+
+/// Typing `*`, `_`, `~` or `` ` `` with words selected wraps them, as Slack
+/// and code editors do, rather than typing over them (#1573). The typed
+/// character decides, not the key, so every keyboard layout gets it.
+pub(crate) fn wrap_typed_mark(
+    composer: &Entity<ComposerState>,
+    input: &Entity<crate::ui::input::TextareaState>,
+    keystroke: &gpui_kit::Keystroke,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    let mods = &keystroke.modifiers;
+    if mods.control || mods.platform || mods.alt {
+        return false;
+    }
+    let Some(mark) = keystroke.key_char.as_deref().and_then(typed_wrap) else {
+        return false;
+    };
+    let (range, value) = {
+        let input = input.read(cx);
+        (input.selected_range(), input.value())
+    };
+    // Spaces a word-wise selection takes along stay outside the marks,
+    // where Markdown needs them.
+    let Some(words) = trimmed(&value, range) else {
+        return false;
+    };
+    if in_code(&value, words.start) {
+        return false;
+    }
+    // The key arrives inside the composer's own update.
+    let (composer, input) = (composer.clone(), input.clone());
+    window.defer(cx, move |window, cx| {
+        input.update(cx, |input, cx| input.set_selected_range(words, cx));
+        composer.update(cx, |composer, cx| {
+            composer.wrap_selection(mark, mark, window, cx)
+        });
+    });
+    true
+}
+
 pub(crate) fn indent_key(
     composer: &Entity<ComposerState>,
     input: &Entity<crate::ui::input::TextareaState>,
@@ -1021,6 +1083,15 @@ pub(crate) fn toggle_format_bar(cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::indent_lines;
+
+    #[test]
+    fn a_typed_mark_wraps_the_words_not_the_spaces() {
+        assert_eq!(super::typed_wrap("~"), Some("~~"));
+        assert_eq!(super::typed_wrap("a"), None);
+        let text = "Run cargo test before";
+        assert_eq!(super::trimmed(text, 3..14), Some(4..14));
+        assert_eq!(super::trimmed(text, 3..4), None);
+    }
 
     #[test]
     fn tab_nests_list_items_and_shift_tab_lifts_them() {

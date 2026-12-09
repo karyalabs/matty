@@ -2795,6 +2795,7 @@ impl ChannelView {
             state.set_on_key(move |keystroke, window, cx| {
                 if let Some(composer) = keys.upgrade().map(|view| view.read(cx).composer.clone())
                     && (format_bar::indent_key(&composer, &input, keystroke, window, cx)
+                        || format_bar::wrap_typed_mark(&composer, &input, keystroke, window, cx)
                         || apply_format(&composer, keystroke, window, cx))
                 {
                     return true;

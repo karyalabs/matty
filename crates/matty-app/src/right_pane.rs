@@ -1385,6 +1385,8 @@ impl RightPaneView {
                 if let Some(composer) = keys.upgrade().map(|view| view.read(cx).composer.clone())
                     && (crate::channel::format_bar::indent_key(
                         &composer, &input, keystroke, window, cx,
+                    ) || crate::channel::format_bar::wrap_typed_mark(
+                        &composer, &input, keystroke, window, cx,
                     ) || crate::channel::apply_format(&composer, keystroke, window, cx))
                 {
                     return true;
