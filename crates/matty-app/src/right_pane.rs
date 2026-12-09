@@ -6351,6 +6351,14 @@ impl RightPaneView {
                             .child(t!("pane-channel-handle", handle = handle.to_string()))
                     }),
             )
+            // Who made it and when (#1567), which Mattermost shows only at
+            // the very top of the channel's history.
+            .children(channel.created.clone().map(|line| {
+                div()
+                    .type_style(style::META, &theme)
+                    .text_color(muted)
+                    .child(line)
+            }))
             // As in Mattermost, for people who script against the API or
             // report a problem.
             .child(
