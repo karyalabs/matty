@@ -120,6 +120,7 @@ chan-unsave = Unsave
 chan-pin = Pin to channel
 chan-unpin = Unpin from channel
 chan-copy-link = Copy link
+chan-copy-titled-link = Copy link with text
 chan-copy-image = Copy image
 chan-copy-public-link = Copy public link
 chan-public-link-failed = Couldn't get a public link: { $error }

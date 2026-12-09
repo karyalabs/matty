@@ -1468,6 +1468,9 @@ impl MainWindow {
                     }
                 }
                 ChannelEvent::CopyLink(post) => this.copy_link(post, cx),
+                ChannelEvent::CopyTitledLink { post, text } => {
+                    this.copy_titled_link(post, text, cx)
+                }
                 ChannelEvent::CopyQuote(quote) => this.copy_quote(quote, cx),
                 ChannelEvent::OpenLink(url) => this.open_message_link(url.clone(), window, cx),
                 ChannelEvent::Bookmark(ask) => {
@@ -3391,6 +3394,15 @@ impl MainWindow {
     /// Puts a post's permalink on the clipboard and says so (#133).
     fn copy_link(&mut self, post_id: &str, cx: &mut Context<Self>) {
         let link = self.permalink(post_id);
+        self.copy_to_clipboard(link, cx);
+    }
+
+    /// Puts a post's permalink on the clipboard as a Markdown link named
+    /// by its first line.
+    fn copy_titled_link(&mut self, post_id: &str, text: &str, cx: &mut Context<Self>) {
+        let link = self
+            .permalink(post_id)
+            .map(|link| crate::channel::titled_link(text, &link));
         self.copy_to_clipboard(link, cx);
     }
 
@@ -5459,6 +5471,7 @@ impl MainWindow {
             RightPaneEvent::PopOut(root) => self.pop_out_pane_thread(pane, root, cx),
             RightPaneEvent::PopOutListing(listing) => self.pop_out_listing(*listing, cx),
             RightPaneEvent::CopyLink(post) => self.copy_link(post, cx),
+            RightPaneEvent::CopyTitledLink { post, text } => self.copy_titled_link(post, text, cx),
             RightPaneEvent::CopyQuote(quote) => self.copy_quote(quote, cx),
             RightPaneEvent::SetSaved { post, saved } => {
                 let action = if *saved {

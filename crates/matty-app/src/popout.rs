@@ -1364,6 +1364,18 @@ impl PopOutView {
         }
     }
 
+    fn copy_titled_link(&mut self, post_id: &str, text: &str, cx: &mut Context<Self>) {
+        match self.permalink(post_id) {
+            Some(link) => {
+                cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
+                    crate::channel::titled_link(text, &link),
+                ));
+                self.toast("copy-link", t!("notice-link-copied"), cx);
+            }
+            None => self.toast("copy-link", t!("notice-link-failed"), cx),
+        }
+    }
+
     fn remind(&mut self, post_id: &str, at: crate::channel::RemindAt, cx: &mut Context<Self>) {
         if self.offline {
             return self.ask(Ask::Offline("set reminder"), cx); // i18n-ignore: an offline key
@@ -1582,6 +1594,9 @@ impl PopOutView {
         }
         match event {
             ChannelEvent::CopyLink(post) => return self.copy_link(post, cx),
+            ChannelEvent::CopyTitledLink { post, text } => {
+                return self.copy_titled_link(post, text, cx);
+            }
             ChannelEvent::CopyQuote(quote) => return self.copy_quote(quote, cx),
             ChannelEvent::OpenInBrowser(post) => {
                 if let Some(link) = self.permalink(post) {
@@ -1979,6 +1994,9 @@ impl PopOutView {
         }
         match event {
             RightPaneEvent::CopyLink(post) => return self.copy_link(post, cx),
+            RightPaneEvent::CopyTitledLink { post, text } => {
+                return self.copy_titled_link(post, text, cx);
+            }
             RightPaneEvent::CopyQuote(quote) => return self.copy_quote(quote, cx),
             RightPaneEvent::OpenInBrowser(post) => {
                 if let Some(link) = self.permalink(post) {

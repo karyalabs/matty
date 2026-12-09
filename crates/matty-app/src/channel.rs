@@ -1844,6 +1844,33 @@ pub(crate) fn quote_source(body: &str, selected: &str) -> String {
     }
 }
 
+/// A permalink as a Markdown link named by the post's first line, for
+/// pasting into a ticket or a doc; the bare link when the post has no
+/// words (an attachment alone).
+pub fn titled_link(text: &str, link: &str) -> String {
+    const MAX: usize = 80;
+    let line = text
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or_default()
+        // "Release checklist:" introduces what follows; as a title it
+        // stands alone.
+        .trim_end_matches([':', ' ']);
+    if line.is_empty() {
+        return link.to_string();
+    }
+    let mut label: String = line.chars().take(MAX).collect();
+    if line.chars().count() > MAX {
+        label = format!("{}…", label.trim_end()); // i18n-ignore
+    }
+    let label = label
+        .replace('\\', "\\\\")
+        .replace('[', "\\[")
+        .replace(']', "\\]");
+    format!("[{label}]({link})") // i18n-ignore
+}
+
 /// A post's words without the Markdown, for "Copy text" (PLAN §4.2).
 pub fn plain_text(body: &str) -> String {
     matty_markdown::to_plain(&matty_markdown::parse(&matty_markdown::mattermost_strong(
@@ -2018,6 +2045,9 @@ pub enum ChannelEvent {
     /// "Copy link" on a post: the window puts its permalink on the
     /// clipboard, since only sync knows the server and the team (#133).
     CopyLink(SharedString),
+    /// "Copy link with text": the permalink as a Markdown link named by
+    /// the post's first line.
+    CopyTitledLink { post: SharedString, text: String },
     /// "Copy as quote" on a post: the window adds the permalink (#1530).
     CopyQuote(QuoteCopy),
     /// "Open in browser" on a post Matty cannot draw: the window opens its
@@ -6393,14 +6423,30 @@ impl ChannelView {
                 Box::new(move |_, _, cx| cx.emit(ChannelEvent::MoveThread(id.clone()))),
             ));
         }
-        items.extend([{
-            let id = id.clone();
-            act(
-                "copy-link",
-                t!("chan-copy-link"),
-                Box::new(move |_, _, cx| cx.emit(ChannelEvent::CopyLink(id.clone()))),
-            )
-        }]);
+        items.extend([
+            {
+                let id = id.clone();
+                act(
+                    "copy-link",
+                    t!("chan-copy-link"),
+                    Box::new(move |_, _, cx| cx.emit(ChannelEvent::CopyLink(id.clone()))),
+                )
+            },
+            {
+                let id = id.clone();
+                let text = plain_text(&post.body);
+                act(
+                    "copy-titled-link",
+                    t!("chan-copy-titled-link"),
+                    Box::new(move |_, _, cx| {
+                        cx.emit(ChannelEvent::CopyTitledLink {
+                            post: id.clone(),
+                            text: text.clone(),
+                        })
+                    }),
+                )
+            },
+        ]);
 
         let root = (!post.root_id.is_empty()).then_some(&post.root_id);
         items.extend(crate::apps::post_menu_items(
@@ -10376,6 +10422,20 @@ pub(crate) fn put_back_into(
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_titled_link_is_named_by_the_first_line() {
+        let link = "https://chat.example.com/team/pl/abc";
+        assert_eq!(
+            titled_link("\n  Ship [beta] today?\nmore", link),
+            format!("[Ship \\[beta\\] today?]({link})")
+        );
+        assert_eq!(titled_link("  ", link), link);
+        let long = "word ".repeat(30);
+        let titled = titled_link(&long, link);
+        assert!(titled.starts_with("[word word"));
+        assert!(titled.contains("…]("));
+    }
     use super::*;
 
     #[test]

@@ -583,6 +583,10 @@ pub enum RightPaneEvent {
     SuggestAuthors(SharedString),
     /// Message menu actions on a thread post, as in the channel (#213).
     CopyLink(SharedString),
+    CopyTitledLink {
+        post: SharedString,
+        text: String,
+    },
     CopyQuote(crate::channel::QuoteCopy),
     SetSaved {
         post: SharedString,
@@ -4057,6 +4061,14 @@ impl RightPaneView {
                     "copy-link",
                     t!("pane-copy-link"),
                     RightPaneEvent::CopyLink(id.clone()),
+                ),
+                emit(
+                    "copy-titled-link",
+                    t!("chan-copy-titled-link"),
+                    RightPaneEvent::CopyTitledLink {
+                        post: id.clone(),
+                        text: plain_text(&post.body),
+                    },
                 ),
                 MenuItem::submenu(
                     "thread.context.copy-thread",
