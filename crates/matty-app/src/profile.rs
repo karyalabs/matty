@@ -366,7 +366,7 @@ fn presence_color(profile: &UserProfile, theme: &UiTheme, palette: &Palette) -> 
 /// global rather than view state, as the card is a free function shown in
 /// any window.
 #[derive(Default)]
-struct JustCopied(Option<SharedString>);
+struct JustCopied(Option<SharedString>, u64);
 
 impl gpui_kit::Global for JustCopied {}
 
@@ -382,6 +382,8 @@ fn copy_button(
     let copied = cx
         .try_global::<JustCopied>()
         .is_some_and(|just| just.0.as_ref() == Some(&id));
+    // Each copy gets a number, so an earlier copy's timer leaves a later
+    // check alone.
     let tip = if copied {
         t!("profile-copied")
     } else {
@@ -398,9 +400,12 @@ fn copy_button(
             .on_click(move |_, window, cx| {
                 cx.stop_propagation();
                 cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text.clone()));
-                cx.set_global(JustCopied(Some(key.clone())));
+                let copy = cx
+                    .try_global::<JustCopied>()
+                    .map_or(0, |just| just.1)
+                    .wrapping_add(1);
+                cx.set_global(JustCopied(Some(key.clone()), copy));
                 window.refresh();
-                let key = key.clone();
                 cx.spawn(async move |cx| {
                     cx.background_executor()
                         .timer(std::time::Duration::from_millis(1500))
@@ -408,9 +413,9 @@ fn copy_button(
                     cx.update(|cx| {
                         if cx
                             .try_global::<JustCopied>()
-                            .is_some_and(|just| just.0.as_ref() == Some(&key))
+                            .is_some_and(|just| just.1 == copy)
                         {
-                            cx.set_global(JustCopied(None));
+                            cx.set_global(JustCopied(None, copy));
                             cx.refresh_windows();
                         }
                     })
@@ -502,12 +507,14 @@ fn identity(
                         .type_style(style::META, &theme)
                         .text_color(theme.colors.muted_foreground)
                         .child(format!("@{}", profile.username))
-                        .child(copy_button(
-                            format!("profile.{}.copy-username", profile.user_id),
-                            format!("@{}", profile.username),
-                            t!("profile-copy-username"),
-                            cx,
-                        ))
+                        .when(!profile.username.is_empty(), |row| {
+                            row.child(copy_button(
+                                format!("profile.{}.copy-username", profile.user_id),
+                                format!("@{}", profile.username),
+                                t!("profile-copy-username"),
+                                cx,
+                            ))
+                        })
                         .children(profile.tag.map(|tag| author_tag(tag, cx)))
                         .children(profile.role.map(|role| tag_chip(role.label(), cx))),
                 )
