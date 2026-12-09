@@ -172,7 +172,10 @@ fn an_alt_click_folds_every_category(cx: &mut gpui_kit::TestAppContext) {
     };
     alt_click(&mut cx, "Channels");
     assert!(!shown(&mut cx, "random"), "Channels is still open");
-    assert!(!shown(&mut cx, "Priya, Sam"), "Direct messages is still open");
+    assert!(
+        !shown(&mut cx, "Priya, Sam"),
+        "Direct messages is still open"
+    );
     alt_click(&mut cx, "Direct messages");
     assert!(shown(&mut cx, "random"));
     assert!(shown(&mut cx, "Priya, Sam"));

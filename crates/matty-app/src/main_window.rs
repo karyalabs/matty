@@ -1666,6 +1666,17 @@ impl MainWindow {
                     SidebarEvent::Leave(id) => return this.leave_channel(id.clone(), window, cx),
                     SidebarEvent::PopOut(id) => return this.pop_out_channel(id.clone(), cx),
                     SidebarEvent::CopyLink(id) => return this.copy_channel_link(id, cx),
+                    SidebarEvent::CopyId(id) => {
+                        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(id.to_string()));
+                        return this.toasts.update(cx, |toasts, cx| {
+                            toasts.push(
+                                "copy-id",
+                                Notice::new(crate::t!("notice-id-copied"))
+                                    .timeout(std::time::Duration::from_secs(4)),
+                                cx,
+                            );
+                        });
+                    }
                     SidebarEvent::AddMembers(id) => {
                         if this.selected_channel.as_ref() != Some(id) {
                             this.open_channel(id.clone(), window, cx);
