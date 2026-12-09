@@ -335,6 +335,8 @@ async fn only_others_reacting_to_my_posts_notify() {
     let (seen, _, _dir) = run(vec![
         posted(post("mine", "c1", "", ME, 20), &[]),
         event(WsEvent::ReactionAdded(reaction("u2", "mine"))),
+        // A repeat of the same reaction doesn't notify again.
+        event(WsEvent::ReactionAdded(reaction("u2", "mine"))),
         event(WsEvent::ReactionAdded(reaction(ME, "mine"))),
         event(WsEvent::ReactionAdded(reaction("u3", "r1"))),
     ])

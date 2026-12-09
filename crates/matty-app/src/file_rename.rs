@@ -25,8 +25,7 @@ pub struct FileRenamed {
 }
 
 /// The new name for a file called `old` when the user typed `typed`:
-/// trimmed, without path separators, keeping the old extension when the
-/// user left it off. `None` when nothing changes or nothing is left.
+/// trimmed, without path separators, always with the old extension. `None` when nothing changes or nothing is left.
 pub fn renamed(old: &str, typed: &str) -> Option<String> {
     let typed: String = typed
         .trim()
@@ -40,8 +39,13 @@ pub fn renamed(old: &str, typed: &str) -> Option<String> {
     let extension = std::path::Path::new(old)
         .extension()
         .and_then(|extension| extension.to_str());
+    // The bytes stay what they were, so the extension does too.
     let name = match extension {
-        Some(extension) if std::path::Path::new(typed).extension().is_none() => {
+        Some(extension)
+            if !typed
+                .to_lowercase()
+                .ends_with(&format!(".{}", extension.to_lowercase())) =>
+        {
             format!("{typed}.{extension}")
         }
         _ => typed.to_string(),
@@ -160,14 +164,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_new_name_keeps_the_extension_unless_given_one() {
+    fn a_new_name_always_keeps_the_extension() {
         assert_eq!(
             renamed("image.png", " diagram "),
             Some("diagram.png".into())
         );
         assert_eq!(
             renamed("image.png", "diagram.jpg"),
-            Some("diagram.jpg".into())
+            Some("diagram.jpg.png".into())
+        );
+        assert_eq!(
+            renamed("image.png", "diagram.PNG"),
+            Some("diagram.PNG".into())
         );
         assert_eq!(renamed("notes", "plan"), Some("plan".into()));
         assert_eq!(renamed("a.txt", "x/y"), Some("x_y.txt".into()));

@@ -372,8 +372,11 @@ pub struct ReactionNotice {
     pub message: String,
     /// The channel's name in the sidebar, if it is there.
     pub channel_name: Option<SharedString>,
-    /// The channel is muted, or its desktop notifications are off.
+    /// The channel is muted, desktop notifications are off for it or for
+    /// the account, or the user is out of office.
     pub quiet: bool,
+    /// Collapsed reply threads are on: replies stay out of the channel.
+    pub collapsed_threads: bool,
 }
 
 /// What a change set means for the window.
@@ -4701,7 +4704,12 @@ impl Live {
                     root_id: post.root_id.clone(),
                     message: post.message.clone(),
                     channel_name: self.channel_name(&post.channel_id),
-                    quiet: prefs.muted || prefs.desktop == Some(matty_notify::Level::None),
+                    quiet: prefs.muted
+                        || prefs.desktop == Some(matty_notify::Level::None)
+                        || (prefs.desktop.is_none()
+                            && self.prefs.desktop == matty_notify::Level::None)
+                        || self.out_of_office,
+                    collapsed_threads: self.threads_on.unwrap_or(false),
                 });
             }
             ChangeSet::Me(user) => {

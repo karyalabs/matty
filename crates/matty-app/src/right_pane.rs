@@ -2178,18 +2178,29 @@ impl RightPaneView {
     ) -> Attachment {
         let (remove, retry) = (upload.id.clone(), upload.id.clone());
         let (rename, name) = (upload.id.clone(), upload.name.clone());
+        let renamable = self.tray.renamable(&upload.id);
         upload
             .chip(
                 "right-pane.upload",
-                cx.listener(move |this, _, window, cx| this.remove_upload(&remove, window, cx)),
-                cx.listener(move |this, _, _, cx| this.retry_upload(&retry, cx)),
+                // The chip's own click renames it, so these stop here.
+                cx.listener(move |this, _, window, cx| {
+                    cx.stop_propagation();
+                    this.remove_upload(&remove, window, cx)
+                }),
+                cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.retry_upload(&retry, cx)
+                }),
             )
-            // A click renames it (#1497).
-            .on_click(cx.listener(move |this, _, window, cx| {
-                let (id, name) = (rename.clone(), name.clone());
-                this.file_rename
-                    .update(cx, |dialog, cx| dialog.open(id, name, window, cx));
-            }))
+            // A click renames it (#1497), unless it came back with a saved
+            // draft: its bytes are on the server, not here.
+            .when(renamable, |chip| {
+                chip.on_click(cx.listener(move |this, _, window, cx| {
+                    let (id, name) = (rename.clone(), name.clone());
+                    this.file_rename
+                        .update(cx, |dialog, cx| dialog.open(id, name, window, cx));
+                }))
+            })
     }
 
     /// Uploads the tray file `id` again under the name the user gave it.
@@ -6270,9 +6281,9 @@ impl Render for RightPaneView {
             .child(self.no_attachment_dialog(window, cx))
             .child({
                 let handle = self.file_rename.read(cx).handle().clone();
-                let popup = dialog_popup("file-rename.popup", t!("file-rename-title"), cx)
+                let popup = dialog_popup("pane.file-rename.popup", t!("file-rename-title"), cx)
                     .child(self.file_rename.clone());
-                crate::ui::dialog::dialog("file-rename", &handle, popup, window, cx)
+                crate::ui::dialog::dialog("pane.file-rename", &handle, popup, window, cx)
             })
             .child(self.discard_dialog(window, cx))
             .child(self.schedule_dialog.clone())

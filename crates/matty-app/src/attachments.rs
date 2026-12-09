@@ -481,6 +481,13 @@ impl UploadTray {
         self.uploads.iter().any(|upload| upload.queued)
     }
 
+    /// Whether the file `id` can be renamed: one added here, not a file
+    /// already on the server that a saved draft brought back.
+    pub fn renamable(&self, id: &str) -> bool {
+        id.strip_prefix(self.prefix)
+            .is_some_and(|rest| rest.starts_with('-'))
+    }
+
     /// Gives the file `id` a new name, in its place, as a new upload of the
     /// same file (the server names a file when it is uploaded). Returns it
     /// to upload.
@@ -1259,6 +1266,8 @@ mod tests {
         let names: Vec<_> = tray.uploads().iter().map(|u| u.name.to_string()).collect();
         assert_eq!(names, ["diagram.png", "b.png"]);
         assert!(tray.rename("gone", "x".into()).is_none());
+        assert!(tray.renamable(&renamed.id));
+        assert!(!tray.renamable("kq3x9file"));
     }
 
     type Seen = std::rc::Rc<std::cell::Cell<Option<gpui_kit::Bounds<gpui_kit::Pixels>>>>;

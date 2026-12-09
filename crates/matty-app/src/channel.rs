@@ -4438,18 +4438,29 @@ impl ChannelView {
     fn upload_chip(&self, upload: &Upload, cx: &mut Context<Self>) -> Attachment {
         let (remove, retry) = (upload.id.clone(), upload.id.clone());
         let (rename, name) = (upload.id.clone(), upload.name.clone());
+        let renamable = self.tray.renamable(&upload.id);
         upload
             .chip(
                 "upload",
-                cx.listener(move |this, _, window, cx| this.remove_upload(&remove, window, cx)),
-                cx.listener(move |this, _, _, cx| this.retry_upload(&retry, cx)),
+                // The chip's own click renames it, so these stop here.
+                cx.listener(move |this, _, window, cx| {
+                    cx.stop_propagation();
+                    this.remove_upload(&remove, window, cx)
+                }),
+                cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.retry_upload(&retry, cx)
+                }),
             )
-            // A click renames it (#1497).
-            .on_click(cx.listener(move |this, _, window, cx| {
-                let (id, name) = (rename.clone(), name.clone());
-                this.file_rename
-                    .update(cx, |dialog, cx| dialog.open(id, name, window, cx));
-            }))
+            // A click renames it (#1497), unless it came back with a saved
+            // draft: its bytes are on the server, not here.
+            .when(renamable, |chip| {
+                chip.on_click(cx.listener(move |this, _, window, cx| {
+                    let (id, name) = (rename.clone(), name.clone());
+                    this.file_rename
+                        .update(cx, |dialog, cx| dialog.open(id, name, window, cx));
+                }))
+            })
     }
 
     /// Uploads the tray file `id` again under the name the user gave it.

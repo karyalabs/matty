@@ -108,9 +108,12 @@ pub(crate) fn apply(
         }
         WsEvent::ReactionAdded(reaction) => {
             if let Some(post) = posts::post(conn, &reaction.post_id)? {
-                posts::add_reaction(conn, &reaction)?;
+                // A repeat of a reaction already cached doesn't notify again.
+                let added = posts::add_reaction(conn, &reaction)?;
                 touch_posts(&post, dirty);
-                if let Some(me) = me.filter(|me| post.user_id == *me && reaction.user_id != *me) {
+                if let Some(me) =
+                    me.filter(|me| added && post.user_id == *me && reaction.user_id != *me)
+                {
                     let channel_props = sidebar::channel_member(conn, &post.channel_id, me)?
                         .map(|member| member.notify_props)
                         .unwrap_or_default();

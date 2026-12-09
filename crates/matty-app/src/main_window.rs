@@ -6704,12 +6704,10 @@ impl MainWindow {
 
     /// Shows a notification for a post that just arrived, unless the
     /// policy says the user already sees it or does not want it.
-    fn notify(
-        &mut self,
-        arrival: &crate::live::Arrival,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    /// What the windows show, for the notification rules: the focused
+    /// window's channel and thread, a split's, and a focused pop-out's
+    /// own (#222).
+    fn on_screen(&self, window: &Window, cx: &mut Context<Self>) -> matty_notify::AppState {
         let visible_thread = self
             .right_pane_open
             .then(|| match self.right_pane.read(cx).content() {
@@ -6728,15 +6726,23 @@ impl MainWindow {
             show_preview: true,
             ..matty_notify::AppState::default()
         };
+        let app = self.split_seen(app, cx);
+        crate::popout::seen_by_focused(app, cx)
+    }
+
+    fn notify(
+        &mut self,
+        arrival: &crate::live::Arrival,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         // A hidden person doesn't notify (#1490).
         if crate::hidden_users::hidden(&arrival.event.author_id, cx)
             || crate::hidden_users::muted(&arrival.event.message, cx)
         {
             return;
         }
-        // A pop-out with focus shows its own channel or thread (#222).
-        let app = self.split_seen(app, cx);
-        let app = crate::popout::seen_by_focused(app, cx);
+        let app = self.on_screen(window, cx);
         // Every message from a VIP notifies, unless the channel is muted
         // (#1496).
         let vip_arrival;
@@ -6746,6 +6752,7 @@ impl MainWindow {
             raised.user.desktop_threads = matty_notify::Level::All;
             raised.channel.desktop = Some(matty_notify::Level::All);
             raised.channel.desktop_threads = Some(matty_notify::Level::All);
+            raised.event.followed_thread = true;
             vip_arrival = raised;
             &vip_arrival
         } else {
@@ -6877,10 +6884,6 @@ impl MainWindow {
             || self.settings.read(cx).get().quiet_hours.holds_now()
     }
 
-    /// `user_id` is online: if the user asked to hear about it, says so
-    /// and forgets the ask (#1487). Clicking it opens the direct message,
-    /// when there is one. While notifications wait, so does this: the
-    /// minute's status poll brings it back.
     /// "Ada reacted 🎉 to your message" (#1495), unless the user turned
     /// it off, the channel is muted, notifications are held, the person is
     /// hidden, or the post is in view.
@@ -6897,11 +6900,17 @@ impl MainWindow {
         {
             return;
         }
-        let in_view = window.is_window_active()
-            && !self.threads_open
-            && !self.drafts_open
-            && self.selected_channel.as_deref() == Some(reacted.channel_id.as_str());
-        if in_view {
+        let app = self.on_screen(window, cx);
+        let reply = !reacted.root_id.is_empty();
+        let thread = if reply {
+            &reacted.root_id
+        } else {
+            &reacted.post_id
+        };
+        let in_channel = app.visible_channel.as_deref() == Some(reacted.channel_id.as_str())
+            && (!reply || !reacted.collapsed_threads);
+        let in_thread = app.visible_thread.as_deref() == Some(thread.as_str());
+        if app.focused && (in_channel || in_thread) {
             return;
         }
         let name = reacted
@@ -6952,6 +6961,10 @@ impl MainWindow {
         self.notifier.show(&notification);
     }
 
+    /// `user_id` is online: if the user asked to hear about it, says so
+    /// and forgets the ask (#1487). Clicking it opens the direct message,
+    /// when there is one. While notifications wait, so does this: the
+    /// minute's status poll brings it back.
     fn say_online(&mut self, user_id: &str, cx: &mut Context<Self>) {
         if !crate::online_watch::watched(user_id, cx) || self.holding_notifications(cx) {
             return;
