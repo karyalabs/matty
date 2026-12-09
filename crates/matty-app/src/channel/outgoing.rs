@@ -971,6 +971,7 @@ impl ChannelView {
                         crate::t!("nudge-send-and-remind"),
                         this.send_and_remind_items(false, cx),
                     ));
+                    items.extend(this.send_online_item(cx));
                     this.open_menu(items, at, window, cx)
                 })
                 .ok();
@@ -1079,6 +1080,132 @@ impl ChannelView {
                         .text_color(theme.colors.muted_foreground),
                 )
                 .child(div().min_w_0().truncate().child(line))
+                .into_any_element(),
+        )
+    }
+
+    /// The person a direct message would wait for (#1641): its other
+    /// person, while they are not online.
+    fn awaited_reader(&self) -> Option<&crate::profile::UserProfile> {
+        let model = self.model.as_ref()?;
+        if !matches!(model.kind, crate::sidebar::ChannelKind::Direct { .. }) {
+            return None;
+        }
+        model
+            .person
+            .as_deref()
+            .filter(|person| person.presence != crate::sidebar::Presence::Online)
+    }
+
+    /// "Send when Grace is online" in the send menus (#1641), while the
+    /// composer holds text alone.
+    pub(super) fn send_online_item(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> Option<crate::ui::menu::MenuItem> {
+        let person = self.awaited_reader()?;
+        if !self.tray.is_empty() || self.burn {
+            return None;
+        }
+        let view = cx.entity().downgrade();
+        Some(
+            crate::ui::menu::MenuItem::new(
+                "composer.send-online",
+                crate::t!(
+                    "chan-send-when-online",
+                    name = person.display_name.to_string()
+                ),
+            )
+            .on_click(move |_, window, cx| {
+                view.update(cx, |this, cx| this.hold_for_online(window, cx))
+                    .ok();
+            }),
+        )
+    }
+
+    /// Holds the composer's message until the other person comes online
+    /// (#1641) and clears it, as a send does. A command, blank text or
+    /// text over the limit stays in the composer.
+    pub(super) fn hold_for_online(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.composer.read(cx).value(cx);
+        let body = text.trim();
+        if body.is_empty() || body.starts_with('/') || body.chars().count() > self.max_post_size() {
+            return;
+        }
+        let body: SharedString = body.to_string().into();
+        self._draft_task = None;
+        if let Some(cleared) = self.draft.sent(cx) {
+            cx.emit(ChannelEvent::SaveDraft(cleared));
+        }
+        self.composer
+            .update(cx, |composer, cx| composer.set_value("", window, cx));
+        self.draft_len = 0;
+        cx.emit(ChannelEvent::HoldForOnline(body));
+        cx.notify();
+    }
+
+    /// Above the composer while messages here wait for their reader to
+    /// come online (#1641): how many, Send now, and Cancel, which takes
+    /// the newest back into the composer, as Undo send does.
+    pub(super) fn held_hint(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        use crate::style::{TypeStyleExt as _, metrics, scaled};
+        use gpui_icons::{LucideIcon, lucide};
+        use gpui_kit::{
+            InteractiveElement as _, IntoElement as _, ParentElement as _,
+            StatefulInteractiveElement as _, Styled as _,
+        };
+        let model = self.model.as_ref()?;
+        let held = crate::send_online::in_channel(&model.id, cx);
+        if held.is_empty() {
+            return None;
+        }
+        let name = model
+            .person
+            .as_ref()
+            .map(|person| person.display_name.to_string())
+            .unwrap_or_default();
+        let theme = crate::ui::theme::UiTheme::read(cx).clone();
+        let link = |id: &'static str, label: SharedString| {
+            gpui_kit::div()
+                .id(id)
+                .text_color(theme.colors.link())
+                .cursor_pointer()
+                .hover(|link| link.underline())
+                .child(label)
+        };
+        Some(
+            gpui_kit::div()
+                .pb(theme.space(1.5))
+                .flex()
+                .items_center()
+                .gap(theme.space(1.5))
+                .type_style(crate::style::META, &theme)
+                .text_color(theme.colors.muted_foreground)
+                .child(
+                    lucide(LucideIcon::Clock)
+                        .size(scaled(&theme, metrics::ICON_TINY))
+                        .text_color(theme.colors.muted_foreground),
+                )
+                .child(crate::t!(
+                    "chan-held-for-online",
+                    count = held.len(),
+                    name = name
+                ))
+                .child(
+                    link("composer.held.send-now", crate::t!("chan-held-send-now"))
+                        .on_click(cx.listener(|_, _, _, cx| cx.emit(ChannelEvent::SendHeldNow))),
+                )
+                .child(
+                    link("composer.held.cancel", crate::t!("chan-held-cancel")).on_click(
+                        cx.listener(move |this, _, window, cx| {
+                            if let Some(last) = held.last() {
+                                this.put_back(&last.message, window, cx);
+                                this.draft_len = this.composer.read(cx).value(cx).chars().count();
+                            }
+                            cx.emit(ChannelEvent::CancelHeld);
+                        }),
+                    ),
+                )
                 .into_any_element(),
         )
     }

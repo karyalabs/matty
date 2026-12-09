@@ -86,3 +86,16 @@ threads-filter-loaded = { $count ->
    *[other] Only the { $count } threads loaded so far are filtered.
 }
 threads-filter-load-more = Load more threads
+threads-snooze = Snooze
+threads-unsnooze = Unsnooze
+threads-snoozed-until = { $day ->
+    [today] Snoozed until today at { $time }
+    [tomorrow] Snoozed until tomorrow at { $time }
+   *[other] Snoozed until { $date } at { $time }
+}
+threads-snoozed-count = { $count ->
+    [one] 1 snoozed thread
+   *[other] { $count } snoozed threads
+}
+threads-snoozed-show = Show
+threads-snoozed-hide = Hide

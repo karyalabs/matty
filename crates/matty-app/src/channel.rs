@@ -2052,6 +2052,14 @@ pub enum ChannelEvent {
     OpenThreadWindow(SharedString),
     /// A short notice for the window to show, such as "nothing to jump to".
     Notice(SharedString),
+    /// Hold this message until the direct message's other person comes
+    /// online (#1641).
+    HoldForOnline(SharedString),
+    /// Send the messages held here now (#1641).
+    SendHeldNow,
+    /// Drop the newest message held here (#1641), which the composer
+    /// took back.
+    CancelHeld,
     /// U on a selected post: unread from this post on (PLAN §4.2); sync
     /// tells the server.
     MarkUnread(SharedString),
@@ -9395,6 +9403,7 @@ impl ChannelView {
             .px(scaled(&theme, metrics::GUTTER))
             .pt(theme.space(1.))
             .children(self.scheduled_hint(cx))
+            .children(self.held_hint(cx))
             .children(self.reach_hint(cx))
             .children(self.priority_tag(cx))
             .children(self.burn_tag(cx))
@@ -9535,7 +9544,11 @@ impl ChannelView {
                                 if !this.can_send() || this.draft_len == 0 || this.burn {
                                     return;
                                 }
-                                let items = this.send_and_remind_items(true, cx);
+                                let mut items = this.send_and_remind_items(true, cx);
+                                if let Some(item) = this.send_online_item(cx) {
+                                    items.push(MenuItem::separator());
+                                    items.push(item);
+                                }
                                 this.open_menu(items, event.position, window, cx);
                             }),
                         ),
