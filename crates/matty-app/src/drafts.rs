@@ -15,6 +15,7 @@ use crate::ui::{
     alert_dialog::{alert_dialog, alert_dialog_action, alert_dialog_cancel},
     button::{Button, ButtonSize, ButtonVariant},
     dialog::{DialogHandle, dialog_description, dialog_popup, dialog_title},
+    input::{Input, InputEvent, InputState},
     markdown::markdown,
     theme::UiTheme,
 };
@@ -75,6 +76,16 @@ pub struct DraftsView {
         gpui_kit::Subscription,
     )>,
     scheduling: Option<Draft>,
+    /// The filter over a list of more than one draft (#1631), made on
+    /// first show.
+    filter: Option<(gpui_kit::Entity<InputState>, gpui_kit::Subscription)>,
+}
+
+/// Whether a draft matches every word of `query` (lowercase), in its text
+/// or the name of where it goes (#1631).
+pub fn draft_matches(draft: &Draft, query: &str) -> bool {
+    let text = format!("{} {}", draft.body, draft.channel_name).to_lowercase();
+    query.split_whitespace().all(|word| text.contains(word))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -98,7 +109,28 @@ impl DraftsView {
             confirming: None,
             schedule: None,
             scheduling: None,
+            filter: None,
         }
+    }
+
+    /// The filter field, made the first time the list needs one.
+    fn filter_input(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::Entity<InputState> {
+        if let Some((input, _)) = &self.filter {
+            return input.clone();
+        }
+        let input =
+            cx.new(|cx| InputState::new(window, cx).placeholder(t!("drafts-filter-placeholder")));
+        let subscription = cx.subscribe(&input, |_, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                cx.notify();
+            }
+        });
+        self.filter = Some((input.clone(), subscription));
+        input
     }
 
     /// Adds the Scheduled tab with this list (#220).
@@ -561,6 +593,34 @@ impl Render for DraftsView {
         if drafts.is_empty() {
             return root.child(Self::empty(cx));
         }
+        let filter = (drafts.len() > 1).then(|| self.filter_input(window, cx));
+        let query = filter
+            .as_ref()
+            .map(|input| input.read(cx).value().trim().to_lowercase())
+            .unwrap_or_default();
+        // Cards keep their place in the whole list as their id, so a
+        // filtered card keeps its hover and focus.
+        let shown: Vec<(usize, Draft)> = drafts
+            .into_iter()
+            .enumerate()
+            .filter(|(_, draft)| query.is_empty() || draft_matches(draft, &query))
+            .collect();
+        let root = root.children(filter.map(|input| {
+            div()
+                .w_full()
+                .max_w(scaled(&theme, metrics::DRAFTS_MAX_WIDTH))
+                .px(scaled(&theme, metrics::GUTTER))
+                .pt(theme.space(4.))
+                .child(Input::new(&input).aria_label(t!("drafts-filter-placeholder")))
+        }));
+        if shown.is_empty() {
+            return root.child(style::centered_empty(
+                LucideIcon::SearchX,
+                t!("drafts-filter-empty"),
+                t!("drafts-filter-empty-detail"),
+                cx,
+            ));
+        }
         root.child(
             div()
                 .id("drafts.list")
@@ -573,11 +633,30 @@ impl Render for DraftsView {
                 .gap(theme.space(3.))
                 .max_w(scaled(&theme, metrics::DRAFTS_MAX_WIDTH))
                 .children(
-                    drafts
+                    shown
                         .iter()
-                        .enumerate()
-                        .map(|(index, draft)| self.card(index, draft, cx)),
+                        .map(|(index, draft)| self.card(*index, draft, cx)),
                 ),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_draft_matches_its_text_or_where_it_goes() {
+        let draft = Draft {
+            channel_id: "c".into(),
+            channel_name: "Garden Club".into(),
+            direct: false,
+            thread_root: None,
+            body: "Bring **seed trays** on Friday".into(),
+            updated: "now".into(),
+        };
+        assert!(draft_matches(&draft, "seed"));
+        assert!(draft_matches(&draft, "garden friday"));
+        assert!(!draft_matches(&draft, "garden monday"));
     }
 }
