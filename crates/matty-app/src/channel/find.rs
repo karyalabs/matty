@@ -21,7 +21,7 @@ impl FindHost for ChannelView {
     }
 
     /// The matches among the loaded posts the reader can read.
-    fn find_matches(&self, query: &str) -> Vec<SharedString> {
+    fn find_matches(&self, query: &str, options: find_bar::FindOptions) -> Vec<SharedString> {
         self.model.as_ref().map_or_else(Vec::new, |model| {
             find_bar::matching(
                 model
@@ -35,6 +35,7 @@ impl FindHost for ChannelView {
                     })
                     .map(|post| (&post.id, post.body.as_ref())),
                 query,
+                options,
             )
         })
     }

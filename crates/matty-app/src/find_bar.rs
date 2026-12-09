@@ -12,6 +12,7 @@ use gpui_kit::{
 use gpui_kit::InteractiveElement as _;
 use gpui_kit::StatefulInteractiveElement as _;
 use gpui_kit::base::TestSupportExt as _;
+use gpui_kit::prelude::FluentBuilder as _;
 
 use crate::style::{self, TypeStyleExt as _, metrics, scaled};
 use crate::t;
@@ -19,6 +20,7 @@ use crate::ui::{
     button::{Button, ButtonSize, ButtonVariant},
     input::{Input, InputEvent, InputState},
     theme::UiTheme,
+    toggle::{Toggle, ToggleSize},
 };
 
 pub struct FindBar {
@@ -29,7 +31,17 @@ pub struct FindBar {
     /// which must not send the reader back to the newest match.
     pub(crate) query: String,
     pub(crate) current: usize,
+    /// For this bar only: a new bar starts with both off, as a browser's.
+    pub(crate) options: FindOptions,
     _subscription: Subscription,
+}
+
+/// How the bar's text matches a message.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FindOptions {
+    pub match_case: bool,
+    /// Only where the text stands as whole words, not inside a longer one.
+    pub whole_word: bool,
 }
 
 impl FindBar {
@@ -46,28 +58,57 @@ pub trait FindHost: Sized + 'static {
     fn find_mut(&mut self) -> Option<&mut FindBar>;
     fn set_find(&mut self, find: Option<FindBar>);
     /// The matches for `query` among the loaded posts, newest first.
-    fn find_matches(&self, query: &str) -> Vec<SharedString>;
+    fn find_matches(&self, query: &str, options: FindOptions) -> Vec<SharedString>;
     /// Scrolls to and tints the match shown, or clears the tint.
     fn show_find_match(&mut self, cx: &mut Context<Self>);
     /// Closes the bar and puts focus back.
     fn close_find(&mut self, window: &mut Window, cx: &mut Context<Self>);
 }
 
-/// The posts among `posts` whose text has `query`, ignoring case, newest
-/// first.
+/// The posts among `posts` whose text has `query`, newest first.
 pub fn matching<'a>(
     posts: impl DoubleEndedIterator<Item = (&'a SharedString, &'a str)>,
     query: &str,
+    options: FindOptions,
 ) -> Vec<SharedString> {
-    let query = query.trim().to_lowercase();
+    let query = query.trim();
     if query.is_empty() {
         return Vec::new();
     }
+    let query = if options.match_case {
+        query.to_string()
+    } else {
+        query.to_lowercase()
+    };
     posts
         .rev()
-        .filter(|(_, body)| body.to_lowercase().contains(&query))
+        .filter(|(_, body)| {
+            if options.match_case {
+                has(body, &query, options.whole_word)
+            } else {
+                has(&body.to_lowercase(), &query, options.whole_word)
+            }
+        })
         .map(|(id, _)| id.clone())
         .collect()
+}
+
+/// Whether `text` has `query`, with `whole_word` only where no letter or
+/// digit touches it on either side.
+fn has(text: &str, query: &str, whole_word: bool) -> bool {
+    if !whole_word {
+        return text.contains(query);
+    }
+    text.match_indices(query).any(|(at, found)| {
+        let before = text[..at].chars().next_back();
+        let after = text[at + found.len()..].chars().next();
+        // A query that starts or ends with punctuation ("v2.", "@ada")
+        // already marks its own edge there.
+        let starts_word = found.chars().next().is_some_and(char::is_alphanumeric);
+        let ends_word = found.chars().next_back().is_some_and(char::is_alphanumeric);
+        !(starts_word && before.is_some_and(char::is_alphanumeric))
+            && !(ends_word && after.is_some_and(char::is_alphanumeric))
+    })
 }
 
 /// Opens the find bar, or selects its text when it is open.
@@ -96,6 +137,7 @@ pub fn open<H: FindHost>(host: &mut H, window: &mut Window, cx: &mut Context<H>)
         matches: Vec::new(),
         query: String::new(),
         current: 0,
+        options: FindOptions::default(),
         _subscription: subscription,
     }));
     cx.notify();
@@ -106,7 +148,7 @@ pub fn open<H: FindHost>(host: &mut H, window: &mut Window, cx: &mut Context<H>)
 pub fn refresh<H: FindHost>(host: &mut H) -> Option<SharedString> {
     let find = host.find()?;
     let shown = find.shown().cloned();
-    let matches = host.find_matches(&find.query);
+    let matches = host.find_matches(&find.query, find.options);
     let current = shown
         .as_ref()
         .and_then(|shown| matches.iter().position(|id| id == shown));
@@ -126,12 +168,26 @@ fn refind<H: FindHost>(host: &mut H, cx: &mut Context<H>) {
     if query == find.query {
         return;
     }
-    let matches = host.find_matches(&query);
+    let matches = host.find_matches(&query, find.options);
     if let Some(find) = host.find_mut() {
         find.matches = matches;
         find.query = query;
         find.current = 0;
     }
+    host.show_find_match(cx);
+}
+
+/// Turns an option on or off and finds again, keeping the match shown
+/// when it still matches.
+fn set_options<H: FindHost>(host: &mut H, options: FindOptions, cx: &mut Context<H>) {
+    let Some(find) = host.find_mut() else {
+        return;
+    };
+    if find.options == options {
+        return;
+    }
+    find.options = options;
+    refresh(host);
     host.show_find_match(cx);
 }
 
@@ -188,6 +244,38 @@ pub fn bar<H: FindHost>(
                 view.update(cx, |this, cx| step(this, older, cx)).ok();
             })
     };
+    let options = find.options;
+    let option_toggle = |name: &str,
+                         label: SharedString,
+                         glyph: LucideIcon,
+                         on: bool,
+                         set: fn(FindOptions) -> FindOptions| {
+        use crate::ui::tooltip::AnchoredTooltip as _;
+        let view = view.clone();
+        let tip = label.clone();
+        Toggle::new(id(name))
+            .size(ToggleSize::Sm)
+            .w(scaled(&theme, 28.))
+            .h(scaled(&theme, 28.))
+            .px_0()
+            .aria_label(label)
+            .pressed(on)
+            .when(on, |toggle| toggle.bg(theme.colors.accent))
+            .on_change(move |_, _, cx| {
+                view.update(cx, |this, cx| set_options(this, set(options), cx))
+                    .ok();
+            })
+            .child(
+                lucide(glyph)
+                    .size(scaled(&theme, metrics::ICON))
+                    .text_color(if on {
+                        theme.colors.accent_foreground
+                    } else {
+                        theme.colors.muted_foreground
+                    }),
+            )
+            .anchored_tooltip(move |_, cx| crate::ui::tooltip::text_tooltip(tip.clone(), cx))
+    };
     let close = view.clone();
     Some(
         div()
@@ -204,6 +292,26 @@ pub fn bar<H: FindHost>(
                     .max_w(theme.space(80.))
                     .child(Input::new(&find.input).aria_label(t!("chan-find-label"))),
             )
+            .child(option_toggle(
+                "case",
+                t!("chan-find-match-case"),
+                LucideIcon::CaseSensitive,
+                options.match_case,
+                |options| FindOptions {
+                    match_case: !options.match_case,
+                    ..options
+                },
+            ))
+            .child(option_toggle(
+                "word",
+                t!("chan-find-whole-word"),
+                LucideIcon::WholeWord,
+                options.whole_word,
+                |options| FindOptions {
+                    whole_word: !options.whole_word,
+                    ..options
+                },
+            ))
             .child(
                 div()
                     .id(id("status"))
@@ -255,8 +363,48 @@ mod tests {
         let ids: Vec<SharedString> = ["a", "b", "c"].map(SharedString::from).to_vec();
         let bodies = ["Deploy at noon", "lunch?", "deploy done"];
         let posts = || ids.iter().zip(bodies.iter().copied());
-        assert_eq!(matching(posts(), "DEPLOY"), vec!["c", "a"]);
-        assert_eq!(matching(posts(), "  "), Vec::<SharedString>::new());
-        assert_eq!(matching(posts(), "standup"), Vec::<SharedString>::new());
+        let any = FindOptions::default();
+        assert_eq!(matching(posts(), "DEPLOY", any), vec!["c", "a"]);
+        assert_eq!(matching(posts(), "  ", any), Vec::<SharedString>::new());
+        assert_eq!(
+            matching(posts(), "standup", any),
+            Vec::<SharedString>::new()
+        );
+    }
+
+    #[test]
+    fn options_narrow_the_matches() {
+        let ids: Vec<SharedString> = ["a", "b", "c", "d"].map(SharedString::from).to_vec();
+        let bodies = [
+            "Deploy at noon",
+            "redeploy later",
+            "deploy done",
+            "ship v2.1 now",
+        ];
+        let posts = || ids.iter().zip(bodies.iter().copied());
+        let case = FindOptions {
+            match_case: true,
+            whole_word: false,
+        };
+        let word = FindOptions {
+            match_case: false,
+            whole_word: true,
+        };
+        assert_eq!(matching(posts(), "Deploy", case), vec!["a"]);
+        assert_eq!(matching(posts(), "deploy", case), vec!["c", "b"]);
+        assert_eq!(matching(posts(), "deploy", word), vec!["c", "a"]);
+        assert_eq!(
+            matching(
+                posts(),
+                "deploy",
+                FindOptions {
+                    match_case: true,
+                    whole_word: true
+                }
+            ),
+            vec!["c"]
+        );
+        assert_eq!(matching(posts(), "v2.", word), vec!["d"]);
+        assert_eq!(matching(posts(), "2.1", word), Vec::<SharedString>::new());
     }
 }

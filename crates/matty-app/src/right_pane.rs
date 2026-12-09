@@ -7384,7 +7384,11 @@ impl crate::find_bar::FindHost for RightPaneView {
     }
 
     /// The thread's posts the reader can read, root first.
-    fn find_matches(&self, query: &str) -> Vec<SharedString> {
+    fn find_matches(
+        &self,
+        query: &str,
+        options: crate::find_bar::FindOptions,
+    ) -> Vec<SharedString> {
         let Some(RightPaneContent::Thread(thread)) = &self.content else {
             return Vec::new();
         };
@@ -7401,6 +7405,7 @@ impl crate::find_bar::FindHost for RightPaneView {
                 .collect::<Vec<_>>()
                 .into_iter(),
             query,
+            options,
         )
     }
 
