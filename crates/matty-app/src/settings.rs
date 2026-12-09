@@ -440,6 +440,10 @@ pub struct Settings {
     /// Bots and webhooks notify only when they name the user or write to
     /// them directly.
     pub quiet_bots: bool,
+    /// Servers whose desktop notifications are paused on this computer,
+    /// by data key, each until a time in milliseconds ([`i64::MAX`] until
+    /// turned back on).
+    pub paused_servers: std::collections::BTreeMap<String, i64>,
     /// Collapsing a sidebar category hides its unread channels too, as
     /// the official client's "Collapse category with unread channels".
     pub collapse_unreads: bool,
@@ -654,6 +658,7 @@ impl Default for Settings {
             tint_own: false,
             search_hide_muted: false,
             quiet_bots: false,
+            paused_servers: std::collections::BTreeMap::new(),
             collapse_unreads: false,
             cache_size_mb: 500,
             download_folder: None,
@@ -742,6 +747,14 @@ pub struct EmojiUse {
 pub const EMOJI_USAGE: usize = 100;
 
 impl Settings {
+    /// Whether the server `data_key` names has its notifications paused
+    /// at `now_ms`.
+    pub fn server_paused(&self, data_key: &str, now_ms: i64) -> bool {
+        self.paused_servers
+            .get(data_key)
+            .is_some_and(|until| *until > now_ms)
+    }
+
     /// Counts a pick of `name`: it moves ahead of every emoji picked as
     /// often or less, so ties go to the latest.
     pub fn count_emoji(&mut self, name: &str) {
@@ -881,6 +894,7 @@ impl Settings {
         self.recent_servers = from.recent_servers.clone();
         self.opens_on = from.opens_on.clone();
         self.recent_searches = from.recent_searches.clone();
+        self.paused_servers = from.paused_servers.clone();
         self.pinned_searches = from.pinned_searches.clone();
         self.hidden_posts = from.hidden_posts.clone();
         self.waiting_dismissed = from.waiting_dismissed.clone();
@@ -1365,6 +1379,19 @@ pub fn flush_on_page_hide() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_server_stays_paused_until_its_time() {
+        let mut settings = Settings::default();
+        settings.paused_servers.insert("work".into(), 2_000);
+        settings.paused_servers.insert("club".into(), i64::MAX);
+        assert!(settings.server_paused("work", 1_999));
+        assert!(!settings.server_paused("work", 2_000));
+        assert!(settings.server_paused("club", 9_000_000_000_000));
+        assert!(!settings.server_paused("other", 0));
+        // Paused on this computer only: an imported file keeps this one's.
+        assert!(settings.portable().paused_servers.is_empty());
+    }
 
     #[test]
     fn typing_shows_unless_switched_off() -> serde_json::Result<()> {

@@ -524,6 +524,10 @@ prefs-keys-teams-by-number = Team 1 to 9
 
 prefs-servers = Saved servers
 prefs-server-detail = { $host } · Signed in as @{ $username }
+prefs-server-detail-paused = { $detail } · Notifications paused
+prefs-server-pause-morning = Pause notifications until tomorrow
+prefs-server-pause = Pause notifications
+prefs-server-resume = Resume notifications
 prefs-server-switch = Switch to
 prefs-add-server = Add server…
 prefs-server-options = { $server } options

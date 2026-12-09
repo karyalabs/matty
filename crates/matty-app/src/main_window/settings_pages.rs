@@ -4623,11 +4623,17 @@ impl MainWindow {
                     .servers
                     .iter()
                     .map(|server| {
-                        let detail = t!(
+                        let mut detail = t!(
                             "prefs-server-detail",
                             host = crate::live::url_host(&server.server).to_owned(),
                             username = server.username.clone(),
                         );
+                        if settings.server_paused(
+                            &server.data_key(),
+                            jiff::Timestamp::now().as_millisecond(),
+                        ) {
+                            detail = t!("prefs-server-detail-paused", detail = detail.to_string());
+                        }
                         (
                             SharedString::from(server.data_key()),
                             SharedString::from(server.label().to_owned()),
@@ -4849,7 +4855,12 @@ impl MainWindow {
         key: &SharedString,
         cx: &mut Context<Self>,
     ) -> Entity<MenuState> {
-        let built = (index, count, shown);
+        let paused = self
+            .settings
+            .read(cx)
+            .get()
+            .server_paused(key, jiff::Timestamp::now().as_millisecond());
+        let built = (index, count, shown, paused);
         if let Some((menu, at)) = selects.server_menus.get(key)
             && *at == built
         {
@@ -4894,6 +4905,37 @@ impl MainWindow {
                     rename.open(window, cx);
                 }),
         );
+        // Pausing one server's notifications (#1661).
+        let pause = |until: Option<i64>| {
+            let (main, key) = (cx.entity().downgrade(), key.to_string());
+            move |_: &gpui_kit::ClickEvent, _: &mut Window, cx: &mut App| {
+                main.update(cx, |this, cx| this.pause_server(&key, until, cx))
+                    .ok();
+            }
+        };
+        items.push(MenuItem::separator());
+        if paused {
+            items.push(
+                MenuItem::new("preferences.server.resume", t!("prefs-server-resume"))
+                    .icon(LucideIcon::Bell)
+                    .on_click(pause(None)),
+            );
+        } else {
+            let morning = crate::nudges::After::TomorrowMorning.due_ms(&crate::clock::now());
+            items.push(
+                MenuItem::new(
+                    "preferences.server.pause-morning",
+                    t!("prefs-server-pause-morning"),
+                )
+                .icon(LucideIcon::BellOff)
+                .on_click(pause(Some(morning))),
+            );
+            items.push(
+                MenuItem::new("preferences.server.pause", t!("prefs-server-pause"))
+                    .icon(LucideIcon::BellOff)
+                    .on_click(pause(Some(i64::MAX))),
+            );
+        }
         items.push(MenuItem::separator());
         let (id, label) = if shown {
             ("preferences.server.sign-out", t!("prefs-server-sign-out"))

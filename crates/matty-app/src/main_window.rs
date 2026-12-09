@@ -8420,9 +8420,15 @@ impl MainWindow {
     /// hours (#1486).
     pub(crate) fn holding_notifications(&self, cx: &gpui_kit::App) -> bool {
         let account = self.account.read(cx).account();
+        let now = jiff::Timestamp::now();
+        let settings = self.settings.read(cx).get();
         account.presence == crate::sidebar::Presence::Dnd
-            && matty_notify::dnd_active(account.dnd_end, jiff::Timestamp::now().as_second())
-            || self.settings.read(cx).get().quiet_hours.holds_now()
+            && matty_notify::dnd_active(account.dnd_end, now.as_second())
+            || settings.quiet_hours.holds_now()
+            // This server paused on this computer (#1661).
+            || settings.account.as_ref().is_some_and(|account| {
+                settings.server_paused(&account.data_key(), now.as_millisecond())
+            })
     }
 
     /// "Ada reacted 🎉 to your message" (#1495), unless the user turned

@@ -237,7 +237,12 @@ impl MainWindow {
         };
         let app = matty_notify::AppState {
             dnd: watch.dnd(jiff::Timestamp::now().as_second())
-                || self.settings.read(cx).get().quiet_hours.holds_now(),
+                || self.settings.read(cx).get().quiet_hours.holds_now()
+                || self
+                    .settings
+                    .read(cx)
+                    .get()
+                    .server_paused(data_key, jiff::Timestamp::now().as_millisecond()),
             dnd_allowed: crate::dnd_allow::people(cx),
             show_preview: self.settings.read(cx).get().notification_text,
             quiet_bots: self.settings.read(cx).get().quiet_bots,
