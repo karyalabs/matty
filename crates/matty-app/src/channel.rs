@@ -318,6 +318,23 @@ pub(crate) fn copy_prefix(post: &Post, cx: &App) -> String {
     copy_line(&post.author, &ClockFormat::current(cx).format(post.time))
 }
 
+/// Picked posts as one text, in channel order (#1499).
+fn picked_text(posts: &[Post], picked: &[SharedString], markdown: bool, cx: &App) -> String {
+    posts
+        .iter()
+        .filter(|post| picked.contains(&post.id))
+        .map(|post| {
+            let body = if markdown {
+                post.body.to_string()
+            } else {
+                plain_text(&post.body)
+            };
+            format!("{}{body}", copy_prefix(post, cx))
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 fn copy_line(author: &str, time: &str) -> String {
     format!("{author} [{time}]: ")
 }
@@ -2150,6 +2167,9 @@ pub struct ChannelView {
     jump_asked: Option<SharedString>,
     /// The row chosen with the keyboard (PLAN §4.2); single keys act on it.
     selection: Option<usize>,
+    /// "Select messages" (#1499): the posts picked to copy together, while
+    /// the user is picking.
+    picking: Option<Vec<SharedString>>,
     /// The top and bottom rows' state: loading, at an edge, or failed.
     history: History,
     list_focus: gpui_kit::FocusHandle,
@@ -2846,6 +2866,7 @@ impl ChannelView {
             pending_jump: None,
             jump_asked: None,
             selection: None,
+            picking: None,
             history: History::default(),
             list_focus: cx.focus_handle(),
             delete: DialogHandle::new(false),
@@ -5132,6 +5153,107 @@ impl ChannelView {
         cx.notify();
     }
 
+    /// "Select messages" from a post's menu (#1499): picking starts with
+    /// that post, and a click on a row picks or unpicks it.
+    fn start_picking(&mut self, id: SharedString, cx: &mut Context<Self>) {
+        self.picking = Some(vec![id]);
+        self.remeasure_all(cx);
+    }
+
+    fn toggle_picked(&mut self, id: &SharedString, cx: &mut Context<Self>) {
+        let Some(picked) = self.picking.as_mut() else {
+            return;
+        };
+        match picked.iter().position(|picked| picked == id) {
+            Some(index) => {
+                picked.remove(index);
+            }
+            None => picked.push(id.clone()),
+        }
+        self.remeasure_all(cx);
+    }
+
+    fn stop_picking(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.picking = None;
+        self.remeasure_all(cx);
+        self.focus_composer(window, cx);
+    }
+
+    fn remeasure_all(&mut self, cx: &mut Context<Self>) {
+        let rows = self.list.read(cx).item_count();
+        self.list
+            .update(cx, |list, cx| list.remeasure_items(0..rows, cx));
+        cx.notify();
+    }
+
+    /// The picked posts as one text, in channel order: each starts with
+    /// its author and time, as a selection across messages copies them.
+    fn picked_text(&self, markdown: bool, cx: &App) -> String {
+        let (Some(picked), Some(model)) = (self.picking.as_ref(), self.model.as_ref()) else {
+            return String::new();
+        };
+        picked_text(&model.posts, picked, markdown, cx)
+    }
+
+    fn copy_picked(&mut self, markdown: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.picked_text(markdown, cx);
+        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text));
+        self.stop_picking(window, cx);
+    }
+
+    /// The bar in place of the composer while picking messages.
+    fn picking_bar(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let count = self.picking.as_ref()?.len();
+        let theme = UiTheme::read(cx).clone();
+        Some(
+            div()
+                .id("channel.picking")
+                .flex()
+                .items_center()
+                .gap_2()
+                .px_3()
+                .py_2()
+                .mb_3()
+                .rounded_lg()
+                .border_1()
+                .border_color(theme.colors.border)
+                .bg(theme.colors.background)
+                .child(
+                    div()
+                        .flex_1()
+                        .type_style(style::BODY, &theme)
+                        .text_color(theme.colors.foreground)
+                        .child(t!("chan-picked", count = count)),
+                )
+                .child(
+                    Button::new("channel.picking.copy")
+                        .size(ButtonSize::Sm)
+                        .disabled(count == 0)
+                        .label(t!("chan-copy-text"))
+                        .on_click(
+                            cx.listener(|this, _, window, cx| this.copy_picked(false, window, cx)),
+                        ),
+                )
+                .child(
+                    Button::new("channel.picking.copy-markdown")
+                        .variant(ButtonVariant::Outline)
+                        .size(ButtonSize::Sm)
+                        .disabled(count == 0)
+                        .label(t!("chan-copy-markdown"))
+                        .on_click(
+                            cx.listener(|this, _, window, cx| this.copy_picked(true, window, cx)),
+                        ),
+                )
+                .child(
+                    Button::new("channel.picking.cancel")
+                        .variant(ButtonVariant::Ghost)
+                        .size(ButtonSize::Sm)
+                        .label(t!("chan-cancel"))
+                        .on_click(cx.listener(|this, _, window, cx| this.stop_picking(window, cx))),
+                ),
+        )
+    }
+
     fn toggle_save(&mut self, id: SharedString, cx: &mut Context<Self>) {
         let saved = self.shown_post(&id).is_some_and(|post| post.saved);
         if self.refused_offline(
@@ -5356,6 +5478,12 @@ impl ChannelView {
                 Box::new(move |this, _, cx| this.toggle_follow(follow_id.clone(), cx)),
             ));
         }
+        let pick_id = id.clone();
+        items.push(act(
+            "select-messages",
+            t!("chan-select-messages"),
+            Box::new(move |this, _, cx| this.start_picking(pick_id.clone(), cx)),
+        ));
         let unread_id = id.clone();
         items.push(act(
             "unread",
@@ -7192,12 +7320,13 @@ impl ChannelView {
         profile: Option<&UserProfile>,
         editor: Option<&crate::post_row::EditBox>,
         highlight: MessageHighlight,
-        (away, previews_collapsed, profile_card, no_reactions, image_width): (
+        (away, previews_collapsed, profile_card, no_reactions, image_width, picking): (
             bool,
             bool,
             usize,
             bool,
             f32,
+            bool,
         ),
         menus: &crate::interactive::Menus,
         cx: &mut Context<Self>,
@@ -7239,8 +7368,14 @@ impl ChannelView {
         .on_gutter_click({
             let (view, id) = (view.clone(), id.clone());
             move |_, window, cx| {
-                view.update(cx, |this, cx| this.select_post(&id, window, cx))
-                    .ok();
+                view.update(cx, |this, cx| {
+                    if this.picking.is_some() {
+                        this.toggle_picked(&id, cx);
+                    } else {
+                        this.select_post(&id, window, cx)
+                    }
+                })
+                .ok();
             }
         })
         // A click on the message opens its thread, as in Mattermost
@@ -7250,21 +7385,33 @@ impl ChannelView {
             let (view, root, unread) = (view.clone(), post.thread_root(), id.clone());
             let replies = click_to_reply(cx);
             row.on_click(move |event, _, cx| {
-                let event = if event.modifiers().alt {
-                    ChannelEvent::MarkUnread(unread.clone())
-                } else if replies {
-                    ChannelEvent::OpenThread(root.clone())
-                } else {
-                    return;
-                };
-                view.update(cx, |_, cx| cx.emit(event)).ok();
+                let alt = event.modifiers().alt;
+                view.update(cx, |this, cx| {
+                    // While picking messages, a click picks (#1499).
+                    if this.picking.is_some() {
+                        this.toggle_picked(&unread, cx);
+                        return;
+                    }
+                    let event = if alt {
+                        ChannelEvent::MarkUnread(unread.clone())
+                    } else if replies {
+                        ChannelEvent::OpenThread(root.clone())
+                    } else {
+                        return;
+                    };
+                    cx.emit(event);
+                })
+                .ok();
             })
         })
         // The hover toolbar is built only for the hovered or selected row
         // (#674).
-        .actions_with({
-            let (view, post) = (view.clone(), post.clone());
-            move |_, cx| Self::hover_actions(&view, &post, cx)
+        // No toolbar while picking messages: a click picks (#1499).
+        .when(!picking, |row| {
+            row.actions_with({
+                let (view, post) = (view.clone(), post.clone());
+                move |_, cx| Self::hover_actions(&view, &post, cx)
+            })
         })
         .px(scaled(&theme, metrics::GUTTER));
         if let Some(summary) = &post.replies {
@@ -7280,6 +7427,9 @@ impl ChannelView {
             .on_mouse_up(
                 gpui_kit::MouseButton::Right,
                 cx.listener(move |this, event: &gpui_kit::MouseUpEvent, window, cx| {
+                    if this.picking.is_some() {
+                        return;
+                    }
                     this.select_post(&id, window, cx);
                     this.open_post_menu(&id, PostMenu::Context, event.position, window, cx);
                 }),
@@ -7672,6 +7822,7 @@ impl ChannelView {
                                     this.profile_cards,
                                     !this.may_react(),
                                     this.inline_image_width(),
+                                    this.picking.is_some(),
                                 ),
                                 &this.action_menus,
                                 cx,
@@ -7822,7 +7973,15 @@ impl ChannelView {
     /// then the row they asked for. A post that mentions the reader gets no
     /// row treatment, as in Mattermost; its mention chip is highlighted.
     fn row_highlight(&self, row: usize, post: &Post) -> MessageHighlight {
-        if self.selection == Some(row) {
+        if self
+            .picking
+            .as_ref()
+            .is_some_and(|picked| picked.contains(&post.id))
+        {
+            MessageHighlight::Selected
+        } else if self.picking.is_some() {
+            MessageHighlight::None
+        } else if self.selection == Some(row) {
             MessageHighlight::Selected
         } else if self.permalink.as_ref() == Some(&post.id) {
             MessageHighlight::Permalink
@@ -8292,7 +8451,9 @@ impl Render for ChannelView {
                 this.open_find(window, cx)
             }))
             .on_action(cx.listener(|this, _: &MarkChannelRead, window, cx| {
-                if this.find.is_some() {
+                if this.picking.is_some() {
+                    this.stop_picking(window, cx);
+                } else if this.find.is_some() {
                     crate::find_bar::FindHost::close_find(this, window, cx);
                 } else if this.editing.is_some() {
                     this.cancel_edit(window, cx);
@@ -8357,7 +8518,10 @@ impl Render for ChannelView {
                     )
                     .child(centered_row(
                         centered_width(cx),
-                        self.composer(cx).into_any_element(),
+                        match self.picking_bar(cx) {
+                            Some(bar) => bar.into_any_element(),
+                            None => self.composer(cx).into_any_element(),
+                        },
                     ))
                 }
             })

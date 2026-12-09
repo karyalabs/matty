@@ -384,3 +384,9 @@ file-rename-description = The file uploads again under its new name.
 file-rename-label = File name
 file-rename-cancel = Cancel
 file-rename-save = Rename
+# "Select messages" (#1499): pick several messages to copy together.
+chan-select-messages = Select messages
+chan-picked = { $count ->
+        [one] { $count } message selected
+       *[other] { $count } messages selected
+    }
