@@ -295,6 +295,15 @@ pub(crate) fn post_message<H: PostHost>(
     .continuation(parts.continuation && !queued(post, away) && waiting.is_none())
     .density(message_density(cx))
     .highlight(parts.highlight)
+    // A faint tint on the user's own messages (#1645), under any other
+    // highlight; continuation rows get it too, so a run reads as one block.
+    .when(
+        post.mine
+            && parts.highlight == MessageHighlight::None
+            && crate::settings::SettingsStore::try_global(cx)
+                .is_some_and(|store| store.read(cx).get().tint_own),
+        |row| row.bg(theme.colors.primary.opacity(0.05)),
+    )
     .avatar(parts.avatar)
     .status(match post.status {
         // Dimmed while its delete waits (#1542).
