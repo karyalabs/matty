@@ -5402,6 +5402,17 @@ impl MainWindow {
     }
 
     fn open_create_channel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_create_channel_named("", window, cx);
+    }
+
+    /// The create dialog with `name` typed, as the switcher's "Create
+    /// channel" row opens it (#1658).
+    pub(super) fn open_create_channel_named(
+        &mut self,
+        name: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let rights = self.team_rights(cx);
         // A shortcut or /create still lands here for a guest.
         if !rights.create() {
@@ -5413,7 +5424,7 @@ impl MainWindow {
             .and_then(|live| live.channels_prefix())
             .map(SharedString::from);
         self.create_channel
-            .update(cx, |view, cx| view.open(prefix, rights, window, cx));
+            .update(cx, |view, cx| view.open(prefix, rights, name, window, cx));
     }
 
     fn browse_channels(&mut self, window: &mut Window, cx: &mut Context<Self>) {

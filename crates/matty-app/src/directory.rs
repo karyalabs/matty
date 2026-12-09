@@ -810,6 +810,9 @@ impl Render for BrowseView {
 /// groups have 3 to 8 members.
 pub const GROUP_MAX_OTHERS: usize = 7;
 
+/// The longest channel name the server takes.
+pub const CHANNEL_NAME_MAX: usize = 64;
+
 /// The "New message" dialog: pick a person to message, or tick several
 /// for a group message.
 pub struct NewMessageView {
@@ -1300,6 +1303,7 @@ impl CreateChannelView {
         &mut self,
         prefix: Option<SharedString>,
         rights: crate::teams::TeamRights,
+        name: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -1307,7 +1311,7 @@ impl CreateChannelView {
         self.rights = rights;
         self.editing_url = false;
         self.name
-            .update(cx, |name, cx| name.set_value("", window, cx));
+            .update(cx, |field, cx| field.set_value(name, window, cx));
         self.purpose
             .update(cx, |purpose, cx| purpose.set_value("", window, cx));
         // Public unless only private channels are allowed.

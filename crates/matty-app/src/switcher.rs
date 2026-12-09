@@ -42,6 +42,8 @@ pub enum SwitcherEvent {
     },
     /// The user chose "Search messages for …" with this query.
     Search(SharedString),
+    /// The user chose "Create channel …" with the typed name (#1658).
+    CreateChannel(SharedString),
     /// The user picked where to forward `post` (#213).
     Forward {
         post: SharedString,
@@ -79,10 +81,46 @@ pub enum SwitcherEvent {
 
 /// The value of the search row; the query follows it.
 const SEARCH_PREFIX: &str = "~search:";
+const CREATE_PREFIX: &str = "~create:";
 /// The value of a recent thread's row; its place in the list follows it.
 const THREAD_PREFIX: &str = "~thread:";
 /// The value of the open-link row; the link follows it.
 const LINK_PREFIX: &str = "~link:";
+
+/// "Create channel “…”" for typed words no channel of the team is named,
+/// by its name or its URL handle (#1658). A link or something too long
+/// for a channel name gets none.
+fn create_item(query: &str, model: &SidebarModel) -> Option<CommandItem> {
+    let name = query.trim();
+    if name.is_empty()
+        || name.chars().count() > crate::directory::CHANNEL_NAME_MAX
+        || crate::links::looks_like_link(name)
+    {
+        return None;
+    }
+    let wanted = name.to_lowercase();
+    let taken = model
+        .categories
+        .iter()
+        .flat_map(|category| category.rows.iter())
+        .filter(|row| matches!(row.kind, ChannelKind::Public | ChannelKind::Private))
+        .any(|row| {
+            row.name.to_lowercase() == wanted
+                || row
+                    .handle
+                    .as_ref()
+                    .is_some_and(|handle| handle.to_lowercase() == wanted)
+        });
+    (!taken).then(|| {
+        CommandItem::new(
+            format!("{CREATE_PREFIX}{name}"),
+            t!("switcher-create-channel", name = name.to_string()),
+        )
+        .group(t!("switcher-group-create"))
+        .icon(LucideIcon::Plus)
+        .keywords([SharedString::from(name.to_string())])
+    })
+}
 
 /// Keeps the rows of public and private channels: people join channels,
 /// not conversations (#212).
@@ -233,6 +271,8 @@ impl Switcher {
         }
         Some(if let Some(query) = value.strip_prefix(SEARCH_PREFIX) {
             SwitcherEvent::Search(query.into())
+        } else if let Some(name) = value.strip_prefix(CREATE_PREFIX) {
+            SwitcherEvent::CreateChannel(name.into())
         } else if let Some(index) = value.strip_prefix(THREAD_PREFIX) {
             let thread = self.elsewhere.threads.get(index.parse::<usize>().ok()?)?;
             SwitcherEvent::OpenThread {
@@ -349,8 +389,14 @@ impl Switcher {
                 )
                 .group(t!("switcher-group-messages"))
                 .icon(LucideIcon::Search)
-                .keywords([query]),
+                .keywords([query.clone()]),
             );
+        }
+        if self.forwarding.is_none()
+            && elsewhere.can_create
+            && let Some(item) = create_item(&query, &self.model)
+        {
+            items.push(item);
         }
         // Pinned searches, one Enter from running (#1592).
         if self.forwarding.is_none() {
@@ -719,6 +765,27 @@ impl Switcher {
 mod tests {
     use super::*;
     use crate::sidebar::{Category, ChannelRow, Presence};
+
+    #[test]
+    fn typed_words_no_channel_has_offer_to_create_one() {
+        let model = SidebarModel {
+            categories: vec![Category::new(
+                "channels",
+                "Channels",
+                vec![
+                    ChannelRow::new("c1", "Town Square", ChannelKind::Public).handle("town-square"),
+                ],
+            )],
+            ..SidebarModel::default()
+        };
+        let made = create_item(" design reviews ", &model).expect("offered");
+        assert_eq!(made.value.as_ref(), "~create:design reviews");
+        assert!(create_item("town square", &model).is_none());
+        assert!(create_item("Town-Square", &model).is_none());
+        assert!(create_item("  ", &model).is_none());
+        assert!(create_item("https://example.com/x", &model).is_none());
+        assert!(create_item(&"x".repeat(65), &model).is_none());
+    }
 
     #[test]
     fn a_dm_shows_its_formatted_name_and_is_found_by_username() {

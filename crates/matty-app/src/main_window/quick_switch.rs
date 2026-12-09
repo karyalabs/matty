@@ -78,6 +78,7 @@ impl MainWindow {
             recent,
             servers,
             threads,
+            can_create: self.team_rights(cx).create(),
         }
     }
 
@@ -98,6 +99,7 @@ impl MainWindow {
                 self.focus_composer_in_pane(window, cx);
             }
             SwitcherEvent::Team(team) => self.switch_team(team.clone(), window, cx),
+            SwitcherEvent::CreateChannel(name) => self.open_create_channel_named(name, window, cx),
             SwitcherEvent::PopOut(id) => self.pop_out_channel(id.clone(), cx),
             SwitcherEvent::OpenInSplit(id) => self.open_in_split(id.clone(), window, cx),
             SwitcherEvent::OpenThread { channel, root } => {
