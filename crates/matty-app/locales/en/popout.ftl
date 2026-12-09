@@ -28,6 +28,11 @@ notice-no-new-replies = No new messages line in this thread
 notice-read-to-here-load = Newer messages aren't loaded yet. Scroll down to them first.
 notice-quote-copied = Quote copied
 notice-quote-too-long = Too long to quote in one message. Pick fewer messages.
+notice-saved-picked = { $count ->
+    [0] Already saved
+    [one] Saved 1 message
+   *[other] Saved { $count } messages
+}
 notice-mention-loaded = Mentioned the people in the loaded replies. Older replies may have more.
 notice-mention-nobody = No one else to mention in this thread.
 notice-mention-cut = Mentioned the first 20 people. Add others by hand.

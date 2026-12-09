@@ -6014,6 +6014,37 @@ impl ChannelView {
         });
     }
 
+    /// Saves every picked message not saved yet (#1618): the few that make
+    /// up a decision, in one click. Already saved ones stay saved.
+    fn save_picked(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(picked), Some(model)) = (self.picking.as_ref(), self.model.as_ref()) else {
+            return;
+        };
+        let ids: Vec<SharedString> = model
+            .posts
+            .iter()
+            .filter(|post| {
+                picked.contains(&post.id)
+                    && !post.saved
+                    && post.status == PostStatus::Sent
+                    && !matches!(post.kind, PostKind::System { .. })
+            })
+            .map(|post| post.id.clone())
+            .collect();
+        let key = "save message"; // i18n-ignore: an offline key
+        if !ids.is_empty() && self.refused_offline(key, cx) {
+            return;
+        }
+        for id in &ids {
+            self.toggle_save(id.clone(), cx);
+        }
+        cx.emit(ChannelEvent::Notice(t!(
+            "notice-saved-picked",
+            count = ids.len()
+        )));
+        self.stop_picking(window, cx);
+    }
+
     fn copy_picked(&mut self, markdown: bool, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.picked_text(markdown, cx);
         cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text));
@@ -6050,6 +6081,14 @@ impl ChannelView {
                         .disabled(count == 0)
                         .label(t!("chan-quote"))
                         .on_click(cx.listener(|this, _, window, cx| this.quote_picked(window, cx))),
+                )
+                .child(
+                    Button::new("channel.picking.save")
+                        .variant(ButtonVariant::Outline)
+                        .size(ButtonSize::Sm)
+                        .disabled(count == 0)
+                        .label(t!("chan-save"))
+                        .on_click(cx.listener(|this, _, window, cx| this.save_picked(window, cx))),
                 )
                 .child(
                     Button::new("channel.picking.copy")
