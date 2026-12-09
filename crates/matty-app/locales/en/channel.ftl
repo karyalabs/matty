@@ -372,3 +372,4 @@ chan-no-file-title = Send without a file?
 chan-no-file-description = Your message mentions an attachment, but nothing is attached.
 chan-no-file-back = Go back
 chan-no-file-send = Send anyway
+hidden-post-word = Message with a muted word

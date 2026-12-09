@@ -314,12 +314,11 @@ pub(crate) fn post_message<H: PostHost>(
     })
     .children(parts.above_body);
     // A hidden person's post folds to one line (#1490).
-    let folded = !post.mine
-        && matches!(post.kind, PostKind::Regular)
-        && parts.editor.is_none()
-        && crate::hidden_users::folds(&post.author_id, &post.id, cx);
-    if folded {
-        return row.child(folded_body::<H>(&id, cx));
+    let folded = (!post.mine && matches!(post.kind, PostKind::Regular) && parts.editor.is_none())
+        .then(|| crate::hidden_users::folds(&post.author_id, &post.id, &post.body, cx))
+        .flatten();
+    if let Some(fold) = folded {
+        return row.child(folded_body::<H>(&id, fold, cx));
     }
     let mut row = row.child(body(view, post, parts.editor, parts.image_width, cx));
     if queued(post, away) {
@@ -604,7 +603,11 @@ fn body<H: PostHost>(
 
 /// A hidden person's post: a muted line and Show, which shows it for this
 /// session.
-fn folded_body<H: PostHost>(id: &SharedString, cx: &App) -> AnyElement {
+fn folded_body<H: PostHost>(
+    id: &SharedString,
+    fold: crate::hidden_users::Fold,
+    cx: &App,
+) -> AnyElement {
     let theme = UiTheme::read(cx).clone();
     let post = id.clone();
     gpui_kit::div()
@@ -613,7 +616,10 @@ fn folded_body<H: PostHost>(id: &SharedString, cx: &App) -> AnyElement {
         .gap(theme.space(2.))
         .type_style(style::META, &theme)
         .text_color(theme.colors.muted_foreground)
-        .child(t!("hidden-post"))
+        .child(match fold {
+            crate::hidden_users::Fold::Person => t!("hidden-post"),
+            crate::hidden_users::Fold::Word => t!("hidden-post-word"),
+        })
         .child(
             Button::new(element_id::<H>(id, "show-hidden"))
                 .variant(ButtonVariant::Link)

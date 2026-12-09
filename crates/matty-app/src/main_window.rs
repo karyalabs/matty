@@ -282,6 +282,8 @@ pub struct MainWindow {
     keywords: Entity<InputState>,
     /// Preferences' field for a new highlight-only keyword (#192).
     highlight_keywords: Entity<InputState>,
+    /// Preferences' field for a new muted word (#1493).
+    muted_words: Entity<InputState>,
     /// The automatic reply's message (#969).
     auto_reply: Entity<InputState>,
     /// The server takes `highlight_keys`: it is licensed (#192).
@@ -1786,6 +1788,19 @@ impl MainWindow {
             };
         let keywords = keyword_input(matty_notify::KeywordList::Mention, window, cx);
         let highlight_keywords = keyword_input(matty_notify::KeywordList::Highlight, window, cx);
+        let muted_words = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(crate::t!("prefs-muted-words-placeholder"))
+        });
+        cx.subscribe_in(
+            &muted_words,
+            window,
+            |this, _, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                    this.add_muted_words(window, cx);
+                }
+            },
+        )
+        .detach();
         let auto_reply = cx.new(|cx| {
             InputState::new(window, cx).placeholder(crate::t!("prefs-auto-reply-default"))
         });
@@ -1829,6 +1844,7 @@ impl MainWindow {
             cache_limit_sent: None,
             keywords,
             highlight_keywords,
+            muted_words,
             auto_reply,
             highlight_keys: crate::preview::enabled(),
             ui_font,
@@ -2130,18 +2146,23 @@ impl MainWindow {
         let window_view = cx.weak_entity();
         cx.set_global(crate::hidden_users::HiddenUsers::new(std::rc::Rc::new(
             move |preference, hide, cx: &mut gpui_kit::App| {
-                window_view
-                    .update(cx, |this, _| {
-                        if let Some(live) = &this.live {
-                            let preferences = vec![preference];
-                            live.send(if hide {
-                                matty_sync::Command::SetPreferences { preferences }
-                            } else {
-                                matty_sync::Command::DeletePreferences { preferences }
-                            });
-                        }
-                    })
-                    .ok();
+                // Deferred: the settings page saves muted words from inside
+                // this window's own update.
+                let window_view = window_view.clone();
+                cx.defer(move |cx| {
+                    window_view
+                        .update(cx, |this, _| {
+                            if let Some(live) = &this.live {
+                                let preferences = vec![preference];
+                                live.send(if hide {
+                                    matty_sync::Command::SetPreferences { preferences }
+                                } else {
+                                    matty_sync::Command::DeletePreferences { preferences }
+                                });
+                            }
+                        })
+                        .ok();
+                });
             },
         )));
         let window_view = cx.weak_entity();
@@ -6627,7 +6648,9 @@ impl MainWindow {
             ..matty_notify::AppState::default()
         };
         // A hidden person doesn't notify (#1490).
-        if crate::hidden_users::hidden(&arrival.event.author_id, cx) {
+        if crate::hidden_users::hidden(&arrival.event.author_id, cx)
+            || crate::hidden_users::muted(&arrival.event.message, cx)
+        {
             return;
         }
         // A pop-out with focus shows its own channel or thread (#222).

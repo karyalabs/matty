@@ -6,6 +6,10 @@
 //! synced to their other Matty windows and devices. The posts still
 //! reach the server and count as unread; this only changes what Matty
 //! draws.
+//!
+//! Muted words (#1493) work the same way, as Discord's and X's do: a post
+//! that holds one folds and doesn't notify. They are one preference in
+//! [`WORDS_CATEGORY`], one word or phrase a line.
 
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -16,6 +20,13 @@ use matty_api::models::Preference;
 /// The preference category that holds the list.
 pub const CATEGORY: &str = "matty_hidden_users";
 
+/// The preference category that holds the muted words.
+pub const WORDS_CATEGORY: &str = "matty_muted_words";
+
+/// At most this many characters of muted words, under the server's limit
+/// on a preference's value.
+pub const WORDS_MAX: usize = 2000;
+
 /// Saves one person's place on the list: true hides, false deletes.
 pub type Save = Rc<dyn Fn(Preference, bool, &mut App)>;
 
@@ -24,6 +35,8 @@ pub type Save = Rc<dyn Fn(Preference, bool, &mut App)>;
 #[derive(Clone, Default)]
 pub struct HiddenUsers {
     people: Rc<HashSet<String>>,
+    /// Muted words and phrases, lowercase.
+    words: Rc<Vec<String>>,
     shown: Rc<HashSet<String>>,
     save: Option<Save>,
 }
@@ -59,14 +72,94 @@ pub fn preference(user_id: &str) -> Preference {
     }
 }
 
-/// Takes the list from the user's preferences.
+/// The muted words, from the user's preferences.
+pub fn words_from_preferences(preferences: &[Preference]) -> Vec<String> {
+    preferences
+        .iter()
+        .find(|p| p.category == WORDS_CATEGORY)
+        .map(|p| parse_words(&p.value))
+        .unwrap_or_default()
+}
+
+/// One word or phrase a line, trimmed, lowercase, without repeats.
+pub fn parse_words(value: &str) -> Vec<String> {
+    let mut words: Vec<String> = Vec::new();
+    for word in value.lines().map(|line| line.trim().to_lowercase()) {
+        if !word.is_empty() && !words.contains(&word) {
+            words.push(word);
+        }
+    }
+    words
+}
+
+/// The preference that holds `words`.
+pub fn words_preference(words: &[String]) -> Preference {
+    Preference {
+        user_id: String::new(),
+        category: WORDS_CATEGORY.to_string(),
+        name: "list".to_string(),
+        value: words.join("\n"),
+    }
+}
+
+/// Whether `text` holds one of `words` as a whole word or phrase.
+pub fn holds_word(text: &str, words: &[String]) -> bool {
+    if words.is_empty() {
+        return false;
+    }
+    let text = text.to_lowercase();
+    words.iter().any(|word| {
+        text.match_indices(word.as_str()).any(|(at, found)| {
+            let before = text[..at].chars().next_back();
+            let after = text[at + found.len()..].chars().next();
+            !before.is_some_and(char::is_alphanumeric) && !after.is_some_and(char::is_alphanumeric)
+        })
+    })
+}
+
+/// Takes the lists from the user's preferences.
 pub fn load(preferences: &[Preference], cx: &mut App) {
     let people = from_preferences(preferences);
+    let words = words_from_preferences(preferences);
     let mut hidden = cx.try_global::<HiddenUsers>().cloned().unwrap_or_default();
-    if *hidden.people != people {
+    if *hidden.people != people || *hidden.words != words {
         hidden.people = Rc::new(people);
+        hidden.words = Rc::new(words);
         cx.set_global(hidden);
     }
+}
+
+/// The muted words, for the settings page.
+pub fn words(cx: &App) -> Vec<String> {
+    cx.try_global::<HiddenUsers>()
+        .map(|hidden| (*hidden.words).clone())
+        .unwrap_or_default()
+}
+
+/// Whether `text` holds a muted word.
+pub fn muted(text: &str, cx: &App) -> bool {
+    cx.try_global::<HiddenUsers>()
+        .is_some_and(|hidden| holds_word(text, &hidden.words))
+}
+
+/// Replaces the muted words, at once here and then on the server.
+/// Returns false when they are too long to keep.
+pub fn set_words(words: Vec<String>, cx: &mut App) -> bool {
+    let Some(mut hidden) = cx.try_global::<HiddenUsers>().cloned() else {
+        return false;
+    };
+    let preference = words_preference(&words);
+    if preference.value.chars().count() > WORDS_MAX {
+        return false;
+    }
+    let keep = !words.is_empty();
+    hidden.words = Rc::new(words);
+    let save = hidden.save.clone();
+    cx.set_global(hidden);
+    if let Some(save) = save {
+        save(preference, keep, cx);
+    }
+    true
 }
 
 /// Whether `user_id` is hidden.
@@ -77,13 +170,29 @@ pub fn hidden(user_id: &str, cx: &App) -> bool {
             .is_some_and(|hidden| hidden.people.contains(user_id))
 }
 
-/// Whether the post `post_id` by `author_id` folds away: its author is
-/// hidden and the user hasn't shown it.
-pub fn folds(author_id: &str, post_id: &str, cx: &App) -> bool {
-    hidden(author_id, cx)
-        && cx
-            .try_global::<HiddenUsers>()
-            .is_some_and(|hidden| !hidden.shown.contains(post_id))
+/// Why a post folds away.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fold {
+    /// Its author is hidden.
+    Person,
+    /// It holds a muted word.
+    Word,
+}
+
+/// Whether the post `post_id` by `author_id` saying `text` folds away,
+/// and why, unless the user has shown it.
+pub fn folds(author_id: &str, post_id: &str, text: &str, cx: &App) -> Option<Fold> {
+    let hidden = cx.try_global::<HiddenUsers>()?;
+    if hidden.shown.contains(post_id) {
+        return None;
+    }
+    if !author_id.is_empty() && hidden.people.contains(author_id) {
+        Some(Fold::Person)
+    } else if holds_word(text, &hidden.words) {
+        Some(Fold::Word)
+    } else {
+        None
+    }
 }
 
 /// Shows one folded post, for this session.
@@ -130,6 +239,17 @@ pub fn set(user_id: &str, hide: bool, cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn muted_words_match_whole_words_and_phrases() {
+        let words = parse_words("Spoiler\n  release date \n\nspoiler");
+        assert_eq!(words, ["spoiler", "release date"]);
+        assert!(holds_word("No SPOILERS? Spoiler!", &words));
+        assert!(holds_word("the release date moved", &words));
+        assert!(!holds_word("spoilers only", &words));
+        assert!(!holds_word("release dates", &words));
+        assert!(!holds_word("anything", &[]));
+    }
 
     #[test]
     fn only_hidden_people_are_on_the_list() {

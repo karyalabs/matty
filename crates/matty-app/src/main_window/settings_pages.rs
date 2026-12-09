@@ -1147,6 +1147,52 @@ impl MainWindow {
         }
     }
 
+    /// Muted words (#1493): posts that hold one fold and don't notify.
+    fn muted_words_group(&self, cx: &mut Context<Self>) -> Group {
+        let theme = UiTheme::read(cx).clone();
+        let label = t!("prefs-muted-words");
+        let view = cx.entity().downgrade();
+        Group::new("preferences.muted-words", label.clone())
+            .synced()
+            .row(
+                Row::new("preferences.muted-words", label.clone())
+                    .description(t!("prefs-muted-words-detail"))
+                    .stacked()
+                    .control(keyword_editor(
+                        "preferences.muted-words",
+                        label,
+                        &self.muted_words,
+                        crate::hidden_users::words(cx),
+                        move |word, cx| {
+                            let word = word.to_lowercase();
+                            let mut words = crate::hidden_users::words(cx);
+                            words.retain(|kept| *kept != word);
+                            crate::hidden_users::set_words(words, cx);
+                            view.update(cx, |_, cx| cx.notify()).ok();
+                        },
+                        &theme,
+                    )),
+            )
+    }
+
+    /// Adds what the muted-words field holds, split at commas (#1493).
+    pub(super) fn add_muted_words(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let typed = self.muted_words.read(cx).value().to_string();
+        if typed.trim().is_empty() {
+            return;
+        }
+        let mut words = crate::hidden_users::words(cx);
+        words.extend(crate::hidden_users::parse_words(&typed.replace(',', "\n")));
+        let words = crate::hidden_users::parse_words(&words.join("\n"));
+        if crate::hidden_users::set_words(words, cx) {
+            self.muted_words
+                .update(cx, |input, cx| input.set_value("", window, cx));
+        } else {
+            self.push_error(t!("prefs-muted-words-full").to_string(), cx);
+        }
+        cx.notify();
+    }
+
     /// Quiet hours (#1486): this computer's notification schedule.
     fn quiet_hours_group(
         &mut self,
@@ -2576,6 +2622,9 @@ impl MainWindow {
                     .synced()
                     .row(self.keyword_row(matty_notify::KeywordList::Highlight, &props, cx)),
             );
+        }
+        if crate::hidden_users::editable(cx) {
+            groups.push(self.muted_words_group(cx));
         }
         groups.push(self.quiet_hours_group(selects, window, cx));
         // GPUI asks for attention on macOS and Windows only.
