@@ -5,6 +5,7 @@
 mod find;
 pub(crate) mod format_bar;
 mod jump_date;
+mod links_dialog;
 mod outgoing;
 pub(crate) use outgoing::{
     CheckTexts, check_dialog, mentions_attachment, mentions_secret, repeats_recent, substituted,
@@ -2581,6 +2582,8 @@ pub struct ChannelView {
     schedule_dialog: Entity<crate::scheduled::ScheduleDialog>,
     /// Jump to date's calendar.
     jump_date: Entity<jump_date::JumpDateDialog>,
+    /// Links in this channel (#1621).
+    links_dialog: Entity<links_dialog::LinksDialog>,
     /// Picks the time for "Remind me → Custom…" (#1021).
     remind_dialog: Entity<crate::scheduled::ScheduleDialog>,
     /// The post the reminder dialog is for.
@@ -3014,6 +3017,14 @@ impl ChannelView {
         let (schedule_dialog, scheduling) = outgoing::schedule_dialog(window, cx);
         let (remind_dialog, reminding) = outgoing::remind_dialog(window, cx);
         let jump_date = cx.new(jump_date::JumpDateDialog::new);
+        let links_dialog = cx.new(|cx| links_dialog::LinksDialog::new(window, cx));
+        let linking = cx.subscribe(
+            &links_dialog,
+            |this: &mut Self, _, event: &links_dialog::LinksEvent, cx| match event {
+                links_dialog::LinksEvent::Open(url) => this.open_post_link(url.clone(), cx),
+                links_dialog::LinksEvent::Jump(post) => this.jump_to(post.clone(), cx),
+            },
+        );
         let jumping = cx.subscribe(
             &jump_date,
             |this: &mut Self, _, event: &jump_date::JumpDateEvent, cx| this.ask_date(event.0, cx),
@@ -3029,6 +3040,7 @@ impl ChannelView {
             }),
             scheduling,
             jumping,
+            linking,
             reminding,
             cx.subscribe(
                 &bookmarks,
@@ -3283,6 +3295,7 @@ impl ChannelView {
             burn: false,
             schedule_dialog,
             jump_date,
+            links_dialog,
             remind_dialog,
             remind_post: None,
             sent: Default::default(),
@@ -6969,6 +6982,15 @@ impl ChannelView {
                 t!("chan-jump-date"),
                 on_view(Self::open_jump_date),
             ),
+            listed(
+                "channel.menu.links",
+                if is_channel {
+                    t!("chan-links-channel")
+                } else {
+                    t!("chan-links-conversation")
+                },
+                on_view(Self::open_links),
+            ),
         ];
         // A group message has no name for `in:` to take.
         let direct = model.is_some_and(|m| matches!(m.kind, ChannelKind::Direct { .. }));
@@ -9755,6 +9777,7 @@ impl Render for ChannelView {
             .child(self.lightbox(window, cx))
             .child(self.schedule_dialog.clone())
             .child(self.jump_date.clone())
+            .child(self.links_dialog.clone())
             .child(self.remind_dialog.clone())
     }
 }
