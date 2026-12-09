@@ -1748,9 +1748,9 @@ impl PopOutView {
                 message: text.to_string(),
                 file_ids: live.edit_files(file_ids.clone(), uploads),
             },
-            ChannelEvent::Delete(post) => matty_sync::Command::DeletePost {
-                post_id: post.to_string(),
-            },
+            ChannelEvent::Delete(post) => {
+                crate::held_deletes::delete_command(post, live.post_is_mine(post), cx)
+            }
             ChannelEvent::Retry(post) => matty_sync::Command::Retry {
                 pending_post_id: post.to_string(),
             },
@@ -2062,9 +2062,9 @@ impl PopOutView {
                 message: text.to_string(),
                 file_ids: live.edit_files(file_ids.clone(), uploads),
             },
-            RightPaneEvent::Delete(post) => matty_sync::Command::DeletePost {
-                post_id: post.to_string(),
-            },
+            RightPaneEvent::Delete(post) => {
+                crate::held_deletes::delete_command(post, live.post_is_mine(post), cx)
+            }
             RightPaneEvent::Retry(post) => matty_sync::Command::Retry {
                 pending_post_id: post.to_string(),
             },

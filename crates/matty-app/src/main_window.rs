@@ -1211,9 +1211,11 @@ impl MainWindow {
                 }
                 ChannelEvent::Delete(post) => {
                     if let Some(live) = &this.live {
-                        live.send(matty_sync::Command::DeletePost {
-                            post_id: post.to_string(),
-                        });
+                        live.send(crate::held_deletes::delete_command(
+                            post,
+                            live.post_is_mine(post),
+                            cx,
+                        ));
                     }
                 }
                 ChannelEvent::SaveDraft(save) => this.save_draft(save, cx),
@@ -2393,6 +2395,24 @@ impl MainWindow {
                 });
             }
         })));
+        crate::held_deletes::install(
+            std::rc::Rc::new({
+                let window_view = window_view.clone();
+                move |command, cx: &mut gpui_kit::App| {
+                    let window_view = window_view.clone();
+                    cx.defer(move |cx| {
+                        window_view
+                            .update(cx, |this, _| {
+                                if let Some(live) = &this.live {
+                                    live.send(command);
+                                }
+                            })
+                            .ok();
+                    });
+                }
+            }),
+            cx,
+        );
         cx.set_global(crate::online_watch::OnlineWatch::new(std::rc::Rc::new(
             move |preference, watch, cx: &mut gpui_kit::App| {
                 window_view
@@ -4128,6 +4148,11 @@ impl MainWindow {
         if update.avatars {
             cx.refresh_windows();
         }
+        if let Some(held) = update.deleting
+            && crate::held_deletes::set(&held, cx)
+        {
+            cx.refresh_windows();
+        }
         if update.signed_out {
             cx.set_global(crate::avatars::Avatars::default());
             cx.set_global(crate::remote_images::RemoteImages::default());
@@ -5578,9 +5603,11 @@ impl MainWindow {
             }
             RightPaneEvent::Delete(post) => {
                 if let Some(live) = &self.live {
-                    live.send(matty_sync::Command::DeletePost {
-                        post_id: post.to_string(),
-                    });
+                    live.send(crate::held_deletes::delete_command(
+                        post,
+                        live.post_is_mine(post),
+                        cx,
+                    ));
                 }
             }
             RightPaneEvent::Discard(post) => {

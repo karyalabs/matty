@@ -45,6 +45,7 @@ pub mod flag;
 pub mod fonts;
 pub mod forward;
 pub mod gifs;
+pub mod held_deletes;
 pub mod hidden_users;
 pub mod i18n;
 pub mod idle;

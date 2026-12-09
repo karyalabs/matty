@@ -452,6 +452,9 @@ pub struct Settings {
     /// Asks before a message that mentions an attachment goes without
     /// one (#1492).
     pub attachment_check: bool,
+    /// Seconds a deleted message waits, dimmed with Undo, before it goes;
+    /// 0 deletes at once (#1542).
+    pub undo_delete: u8,
     /// Asks before the same message goes twice in a row (#1537).
     pub duplicate_check: bool,
     /// Pasted links lose their tracking parameters (#1505).
@@ -628,6 +631,7 @@ impl Default for Settings {
             format_bar: false,
             undo_send: 0,
             attachment_check: true,
+            undo_delete: 0,
             duplicate_check: true,
             clean_links: true,
             link_rules: Vec::new(),

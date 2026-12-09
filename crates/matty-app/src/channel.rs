@@ -710,7 +710,16 @@ fn has_mention(text: &str) -> bool {
 /// the ids.
 /// What deleting a sent post does: gone for everyone in `place`, and a
 /// root takes its `replies` with it, as on the server (#118).
-fn delete_description(place: &str, replies: usize) -> SharedString {
+/// With Undo delete on (#1542) it says how long Undo lasts instead.
+fn delete_description(place: &str, replies: usize, undo_seconds: u8) -> SharedString {
+    if undo_seconds > 0 {
+        return t!(
+            "chan-delete-description-undo",
+            place = place.to_string(),
+            replies = replies,
+            seconds = undo_seconds
+        );
+    }
     t!(
         "chan-delete-description",
         place = place.to_string(),
@@ -757,7 +766,11 @@ pub(crate) fn delete_popup(
         (
             t!("chan-delete-label"),
             t!("chan-delete-title"),
-            delete_description(place, replies),
+            delete_description(
+                place,
+                replies,
+                SettingsStore::global(cx).read(cx).get().undo_delete,
+            ),
             t!("chan-delete"),
         )
     };
@@ -5854,6 +5867,11 @@ impl ChannelView {
             return;
         };
         let status = model.posts[at].status;
+        // Held for Undo (#1542): it stays, dimmed, until sync lets it go.
+        if status == PostStatus::Sent && crate::held_deletes::waits(model.posts[at].mine, cx) {
+            cx.emit(ChannelEvent::Delete(id));
+            return;
+        }
         model.posts.remove(at);
         // The "New messages" line stays above the same post.
         model.first_unread = model.first_unread.and_then(|first| {
@@ -10202,14 +10220,15 @@ mod tests {
     #[test]
     fn deleting_a_root_names_the_replies_it_takes() {
         assert_eq!(
-            delete_description("#town", 0),
+            delete_description("#town", 0, 0),
             "It is removed for everyone in #town. This cannot be undone."
         );
         assert_eq!(
-            delete_description("#town", 1),
+            delete_description("#town", 1, 0),
             "It is removed for everyone in #town, along with its reply. This cannot be undone."
         );
-        assert!(delete_description("#town", 3).contains("along with its 3 replies"));
+        assert!(delete_description("#town", 3, 0).contains("along with its 3 replies"));
+        assert!(delete_description("#town", 0, 5).contains("5 seconds"));
     }
 
     #[test]

@@ -222,3 +222,65 @@ pub fn clear(conn: &Connection) -> Result<usize> {
     conn.prepare_cached("DELETE FROM outbox")?.execute([])?;
     Ok(ids.len())
 }
+
+/// Where a held delete is kept: a cursor key per post, so it survives a
+/// quit without a schema change (#1542).
+const DELETE_PREFIX: &str = "pending_delete:";
+
+/// Holds `post_id`'s delete until `due_ms` (Unix milliseconds); kept on
+/// disk so a quit or crash still deletes it on the next start.
+pub fn hold_delete(conn: &Connection, post_id: &str, due_ms: i64) -> Result<()> {
+    crate::posts::set_cursor(
+        conn,
+        &format!("{DELETE_PREFIX}{post_id}"),
+        &due_ms.to_string(),
+    )
+}
+
+/// Drops a held delete: undone, or done. Returns whether one was held.
+pub fn release_delete(conn: &Connection, post_id: &str) -> Result<bool> {
+    let removed = conn
+        .prepare_cached("DELETE FROM sync_cursors WHERE key = ?1")?
+        .execute([format!("{DELETE_PREFIX}{post_id}")])?;
+    Ok(removed > 0)
+}
+
+/// Every held delete, as (post id, due time in Unix milliseconds).
+pub fn held_deletes(conn: &Connection) -> Result<Vec<(String, i64)>> {
+    let mut statement = conn.prepare_cached(
+        "SELECT substr(key, length(?1) + 1), value FROM sync_cursors
+         WHERE substr(key, 1, length(?1)) = ?1 ORDER BY key",
+    )?;
+    let rows = statement.query_map([DELETE_PREFIX], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    })?;
+    let mut held = Vec::new();
+    for row in rows {
+        let (post_id, due) = row?;
+        held.push((post_id, due.parse().unwrap_or(0)));
+    }
+    Ok(held)
+}
+
+#[cfg(test)]
+mod held_delete_tests {
+    use super::*;
+    use crate::Store;
+
+    #[test]
+    fn held_deletes_survive_and_release() -> Result<()> {
+        let store = Store::open_in_memory()?;
+        let conn = store.conn();
+        hold_delete(conn, "b", 20)?;
+        hold_delete(conn, "a", 10)?;
+        crate::posts::set_cursor(conn, "posts_since:x", "5")?;
+        assert_eq!(
+            held_deletes(conn)?,
+            vec![("a".to_string(), 10), ("b".to_string(), 20)]
+        );
+        assert!(release_delete(conn, "a")?);
+        assert!(!release_delete(conn, "a")?);
+        assert_eq!(held_deletes(conn)?, vec![("b".to_string(), 20)]);
+        Ok(())
+    }
+}

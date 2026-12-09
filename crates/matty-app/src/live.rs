@@ -553,6 +553,8 @@ pub struct Update {
     pub listing: Option<crate::right_pane::RightPaneContent>,
     /// Every saved post's id, once that changed.
     pub saved: Option<std::collections::HashSet<String>>,
+    /// The posts whose delete is held for Undo, once that changed (#1542).
+    pub deleting: Option<Arc<[String]>>,
     /// A file's full-size image, for the lightbox.
     pub full_image: Option<(SharedString, Arc<gpui_kit::Image>)>,
     /// A download's progress, where it was saved, or the failure, by file id.
@@ -2760,6 +2762,21 @@ impl Live {
             .map(|post| post.channel_id.clone())
     }
 
+    /// Whether a loaded post is the user's own.
+    pub fn post_is_mine(&self, post_id: &str) -> bool {
+        let thread = self.thread.as_ref().and_then(|(_, posts)| posts.as_deref());
+        let listing = self
+            .listing
+            .as_ref()
+            .and_then(|(_, posts)| posts.as_deref());
+        thread
+            .into_iter()
+            .chain(self.posts.as_deref())
+            .chain(listing)
+            .flat_map(|posts| posts.iter())
+            .any(|post| post.id == post_id && post.user_id == self.me.0)
+    }
+
     pub fn close_thread(&mut self) {
         self.thread_typing.clear();
         if let Some((root_id, _)) = self.thread.take() {
@@ -4134,6 +4151,7 @@ impl Live {
                     }
                 }
             }
+            ChangeSet::Deleting(ids) => update.deleting = Some(ids.clone()),
             ChangeSet::Saved(ids) => {
                 let saved: std::collections::HashSet<String> = ids.iter().cloned().collect();
                 if saved != self.saved {

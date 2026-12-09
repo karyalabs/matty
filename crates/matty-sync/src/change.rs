@@ -390,6 +390,9 @@ pub enum ChangeSet {
     },
     /// The ids of the posts the user saved, whenever they may have changed.
     Saved(Arc<[String]>),
+    /// The posts whose delete is held for Undo (#1542), whenever that may
+    /// have changed: every one, so an empty list means none.
+    Deleting(Arc<[String]>),
     /// A team's active people: the answer to
     /// [`Command::FindPeople`](crate::Command::FindPeople).
     People {

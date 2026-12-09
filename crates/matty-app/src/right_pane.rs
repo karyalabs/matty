@@ -2460,6 +2460,12 @@ impl RightPaneView {
             .replies
             .iter()
             .any(|post| post.id == id && post.status == PostStatus::Sent);
+        let mine = thread.replies.iter().any(|post| post.id == id && post.mine);
+        // Held for Undo (#1542): it stays, dimmed, until sync lets it go.
+        if sent && crate::held_deletes::waits(mine, cx) {
+            cx.emit(RightPaneEvent::Delete(id));
+            return;
+        }
         thread.replies.retain(|post| post.id != id);
         if self
             .editing

@@ -42,6 +42,11 @@ chan-delete-description = { $replies ->
         [one] It is removed for everyone in { $place }, along with its reply. This cannot be undone.
        *[other] It is removed for everyone in { $place }, along with its { $replies } replies. This cannot be undone.
     }
+chan-delete-description-undo = { $replies ->
+        [0] It is removed for everyone in { $place } after { $seconds } seconds, unless you undo it.
+        [one] It is removed for everyone in { $place }, along with its reply, after { $seconds } seconds, unless you undo it.
+       *[other] It is removed for everyone in { $place }, along with its { $replies } replies, after { $seconds } seconds, unless you undo it.
+    }
 chan-discard-label = Discard message
 chan-discard-title = Discard this message?
 chan-discard-description = It has not been sent, so nobody else has seen it. This cannot be undone.
@@ -388,6 +393,9 @@ undo-send-sending = Sending…
 undo-send-undo = Undo
 undo-read-done = Marked { $name } as read
 undo-read-undo = Undo
+chan-deleting = Deleting…
+chan-deleting-undo = Undo
+chan-deleting-now = Delete now
 undo-send-copied = Message taken back and copied
 undo-send-late = Too late, it was already sent
 hidden-post = Message from someone you hid

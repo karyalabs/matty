@@ -9,7 +9,8 @@ use std::rc::Rc;
 use gpui_icons::LucideIcon;
 use gpui_kit::{
     AnyElement, App, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    Pixels, Point, SharedString, Styled as _, WeakEntity, Window, div, prelude::FluentBuilder as _,
+    Pixels, Point, SharedString, StatefulInteractiveElement as _, Styled as _, WeakEntity, Window,
+    div, prelude::FluentBuilder as _,
 };
 
 use crate::channel::{
@@ -236,6 +237,7 @@ pub(crate) fn post_message<H: PostHost>(
     let id = post.id.clone();
     let away = parts.away;
     let time = post_time(post, away, cx);
+    let held = post.status == PostStatus::Sent && crate::held_deletes::held(&id, cx);
     let row = Message::new(gpui_kit::ElementId::Name(
         format!("{}.{id}", H::PREFIX).into(),
     ))
@@ -283,6 +285,8 @@ pub(crate) fn post_message<H: PostHost>(
     .highlight(parts.highlight)
     .avatar(parts.avatar)
     .status(match post.status {
+        // Dimmed while its delete waits (#1542).
+        PostStatus::Sent if held => MessageStatus::Pending,
         PostStatus::Sent | PostStatus::Ephemeral => MessageStatus::Sent,
         PostStatus::Pending => MessageStatus::Pending,
         PostStatus::Failed => MessageStatus::Failed,
@@ -413,7 +417,43 @@ pub(crate) fn post_message<H: PostHost>(
             cx,
         ));
     }
+    if held {
+        row = row.child(deleting_bar::<H>(&id, &theme));
+    }
     row
+}
+
+/// "Deleting… Undo · Delete now" under a post whose delete waits (#1542).
+fn deleting_bar<H: PostHost>(id: &SharedString, theme: &UiTheme) -> AnyElement {
+    let button = |part: &str, label: SharedString, now: bool| {
+        let post = id.clone();
+        Button::new(element_id::<H>(id, part))
+            .variant(ButtonVariant::Link)
+            .size(ButtonSize::Sm)
+            .label(label)
+            .on_click(move |_, _, cx| {
+                // The row under it opens the thread on a click.
+                cx.stop_propagation();
+                if now {
+                    crate::held_deletes::delete_now(&post, cx);
+                } else {
+                    crate::held_deletes::keep(&post, cx);
+                }
+            })
+    };
+    div()
+        .id(element_id::<H>(id, "deleting"))
+        .role(gpui_kit::Role::Status)
+        .aria_label(t!("chan-deleting"))
+        .flex()
+        .items_center()
+        .gap(theme.space(2.))
+        .type_style(style::META, theme)
+        .text_color(theme.colors.muted_foreground)
+        .child(t!("chan-deleting"))
+        .child(button("deleting.undo", t!("chan-deleting-undo"), false))
+        .child(button("deleting.now", t!("chan-deleting-now"), true))
+        .into_any_element()
 }
 
 /// The inline editor for `post`: its text, its files and the ones being
@@ -770,6 +810,11 @@ pub(crate) fn hover_actions<H: PostHost>(
         .is_some_and(|host| host.read(cx).post_menu_open(cx));
     let may_react = view.upgrade().is_none_or(|host| host.read(cx).may_react());
     let ephemeral = post.status == PostStatus::Ephemeral;
+    // A post whose delete waits takes no new reactions, replies or edits:
+    // its bar has the only actions (#1542).
+    if crate::held_deletes::held(&id, cx) {
+        return message_actions(cx).into_any_element();
+    }
     let sent = post.status == PostStatus::Sent;
     let tipped = |part: &str, label: SharedString, icon: LucideIcon, cx: &App| {
         let button = message_action(element_id::<H>(&id, part), icon, label.clone(), cx);

@@ -2038,6 +2038,27 @@ impl MainWindow {
             window,
             cx,
         );
+        let undo_delete = selects.get(
+            "preferences.undo-delete",
+            &[
+                ("0", t!("prefs-undo-send-off")),
+                ("5", t!("prefs-undo-send-seconds", seconds = 5)),
+                ("10", t!("prefs-undo-send-seconds", seconds = 10)),
+            ],
+            match settings.undo_delete {
+                0 => "0",
+                1..=5 => "5",
+                _ => "10",
+            },
+            |value, this, cx| {
+                let seconds = value.parse().unwrap_or(0);
+                this.settings.update(cx, |store, cx| {
+                    store.update(cx, |s| s.undo_delete = seconds)
+                });
+            },
+            window,
+            cx,
+        );
         let writing = Group::new("preferences.writing", t!("prefs-writing"))
             .synced()
             .row(
@@ -2055,6 +2076,11 @@ impl MainWindow {
                 Row::new("preferences.undo-send", t!("prefs-undo-send"))
                     .description(t!("prefs-undo-send-detail"))
                     .control(select(&undo, t!("prefs-undo-send"), &theme)),
+            )
+            .row(
+                Row::new("preferences.undo-delete", t!("prefs-undo-delete"))
+                    .description(t!("prefs-undo-delete-detail"))
+                    .control(select(&undo_delete, t!("prefs-undo-delete"), &theme)),
             )
             .row(
                 Row::new("preferences.attachment-check", t!("prefs-attachment-check"))
