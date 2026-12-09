@@ -372,6 +372,46 @@ fn picked_text(posts: &[Post], picked: &[SharedString], markdown: bool, cx: &App
         .join("\n")
 }
 
+/// A whole thread as one text (#1517): the root and the loaded replies,
+/// each "Ada [12:24]: text", with a day line wherever the day changes when
+/// the thread spans days. Unsent, system and unrevealed burn-on-read posts
+/// stay out; `unloaded` earlier replies are named, never silently dropped.
+pub(crate) fn thread_text<'a>(
+    root: &'a Post,
+    replies: &'a [Post],
+    unloaded: usize,
+    markdown: bool,
+    cx: &App,
+) -> String {
+    let posts: Vec<&Post> = std::iter::once(root)
+        .chain(replies)
+        .filter(|post| {
+            post.status == PostStatus::Sent
+                && !matches!(post.kind, PostKind::System { .. })
+                && post.burn != Some(Burn::Concealed)
+        })
+        .collect();
+    let days = posts.iter().any(|post| post.day != root.day);
+    let mut lines = Vec::new();
+    let mut day: Option<&SharedString> = None;
+    for (index, post) in posts.iter().enumerate() {
+        if days && day != Some(&post.day) {
+            lines.push(format!("— {} —", post.day));
+            day = Some(&post.day);
+        }
+        let body = if markdown {
+            post.body.to_string()
+        } else {
+            plain_text(&post.body)
+        };
+        lines.push(format!("{}{body}", copy_prefix(post, cx)));
+        if index == 0 && unloaded > 0 {
+            lines.push(t!("pane-copy-thread-unloaded", count = unloaded).to_string());
+        }
+    }
+    lines.join("\n")
+}
+
 fn copy_line(author: &str, time: &str) -> String {
     format!("{author} [{time}]: ")
 }
@@ -9767,6 +9807,38 @@ mod tests {
                 quick_reactions(cx),
                 ["🎉", "👍", "😀"].map(SharedString::from),
                 "most picked first, then the defaults not already there"
+            );
+        });
+    }
+
+    /// A copied thread names what it leaves out and marks new days (#1517).
+    #[gpui_kit::test]
+    fn a_copied_thread_reads_in_order_and_names_unloaded_replies(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        cx.update(|cx| {
+            crate::settings::SettingsStore::init(None, cx);
+            let root = Post {
+                body: "**Plan**".into(),
+                ..post("r", "Monday")
+            };
+            let pending = Post {
+                status: PostStatus::Pending,
+                ..post("p", "Tuesday")
+            };
+            let hidden = Post {
+                burn: Some(Burn::Concealed),
+                ..post("b", "Tuesday")
+            };
+            let replies = [post("1", "Monday"), pending, hidden, post("2", "Tuesday")];
+            assert_eq!(
+                thread_text(&root, &replies, 3, false, cx),
+                "— Monday —\na [10:00]: Plan\n(3 earlier replies not loaded)\n\
+                 a [10:00]: hi\n— Tuesday —\na [10:00]: hi"
+            );
+            assert_eq!(
+                thread_text(&root, &replies[..1], 0, true, cx),
+                "a [10:00]: **Plan**\na [10:00]: hi"
             );
         });
     }

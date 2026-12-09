@@ -3522,6 +3522,26 @@ impl RightPaneView {
     /// The right-click menu of a thread row: a reaction submenu and copy;
     /// on a reply the server does not have yet, copy, Retry if it failed,
     /// and the channel's Edit and Discard… while it waits to send (#195).
+    /// Puts the whole thread on the clipboard (#1517).
+    fn copy_thread(&self, markdown: bool, cx: &mut Context<Self>) {
+        let Some(RightPaneContent::Thread(thread)) = &self.content else {
+            return;
+        };
+        let loaded = thread
+            .replies
+            .iter()
+            .filter(|reply| reply.status == PostStatus::Sent)
+            .count();
+        let unloaded = if thread.older {
+            thread.reply_count.saturating_sub(loaded)
+        } else {
+            0
+        };
+        let text =
+            crate::channel::thread_text(&thread.root, &thread.replies, unloaded, markdown, cx);
+        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text));
+    }
+
     fn thread_items_for(
         view: &gpui_kit::WeakEntity<Self>,
         post: &Post,
@@ -3701,6 +3721,29 @@ impl RightPaneView {
                     "copy-link",
                     t!("pane-copy-link"),
                     RightPaneEvent::CopyLink(id.clone()),
+                ),
+                MenuItem::submenu(
+                    "thread.context.copy-thread",
+                    t!("pane-copy-thread"),
+                    [false, true].map(|markdown| {
+                        let view = view.clone();
+                        MenuItem::new(
+                            if markdown {
+                                "thread.context.copy-thread.markdown"
+                            } else {
+                                "thread.context.copy-thread.text"
+                            },
+                            if markdown {
+                                t!("pane-copy-markdown")
+                            } else {
+                                t!("pane-copy-text")
+                            },
+                        )
+                        .on_click(move |_, _, cx| {
+                            view.update(cx, |this, cx| this.copy_thread(markdown, cx))
+                                .ok();
+                        })
+                    }),
                 ),
                 MenuItem::separator(),
             ]);
