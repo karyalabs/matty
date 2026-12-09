@@ -474,6 +474,9 @@ prefs-reminders = Waiting for a reply
 prefs-reminders-where = { $channel } · reminds you { $when }
 prefs-reminders-today = at { $time }
 prefs-reminders-later = tomorrow at { $time }
+prefs-reminders-on = on { $date } at { $time }
+prefs-reminders-overdue = as soon as it can
+prefs-reminders-when = Reminds you { $when }
 prefs-reminders-no-text = A message with only files
 prefs-reminders-cancel = Stop waiting
 # Names the user gave sidebar rows for themselves (#1593).

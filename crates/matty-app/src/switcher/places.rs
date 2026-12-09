@@ -126,7 +126,12 @@ pub(super) struct Places {
 }
 
 impl Places {
-    pub(super) fn new(model: &SidebarModel, elsewhere: &Elsewhere, all_servers: bool) -> Self {
+    pub(super) fn new(
+        model: &SidebarModel,
+        elsewhere: &Elsewhere,
+        all_servers: bool,
+        aliases: &std::collections::HashMap<String, SharedString>,
+    ) -> Self {
         let mut places = Vec::new();
         for category in &model.categories {
             for row in &category.rows {
@@ -147,11 +152,22 @@ impl Places {
         }
         for (index, team) in elsewhere.teams.iter().enumerate() {
             for row in team.rows.iter().filter(|row| is_channel(row)) {
+                // Renamed for the user (#1591): their name, then the team
+                // and the real one.
+                let (row, note) = match aliases.get(row.id.as_ref()) {
+                    Some(alias) => {
+                        let mut named = row.clone();
+                        let real = std::mem::replace(&mut named.name, alias.clone());
+                        let note: SharedString = format!("{} · {real}", team.name).into(); // i18n-ignore
+                        (named, note)
+                    }
+                    None => (row.clone(), team.name.clone()),
+                };
                 places.push(Place::new(
-                    row,
+                    &row,
                     row.id.clone(),
                     team.name.clone(),
-                    Some(team.name.clone()),
+                    Some(note),
                     index + 1,
                 ));
             }
@@ -310,7 +326,7 @@ pub(super) fn items(
     query: &str,
     all_servers: bool,
 ) -> (Vec<CommandItem>, Vec<(SharedString, usize)>) {
-    Places::new(model, elsewhere, all_servers).items(
+    Places::new(model, elsewhere, all_servers, &Default::default()).items(
         model.selected.as_ref(),
         &elsewhere.recent,
         query,

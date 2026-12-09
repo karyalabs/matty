@@ -1287,7 +1287,7 @@ impl MainWindow {
             let place = self
                 .live
                 .as_ref()
-                .and_then(|live| live.row(&nudge.channel_id))
+                .and_then(|live| live.row_on_any_team(&nudge.channel_id).0)
                 .map(|row| row.real_name.unwrap_or(row.name).to_string())
                 .unwrap_or_default();
             let when = jiff::Timestamp::from_millisecond(nudge.due_ms)
@@ -1295,10 +1295,18 @@ impl MainWindow {
                 .map(|due| due.to_zoned(now.time_zone().clone()))
                 .map(|due| {
                     let time = clock.format((due.hour() as u16) * 60 + due.minute() as u16);
-                    if due.date() == now.date() {
+                    if due.timestamp() <= now.timestamp() {
+                        t!("prefs-reminders-overdue")
+                    } else if due.date() == now.date() {
                         t!("prefs-reminders-today", time = time)
-                    } else {
+                    } else if now.date().tomorrow().ok() == Some(due.date()) {
                         t!("prefs-reminders-later", time = time)
+                    } else {
+                        t!(
+                            "prefs-reminders-on",
+                            date = due.strftime("%a %-d %b").to_string(),
+                            time = time
+                        )
                     }
                 })
                 .unwrap_or_default();
@@ -1313,11 +1321,15 @@ impl MainWindow {
                     SharedString::from(format!("preferences.reply-reminders.{post}")),
                     excerpt,
                 )
-                .description(t!(
-                    "prefs-reminders-where",
-                    channel = place,
-                    when = when.to_string()
-                ))
+                .description(if place.is_empty() {
+                    t!("prefs-reminders-when", when = when.to_string())
+                } else {
+                    t!(
+                        "prefs-reminders-where",
+                        channel = place,
+                        when = when.to_string()
+                    )
+                })
                 .control(
                     Button::new(SharedString::from(format!(
                         "preferences.reply-reminders.{post}.cancel"
@@ -1344,14 +1356,19 @@ impl MainWindow {
         let mut aliases: Vec<(String, SharedString)> = crate::user_notes::aliases(cx)
             .into_iter()
             .map(|(id, alias)| {
-                let real = self
+                let (row, loaded) = self
                     .live
                     .as_ref()
-                    .and_then(|live| live.row(&id))
-                    .map(|row| row.name.to_string());
-                let label = match real {
-                    Some(name) => t!("prefs-aliases-tag", alias = alias.to_string(), name = name),
-                    None => t!("prefs-aliases-gone", alias = alias.to_string()),
+                    .map_or((None, false), |live| live.row_on_any_team(&id));
+                let label = match row {
+                    Some(row) => t!(
+                        "prefs-aliases-tag",
+                        alias = alias.to_string(),
+                        name = row.name.to_string()
+                    ),
+                    // Gone only once every team's sidebar is here to say so.
+                    None if loaded => t!("prefs-aliases-gone", alias = alias.to_string()),
+                    None => alias,
                 };
                 (id, label)
             })

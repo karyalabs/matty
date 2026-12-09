@@ -294,7 +294,8 @@ impl Switcher {
         };
         let key = (self.forwarding.is_some(), self.all_servers);
         if self.places.as_ref().is_none_or(|(built, _)| *built != key) {
-            let places = places::Places::new(&self.model, elsewhere, self.all_servers);
+            let places =
+                places::Places::new(&self.model, elsewhere, self.all_servers, &self.aliases);
             self.places = Some((key, places));
         }
         let Some((_, places)) = &self.places else {

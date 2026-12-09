@@ -3592,6 +3592,21 @@ impl Live {
             .find(|row| row.id.as_ref() == channel_id)
     }
 
+    /// The sidebar row for `channel_id` on any team, the shown one first;
+    /// with whether the teams' sidebars have arrived, so a missing row
+    /// can be told from one not loaded yet.
+    pub fn row_on_any_team(&self, channel_id: &str) -> (Option<ChannelRow>, bool) {
+        let row = self.row(channel_id).or_else(|| {
+            self.sections.values().find_map(|sections| {
+                self.categories_showing(sections, Some(channel_id))
+                    .into_iter()
+                    .flat_map(|category| category.rows)
+                    .find(|row| row.id.as_ref() == channel_id)
+            })
+        });
+        (row, !self.sections.is_empty())
+    }
+
     /// The row to open `channel_id` by: its sidebar row, or an archived
     /// channel's from Browse (#965).
     pub fn row_to_open(&self, channel_id: &str) -> Option<ChannelRow> {
