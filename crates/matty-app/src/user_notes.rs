@@ -8,7 +8,8 @@
 //! by channel id, and are kept here under [`channel_key`]; so do notes
 //! on saved messages (#1535), in [`SAVED_CATEGORY`] under [`saved_key`];
 //! and so do the names the user gives channels and people for themselves
-//! (#1591), in [`ALIAS_CATEGORY`] under [`alias_key`].
+//! (#1591), in [`ALIAS_CATEGORY`] under [`alias_key`]; and their color
+//! tags on sidebar rows (#1598), in [`TAG_CATEGORY`] under [`tag_key`].
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -87,6 +88,33 @@ pub fn aliases(cx: &App) -> HashMap<String, SharedString> {
         })
 }
 
+/// The preference category that holds the color tags on sidebar rows,
+/// by channel id.
+pub const TAG_CATEGORY: &str = "matty_channel_tags";
+
+/// How a row's color tag is keyed among the notes.
+const TAG_PREFIX: &str = "tag:";
+
+/// The key of the color tag on the channel `channel_id`.
+pub fn tag_key(channel_id: &str) -> String {
+    format!("{TAG_PREFIX}{channel_id}")
+}
+
+/// Every row's color tag name, by channel id.
+pub fn tags(cx: &App) -> HashMap<String, String> {
+    cx.try_global::<UserNotes>()
+        .map_or_else(HashMap::new, |notes| {
+            notes
+                .notes
+                .iter()
+                .filter_map(|(key, tag)| {
+                    key.strip_prefix(TAG_PREFIX)
+                        .map(|id| (id.to_string(), tag.clone()))
+                })
+                .collect()
+        })
+}
+
 /// What a note is about, from its key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
@@ -94,22 +122,25 @@ enum Kind {
     Channel,
     Saved,
     Alias,
+    Tag,
 }
 
 impl Kind {
     fn max(self) -> usize {
         match self {
             Kind::Alias => ALIAS_MAX,
+            Kind::Tag => 16,
             _ => NOTE_MAX,
         }
     }
 }
 
 /// Each kind's key prefix and preference category.
-const KINDS: [(Kind, &str, &str); 4] = [
+const KINDS: [(Kind, &str, &str); 5] = [
     (Kind::Channel, CHANNEL_PREFIX, CHANNEL_CATEGORY),
     (Kind::Saved, SAVED_PREFIX, SAVED_CATEGORY),
     (Kind::Alias, ALIAS_PREFIX, ALIAS_CATEGORY),
+    (Kind::Tag, TAG_PREFIX, TAG_CATEGORY),
     (Kind::Person, "", CATEGORY),
 ];
 
@@ -302,7 +333,7 @@ impl NoteEditor {
             Kind::Channel => t!("note-placeholder-channel"),
             Kind::Saved => t!("note-placeholder-saved"),
             Kind::Alias => SharedString::from(name.to_string()),
-            Kind::Person => t!("note-placeholder"),
+            Kind::Person | Kind::Tag => t!("note-placeholder"),
         };
         self.person = Some((user_id, name));
         self.input.update(cx, |input, cx| {
@@ -354,7 +385,7 @@ impl Render for NoteEditor {
                 Kind::Channel => t!("note-title-channel", name = name),
                 Kind::Saved => t!("note-title-saved", name = name),
                 Kind::Alias => t!("note-title-alias", name = name),
-                Kind::Person => t!("note-title", name = name),
+                Kind::Person | Kind::Tag => t!("note-title", name = name),
             }))
             .child(
                 dialog_description("note.description", cx).child(if kind == Kind::Alias {

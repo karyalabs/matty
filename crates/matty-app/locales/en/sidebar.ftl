@@ -106,3 +106,12 @@ close-read-title = Close { $count ->
 }?
 close-read-detail = They leave the sidebar. Each comes back when someone writes, or from New message.
 close-read-confirm = Close
+sidebar-tag = Color tag
+sidebar-tag-none = No color
+sidebar-tag-tip = Tagged { $color }
+sidebar-tag-red = Red
+sidebar-tag-orange = Orange
+sidebar-tag-yellow = Yellow
+sidebar-tag-green = Green
+sidebar-tag-blue = Blue
+sidebar-tag-purple = Purple

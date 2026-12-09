@@ -122,6 +122,92 @@ pub struct ChannelRow {
     /// The row's own name, when `name` is one the user gave it for
     /// themselves (#1591).
     pub real_name: Option<SharedString>,
+    /// The color the user tagged the row with for themselves (#1598).
+    pub color: Option<ColorTag>,
+}
+
+/// A color the user tags a sidebar row with, a dot after its name, as
+/// Finder's tags are (#1598). Kept by name in the account's preferences.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ColorTag {
+    Red,
+    Orange,
+    Yellow,
+    Green,
+    Blue,
+    Purple,
+}
+
+impl ColorTag {
+    pub const ALL: [Self; 6] = [
+        Self::Red,
+        Self::Orange,
+        Self::Yellow,
+        Self::Green,
+        Self::Blue,
+        Self::Purple,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Red => "red",
+            Self::Orange => "orange",
+            Self::Yellow => "yellow",
+            Self::Green => "green",
+            Self::Blue => "blue",
+            Self::Purple => "purple",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|tag| tag.name() == name)
+    }
+
+    pub fn label(self) -> SharedString {
+        match self {
+            Self::Red => t!("sidebar-tag-red"),
+            Self::Orange => t!("sidebar-tag-orange"),
+            Self::Yellow => t!("sidebar-tag-yellow"),
+            Self::Green => t!("sidebar-tag-green"),
+            Self::Blue => t!("sidebar-tag-blue"),
+            Self::Purple => t!("sidebar-tag-purple"),
+        }
+    }
+
+    /// Mid tones that hold up on light and dark sidebars alike.
+    pub fn color(self) -> gpui_kit::Hsla {
+        gpui_kit::rgb(match self {
+            Self::Red => 0xe5484d,
+            Self::Orange => 0xf76b15,
+            Self::Yellow => 0xe2a336,
+            Self::Green => 0x30a46c,
+            Self::Blue => 0x0090ff,
+            Self::Purple => 0x8e4ec6,
+        })
+        .into()
+    }
+
+    /// The dot itself, for the row and the menu.
+    pub fn dot(self, theme: &UiTheme) -> gpui_kit::Div {
+        div()
+            .flex_none()
+            .size(scaled(theme, 8.))
+            .rounded_full()
+            .bg(self.color())
+    }
+}
+
+/// Gives each row the color tag the user picked for it, if any.
+pub(crate) fn tag_rows(model: &mut SidebarModel, tags: &std::collections::HashMap<String, String>) {
+    for row in model
+        .categories
+        .iter_mut()
+        .flat_map(|category| category.rows.iter_mut())
+    {
+        row.color = tags
+            .get(row.id.as_ref())
+            .and_then(|name| ColorTag::from_name(name));
+    }
 }
 
 /// Shows each row under the name the user gave it, if any, keeping its own
@@ -166,6 +252,7 @@ impl ChannelRow {
             deactivated: false,
             shared: false,
             real_name: None,
+            color: None,
         }
     }
 
@@ -905,6 +992,7 @@ impl SidebarView {
         let aliases = cx.observe_global::<crate::user_notes::UserNotes>(|this, cx| {
             let mut model = this.model.clone();
             name_rows(&mut model, &crate::user_notes::aliases(cx));
+            tag_rows(&mut model, &crate::user_notes::tags(cx));
             if model != this.model {
                 this.model = model;
                 cx.notify();
@@ -1159,6 +1247,7 @@ impl SidebarView {
                     },
                 ),
             );
+            items.push(Self::tag_menu(row, cx));
         }
         if !direct && row.handle.as_deref() != Some(DEFAULT_CHANNEL) {
             items.push(emit(
@@ -1665,6 +1754,7 @@ impl SidebarView {
     /// whether anything changed; an equal model does not redraw (#787).
     pub fn set_model(&mut self, mut model: SidebarModel, cx: &mut Context<Self>) -> bool {
         name_rows(&mut model, &crate::user_notes::aliases(cx));
+        tag_rows(&mut model, &crate::user_notes::tags(cx));
         for category in &mut model.categories {
             if let Some(old) = self.model.categories.iter().find(|c| c.id == category.id) {
                 category.collapsed = old.collapsed;
@@ -2343,6 +2433,35 @@ impl SidebarView {
             )
     }
 
+    /// "Color tag" and its colors, the current one ticked, and a way to
+    /// take it off (#1598).
+    fn tag_menu(row: &ChannelRow, cx: &App) -> MenuItem {
+        let theme = UiTheme::read(cx).clone();
+        let key: SharedString = crate::user_notes::tag_key(&row.id).into();
+        let mut items: Vec<MenuItem> = ColorTag::ALL
+            .into_iter()
+            .map(|tag| {
+                let key = key.clone();
+                let theme = theme.clone();
+                MenuItem::new(
+                    gpui_kit::ElementId::Name(format!("sidebar.row.tag.{}", tag.name()).into()),
+                    tag.label(),
+                )
+                .leading(move |_, _| tag.dot(&theme).into_any_element())
+                .checked(row.color == Some(tag))
+                .on_click(move |_, _, cx| crate::user_notes::set(&key, tag.name(), cx))
+            })
+            .collect();
+        if row.color.is_some() {
+            items.push(MenuItem::separator());
+            items.push(
+                MenuItem::new("sidebar.row.tag.none", t!("sidebar-tag-none"))
+                    .on_click(move |_, _, cx| crate::user_notes::set(&key, "", cx)),
+            );
+        }
+        MenuItem::submenu("sidebar.row.tag", t!("sidebar-tag"), items)
+    }
+
     fn draft_icon(theme: &UiTheme) -> impl IntoElement + use<> {
         div()
             .size(scaled(theme, metrics::ROW_SLOT))
@@ -2495,6 +2614,11 @@ impl SidebarView {
         }
         // The status emoji follows the name, where the options button never
         // covers it, and its tooltip reads the status (#681).
+        if let (None, Some(tag)) = (&row.status, row.color) {
+            item = item
+                .label_suffix(tag.dot(&theme))
+                .label_suffix_tooltip(t!("sidebar-tag-tip", color = tag.label().to_string()));
+        }
         if let Some(status) = &row.status {
             let mut tooltip = status.label();
             let until = status.until_label(
@@ -2514,11 +2638,18 @@ impl SidebarView {
             };
             let hint: Option<SharedString> = until;
             item = item
-                .label_suffix(crate::custom_status::emoji(
-                    &status.emoji,
-                    scaled(&theme, metrics::ICON_SMALL),
-                    cx,
-                ))
+                .label_suffix(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(theme.space(1.5))
+                        .child(crate::custom_status::emoji(
+                            &status.emoji,
+                            scaled(&theme, metrics::ICON_SMALL),
+                            cx,
+                        ))
+                        .when_some(row.color, |this, tag| this.child(tag.dot(&theme))),
+                )
                 .label_suffix_tooltip(tooltip)
                 .label_suffix_tooltip_view(move |_, cx| {
                     let glyph =
