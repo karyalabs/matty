@@ -5376,6 +5376,16 @@ impl MainWindow {
     ) {
         match event {
             RightPaneEvent::OpenScheduled => self.show_scheduled(cx),
+            RightPaneEvent::Notice(text) => {
+                let text = text.clone();
+                self.toasts.update(cx, |toasts, cx| {
+                    toasts.push(
+                        "channel-notice",
+                        Notice::new(text).timeout(std::time::Duration::from_secs(4)),
+                        cx,
+                    );
+                });
+            }
             RightPaneEvent::Offline(action) => self.say_offline(action, cx),
             RightPaneEvent::Close => {
                 self.leave_thread();

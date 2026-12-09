@@ -542,6 +542,8 @@ pub enum PoppedListing {
 pub enum RightPaneEvent {
     /// See all on the thread's scheduled-messages note.
     OpenScheduled,
+    /// A short notice for the window to show, such as "nothing to jump to".
+    Notice(SharedString),
     /// Offline, the user asked for this action (as sync names it), which
     /// needs the server; nothing changed, and the window says so (#163).
     Offline(&'static str),
@@ -3289,6 +3291,71 @@ impl RightPaneView {
         self.apply_pending_jump(cx);
     }
 
+    /// Ctrl/Cmd+Shift+G in a thread: its newest message of the user's.
+    fn go_to_my_last_reply(&mut self, cx: &mut Context<Self>) {
+        let Some(RightPaneContent::Thread(thread)) = &self.content else {
+            cx.propagate();
+            return;
+        };
+        let own = |post: &Post| {
+            post.mine && post.status == PostStatus::Sent && post.kind == PostKind::Regular
+        };
+        let row = match thread.replies.iter().rposition(own) {
+            Some(index) => index + THREAD_HEAD,
+            None if own(&thread.root) => 0,
+            None => {
+                cx.emit(RightPaneEvent::Notice(t!("notice-no-own-reply")));
+                return;
+            }
+        };
+        self.flash_row(row, cx);
+    }
+
+    /// Ctrl/Cmd+Alt+U in a thread: back to its "New messages" line.
+    fn jump_to_new_replies(&mut self, cx: &mut Context<Self>) {
+        let Some(RightPaneContent::Thread(thread)) = &self.content else {
+            cx.propagate();
+            return;
+        };
+        let row = thread.new_from.as_ref().and_then(|first| {
+            thread
+                .replies
+                .iter()
+                .position(|reply| reply.id == *first)
+                .map(|index| index + THREAD_HEAD)
+        });
+        match row {
+            Some(row) => {
+                self.list
+                    .update(cx, |list, cx| list.scroll_to_item(row, cx));
+                cx.notify();
+            }
+            None => cx.emit(RightPaneEvent::Notice(t!("notice-no-new-replies"))),
+        }
+    }
+
+    /// Scrolls to thread row `row` and highlights its message a moment,
+    /// as a permalink does.
+    fn flash_row(&mut self, row: usize, cx: &mut Context<Self>) {
+        let Some(post) = self.row_post(row).map(|post| post.id.clone()) else {
+            return;
+        };
+        self.list
+            .update(cx, |list, cx| list.scroll_to_item(row, cx));
+        self.permalink = Some(post);
+        self._permalink_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_secs(4))
+                .await;
+            this.update(cx, |this, cx| {
+                this.permalink = None;
+                cx.notify();
+            })
+            .ok();
+        }));
+        cx.notify();
+    }
+
     fn apply_pending_jump(&mut self, cx: &mut Context<Self>) {
         let Some((root, post)) = self.pending_jump.clone() else {
             return;
@@ -3312,20 +3379,7 @@ impl RightPaneView {
             return;
         };
         self.pending_jump = None;
-        self.list
-            .update(cx, |list, cx| list.scroll_to_item(row, cx));
-        self.permalink = Some(post);
-        self._permalink_task = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor()
-                .timer(std::time::Duration::from_secs(4))
-                .await;
-            this.update(cx, |this, cx| {
-                this.permalink = None;
-                cx.notify();
-            })
-            .ok();
-        }));
-        cx.notify();
+        self.flash_row(row, cx);
     }
 
     /// Makes the pane a pop-out window's content (#222).
@@ -7289,6 +7343,14 @@ impl Render for RightPaneView {
                 } else {
                     cx.emit(RightPaneEvent::Close)
                 }
+            }))
+            // In a thread, these keys act on the thread, not the channel
+            // behind it.
+            .on_action(cx.listener(|this, _: &actions::GoToMyLastMessage, _, cx| {
+                this.go_to_my_last_reply(cx)
+            }))
+            .on_action(cx.listener(|this, _: &actions::JumpToNewMessages, _, cx| {
+                this.jump_to_new_replies(cx)
             }))
             .on_action(cx.listener(|this, _: &actions::FindInChannel, window, cx| {
                 if matches!(this.content, Some(RightPaneContent::Thread(_))) {
