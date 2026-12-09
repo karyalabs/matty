@@ -2468,6 +2468,7 @@ impl SidebarView {
         }
         let menu_id = row.id.clone();
         let context_id = row.id.clone();
+        let pop_out_id = row.id.clone();
         let options = sidebar_menu_action(
             element_id("sidebar.channel.options", &row.id),
             t!("sidebar-row-options", name = row.name.to_string()),
@@ -2495,6 +2496,20 @@ impl SidebarView {
                 gpui_kit::MouseButton::Right,
                 cx.listener(move |this, event: &gpui_kit::MouseDownEvent, window, cx| {
                     this.open_row_menu(&context_id, event.position, window, cx)
+                }),
+            )
+            // A middle click opens the channel in its own window, as it
+            // opens a link in a new tab in a browser. Stopping it here keeps
+            // Linux from also pasting the primary selection.
+            .on_mouse_down(
+                gpui_kit::MouseButton::Middle,
+                cx.listener(|_, _, _, cx| cx.stop_propagation()),
+            )
+            .on_mouse_up(
+                gpui_kit::MouseButton::Middle,
+                cx.listener(move |_, _, _, cx| {
+                    cx.stop_propagation();
+                    cx.emit(SidebarEvent::PopOut(pop_out_id.clone()));
                 }),
             )
             .child(item)

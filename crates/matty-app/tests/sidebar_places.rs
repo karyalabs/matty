@@ -90,3 +90,36 @@ fn one_row_is_selected_and_panels_never_select_one(cx: &mut gpui_kit::TestAppCon
     click(&mut cx, "Recent mentions");
     assert_eq!(current(&mut cx), vec!["general".to_owned()]);
 }
+
+/// A middle click on a channel row opens it in a window of its own, as a
+/// browser opens a link in a new tab, and leaves the main window where it
+/// was.
+#[gpui_kit::test]
+fn a_middle_click_pops_a_channel_out(cx: &mut gpui_kit::TestAppContext) {
+    matty_app::preview::set("1".into());
+    cx.update(matty_app::test_support::init);
+    let window = cx.add_window(|window, cx| Root(matty_app::test_support::main_window(window, cx)));
+    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    cx.run_until_parked();
+    assert_eq!(current(&mut cx), vec!["general".to_owned()]);
+
+    let before = cx.update(|_, cx| cx.windows().len());
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    let center = cx.update(|window, _| {
+        use gpui_kit::test::TestQueryExt as _;
+        window
+            .elements()
+            .into_iter()
+            .find(|element| element.label().is_some_and(|l| l.starts_with("random")))
+            .unwrap()
+            .bounds()
+            .center()
+    });
+    cx.simulate_mouse_move(center, None, Modifiers::none());
+    cx.simulate_mouse_down(center, MouseButton::Middle, Modifiers::none());
+    cx.simulate_mouse_up(center, MouseButton::Middle, Modifiers::none());
+    cx.run_until_parked();
+
+    assert_eq!(cx.update(|_, cx| cx.windows().len()), before + 1);
+    assert_eq!(current(&mut cx), vec!["general".to_owned()]);
+}
