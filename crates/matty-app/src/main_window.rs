@@ -1117,6 +1117,11 @@ impl MainWindow {
                 ChannelEvent::OpenDirect { user_id, .. } => {
                     this.open_direct(user_id.clone(), window, cx)
                 }
+                ChannelEvent::ReplyPrivately {
+                    user_id,
+                    post,
+                    quote,
+                } => this.reply_privately(user_id.clone(), post, quote, window, cx),
                 ChannelEvent::ViewProfile(profile) => {
                     if let Some(live) = &this.live {
                         live.want_profile_attributes(&profile.user_id);
@@ -4930,6 +4935,29 @@ impl MainWindow {
         }
     }
 
+    /// "Reply privately" (#1502): opens the direct message with the
+    /// post's author; its composer takes the quote and a link back once it
+    /// shows.
+    fn reply_privately(
+        &mut self,
+        user_id: SharedString,
+        post: &str,
+        quote: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut text = crate::channel::quoted("", quote).trim_end().to_string();
+        if let Some(link) = self.permalink(post) {
+            text.push_str(&format!(
+                "\n> [{}]({link})",
+                crate::t!("chan-original-message")
+            ));
+        }
+        text.push_str("\n\n");
+        cx.set_global(crate::channel::PrivateReply(Some((user_id.clone(), text))));
+        self.open_direct(user_id, window, cx);
+    }
+
     /// The sidebar's direct message with the person `user_id`.
     fn direct_channel(&self, user_id: &str, cx: &gpui_kit::App) -> Option<SharedString> {
         self.sidebar
@@ -5079,6 +5107,11 @@ impl MainWindow {
             RightPaneEvent::OpenDirect { user_id, .. } => {
                 self.open_direct(user_id.clone(), window, cx)
             }
+            RightPaneEvent::ReplyPrivately {
+                user_id,
+                post,
+                quote,
+            } => self.reply_privately(user_id.clone(), post, quote, window, cx),
             RightPaneEvent::ViewProfile(profile) => {
                 if let Some(live) = &self.live {
                     live.want_profile_attributes(&profile.user_id);

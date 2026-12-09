@@ -263,6 +263,13 @@ pub(crate) fn quotable(post: &Post) -> bool {
         && !post.body.trim().is_empty()
 }
 
+/// "Reply privately" (#1502): the person whose direct message the quote
+/// goes into, and the quote, until that conversation shows.
+#[derive(Default)]
+pub(crate) struct PrivateReply(pub Option<(SharedString, String)>);
+
+impl gpui_kit::Global for PrivateReply {}
+
 /// `body` as a Markdown quote to add after `existing` composer text: each
 /// line marked with `>`, apart from what was there by a blank line, with
 /// a blank line after it for the reply.
@@ -1056,6 +1063,9 @@ struct PostRights {
     flag: bool,
     /// Quote posts into the composer, which is open.
     quote: bool,
+    /// Reply privately to a post's author: not in a direct or group
+    /// message.
+    private_reply: bool,
 }
 
 impl ChannelRights {
@@ -1847,6 +1857,13 @@ pub enum ChannelEvent {
     ProfileShown(SharedString),
     /// "Add to channel" on someone's profile card (#212).
     AddToChannel(UserProfile),
+    /// "Reply privately" (#1502): the quote goes into a direct message
+    /// with the post's author, with a link back to the post.
+    ReplyPrivately {
+        user_id: SharedString,
+        post: SharedString,
+        quote: String,
+    },
     /// The user chose Message on someone's profile card.
     OpenDirect {
         user_id: SharedString,
@@ -3045,6 +3062,7 @@ impl ChannelView {
             self.slash.reset();
         }
         self.model = model.map(Rc::new);
+        self.take_private_reply(window, cx);
         self.watch_burns(cx);
         self.index_profiles();
         self.apply_pending_jump(cx);
@@ -3350,6 +3368,10 @@ impl ChannelView {
                     || model.rights.read_only
                     || model.rights.remote_conversation
                     || model.rights.no_shared_team),
+                private_reply: !matches!(
+                    model.kind,
+                    ChannelKind::Direct { .. } | ChannelKind::Group { .. }
+                ),
             },
         )
     }
@@ -3997,6 +4019,62 @@ impl ChannelView {
             composer.insert(text, window, cx);
             composer.focus(window, cx);
         });
+    }
+
+    /// "Reply privately" (#1502): the post, or the part selected, goes
+    /// to its author's direct message as a quote.
+    fn reply_privately(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(post) = self.shown_post(id) else {
+            return;
+        };
+        let (user_id, body) = (post.author_id.clone(), post.body.clone());
+        let mut selected = gpui_kit::base::TextSelection::selected_text(window, cx);
+        if selected.trim().is_empty() {
+            selected = std::mem::take(&mut self.menu_selection);
+        }
+        cx.emit(ChannelEvent::ReplyPrivately {
+            user_id,
+            post: id.to_string().into(),
+            quote: quote_source(&body, &selected),
+        });
+    }
+
+    /// Puts a private reply's quote in the composer once its direct
+    /// message shows, after anything already drafted there.
+    fn take_private_reply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let person = self
+            .model
+            .as_ref()
+            .filter(|model| matches!(model.kind, ChannelKind::Direct { .. }))
+            .and_then(|model| model.person.as_ref())
+            .map(|person| person.user_id.clone());
+        let Some(person) = person else {
+            return;
+        };
+        let pending = cx
+            .try_global::<PrivateReply>()
+            .and_then(|reply| reply.0.as_ref());
+        if !pending.is_some_and(|(user_id, _)| *user_id == person) {
+            return;
+        }
+        let Some((_, quote)) = cx.global_mut::<PrivateReply>().0.take() else {
+            return;
+        };
+        self.composer.update(cx, |composer, cx| {
+            let existing = composer.value(cx).to_string();
+            let end = existing.len();
+            composer.set_selection(end..end, cx);
+            let lead = if existing.trim().is_empty() || existing.ends_with("\n\n") {
+                ""
+            } else if existing.ends_with('\n') {
+                "\n"
+            } else {
+                "\n\n"
+            };
+            composer.insert(format!("{lead}{quote}"), window, cx);
+            composer.focus(window, cx);
+        });
+        self.draft_len = self.composer.read(cx).value(cx).chars().count();
     }
 
     /// Quote: the post's Markdown, or the part of it selected, quoted, at
@@ -5517,6 +5595,19 @@ impl ChannelView {
                 "quote",
                 t!("chan-quote"),
                 Box::new(move |this, window, cx| this.quote(&id, window, cx)),
+            ));
+        }
+        if !post.mine
+            && rights.private_reply
+            && post.webhook.is_none()
+            && post.tag != Some(crate::profile::AuthorTag::Bot)
+            && quotable(post)
+        {
+            let id = id.clone();
+            items.push(act(
+                "reply-privately",
+                t!("chan-reply-privately"),
+                Box::new(move |this, window, cx| this.reply_privately(&id, window, cx)),
             ));
         }
         let follow_label = match (&post.replies, post.follow_message) {

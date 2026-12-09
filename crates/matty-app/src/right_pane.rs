@@ -714,6 +714,12 @@ pub enum RightPaneEvent {
     ProfileShown(SharedString),
     /// "Add to channel" on a profile card or the profile pane (#212).
     AddToChannel(UserProfile),
+    /// "Reply privately" (#1502) to a post in the thread.
+    ReplyPrivately {
+        user_id: SharedString,
+        post: SharedString,
+        quote: String,
+    },
     /// Message on a member's profile card.
     OpenDirect {
         user_id: SharedString,
@@ -1035,7 +1041,7 @@ impl PostHost for RightPaneView {
             self.away,
             reply,
             self.may_react(),
-            self.may_quote(),
+            self.quote_rights(),
             crate::priority::Features::read(cx),
         );
         self.open_menu(items, at, window, cx);
@@ -1068,7 +1074,7 @@ impl PostHost for RightPaneView {
             self.away,
             reply,
             self.may_react(),
-            self.may_quote(),
+            self.quote_rights(),
             crate::priority::Features::read(cx),
         ));
         self.select_post(&id, window, cx);
@@ -1106,7 +1112,7 @@ impl PostHost for RightPaneView {
             self.away,
             reply,
             self.may_react(),
-            self.may_quote(),
+            self.quote_rights(),
             crate::priority::Features::read(cx),
         ));
         self.select_post(&id, window, cx);
@@ -1246,6 +1252,32 @@ impl RightPaneView {
     /// reply box is open.
     fn may_quote(&self) -> bool {
         matches!(&self.content, Some(RightPaneContent::Thread(thread)) if thread.closed.is_none())
+    }
+
+    /// Quote the thread's posts, and reply to them privately (#1502): not
+    /// in a direct or group message.
+    fn quote_rights(&self) -> (bool, bool) {
+        let private =
+            matches!(&self.content, Some(RightPaneContent::Thread(thread)) if !thread.direct);
+        (self.may_quote(), private)
+    }
+
+    /// "Reply privately" (#1502): the post, or the part selected, goes
+    /// to its author's direct message as a quote.
+    fn reply_privately(&mut self, id: &SharedString, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(post) = self.thread_post(id) else {
+            return;
+        };
+        let (user_id, body) = (post.author_id.clone(), post.body.clone());
+        let mut selected = gpui_kit::base::TextSelection::selected_text(window, cx);
+        if selected.trim().is_empty() {
+            selected = std::mem::take(&mut self.menu_selection);
+        }
+        cx.emit(RightPaneEvent::ReplyPrivately {
+            user_id,
+            post: id.clone(),
+            quote: crate::channel::quote_source(&body, &selected),
+        });
     }
 
     /// Quote: the post's Markdown, quoted, at the end of the reply box.
@@ -3411,7 +3443,7 @@ impl RightPaneView {
         away: bool,
         reply: bool,
         react: bool,
-        quote: bool,
+        (quote, private): (bool, bool),
         features: crate::priority::Features,
     ) -> Vec<MenuItem> {
         let body = post.body.clone();
@@ -3495,6 +3527,21 @@ impl RightPaneView {
                         .shortcut("q")
                         .on_click(move |_, window, cx| {
                             view.update(cx, |this, cx| this.quote(&id, window, cx)).ok();
+                        }),
+                );
+            }
+            if !post.mine
+                && private
+                && post.webhook.is_none()
+                && post.tag != Some(crate::profile::AuthorTag::Bot)
+                && crate::channel::quotable(post)
+            {
+                let (view, id) = (view.clone(), id.clone());
+                items.push(
+                    MenuItem::new("thread.context.reply-privately", t!("chan-reply-privately"))
+                        .on_click(move |_, window, cx| {
+                            view.update(cx, |this, cx| this.reply_privately(&id, window, cx))
+                                .ok();
                         }),
                 );
             }
@@ -4069,7 +4116,8 @@ impl RightPaneView {
                             .is_none_or(|pane| pane.read(cx).may_react()),
                         menu_view
                             .upgrade()
-                            .is_some_and(|pane| pane.read(cx).may_quote()),
+                            .map(|pane| pane.read(cx).quote_rights())
+                            .unwrap_or_default(),
                         crate::priority::Features::read(cx),
                     );
                     let selected = gpui_kit::base::TextSelection::selected_text(window, cx);

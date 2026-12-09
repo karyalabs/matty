@@ -390,3 +390,6 @@ chan-picked = { $count ->
         [one] { $count } message selected
        *[other] { $count } messages selected
     }
+# "Reply privately" (#1502): quote a channel message into a direct message with its author.
+chan-reply-privately = Reply privately
+chan-original-message = Original message
