@@ -261,6 +261,7 @@ impl MainWindow {
             notification.title = server_title(&notification.title, server.label());
         }
         self.notifier.show(&notification);
+        self.remember_notification(&notification);
         let notified = &mut self.watches.notified;
         notified.push_back((notification.post_id, data_key.to_owned()));
         while notified.len() > NOTIFIED {

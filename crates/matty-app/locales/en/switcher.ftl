@@ -6,6 +6,7 @@ switcher-forward-placeholder = Forward to a channel or person…
 switcher-move-placeholder = Move the thread to a channel or person…
 switcher-group-pinned-searches = Pinned searches
 switcher-group-recent-searches = Recent searches
+switcher-group-recent-threads = Recent threads
 switcher-move-draft-placeholder = Move the draft to a channel or person…
 switcher-open-link = Open link
 switcher-group-link = Link
@@ -31,6 +32,8 @@ palette-submenu = { $menu }: { $item }
 # The heading over the open channel's commands.
 palette-group-channel = This channel
 palette-group-matty = Matty
+palette-recent-notifications = Recent notifications
+recent-notifications-placeholder = Find a notification…
 palette-waiting = { $count ->
     [one] 1 message waiting for a reply
    *[other] { $count } messages waiting for a reply

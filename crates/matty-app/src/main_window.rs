@@ -219,6 +219,7 @@ mod other_servers;
 mod popouts;
 mod priority;
 mod quick_switch;
+mod recent_notifications;
 mod servers;
 mod settings_pages;
 mod settings_view;
@@ -364,7 +365,13 @@ pub struct MainWindow {
     right_pane_open: bool,
     /// Threads opened in the right pane, newest first, as (channel, root),
     /// for Reopen closed thread (#1632).
-    recent_threads: Vec<(SharedString, SharedString)>,
+    recent_threads: Vec<crate::switcher::RecentThread>,
+    /// Notifications shown this session, newest first (#1635).
+    recent_notified: std::collections::VecDeque<recent_notifications::Recent>,
+    recent_dialog: Option<(
+        Entity<recent_notifications::RecentDialog>,
+        gpui_kit::Subscription,
+    )>,
     /// The open right pane takes the channel's place instead of sitting
     /// beside it (Expand, Cmd/Ctrl+Shift+.), until it closes.
     right_pane_expanded: bool,
@@ -2040,6 +2047,8 @@ impl MainWindow {
             team_places: Default::default(),
             right_pane_open: false,
             recent_threads: Vec::new(),
+            recent_notified: Default::default(),
+            recent_dialog: None,
             right_pane_expanded: false,
             right_drawer: DrawerHandle::new(false),
             right_drawer_shown: false,
@@ -3411,6 +3420,15 @@ impl MainWindow {
     /// by its first line.
     /// Palette commands for Matty itself (#1626): "Messages waiting for a
     /// reply" while any of this account's are.
+    /// Keeps a shown notification for Recent notifications (#1635).
+    fn remember_notification(&mut self, notification: &matty_notify::Notification) {
+        recent_notifications::remember(
+            &mut self.recent_notified,
+            notification,
+            jiff::Timestamp::now().as_millisecond(),
+        );
+    }
+
     fn app_commands(
         &self,
         cx: &mut Context<Self>,
@@ -3422,24 +3440,34 @@ impl MainWindow {
             .iter()
             .filter(|nudge| nudge.account == account)
             .count();
-        if waiting == 0 {
-            return None;
+        let mut commands = Vec::new();
+        if !self.recent_notified.is_empty() {
+            let main = cx.weak_entity();
+            let run: crate::channel::CommandRun = std::rc::Rc::new(move |window, cx| {
+                main.update(cx, |this, cx| this.open_recent_notifications(window, cx))
+                    .ok();
+            });
+            commands.push(crate::channel::ChannelCommand {
+                id: "app.recent-notifications".into(),
+                label: crate::t!("palette-recent-notifications"),
+                run,
+            });
         }
-        let main = cx.weak_entity();
-        let run: crate::channel::CommandRun = std::rc::Rc::new(move |window, cx| {
-            main.update(cx, |this, cx| {
-                this.open_settings_search(crate::t!("prefs-reminders"), window, cx)
-            })
-            .ok();
-        });
-        Some((
-            crate::t!("palette-group-matty"),
-            vec![crate::channel::ChannelCommand {
+        if waiting > 0 {
+            let main = cx.weak_entity();
+            let run: crate::channel::CommandRun = std::rc::Rc::new(move |window, cx| {
+                main.update(cx, |this, cx| {
+                    this.open_settings_search(crate::t!("prefs-reminders"), window, cx)
+                })
+                .ok();
+            });
+            commands.push(crate::channel::ChannelCommand {
                 id: "app.waiting-for-reply".into(),
                 label: crate::t!("palette-waiting", count = waiting),
                 run,
-            }],
-        ))
+            });
+        }
+        (!commands.is_empty()).then(|| (crate::t!("palette-group-matty"), commands))
     }
 
     fn copy_titled_link(&mut self, post_id: &str, text: &str, cx: &mut Context<Self>) {
@@ -5384,8 +5412,8 @@ impl MainWindow {
         let Some((channel, root)) = self
             .recent_threads
             .iter()
-            .find(|(_, root)| Some(root) != showing.as_ref())
-            .cloned()
+            .find(|thread| Some(&thread.root) != showing.as_ref())
+            .map(|thread| (thread.channel.clone(), thread.root.clone()))
         else {
             return;
         };
@@ -5395,8 +5423,30 @@ impl MainWindow {
             .is_none_or(|live| live.row(&channel).is_some());
         if !channel_known {
             // A channel left since: drop it and try the next.
-            self.recent_threads.retain(|(id, _)| id != &channel);
+            self.recent_threads
+                .retain(|thread| thread.channel != channel);
             self.reopen_thread(window, cx);
+            return;
+        }
+        self.open_recent_thread(channel, root, window, cx);
+    }
+
+    /// Opens a thread from [`Self::recent_threads`] in its channel; a
+    /// channel left since drops out of the list quietly.
+    fn open_recent_thread(
+        &mut self,
+        channel: SharedString,
+        root: SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self
+            .live
+            .as_ref()
+            .is_some_and(|live| live.row(&channel).is_none())
+        {
+            self.recent_threads
+                .retain(|thread| thread.channel != channel);
             return;
         }
         if self.selected_channel.as_ref() != Some(&channel) {
@@ -5411,10 +5461,21 @@ impl MainWindow {
         let Some(channel_id) = self.selected_channel.clone() else {
             return;
         };
+        let excerpt = self
+            .channel
+            .read(cx)
+            .model()
+            .and_then(|model| model.posts.iter().find(|post| post.id == post_id))
+            .map(|post| thread_excerpt(&post.body))
+            .unwrap_or_default();
         remember_thread(
             &mut self.recent_threads,
-            channel_id.clone(),
-            post_id.clone(),
+            crate::switcher::RecentThread {
+                channel: channel_id.clone(),
+                root: post_id.clone(),
+                excerpt,
+                channel_name: SharedString::default(),
+            },
         );
         // The thread is in the open channel: its people have the presence
         // the pane's avatars show.
@@ -6877,6 +6938,7 @@ impl MainWindow {
         if self.login.is_some() {
             return;
         }
+        self.recent_notified.clear();
         let account = self.settings.read(cx).get().account.clone();
         if let Some(account) = &account
             && !crate::preview::enabled()
@@ -7844,6 +7906,7 @@ impl MainWindow {
         if let Some(mut notification) = arrival.decide(app) {
             notification.image = crate::avatars::notification_file(&arrival.event.author_id, cx);
             self.notifier.show(&notification);
+            self.remember_notification(&notification);
             if !window.is_window_active() && self.settings.read(cx).get().get_attention {
                 window.request_attention();
             }
@@ -8056,7 +8119,7 @@ impl MainWindow {
             } else {
                 String::new()
             };
-            self.notifier.show(&matty_notify::Notification {
+            let notification = matty_notify::Notification {
                 title: title.to_string(),
                 body: body.clone(),
                 image: None,
@@ -8065,7 +8128,9 @@ impl MainWindow {
                 root_id,
                 mention: false,
                 sound: None,
-            });
+            };
+            self.notifier.show(&notification);
+            self.remember_notification(&notification);
             // In the window too, with a way to keep waiting (#1604).
             let view = cx.weak_entity();
             let id = format!("nudge-due.{}", nudge.post_id);
@@ -8303,6 +8368,7 @@ impl MainWindow {
             sound: None,
         };
         self.notifier.show(&notification);
+        self.remember_notification(&notification);
     }
 
     /// `user_id` is online: if the user asked to hear about it, says so
@@ -9394,6 +9460,11 @@ impl Render for MainWindow {
             .child(self.interactive_dialog.clone())
             .child(switcher_element)
             .child(palette_element)
+            .children(
+                self.recent_dialog
+                    .as_ref()
+                    .map(|(dialog, _)| dialog.clone()),
+            )
             .child(self.toasts.clone())
     }
 }
@@ -9535,15 +9606,36 @@ fn search_scope(kind: crate::sidebar::ChannelKind, handle: SharedString) -> Opti
     }
 }
 
-/// Puts (`channel`, `root`) first in `recent`, once, keeping ten (#1632).
+/// Puts `thread` first in `recent`, once, keeping ten (#1632). A thread
+/// opened again keeps the words it was found by when this time has none.
 fn remember_thread(
-    recent: &mut Vec<(SharedString, SharedString)>,
-    channel: SharedString,
-    root: SharedString,
+    recent: &mut Vec<crate::switcher::RecentThread>,
+    mut thread: crate::switcher::RecentThread,
 ) {
-    recent.retain(|(_, seen)| seen != &root);
-    recent.insert(0, (channel, root));
+    if let Some(at) = recent.iter().position(|seen| seen.root == thread.root) {
+        let seen = recent.remove(at);
+        if thread.excerpt.is_empty() {
+            thread.excerpt = seen.excerpt;
+        }
+    }
+    recent.insert(0, thread);
     recent.truncate(10);
+}
+
+/// A thread root's first line, plain and short, for finding it again
+/// (#1636).
+fn thread_excerpt(body: &str) -> SharedString {
+    let plain = crate::channel::plain_text(body);
+    let line = plain
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or_default();
+    let mut excerpt: String = line.chars().take(80).collect();
+    if line.chars().count() > 80 {
+        excerpt = format!("{}…", excerpt.trim_end()); // i18n-ignore
+    }
+    excerpt.into()
 }
 
 #[cfg(test)]
@@ -9554,15 +9646,24 @@ mod tests {
 
     #[test]
     fn recent_threads_keep_the_newest_ten_once() {
+        let thread = |channel: &str, root: String, excerpt: &str| crate::switcher::RecentThread {
+            channel: channel.into(),
+            root: root.into(),
+            excerpt: excerpt.into(),
+            channel_name: Default::default(),
+        };
         let mut recent = Vec::new();
         for root in 0..12 {
-            remember_thread(&mut recent, "c".into(), root.to_string().into());
+            remember_thread(&mut recent, thread("c", root.to_string(), "words"));
         }
-        remember_thread(&mut recent, "d".into(), "5".into());
+        remember_thread(&mut recent, thread("d", "5".into(), ""));
         assert_eq!(recent.len(), 10);
-        assert_eq!(recent[0], ("d".into(), "5".into()));
-        assert_eq!(recent[1].1, "11");
-        assert_eq!(recent.iter().filter(|(_, root)| root == "5").count(), 1);
+        assert_eq!(recent[0].root, "5");
+        assert_eq!(recent[0].channel, "d");
+        assert_eq!(recent[0].excerpt, "words", "keeps the words it had");
+        assert_eq!(recent[1].root, "11");
+        assert_eq!(recent.iter().filter(|seen| seen.root == "5").count(), 1);
+        assert_eq!(super::thread_excerpt("**Plant** sale\nmore"), "Plant sale");
     }
 
     #[test]
