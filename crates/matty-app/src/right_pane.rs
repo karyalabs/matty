@@ -3648,6 +3648,17 @@ impl RightPaneView {
                 cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(plain_text(&post.body)))
             }
             "l" if sent => cx.emit(RightPaneEvent::CopyLink(id)),
+            "w" => {
+                let Some(RightPaneContent::Thread(thread)) = &self.content else {
+                    return false;
+                };
+                let channel = thread.channel_id.clone();
+                match crate::nudges::toggle_default(&post, &channel, cx) {
+                    Some(false) => cx.emit(RightPaneEvent::Notice(t!("nudge-cancelled"))),
+                    Some(true) => {}
+                    None => return false,
+                }
+            }
             "o" => match crate::channel::first_web_link(&post, cx) {
                 Some(url) => cx.emit(RightPaneEvent::OpenLink(url)),
                 None => return false,

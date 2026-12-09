@@ -111,6 +111,7 @@ nudge-marker = Waiting for a reply
 nudge-marker-tip = Reminds you if no one replies · { $when }
 nudge-marker-due = Reminds you now if no one has replied
 nudge-cancel = Cancel reply reminder
+nudge-cancelled = Reply reminder cancelled
 nudge-failed = Couldn't set a reply reminder here. Try from the channel.
 nudge-set = Reply reminder set for { $when }.
 nudge-title = No reply yet in { $channel }

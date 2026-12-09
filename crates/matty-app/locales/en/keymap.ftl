@@ -85,6 +85,7 @@ message-key-pin-or-unpin = Pin or unpin
 message-key-copy-text = Copy text
 message-key-copy-link = Copy link
 message-key-open-link = Open link
+message-key-remind-me-if-no-reply = Remind me if no reply
 message-key-quote = Quote
 message-key-hide-message = Hide message
 message-key-view-images = View images

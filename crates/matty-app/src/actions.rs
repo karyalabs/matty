@@ -546,7 +546,7 @@ pub fn tooltip_text(label: &str, binding: &str) -> gpui_kit::SharedString {
 /// Single keys on a selected message (Shift+Tab from the composer, then
 /// Up and Down), for the shortcut sheet (#213). The channel and the thread
 /// pane handle them in their `selection_key`.
-pub const MESSAGE_KEYS: [(&str, &str); 17] = [
+pub const MESSAGE_KEYS: [(&str, &str); 18] = [
     ("R", "Reply in thread"),
     ("Shift+R", "Open thread in new window"),
     ("E", "Edit your message"),
@@ -562,6 +562,7 @@ pub const MESSAGE_KEYS: [(&str, &str); 17] = [
     ("C", "Copy text"),
     ("L", "Copy link"),
     ("O", "Open link"),
+    ("W", "Remind me if no reply"),
     ("Q", "Quote"),
     ("H", "Hide message"),
     ("Enter", "View images"),

@@ -9093,6 +9093,11 @@ impl ChannelView {
                 cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(plain_text(&post.body)))
             }
             "l" => cx.emit(ChannelEvent::CopyLink(id)),
+            "w" => match crate::nudges::toggle_default(&post, &self.post_rights().channel, cx) {
+                Some(false) => cx.emit(ChannelEvent::Notice(t!("nudge-cancelled"))),
+                Some(true) => {}
+                None => return false,
+            },
             "o" => match first_web_link(&post, cx) {
                 Some(url) => self.open_post_link(url, cx),
                 None => return false,

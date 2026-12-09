@@ -279,6 +279,31 @@ pub fn add(nudges: &mut Vec<Nudge>, nudge: Nudge) {
     nudges.truncate(MAX);
 }
 
+/// The W message key (#1620): arms the default reply reminder (tomorrow at
+/// 9:00) on the user's own sent message, or cancels the one waiting.
+/// Returns whether it armed one, or None where it does not apply.
+pub fn toggle_default(post: &Post, channel: &SharedString, cx: &mut App) -> Option<bool> {
+    if !post.mine || post.status != PostStatus::Sent {
+        return None;
+    }
+    if armed(&post.id, cx) {
+        cancel(&post.id, cx);
+        return Some(false);
+    }
+    let arm = cx.try_global::<Nudges>()?.arm.clone()?;
+    arm(
+        Request {
+            post: post.id.clone(),
+            root: post.root_id.clone(),
+            channel: channel.clone(),
+            body: post.body.clone(),
+            due_ms: After::TomorrowMorning.due_ms(&crate::clock::now()),
+        },
+        cx,
+    );
+    Some(true)
+}
+
 /// The post menu's entry: "Remind me if no reply" and when, on the user's
 /// own sent message, or a way to cancel one waiting.
 pub fn menu_item(prefix: &str, post: &Post, channel: &SharedString, cx: &App) -> Option<MenuItem> {
