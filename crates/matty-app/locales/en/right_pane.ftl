@@ -51,6 +51,7 @@ pane-discard-place = the channel
 pane-add-reaction-menu = Add reaction…
 pane-copy-text = Copy text
 pane-copy-markdown = Copy as Markdown
+pane-copy-quote = Copy as quote
 pane-dismiss = Dismiss message
 pane-forward = Forward…
 pane-mark-unread = Mark as unread

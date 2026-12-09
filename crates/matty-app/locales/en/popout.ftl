@@ -19,6 +19,7 @@ popout-pinned-in = Pinned messages in { $place }
 popout-search = Search results for “{ $query }”
 
 notice-link-copied = Link copied
+notice-quote-copied = Quote copied
 notice-version-restored = Message restored
 notice-undo = Undo
 notice-link-failed = Couldn't copy the link. Try again once you're connected.

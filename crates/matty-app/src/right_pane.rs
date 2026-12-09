@@ -579,6 +579,7 @@ pub enum RightPaneEvent {
     SuggestAuthors(SharedString),
     /// Message menu actions on a thread post, as in the channel (#213).
     CopyLink(SharedString),
+    CopyQuote(crate::channel::QuoteCopy),
     SetSaved {
         post: SharedString,
         saved: bool,
@@ -3832,6 +3833,17 @@ impl RightPaneView {
         }
         if sent {
             items.extend(copy_items);
+        }
+        if crate::channel::quotable(post) {
+            let (quote_view, quote) = (view.clone(), crate::channel::QuoteCopy::new(post, cx));
+            items.push(
+                MenuItem::new("thread.context.copy-quote", t!("pane-copy-quote")).on_click(
+                    move |_, _, cx| {
+                        let event = RightPaneEvent::CopyQuote(quote.clone());
+                        quote_view.update(cx, |_, cx| cx.emit(event)).ok();
+                    },
+                ),
+            );
         }
         if own_sent {
             let (delete_view, delete_id) = (view.clone(), post.id.clone());

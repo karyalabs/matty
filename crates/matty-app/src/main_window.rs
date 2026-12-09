@@ -1405,6 +1405,7 @@ impl MainWindow {
                     }
                 }
                 ChannelEvent::CopyLink(post) => this.copy_link(post, cx),
+                ChannelEvent::CopyQuote(quote) => this.copy_quote(quote, cx),
                 ChannelEvent::OpenLink(url) => this.open_message_link(url.clone(), window, cx),
                 ChannelEvent::Bookmark(ask) => {
                     if let Some(live) = &this.live {
@@ -3194,6 +3195,23 @@ impl MainWindow {
     fn copy_link(&mut self, post_id: &str, cx: &mut Context<Self>) {
         let link = self.permalink(post_id);
         self.copy_to_clipboard(link, cx);
+    }
+
+    /// Puts a post on the clipboard as a quote with its source (#1530).
+    /// Without a link (offline, say) the quote still names who and when.
+    fn copy_quote(&mut self, quote: &crate::channel::QuoteCopy, cx: &mut Context<Self>) {
+        let link = self.permalink(&quote.post);
+        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
+            quote.text(link.as_deref()),
+        ));
+        self.toasts.update(cx, |toasts, cx| {
+            toasts.push(
+                "copy-link",
+                Notice::new(crate::t!("notice-quote-copied"))
+                    .timeout(std::time::Duration::from_secs(4)),
+                cx,
+            );
+        });
     }
 
     /// Puts a channel's link on the clipboard and says so (#754).
@@ -5185,6 +5203,7 @@ impl MainWindow {
             RightPaneEvent::PopOut(root) => self.pop_out_pane_thread(pane, root, cx),
             RightPaneEvent::PopOutListing(listing) => self.pop_out_listing(*listing, cx),
             RightPaneEvent::CopyLink(post) => self.copy_link(post, cx),
+            RightPaneEvent::CopyQuote(quote) => self.copy_quote(quote, cx),
             RightPaneEvent::SetSaved { post, saved } => {
                 let action = if *saved {
                     "save message"

@@ -68,6 +68,7 @@ chan-remind-custom = Custom…
 
 chan-copy-text = Copy text
 chan-copy-markdown = Copy as Markdown
+chan-copy-quote = Copy as quote
 chan-dismiss = Dismiss message
 chan-forward = Forward…
 chan-quote = Quote

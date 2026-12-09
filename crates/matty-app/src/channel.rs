@@ -284,6 +284,48 @@ pub(crate) fn quotable(post: &Post) -> bool {
         && !post.body.trim().is_empty()
 }
 
+/// A post as a Markdown quote naming who wrote it and when (#1530), for
+/// pasting elsewhere. The window adds the permalink, which only it knows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct QuoteCopy {
+    pub post: SharedString,
+    quote: String,
+    author: SharedString,
+    when: String,
+}
+
+impl QuoteCopy {
+    /// The quote of `post`, with its full date so it still reads right
+    /// tomorrow.
+    pub(crate) fn new(post: &Post, cx: &App) -> Self {
+        let clock = ClockFormat::current(cx).format(post.time);
+        Self {
+            post: post.id.clone(),
+            quote: quoted("", &post.body).trim_end().to_string(),
+            author: post.author.clone(),
+            when: if post.date.is_empty() {
+                clock.to_string()
+            } else {
+                t!(
+                    "chan-sent-at",
+                    date = post.date.to_string(),
+                    time = clock.to_string()
+                )
+                .to_string()
+            },
+        }
+    }
+
+    /// The text copied: the quote, then "— Ada, [date at time](link)".
+    pub fn text(&self, link: Option<&str>) -> String {
+        let when = match link {
+            Some(link) => format!("[{}]({link})", self.when),
+            None => self.when.clone(),
+        };
+        format!("{}\n>\n> — {}, {when}", self.quote, self.author)
+    }
+}
+
 /// Where "Back" returns after a jump (#1506).
 #[derive(Clone, Debug, PartialEq)]
 enum JumpedFrom {
@@ -1890,6 +1932,8 @@ pub enum ChannelEvent {
     /// "Copy link" on a post: the window puts its permalink on the
     /// clipboard, since only sync knows the server and the team (#133).
     CopyLink(SharedString),
+    /// "Copy as quote" on a post: the window adds the permalink (#1530).
+    CopyQuote(QuoteCopy),
     /// "Open in browser" on a post Matty cannot draw: the window opens its
     /// permalink (#104).
     OpenInBrowser(SharedString),
@@ -6051,6 +6095,7 @@ impl ChannelView {
                 Box::new(move |_, _, cx| cx.emit(ChannelEvent::CopyLink(id.clone()))),
             )
         }]);
+
         let root = (!post.root_id.is_empty()).then_some(&post.root_id);
         items.extend(crate::apps::post_menu_items(
             &view,
@@ -6069,6 +6114,14 @@ impl ChannelView {
             ));
         }
         items.extend(copy_items);
+        if quotable(post) {
+            let quote = QuoteCopy::new(post, cx);
+            items.push(act(
+                "copy-quote",
+                t!("chan-copy-quote"),
+                Box::new(move |_, _, cx| cx.emit(ChannelEvent::CopyQuote(quote.clone()))),
+            ));
+        }
         if rights.flag && post.kind == PostKind::Regular && post.status == PostStatus::Sent {
             let target = crate::flag::FlagTarget {
                 post: id.clone(),
@@ -9809,6 +9862,26 @@ mod tests {
         assert_eq!(quoted("see", "hi"), "\n\n> hi\n\n");
         assert_eq!(quoted("see\n", "hi"), "\n> hi\n\n");
         assert_eq!(quoted("> a\n\n", "hi"), "> hi\n\n");
+    }
+
+    #[test]
+    fn a_copied_quote_names_its_source_and_links_it() {
+        let quote = QuoteCopy {
+            post: "p1".into(),
+            quote: quoted("", "one\n\n```\ncode\n```").trim_end().to_string(),
+            author: "Ada Lovelace".into(),
+            when: "Tuesday, November 3, 2026 at 10:42".into(),
+        };
+        assert_eq!(
+            quote.text(Some("https://chat.example.com/dev/pl/p1")),
+            "> one\n>\n> ```\n> code\n> ```\n>\n> — Ada Lovelace, \
+             [Tuesday, November 3, 2026 at 10:42](https://chat.example.com/dev/pl/p1)"
+        );
+        assert!(
+            quote
+                .text(None)
+                .ends_with("— Ada Lovelace, Tuesday, November 3, 2026 at 10:42")
+        );
     }
 
     #[test]
