@@ -4788,6 +4788,8 @@ impl MainWindow {
     }
 
     fn leave_channel(&mut self, id: SharedString, window: &mut Window, cx: &mut Context<Self>) {
+        // A note on a channel left behind would only linger (#1526).
+        crate::user_notes::set(&crate::user_notes::channel_key(&id), "", cx);
         if let Some(live) = &self.live {
             live.send(matty_sync::Command::LeaveChannel {
                 channel_id: id.to_string(),

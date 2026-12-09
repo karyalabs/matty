@@ -1323,6 +1323,9 @@ impl RightPaneView {
             cx.notify();
         })
         .detach();
+        // A channel's note shows in its info (#1526).
+        cx.observe_global::<crate::user_notes::UserNotes>(|_, cx| cx.notify())
+            .detach();
         cx.subscribe(
             &SettingsStore::global(cx),
             |this, store, _: &SettingsChanged, cx| {
@@ -5707,6 +5710,70 @@ impl RightPaneView {
 
     /// Channel info (PLAN §3 M1 navigation): what the channel is for, the
     /// actions on it, then its members with their presence.
+    /// The user's private note on the channel (#1526), seen by no one
+    /// else, with a way to add or edit it. The editor is the main window's,
+    /// also from a pop-out.
+    fn channel_note(
+        channel: &ChannelModel,
+        theme: &UiTheme,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::AnyElement {
+        let key = crate::user_notes::channel_key(&channel.id);
+        let note = crate::user_notes::note(&key, cx);
+        let label = if note.is_some() {
+            t!("pane-note-edit")
+        } else {
+            t!("pane-note-add")
+        };
+        let has_note = note.is_some();
+        let name = channel.name.clone();
+        div()
+            .w_full()
+            .flex()
+            .when(has_note, |row| row.items_start())
+            .when(!has_note, |row| row.items_center())
+            .gap(theme.space(2.))
+            .child(
+                lucide(LucideIcon::StickyNote)
+                    .size(scaled(theme, metrics::ICON_SMALL))
+                    .text_color(theme.colors.muted_foreground),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(theme.space(0.5))
+                    .children(note.map(|note| {
+                        div()
+                            .whitespace_normal()
+                            .type_style(style::META, theme)
+                            .child(note)
+                    }))
+                    .child(
+                        div().flex().child(
+                            Button::new("info.note")
+                                .variant(ButtonVariant::Link)
+                                .size(ButtonSize::Sm)
+                                .h_auto()
+                                .px_0()
+                                .aria_label(label.clone())
+                                .child(label)
+                                .on_click(move |_, window, cx| {
+                                    crate::user_notes::edit(
+                                        key.clone().into(),
+                                        name.clone(),
+                                        window,
+                                        cx,
+                                    )
+                                }),
+                        ),
+                    ),
+            )
+            .into_any_element()
+    }
+
     fn channel_info(
         &self,
         channel: &ChannelModel,
@@ -6054,6 +6121,7 @@ impl RightPaneView {
                     cx.emit(RightPaneEvent::CopyChannelLink(channel_id.clone()))
                 }))
             });
+        let note = crate::user_notes::editable(cx).then(|| Self::channel_note(channel, &theme, cx));
         // Leaving sits on its own line, away from the toggles.
         let actions = div()
             .flex()
@@ -6061,6 +6129,7 @@ impl RightPaneView {
             .gap(theme.space(2.))
             .items_start()
             .child(actions)
+            .children(note)
             .when(kind_icon.is_some(), |actions| {
                 actions.child(
                     Button::new("info.leave")

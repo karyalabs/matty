@@ -180,6 +180,9 @@ pane-leave-this-channel = this channel
 pane-leave-title = Leave { $name }?
 pane-leave-description = You stop receiving its messages and it leaves your sidebar. You can join again later.
 pane-leave-cancel = Cancel
+# Your private note on a channel (#1526).
+pane-note-add = Add a private note
+pane-note-edit = Edit note
 
 ## Edit history (#963)
 
