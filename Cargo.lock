@@ -3088,9 +3088,9 @@ dependencies = [
 
 [[package]]
 name = "gpui-icons"
-version = "0.9.0"
+version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4fa967ed0ba7c437ff2b2926d164a8bf506dd914ea40f9dc0216f312c7c822b1"
+checksum = "120cf04ffda6bf97cdd060526c8bb9428b7a3a055d292c21caea1eb62f55d5d0"
 dependencies = [
  "gpui-pre",
 ]
@@ -3629,9 +3629,9 @@ dependencies = [
 
 [[package]]
 name = "gpuicn"
-version = "0.14.0"
+version = "0.14.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "72aa445353121dcda23b01e4429fa4da31eb9c58c5318b1d4908c06602c42ad4"
+checksum = "84148f2e317540b7d215bdd045a6c59d744b8c878d0a9172f480fb457acfc3a6"
 dependencies = [
  "gpui-icons",
  "gpui-kit",
@@ -7585,7 +7585,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b8050abb251097357e24aff63ba2c52a6309ecb7d23a5474023df960a02694d8"
 dependencies = [
  "annotate-snippets",
- "base64 0.22.1",
+ "base64 0.23.1",
  "encoding_rs_io",
  "granit-parser",
  "nohash-hasher",
