@@ -3536,6 +3536,15 @@ impl RightPaneView {
         let sent = post.status == PostStatus::Sent;
         let id = post.id.clone();
         match keystroke.key.as_str() {
+            // Shift+R pops the thread out, as on a channel message; reading
+            // up to here is the channel's, so Shift+U is not Mark as unread.
+            "r" | "R" if modifiers.shift => match &self.content {
+                Some(RightPaneContent::Thread(thread)) => {
+                    cx.emit(RightPaneEvent::PopOut(thread.root.id.clone()))
+                }
+                _ => return false,
+            },
+            "u" | "U" if modifiers.shift => return false,
             "r" => self.select_row(None, window, cx),
             "e" if own
                 && ((sent && crate::channel::editable_now(&post, cx))
@@ -3562,7 +3571,7 @@ impl RightPaneView {
                 cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(plain_text(&post.body)))
             }
             "l" if sent => cx.emit(RightPaneEvent::CopyLink(id)),
-            "o" => match crate::channel::first_web_link(&post.body) {
+            "o" => match crate::channel::first_web_link(&post, cx) {
                 Some(url) => cx.emit(RightPaneEvent::OpenLink(url)),
                 None => return false,
             },

@@ -548,6 +548,7 @@ pub const MESSAGE_KEYS: [(&str, &str); 17] = [
     ("F", "Forward"),
     ("T", "Follow or unfollow thread"),
     ("U", "Mark as unread"),
+    // In a channel only; the thread pane leaves it alone.
     ("Shift+U", "Mark as read up to here"),
     ("S", "Save or unsave"),
     ("P", "Pin or unpin"),

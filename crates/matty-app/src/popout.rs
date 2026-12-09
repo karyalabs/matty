@@ -1914,6 +1914,16 @@ impl PopOutView {
             _ => {}
         }
         let ask = match event {
+            RightPaneEvent::Notice(text) => {
+                let text = text.clone();
+                return self.toasts.update(cx, |toasts, cx| {
+                    toasts.push(
+                        "channel-notice",
+                        Notice::new(text).timeout(std::time::Duration::from_secs(4)),
+                        cx,
+                    );
+                });
+            }
             RightPaneEvent::Close => return self.close(window, cx),
             RightPaneEvent::Slash(request) => return self.slash(request, cx),
             RightPaneEvent::Offline(action) => Some(Ask::Offline(action)),

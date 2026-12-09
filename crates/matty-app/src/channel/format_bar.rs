@@ -96,14 +96,24 @@ fn fence_for(value: &str, selection: Range<usize>) -> (String, String) {
 /// the text and, within it, the first header cell to select so it can be
 /// typed over.
 fn table_at(value: &str, at: usize, column: &str) -> (String, Range<usize>) {
+    // An empty line before and after, so no Markdown reader takes the
+    // table for the paragraph's next line.
     let mut text = String::new();
-    if at > 0 && !value[..at].ends_with('\n') {
-        text.push('\n');
+    if at > 0 && !value[..at].ends_with("\n\n") {
+        text.push_str(if value[..at].ends_with('\n') {
+            "\n"
+        } else {
+            "\n\n"
+        });
     }
     let first = text.len() + 2;
     text.push_str(&format!("| {column} | {column} |\n| --- | --- |\n|  |  |"));
-    if at < value.len() && !value[at..].starts_with('\n') {
-        text.push('\n');
+    if at < value.len() && !value[at..].starts_with("\n\n") {
+        text.push_str(if value[at..].starts_with('\n') {
+            "\n"
+        } else {
+            "\n\n"
+        });
     }
     (text, first..first + column.len())
 }
@@ -547,7 +557,9 @@ impl LineFormat {
     fn existing(self, line: &str) -> Option<usize> {
         match self {
             Self::Quote => line.starts_with("> ").then_some(2),
-            Self::Bullets => line.starts_with("- ").then_some(2),
+            Self::Bullets => {
+                (line.starts_with("- ") && Self::Tasks.existing(line).is_none()).then_some(2)
+            }
             Self::Numbers => {
                 let digits = line.chars().take_while(char::is_ascii_digit).count();
                 (digits > 0 && line[digits..].starts_with(". ")).then_some(digits + 2)
@@ -557,6 +569,21 @@ impl LineFormat {
                 .any(|task| line.starts_with(task))
                 .then_some(6),
         }
+    }
+}
+
+/// The length of the list marker `line` starts with when `format` would
+/// replace it: a bullet (any of `-`, `*`, `+`) or number under Checklist,
+/// a task under Bulleted list.
+fn other_list_marker(format: LineFormat, line: &str) -> Option<usize> {
+    match format {
+        LineFormat::Tasks => ["- ", "* ", "+ "]
+            .iter()
+            .find(|bullet| line.starts_with(*bullet))
+            .map(|bullet| bullet.len())
+            .or_else(|| LineFormat::Numbers.existing(line)),
+        LineFormat::Bullets => LineFormat::Tasks.existing(line),
+        LineFormat::Quote | LineFormat::Numbers => None,
     }
 }
 
@@ -578,9 +605,10 @@ pub(crate) fn format_lines(
             (true, Some(marker)) => line[marker..].to_string(),
             // Lines already marked are not marked twice.
             (false, Some(_)) => (*line).to_string(),
-            // A bullet becomes a task rather than a task of a bullet.
-            (_, None) if format == LineFormat::Tasks && line.starts_with("- ") => {
-                format!("{}{}", format.marker(index), &line[2..])
+            // Another list's item becomes this one's rather than nesting
+            // its marker: a bullet a task, a task a bullet.
+            (_, None) if let Some(other) = other_list_marker(format, line) => {
+                format!("{}{}", format.marker(index), &line[other..])
             }
             (_, None) => format!("{}{line}", format.marker(index)),
         })
@@ -1263,10 +1291,10 @@ mod tests {
     #[test]
     fn a_table_goes_on_lines_of_its_own_with_its_first_cell_chosen() {
         let (text, cell) = table_at("See:", 4, "Column");
-        assert_eq!(text, "\n| Column | Column |\n| --- | --- |\n|  |  |");
+        assert_eq!(text, "\n\n| Column | Column |\n| --- | --- |\n|  |  |");
         assert_eq!(&text[cell], "Column");
         let (text, _) = table_at("a\nb", 2, "Column");
-        assert_eq!(text, "| Column | Column |\n| --- | --- |\n|  |  |\n");
+        assert_eq!(text, "\n| Column | Column |\n| --- | --- |\n|  |  |\n\n");
     }
 
     #[test]

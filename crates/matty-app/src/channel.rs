@@ -279,9 +279,16 @@ pub(crate) fn menu_key(name: &str) -> Option<&'static str> {
     })
 }
 
-/// The first web address `body` links to, for O on a selected message.
-pub(crate) fn first_web_link(body: &str) -> Option<SharedString> {
-    matty_markdown::web_links(&matty_markdown::parse(body))
+/// The first web address `post` links to, for O on a selected message;
+/// none while its text is not on screen (folded, or burn-on-read not yet
+/// revealed).
+pub(crate) fn first_web_link(post: &Post, cx: &App) -> Option<SharedString> {
+    if post.burn == Some(Burn::Concealed)
+        || crate::hidden_users::folds(&post.author_id, &post.id, &post.body, cx).is_some()
+    {
+        return None;
+    }
+    matty_markdown::web_links(&matty_markdown::parse(&post.body))
         .into_iter()
         .next()
         .map(SharedString::from)
@@ -8822,8 +8829,11 @@ impl ChannelView {
         };
         let id = post.id.clone();
         match keystroke.key.as_str() {
-            "r" if modifiers.shift => cx.emit(ChannelEvent::OpenThreadWindow(post.thread_root())),
-            "u" if modifiers.shift => self.read_up_to(&id, cx),
+            // Some keyboards report the capital with Shift.
+            "r" | "R" if modifiers.shift => {
+                cx.emit(ChannelEvent::OpenThreadWindow(post.thread_root()))
+            }
+            "u" | "U" if modifiers.shift => self.read_up_to(&id, cx),
             "r" => cx.emit(ChannelEvent::OpenThread(post.thread_root())),
             "e" if editable_now(&post, cx) => {
                 self.selection = None;
@@ -8848,7 +8858,7 @@ impl ChannelView {
                 cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(plain_text(&post.body)))
             }
             "l" => cx.emit(ChannelEvent::CopyLink(id)),
-            "o" => match first_web_link(&post.body) {
+            "o" => match first_web_link(&post, cx) {
                 Some(url) => self.open_post_link(url, cx),
                 None => return false,
             },
