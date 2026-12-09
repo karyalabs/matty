@@ -49,11 +49,10 @@ paused-summary-direct = { $count ->
     [one] 1 direct message
    *[other] { $count } direct messages
 }
-paused-summary-both = { $mentions ->
-    [one] 1 mention
-   *[other] { $mentions } mentions
-} and { $direct ->
-    [one] 1 direct message
-   *[other] { $direct } direct messages
+paused-summary-other = { $count ->
+    [one] 1 other message
+   *[other] { $count } other messages
 }
+paused-summary-two = { $first } and { $second }
+paused-summary-three = { $first }, { $second } and { $third }
 paused-summary-in = { $what } in { $count } channels

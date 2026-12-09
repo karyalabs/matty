@@ -15,8 +15,14 @@ pub struct Held {
     pub channel_id: String,
     pub post_id: String,
     pub root_id: String,
-    /// A direct or group message, not a mention.
+    /// A direct or group message.
     pub direct: bool,
+    /// It mentions the user; otherwise it notified for the channel's or
+    /// thread's own settings.
+    pub mention: bool,
+    /// The server it came from, by its data key: only the shown one's
+    /// unread state is known at the end.
+    pub server: String,
     /// A reply that shows only in its thread, not in the channel.
     pub in_thread: bool,
 }
@@ -34,6 +40,8 @@ pub struct Tally {
 pub struct Summary {
     pub mentions: usize,
     pub direct: usize,
+    /// Neither a mention nor a direct message.
+    pub other: usize,
     pub channels: usize,
     /// The first message held, which clicking opens.
     pub first: Held,
@@ -41,6 +49,11 @@ pub struct Summary {
 
 impl Tally {
     /// Notes `held`, which pausing kept from notifying.
+    /// Forgets what was held in `channel`, which the user just read.
+    pub fn read(&mut self, channel: &str) {
+        self.held.retain(|held| held.channel_id != channel);
+    }
+
     pub fn hold(&mut self, held: Held) {
         // The pause may have begun since the last look.
         if !self.paused {
@@ -72,12 +85,17 @@ impl Tally {
 fn summarize(held: Vec<Held>) -> Option<Summary> {
     let first = held.first()?.clone();
     let direct = held.iter().filter(|held| held.direct).count();
+    let mentions = held
+        .iter()
+        .filter(|held| !held.direct && held.mention)
+        .count();
     let mut channels: Vec<&str> = held.iter().map(|held| held.channel_id.as_str()).collect();
     channels.sort_unstable();
     channels.dedup();
     Some(Summary {
-        mentions: held.len() - direct,
+        mentions,
         direct,
+        other: held.len() - direct - mentions,
         channels: channels.len(),
         first,
     })
@@ -86,12 +104,30 @@ fn summarize(held: Vec<Held>) -> Option<Summary> {
 impl Summary {
     /// "4 mentions and 2 direct messages in 3 channels".
     pub fn body(&self) -> SharedString {
-        let what = match (self.mentions, self.direct) {
-            (0, direct) => crate::t!("paused-summary-direct", count = direct),
-            (mentions, 0) => crate::t!("paused-summary-mentions", count = mentions),
-            (mentions, direct) => {
-                crate::t!("paused-summary-both", mentions = mentions, direct = direct)
-            }
+        let mut parts: Vec<String> = Vec::new();
+        if self.mentions > 0 {
+            parts.push(crate::t!("paused-summary-mentions", count = self.mentions).to_string());
+        }
+        if self.direct > 0 {
+            parts.push(crate::t!("paused-summary-direct", count = self.direct).to_string());
+        }
+        if self.other > 0 {
+            parts.push(crate::t!("paused-summary-other", count = self.other).to_string());
+        }
+        let what = match parts.as_slice() {
+            [one] => one.clone().into(),
+            [first, second] => crate::t!(
+                "paused-summary-two",
+                first = first.clone(),
+                second = second.clone()
+            ),
+            [first, second, third] => crate::t!(
+                "paused-summary-three",
+                first = first.clone(),
+                second = second.clone(),
+                third = third.clone()
+            ),
+            _ => SharedString::default(),
         };
         if self.channels > 1 {
             crate::t!(
@@ -105,6 +141,36 @@ impl Summary {
     }
 }
 
+/// What pausing kept `arrival` from saying on `server`: something only
+/// when notifications are paused, it does not get through anyway (as a
+/// person on the Do not disturb list does), and it would notify otherwise.
+pub(crate) fn held(
+    arrival: &crate::live::Arrival,
+    app: &matty_notify::AppState,
+    server: &str,
+) -> Option<Held> {
+    use matty_notify::ChannelKind;
+    if !app.dnd || arrival.decide(app.clone()).is_some() {
+        return None;
+    }
+    let would = arrival.decide(matty_notify::AppState {
+        dnd: false,
+        ..app.clone()
+    })?;
+    Some(Held {
+        direct: matches!(
+            arrival.event.channel_kind,
+            ChannelKind::Direct | ChannelKind::Group
+        ),
+        mention: would.mention,
+        server: server.to_owned(),
+        in_thread: arrival.collapsed_threads && !would.root_id.is_empty(),
+        channel_id: would.channel_id,
+        post_id: would.post_id,
+        root_id: would.root_id,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -115,6 +181,8 @@ mod tests {
             post_id: post.into(),
             root_id: String::new(),
             direct,
+            mention: true,
+            server: "dev".into(),
             in_thread: false,
         }
     }
@@ -134,6 +202,7 @@ mod tests {
             (2, 1, 2)
         );
         assert_eq!(summary.first.post_id, "a");
+        assert_eq!(summary.other, 0);
         // It starts over.
         assert_eq!(tally.look(false, |_| true), None);
     }
@@ -153,6 +222,28 @@ mod tests {
         tally.look(true, |_| true);
         tally.hold(held("d", "town", false));
         assert_eq!(tally.look(false, |_| false), None);
+    }
+
+    #[test]
+    fn a_channel_read_in_the_window_drops_out_and_others_count_apart() {
+        let mut tally = Tally::default();
+        tally.hold(held("a", "town", false));
+        tally.hold(Held {
+            mention: false,
+            ..held("b", "busy", false)
+        });
+        tally.hold(held("c", "dm", true));
+        tally.read("town");
+        let summary = tally.look(false, |_| true).unwrap();
+        assert_eq!(
+            (
+                summary.mentions,
+                summary.direct,
+                summary.other,
+                summary.channels
+            ),
+            (0, 1, 1, 2)
+        );
     }
 
     #[test]

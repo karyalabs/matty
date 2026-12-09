@@ -60,6 +60,10 @@ pub fn language(path: &std::path::Path) -> Option<&'static str> {
 const MAX_ROWS: usize = 200;
 /// Columns a spreadsheet preview shows; the rest are left out.
 const MAX_COLUMNS: usize = 20;
+/// Characters a cell shows; a longer one ends in "…".
+const MAX_CELL_CHARS: usize = 300;
+/// The widest a column is laid out for, in characters; longer cells wrap.
+const MAX_WIDTH_CHARS: usize = 40;
 /// Cells a spreadsheet preview draws: every cell is a text view of its own,
 /// and a few thousand make the dialog slow to scroll, so a wide table
 /// shows fewer rows.
@@ -78,7 +82,9 @@ fn table_delimiter(path: &std::path::Path) -> Option<char> {
 
 /// The rows of a CSV or TSV text, as RFC 4180 reads them: a field in
 /// double quotes may hold the separator, line breaks and `""` for a quote.
-/// Stops after `limit` rows; the flag says whether there were more.
+/// TSV has no quoting, so there a quote is only a character. Blank lines
+/// are skipped. Stops after `limit` rows; the flag says whether there
+/// were more.
 fn read_rows(text: &str, delimiter: char, limit: usize) -> (Vec<Vec<String>>, bool) {
     const QUOTE: char = '\u{22}';
     let mut rows = Vec::new();
@@ -99,11 +105,15 @@ fn read_rows(text: &str, delimiter: char, limit: usize) -> (Vec<Vec<String>>, bo
             continue;
         }
         match c {
-            QUOTE if field.is_empty() => quoted = true,
+            QUOTE if field.is_empty() && delimiter != '\t' => quoted = true,
             '\r' => {}
             '\n' => {
                 row.push(std::mem::take(&mut field));
-                rows.push(std::mem::take(&mut row));
+                let row = std::mem::take(&mut row);
+                if row.len() == 1 && row[0].trim().is_empty() {
+                    continue;
+                }
+                rows.push(row);
                 if rows.len() > limit {
                     rows.truncate(limit);
                     return (rows, true);
@@ -139,6 +149,8 @@ pub(crate) struct Table {
 /// A CSV or TSV text as a Markdown table (#1508); `None` when it does not
 /// read as a table of at least two columns.
 pub(crate) fn table(text: &str, delimiter: char) -> Option<Table> {
+    // Excel's "CSV UTF-8" starts with a byte order mark.
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let (mut rows, mut rows_cut) = read_rows(text, delimiter, MAX_ROWS + 1);
     let columns = rows.iter().map(Vec::len).max()?;
     if columns < 2 || rows.is_empty() {
@@ -151,16 +163,20 @@ pub(crate) fn table(text: &str, delimiter: char) -> Option<Table> {
         rows_cut = true;
     }
     let cell = |text: &str| {
-        let mut out = String::with_capacity(text.len());
-        for c in text.chars() {
+        let mut out = String::with_capacity(text.len().min(MAX_CELL_CHARS * 2));
+        let mut chars = text.trim().chars();
+        for c in chars.by_ref().take(MAX_CELL_CHARS) {
             match c {
                 '\n' | '\r' | '\t' => out.push(' '),
-                '\\' | '|' | '*' | '_' | '`' | '[' | ']' | '<' | '>' | '#' | '~' | '!' => {
+                '\\' | '|' | '*' | '_' | '`' | '[' | ']' | '<' | '>' | '#' | '~' | '!' | '&' => {
                     out.push('\\');
                     out.push(c);
                 }
                 _ => out.push(c),
             }
+        }
+        if chars.next().is_some() {
+            out.push('…');
         }
         out.trim().to_string()
     };
@@ -176,7 +192,7 @@ pub(crate) fn table(text: &str, delimiter: char) -> Option<Table> {
         .map(|at| {
             rows.iter()
                 .filter_map(|row| row.get(at))
-                .map(|text| text.trim().chars().count())
+                .map(|text| text.trim().chars().count().min(MAX_WIDTH_CHARS))
                 .max()
                 .unwrap_or(0)
         })
@@ -473,6 +489,26 @@ mod tests {
             table_of(quoted_break, ','),
             "| a | b |\n| --- | --- |\n| line one line two | x |"
         );
+    }
+
+    #[test]
+    fn spreadsheet_quirks_read_sensibly() {
+        // A byte order mark, a blank line and an unclosed quote in TSV.
+        assert_eq!(
+            table_of("\u{feff}\"a,b\",c\n\n1,2\n", ','),
+            "| a,b | c |\n| --- | --- |\n| 1 | 2 |"
+        );
+        assert_eq!(
+            table_of("a\tb\n\"x\ty & z\n", '\t'),
+            "| a | b |\n| --- | --- |\n| \"x | y \\& z |"
+        );
+        let long = "x".repeat(MAX_CELL_CHARS + 10);
+        let wide = super::table(&format!("a,b\n{long},1"), ',').unwrap();
+        assert!(
+            wide.markdown
+                .contains(&format!("{}…", "x".repeat(MAX_CELL_CHARS)))
+        );
+        assert_eq!(wide.widths, [MAX_WIDTH_CHARS, 1]);
     }
 
     fn table_of(text: &str, delimiter: char) -> String {

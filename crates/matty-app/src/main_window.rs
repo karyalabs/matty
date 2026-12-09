@@ -2107,11 +2107,25 @@ impl MainWindow {
     }
 
     fn look_paused(&mut self, cx: &mut Context<Self>) {
-        let paused = self.live.is_some() && self.holding_notifications(cx);
+        // Quiet hours pause every server; the shown one's Do not disturb
+        // covers its own.
+        let paused = self.live.is_some() && self.holding_notifications(cx)
+            || self.settings.read(cx).get().quiet_hours.holds_now();
         let sidebar = self.sidebar.read(cx);
         let threads_unread = sidebar.model().unread_threads > 0;
+        let server = self
+            .settings
+            .read(cx)
+            .get()
+            .account
+            .as_ref()
+            .map(|account| account.data_key())
+            .unwrap_or_default();
         let summary = self.paused.look(paused, |held| {
-            if held.in_thread {
+            if held.server != server {
+                // Another server's unread state isn't loaded; keep it.
+                true
+            } else if held.in_thread {
                 threads_unread
             } else {
                 // A channel of another team has no row; keep it.
@@ -2170,7 +2184,6 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.paused = crate::paused_summary::Tally::default();
         let (live, changes) = match started {
             Ok(started) => started,
             Err(error) => {
@@ -6808,7 +6821,10 @@ impl MainWindow {
     }
 
     /// Tells the server the user viewed `ids`, one request each.
-    fn view_channels(&self, ids: &[gpui_kit::SharedString]) {
+    fn view_channels(&mut self, ids: &[gpui_kit::SharedString]) {
+        for id in ids {
+            self.paused.read(id);
+        }
         let Some(live) = &self.live else {
             return;
         };
@@ -6876,23 +6892,16 @@ impl MainWindow {
         } else {
             arrival
         };
-        if app.dnd
-            && let Some(held) = arrival.decide(matty_notify::AppState {
-                dnd: false,
-                ..app.clone()
-            })
+        let server = self
+            .settings
+            .read(cx)
+            .get()
+            .account
+            .as_ref()
+            .map(|account| account.data_key());
+        if let Some(held) = crate::paused_summary::held(arrival, &app, &server.unwrap_or_default())
         {
-            use matty_notify::ChannelKind;
-            self.paused.hold(crate::paused_summary::Held {
-                direct: matches!(
-                    arrival.event.channel_kind,
-                    ChannelKind::Direct | ChannelKind::Group
-                ),
-                in_thread: arrival.collapsed_threads && !held.root_id.is_empty(),
-                channel_id: held.channel_id,
-                post_id: held.post_id,
-                root_id: held.root_id,
-            });
+            self.paused.hold(held);
         }
         if let Some(mut notification) = arrival.decide(app) {
             notification.image = crate::avatars::notification_file(&arrival.event.author_id, cx);
