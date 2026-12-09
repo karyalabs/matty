@@ -2482,7 +2482,7 @@ impl PostHost for ChannelView {
         };
         self.select_post(&id, window, cx);
         let delete_others = self.post_rights();
-        let mut items = post_row::link_items(&cx.entity().downgrade(), &url);
+        let mut items = post_row::link_items(&cx.entity().downgrade(), &url, &post, cx);
         items.extend(Self::context_items_for(&post, self.away, delete_others, cx));
         self.open_menu(items, at, window, cx);
     }
@@ -4719,6 +4719,7 @@ impl ChannelView {
         for embed in &post.embeds {
             if let crate::embeds::Embed::Image(image) = embed
                 && let Some(loaded) = &image.loaded
+                && !crate::embeds::preview_muted(embed, cx)
             {
                 items.push(LightboxItem::Link(image.url.clone()));
                 images.push(

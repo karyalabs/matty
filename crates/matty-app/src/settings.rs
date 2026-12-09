@@ -327,6 +327,21 @@ pub struct LinkRule {
 /// How many link rules a computer keeps.
 pub const LINK_RULES_MAX: usize = 20;
 
+/// At most this many sites without previews; the oldest goes first.
+pub const PREVIEW_MUTED_MAX: usize = 100;
+
+/// The lowercase host of a web link, without a leading `www.`, which
+/// names the site its previews are muted by.
+pub fn preview_host(url: &str) -> Option<String> {
+    let url = url::Url::parse(url).ok()?;
+    if !matches!(url.scheme(), "http" | "https") {
+        return None;
+    }
+    let host = url.host_str()?.trim_end_matches('.').to_lowercase();
+    let host = host.strip_prefix("www.").unwrap_or(&host).to_string();
+    (!host.is_empty()).then_some(host)
+}
+
 impl LinkRule {
     /// A rule from what the settings field holds: the prefix and the
     /// address, apart by a space, as `PROJ- https://tracker.example/PROJ-{id}`.
@@ -441,6 +456,9 @@ pub struct Settings {
     pub clean_links: bool,
     /// Issue keys such as `PROJ-123` that show as links (#1507).
     pub link_rules: Vec<LinkRule>,
+    /// Sites whose links show no preview card or image, lowercase hosts
+    /// (#1522).
+    pub preview_muted_sites: Vec<String>,
     /// Asks before a message that looks like it holds a key or token
     /// goes (#1504).
     pub secret_check: bool,
@@ -605,6 +623,7 @@ impl Default for Settings {
             attachment_check: true,
             clean_links: true,
             link_rules: Vec::new(),
+            preview_muted_sites: Vec::new(),
             secret_check: true,
             paused_summary: true,
             check_spelling: true,
@@ -752,6 +771,35 @@ impl Settings {
             .iter()
             .find(|choice| choice.post_id == post_id)
             .map_or(self.collapse_previews, |choice| choice.collapsed)
+    }
+
+    /// Whether links to `url`'s site show no preview: its host, or one it
+    /// is a subdomain of, is muted. Hosts compare whole labels, so
+    /// muting `example.com` spares `notexample.com`.
+    pub fn preview_muted(&self, url: &str) -> bool {
+        let Some(host) = preview_host(url) else {
+            return false;
+        };
+        self.preview_muted_sites.iter().any(|site| {
+            host == *site
+                || host
+                    .strip_suffix(site.as_str())
+                    .is_some_and(|rest| rest.ends_with('.'))
+        })
+    }
+
+    /// Stops or restarts previews of links to `host`'s site.
+    pub fn mute_previews(&mut self, host: &str, muted: bool) {
+        let host = host.to_lowercase();
+        self.preview_muted_sites.retain(|site| *site != host);
+        if muted && !host.is_empty() {
+            self.preview_muted_sites.push(host);
+            let extra = self
+                .preview_muted_sites
+                .len()
+                .saturating_sub(PREVIEW_MUTED_MAX);
+            self.preview_muted_sites.drain(..extra);
+        }
     }
 
     /// Remembers that the user collapsed or expanded `post_id`'s previews.
@@ -1438,6 +1486,25 @@ mod tests {
         };
         assert!(!path.exists());
         assert_eq!(std::fs::read(aside).unwrap(), b"{ not json");
+    }
+
+    #[test]
+    fn muted_sites_match_whole_hosts() {
+        let mut settings = Settings::default();
+        settings.mute_previews("Grafana.Example.com", true);
+        assert!(settings.preview_muted("https://grafana.example.com/d/1"));
+        assert!(settings.preview_muted("https://eu.grafana.example.com/"));
+        assert!(!settings.preview_muted("https://notgrafana.example.com/"));
+        assert!(!settings.preview_muted("https://example.com/"));
+        assert!(!settings.preview_muted("mailto:a@grafana.example.com"));
+        assert_eq!(
+            crate::settings::preview_host("https://WWW.Example.com./x").as_deref(),
+            Some("example.com")
+        );
+        settings.mute_previews("example.com", true);
+        assert!(settings.preview_muted("https://www.example.com/"));
+        settings.mute_previews("grafana.example.com", false);
+        assert_eq!(settings.preview_muted_sites, ["example.com"]);
     }
 
     #[test]

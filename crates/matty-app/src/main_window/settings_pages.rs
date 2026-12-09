@@ -1864,6 +1864,16 @@ impl MainWindow {
                 .control(previews),
             )
             .row(
+                Row::new("preferences.preview-muted", t!("prefs-preview-muted"))
+                    .description(t!("prefs-preview-muted-detail"))
+                    .stacked()
+                    .control(muted_sites(
+                        &settings.preview_muted_sites,
+                        self.settings.clone(),
+                        &theme,
+                    )),
+            )
+            .row(
                 Row::new("preferences.join-leave", t!("prefs-join-leave"))
                     .description(t!("prefs-join-leave-detail"))
                     .control(join_leave),
@@ -3585,6 +3595,43 @@ pub(super) fn choices(
 
 /// A keyword list as removable tags, then the field that adds more, in
 /// one wrapping line (#192). Each tag's remove button calls `on_remove`.
+/// The sites whose links show no preview (#1522), each a tag that
+/// removes it.
+fn muted_sites(
+    sites: &[String],
+    store: gpui_kit::Entity<crate::settings::SettingsStore>,
+    theme: &UiTheme,
+) -> Div {
+    let theme_muted = theme.colors.muted_foreground;
+    div()
+        .w_full()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap(theme.space(1.5))
+        .when(sites.is_empty(), |list| {
+            list.child(
+                div()
+                    .text_color(theme_muted)
+                    .child(t!("prefs-preview-muted-none")),
+            )
+        })
+        .children(sites.iter().map(|site| {
+            let tag_id: SharedString = format!("preferences.preview-muted.{site}").into();
+            let (store, site) = (store.clone(), site.clone());
+            div()
+                .debug_selector({
+                    let tag_id = tag_id.clone();
+                    move || tag_id.to_string()
+                })
+                .child(Tag::new(tag_id, site.clone()).on_remove(move |_, _, cx| {
+                    store.update(cx, |store, cx| {
+                        store.update(cx, |s| s.mute_previews(&site, false))
+                    });
+                }))
+        }))
+}
+
 fn keyword_editor(
     id: &'static str,
     label: SharedString,

@@ -1080,7 +1080,7 @@ impl PostHost for RightPaneView {
             _ => false,
         };
         let view = cx.entity().downgrade();
-        let mut items = crate::post_row::link_items(&view, &url);
+        let mut items = crate::post_row::link_items(&view, &url, &post, cx);
         items.extend(Self::thread_items_for(
             &view,
             &post,
@@ -1726,6 +1726,7 @@ impl RightPaneView {
         for embed in &post.embeds {
             if let crate::embeds::Embed::Image(image) = embed
                 && let Some(loaded) = &image.loaded
+                && !crate::embeds::preview_muted(embed, cx)
             {
                 items.push(LightboxItem::Link(image.url.clone()));
                 images.push(
@@ -1759,7 +1760,11 @@ impl RightPaneView {
             .embeds
             .iter()
             .filter_map(|embed| match embed {
-                crate::embeds::Embed::Image(image) if image.loaded.is_some() => Some(&image.url),
+                crate::embeds::Embed::Image(image)
+                    if image.loaded.is_some() && !crate::embeds::preview_muted(embed, cx) =>
+                {
+                    Some(&image.url)
+                }
                 _ => None,
             })
             .position(|linked| *linked == url);
