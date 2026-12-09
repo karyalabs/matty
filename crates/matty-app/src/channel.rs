@@ -6000,6 +6000,7 @@ impl ChannelView {
                     )
                 }]),
         ));
+        items.extend(crate::nudges::menu_item("post.menu", post, cx));
         items.extend([
             {
                 let id = id.clone();

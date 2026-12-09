@@ -1058,7 +1058,7 @@ impl PostHost for RightPaneView {
             reply,
             self.may_react(),
             self.quote_rights(),
-            crate::priority::Features::read(cx),
+            cx,
         );
         self.open_menu(items, at, window, cx);
     }
@@ -1091,7 +1091,7 @@ impl PostHost for RightPaneView {
             reply,
             self.may_react(),
             self.quote_rights(),
-            crate::priority::Features::read(cx),
+            cx,
         ));
         self.select_post(&id, window, cx);
         self.open_menu(items, at, window, cx);
@@ -1129,7 +1129,7 @@ impl PostHost for RightPaneView {
             reply,
             self.may_react(),
             self.quote_rights(),
-            crate::priority::Features::read(cx),
+            cx,
         ));
         self.select_post(&id, window, cx);
         self.open_menu(items, at, window, cx);
@@ -3564,8 +3564,9 @@ impl RightPaneView {
         reply: bool,
         react: bool,
         (quote, private): (bool, bool),
-        features: crate::priority::Features,
+        cx: &gpui_kit::App,
     ) -> Vec<MenuItem> {
+        let features = crate::priority::Features::read(cx);
         let body = post.body.clone();
         let markdown_body = post.body.clone();
         // The server does not have an unsent reply yet: nothing to react to.
@@ -3677,37 +3678,38 @@ impl RightPaneView {
                     RightPaneEvent::OpenEditHistory(id.clone()),
                 ));
             }
-            items.extend([
-                MenuItem::submenu(
-                    "thread.context.remind",
-                    t!("pane-remind"),
-                    crate::channel::RemindAt::ALL
-                        .map(|at| {
-                            emit(
-                                &format!("remind.{at:?}"),
-                                at.label(),
-                                RightPaneEvent::Remind {
-                                    post: id.clone(),
-                                    at,
-                                },
-                            )
-                        })
-                        .into_iter()
-                        .chain([{
-                            let id = id.clone();
-                            let view = view.clone();
-                            MenuItem::new("thread.context.remind.custom", t!("chan-remind-custom"))
-                                .on_click(move |_, window, cx| {
-                                    view.update(cx, |this, cx| {
-                                        this.remind_post = Some(id.clone());
-                                        this.remind_dialog.update(cx, |dialog, cx| {
-                                            dialog.open(None, None, window, cx)
-                                        });
-                                    })
-                                    .ok();
+            items.extend([MenuItem::submenu(
+                "thread.context.remind",
+                t!("pane-remind"),
+                crate::channel::RemindAt::ALL
+                    .map(|at| {
+                        emit(
+                            &format!("remind.{at:?}"),
+                            at.label(),
+                            RightPaneEvent::Remind {
+                                post: id.clone(),
+                                at,
+                            },
+                        )
+                    })
+                    .into_iter()
+                    .chain([{
+                        let id = id.clone();
+                        let view = view.clone();
+                        MenuItem::new("thread.context.remind.custom", t!("chan-remind-custom"))
+                            .on_click(move |_, window, cx| {
+                                view.update(cx, |this, cx| {
+                                    this.remind_post = Some(id.clone());
+                                    this.remind_dialog.update(cx, |dialog, cx| {
+                                        dialog.open(None, None, window, cx)
+                                    });
                                 })
-                        }]),
-                ),
+                                .ok();
+                            })
+                    }]),
+            )]);
+            items.extend(crate::nudges::menu_item("thread.context", post, cx));
+            items.extend([
                 emit(
                     "save",
                     if post.saved {
@@ -4262,7 +4264,7 @@ impl RightPaneView {
                             .upgrade()
                             .map(|pane| pane.read(cx).quote_rights())
                             .unwrap_or_default(),
-                        crate::priority::Features::read(cx),
+                        cx,
                     );
                     let selected = gpui_kit::base::TextSelection::selected_text(window, cx);
                     menu_view

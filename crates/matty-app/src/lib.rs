@@ -62,6 +62,7 @@ pub mod mattermost_theme;
 mod memory_pressure;
 pub mod menu;
 pub mod messaging_help;
+pub mod nudges;
 pub mod offline;
 pub mod online_watch;
 pub mod palette;
