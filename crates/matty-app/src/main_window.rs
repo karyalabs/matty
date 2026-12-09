@@ -1637,6 +1637,7 @@ impl MainWindow {
                         return;
                     }
                     SidebarEvent::MarkRead(id) => {
+                        let undo = this.undo_read_point(id, cx);
                         if let Some(live) = &this.live {
                             live.send(matty_sync::Command::ViewChannel {
                                 channel_id: id.to_string(),
@@ -1644,9 +1645,9 @@ impl MainWindow {
                             });
                         }
                         let id = id.clone();
-                        return this
-                            .sidebar
+                        this.sidebar
                             .update(cx, |sidebar, cx| sidebar.mark_read(&id, cx));
+                        return this.offer_undo_read(id, undo, cx);
                     }
                     SidebarEvent::MarkUnread(id) => {
                         return this.mark_channel_unread(id.clone(), cx);
@@ -3184,6 +3185,20 @@ impl MainWindow {
         }
     }
 
+    /// Puts back the unread mark that "Mark as read" took (#1539).
+    fn undo_read(&mut self, id: SharedString, since: i64, cx: &mut Context<Self>) {
+        if self.refused_offline("mark unread", cx) {
+            return;
+        }
+        if let Some(live) = &self.live {
+            live.send(matty_sync::Command::MarkChannelUnread {
+                channel_id: id.to_string(),
+                after_ms: since,
+            });
+        }
+        self.show_unread(id, cx);
+    }
+
     /// Marks a channel unread from its newest message, here and on the
     /// server.
     fn mark_channel_unread(&mut self, id: SharedString, cx: &mut Context<Self>) {
@@ -3193,6 +3208,7 @@ impl MainWindow {
         if let Some(live) = &self.live {
             live.send(matty_sync::Command::MarkChannelUnread {
                 channel_id: id.to_string(),
+                after_ms: 0,
             });
         }
         self.show_unread(id, cx);
@@ -6804,11 +6820,49 @@ impl MainWindow {
         let Some(id) = self.selected_channel.clone() else {
             return false;
         };
+        let undo = self.undo_read_point(&id, cx);
         self.kept_unread = None;
         self.view_channels(std::slice::from_ref(&id));
         self.sidebar
             .update(cx, |sidebar, cx| sidebar.mark_read(&id, cx));
+        self.offer_undo_read(id, undo, cx);
         true
+    }
+
+    /// When the user last viewed the channel, while it is unread, for an
+    /// Undo of marking it read (#1539).
+    fn undo_read_point(&self, id: &SharedString, _cx: &gpui_kit::App) -> Option<i64> {
+        self.live.as_ref()?.unread_since(id)
+    }
+
+    /// "Marked Town Square as read" with Undo, which marks it unread from
+    /// the first message after the user last viewed it; the server counts
+    /// unreads and mentions again from there.
+    fn offer_undo_read(&mut self, id: SharedString, since: Option<i64>, cx: &mut Context<Self>) {
+        let Some(since) = since else {
+            return;
+        };
+        if self.connection == ConnectionState::Offline {
+            return;
+        }
+        let name = self.channel_name(&id, cx);
+        let view = cx.weak_entity();
+        self.toasts.update(cx, |toasts, cx| {
+            toasts.push(
+                "undo-read",
+                Notice::new(crate::t!("undo-read-done", name = name.to_string()))
+                    .action(crate::t!("undo-read-undo"), {
+                        let id = id.clone();
+                        move |_, cx| {
+                            let id = id.clone();
+                            view.update(cx, |this, cx| this.undo_read(id, since, cx))
+                                .ok();
+                        }
+                    })
+                    .timeout(std::time::Duration::from_secs(6)),
+                cx,
+            );
+        });
     }
 
     /// Shift+Escape (#147): views every unread channel in the team on the

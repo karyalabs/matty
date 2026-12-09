@@ -1151,6 +1151,18 @@ impl Live {
         self.uploads.insert(id.to_owned(), job);
     }
 
+    /// When the user last viewed `channel`, while it is unread: where an
+    /// undone "Mark as read" puts the unread line back (#1539).
+    pub fn unread_since(&self, channel: &str) -> Option<i64> {
+        self.sections
+            .values()
+            .flat_map(|sections| sections.iter())
+            .flat_map(|section| &section.channels)
+            .find(|candidate| candidate.id == channel)
+            .filter(|candidate| candidate.unreads.is_unread() && candidate.last_viewed_at > 0)
+            .map(|candidate| candidate.last_viewed_at)
+    }
+
     /// The server's longest post, or Mattermost's default until its
     /// config arrives.
     pub fn max_post_size(&self) -> usize {

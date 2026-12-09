@@ -129,6 +129,8 @@ pub(crate) enum Write {
     UnreadChannel {
         channel_id: String,
         collapsed_threads: bool,
+        /// From the first message after this time instead, when not 0.
+        after_ms: i64,
     },
     /// Adds or removes the user's reaction; the store already shows the
     /// change, so a failure undoes it.
@@ -1008,19 +1010,47 @@ pub(crate) async fn run(
             Write::UnreadChannel {
                 channel_id,
                 collapsed_threads,
+                after_ms,
             } => {
                 // System messages such as joins do not count as unread, so
                 // the newest message someone wrote is the one to mark.
-                let mut query = matty_api::PostsQuery::latest(30);
-                query.collapsed_threads = collapsed_threads;
-                let page = client.channel_posts(&channel_id, &query).await?;
-                let Some(post_id) = page.order.iter().find(|id| {
-                    page.posts
-                        .get(*id)
-                        .is_some_and(|post| !post.kind.starts_with("system_"))
-                }) else {
-                    return Ok(None);
+                let counts = |post: &matty_api::models::Post| {
+                    !post.kind.starts_with("system_")
+                        && post.delete_at == 0
+                        && (!collapsed_threads || post.root_id.is_empty())
                 };
+                let mut first = None;
+                if after_ms > 0 {
+                    let query = matty_api::PostsQuery {
+                        since: Some(after_ms),
+                        collapsed_threads,
+                        ..matty_api::PostsQuery::default()
+                    };
+                    let page = client.channel_posts(&channel_id, &query).await?;
+                    first = page
+                        .posts
+                        .values()
+                        .filter(|post| post.create_at > after_ms && counts(post))
+                        .min_by_key(|post| post.create_at)
+                        .map(|post| post.id.clone());
+                }
+                let post_id = match first {
+                    Some(post_id) => post_id,
+                    None => {
+                        let mut query = matty_api::PostsQuery::latest(30);
+                        query.collapsed_threads = collapsed_threads;
+                        let page = client.channel_posts(&channel_id, &query).await?;
+                        let Some(post_id) = page
+                            .order
+                            .iter()
+                            .find(|id| page.posts.get(*id).is_some_and(counts))
+                        else {
+                            return Ok(None);
+                        };
+                        post_id.clone()
+                    }
+                };
+                let post_id = &post_id;
                 let unread = client
                     .set_post_unread(&user_id, post_id, collapsed_threads)
                     .await?;

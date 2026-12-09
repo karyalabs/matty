@@ -178,6 +178,7 @@ async fn viewing_reads_and_marking_unread_unreads() {
         .await;
     engine.send(Command::MarkChannelUnread {
         channel_id: channel_id.clone(),
+        after_ms: 0,
     });
     engine
         .sidebar(&channel_id, |c| c.unreads.messages == 1)
