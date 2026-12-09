@@ -2566,7 +2566,8 @@ impl ChannelView {
             let links = view.clone();
             state.set_on_paste(move |item, window, cx| {
                 if let Some(composer) = links.upgrade().map(|view| view.read(cx).composer.clone())
-                    && format_bar::paste_link_over_selection(&composer, item, window, cx)
+                    && (format_bar::paste_link_over_selection(&composer, item, window, cx)
+                        || format_bar::paste_table(&composer, item, window, cx))
                 {
                     return true;
                 }

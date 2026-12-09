@@ -107,6 +107,68 @@ pub(crate) fn paste_link_over_selection(
     })
 }
 
+/// Cells copied from a spreadsheet (rows of tab-separated cells, at least
+/// two rows of at least two cells, every row as wide) as a Markdown
+/// table, the first row its header. Anything else, such as tab-indented
+/// code or a log, is `None` and pastes as it is.
+pub(crate) fn pasted_table(pasted: &str) -> Option<String> {
+    let rows: Vec<Vec<&str>> = pasted
+        .trim_end_matches(['\n', '\r'])
+        .lines()
+        .map(|line| line.trim_end_matches('\r').split('\t').collect())
+        .collect();
+    let columns = rows.first()?.len();
+    let shaped = rows.len() >= 2
+        && columns >= 2
+        && rows.iter().all(|row| row.len() == columns)
+        // A row starting with a tab is indentation, not an empty cell.
+        && rows.iter().all(|row| !row[0].is_empty() || row.iter().all(|cell| cell.is_empty()))
+        && rows.iter().any(|row| row.iter().any(|cell| !cell.trim().is_empty()));
+    if !shaped {
+        return None;
+    }
+    let line = |row: &[&str]| {
+        let cells: Vec<String> = row
+            .iter()
+            .map(|cell| cell.trim().replace('|', "\\|"))
+            .collect();
+        format!("| {} |", cells.join(" | "))
+    };
+    let mut table = vec![line(&rows[0]), format!("|{}", " --- |".repeat(columns))];
+    table.extend(rows[1..].iter().map(|row| line(row)));
+    Some(table.join("\n"))
+}
+
+/// Pastes spreadsheet cells as a Markdown table (see [`pasted_table`]),
+/// on lines of their own; `false` leaves the paste to the composer.
+pub(crate) fn paste_table(
+    composer: &Entity<ComposerState>,
+    item: &gpui_kit::ClipboardItem,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    let Some(table) = item.text().as_deref().and_then(pasted_table) else {
+        return false;
+    };
+    composer.update(cx, |composer, cx| {
+        let value = composer.value(cx);
+        let at = composer.selection(cx).start;
+        let mut text = table;
+        // A table needs a line of its own above and below.
+        if value
+            .get(..at)
+            .is_some_and(|before| !before.is_empty() && !before.ends_with('\n'))
+        {
+            text.insert(0, '\n');
+        }
+        text.push('\n');
+        composer
+            .input()
+            .update(cx, |input, cx| input.replace(text, window, cx));
+    });
+    true
+}
+
 /// A block format that starts each line: a quote or a list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum LineFormat {
@@ -558,6 +620,28 @@ pub(crate) fn toggle_format_bar(cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn spreadsheet_cells_paste_as_a_table() {
+        assert_eq!(
+            pasted_table("Name\tOwner\nBuild\tAda\nShip | it\tSam\n").as_deref(),
+            Some("| Name | Owner |\n| --- | --- |\n| Build | Ada |\n| Ship \\| it | Sam |")
+        );
+        assert_eq!(
+            pasted_table("a\t\tc\r\nd\te\t\r\n").as_deref(),
+            Some("| a |  | c |\n| --- | --- | --- |\n| d | e |  |")
+        );
+    }
+
+    #[test]
+    fn other_tabbed_text_pastes_as_it_is() {
+        // One row, one column, ragged rows, indented code.
+        assert_eq!(pasted_table("a\tb"), None);
+        assert_eq!(pasted_table("a\nb"), None);
+        assert_eq!(pasted_table("a\tb\nc"), None);
+        assert_eq!(pasted_table("fn main() {\n\tprintln!();\n}"), None);
+        assert_eq!(pasted_table("if x {\n\ty\n\tz\n}"), None);
+    }
 
     fn continued(value: &str) -> Option<String> {
         let (range, text) = continue_list(value, value.len())?;
