@@ -834,6 +834,12 @@ pub struct RightPaneView {
     /// another channel's list shows unfiltered.
     member_filter: Entity<InputState>,
     member_filter_channel: SharedString,
+    /// Narrows Saved messages and Pinned messages to the posts that hold
+    /// every word typed (#1511).
+    list_filter: Entity<InputState>,
+    /// The pane changed listings; the next frame, which has the window,
+    /// empties `list_filter`.
+    clear_list_filter: bool,
     /// The channel whose member list shows each person's role menu, after
     /// Manage in Channel info, as Mattermost's members pane has it.
     managing_members: Option<SharedString>,
@@ -1424,6 +1430,8 @@ impl RightPaneView {
             cx.new(|cx| InputState::new(window, cx).placeholder(t!("pane-search-placeholder")));
         let member_filter =
             cx.new(|cx| InputState::new(window, cx).placeholder(t!("pane-search-members")));
+        let list_filter =
+            cx.new(|cx| InputState::new(window, cx).placeholder(t!("pane-filter-placeholder")));
         let (schedule_dialog, scheduling) = schedule::schedule_dialog(window, cx);
         let (remind_dialog, reminding) = schedule::remind_dialog(window, cx);
         let composer_input = composer.read(cx).input().clone();
@@ -1460,6 +1468,11 @@ impl RightPaneView {
             state
         });
         let subscriptions = vec![
+            cx.subscribe(&list_filter, |_, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            }),
             cx.subscribe(&member_filter, |this, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
                     if let Some(RightPaneContent::ChannelInfo(channel)) = &this.content {
@@ -1618,6 +1631,8 @@ impl RightPaneView {
             search,
             member_filter,
             member_filter_channel: SharedString::default(),
+            list_filter,
+            clear_list_filter: false,
             managing_members: None,
             back: None,
             loading: false,
@@ -2937,6 +2952,19 @@ impl RightPaneView {
         // A listing took the pane before the thread came.
         if !matches!(content, None | Some(RightPaneContent::Thread(_))) {
             self.focus_reply = false;
+        }
+        let same_listing = match (&self.content, &content) {
+            (Some(RightPaneContent::Saved(_)), Some(RightPaneContent::Saved(_))) => true,
+            (
+                Some(RightPaneContent::Pinned {
+                    channel_name: was, ..
+                }),
+                Some(RightPaneContent::Pinned { channel_name, .. }),
+            ) => was == channel_name,
+            _ => false,
+        };
+        if !same_listing {
+            self.clear_list_filter = true;
         }
         self.content = content;
         self.selection = None;
@@ -5086,6 +5114,29 @@ impl RightPaneView {
             )
     }
 
+    /// The filter field over Saved or Pinned messages (#1511).
+    fn list_filter_row(&self, cx: &App) -> impl IntoElement + use<> {
+        let theme = UiTheme::read(cx);
+        div()
+            .px(theme.space(4.))
+            .py(theme.space(1.))
+            .child(Input::new(&self.list_filter).aria_label(t!("pane-filter-placeholder")))
+    }
+
+    /// `posts` narrowed by the filter, and whether it narrowed them.
+    fn filtered_listing(&self, posts: &[ListedPost], cx: &App) -> (Vec<ListedPost>, bool) {
+        let query = self.list_filter.read(cx).value().trim().to_lowercase();
+        if query.is_empty() {
+            return (posts.to_vec(), false);
+        }
+        let shown = posts
+            .iter()
+            .filter(|item| listed_matches(item, &query))
+            .cloned()
+            .collect();
+        (shown, true)
+    }
+
     fn listing(
         &self,
         id: &'static str,
@@ -6399,10 +6450,37 @@ impl RightPaneView {
     }
 }
 
+/// What a filtered Saved or Pinned list says when nothing matches.
+fn filter_empty() -> (LucideIcon, SharedString, SharedString) {
+    (
+        LucideIcon::Funnel,
+        t!("pane-filter-empty"),
+        t!("pane-filter-empty-detail"),
+    )
+}
+
+/// Whether a listed post holds every word of `query` (lowercased) in its
+/// text, author or channel (#1511). A concealed burn-on-read post's text
+/// stays out, as in Find.
+fn listed_matches(item: &ListedPost, query: &str) -> bool {
+    let post = &item.post;
+    let body = if post.burn == Some(crate::channel::Burn::Concealed) {
+        String::new()
+    } else {
+        crate::channel::plain_text(&post.body)
+    };
+    let haystack = format!("{}\n{}\n{}", item.channel_name, post.author, body).to_lowercase();
+    query.split_whitespace().all(|word| haystack.contains(word))
+}
+
 impl Render for RightPaneView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.composer_cap = style::composer_cap(window);
         self.watch_burns(cx);
+        if std::mem::take(&mut self.clear_list_filter) {
+            self.list_filter
+                .update(cx, |filter, cx| filter.set_value("", window, cx));
+        }
         if self.focus_reply && matches!(self.content, Some(RightPaneContent::Thread(_))) {
             self.focus_reply = false;
             self.composer
@@ -6504,33 +6582,53 @@ impl Render for RightPaneView {
                     }),
                     cx,
                 ))
-                .child(self.listing(
-                    "right-pane.pinned",
-                    &posts,
-                    (
-                        LucideIcon::Pin,
-                        t!("pane-pinned-empty"),
-                        t!("pane-pinned-empty-detail"),
-                    ),
-                    None,
-                    cx,
-                )),
+                .when(!posts.is_empty(), |root| {
+                    root.child(self.list_filter_row(cx))
+                })
+                .child({
+                    let (shown, filtered) = self.filtered_listing(&posts, cx);
+                    self.listing(
+                        "right-pane.pinned",
+                        &shown,
+                        if filtered {
+                            filter_empty()
+                        } else {
+                            (
+                                LucideIcon::Pin,
+                                t!("pane-pinned-empty"),
+                                t!("pane-pinned-empty-detail"),
+                            )
+                        },
+                        None,
+                        cx,
+                    )
+                }),
             Some(RightPaneContent::EditHistory(versions)) => root
                 .child(self.chromed_header(window, t!("pane-edit-history"), None, cx))
                 .child(self.edit_history(&versions, cx)),
             Some(RightPaneContent::Saved(posts)) => root
                 .child(self.chromed_header(window, t!("pane-saved"), None, cx))
-                .child(self.listing(
-                    "right-pane.saved",
-                    &posts,
-                    (
-                        LucideIcon::Bookmark,
-                        t!("pane-saved-empty"),
-                        t!("pane-saved-empty-detail"),
-                    ),
-                    None,
-                    cx,
-                )),
+                .when(!posts.is_empty(), |root| {
+                    root.child(self.list_filter_row(cx))
+                })
+                .child({
+                    let (shown, filtered) = self.filtered_listing(&posts, cx);
+                    self.listing(
+                        "right-pane.saved",
+                        &shown,
+                        if filtered {
+                            filter_empty()
+                        } else {
+                            (
+                                LucideIcon::Bookmark,
+                                t!("pane-saved-empty"),
+                                t!("pane-saved-empty-detail"),
+                            )
+                        },
+                        None,
+                        cx,
+                    )
+                }),
             Some(RightPaneContent::Mentions(posts)) => {
                 let (shown, filtered) = self.filtered_mentions(&posts, cx);
                 let empty = if filtered {
@@ -6751,6 +6849,28 @@ impl crate::find_bar::FindHost for RightPaneView {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_listing_filter_matches_every_word_and_skips_concealed_text() {
+        let item = |body: &str, burn| ListedPost {
+            channel_id: "c".into(),
+            channel_name: "Town Square".into(),
+            post: Post {
+                author: "ada.lovelace".into(),
+                body: body.to_string().into(),
+                burn,
+                ..crate::preview::threads().threads.remove(0).thread.root
+            },
+        };
+        let plain = item("Release **notes** for Friday", None);
+        assert!(listed_matches(&plain, "town notes"));
+        assert!(listed_matches(&plain, "ada friday"));
+        assert!(!listed_matches(&plain, "notes monday"));
+        let hidden = item("secret plans", Some(crate::channel::Burn::Concealed));
+        assert!(!listed_matches(&hidden, "secret"));
+        assert!(listed_matches(&hidden, "ada"));
+    }
+
     use super::*;
     use crate::channel::queued;
 
