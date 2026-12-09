@@ -1,0 +1,23 @@
+name: Suggest an improvement
+description: Something Matty should do, or do better. Missing Mattermost features are welcome here too.
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: The task or moment where Matty gets in your way.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would help?
+      description: How you'd like it to work. If the official Mattermost client already does it, say where.
+    validations:
+      required: true
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else?
+      description: Screenshots or mockups, with private details left out. This tracker is public.
