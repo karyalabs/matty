@@ -880,6 +880,8 @@ pub struct RightPaneView {
     /// "Send without a file?" (#1492) and the reply it holds.
     no_attachment: DialogHandle,
     held_reply: Option<SharedString>,
+    /// "This looks like a secret" (#1504), holding `held_reply`.
+    secret_check: DialogHandle,
     /// Renames a tray file (#1497).
     file_rename: Entity<crate::file_rename::FileRename>,
     /// Find in thread (#1498).
@@ -1634,6 +1636,7 @@ impl RightPaneView {
             discard: DialogHandle::new(false),
             discarding: None,
             no_attachment: DialogHandle::new(false),
+            secret_check: DialogHandle::new(false),
             held_reply: None,
             file_rename,
             find: None,
@@ -1988,6 +1991,23 @@ impl RightPaneView {
             self.draft_len = 0;
             return;
         }
+        if SettingsStore::global(cx).read(cx).get().secret_check
+            && crate::channel::mentions_secret(&text)
+        {
+            self.held_reply = Some(text);
+            self.secret_check.open(window, cx);
+            return;
+        }
+        self.reply_past_secret(text, window, cx);
+    }
+
+    /// Sends a reply past the secret check (#1504).
+    fn reply_past_secret(
+        &mut self,
+        text: SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.tray.is_empty()
             && SettingsStore::global(cx).read(cx).get().attachment_check
             && crate::channel::mentions_attachment(&text)
@@ -6274,41 +6294,48 @@ impl RightPaneView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        use crate::ui::alert_dialog::{alert_dialog, alert_dialog_action, alert_dialog_cancel};
-        let theme = UiTheme::read(cx).clone();
-        let popup = dialog_popup("pane.no-file.popup", t!("chan-no-file-title"), cx)
-            .child(dialog_title("pane.no-file.title", cx).child(t!("chan-no-file-title")))
-            .child(
-                dialog_description("pane.no-file.description", cx)
-                    .child(t!("chan-no-file-description")),
-            )
-            .child(
-                div()
-                    .flex()
-                    .justify_end()
-                    .gap(theme.space(2.))
-                    .pt(theme.space(2.))
-                    .child(
-                        alert_dialog_cancel("pane.no-file.cancel")
-                            .variant(ButtonVariant::Outline)
-                            .label(t!("chan-no-file-back")),
-                    )
-                    .child(
-                        alert_dialog_action("pane.no-file.confirm").label(t!("chan-no-file-send")),
-                    ),
-            );
         let view = cx.entity().downgrade();
-        alert_dialog("pane.no-file", &self.no_attachment, popup, window, cx).on_ok(
-            move |_, window, cx| {
-                view.update(cx, |this, cx| {
-                    if let Some(text) = this.held_reply.take() {
-                        this.reply_checked(text, window, cx);
-                    }
-                })
-                .ok();
-                true
-            },
+        crate::channel::check_dialog(
+            "pane.no-file",
+            &self.no_attachment,
+            crate::channel::CheckTexts::no_file(),
+            window,
+            cx,
         )
+        .on_ok(move |_, window, cx| {
+            view.update(cx, |this, cx| {
+                if let Some(text) = this.held_reply.take() {
+                    this.reply_checked(text, window, cx);
+                }
+            })
+            .ok();
+            true
+        })
+    }
+
+    /// "This looks like a secret" before a reply (#1504).
+    fn secret_dialog(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let view = cx.entity().downgrade();
+        crate::channel::check_dialog(
+            "pane.secret",
+            &self.secret_check,
+            crate::channel::CheckTexts::secret(),
+            window,
+            cx,
+        )
+        .on_ok(move |_, window, cx| {
+            view.update(cx, |this, cx| {
+                if let Some(text) = this.held_reply.take() {
+                    this.reply_past_secret(text, window, cx);
+                }
+            })
+            .ok();
+            true
+        })
     }
 
     /// "Leave #design?" with the action named in the button.
@@ -6371,6 +6398,7 @@ impl Render for RightPaneView {
             .child(self.lightbox(window, cx))
             .child(self.leave_dialog(window, cx))
             .child(self.no_attachment_dialog(window, cx))
+            .child(self.secret_dialog(window, cx))
             .child({
                 let handle = self.file_rename.read(cx).handle().clone();
                 let popup = dialog_popup("pane.file-rename.popup", t!("file-rename-title"), cx)

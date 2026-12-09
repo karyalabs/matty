@@ -397,6 +397,9 @@ pub struct Settings {
     /// Asks before a message that mentions an attachment goes without
     /// one (#1492).
     pub attachment_check: bool,
+    /// Asks before a message that looks like it holds a key or token
+    /// goes (#1504).
+    pub secret_check: bool,
     /// The composer shows its formatting row: strikethrough, link,
     /// heading, quote and lists (#219).
     pub format_bar: bool,
@@ -553,6 +556,7 @@ impl Default for Settings {
             format_bar: false,
             undo_send: 0,
             attachment_check: true,
+            secret_check: true,
             check_spelling: true,
             spelling_language: None,
             dictionary: Vec::new(),

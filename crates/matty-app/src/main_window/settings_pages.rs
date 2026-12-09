@@ -2046,6 +2046,16 @@ impl MainWindow {
                     )),
             )
             .row(
+                Row::new("preferences.secret-check", t!("prefs-secret-check"))
+                    .description(t!("prefs-secret-check-detail"))
+                    .control(self.local_switch(
+                        "preferences.secret-check.switch",
+                        t!("prefs-secret-check"),
+                        settings.secret_check,
+                        |s, v| s.secret_check = v,
+                    )),
+            )
+            .row(
                 Row::new("preferences.format-bar", t!("prefs-format-bar"))
                     .description(t!("prefs-format-bar-detail"))
                     .control(self.local_switch(

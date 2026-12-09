@@ -393,3 +393,6 @@ chan-picked = { $count ->
 # "Reply privately" (#1502): quote a channel message into a direct message with its author.
 chan-reply-privately = Reply privately
 chan-original-message = Original message
+# Asked before a message that looks like it holds a key or token goes (#1504).
+chan-secret-title = Send what looks like a secret?
+chan-secret-description = Your message looks like it holds a private key or access token. Anyone in this conversation will be able to read it.

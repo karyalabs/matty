@@ -6,7 +6,9 @@ mod find;
 pub(crate) mod format_bar;
 mod jump_date;
 mod outgoing;
-pub(crate) use outgoing::{mentions_attachment, substituted, substitution};
+pub(crate) use outgoing::{
+    CheckTexts, check_dialog, mentions_attachment, mentions_secret, substituted, substitution,
+};
 mod slash;
 
 use gpui_icons::{LucideIcon, lucide};
@@ -2138,6 +2140,11 @@ pub struct ChannelView {
     /// Asks before a message that mentions an attachment goes without one
     /// (#1492), holding it in `held_send`.
     no_attachment: DialogHandle,
+    /// Asks before a message that looks like it holds a secret goes
+    /// (#1504), holding it in `held_send`, or the time it was to be
+    /// scheduled for in `held_schedule`.
+    secret_check: DialogHandle,
+    held_schedule: Option<i64>,
     /// Renames a tray file (#1497).
     file_rename: Entity<crate::file_rename::FileRename>,
     held_send: Option<SharedString>,
@@ -2871,6 +2878,8 @@ impl ChannelView {
             leave: DialogHandle::new(false),
             channel_wide: DialogHandle::new(false),
             no_attachment: DialogHandle::new(false),
+            secret_check: DialogHandle::new(false),
+            held_schedule: None,
             file_rename,
             held_send: None,
             persistent: DialogHandle::new(false),
@@ -4737,6 +4746,23 @@ impl ChannelView {
             self.draft_len = 0;
             return;
         }
+        if SettingsStore::global(cx).read(cx).get().secret_check && mentions_secret(&text) {
+            self.held_send = Some(text);
+            self.held_schedule = None;
+            self.secret_check.open(window, cx);
+            return;
+        }
+        self.send_past_secret(text, window, cx);
+    }
+
+    /// Sends past the secret check (#1504): the attachment check, then the
+    /// rest.
+    fn send_past_secret(
+        &mut self,
+        text: SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         // Too long to send: the counter and Send as a file say so.
         if self.tray.is_empty()
             && text.trim().chars().count() <= self.max_post_size()
@@ -8690,6 +8716,7 @@ impl Render for ChannelView {
             .child(self.leave_dialog(window, cx))
             .child(self.channel_wide_dialog(window, cx))
             .child(self.no_attachment_dialog(window, cx))
+            .child(self.secret_dialog(window, cx))
             .child({
                 let handle = self.file_rename.read(cx).handle().clone();
                 let popup = dialog_popup("file-rename.popup", t!("file-rename-title"), cx)
