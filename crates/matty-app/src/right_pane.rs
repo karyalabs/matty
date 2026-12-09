@@ -3675,7 +3675,7 @@ impl RightPaneView {
         } else {
             Vec::new()
         };
-        let copy_items = [
+        let mut copy_items = vec![
             MenuItem::new("thread.context.copy", t!("pane-copy-text"))
                 .shortcut("c")
                 .on_click(move |_, _, cx| {
@@ -3689,6 +3689,15 @@ impl RightPaneView {
                 },
             ),
         ];
+        if let Some(tsv) = crate::channel::table_text(&post.body) {
+            copy_items.push(
+                MenuItem::new("thread.context.copy-table", t!("pane-copy-table")).on_click(
+                    move |_, _, cx| {
+                        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(tsv.clone()))
+                    },
+                ),
+            );
+        }
         let sent = post.status == PostStatus::Sent;
         // A sent post puts copying with the owner's changes, as the
         // channel's menu does (#213); others start with it.

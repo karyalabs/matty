@@ -73,6 +73,7 @@ chan-remind-custom = Custom…
 
 chan-copy-text = Copy text
 chan-copy-markdown = Copy as Markdown
+chan-copy-table = Copy table
 chan-copy-quote = Copy as quote
 chan-reach = Notifies { $names }
 chan-reach-more = Notifies { $names } and { $count } more

@@ -15,6 +15,50 @@ pub fn to_plain(document: &Document) -> String {
     out
 }
 
+/// The document's tables as tab-separated rows, for pasting into a
+/// spreadsheet: one line per row, a blank line between tables, tabs and
+/// line breaks inside a cell turned into spaces. `None` without a table.
+pub fn tables_tsv(document: &Document) -> Option<String> {
+    let mut tables = Vec::new();
+    collect_tables(&document.blocks, &mut tables);
+    (!tables.is_empty()).then(|| tables.join("\n\n"))
+}
+
+fn collect_tables(blocks: &[Block], tables: &mut Vec<String>) {
+    for block in blocks {
+        match block {
+            Block::Table { header, rows, .. } => {
+                let lines: Vec<String> = std::iter::once(header)
+                    .chain(rows)
+                    .map(|cells| {
+                        cells
+                            .iter()
+                            .map(|cell| {
+                                let mut text = String::new();
+                                inlines_plain(cell, &mut text);
+                                text.split(['\t', '\n', '\r'])
+                                    .collect::<Vec<_>>()
+                                    .join(" ")
+                                    .trim()
+                                    .to_string()
+                            })
+                            .collect::<Vec<_>>()
+                            .join("\t")
+                    })
+                    .collect();
+                tables.push(lines.join("\n"));
+            }
+            Block::BlockQuote(blocks) => collect_tables(blocks, tables),
+            Block::List { items, .. } => {
+                for item in items {
+                    collect_tables(&item.blocks, tables);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 fn block_plain(block: &Block, out: &mut String) {
     match block {
         Block::Paragraph(inlines)
@@ -108,7 +152,7 @@ fn inlines_plain(inlines: &[Inline], out: &mut String) {
 
 #[cfg(test)]
 mod tests {
-    use super::to_plain;
+    use super::{tables_tsv, to_plain};
     use crate::parse;
 
     #[test]
@@ -123,5 +167,15 @@ mod tests {
     #[test]
     fn numbered_lists_count_from_their_start() {
         assert_eq!(to_plain(&parse("3. c\n4. d")), "3. c\n4. d");
+    }
+
+    #[test]
+    fn tables_become_tab_separated_rows() {
+        let text = "Intro\n\n| Name | **Score** |\n|---|--:|\n| Ada | 10 |\n| [Bob](https://x.test) | `7` |\n\n> | A |\n> |---|\n> | b |";
+        assert_eq!(
+            tables_tsv(&parse(text)).as_deref(),
+            Some("Name\tScore\nAda\t10\nBob\t7\n\nA\nb")
+        );
+        assert_eq!(tables_tsv(&parse("no | table here")), None);
     }
 }

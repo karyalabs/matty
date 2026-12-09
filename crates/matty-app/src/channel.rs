@@ -1822,6 +1822,14 @@ fn name_color(user_id: &str, dark: bool) -> gpui_kit::Hsla {
     gpui_kit::hsla(hue, 0.6, if dark { 0.7 } else { 0.38 }, 1.)
 }
 
+/// A post's tables as tab-separated rows for a spreadsheet, or `None` when
+/// it has none: "Copy table".
+pub fn table_text(body: &str) -> Option<String> {
+    matty_markdown::tables_tsv(&matty_markdown::parse(&matty_markdown::mattermost_strong(
+        body,
+    )))
+}
+
 /// The column width for "Centered" channel display, as the web app's
 /// `channel_display_mode`, or `None` for full width.
 fn centered_width(cx: &App) -> Option<Pixels> {
@@ -5952,7 +5960,7 @@ impl ChannelView {
         };
         let body = post.body.clone();
         let markdown_body = post.body.clone();
-        let copy_items = [
+        let mut copy_items = vec![
             act(
                 "copy",
                 t!("chan-copy-text"),
@@ -5970,6 +5978,15 @@ impl ChannelView {
                 }),
             ),
         ];
+        if let Some(tsv) = table_text(&post.body) {
+            copy_items.push(act(
+                "copy-table",
+                t!("chan-copy-table"),
+                Box::new(move |_, _, cx| {
+                    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(tsv.clone()))
+                }),
+            ));
+        }
         if post.status == PostStatus::Ephemeral {
             let dismiss_view = view.clone();
             let dismiss_id = id.clone();
