@@ -119,6 +119,29 @@ pub struct ChannelRow {
     /// Shared with other servers: the row shows two linked circles in place
     /// of `#` or the lock, as Mattermost's does.
     pub shared: bool,
+    /// The row's own name, when `name` is one the user gave it for
+    /// themselves (#1591).
+    pub real_name: Option<SharedString>,
+}
+
+/// Shows each row under the name the user gave it, if any, keeping its own
+/// in `real_name`; again on the same model only changes what changed.
+pub(crate) fn name_rows(
+    model: &mut SidebarModel,
+    aliases: &std::collections::HashMap<String, SharedString>,
+) {
+    for row in model
+        .categories
+        .iter_mut()
+        .flat_map(|category| category.rows.iter_mut())
+    {
+        if let Some(real) = row.real_name.take() {
+            row.name = real;
+        }
+        if let Some(alias) = aliases.get(row.id.as_ref()) {
+            row.real_name = Some(std::mem::replace(&mut row.name, alias.clone()));
+        }
+    }
 }
 
 impl ChannelRow {
@@ -142,6 +165,7 @@ impl ChannelRow {
             tag: None,
             deactivated: false,
             shared: false,
+            real_name: None,
         }
     }
 
@@ -732,6 +756,7 @@ pub enum SidebarEvent {
 }
 
 pub struct SidebarView {
+    _aliases: gpui_kit::Subscription,
     model: SidebarModel,
     team_name: SharedString,
     /// The teams and servers the header's team name switches between.
@@ -876,7 +901,17 @@ impl SidebarView {
         let items = Self::plus_items(crate::teams::TeamRights::default(), cx);
         let menu = cx.new(|cx| MenuState::new(items, cx));
         let row_menu = cx.new(|cx| MenuState::new([], cx));
+        // Rows the user renames for themselves follow at once (#1591).
+        let aliases = cx.observe_global::<crate::user_notes::UserNotes>(|this, cx| {
+            let mut model = this.model.clone();
+            name_rows(&mut model, &crate::user_notes::aliases(cx));
+            if model != this.model {
+                this.model = model;
+                cx.notify();
+            }
+        });
         Self {
+            _aliases: aliases,
             model,
             team_name: team_name.into(),
             switcher: None,
@@ -1114,6 +1149,17 @@ impl SidebarView {
             t!("sidebar-copy-id"),
             SidebarEvent::CopyId(row.id.clone()),
         ));
+        if crate::user_notes::editable(cx) {
+            let key: SharedString = crate::user_notes::alias_key(&row.id).into();
+            let name = row.real_name.clone().unwrap_or_else(|| row.name.clone());
+            items.push(
+                MenuItem::new("sidebar.row.rename", t!("sidebar-rename-for-me")).on_click(
+                    move |_, window, cx| {
+                        crate::user_notes::edit(key.clone(), name.clone(), window, cx)
+                    },
+                ),
+            );
+        }
         if !direct && row.handle.as_deref() != Some(DEFAULT_CHANNEL) {
             items.push(emit(
                 "sidebar.row.add-members",
@@ -1618,6 +1664,7 @@ impl SidebarView {
     /// Replaces the model, keeping the user's collapsed categories. Says
     /// whether anything changed; an equal model does not redraw (#787).
     pub fn set_model(&mut self, mut model: SidebarModel, cx: &mut Context<Self>) -> bool {
+        name_rows(&mut model, &crate::user_notes::aliases(cx));
         for category in &mut model.categories {
             if let Some(old) = self.model.categories.iter().find(|c| c.id == category.id) {
                 category.collapsed = old.collapsed;

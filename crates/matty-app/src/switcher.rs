@@ -127,6 +127,8 @@ pub struct Switcher {
     /// other teams and servers, and whether it lists other servers'
     /// channels and whether it is forwarding (#793).
     places: Option<((bool, bool), places::Places)>,
+    /// The rows' own names last applied to `model` (#1591).
+    aliases: std::collections::HashMap<String, SharedString>,
     _subscription: Subscription,
 }
 
@@ -183,6 +185,7 @@ impl Switcher {
             focus_field: false,
             stale: false,
             places: None,
+            aliases: Default::default(),
             _subscription: subscription,
         };
         switcher.refresh(cx);
@@ -358,6 +361,14 @@ impl Switcher {
     }
 
     pub fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // A row renamed since the sidebar last changed.
+        let aliases = crate::user_notes::aliases(cx);
+        if aliases != self.aliases {
+            crate::sidebar::name_rows(&mut self.model, &aliases);
+            self.aliases = aliases;
+            self.places = None;
+            self.stale = true;
+        }
         if self.stale {
             self.refresh(cx);
         }

@@ -84,6 +84,9 @@ self-note-open = Open
 # Searching for a person's messages (#1528).
 profile-find-messages = Find their messages
 note-title-channel = Note on { $name }
+note-title-alias = Rename { $name } for you
+note-description-alias = Only you see this name, in your sidebar and the quick switcher. Leave it empty to use the real name again.
+note-label-alias = Your name for it
 note-description = Only you can see this. It follows you to your other devices.
 note-label = Private note
 note-placeholder = Where you met, what they work on…

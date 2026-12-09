@@ -130,7 +130,15 @@ impl Places {
         let mut places = Vec::new();
         for category in &model.categories {
             for row in &category.rows {
-                let mut place = Place::new(row, row.id.clone(), category.name.clone(), None, 0);
+                // A row the user renamed for themselves shows its own name
+                // under theirs, and is found by both (#1591).
+                let mut place = Place::new(
+                    row,
+                    row.id.clone(),
+                    category.name.clone(),
+                    row.real_name.clone(),
+                    0,
+                );
                 // The channel on screen is where the draft is being written.
                 place.drafted =
                     model.drafted.contains(&row.id) && model.selected.as_ref() != Some(&row.id);
