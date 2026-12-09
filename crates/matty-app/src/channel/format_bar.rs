@@ -294,6 +294,7 @@ pub(crate) fn pasted_code(pasted: &str) -> Option<String> {
         return None;
     }
     let markdown = |line: &str| {
+        let line = line.trim_start();
         ["- ", "* ", "+ ", "> ", "# ", "## ", "### "]
             .iter()
             .any(|marker| line.starts_with(marker))
@@ -301,11 +302,15 @@ pub(crate) fn pasted_code(pasted: &str) -> Option<String> {
                 !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit())
             })
     };
+    // A sentence, or a run of plain words such as "for now I'll wait".
     let prose = |line: &str| {
         let line = line.trim();
-        line.ends_with(['.', '?', '!'])
-            && line.split_whitespace().count() >= 6
-            && !line.starts_with(['/', '#', '*', '-'])
+        let words = line.split_whitespace().count();
+        (line.ends_with(['.', '?', '!']) && words >= 6 && !line.starts_with(['/', '#', '*', '-']))
+            || (words >= 5
+                && line
+                    .chars()
+                    .all(|c| c.is_alphabetic() || matches!(c, ' ' | '\'' | '’' | ',')))
     };
     if lines.iter().any(|line| markdown(line) || prose(line)) {
         return None;
@@ -318,8 +323,11 @@ pub(crate) fn pasted_code(pasted: &str) -> Option<String> {
     (shaped * 5 >= lines.len() * 3 && (indented || brackets)).then(|| format!("```\n{text}\n```"))
 }
 
-/// Whether one line looks like code: a comment, a leading keyword, a
-/// closing bracket or `;`, or an operator prose does not use.
+/// Whether one line looks like code: a comment, a call, a closing
+/// bracket or `;`, an operator prose does not use, a `key: value` line,
+/// or a leading keyword with a call, indentation or a code ending. A
+/// keyword alone is not enough, since "if", "for" and "let" open
+/// sentences too.
 fn code_line(line: &str) -> bool {
     const KEYWORDS: [&str; 34] = [
         "fn", "pub", "let", "const", "var", "def", "class", "import", "from", "return", "if",
@@ -327,18 +335,31 @@ fn code_line(line: &str) -> bool {
         "await", "package", "func", "#include", "public", "private", "static", "SELECT", "echo",
         "export", "try", "catch", "match",
     ];
+    let indented = line.starts_with([' ', '\t']);
     let line = line.trim();
+    let call = line
+        .char_indices()
+        .any(|(at, c)| c == '(' && line[..at].ends_with(|p: char| p.is_alphanumeric() || p == '_'));
+    let operator = ["=>", "->", "::", "==", "!=", "&&", "||", " = ", "</", "/>"]
+        .iter()
+        .any(|operator| line.contains(operator));
+    let shaped = line.starts_with("//")
+        || line.starts_with("/*")
+        || line.ends_with([';', '{', '}', '(', '[', ']'])
+        || (line.ends_with(')') && call)
+        || operator;
+    let key_value = line.split_once(':').is_some_and(|(key, value)| {
+        !key.is_empty()
+            && key
+                .chars()
+                .all(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '"'))
+            && (value.is_empty() || value.starts_with(' '))
+    });
     let keyword = KEYWORDS.iter().any(|keyword| {
         line.strip_prefix(keyword)
             .is_some_and(|rest| rest.is_empty() || rest.starts_with([' ', '(', '{', ':', '<']))
     });
-    keyword
-        || line.starts_with("//")
-        || line.starts_with("/*")
-        || line.ends_with([';', '{', '}', '(', ')', '[', ']', ','])
-        || ["=>", "->", "::", "==", "!=", "&&", "||", " = ", "</", "/>"]
-            .iter()
-            .any(|operator| line.contains(operator))
+    shaped || key_value || (keyword && (call || indented || line.ends_with([':', '{', ';'])))
 }
 
 /// Whether pasted code becomes a code block: the setting.
@@ -382,10 +403,13 @@ pub(crate) fn paste_code(
     fenced.push('\n');
     let plain = pasted.replace("\r\n", "\n");
     composer.update(cx, |composer, cx| {
+        composer
+            .input()
+            .update(cx, |input, cx| input.replace(plain, window, cx));
+        // Where the paste ended, as the input has it.
+        let end = composer.selection(cx).end;
         composer.input().update(cx, |input, cx| {
-            input.replace(plain.clone(), window, cx);
-            let start = selection.start;
-            input.set_selected_range(start..start + plain.len(), cx);
+            input.set_selected_range(selection.start..end, cx);
             input.replace(fenced, window, cx);
         });
     });
@@ -1092,6 +1116,18 @@ mod tests {
             pasted_code("```\nfn a() {}\nfn b() {}\nfn c() {}\n```"),
             None
         );
+        // Chat that only looks like code: smileys, an address, brackets,
+        // sentences that open with a keyword.
+        for chat in [
+            "ok :)\nsounds good,\nthanks :)",
+            "John Smith,\n12 Main St,\nSpringfield (IL)",
+            "Hi team\nthe deploy (v2) is done,\nplease check (thanks)",
+            "let me know (a) or (b)\nif so ping me\nfor now I'll wait",
+        ] {
+            assert_eq!(pasted_code(chat), None, "{chat}");
+        }
+        // YAML keeps its indentation in a block.
+        assert!(pasted_code("server:\n  host: example.com\n  port: 8065\n").is_some());
     }
 
     #[test]

@@ -115,7 +115,12 @@ fn a_middle_click_pops_a_channel_out(cx: &mut gpui_kit::TestAppContext) {
             .bounds()
             .center()
     });
+    // A release alone, from a press somewhere else, opens nothing.
     cx.simulate_mouse_move(center, None, Modifiers::none());
+    cx.simulate_mouse_up(center, MouseButton::Middle, Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(cx.update(|_, cx| cx.windows().len()), before);
+
     cx.simulate_mouse_down(center, MouseButton::Middle, Modifiers::none());
     cx.simulate_mouse_up(center, MouseButton::Middle, Modifiers::none());
     cx.run_until_parked();

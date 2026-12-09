@@ -36,11 +36,12 @@ fn collect_tables(blocks: &[Block], tables: &mut Vec<String>) {
                             .map(|cell| {
                                 let mut text = String::new();
                                 inlines_plain(cell, &mut text);
-                                text.split(['\t', '\n', '\r'])
-                                    .collect::<Vec<_>>()
-                                    .join(" ")
-                                    .trim()
-                                    .to_string()
+                                spreadsheet_safe(
+                                    text.split(['\t', '\n', '\r'])
+                                        .collect::<Vec<_>>()
+                                        .join(" ")
+                                        .trim(),
+                                )
                             })
                             .collect::<Vec<_>>()
                             .join("\t")
@@ -56,6 +57,23 @@ fn collect_tables(blocks: &[Block], tables: &mut Vec<String>) {
             }
             _ => {}
         }
+    }
+}
+
+/// A cell a spreadsheet would run as a formula (`=`, `@`, or `+` and `-`
+/// before something other than a number) with a `'` in front, so it pastes
+/// as the text it is. Negative numbers stay numbers.
+fn spreadsheet_safe(cell: &str) -> String {
+    let mut chars = cell.chars();
+    let formula = match chars.next() {
+        Some('=' | '@') => true,
+        Some('+' | '-') => !chars.next().is_some_and(|c| c.is_ascii_digit() || c == '.'),
+        _ => false,
+    };
+    if formula {
+        format!("'{cell}")
+    } else {
+        cell.to_string()
     }
 }
 
@@ -177,5 +195,12 @@ mod tests {
             Some("Name\tScore\nAda\t10\nBob\t7\n\nA\nb")
         );
         assert_eq!(tables_tsv(&parse("no | table here")), None);
+        assert_eq!(
+            tables_tsv(&parse(
+                "| A | B |\n|---|---|\n| =SUM(1) | -3 |\n| -x | @me |"
+            ))
+            .as_deref(),
+            Some("A\tB\n'=SUM(1)\t-3\n'-x\t'@me")
+        );
     }
 }

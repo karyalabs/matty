@@ -738,6 +738,9 @@ pub struct SidebarView {
     row_menu: Entity<MenuState>,
     /// The Unreads filter is on: only rows that need reading show.
     unreads_only: bool,
+    /// The row the middle button went down on, so that only a full
+    /// middle click on one row pops it out.
+    middle_down: Option<SharedString>,
     /// A collapsed category hides its unread rows too (the setting, read
     /// each frame).
     collapse_unreads: bool,
@@ -875,6 +878,7 @@ impl SidebarView {
             rights: crate::teams::TeamRights::default(),
             row_menu,
             unreads_only: false,
+            middle_down: None,
             collapse_unreads: false,
             account: None,
             scroll: gpui_kit::ScrollHandle::new(),
@@ -2501,15 +2505,20 @@ impl SidebarView {
             // A middle click opens the channel in its own window, as it
             // opens a link in a new tab in a browser. Stopping it here keeps
             // Linux from also pasting the primary selection.
-            .on_mouse_down(
-                gpui_kit::MouseButton::Middle,
-                cx.listener(|_, _, _, cx| cx.stop_propagation()),
-            )
+            .on_mouse_down(gpui_kit::MouseButton::Middle, {
+                let id = row.id.clone();
+                cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.middle_down = Some(id.clone());
+                })
+            })
             .on_mouse_up(
                 gpui_kit::MouseButton::Middle,
-                cx.listener(move |_, _, _, cx| {
+                cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
-                    cx.emit(SidebarEvent::PopOut(pop_out_id.clone()));
+                    if this.middle_down.take().as_ref() == Some(&pop_out_id) {
+                        cx.emit(SidebarEvent::PopOut(pop_out_id.clone()));
+                    }
                 }),
             )
             .child(item)
