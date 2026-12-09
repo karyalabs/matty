@@ -24,6 +24,13 @@ drafts-cancel = Cancel
 drafts-delete-title = Delete draft
 drafts-delete-text = Are you sure you want to delete this draft to { $name }?
 drafts-delete-confirm = Yes, delete
+drafts-delete-all = Delete all
+drafts-delete-all-title = Delete all drafts
+drafts-delete-all-text = { $count ->
+    [one] Delete your draft? It can't be brought back.
+   *[other] Delete all { $count } drafts? They can't be brought back.
+}
+drafts-delete-all-confirm = Yes, delete all
 drafts-send-title = Send message now
 drafts-send-text = Are you sure you want to send this message to { $name }?
 drafts-send-confirm = Yes, send now
