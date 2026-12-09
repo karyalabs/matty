@@ -95,6 +95,7 @@ chan-unfollow-thread = Unfollow thread
 chan-follow-message = Follow message
 chan-unfollow-message = Unfollow message
 chan-mark-unread = Mark as unread
+chan-search-selection = Search for “{ $text }”
 chan-mark-read-to-here = Mark as read up to here
 chan-remind = Remind me
 # Remind me if nobody replies (#1525).

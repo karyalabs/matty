@@ -1062,7 +1062,7 @@ impl PostHost for RightPaneView {
             Some(RightPaneContent::Thread(thread)) => thread.root.id != post.id,
             _ => false,
         };
-        let items = Self::thread_items_for(
+        let mut items = Self::thread_items_for(
             &cx.entity().downgrade(),
             post,
             self.away,
@@ -1071,6 +1071,19 @@ impl PostHost for RightPaneView {
             self.menu_rights(),
             cx,
         );
+        let selected = gpui_kit::base::TextSelection::selected_text(window, cx);
+        if let Some((query, shown)) = crate::channel::selection_search(&selected) {
+            items.insert(
+                0,
+                MenuItem::new(
+                    "pane.menu.search-selection",
+                    t!("chan-search-selection", text = shown),
+                )
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    cx.emit(RightPaneEvent::Search(query.clone().into()))
+                })),
+            );
+        }
         self.open_menu(items, at, window, cx);
     }
 

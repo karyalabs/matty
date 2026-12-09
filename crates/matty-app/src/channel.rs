@@ -6027,10 +6027,24 @@ impl ChannelView {
         };
         self.menu_selection = gpui_kit::base::TextSelection::selected_text(window, cx);
         let delete_others = self.post_rights();
-        let items = match menu {
+        let mut items = match menu {
             PostMenu::More => Self::more_items_for(&post, self.away, delete_others, cx),
             PostMenu::Context => Self::context_items_for(&post, self.away, delete_others, cx),
         };
+        if let Some((query, shown)) = selection_search(&self.menu_selection) {
+            items.insert(
+                0,
+                MenuItem::new(
+                    "post.menu.search-selection",
+                    t!("chan-search-selection", text = shown),
+                )
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    cx.emit(ChannelEvent::Slash(crate::slash::Request::Search(
+                        query.clone(),
+                    )))
+                })),
+            );
+        }
         self.open_menu(items, at, window, cx);
     }
 
@@ -12172,6 +12186,66 @@ mod tests {
         });
         assert!(!open);
         assert!(focused, "focus is back in the transcript");
+    }
+}
+
+/// "Search for …" on a post's menu while words in it are selected
+/// (#1557): the query, as one line and a phrase when it has spaces, and
+/// a short form for the menu.
+pub(crate) fn selection_search(selected: &str) -> Option<(String, String)> {
+    const SHOWN: usize = 30;
+    const LONGEST: usize = 200;
+    let words: Vec<&str> = selected.split_whitespace().collect();
+    if words.is_empty() {
+        return None;
+    }
+    let text: String = words
+        .join(" ")
+        .chars()
+        .filter(|c| *c != '"')
+        .take(LONGEST)
+        .collect();
+    let text = text.trim().to_owned();
+    if text.is_empty() {
+        return None;
+    }
+    let shown = if text.chars().count() > SHOWN {
+        let cut: String = text.chars().take(SHOWN - 1).collect();
+        format!("{}…", cut.trim_end())
+    } else {
+        text.clone()
+    };
+    let query = if text.contains(' ') {
+        format!("\"{text}\"")
+    } else {
+        text
+    };
+    Some((query, shown))
+}
+
+#[cfg(test)]
+mod selection_search_tests {
+    use super::selection_search;
+
+    #[test]
+    fn a_selection_becomes_one_search() {
+        assert_eq!(selection_search("  \n "), None);
+        assert_eq!(
+            selection_search("deploy"),
+            Some(("deploy".to_owned(), "deploy".to_owned()))
+        );
+        assert_eq!(
+            selection_search("staging\nserver  \"down\""),
+            Some((
+                "\"staging server down\"".to_owned(),
+                "staging server down".to_owned()
+            ))
+        );
+        let long = "a".repeat(40);
+        let (query, shown) = selection_search(&long).unwrap();
+        assert_eq!(query, long);
+        assert_eq!(shown.chars().count(), 30);
+        assert!(shown.ends_with('…'));
     }
 }
 
