@@ -44,6 +44,16 @@ drafts-delete-all-text = { $count ->
    *[other] Delete all { $count } drafts? You can undo this for a few seconds.
 }
 drafts-delete-all-confirm = Yes, delete all
+drafts-delete-old = Delete old ({ $count })
+drafts-delete-old-title = Delete old drafts
+drafts-delete-old-text = { $count ->
+    [one] Delete the draft you haven't touched in { $days } days? Drafts with files are kept. You can undo this for a few seconds.
+   *[other] Delete the { $count } drafts you haven't touched in { $days } days? Drafts with files are kept. You can undo this for a few seconds.
+}
+drafts-delete-old-confirm = { $count ->
+    [one] Yes, delete it
+   *[other] Yes, delete them
+}
 drafts-send-title = Send message now
 drafts-send-text = Are you sure you want to send this message to { $name }?
 drafts-send-confirm = Yes, send now
