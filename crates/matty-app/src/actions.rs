@@ -58,6 +58,8 @@ gpui_kit::actions!(
         AllUnreads,
         /// Show saved messages. (Matty)
         SavedMessages,
+        /// Write a note to your own direct message without leaving. (Matty)
+        NoteToSelf,
         /// Pick files to upload to the current channel. (MM)
         UploadFiles,
         /// Edit your last message, from an empty composer. (MM)
@@ -707,6 +709,7 @@ pub fn bindings() -> Vec<Binding> {
             "cmd-shift-b",
             "ctrl-shift-b"
         ),
+        row!("Note to self", NoteToSelf, main, "cmd-alt-n", "ctrl-alt-n"),
         row!("Upload files", UploadFiles, main, "cmd-u", "ctrl-u"),
         row!("Bold", FormatBold, Some(COMPOSER), "cmd-b", "ctrl-b"),
         row!(
@@ -1283,7 +1286,7 @@ mod tests {
         names.sort_unstable();
         names.dedup();
         assert_eq!(names.len(), count, "an action appears in two rows");
-        assert_eq!(count, 60);
+        assert_eq!(count, 61);
     }
 
     #[test]

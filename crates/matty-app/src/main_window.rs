@@ -465,6 +465,8 @@ pub struct MainWindow {
     forward: Entity<crate::forward::ForwardView>,
     /// The private note editor a profile card opens (#1494).
     note_editor: Entity<crate::user_notes::NoteEditor>,
+    /// "Note to self" (#1534).
+    self_note: Entity<crate::self_note::SelfNote>,
     /// "Quarantine for Review": a reason and a comment for the content
     /// reviewers.
     flag: Entity<crate::flag::FlagView>,
@@ -1786,6 +1788,17 @@ impl MainWindow {
         )
         .detach();
         let note_editor = cx.new(|cx| crate::user_notes::NoteEditor::new(window, cx));
+        let self_note = cx.new(|cx| crate::self_note::SelfNote::new(window, cx));
+        cx.subscribe_in(
+            &self_note,
+            window,
+            |this, _, event: &crate::self_note::SelfNoteEvent, window, cx| match event {
+                crate::self_note::SelfNoteEvent::Send(text) => {
+                    this.send_self_note(text.clone(), window, cx)
+                }
+            },
+        )
+        .detach();
         let flag = cx.new(|cx| crate::flag::FlagView::new(window, cx));
         cx.subscribe(&flag, |this, _, event: &crate::flag::FlagEvent, cx| {
             this.flag_post(event, cx)
@@ -1978,6 +1991,7 @@ impl MainWindow {
             link_join: DialogHandle::new(false),
             forward,
             note_editor,
+            self_note,
             flag,
             burn_dialog: DialogHandle::new(false),
             mark_all_dialog: DialogHandle::new(false),
@@ -2841,6 +2855,64 @@ impl MainWindow {
         dialog("note", &handle, popup, window, cx)
     }
 
+    fn self_note_dialog(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let handle = self.self_note.read(cx).handle().clone();
+        let popup = dialog_popup("self-note.popup", crate::t!("self-note-title"), cx)
+            .child(self.self_note.clone());
+        dialog("self-note", &handle, popup, window, cx)
+    }
+
+    /// Posts a note to the user's own direct message and stays put
+    /// (#1534). Offline it stays in the dialog; with no such message in
+    /// the sidebar yet, that message opens with the note in its composer,
+    /// as Reply privately does, so nothing typed is lost.
+    fn send_self_note(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(live) = &self.live else {
+            return;
+        };
+        if self.connection == ConnectionState::Offline || live.is_offline() {
+            self.self_note.update(cx, |note, cx| {
+                note.hold(crate::self_note::Held::Offline, cx)
+            });
+            return;
+        }
+        let me: SharedString = live.my_id().to_string().into();
+        let Some(channel) = self.direct_channel(&me, cx) else {
+            self.self_note.update(cx, |note, cx| note.sent(window, cx));
+            cx.set_global(crate::channel::PrivateReply(Some((me.clone(), text))));
+            self.open_direct(me, window, cx);
+            return;
+        };
+        live.send(matty_sync::Command::SendPost {
+            pending_post_id: String::new(),
+            channel_id: channel.to_string(),
+            root_id: String::new(),
+            message: text,
+            file_ids: Vec::new(),
+            local_files: Vec::new(),
+            props: crate::embeds::send_props(true),
+            kind: String::new(),
+            priority: None,
+        });
+        self.self_note.update(cx, |note, cx| note.sent(window, cx));
+        let view = cx.weak_entity();
+        self.toasts.update(cx, |toasts, cx| {
+            toasts.push(
+                "self-note",
+                Notice::new(crate::t!("self-note-saved"))
+                    .action(crate::t!("self-note-open"), move |window, cx| {
+                        let channel = channel.clone();
+                        view.update(cx, |this, cx| {
+                            this.open_in_focused_pane(channel, window, cx)
+                        })
+                        .ok();
+                    })
+                    .timeout(std::time::Duration::from_secs(8)),
+                cx,
+            );
+        });
+    }
+
     fn forward_dialog(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let handle = self.forward.read(cx).handle().clone();
         let popup =
@@ -3632,6 +3704,13 @@ impl MainWindow {
             let stale = crate::saved_done::stale(&saved, cx);
             if !stale.is_empty() {
                 crate::saved_done::set(&stale, false, cx);
+            }
+            // So does a note on it (#1535), once the notes have loaded with
+            // the saved list.
+            if crate::saved_done::loaded(cx) {
+                for key in crate::user_notes::stale_saved(&saved, cx) {
+                    crate::user_notes::set(&key, "", cx);
+                }
             }
         }
         if let Some(listing) = update.listing
@@ -8415,6 +8494,15 @@ impl Render for MainWindow {
             .on_action(cx.listener(|this, _: &AllUnreads, _, cx| this.show_unreads(cx)))
             .on_action(cx.listener(|this, _: &SavedMessages, _, cx| this.show_saved(cx)))
             .on_action(
+                cx.listener(|this, _: &crate::actions::NoteToSelf, window, cx| {
+                    if let Some(live) = &this.live {
+                        let max = live.max_post_size();
+                        this.self_note
+                            .update(cx, |note, cx| note.open(max, window, cx));
+                    }
+                }),
+            )
+            .on_action(
                 cx.listener(|this, _: &DirectMessagesMenu, window, cx| {
                     this.new_message(window, cx)
                 }),
@@ -8493,6 +8581,7 @@ impl Render for MainWindow {
             .child(self.link_join_dialog(window, cx))
             .child(self.forward_dialog(window, cx))
             .child(self.note_dialog(window, cx))
+            .child(self.self_note_dialog(window, cx))
             .child(self.flag_dialog(window, cx))
             .child(self.burn_dialog(window, cx))
             .child(self.mark_all_dialog(window, cx))

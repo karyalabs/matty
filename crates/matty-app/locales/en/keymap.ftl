@@ -25,6 +25,7 @@ keymap-expand-right-pane = Expand right pane
 keymap-recent-mentions = Recent mentions
 keymap-all-unreads = All unreads
 keymap-saved-messages = Saved messages
+keymap-note-to-self = Note to self
 keymap-upload-files = Upload files
 keymap-bold = Bold
 keymap-preview-message = Preview message

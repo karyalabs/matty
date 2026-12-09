@@ -5,7 +5,8 @@
 //! the note as value), synced to their other Matty windows and devices.
 //!
 //! Notes on channels (#1526) work the same way, in [`CHANNEL_CATEGORY`]
-//! by channel id, and are kept here under [`channel_key`].
+//! by channel id, and are kept here under [`channel_key`]; so do notes
+//! on saved messages (#1535), in [`SAVED_CATEGORY`] under [`saved_key`].
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -36,6 +37,43 @@ const CHANNEL_PREFIX: &str = "channel:";
 /// The key of the note on `channel_id`, for [`note`], [`edit`] and [`set`].
 pub fn channel_key(channel_id: &str) -> String {
     format!("{CHANNEL_PREFIX}{channel_id}")
+}
+
+/// The preference category that holds the notes on saved messages.
+pub const SAVED_CATEGORY: &str = "matty_saved_notes";
+
+/// How a saved message's note is keyed among the notes.
+const SAVED_PREFIX: &str = "saved:";
+
+/// The key of the note on the saved message `post_id`.
+pub fn saved_key(post_id: &str) -> String {
+    format!("{SAVED_PREFIX}{post_id}")
+}
+
+/// What a note is about, from its key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind {
+    Person,
+    Channel,
+    Saved,
+}
+
+/// Each kind's key prefix and preference category.
+const KINDS: [(Kind, &str, &str); 3] = [
+    (Kind::Channel, CHANNEL_PREFIX, CHANNEL_CATEGORY),
+    (Kind::Saved, SAVED_PREFIX, SAVED_CATEGORY),
+    (Kind::Person, "", CATEGORY),
+];
+
+/// A key's kind, preference category and preference name.
+fn split(key: &str) -> (Kind, &'static str, &str) {
+    KINDS
+        .iter()
+        .find_map(|(kind, prefix, category)| {
+            key.strip_prefix(prefix)
+                .map(|name| (*kind, *category, name))
+        })
+        .unwrap_or((Kind::Person, CATEGORY, key))
 }
 
 /// At most this many characters in a note.
@@ -74,21 +112,19 @@ pub fn from_preferences(preferences: &[Preference]) -> HashMap<String, String> {
     preferences
         .iter()
         .filter(|p| !p.value.trim().is_empty())
-        .filter_map(|p| match p.category.as_str() {
-            CATEGORY => Some((p.name.clone(), p.value.clone())),
-            CHANNEL_CATEGORY => Some((channel_key(&p.name), p.value.clone())),
-            _ => None,
+        .filter_map(|p| {
+            KINDS
+                .iter()
+                .find(|(_, _, category)| p.category == *category)
+                .map(|(_, prefix, _)| (format!("{prefix}{}", p.name), p.value.clone()))
         })
         .collect()
 }
 
-/// The preference that holds `note` under `key`: a person's id, or a
-/// [`channel_key`].
+/// The preference that holds `note` under `key`: a person's id, a
+/// [`channel_key`] or a [`saved_key`].
 pub fn preference(key: &str, note: &str) -> Preference {
-    let (category, name) = match key.strip_prefix(CHANNEL_PREFIX) {
-        Some(channel_id) => (CHANNEL_CATEGORY, channel_id),
-        None => (CATEGORY, key),
-    };
+    let (_, category, name) = split(key);
     Preference {
         user_id: String::new(),
         category: category.to_string(),
@@ -129,6 +165,22 @@ pub fn edit(user_id: SharedString, name: SharedString, window: &mut Window, cx: 
     if let Some(edit) = cx.try_global::<UserNotes>().and_then(|n| n.edit.clone()) {
         edit(user_id, name, window, cx);
     }
+}
+
+/// The keys of notes on messages no longer saved, which unsaving leaves
+/// behind.
+pub fn stale_saved(saved: &std::collections::HashSet<String>, cx: &App) -> Vec<String> {
+    cx.try_global::<UserNotes>().map_or_else(Vec::new, |notes| {
+        notes
+            .notes
+            .keys()
+            .filter(|key| {
+                key.strip_prefix(SAVED_PREFIX)
+                    .is_some_and(|post_id| !saved.contains(post_id))
+            })
+            .cloned()
+            .collect()
+    })
 }
 
 /// Keeps `note` about `user_id`, or deletes it when empty, at once here
@@ -198,10 +250,10 @@ impl NoteEditor {
         cx: &mut Context<Self>,
     ) {
         let current = note(&user_id, cx).unwrap_or_default();
-        let placeholder = if user_id.starts_with(CHANNEL_PREFIX) {
-            t!("note-placeholder-channel")
-        } else {
-            t!("note-placeholder")
+        let placeholder = match split(&user_id).0 {
+            Kind::Channel => t!("note-placeholder-channel"),
+            Kind::Saved => t!("note-placeholder-saved"),
+            Kind::Person => t!("note-placeholder"),
         };
         self.person = Some((user_id, name));
         self.input.update(cx, |input, cx| {
@@ -239,19 +291,19 @@ impl Render for NoteEditor {
             .as_ref()
             .map(|(_, name)| name.to_string())
             .unwrap_or_default();
-        let on_channel = self
+        let kind = self
             .person
             .as_ref()
-            .is_some_and(|(key, _)| key.starts_with(CHANNEL_PREFIX));
+            .map_or(Kind::Person, |(key, _)| split(key).0);
         let length = self.input.read(cx).value().chars().count();
         div()
             .flex()
             .flex_col()
             .gap(theme.space(2.))
-            .child(dialog_title("note.title", cx).child(if on_channel {
-                t!("note-title-channel", name = name)
-            } else {
-                t!("note-title", name = name)
+            .child(dialog_title("note.title", cx).child(match kind {
+                Kind::Channel => t!("note-title-channel", name = name),
+                Kind::Saved => t!("note-title-saved", name = name),
+                Kind::Person => t!("note-title", name = name),
             }))
             .child(dialog_description("note.description", cx).child(t!("note-description")))
             .child(Input::new(&self.input).aria_label(t!("note-label")))
@@ -320,5 +372,12 @@ mod tests {
         let notes = from_preferences(&[saved, preference("c1", "A person called c1")]);
         assert_eq!(notes[&channel_key("c1")], "Runbook is pinned");
         assert_eq!(notes["c1"], "A person called c1");
+        let on_saved = preference(&saved_key("p1"), "Reply after the review");
+        assert_eq!(on_saved.category, SAVED_CATEGORY);
+        assert_eq!(on_saved.name, "p1");
+        assert_eq!(
+            from_preferences(&[on_saved])[&saved_key("p1")],
+            "Reply after the review"
+        );
     }
 }

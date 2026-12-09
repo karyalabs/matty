@@ -1151,6 +1151,13 @@ impl Live {
         self.uploads.insert(id.to_owned(), job);
     }
 
+    /// The server's longest post, or Mattermost's default until its
+    /// config arrives.
+    pub fn max_post_size(&self) -> usize {
+        self.max_post_size
+            .unwrap_or(crate::channel::DEFAULT_MAX_POST_SIZE)
+    }
+
     /// Whether sync is offline, so a new tray file waits on this computer
     /// instead of failing to upload (#194).
     pub fn is_offline(&self) -> bool {

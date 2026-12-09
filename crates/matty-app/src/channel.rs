@@ -7,7 +7,8 @@ pub(crate) mod format_bar;
 mod jump_date;
 mod outgoing;
 pub(crate) use outgoing::{
-    CheckTexts, check_dialog, mentions_attachment, mentions_secret, substituted, substitution,
+    CheckTexts, check_dialog, mentions_attachment, mentions_secret, repeats_recent, substituted,
+    substitution,
 };
 mod slash;
 
@@ -2290,6 +2291,9 @@ pub struct ChannelView {
     /// Asks before a message that mentions an attachment goes without one
     /// (#1492), holding it in `held_send`.
     no_attachment: DialogHandle,
+    /// Asks before the same message goes twice in a row (#1537), holding
+    /// it in `held_send`.
+    duplicate: DialogHandle,
     /// Asks before a message that looks like it holds a secret goes
     /// (#1504), holding it in `held_send`, or the time it was to be
     /// scheduled for in `held_schedule`.
@@ -3040,6 +3044,7 @@ impl ChannelView {
             leave: DialogHandle::new(false),
             channel_wide: DialogHandle::new(false),
             no_attachment: DialogHandle::new(false),
+            duplicate: DialogHandle::new(false),
             secret_check: DialogHandle::new(false),
             held_schedule: None,
             file_rename,
@@ -5118,9 +5123,32 @@ impl ChannelView {
         self.send_checked(text, window, cx);
     }
 
-    /// Sends past the attachment check: the other questions, then the
-    /// message.
+    /// Sends past the attachment check: the duplicate check (#1537), the
+    /// other questions, then the message.
     fn send_checked(&mut self, text: SharedString, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tray.is_empty()
+            && SettingsStore::global(cx).read(cx).get().duplicate_check
+            && outgoing::repeats_recent(
+                self.model.iter().flat_map(|model| model.posts.iter()),
+                &text,
+                jiff::Timestamp::now().as_millisecond(),
+            )
+        {
+            self.held_send = Some(text);
+            self.duplicate.open(window, cx);
+            return;
+        }
+        self.send_past_duplicate(text, window, cx);
+    }
+
+    /// Sends past the duplicate check: the other questions, then the
+    /// message.
+    fn send_past_duplicate(
+        &mut self,
+        text: SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(ask) = self.asks_persistent(&text, cx) {
             self.held_send = Some(text);
             self.persistent_ask = Some(ask);
@@ -9122,6 +9150,7 @@ impl Render for ChannelView {
             .child(self.leave_dialog(window, cx))
             .child(self.channel_wide_dialog(window, cx))
             .child(self.no_attachment_dialog(window, cx))
+            .child(self.duplicate_dialog(window, cx))
             .child(self.secret_dialog(window, cx))
             .child({
                 let handle = self.file_rename.read(cx).handle().clone();
@@ -10399,6 +10428,47 @@ mod tests {
             reaction(3, false, &[]).summary(),
             "3 others reacted with :+1:"
         );
+    }
+
+    #[test]
+    fn a_repeat_is_caught_only_while_fresh() {
+        let now = 1_000_000;
+        let mine = |body: &str, status: PostStatus, created_ms: i64| Post {
+            body: body.to_string().into(),
+            mine: true,
+            status,
+            created_ms,
+            ..post("p", "Today")
+        };
+        let text = "Deploying now, hold merges";
+        let sent = |ms| [mine(text, PostStatus::Sent, ms)];
+        assert!(repeats_recent(&sent(now - 5_000), text, now));
+        assert!(repeats_recent(
+            &sent(now - 5_000),
+            "  Deploying now, hold merges ",
+            now
+        ));
+        assert!(!repeats_recent(&sent(now - 60_000), text, now));
+        assert!(repeats_recent(
+            &[mine(text, PostStatus::Pending, 0)],
+            text,
+            now
+        ));
+        assert!(!repeats_recent(
+            &[mine(text, PostStatus::Failed, 0)],
+            text,
+            now
+        ));
+        assert!(!repeats_recent(
+            &[mine("ok", PostStatus::Sent, now)],
+            "ok",
+            now
+        ));
+        let theirs = Post {
+            mine: false,
+            ..mine(text, PostStatus::Sent, now)
+        };
+        assert!(!repeats_recent(&[theirs], text, now));
     }
 
     fn post(id: &str, day: &str) -> Post {

@@ -452,6 +452,8 @@ pub struct Settings {
     /// Asks before a message that mentions an attachment goes without
     /// one (#1492).
     pub attachment_check: bool,
+    /// Asks before the same message goes twice in a row (#1537).
+    pub duplicate_check: bool,
     /// Pasted links lose their tracking parameters (#1505).
     pub clean_links: bool,
     /// Issue keys such as `PROJ-123` that show as links (#1507).
@@ -626,6 +628,7 @@ impl Default for Settings {
             format_bar: false,
             undo_send: 0,
             attachment_check: true,
+            duplicate_check: true,
             clean_links: true,
             link_rules: Vec::new(),
             preview_muted_sites: Vec::new(),

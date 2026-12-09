@@ -3,7 +3,7 @@
 
 use gpui_kit::{AnyElement, AppContext as _, Context, Entity, SharedString, Window};
 
-use super::{ChannelEvent, ChannelView};
+use super::{ChannelEvent, ChannelView, Post, PostStatus};
 use crate::attachments::{PostFile, SendGate};
 use crate::priority::{Choice, Features};
 use crate::scheduled::{ScheduleDialog, ScheduleDialogEvent};
@@ -385,6 +385,16 @@ impl CheckTexts {
         }
     }
 
+    pub(crate) fn duplicate() -> Self {
+        use crate::t;
+        Self {
+            title: t!("chan-duplicate-title"),
+            description: t!("chan-duplicate-description"),
+            back: t!("chan-no-file-back"),
+            send: t!("chan-duplicate-send"),
+        }
+    }
+
     pub(crate) fn secret() -> Self {
         use crate::t;
         Self {
@@ -394,6 +404,35 @@ impl CheckTexts {
             send: t!("chan-no-file-send"),
         }
     }
+}
+
+/// How long a message counts as just sent, for the duplicate check.
+const REPEAT_WINDOW_MS: i64 = 30_000;
+
+/// Whether `text` repeats one of the user's own messages among `posts`
+/// sent in the last half minute, or still sending (#1537). Short answers
+/// such as "ok" or "+1" are often sent twice on purpose.
+pub(crate) fn repeats_recent<'a>(
+    posts: impl IntoIterator<Item = &'a Post>,
+    text: &str,
+    now_ms: i64,
+) -> bool {
+    let text = text.trim();
+    if text.chars().count() < 4 {
+        return false;
+    }
+    posts.into_iter().any(|post| {
+        post.mine
+            && post.body.trim() == text
+            && match post.status {
+                PostStatus::Pending => true,
+                PostStatus::Sent => {
+                    post.created_ms > 0 && now_ms - post.created_ms < REPEAT_WINDOW_MS
+                }
+                // A failed one never arrived: Retry is the way to send it.
+                PostStatus::Failed | PostStatus::Ephemeral => false,
+            }
+    })
 }
 
 /// The dialog for a question asked before a message goes; the caller
@@ -716,6 +755,32 @@ impl ChannelView {
             view.update(cx, |this, cx| {
                 if let Some(text) = this.held_send.take() {
                     this.send_checked(text, window, cx);
+                }
+            })
+            .ok();
+            true
+        })
+    }
+
+    /// "You just sent this" (#1537): sends past it to the other
+    /// questions.
+    pub(super) fn duplicate_dialog(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl gpui_kit::IntoElement + use<> {
+        let view = cx.entity().downgrade();
+        check_dialog(
+            "channel.duplicate",
+            &self.duplicate,
+            CheckTexts::duplicate(),
+            window,
+            cx,
+        )
+        .on_ok(move |_, window, cx| {
+            view.update(cx, |this, cx| {
+                if let Some(text) = this.held_send.take() {
+                    this.send_past_duplicate(text, window, cx);
                 }
             })
             .ok();

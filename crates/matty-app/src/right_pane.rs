@@ -902,6 +902,8 @@ pub struct RightPaneView {
     discarding: Option<SharedString>,
     /// "Send without a file?" (#1492) and the reply it holds.
     no_attachment: DialogHandle,
+    /// "You just sent this" before a repeated reply (#1537).
+    duplicate: DialogHandle,
     held_reply: Option<SharedString>,
     /// "This looks like a secret" (#1504), holding `held_reply`.
     secret_check: DialogHandle,
@@ -1690,6 +1692,7 @@ impl RightPaneView {
             discard: DialogHandle::new(false),
             discarding: None,
             no_attachment: DialogHandle::new(false),
+            duplicate: DialogHandle::new(false),
             secret_check: DialogHandle::new(false),
             held_reply: None,
             file_rename,
@@ -2078,8 +2081,30 @@ impl RightPaneView {
         self.reply_checked(text, window, cx);
     }
 
-    /// Sends a reply past the attachment check.
+    /// Sends a reply past the attachment check: the duplicate check
+    /// (#1537), then the reply.
     fn reply_checked(&mut self, text: SharedString, window: &mut Window, cx: &mut Context<Self>) {
+        let repeats = match &self.content {
+            Some(RightPaneContent::Thread(thread)) => crate::channel::repeats_recent(
+                std::iter::once(&thread.root).chain(thread.replies.iter()),
+                &text,
+                jiff::Timestamp::now().as_millisecond(),
+            ),
+            _ => false,
+        };
+        if repeats
+            && self.tray.is_empty()
+            && SettingsStore::global(cx).read(cx).get().duplicate_check
+        {
+            self.held_reply = Some(text);
+            self.duplicate.open(window, cx);
+            return;
+        }
+        self.reply_unchecked(text, window, cx);
+    }
+
+    /// Sends a reply past every check.
+    fn reply_unchecked(&mut self, text: SharedString, window: &mut Window, cx: &mut Context<Self>) {
         let body: SharedString = text.trim().to_string().into();
         if self.thread_mut().is_none() {
             return;
@@ -5387,7 +5412,13 @@ impl RightPaneView {
                         &made
                     }
                 };
-                listed_matches(text, &query)
+                // A saved message's note counts as its text (#1535).
+                match crate::user_notes::note(&crate::user_notes::saved_key(&item.post.id), cx) {
+                    Some(note) => {
+                        listed_matches(&format!("{text} {}", note.to_lowercase()), &query)
+                    }
+                    None => listed_matches(text, &query),
+                }
             })
             .cloned()
             .collect();
@@ -5434,8 +5465,29 @@ impl RightPaneView {
                 let channel = item.channel_name.to_string();
                 let (jump_channel, jump_post) = (item.channel_id.clone(), item.post.id.clone());
                 let jump_view = view.clone();
-                let mark = (id == "right-pane.saved" && crate::saved_done::editable(cx))
+                let saved = id == "right-pane.saved";
+                let mark = (saved && crate::saved_done::editable(cx))
                     .then(|| Self::saved_mark(id, &item.post.id, cx));
+                let note_key = crate::user_notes::saved_key(&item.post.id);
+                let note = saved
+                    .then(|| crate::user_notes::note(&note_key, cx))
+                    .flatten();
+                let note_button = (saved && crate::user_notes::editable(cx)).then(|| {
+                    let (key, author) = (note_key.clone(), item.post.author.clone());
+                    Button::new(gpui_kit::ElementId::Name(
+                        format!("{id}.{}.note", item.post.id).into(),
+                    ))
+                    .variant(ButtonVariant::Link)
+                    .size(ButtonSize::Xs)
+                    .label(if note.is_some() {
+                        t!("pane-saved-note-edit")
+                    } else {
+                        t!("pane-saved-note-add")
+                    })
+                    .on_click(move |_, window, cx| {
+                        crate::user_notes::edit(key.clone().into(), author.clone(), window, cx)
+                    })
+                });
                 div()
                     .pb(theme.space(2.))
                     .mb(theme.space(2.))
@@ -5448,8 +5500,12 @@ impl RightPaneView {
                             .flex()
                             .items_center()
                             .justify_between()
+                            .gap(theme.space(2.))
                             .child(
                                 div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
                                     .type_style(style::META, &theme)
                                     .text_color(theme.colors.muted_foreground)
                                     .child(if channel.is_empty() {
@@ -5462,7 +5518,9 @@ impl RightPaneView {
                                 div()
                                     .flex()
                                     .items_center()
+                                    .flex_shrink_0()
                                     .gap(theme.space(3.))
+                                    .children(note_button)
                                     .children(mark)
                                     .child(
                                         Button::new(gpui_kit::ElementId::Name(
@@ -5483,6 +5541,22 @@ impl RightPaneView {
                                     ),
                             ),
                     )
+                    .children(note.map(|note| {
+                        div()
+                            .mx(theme.space(4.))
+                            .mb(theme.space(1.))
+                            .flex()
+                            .items_center()
+                            .gap(theme.space(1.5))
+                            .type_style(style::META, &theme)
+                            .text_color(theme.colors.muted_foreground)
+                            .child(
+                                lucide(LucideIcon::StickyNote)
+                                    .size(scaled(&theme, metrics::ICON_TINY))
+                                    .text_color(theme.colors.muted_foreground),
+                            )
+                            .child(div().min_w_0().child(note))
+                    }))
                     .child(Self::post_row(
                         &view,
                         &Post {
@@ -6903,6 +6977,31 @@ impl RightPaneView {
         })
     }
 
+    /// "You just sent this" before a repeated reply (#1537).
+    fn duplicate_dialog(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let view = cx.entity().downgrade();
+        crate::channel::check_dialog(
+            "pane.duplicate",
+            &self.duplicate,
+            crate::channel::CheckTexts::duplicate(),
+            window,
+            cx,
+        )
+        .on_ok(move |_, window, cx| {
+            view.update(cx, |this, cx| {
+                if let Some(text) = this.held_reply.take() {
+                    this.reply_unchecked(text, window, cx);
+                }
+            })
+            .ok();
+            true
+        })
+    }
+
     /// "This looks like a secret" before a reply (#1504).
     fn secret_dialog(
         &self,
@@ -7018,6 +7117,7 @@ impl Render for RightPaneView {
             .child(self.lightbox(window, cx))
             .child(self.leave_dialog(window, cx))
             .child(self.no_attachment_dialog(window, cx))
+            .child(self.duplicate_dialog(window, cx))
             .child(self.secret_dialog(window, cx))
             .child({
                 let handle = self.file_rename.read(cx).handle().clone();
@@ -7335,7 +7435,11 @@ impl crate::find_bar::FindHost for RightPaneView {
     }
 
     /// The thread's posts the reader can read, root first.
-    fn find_matches(&self, query: &str) -> Vec<SharedString> {
+    fn find_matches(
+        &self,
+        query: &str,
+        options: crate::find_bar::FindOptions,
+    ) -> Vec<SharedString> {
         let Some(RightPaneContent::Thread(thread)) = &self.content else {
             return Vec::new();
         };
@@ -7352,6 +7456,7 @@ impl crate::find_bar::FindHost for RightPaneView {
                 .collect::<Vec<_>>()
                 .into_iter(),
             query,
+            options,
         )
     }
 
