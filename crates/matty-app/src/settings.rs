@@ -397,6 +397,8 @@ pub struct Settings {
     /// Asks before a message that mentions an attachment goes without
     /// one (#1492).
     pub attachment_check: bool,
+    /// Pasted links lose their tracking parameters (#1505).
+    pub clean_links: bool,
     /// Asks before a message that looks like it holds a key or token
     /// goes (#1504).
     pub secret_check: bool,
@@ -556,6 +558,7 @@ impl Default for Settings {
             format_bar: false,
             undo_send: 0,
             attachment_check: true,
+            clean_links: true,
             secret_check: true,
             check_spelling: true,
             spelling_language: None,

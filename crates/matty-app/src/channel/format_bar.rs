@@ -77,6 +77,103 @@ pub(crate) fn paste_link(selected: &str, pasted: &str) -> Option<String> {
     ))
 }
 
+/// Query keys that only track where a link was clicked (#1505): dropped
+/// from a pasted address, as Firefox's "Copy clean link" does.
+const TRACKING_KEYS: &[&str] = &[
+    "fbclid",
+    "gclid",
+    "dclid",
+    "gbraid",
+    "wbraid",
+    "msclkid",
+    "yclid",
+    "mc_eid",
+    "mc_cid",
+    "igshid",
+    "_hsenc",
+    "_hsmi",
+    "mkt_tok",
+    "oly_enc_id",
+    "oly_anon_id",
+    "vero_id",
+    "rb_clickid",
+];
+
+/// `pasted` without its tracking parameters (#1505), when it is one web
+/// address that has some: `utm_*` and [`TRACKING_KEYS`]. Everything else,
+/// the order of what stays and the fragment, is kept as it was.
+pub(crate) fn clean_link(pasted: &str) -> Option<String> {
+    let url = pasted.trim();
+    if !(url.starts_with("https://") || url.starts_with("http://"))
+        || url.contains(char::is_whitespace)
+    {
+        return None;
+    }
+    let (rest, fragment) = match url.split_once('#') {
+        Some((rest, fragment)) => (rest, Some(fragment)),
+        None => (url, None),
+    };
+    let (base, query) = rest.split_once('?')?;
+    let tracking = |pair: &&str| {
+        let key = pair.split('=').next().unwrap_or_default();
+        let key = key.to_ascii_lowercase();
+        key.starts_with("utm_") || TRACKING_KEYS.contains(&key.as_str())
+    };
+    let pairs: Vec<&str> = query.split('&').collect();
+    let kept: Vec<&str> = pairs
+        .iter()
+        .filter(|pair| !tracking(pair))
+        .copied()
+        .collect();
+    if kept.len() == pairs.len() {
+        return None;
+    }
+    let mut clean = base.to_string();
+    if !kept.is_empty() {
+        clean.push('?');
+        clean.push_str(&kept.join("&"));
+    }
+    if let Some(fragment) = fragment {
+        clean.push('#');
+        clean.push_str(fragment);
+    }
+    Some(clean)
+}
+
+/// Whether pasted links lose their tracking parameters: the setting.
+fn cleans_links(cx: &App) -> bool {
+    SettingsStore::try_global(cx).is_none_or(|store| store.read(cx).get().clean_links)
+}
+
+/// Pastes a web address without its tracking parameters (see
+/// [`clean_link`]), except inside code; `false` leaves the paste to the
+/// composer.
+pub(crate) fn paste_clean_link(
+    composer: &Entity<ComposerState>,
+    item: &gpui_kit::ClipboardItem,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    if !cleans_links(cx) {
+        return false;
+    }
+    let Some(clean) = item.text().as_deref().and_then(clean_link) else {
+        return false;
+    };
+    let (value, at) = composer.read_with(cx, |composer, cx| {
+        (composer.value(cx).to_string(), composer.selection(cx).start)
+    });
+    if in_code(&value, at) {
+        return false;
+    }
+    composer.update(cx, |composer, cx| {
+        composer
+            .input()
+            .update(cx, |input, cx| input.replace(clean, window, cx));
+    });
+    true
+}
+
 /// Pastes a web address over the composer's selected text as a link to it
 /// (see [`paste_link`]); `false` leaves the paste to the composer.
 pub(crate) fn paste_link_over_selection(
@@ -85,9 +182,14 @@ pub(crate) fn paste_link_over_selection(
     window: &mut Window,
     cx: &mut App,
 ) -> bool {
-    let Some(pasted) = item.text() else {
+    let Some(mut pasted) = item.text() else {
         return false;
     };
+    if cleans_links(cx)
+        && let Some(clean) = clean_link(&pasted)
+    {
+        pasted = clean;
+    }
     composer.update(cx, |composer, cx| {
         let selection = composer.selection(cx);
         if selection.is_empty() {
@@ -640,6 +742,24 @@ pub(crate) fn toggle_format_bar(cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn clean_link_drops_only_tracking_keys() {
+        use super::clean_link;
+        assert_eq!(
+            clean_link("https://example.com/a?id=4&utm_source=x&UTM_Medium=y&fbclid=z#top")
+                .as_deref(),
+            Some("https://example.com/a?id=4#top")
+        );
+        assert_eq!(
+            clean_link(" https://example.com/?utm_campaign=spring ").as_deref(),
+            Some("https://example.com/")
+        );
+        assert_eq!(clean_link("https://example.com/?id=4&q=utm_source"), None);
+        assert_eq!(clean_link("https://example.com/#utm_source=x"), None);
+        assert_eq!(clean_link("see https://example.com/?utm_source=x"), None);
+        assert_eq!(clean_link("ftp://example.com/?utm_source=x"), None);
+    }
+
     use super::*;
 
     #[test]

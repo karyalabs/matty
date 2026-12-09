@@ -1385,7 +1385,10 @@ impl RightPaneView {
                 if let Some(composer) = paste.upgrade().map(|view| view.read(cx).composer.clone())
                     && (crate::channel::format_bar::paste_link_over_selection(
                         &composer, item, window, cx,
-                    ) || crate::channel::format_bar::paste_table(&composer, item, window, cx))
+                    ) || crate::channel::format_bar::paste_table(&composer, item, window, cx)
+                        || crate::channel::format_bar::paste_clean_link(
+                            &composer, item, window, cx,
+                        ))
                 {
                     return true;
                 }

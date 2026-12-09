@@ -2046,6 +2046,16 @@ impl MainWindow {
                     )),
             )
             .row(
+                Row::new("preferences.clean-links", t!("prefs-clean-links"))
+                    .description(t!("prefs-clean-links-detail"))
+                    .control(self.local_switch(
+                        "preferences.clean-links.switch",
+                        t!("prefs-clean-links"),
+                        settings.clean_links,
+                        |s, v| s.clean_links = v,
+                    )),
+            )
+            .row(
                 Row::new("preferences.secret-check", t!("prefs-secret-check"))
                     .description(t!("prefs-secret-check-detail"))
                     .control(self.local_switch(
