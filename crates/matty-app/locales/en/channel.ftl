@@ -271,7 +271,7 @@ chan-empty-direct = Messages here stay between the two of you.
 chan-empty-group = Messages here stay within this group.
 chan-empty-channel = Nothing has been posted yet. Say hello, or set a purpose so people know what belongs here.
 chan-no-channel = No channel open
-chan-no-channel-detail = Pick a channel or a conversation in the sidebar.
+chan-no-channel-detail = Pick a channel in the sidebar, or press { $keys } to jump to any channel or person.
 chan-not-connected = Not connected yet
 chan-not-connected-detail = Your channels appear here once Matty is connected to a Mattermost server.
 

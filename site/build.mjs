@@ -9,6 +9,7 @@
 import { cp, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { page as guidePage, pages as guidePages } from "./guide.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 // The site is karyalabs.dev/matty/, so its files are in dist/matty; only
@@ -107,9 +108,18 @@ const values = {
 };
 for (const [kind, file] of Object.entries(release.files)) values[`SIZE_${kind}`] = mb(file.size);
 
+// The user guide, site/guide/*.md, as /matty/guide/<page>/.
+const guide = await guidePages(join(here, "guide"));
+const htmlFiles = (await readdir(dist)).filter((name) => name.endsWith(".html"));
+for (const entry of guide) {
+  const file = join("guide", entry.slug, "index.html");
+  await mkdir(join(dist, "guide", entry.slug), { recursive: true });
+  await writeFile(join(dist, file), guidePage(entry, guide));
+  htmlFiles.push(file);
+}
+
 const images = new Set(["og.png"]);
-for (const name of await readdir(dist)) {
-  if (!name.endsWith(".html")) continue;
+for (const name of htmlFiles) {
   let html = await readFile(join(dist, name), "utf8");
   html = html.replace(/\{\{(\w+)\}\}/g, (all, key) => {
     if (!(key in values)) throw new Error(`${name}: nothing fills ${all}`);
@@ -124,4 +134,4 @@ for (const name of images) {
   const target = name === "og.png" ? join(dist, name) : join(dist, "img", name);
   await writeFile(target, await image(name));
 }
-console.log(`Built site/dist for ${release.tag} with ${images.size} images`);
+console.log(`Built site/dist for ${release.tag} with ${guide.length} guide pages and ${images.size} images`);

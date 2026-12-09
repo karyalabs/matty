@@ -43,7 +43,7 @@ pane-older-retry = Retry
 pane-older-loading = Loading older replies
 pane-older-loading-text = Loading older replies…
 pane-no-thread = No thread open
-pane-no-thread-detail = Hover a message and choose Reply in thread to follow it here.
+pane-no-thread-detail = Hover a message and choose Reply in thread, or select it and press R, to follow it here.
 pane-discard-place = the channel
 
 ## A message's menu and hover toolbar

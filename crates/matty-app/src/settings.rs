@@ -441,6 +441,9 @@ pub struct Settings {
     /// user ticks "Don't ask me again".
     #[serde(default = "yes")]
     pub ask_mark_all_read: bool,
+    /// Welcome to Matty has been shown on this computer.
+    #[serde(default)]
+    pub welcome_seen: bool,
     /// An unread channel opens at its newest message rather than at the
     /// "New messages" line: the account's
     /// `advanced_settings/unread_scroll_position` is `start_from_newest`.
@@ -554,6 +557,7 @@ impl Default for Settings {
             avatar_status: true,
             colorize_names: true,
             ask_mark_all_read: true,
+            welcome_seen: false,
             open_at_newest: false,
             click_to_reply: true,
             centered: false,

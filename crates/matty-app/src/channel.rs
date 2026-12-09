@@ -7992,7 +7992,11 @@ impl ChannelView {
 /// server's sidebar is up, else that Matty is not connected yet.
 fn empty_text(connected: bool) -> (SharedString, SharedString) {
     if connected {
-        (t!("chan-no-channel"), t!("chan-no-channel-detail"))
+        let keys = actions::shortcut_for("Quick switcher").unwrap_or_default(); // i18n-ignore: keymap row label
+        (
+            t!("chan-no-channel"),
+            t!("chan-no-channel-detail", keys = keys.to_string()),
+        )
     } else {
         (t!("chan-not-connected"), t!("chan-not-connected-detail"))
     }

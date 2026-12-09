@@ -108,6 +108,7 @@ mod web_route;
 #[cfg(target_family = "wasm")]
 pub mod web_storage;
 pub mod webhooks;
+pub mod welcome;
 mod when;
 
 use gpui_icons::LucideAssetSource;
@@ -313,6 +314,7 @@ fn launch(links: async_channel::Receiver<String>, cx: &mut App) {
     follow_close_to_tray(&settings, cx);
     actions::bind(cx);
     report::init(cx);
+    welcome::init(cx);
     #[cfg(not(target_family = "wasm"))]
     menu::init(cx);
     open_main_window(cx);
