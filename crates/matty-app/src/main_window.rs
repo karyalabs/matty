@@ -8796,6 +8796,18 @@ impl MainWindow {
                 self.remember_notification(&notification);
                 return;
             }
+            // A person quieted in channels (#1740): their channel posts
+            // stay quiet; a mention of the user still comes through.
+            let quiet = !notification.mention
+                && matches!(
+                    arrival.event.channel_kind,
+                    matty_notify::ChannelKind::Public | matty_notify::ChannelKind::Private
+                )
+                && crate::profile::quiet(&arrival.event.author_id, cx);
+            if quiet {
+                self.remember_notification(&notification);
+                return;
+            }
             if spaced {
                 let now = jiff::Timestamp::now().as_millisecond();
                 let last = self.last_notified.get(&notification.channel_id).copied();

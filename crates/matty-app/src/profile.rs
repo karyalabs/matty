@@ -1024,7 +1024,58 @@ fn vip_switch(id: &SharedString, user_id: &SharedString, cx: &App) -> impl IntoE
         LucideIcon::Star,
         t!("profile-vip"),
         crate::vip::is_vip(&user_id, cx),
-        move |vip, cx| crate::vip::set(&user_id, vip, cx),
+        move |vip, cx| {
+            if vip {
+                set_quiet(&user_id, false, cx);
+            }
+            crate::vip::set(&user_id, vip, cx)
+        },
+        cx,
+    )
+}
+
+/// Whether `user_id`'s channel messages don't notify on this computer
+/// (#1740).
+pub fn quiet(user_id: &str, cx: &App) -> bool {
+    crate::settings::SettingsStore::try_global(cx).is_some_and(|store| {
+        store
+            .read(cx)
+            .get()
+            .quiet_people
+            .iter()
+            .any(|id| id == user_id)
+    })
+}
+
+/// Quiets `user_id` in channels, or not. Quieted and VIP exclude each
+/// other, so quieting takes them off the VIP list.
+fn set_quiet(user_id: &str, on: bool, cx: &mut App) {
+    if on && crate::vip::is_vip(user_id, cx) {
+        crate::vip::set(user_id, false, cx);
+    }
+    let Some(store) = crate::settings::SettingsStore::try_global(cx) else {
+        return;
+    };
+    let id = user_id.to_string();
+    store.update(cx, |store, cx| {
+        store.update(cx, |settings| {
+            settings.quiet_people.retain(|other| *other != id);
+            if on {
+                settings.quiet_people.push(id);
+            }
+        })
+    });
+}
+
+/// "Don't notify me for their channel messages" (#1740).
+fn quiet_switch(id: &SharedString, user_id: &SharedString, cx: &App) -> impl IntoElement {
+    let user_id = user_id.clone();
+    profile_switch(
+        format!("profile.{id}.quiet").into(),
+        LucideIcon::BellMinus,
+        t!("profile-quiet"),
+        quiet(&user_id, cx),
+        move |on, cx| set_quiet(&user_id, on, cx),
         cx,
     )
 }
@@ -1170,6 +1221,9 @@ pub fn profile_card(
         !profile.own && !profile.user_id.is_empty() && crate::vip::editable(cx),
         |card| card.child(vip_switch(id, &profile.user_id, cx)),
     )
+    .when(!profile.own && !profile.user_id.is_empty(), |card| {
+        card.child(quiet_switch(id, &profile.user_id, cx))
+    })
     .when(
         !profile.own && !profile.user_id.is_empty() && crate::dnd_allow::editable(cx),
         |card| card.child(dnd_allow_switch(id, &profile.user_id, cx)),
