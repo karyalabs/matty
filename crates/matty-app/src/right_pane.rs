@@ -1308,6 +1308,8 @@ pub struct RightPaneView {
     mention_type: Entity<crate::ui::select::SelectState>,
     /// Recent mentions leave out bots and integrations (#1778).
     mention_no_bots: bool,
+    /// The Unreads list keeps to messages that mention the user (#1859).
+    unreads_mentions: bool,
     suggestions: Vec<Suggestion>,
     /// The suggestion the arrow keys point at, which Enter picks.
     suggestion_at: Option<usize>,
@@ -2346,6 +2348,7 @@ impl RightPaneView {
             mention_date,
             mention_type,
             mention_no_bots: false,
+            unreads_mentions: false,
             suggestions: Vec::new(),
             suggestion_at: None,
             lightbox: cx.new(|_| LightboxState::new([])),
@@ -3903,6 +3906,7 @@ impl RightPaneView {
         let listing_key = match &content {
             Some(RightPaneContent::Saved(_)) => Some(SharedString::from("saved")),
             Some(RightPaneContent::Mentions(_)) => Some(SharedString::from("mentions")),
+            Some(RightPaneContent::Unreads(_)) => Some(SharedString::from("unreads")),
             Some(RightPaneContent::ChannelFiles { channel_name, .. }) => {
                 Some(format!("files:{channel_name}").into())
             }
@@ -3920,6 +3924,7 @@ impl RightPaneView {
             && self.list_filter_for.as_ref() != Some(&key)
         {
             self.clear_list_filter = true;
+            self.unreads_mentions = false;
             self.list_filter_for = Some(key);
         }
         if let Some(
@@ -5046,6 +5051,15 @@ impl RightPaneView {
                 t!("chan-copy-id"),
                 Rc::new(move |_, cx| {
                     cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(id.to_string()))
+                }),
+            ));
+        }
+        if let Some((code, count)) = crate::channel::code_text(&post.body) {
+            copy_items.push(rec(
+                "copy-code",
+                t!("chan-copy-code", count = count),
+                Rc::new(move |_, cx| {
+                    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(code.clone()))
                 }),
             ));
         }
@@ -7889,6 +7903,49 @@ impl RightPaneView {
                 ),
             )
             .child(no_bots)
+    }
+
+    /// The Unreads list's filter field and its Mentions toggle (#1859).
+    fn unreads_filters(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let theme = UiTheme::read(cx).clone();
+        let label = t!("pane-unreads-mentions");
+        let view = cx.entity().downgrade();
+        let mentions = crate::ui::toggle::Toggle::new("right-pane.unreads.mentions")
+            .variant(crate::ui::toggle::ToggleVariant::Outline)
+            .pressed(self.unreads_mentions)
+            .aria_label(label.clone())
+            .on_change(move |_, _, cx| {
+                view.update(cx, |this, cx| {
+                    this.unreads_mentions = !this.unreads_mentions;
+                    cx.notify();
+                })
+                .ok();
+            })
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(theme.space(1.5))
+                    .child(
+                        lucide(LucideIcon::AtSign)
+                            .size(px(14.))
+                            .text_color(theme.colors.muted_foreground),
+                    )
+                    .child(label),
+            );
+        div()
+            .px(theme.space(4.))
+            .py(theme.space(1.))
+            .flex()
+            .items_center()
+            .gap(theme.space(2.))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(Input::new(&self.list_filter).aria_label(t!("pane-filter-placeholder"))),
+            )
+            .child(mentions)
     }
 
     /// The filter field over Saved, Pinned, Recent mentions (#1511) and
@@ -10874,19 +10931,35 @@ impl Render for RightPaneView {
                     })
                     .child(self.listing("right-pane.mentions", &shown, empty, None, cx))
             }
-            Some(RightPaneContent::Unreads(posts)) => root
-                .child(self.chromed_header(window, t!("pane-unreads"), None, cx))
-                .child(self.listing(
-                    "right-pane.unreads",
-                    &posts,
-                    (
-                        LucideIcon::Inbox,
-                        t!("pane-unreads-empty"),
-                        t!("pane-unreads-empty-detail"),
-                    ),
-                    None,
-                    cx,
-                )),
+            Some(RightPaneContent::Unreads(posts)) => {
+                // Typing narrows it, and Mentions keeps to what asks
+                // for the user (#1859).
+                let (shown, typed) = self.filtered_listing(&posts, cx);
+                let shown: Vec<ListedPost> = shown
+                    .into_iter()
+                    .filter(|item| !self.unreads_mentions || item.post.mentions_me)
+                    .collect();
+                let filtered = typed || self.unreads_mentions;
+                root.child(self.chromed_header(window, t!("pane-unreads"), None, cx))
+                    .when(!posts.is_empty(), |root| {
+                        root.child(self.unreads_filters(cx))
+                    })
+                    .child(self.listing(
+                        "right-pane.unreads",
+                        &shown,
+                        if filtered && !posts.is_empty() {
+                            filter_empty()
+                        } else {
+                            (
+                                LucideIcon::Inbox,
+                                t!("pane-unreads-empty"),
+                                t!("pane-unreads-empty-detail"),
+                            )
+                        },
+                        None,
+                        cx,
+                    ))
+            }
             Some(RightPaneContent::Search(model)) => root
                 .child(self.chromed_header(window, t!("pane-search"), None, cx))
                 .child(self.search(&model, cx)),

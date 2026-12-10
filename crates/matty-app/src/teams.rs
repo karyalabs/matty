@@ -109,6 +109,20 @@ pub struct Team {
     /// whether this is it: then it can't be left, and no other team
     /// joined, as in the web app. `None` where there is none.
     pub primary: Option<bool>,
+    /// The user muted the team for themself (#1855): its unread channels
+    /// leave no mark, though mentions still count, and only mentions
+    /// notify. Local to this computer.
+    pub muted: bool,
+    /// Some channel in the team is unread, whatever `muted` says;
+    /// `unread` is what shows.
+    pub any_unread: bool,
+}
+
+/// The teams the user muted for themself (#1855), by id.
+fn muted_teams(cx: &App) -> Vec<String> {
+    crate::settings::SettingsStore::try_global(cx)
+        .map(|store| store.read(cx).get().muted_teams.clone())
+        .unwrap_or_default()
 }
 
 /// Whether the user may join other teams: not on a server with a primary
@@ -163,7 +177,16 @@ impl Team {
             console: None,
             rights: TeamRights::default(),
             primary: None,
+            muted: false,
+            any_unread: false,
         }
+    }
+
+    /// Mutes or unmutes the team for the user (#1855), and what shows as
+    /// unread with it.
+    pub fn set_muted(&mut self, muted: bool) {
+        self.muted = muted;
+        self.unread = (self.any_unread && !muted) || self.mentions > 0;
     }
 
     /// Whether this is the server's primary team, where it has one.
@@ -220,6 +243,7 @@ impl Team {
 
     pub fn unread(mut self) -> Self {
         self.unread = true;
+        self.any_unread = true;
         self
     }
 
@@ -254,6 +278,9 @@ pub enum TeamsEvent {
     /// The user picked a team; the window switches to it and marks it
     /// current (#89).
     Select(SharedString),
+    /// The user muted or unmuted a team for themself (#1855); the window
+    /// says so and updates the badge.
+    Muted { name: SharedString, muted: bool },
     /// The user asked to join another team.
     Join,
     /// The user picked the `n`th saved server; the window switches to it.
@@ -375,7 +402,15 @@ impl TeamsModel {
         current: Option<SharedString>,
         cx: &mut Context<Self>,
     ) {
-        self.teams = teams;
+        let muted = muted_teams(cx);
+        self.teams = teams
+            .into_iter()
+            .map(|mut team| {
+                team.any_unread = team.unread;
+                team.set_muted(muted.iter().any(|id| id == team.id.as_ref()));
+                team
+            })
+            .collect();
         self.current = current;
         self.changed(cx);
     }
@@ -383,8 +418,10 @@ impl TeamsModel {
     /// Updates one team's unread mark and mention count.
     pub fn set_unread(&mut self, id: &str, unread: bool, mentions: usize, cx: &mut Context<Self>) {
         if let Some(team) = self.teams.iter_mut().find(|team| team.id.as_ref() == id) {
-            team.unread = unread || mentions > 0;
+            team.any_unread = unread;
             team.mentions = mentions;
+            let muted = team.muted;
+            team.set_muted(muted);
             self.changed(cx);
         }
     }
@@ -410,6 +447,26 @@ impl TeamsModel {
     fn changed(&mut self, cx: &mut Context<Self>) {
         self.refresh_menu(cx);
         cx.notify();
+    }
+
+    /// "Mute for me" or "Unmute for me" on a team's menu (#1855).
+    fn toggle_team_mute(&mut self, id: &SharedString, cx: &mut Context<Self>) {
+        let Some(team) = self.teams.iter_mut().find(|team| &team.id == id) else {
+            return;
+        };
+        let muted = !team.muted;
+        team.set_muted(muted);
+        let name = team.name.clone();
+        crate::settings::SettingsStore::global(cx).update(cx, |store, cx| {
+            store.update(cx, |settings| {
+                settings.muted_teams.retain(|kept| kept != id.as_ref());
+                if muted {
+                    settings.muted_teams.push(id.to_string());
+                }
+            })
+        });
+        cx.emit(TeamsEvent::Muted { name, muted });
+        self.changed(cx);
     }
 
     /// Opens a team tab's menu at `at`: Leave team… (spec §7).
@@ -470,6 +527,28 @@ impl TeamsModel {
                     }),
             );
         }
+        let mute_id = team.id.clone();
+        let mute_view = view.clone();
+        items.push(
+            MenuItem::new(
+                "teams.team.mute",
+                if team.muted {
+                    t!("teams-unmute")
+                } else {
+                    t!("teams-mute")
+                },
+            )
+            .icon(if team.muted {
+                LucideIcon::Bell
+            } else {
+                LucideIcon::BellOff
+            })
+            .on_click(move |_, _, cx| {
+                mute_view
+                    .update(cx, |this, cx| this.toggle_team_mute(&mute_id, cx))
+                    .ok();
+            }),
+        );
         if team.leavable() {
             items.push(
                 MenuItem::new("teams.team.leave", t!("teams-leave"))
@@ -835,7 +914,22 @@ impl TeamsModel {
                     .ok();
                 }
             });
-            if let Some(mark) = sidebar_mark(team.mentions, team.unread, &theme) {
+            let mark = sidebar_mark(team.mentions, team.unread, &theme);
+            if team.muted {
+                // Muted for the user (#1855), as a muted channel's bell.
+                tab = tab.trailing(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(theme.space(1.))
+                        .child(
+                            lucide(LucideIcon::BellOff)
+                                .size(px(12.))
+                                .text_color(theme.colors.sidebar_muted_foreground()),
+                        )
+                        .children(mark),
+                );
+            } else if let Some(mark) = mark {
                 tab = tab.trailing(mark);
             }
             tabs = tabs.item(tab);
@@ -933,6 +1027,7 @@ fn fit_tabs(
     const PER_CHAR: f32 = 6.3;
     const PADDING: f32 = 12. + 4.;
     const MARK: f32 = 22.;
+    const MUTED: f32 = 16.;
     const MORE: f32 = 58.;
     const JOIN: f32 = 28.;
     let tab_width = |team: &Team| {
@@ -943,6 +1038,7 @@ fn fit_tabs(
             } else {
                 0.
             }
+            + if team.muted { MUTED } else { 0. }
     };
     let total: f32 = teams.iter().map(tab_width).sum();
     if total + JOIN <= width {

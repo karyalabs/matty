@@ -69,6 +69,7 @@ pub(crate) fn apply(
                 };
                 dirty.direct.push(ChangeSet::Arrived(Arc::new(Arrived {
                     team_display_name,
+                    team_id: posted.team_id.clone(),
                     followed: posted.followers.iter().any(|id| id == me),
                     post,
                     channel_type: posted.channel_type,

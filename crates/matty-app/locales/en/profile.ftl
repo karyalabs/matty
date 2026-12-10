@@ -102,3 +102,4 @@ note-save = Save
 profile-copy-username = Copy username
 profile-copy-email = Copy email address
 profile-copied = Copied
+profile-talked = Last message together: { $when }

@@ -94,6 +94,15 @@ chan-save-table = Save table as a file…
 chan-save-table-first = Saved the first table as { $file }.
 chan-save-table-failed = Could not save the table. Try another folder.
 chan-save-code = Save code as a file…
+chan-next-unread = Next unread: { $channel }
+chan-next-unread-mentions = Next unread: { $channel } · { $count ->
+    [one] 1 mention
+   *[other] { $count } mentions
+}
+chan-copy-code = { $count ->
+    [one] Copy code
+   *[other] Copy code ({ $count } blocks)
+}
 chan-save-code-done = Saved { $file }.
 chan-save-code-first = Saved the first code block as { $file }.
 chan-save-code-failed = Could not save the code. Try another folder.
@@ -652,6 +661,9 @@ sharing-start-command = Start screen sharing mode
 sharing-stop-command = Stop screen sharing mode
 # A meeting link's button, and the palette command for the latest one.
 meeting-join = Join { $provider } meeting
+meeting-status-offer = Set your status to In a meeting for an hour?
+meeting-status-set = Set status
+meeting-status-never = Don't ask again
 meeting-join-here = Join the { $provider } meeting posted here
 chan-fold = { $others ->
     [0] { $count } bot posts from { $name }

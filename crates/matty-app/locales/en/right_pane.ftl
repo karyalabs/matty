@@ -208,6 +208,7 @@ pane-mentions-type-direct = Directly mentioning you
 pane-mentions-type-group = Group mentions
 pane-mentions-type-keyword = Keywords
 pane-unreads-empty = You're all caught up
+pane-unreads-mentions = Mentions
 pane-unreads-empty-detail = Unread messages from every channel in the team show up here.
 
 ## Channel info

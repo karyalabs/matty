@@ -405,6 +405,22 @@ impl MainWindow {
             TeamsEvent::ManageServers => {
                 self.open_settings(super::settings_pages::Section::Servers, window, cx)
             }
+            TeamsEvent::Muted { name, muted } => {
+                let text = if *muted {
+                    crate::t!("teams-muted", team = name.to_string())
+                } else {
+                    crate::t!("teams-unmuted", team = name.to_string())
+                };
+                self.toasts.update(cx, |toasts, cx| {
+                    toasts.push(
+                        "team-muted",
+                        crate::ui::toast::Notice::new(text)
+                            .timeout(std::time::Duration::from_secs(4)),
+                        cx,
+                    );
+                });
+                self.update_badge(cx);
+            }
         }
     }
 

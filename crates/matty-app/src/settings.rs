@@ -750,6 +750,8 @@ pub struct Settings {
     /// Asks "Did you mean @…?" before a mention that nearly names a
     /// member goes (#1853).
     pub mention_check: bool,
+    /// Joining a meeting from a message offers "In a meeting" (#1861).
+    pub meeting_status_offer: bool,
     /// Asks before a reply wakes a thread quiet for a month (#1810).
     pub quiet_thread_check: bool,
     /// Pasted links lose their tracking parameters (#1505).
@@ -944,6 +946,9 @@ pub struct Settings {
     /// Channels that stay unread when opened, until marked read, by
     /// channel id (#1852).
     pub keep_unread: Vec<String>,
+    /// Teams muted for the user, by id (#1855): no unread mark, and only
+    /// mentions notify.
+    pub muted_teams: Vec<String>,
     /// Channels where the user's keywords don't notify, by channel id
     /// (#1672).
     pub keywords_ignored: Vec<String>,
@@ -1073,6 +1078,7 @@ impl Default for Settings {
             undo_delete: 0,
             duplicate_check: true,
             mention_check: true,
+            meeting_status_offer: true,
             quiet_thread_check: true,
             clean_links: true,
             paste_code_blocks: true,
@@ -1137,6 +1143,7 @@ impl Default for Settings {
             guard_outside: false,
             unguarded_channels: Vec::new(),
             keep_unread: Vec::new(),
+            muted_teams: Vec::new(),
             keywords_ignored: Vec::new(),
             integrations_hidden: Vec::new(),
             activity_hidden: Vec::new(),

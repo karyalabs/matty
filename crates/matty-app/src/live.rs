@@ -620,6 +620,8 @@ pub struct Arrival {
     pub persistent: bool,
     /// The user is out of office: no notifications, as in Do not disturb.
     pub out_of_office: bool,
+    /// The channel's team; empty for direct and group messages.
+    pub team_id: String,
 }
 
 impl Arrival {
@@ -673,6 +675,7 @@ impl Arrival {
                 .as_ref()
                 .is_some_and(|priority| priority.is_urgent() && priority.persistent_notifications),
             out_of_office: false,
+            team_id: arrived.team_id.clone(),
         }
     }
 
@@ -7168,6 +7171,7 @@ mod tests {
             channel_display_name: "Town Square".into(),
             sender_name: "@sam".into(),
             team_display_name: String::new(),
+            team_id: String::new(),
             mentioned: false,
             followed: false,
             channel_props: channel_props

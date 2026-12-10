@@ -2391,6 +2391,22 @@ pub(crate) fn save_picked_file(
     }
 }
 
+/// The code of a message's code blocks without their fences or
+/// language tags (#1856), blocks apart by a blank line, and how many.
+pub(crate) fn code_text(body: &str) -> Option<(String, usize)> {
+    let blocks = matty_markdown::code_blocks(body);
+    if blocks.is_empty() {
+        return None;
+    }
+    let count = blocks.len();
+    let code = blocks
+        .into_iter()
+        .map(|(_, code)| code.trim_end_matches('\n').to_owned())
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    Some((code, count))
+}
+
 /// Asks where to save `code` and writes it there, saying how it went.
 #[cfg(not(target_family = "wasm"))]
 fn save_code_file(
@@ -2792,6 +2808,8 @@ pub enum ChannelEvent {
     MoveMine(SharedString),
     /// "Remind me about this channel" (#1835): the channel's id and name.
     RemindAbout(SharedString, SharedString),
+    /// "Next unread" at the end of the channel (#1857): the channel to open.
+    OpenNextUnread(SharedString),
     /// The user wants to report `post` to the team's content reviewers.
     Flag(crate::flag::FlagTarget),
     /// The user pressed an interactive message's button or picked from its
@@ -3060,6 +3078,9 @@ pub struct ChannelView {
     /// `held_send` and the handle typed and meant in `mistyped`.
     mistyped_check: DialogHandle,
     mistyped: Option<(String, String)>,
+    /// The unread channel offered at the end of this one (#1857): its
+    /// id, name and mentions.
+    next_unread: Option<(SharedString, SharedString, usize)>,
     /// Asks before a link whose text names another site opens (#1644).
     link_check: crate::link_check::LinkCheck,
     /// Asks before a message that looks like it holds a secret goes
@@ -3909,6 +3930,7 @@ impl ChannelView {
             duplicate: DialogHandle::new(false),
             mistyped_check: DialogHandle::new(false),
             mistyped: None,
+            next_unread: None,
             link_check: Default::default(),
             secret_check: DialogHandle::new(false),
             send_guard: DialogHandle::new(false),
@@ -4753,7 +4775,35 @@ impl ChannelView {
     fn newer_row(&mut self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
         if self.history.at_end {
-            return div().into_any_element();
+            // Read to the end: the next unread channel, one click on
+            // (#1857).
+            let Some((id, name, mentions)) = self.next_unread.clone() else {
+                return div().into_any_element();
+            };
+            let label = if mentions > 0 {
+                t!(
+                    "chan-next-unread-mentions",
+                    channel = name.to_string(),
+                    count = mentions
+                )
+            } else {
+                t!("chan-next-unread", channel = name.to_string())
+            };
+            return div()
+                .flex()
+                .justify_center()
+                .px(scaled(&theme, metrics::GUTTER))
+                .pt(theme.space(2.))
+                .child(
+                    Button::new("channel.next-unread")
+                        .variant(ButtonVariant::Ghost)
+                        .size(ButtonSize::Sm)
+                        .label(label)
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            cx.emit(ChannelEvent::OpenNextUnread(id.clone()));
+                        })),
+                )
+                .into_any_element();
         }
         let row = div()
             .flex()
@@ -5376,6 +5426,24 @@ impl ChannelView {
     }
 
     /// The channel's admins, once its full member list loaded (#208).
+    /// The unread channel to offer at the end of this one (#1857); the
+    /// window passes it as the sidebar changes.
+    pub fn set_next_unread(
+        &mut self,
+        next: Option<(SharedString, SharedString, usize)>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.next_unread != next {
+            self.next_unread = next;
+            let last = self.rows.len();
+            if last > 0 {
+                self.list
+                    .update(cx, |list, cx| list.remeasure_items(last - 1..last, cx));
+            }
+            cx.notify();
+        }
+    }
+
     pub fn set_admins(&mut self, admins: Vec<SharedString>, cx: &mut Context<Self>) {
         // Compare before `make_mut`, which copies a shared model (#790).
         // Admins come with the full member list alone, which the
@@ -7837,6 +7905,15 @@ impl ChannelView {
                 t!("chan-copy-id"),
                 Box::new(move |_, _, cx| {
                     cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(id.to_string()))
+                }),
+            ));
+        }
+        if let Some((code, count)) = code_text(&post.body) {
+            copy_items.push(act(
+                "copy-code",
+                t!("chan-copy-code", count = count),
+                Box::new(move |_, _, cx| {
+                    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(code.clone()))
                 }),
             ));
         }
@@ -13703,6 +13780,16 @@ mod tests {
             image_sizes: vec![],
             priority: None,
         }
+    }
+
+    #[test]
+    fn copy_code_takes_every_block_without_fences() {
+        assert_eq!(code_text("no code here"), None);
+        let body = "Run this:\n\n```sh\ncargo test\n```\n\nthen\n\n```\nls -la\n```";
+        assert_eq!(
+            code_text(body),
+            Some(("cargo test\n\nls -la".to_owned(), 2))
+        );
     }
 
     #[test]
