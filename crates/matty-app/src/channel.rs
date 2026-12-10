@@ -2935,6 +2935,9 @@ impl ChannelView {
             cx.notify();
         })
         .detach();
+        // A color tag given or taken away shows beside the composer (#1667).
+        cx.observe_global::<crate::user_notes::UserNotes>(|_, cx| cx.notify())
+            .detach();
         cx.subscribe(
             &SettingsStore::global(cx),
             |this, store, _: &SettingsChanged, cx| {
@@ -9578,144 +9581,195 @@ impl ChannelView {
                 self.slash.error(),
                 cx,
             ))
-            .child(
-                Composer::new(&self.composer)
-                    .max_height(self.composer_cap)
-                    .rounded(theme.radius.lg)
-                    .when(
-                        !crate::priority::Features::read(cx).no_attachments,
-                        |composer| {
-                            composer.child(style::tipped(
-                                "composer.attach.tip",
-                                actions::tooltip_text(&t!("chan-attach"), "Upload files"),
-                                tool("composer.attach", t!("chan-attach"), LucideIcon::Plus)
-                                    .on_click(|_, window, cx| {
-                                        window.dispatch_action(Box::new(UploadFiles), cx)
-                                    }),
-                            ))
-                        },
-                    )
-                    .child(style::tipped(
-                        "composer.bold.tip",
-                        actions::tooltip_text(&t!("chan-bold"), "Bold"),
-                        tool("composer.bold", t!("chan-bold"), LucideIcon::LetterB).on_click(
-                            cx.listener(|this, _, window, cx| this.wrap("**", "**", window, cx)),
-                        ),
-                    ))
-                    .child(style::tipped(
-                        "composer.italic.tip",
-                        actions::tooltip_text(&t!("chan-italic"), "Italic"),
-                        tool("composer.italic", t!("chan-italic"), LucideIcon::Italic).on_click(
-                            cx.listener(|this, _, window, cx| this.wrap("_", "_", window, cx)),
-                        ),
-                    ))
-                    .child(style::tipped(
-                        "composer.code.tip",
-                        actions::tooltip_text(&t!("chan-code"), "Inline code"),
-                        tool("composer.code", t!("chan-code"), LucideIcon::Code).on_click(
-                            cx.listener(|this, _, window, cx| this.wrap("`", "`", window, cx)),
-                        ),
-                    ))
-                    .child(style::tipped(
-                        "composer.formatting.tip",
-                        actions::tooltip_text(
-                            &if format_bar {
-                                t!("chan-hide-formatting")
-                            } else {
-                                t!("chan-show-formatting")
-                            },
-                            "Formatting bar",
-                        ),
-                        tool(
-                            "composer.formatting",
-                            if format_bar {
-                                t!("chan-hide-formatting")
-                            } else {
-                                t!("chan-show-formatting")
-                            },
-                            LucideIcon::Type,
+            .child({
+                // The channel's color tag runs down the composer's side,
+                // a reminder of where the message will go (#1667).
+                let tag = self.model.as_ref().and_then(|model| {
+                    crate::user_notes::tags(cx)
+                        .get(model.id.as_ref())
+                        .and_then(|name| crate::sidebar::ColorTag::from_name(name))
+                });
+                div()
+                    .flex()
+                    .gap(theme.space(1.5))
+                    .when_some(tag, |row, tag| {
+                        row.child(
+                            div()
+                                .flex_none()
+                                .w(scaled(&theme, 4.))
+                                .rounded_full()
+                                .bg(tag.color())
+                                .debug_selector(|| "composer.color-tag".into()),
                         )
-                        .variant(if format_bar {
-                            ButtonVariant::Secondary
-                        } else {
-                            ButtonVariant::Ghost
-                        })
-                        .on_click(|_, _, cx| format_bar::toggle_format_bar(cx)),
-                    ))
-                    .child(style::tipped(
-                        "composer.preview.tip",
-                        actions::tooltip_text(&t!("chan-preview"), "Preview message"),
-                        tool("composer.preview", t!("chan-preview"), LucideIcon::Eye)
-                            .variant(if self.previewing {
-                                ButtonVariant::Secondary
-                            } else {
-                                ButtonVariant::Ghost
-                            })
-                            .on_click(|_, window, cx| {
-                                window.dispatch_action(Box::new(actions::TogglePreview), cx)
-                            }),
-                    ))
-                    .when(show_emoji, |row| row.child(emoji_popover))
-                    .child(style::tipped(
-                        "composer.mention.tip",
-                        t!("chan-mention"),
-                        tool("composer.mention", t!("chan-mention"), LucideIcon::AtSign).on_click(
-                            cx.listener(|this, _, window, cx| {
-                                this.composer.update(cx, |composer, cx| {
-                                    composer.insert("@", window, cx);
-                                    composer.focus(window, cx);
-                                })
-                            }),
-                        ),
-                    ))
-                    .children(self.saved_replies_button(cx))
-                    .children(self.priority_button(cx))
-                    .children(self.burn_button(cx))
-                    .child(div().flex_1())
-                    .children(as_file)
-                    .children(counter)
-                    .children(self.schedule_button(cx))
+                    })
                     .child(
-                        style::tipped(
-                            "composer.send.tip",
-                            actions::send_tooltip(&t!("chan-send"), send_on),
-                            Button::new("composer.send")
-                                .variant(ButtonVariant::Default)
-                                .size(ButtonSize::IconSm)
-                                .aria_label(t!("chan-send"))
-                                .disabled(!self.can_send())
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    let text = this.composer.read(cx).value(cx);
-                                    this.send(text, window, cx)
-                                }))
-                                .child(if self.tray.is_queued() {
-                                    Spinner::new("composer.send.spinner")
-                                        .color(theme.colors.primary_foreground)
-                                        .into_any_element()
-                                } else {
-                                    lucide(LucideIcon::SendHorizontal)
-                                        .size(scaled(&theme, metrics::ICON))
-                                        .text_color(theme.colors.primary_foreground)
-                                        .into_any_element()
-                                }),
-                        )
-                        // Right-click: send and remind me if no reply (#1601).
-                        .on_mouse_down(
-                            gpui_kit::MouseButton::Right,
-                            cx.listener(|this, event: &gpui_kit::MouseDownEvent, window, cx| {
-                                if !this.can_send() || this.draft_len == 0 || this.burn {
-                                    return;
-                                }
-                                let mut items = this.send_and_remind_items(true, cx);
-                                if let Some(item) = this.send_online_item(cx) {
-                                    items.push(MenuItem::separator());
-                                    items.push(item);
-                                }
-                                this.open_menu(items, event.position, window, cx);
-                            }),
+                        div().flex_1().min_w_0().child(
+                            Composer::new(&self.composer)
+                                .max_height(self.composer_cap)
+                                .rounded(theme.radius.lg)
+                                .when(
+                                    !crate::priority::Features::read(cx).no_attachments,
+                                    |composer| {
+                                        composer.child(style::tipped(
+                                            "composer.attach.tip",
+                                            actions::tooltip_text(
+                                                &t!("chan-attach"),
+                                                "Upload files",
+                                            ),
+                                            tool(
+                                                "composer.attach",
+                                                t!("chan-attach"),
+                                                LucideIcon::Plus,
+                                            )
+                                            .on_click(
+                                                |_, window, cx| {
+                                                    window
+                                                        .dispatch_action(Box::new(UploadFiles), cx)
+                                                },
+                                            ),
+                                        ))
+                                    },
+                                )
+                                .child(style::tipped(
+                                    "composer.bold.tip",
+                                    actions::tooltip_text(&t!("chan-bold"), "Bold"),
+                                    tool("composer.bold", t!("chan-bold"), LucideIcon::LetterB)
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.wrap("**", "**", window, cx)
+                                        })),
+                                ))
+                                .child(style::tipped(
+                                    "composer.italic.tip",
+                                    actions::tooltip_text(&t!("chan-italic"), "Italic"),
+                                    tool("composer.italic", t!("chan-italic"), LucideIcon::Italic)
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.wrap("_", "_", window, cx)
+                                        })),
+                                ))
+                                .child(style::tipped(
+                                    "composer.code.tip",
+                                    actions::tooltip_text(&t!("chan-code"), "Inline code"),
+                                    tool("composer.code", t!("chan-code"), LucideIcon::Code)
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.wrap("`", "`", window, cx)
+                                        })),
+                                ))
+                                .child(style::tipped(
+                                    "composer.formatting.tip",
+                                    actions::tooltip_text(
+                                        &if format_bar {
+                                            t!("chan-hide-formatting")
+                                        } else {
+                                            t!("chan-show-formatting")
+                                        },
+                                        "Formatting bar",
+                                    ),
+                                    tool(
+                                        "composer.formatting",
+                                        if format_bar {
+                                            t!("chan-hide-formatting")
+                                        } else {
+                                            t!("chan-show-formatting")
+                                        },
+                                        LucideIcon::Type,
+                                    )
+                                    .variant(if format_bar {
+                                        ButtonVariant::Secondary
+                                    } else {
+                                        ButtonVariant::Ghost
+                                    })
+                                    .on_click(|_, _, cx| format_bar::toggle_format_bar(cx)),
+                                ))
+                                .child(style::tipped(
+                                    "composer.preview.tip",
+                                    actions::tooltip_text(&t!("chan-preview"), "Preview message"),
+                                    tool("composer.preview", t!("chan-preview"), LucideIcon::Eye)
+                                        .variant(if self.previewing {
+                                            ButtonVariant::Secondary
+                                        } else {
+                                            ButtonVariant::Ghost
+                                        })
+                                        .on_click(|_, window, cx| {
+                                            window.dispatch_action(
+                                                Box::new(actions::TogglePreview),
+                                                cx,
+                                            )
+                                        }),
+                                ))
+                                .when(show_emoji, |row| row.child(emoji_popover))
+                                .child(style::tipped(
+                                    "composer.mention.tip",
+                                    t!("chan-mention"),
+                                    tool(
+                                        "composer.mention",
+                                        t!("chan-mention"),
+                                        LucideIcon::AtSign,
+                                    )
+                                    .on_click(cx.listener(
+                                        |this, _, window, cx| {
+                                            this.composer.update(cx, |composer, cx| {
+                                                composer.insert("@", window, cx);
+                                                composer.focus(window, cx);
+                                            })
+                                        },
+                                    )),
+                                ))
+                                .children(self.saved_replies_button(cx))
+                                .children(self.priority_button(cx))
+                                .children(self.burn_button(cx))
+                                .child(div().flex_1())
+                                .children(as_file)
+                                .children(counter)
+                                .children(self.schedule_button(cx))
+                                .child(
+                                    style::tipped(
+                                        "composer.send.tip",
+                                        actions::send_tooltip(&t!("chan-send"), send_on),
+                                        Button::new("composer.send")
+                                            .variant(ButtonVariant::Default)
+                                            .size(ButtonSize::IconSm)
+                                            .aria_label(t!("chan-send"))
+                                            .disabled(!self.can_send())
+                                            .on_click(cx.listener(|this, _, window, cx| {
+                                                let text = this.composer.read(cx).value(cx);
+                                                this.send(text, window, cx)
+                                            }))
+                                            .child(if self.tray.is_queued() {
+                                                Spinner::new("composer.send.spinner")
+                                                    .color(theme.colors.primary_foreground)
+                                                    .into_any_element()
+                                            } else {
+                                                lucide(LucideIcon::SendHorizontal)
+                                                    .size(scaled(&theme, metrics::ICON))
+                                                    .text_color(theme.colors.primary_foreground)
+                                                    .into_any_element()
+                                            }),
+                                    )
+                                    // Right-click: send and remind me if no reply (#1601).
+                                    .on_mouse_down(
+                                        gpui_kit::MouseButton::Right,
+                                        cx.listener(
+                                            |this, event: &gpui_kit::MouseDownEvent, window, cx| {
+                                                if !this.can_send()
+                                                    || this.draft_len == 0
+                                                    || this.burn
+                                                {
+                                                    return;
+                                                }
+                                                let mut items =
+                                                    this.send_and_remind_items(true, cx);
+                                                if let Some(item) = this.send_online_item(cx) {
+                                                    items.push(MenuItem::separator());
+                                                    items.push(item);
+                                                }
+                                                this.open_menu(items, event.position, window, cx);
+                                            },
+                                        ),
+                                    ),
+                                ),
                         ),
-                    ),
-            )
+                    )
+            })
     }
 
     /// Skeleton rows shaped like grouped posts, in place of a spinner.
