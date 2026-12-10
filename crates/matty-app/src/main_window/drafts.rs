@@ -119,7 +119,24 @@ impl MainWindow {
             },
             cx,
         );
-        self.offer_undo_drafts(key, kept, window, cx);
+        self.offer_undo_drafts(key, kept, false, window, cx);
+    }
+
+    /// Sync's copy of a draft changed on its own, as when the user sent a
+    /// message from another device and the server dropped the draft there:
+    /// text typed here can come back.
+    pub(super) fn draft_arrived(
+        &mut self,
+        key: DraftKey,
+        draft: Option<Arc<matty_api::models::Draft>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let lost = draft.is_none().then(|| DraftBook::get(cx, &key)).flatten();
+        self.draft_stored(key.clone(), draft, window, cx);
+        if let Some(kept) = lost {
+            self.offer_undo_drafts(key, kept, true, window, cx);
+        }
     }
 
     /// "Draft deleted · Undo" (#1570): Mattermost's Delete is final, and
@@ -129,6 +146,7 @@ impl MainWindow {
         &mut self,
         key: DraftKey,
         kept: Kept,
+        elsewhere: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -143,15 +161,19 @@ impl MainWindow {
         self.toasts.update(cx, |toasts, cx| {
             toasts.push(
                 "undo-drafts",
-                Notice::new(crate::t!("drafts-deleted", count = count))
-                    // Its own copy: a hovered toast outlives the batch's
-                    // timer.
-                    .action(crate::t!("drafts-deleted-undo"), move |window, cx| {
-                        let deleted = deleted.clone();
-                        view.update(cx, |this, cx| this.undo_drafts(deleted, window, cx))
-                            .ok();
-                    })
-                    .timeout(UNDO_DRAFTS),
+                Notice::new(if elsewhere && count == 1 {
+                    crate::t!("drafts-deleted-elsewhere")
+                } else {
+                    crate::t!("drafts-deleted", count = count)
+                })
+                // Its own copy: a hovered toast outlives the batch's
+                // timer.
+                .action(crate::t!("drafts-deleted-undo"), move |window, cx| {
+                    let deleted = deleted.clone();
+                    view.update(cx, |this, cx| this.undo_drafts(deleted, window, cx))
+                        .ok();
+                })
+                .timeout(UNDO_DRAFTS),
                 cx,
             );
         });

@@ -5443,7 +5443,7 @@ impl MainWindow {
             self.session_expired(window, cx);
         }
         if let Some((key, draft)) = update.draft {
-            self.draft_stored(key, draft, window, cx);
+            self.draft_arrived(key, draft, window, cx);
         }
         self.send_device_zone();
     }
