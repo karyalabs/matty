@@ -2697,6 +2697,24 @@ impl MainWindow {
                         }),
                 ),
             );
+            if on {
+                reading = reading.row(
+                    Row::new(
+                        "preferences.auto-unfollow-quiet",
+                        t!("prefs-auto-unfollow-quiet"),
+                    )
+                    .description(t!(
+                        "prefs-auto-unfollow-quiet-detail",
+                        days = crate::threads::QUIET_DAYS
+                    ))
+                    .control(self.local_switch(
+                        "preferences.auto-unfollow-quiet.switch",
+                        t!("prefs-auto-unfollow-quiet"),
+                        settings.auto_unfollow_quiet,
+                        |s, v| s.auto_unfollow_quiet = v,
+                    )),
+                );
+            }
         }
         let mod_enter = match Platform::current() {
             Platform::MacOs => t!("prefs-send-cmd-enter"),

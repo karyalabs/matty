@@ -9018,6 +9018,11 @@ impl MainWindow {
                                     live.follow_thread(root, true);
                                 }
                             }
+                            // Brought back by hand: never let go by
+                            // itself again (#1899).
+                            this.settings.update(cx, |store, cx| {
+                                store.update(cx, |settings| settings.keep_followed(&roots))
+                            });
                             this.threads.update(cx, |threads, cx| {
                                 for root in &roots {
                                     threads.restore(root, cx);

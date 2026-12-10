@@ -705,6 +705,13 @@ pub struct Settings {
     /// A channel opened with more new messages than fit stays unread until
     /// the user scrolls down to its newest message (#1897).
     pub read_at_bottom: bool,
+    /// Once a day, read threads quiet for a month are unfollowed (#1899).
+    pub auto_unfollow_quiet: bool,
+    /// The day that last happened, as `YYYY-MM-DD`.
+    pub quiet_unfollowed_on: String,
+    /// Threads brought back with Undo, never unfollowed by themselves
+    /// again, newest last.
+    pub keep_followed: Vec<String>,
     /// Search results leave out messages from muted channels.
     pub search_hide_muted: bool,
     /// Bots and webhooks notify only when they name the user or write to
@@ -1079,6 +1086,9 @@ impl Default for Settings {
             sidebar_times: false,
             sidebar_unread_counts: false,
             read_at_bottom: false,
+            auto_unfollow_quiet: false,
+            quiet_unfollowed_on: String::new(),
+            keep_followed: Vec::new(),
             search_hide_muted: false,
             quiet_bots: false,
             paused_servers: std::collections::BTreeMap::new(),
@@ -1226,6 +1236,16 @@ pub struct EmojiUse {
 pub const EMOJI_USAGE: usize = 100;
 
 impl Settings {
+    /// Keeps `roots` followed from now on (#1899), the newest 200.
+    pub fn keep_followed(&mut self, roots: &[gpui_kit::SharedString]) {
+        for root in roots {
+            self.keep_followed.retain(|kept| kept != root.as_ref());
+            self.keep_followed.push(root.to_string());
+        }
+        let extra = self.keep_followed.len().saturating_sub(KEEP_FOLLOWED);
+        self.keep_followed.drain(..extra);
+    }
+
     /// The channel that alone notifies right now (#1898), if any.
     pub fn notify_only_from(&self, now_ms: i64) -> Option<&str> {
         self.notify_only
@@ -2110,6 +2130,9 @@ pub fn flush_on_page_hide() {
 /// How many mentions [`Settings::recent_mentions`] keeps, over all
 /// accounts.
 pub const RECENT_MENTIONS: usize = 60;
+
+/// How many threads brought back with Undo stay followed for good (#1899).
+const KEEP_FOLLOWED: usize = 200;
 
 impl Settings {
     /// Notes the people `text` mentions on `account` as the newest (#1892).

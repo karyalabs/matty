@@ -327,6 +327,8 @@ prefs-skin-tone-detail = For hands and people in the emoji picker.
 prefs-skin-tone-option = Skin tone { $tone }
 prefs-collapsed-threads = Collapsed reply threads
 prefs-collapsed-threads-detail = Replies stay in their thread instead of the channel.
+prefs-auto-unfollow-quiet = Unfollow quiet threads by themselves
+prefs-auto-unfollow-quiet-detail = Once a day, read threads with no reply in { $days } days are unfollowed, with Undo. A thread you bring back stays followed. On this computer only.
 
 ## Notifications
 
