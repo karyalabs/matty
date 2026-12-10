@@ -1306,6 +1306,33 @@ impl MainWindow {
             window,
             cx,
         );
+        // Unanswered mentions (#1691).
+        let mention_choices: Vec<(&'static str, SharedString)> = vec![
+            ("0", t!("prefs-mention-reminder-off")),
+            ("1", t!("prefs-mention-reminder-after", hours = 1)),
+            ("2", t!("prefs-mention-reminder-after", hours = 2)),
+            ("4", t!("prefs-mention-reminder-after", hours = 4)),
+            ("8", t!("prefs-mention-reminder-after", hours = 8)),
+        ];
+        let mention_chosen = mention_choices
+            .iter()
+            .map(|(key, _)| *key)
+            .find(|key| *key == settings.mention_reminder_hours.to_string())
+            .unwrap_or("0");
+        let mentions = selects.get(
+            "preferences.reply-reminders.mentions",
+            &mention_choices,
+            mention_chosen,
+            |value, this, cx| {
+                let hours = value.parse().unwrap_or(0);
+                this.settings.update(cx, |store, cx| {
+                    store.update(cx, |s| s.mention_reminder_hours = hours)
+                });
+                this.time_mentions(cx);
+            },
+            window,
+            cx,
+        );
         let mut group = Group::new("preferences.reply-reminders", t!("prefs-reminders"))
             .note(t!("prefs-this-computer"))
             .row(
@@ -1315,6 +1342,14 @@ impl MainWindow {
                 )
                 .description(t!("prefs-reminders-default-detail"))
                 .control(select(&default, t!("prefs-reminders-default"), &theme)),
+            )
+            .row(
+                Row::new(
+                    "preferences.reply-reminders.mentions",
+                    t!("prefs-mention-reminder"),
+                )
+                .description(t!("prefs-mention-reminder-detail"))
+                .control(select(&mentions, t!("prefs-mention-reminder"), &theme)),
             );
         for nudge in settings
             .nudges

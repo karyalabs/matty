@@ -556,6 +556,9 @@ pub struct Settings {
     /// When the W key's reply reminder comes due, by
     /// [`crate::nudges::After::key`] (#1625).
     pub nudge_default: String,
+    /// Hours after which a mention not yet handled is brought up again
+    /// once (#1691); 0 never does.
+    pub mention_reminder_hours: u32,
     /// Asks before a message that looks like it holds a key or token
     /// goes (#1504).
     pub secret_check: bool,
@@ -766,6 +769,7 @@ impl Default for Settings {
             nudges: Vec::new(),
             held_for_online: Vec::new(),
             nudge_default: "tomorrow".into(),
+            mention_reminder_hours: 0,
             secret_check: true,
             paused_summary: true,
             notification_text: true,
