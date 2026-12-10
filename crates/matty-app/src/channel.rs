@@ -317,6 +317,16 @@ fn unread_mentions(model: Option<&ChannelModel>, rows: &[Row]) -> Vec<SharedStri
         .collect()
 }
 
+/// The user's messages that didn't send, oldest first (#1882).
+fn failed_posts(model: &ChannelModel) -> Vec<SharedString> {
+    model
+        .posts
+        .iter()
+        .filter(|post| post.mine && post.status == PostStatus::Failed)
+        .map(|post| post.id.clone())
+        .collect()
+}
+
 /// How many messages others wrote from the first unread on; system
 /// posts and the user's own don't count (#1843).
 fn unread_from(posts: &[Post], first: usize) -> usize {
@@ -11380,6 +11390,57 @@ impl ChannelView {
     /// row treatment, as in Mattermost; its mention chip is highlighted.
     /// Above the transcript while one person's messages are highlighted
     /// (#1871): who, and Stop.
+    /// "3 messages not sent · Retry all" above the message box, when more
+    /// than one is waiting (#1882).
+    fn failed_bar(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let failed = failed_posts(self.model.as_ref()?);
+        if failed.len() < 2 {
+            return None;
+        }
+        let theme = UiTheme::read(cx).clone();
+        Some(
+            div()
+                .flex_shrink_0()
+                .px(theme.space(4.))
+                .py(theme.space(1.))
+                .flex()
+                .items_center()
+                .gap(theme.space(2.))
+                .bg(theme.colors.destructive.opacity(0.08))
+                .type_style(style::META, &theme)
+                .text_color(theme.colors.foreground)
+                .child(
+                    lucide(LucideIcon::CircleAlert)
+                        .size(scaled(&theme, metrics::ICON_SMALL))
+                        .text_color(theme.colors.destructive),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .child(t!("chan-not-sent-count", count = failed.len())),
+                )
+                .child(
+                    Button::new("channel.failed.retry-all")
+                        .variant(ButtonVariant::Link)
+                        .size(ButtonSize::Xs)
+                        .label(t!("chan-retry-all"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            // In the order written, so the channel keeps it.
+                            let failed = this
+                                .model
+                                .as_ref()
+                                .map(|model| failed_posts(model))
+                                .unwrap_or_default();
+                            for id in failed {
+                                this.retry(id, cx);
+                            }
+                        })),
+                ),
+        )
+    }
+
     fn spotlight_bar(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let (_, name) = self.spotlight.as_ref()?;
         let theme = UiTheme::read(cx).clone();
@@ -12058,6 +12119,7 @@ impl Render for ChannelView {
             .children(self.find_bar(cx))
             .children(self.spotlight_bar(cx))
             .child(div().flex_1().min_h_0().child(body))
+            .children(self.failed_bar(cx))
             .map(|view| {
                 if channel.archived
                     || channel.deactivated

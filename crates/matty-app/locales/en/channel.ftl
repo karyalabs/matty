@@ -220,6 +220,9 @@ chan-loading-older = Loading older messages
 chan-loading-older-text = Loading older messages…
 chan-older-failed = Couldn't load older messages.
 chan-retry = Retry
+# Above the message box when several messages didn't send (#1882).
+chan-not-sent-count = { $count } messages not sent
+chan-retry-all = Retry all
 chan-start-of = This is the start of { $name }.
 chan-start-of-public = This is the start of { $name }. Any team member can join and read this channel.
 chan-start-of-private = This is the start of { $name }. Only invited members can see this private channel.
