@@ -788,6 +788,43 @@ impl ChannelView {
         })
     }
 
+    /// "Send to this channel?" (#1669): names the channel by its own
+    /// name, not one the user gave it, then sends past it to the secret
+    /// check, or schedules the message held for it.
+    pub(super) fn guard_dialog(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl gpui_kit::IntoElement + use<> {
+        use crate::t;
+        let view = cx.entity().downgrade();
+        let name = self
+            .model
+            .as_ref()
+            .map(|model| model.name.to_string())
+            .unwrap_or_default();
+        let texts = CheckTexts {
+            title: t!("chan-guard-title", channel = name.clone()),
+            description: t!("chan-guard-description", channel = name),
+            back: t!("chan-no-file-back"),
+            send: t!("chan-guard-send"),
+        };
+        check_dialog("channel.guard", &self.send_guard, texts, window, cx).on_ok(
+            move |_, window, cx| {
+                view.update(cx, |this, cx| match this.held_schedule.take() {
+                    Some(at) => this.schedule_past_guard(at, window, cx),
+                    None => {
+                        if let Some(text) = this.held_send.take() {
+                            this.send_past_guard(text, window, cx);
+                        }
+                    }
+                })
+                .ok();
+                true
+            },
+        )
+    }
+
     /// "This looks like a secret" (#1504): sends past it to the
     /// attachment check, or schedules the message held for it.
     pub(super) fn secret_dialog(
@@ -1292,6 +1329,63 @@ impl ChannelView {
         )
     }
 
+    /// "Draft from 3 days ago" over a draft untouched for a day or more
+    /// (#1668), with Discard, so last week's half sentence isn't sent
+    /// along with today's. The first edit makes the draft current and the
+    /// line goes.
+    pub(super) fn old_draft_hint(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        use crate::style::{TypeStyleExt as _, metrics, scaled};
+        use gpui_icons::{LucideIcon, lucide};
+        use gpui_kit::{
+            InteractiveElement as _, IntoElement as _, ParentElement as _,
+            StatefulInteractiveElement as _, Styled as _,
+        };
+        let key = self.draft.key()?;
+        let kept = crate::composer_draft::DraftBook::get(cx, key)?;
+        let text = self.composer.read(cx).value(cx);
+        if kept.text.trim().is_empty() || kept.text != text {
+            return None;
+        }
+        let now = crate::clock::now();
+        if now.timestamp().as_millisecond() - kept.update_at < OLD_DRAFT_MS {
+            return None;
+        }
+        let ago = crate::threads::ago(kept.update_at, &now)?;
+        let theme = crate::ui::theme::UiTheme::read(cx).clone();
+        Some(
+            gpui_kit::div()
+                .pb(theme.space(1.5))
+                .flex()
+                .items_center()
+                .gap(theme.space(1.5))
+                .type_style(crate::style::META, &theme)
+                .text_color(theme.colors.muted_foreground)
+                .child(
+                    lucide(LucideIcon::Clock)
+                        .size(scaled(&theme, metrics::ICON_TINY))
+                        .text_color(theme.colors.muted_foreground),
+                )
+                .child(crate::t!("chan-old-draft", ago = ago.to_string()))
+                .child(
+                    gpui_kit::div()
+                        .id("composer.old-draft.discard")
+                        .text_color(theme.colors.link())
+                        .cursor_pointer()
+                        .hover(|link| link.underline())
+                        .child(crate::t!("chan-old-draft-discard"))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.composer.update(cx, |composer, cx| {
+                                composer.set_value("", window, cx);
+                                composer.focus(window, cx);
+                            });
+                            this.draft_len = 0;
+                            cx.notify();
+                        })),
+                )
+                .into_any_element(),
+        )
+    }
+
     pub(super) fn scheduled_hint(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let channel_id = self.model.as_ref()?.id.clone();
         let view = cx.entity().downgrade();
@@ -1321,6 +1415,23 @@ impl ChannelView {
     /// send does. Blank text, text over the limit, or files still
     /// uploading stay in the composer.
     pub(super) fn schedule(&mut self, at: i64, window: &mut Window, cx: &mut Context<Self>) {
+        if self.guarded(cx) {
+            self.held_send = None;
+            self.held_schedule = Some(at);
+            self.send_guard.open(window, cx);
+            return;
+        }
+        self.schedule_past_guard(at, window, cx);
+    }
+
+    /// Schedules past "Send to this channel?": the secret check, then the
+    /// message.
+    pub(super) fn schedule_past_guard(
+        &mut self,
+        at: i64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let text = self.composer.read(cx).value(cx);
         if crate::settings::SettingsStore::global(cx)
             .read(cx)
@@ -1484,6 +1595,10 @@ pub(super) fn their_time(
     };
     Some((theirs.hour() as u16 * 60 + theirs.minute() as u16, days))
 }
+
+/// How long a draft sits untouched before the composer says how old it
+/// is (#1668).
+const OLD_DRAFT_MS: i64 = 24 * 60 * 60 * 1000;
 
 #[cfg(test)]
 mod tests {

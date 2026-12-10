@@ -125,6 +125,8 @@ chan-copy-link = Copy link
 chan-copy-titled-link = Copy link with text
 chan-view-source = View source
 chan-view-wide = Open tables and code wide
+chan-old-draft = Draft from { $ago }
+chan-old-draft-discard = Discard
 chan-search-day = Search messages from this day
 chan-copy-id = Copy message ID
 chan-copy-image = Copy image
@@ -483,6 +485,13 @@ chan-original-message = Original message
 # Asked before a message that looks like it holds a key or token goes (#1504).
 chan-secret-title = Send what looks like a secret?
 chan-secret-description = Your message looks like it holds a private key or access token. Anyone in this conversation will be able to read it.
+chan-guard-title = Send to { $channel }?
+chan-guard-description = You asked to check each message before it goes to { $channel }.
+chan-guard-send = Send
+chan-menu-guard-on = Ask before I send here
+chan-menu-guard-off = Stop asking before I send here
+chan-guard-on = Matty will ask before each message here
+chan-guard-off = Messages here go out without asking
 # Over the list after following a link or quoted reply within the channel (#1506).
 chan-jump-back = Back to where you were
 # A CSV or TSV file previewed as a table (#1508).

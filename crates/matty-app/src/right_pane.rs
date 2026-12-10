@@ -965,6 +965,8 @@ pub struct RightPaneView {
     held_reply: Option<SharedString>,
     /// "This looks like a secret" (#1504), holding `held_reply`.
     secret_check: DialogHandle,
+    /// "Send to this channel?" (#1669), holding `held_reply`.
+    send_guard: DialogHandle,
     /// Renames a tray file (#1497).
     file_rename: Entity<crate::file_rename::FileRename>,
     /// Find in thread (#1498).
@@ -1850,6 +1852,7 @@ impl RightPaneView {
             no_attachment: DialogHandle::new(false),
             duplicate: DialogHandle::new(false),
             secret_check: DialogHandle::new(false),
+            send_guard: DialogHandle::new(false),
             held_reply: None,
             file_rename,
             find: None,
@@ -2210,6 +2213,35 @@ impl RightPaneView {
             self.draft_len = 0;
             return;
         }
+        if self.guarded_channel(cx).is_some() {
+            self.held_reply = Some(text);
+            self.send_guard.open(window, cx);
+            return;
+        }
+        self.reply_past_guard(text, window, cx);
+    }
+
+    /// The thread's channel's own name, when the user asked to confirm
+    /// each message there (#1669).
+    fn guarded_channel(&self, cx: &App) -> Option<SharedString> {
+        let Some(RightPaneContent::Thread(thread)) = &self.content else {
+            return None;
+        };
+        SettingsStore::global(cx)
+            .read(cx)
+            .get()
+            .guards(&thread.channel_id)
+            .then(|| thread.channel_name.clone())
+    }
+
+    /// Sends a reply past "Send to this channel?": the secret check, then
+    /// the rest.
+    fn reply_past_guard(
+        &mut self,
+        text: SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if SettingsStore::global(cx).read(cx).get().secret_check
             && crate::channel::mentions_secret(&text)
         {
@@ -8307,6 +8339,33 @@ impl RightPaneView {
         })
     }
 
+    /// "Send to this channel?" before a reply (#1669).
+    fn guard_dialog(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let view = cx.entity().downgrade();
+        let name = self.guarded_channel(cx).unwrap_or_default().to_string();
+        let texts = crate::channel::CheckTexts {
+            title: t!("chan-guard-title", channel = name.clone()),
+            description: t!("chan-guard-description", channel = name),
+            back: t!("chan-no-file-back"),
+            send: t!("chan-guard-send"),
+        };
+        crate::channel::check_dialog("pane.guard", &self.send_guard, texts, window, cx).on_ok(
+            move |_, window, cx| {
+                view.update(cx, |this, cx| {
+                    if let Some(text) = this.held_reply.take() {
+                        this.reply_past_guard(text, window, cx);
+                    }
+                })
+                .ok();
+                true
+            },
+        )
+    }
+
     /// "This looks like a secret" before a reply (#1504).
     fn secret_dialog(
         &self,
@@ -8449,6 +8508,7 @@ impl Render for RightPaneView {
             .child(self.no_attachment_dialog(window, cx))
             .child(self.duplicate_dialog(window, cx))
             .child(self.secret_dialog(window, cx))
+            .child(self.guard_dialog(window, cx))
             .child({
                 let handle = self.file_rename.read(cx).handle().clone();
                 let popup = dialog_popup("pane.file-rename.popup", t!("file-rename-title"), cx)
