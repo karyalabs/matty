@@ -62,6 +62,7 @@ sidebar-jump = Jump to…
 sidebar-jump-label = Jump to a channel or person, or search messages, { $keys }
 # The rows above the tree.
 sidebar-unreads = Unreads
+sidebar-important = Mentions and messages
 taskbar-unread-messages = Unread messages
 sidebar-mentions = Mentions
 sidebar-saved = Saved

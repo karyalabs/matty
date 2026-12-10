@@ -534,19 +534,32 @@ impl SidebarModel {
 
     /// What the Unreads filter shows (PLAN §4.4): rows with unread posts
     /// (muted ones only for a mention) and the open channel, in their
-    /// categories; categories left empty drop out.
+    /// categories; categories left empty drop out. Rows that ask for the
+    /// user, a mention or an unread direct or group message, come first in
+    /// a group of their own (#1707).
     pub fn unreads(&self) -> SidebarModel {
         let mut model = self.clone();
+        let mut important = Vec::new();
         for category in &mut model.categories {
             category.rows.retain(|row| {
                 (row.unread && !row.muted)
                     || row.mentions > 0
                     || self.selected.as_ref() == Some(&row.id)
             });
+            let (asks, rest) = std::mem::take(&mut category.rows)
+                .into_iter()
+                .partition(asks_for_user);
+            category.rows = rest;
+            important.extend(asks);
         }
         model
             .categories
             .retain(|category| !category.rows.is_empty());
+        if !important.is_empty() {
+            let mut group = Category::new(IMPORTANT_ID, crate::t!("sidebar-important"), important);
+            group.kind = CategoryKind::Unreads;
+            model.categories.insert(0, group);
+        }
         model
     }
 
@@ -3586,6 +3599,21 @@ impl Render for SidebarView {
 /// `collapse_unreads`, as Mattermost's "Collapse category with unread
 /// channels", a collapsed category shows only the open channel. A row
 /// in `hidden` shows only while open or mentioning the user (#1676).
+/// The Unreads filter's top group's id; no server category has it.
+const IMPORTANT_ID: &str = "matty-important";
+
+/// A row that asks for the user: a mention, or an unread direct or group
+/// message, which is written to them whether it names them or not.
+fn asks_for_user(row: &ChannelRow) -> bool {
+    row.mentions > 0
+        || row.unread
+            && !row.muted
+            && matches!(
+                row.kind,
+                ChannelKind::Direct { .. } | ChannelKind::Group { .. }
+            )
+}
+
 fn shown_rows<'a>(
     category: &'a Category,
     selected: Option<&SharedString>,
@@ -3913,8 +3941,12 @@ mod tests {
     #[test]
     fn the_unreads_filter_keeps_unread_rows_and_the_open_channel() {
         // Muted c is left out; the open channel stays though it is read.
-        assert_eq!(ids(&model("a").unreads()), [vec!["a", "b"], vec!["e"]]);
-        assert_eq!(ids(&model("d").unreads()), [vec!["b"], vec!["d", "e"]]);
+        // Mentioned e leads, in a group of its own.
+        assert_eq!(ids(&model("a").unreads()), [vec!["e"], vec!["a", "b"]]);
+        assert_eq!(
+            ids(&model("d").unreads()),
+            [vec!["e"], vec!["b"], vec!["d"]]
+        );
         // Alt+Down walks the filtered rows: from b straight to e.
         assert_eq!(
             model("b").unreads().neighbor(Step::Next, false),
