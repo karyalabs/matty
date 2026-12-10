@@ -4,8 +4,8 @@
 //! rest of the text stays byte for byte.
 
 use gpui_kit::{
-    InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, div,
+    AppContext as _, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _,
 };
 
 use super::{ChannelEvent, ChannelView, PostStatus, editable_now};
@@ -14,6 +14,7 @@ use crate::t;
 use crate::ui::{
     button::{Button, ButtonVariant},
     dialog::{dialog, dialog_description, dialog_popup, dialog_title},
+    input::{Input, InputState},
     theme::UiTheme,
 };
 
@@ -123,12 +124,49 @@ pub fn unfinished(body: &str) -> Option<String> {
     )
 }
 
+/// `body` with a new unticked task after the last one (#1749): the
+/// same indentation and bullet (the next number for a numbered list)
+/// and the same line ending, the rest byte for byte. `None` when there
+/// is no task to follow or nothing to add.
+pub fn add_task(body: &str, text: &str) -> Option<String> {
+    let text = text.trim();
+    if text.is_empty() || text.contains('\n') {
+        return None;
+    }
+    let last = tasks(body).pop()?;
+    let start = body[..last.at].rfind('\n').map_or(0, |newline| newline + 1);
+    let end = body[last.at..]
+        .find('\n')
+        .map_or(body.len(), |newline| last.at + newline);
+    let (end, newline) = if body[..end].ends_with('\r') {
+        (end - 1, "\r\n")
+    } else {
+        (end, "\n")
+    };
+    let prefix = body.get(start..last.at)?;
+    let trimmed = prefix.trim_start();
+    let indent = &prefix[..prefix.len() - trimmed.len()];
+    let digits = trimmed.len()
+        - trimmed
+            .trim_start_matches(|c: char| c.is_ascii_digit())
+            .len();
+    let bullet = match trimmed[..digits].parse::<u64>() {
+        Ok(number) => format!("{}{}", number + 1, &trimmed[digits..]),
+        Err(_) => trimmed.to_string(),
+    };
+    let mut out = body.to_string();
+    out.insert_str(end, &format!("{newline}{indent}{bullet}[ ] {text}"));
+    Some(out)
+}
+
 /// The message being ticked and its boxes as they stand in the dialog.
 pub(super) struct Ticking {
     post: SharedString,
     body: SharedString,
     tasks: Vec<Task>,
     ticks: Vec<bool>,
+    /// A task to add at the end (#1749).
+    adding: gpui_kit::Entity<InputState>,
 }
 
 impl ChannelView {
@@ -155,7 +193,11 @@ impl ChannelView {
             return;
         }
         let tasks = tasks(&post.body);
+        let adding = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(t!("chan-tick-tasks-add-placeholder"))
+        });
         self.ticking = Some(Ticking {
+            adding,
             post: id,
             body: post.body.clone(),
             ticks: tasks.iter().map(|task| task.ticked).collect(),
@@ -170,8 +212,14 @@ impl ChannelView {
             return;
         };
         self.tick.close(window, cx);
-        let body: SharedString = retick(&ticking.body, &ticking.ticks).into();
+        let ticked = retick(&ticking.body, &ticking.ticks);
+        let added = ticking.adding.read(cx).value().to_string();
+        let body: SharedString = add_task(&ticked, &added).unwrap_or(ticked).into();
         if body == ticking.body || self.refused_offline("edit", cx) {
+            return;
+        }
+        if body.chars().count() > self.max_post_size() {
+            cx.emit(ChannelEvent::Notice(t!("chan-tick-tasks-too-long")));
             return;
         }
         let text = body.clone();
@@ -240,6 +288,16 @@ impl ChannelView {
                     .child(t!("chan-tick-tasks-description")),
             )
             .child(list)
+            .when_some(
+                self.ticking.as_ref().map(|ticking| ticking.adding.clone()),
+                |popup, adding| {
+                    popup.child(
+                        div()
+                            .pt(theme.space(2.))
+                            .child(Input::new(&adding).aria_label(t!("chan-tick-tasks-add"))),
+                    )
+                },
+            )
             .child(
                 div()
                     .flex()
@@ -292,5 +350,14 @@ mod tests {
             Some("- [ ] **Ship** it\n  - [ ] tag".to_string())
         );
         assert_eq!(unfinished("- [x] all done"), None);
+        assert_eq!(
+            add_task("List:\r\n1. [x] a\r\n2. [ ] b\r\nThanks", " c "),
+            Some("List:\r\n1. [x] a\r\n2. [ ] b\r\n3. [ ] c\r\nThanks".to_string())
+        );
+        assert_eq!(
+            add_task("- [ ] a\n  * [x] b", "c"),
+            Some("- [ ] a\n  * [x] b\n  * [ ] c".to_string())
+        );
+        assert_eq!(add_task("- [ ] a", "  "), None);
     }
 }
