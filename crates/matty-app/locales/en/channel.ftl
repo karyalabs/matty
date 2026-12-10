@@ -68,6 +68,12 @@ chan-discard = Discard
 chan-delete-label = Delete message
 chan-delete-title = Delete this message?
 chan-delete = Delete
+# Deleting messages picked together (#1889).
+chan-delete-many-label = Delete messages
+chan-delete-many-title = Delete { $count } messages?
+chan-delete-many = Delete { $count }
+chan-delete-many-description = They are removed for everyone in { $place }. This cannot be undone.
+chan-delete-many-description-undo = They are removed for everyone in { $place } after { $seconds } seconds, unless you undo each.
 chan-delete-shared-title = Shared channel
 chan-delete-shared-message = This message came from a shared channel in another workspace. Deleting it here won't remove it from the channel in the other workspace.
 chan-delete-shared-reply = This reply came from a shared channel in another workspace. Deleting it here won't remove it from the channel in the other workspace.
@@ -658,6 +664,16 @@ chan-held-for-online = { $count ->
    *[other] { $count } messages will send when { $name } is online.
 }
 chan-held-send-now = Send now
+# Held on this computer until a time, where the server can't schedule (#1890).
+chan-send-later-local = Waits on this computer and sends while Matty runs
+chan-held-until = { $count ->
+    [one] Your message waits on this computer to send: { $time }.
+   *[other] { $count } messages wait on this computer to send, the first: { $time }.
+}
+chan-held-time-sent = { $count ->
+    [one] Sent the message you set to go later
+   *[other] Sent { $count } messages you set to go later
+}
 chan-held-cancel = Cancel
 chan-held-sent = { $count ->
     [one] Sent your message to { $name }, who just came online

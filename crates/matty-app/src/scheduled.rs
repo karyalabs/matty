@@ -291,14 +291,16 @@ pub fn menu_items(
 }
 
 /// The composer's "Schedule message" button beside Send. `None` while the
-/// server does not allow scheduling.
+/// server does not allow scheduling, unless the composer can hold the
+/// message on this computer instead (`local`, #1890).
 pub fn composer_button(
     id: &'static str,
     enabled: bool,
+    local: bool,
     on_open: impl Fn(gpui_kit::Point<gpui_kit::Pixels>, &mut Window, &mut App) + 'static,
     cx: &App,
 ) -> Option<AnyElement> {
-    if !Features::read(cx).scheduled {
+    if !Features::read(cx).scheduled && !local {
         return None;
     }
     let theme = UiTheme::read(cx);

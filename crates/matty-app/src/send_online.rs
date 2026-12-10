@@ -20,6 +20,10 @@ pub struct HeldMessage {
     pub user_id: String,
     pub message: String,
     pub held_ms: i64,
+    /// Sends at this time (ms) instead of when someone comes online, on a
+    /// server that can't schedule (#1890); `user_id` is empty then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub due_ms: Option<i64>,
 }
 
 /// At most this many messages wait at once; the oldest go first.
@@ -64,7 +68,7 @@ pub fn awaited(account: &str, cx: &App) -> Vec<String> {
                 .get()
                 .held_for_online
                 .iter()
-                .filter(|message| message.account == account)
+                .filter(|message| message.account == account && message.due_ms.is_none())
                 .map(|message| message.user_id.clone())
                 .collect()
         })
@@ -85,6 +89,7 @@ mod tests {
             user_id: user.into(),
             message: format!("hello {at}"),
             held_ms: at,
+            due_ms: None,
         }
     }
 

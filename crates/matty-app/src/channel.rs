@@ -1059,6 +1059,46 @@ pub(crate) fn delete_popup(
         )
 }
 
+/// "Delete 3 messages?" for messages picked together (#1889).
+fn delete_many_popup(count: usize, place: &str, cx: &App) -> impl IntoElement + use<> {
+    let theme = UiTheme::read(cx).clone();
+    let id = |part: &str| gpui_kit::ElementId::Name(format!("post.delete-many.{part}").into());
+    let undo = if crate::held_deletes::waits(true, cx) {
+        SettingsStore::global(cx).read(cx).get().undo_delete
+    } else {
+        0
+    };
+    let description = if undo > 0 {
+        t!(
+            "chan-delete-many-description-undo",
+            place = place.to_string(),
+            seconds = undo
+        )
+    } else {
+        t!("chan-delete-many-description", place = place.to_string())
+    };
+    dialog_popup(id("popup"), t!("chan-delete-many-label"), cx)
+        .child(dialog_title(id("title"), cx).child(t!("chan-delete-many-title", count = count)))
+        .child(dialog_description(id("description"), cx).child(description))
+        .child(
+            div()
+                .flex()
+                .justify_end()
+                .gap(theme.space(2.))
+                .pt(theme.space(2.))
+                .child(
+                    alert_dialog_cancel(id("cancel"))
+                        .variant(ButtonVariant::Outline)
+                        .label(t!("chan-cancel")),
+                )
+                .child(
+                    alert_dialog_action(id("confirm"))
+                        .variant(ButtonVariant::Destructive)
+                        .label(t!("chan-delete-many", count = count)),
+                ),
+        )
+}
+
 /// The tooltip builder for a message's reaction chips, looking each chip
 /// up in `reactions` by emoji: the emoji large, who reacted with its
 /// shortcode, and what a click does, as Mattermost's (#679).
@@ -2711,6 +2751,9 @@ pub enum ChannelEvent {
     /// Hold this message until the direct message's other person comes
     /// online (#1641).
     HoldForOnline(SharedString),
+    /// Hold the message on this computer until `at` (ms), for a server
+    /// that can't schedule (#1890).
+    HoldUntil { text: SharedString, at: i64 },
     /// Keep the composer's text as a draft of its own and clear the
     /// composer for something else (#1886).
     SetDraftAside(SharedString),
@@ -3267,6 +3310,8 @@ pub struct ChannelView {
     source_wide: bool,
     /// The post the delete dialog asks about.
     deleting: Option<SharedString>,
+    /// The picked messages "Delete" asks about (#1889).
+    deleting_picked: Vec<SharedString>,
     /// The current user's display name, for optimistic rows.
     me: SharedString,
     /// Characters in the composer, for the Send button and the counter.
@@ -4059,6 +4104,7 @@ impl ChannelView {
             source_body: None,
             source_wide: false,
             deleting: None,
+            deleting_picked: Vec::new(),
             me: me.into(),
             draft_len: 0,
             draft_words: 0,
@@ -7578,6 +7624,7 @@ impl ChannelView {
     /// The bar in place of the composer while picking messages.
     fn picking_bar(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let count = self.picking.as_ref()?.len();
+        let deletable = !self.away && !self.picked_deletable().is_empty();
         let theme = UiTheme::read(cx).clone();
         Some(
             div()
@@ -7668,6 +7715,19 @@ impl ChannelView {
                             cx.listener(|this, _, window, cx| this.copy_picked(true, window, cx)),
                         ),
                 )
+                // Only when every picked message is the user's own (#1889).
+                .when(deletable, |bar| {
+                    bar.child(
+                        Button::new("channel.picking.delete")
+                            .variant(ButtonVariant::Outline)
+                            .size(ButtonSize::Sm)
+                            .label(t!("chan-delete"))
+                            .text_color(theme.colors.destructive)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.ask_delete_picked(window, cx)
+                            })),
+                    )
+                })
                 .child(
                     Button::new("channel.picking.cancel")
                         .variant(ButtonVariant::Ghost)
@@ -8502,13 +8562,24 @@ impl ChannelView {
                     .as_ref()
                     .is_some_and(|model| model.posts.iter().any(|post| &post.id == id && post.mine))
             });
+            if !self.deleting_picked.is_empty() {
+                return delete_many_popup(self.deleting_picked.len(), &channel, cx)
+                    .into_any_element();
+            }
             delete_popup("post.delete", unsent, &channel, replies, remote, mine, cx)
+                .into_any_element()
         };
         let view = cx.entity().downgrade();
         alert_dialog_with("post.delete", &self.delete, popup, window, cx).on_ok(
             move |_, window, cx| {
                 view.update(cx, |this, cx| {
-                    if let Some(id) = this.deleting.take() {
+                    let picked = std::mem::take(&mut this.deleting_picked);
+                    if !picked.is_empty() {
+                        this.stop_picking(window, cx);
+                        for id in picked {
+                            this.delete_post(id, window, cx);
+                        }
+                    } else if let Some(id) = this.deleting.take() {
                         this.delete_post(id, window, cx);
                     }
                 })
@@ -11374,6 +11445,39 @@ impl ChannelView {
         true
     }
 
+    /// The picked messages "Delete" can take (#1889): every one the user's
+    /// own and sent, else none.
+    fn picked_deletable(&self) -> Vec<SharedString> {
+        let (Some(picked), Some(model)) = (self.picking.as_ref(), self.model.as_ref()) else {
+            return Vec::new();
+        };
+        let posts: Vec<&Post> = model
+            .posts
+            .iter()
+            .filter(|post| picked.contains(&post.id))
+            .collect();
+        if posts.is_empty()
+            || posts
+                .iter()
+                .any(|post| !post.mine || post.status != PostStatus::Sent)
+        {
+            return Vec::new();
+        }
+        posts.into_iter().map(|post| post.id.clone()).collect()
+    }
+
+    /// Opens "Delete 3 messages?" for the picked messages (#1889).
+    fn ask_delete_picked(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let picked = self.picked_deletable();
+        if picked.is_empty() || self.refused_offline("delete", cx) {
+            return;
+        }
+        self.deleting = None;
+        self.deleting_picked = picked;
+        self.delete.open(window, cx);
+        cx.notify();
+    }
+
     /// Opens "Delete message?" for `id` (PLAN §4.5).
     fn ask_delete(&mut self, id: SharedString, window: &mut Window, cx: &mut Context<Self>) {
         // A waiting send is discarded here; a sent one needs the server.
@@ -11384,15 +11488,11 @@ impl ChannelView {
             return;
         }
         self.deleting = Some(id);
+        self.deleting_picked.clear();
         self.delete.open(window, cx);
         cx.notify();
     }
 
-    /// Selection wins over permalink: the reader's own choice comes first,
-    /// then the row they asked for. A post that mentions the reader gets no
-    /// row treatment, as in Mattermost; its mention chip is highlighted.
-    /// Above the transcript while one person's messages are highlighted
-    /// (#1871): who, and Stop.
     /// "3 messages not sent · Retry all" above the message box, when more
     /// than one is waiting (#1882).
     fn failed_bar(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
@@ -11444,6 +11544,8 @@ impl ChannelView {
         )
     }
 
+    /// Above the transcript while one person's messages are highlighted
+    /// (#1871): who, and Stop.
     fn spotlight_bar(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let (_, name) = self.spotlight.as_ref()?;
         let theme = UiTheme::read(cx).clone();
@@ -11484,6 +11586,9 @@ impl ChannelView {
         )
     }
 
+    /// Selection wins over permalink: the reader's own choice comes first,
+    /// then the row they asked for. A post that mentions the reader gets no
+    /// row treatment, as in Mattermost; its mention chip is highlighted.
     fn row_highlight(&self, row: usize, post: &Post) -> MessageHighlight {
         if self
             .picking

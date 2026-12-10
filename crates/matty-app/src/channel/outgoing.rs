@@ -1225,9 +1225,12 @@ impl ChannelView {
         }
         let view = cx.entity().downgrade();
         let teammate = self.model.as_ref().and_then(|model| model.person.clone());
+        // Without the server's scheduling, the message waits here (#1890).
+        let local = !crate::priority::Features::read(cx).scheduled;
         crate::scheduled::composer_button(
             "composer.schedule",
-            self.can_send() && self.draft_len > 0,
+            self.can_send() && self.draft_len > 0 && !(local && !self.tray.is_empty()),
+            true,
             move |at, window, cx| {
                 let pick = view.clone();
                 let items = crate::scheduled::menu_items(
@@ -1245,6 +1248,15 @@ impl ChannelView {
                 );
                 view.update(cx, |this, cx| {
                     let mut items = items;
+                    if local {
+                        items.insert(
+                            1,
+                            crate::ui::menu::MenuItem::label(
+                                "schedule.local",
+                                crate::t!("chan-send-later-local"),
+                            ),
+                        );
+                    }
                     items.push(crate::ui::menu::MenuItem::separator());
                     items.push(crate::ui::menu::MenuItem::submenu(
                         "composer.send-remind",
@@ -1624,11 +1636,20 @@ impl ChannelView {
                         .size(scaled(&theme, metrics::ICON_TINY))
                         .text_color(theme.colors.muted_foreground),
                 )
-                .child(crate::t!(
-                    "chan-held-for-online",
-                    count = held.len(),
-                    name = name
-                ))
+                .child(match held.iter().filter_map(|held| held.due_ms).min() {
+                    // Sent at a time (#1890), soonest first.
+                    Some(due) => crate::t!(
+                        "chan-held-until",
+                        count = held.len(),
+                        time = crate::scheduled::when_label(
+                            due,
+                            &crate::clock::now(),
+                            crate::settings::ClockFormat::current(cx)
+                        )
+                        .to_string()
+                    ),
+                    None => crate::t!("chan-held-for-online", count = held.len(), name = name),
+                })
                 .child(
                     link("composer.held.send-now", crate::t!("chan-held-send-now"))
                         .on_click(cx.listener(|_, _, _, cx| cx.emit(ChannelEvent::SendHeldNow))),
@@ -1852,6 +1873,24 @@ impl ChannelView {
         let text = self.composer.read(cx).value(cx);
         let body: SharedString = text.trim().to_string().into();
         if body.is_empty() || body.chars().count() > self.max_post_size() {
+            return;
+        }
+        // The server can't schedule: the text waits on this computer
+        // (#1890); files stay, as they belong to an upload here.
+        if !crate::priority::Features::read(cx).scheduled {
+            if !self.tray.is_empty() {
+                return;
+            }
+            self._draft_task = None;
+            if let Some(cleared) = self.draft.sent(cx) {
+                cx.emit(ChannelEvent::SaveDraft(cleared));
+            }
+            self.composer
+                .update(cx, |composer, cx| composer.set_value("", window, cx));
+            self.draft_len = 0;
+            self.schedule_weeks = 1;
+            cx.emit(ChannelEvent::HoldUntil { text: body, at });
+            cx.notify();
             return;
         }
         if self.tray.request_send(true) != SendGate::Now {
@@ -2448,7 +2487,8 @@ mod tests {
             });
         });
         type_and(&view, cx, "hello", |view, window, cx| {
-            assert!(view.schedule_button(cx).is_none());
+            // Scheduling then waits on this computer instead (#1890).
+            assert!(view.schedule_button(cx).is_some());
             let text = view.composer.read(cx).value(cx);
             view.send(text, window, cx);
         });
