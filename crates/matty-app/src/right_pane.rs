@@ -1025,6 +1025,10 @@ pub struct RightPaneView {
     saved_done_tab: bool,
     /// Recent mentions shows those marked handled (#1638).
     mentions_done_tab: bool,
+    /// ... or those snoozed till later (#1825), and the timer that brings
+    /// the next one back, with when.
+    mentions_later_tab: bool,
+    mention_wake: Option<(i64, gpui_kit::Task<()>)>,
     /// Each listed post's lowercased searchable text, by post id, made once
     /// per listing rather than every frame.
     listed_text: std::collections::HashMap<SharedString, String>,
@@ -1729,6 +1733,8 @@ impl RightPaneView {
             .detach();
         cx.observe_global::<crate::saved_done::SavedDone>(|_, cx| cx.notify())
             .detach();
+        cx.observe_global::<crate::thread_snooze::ThreadSnooze>(|_, cx| cx.notify())
+            .detach();
         cx.subscribe(
             &SettingsStore::global(cx),
             |this, store, _: &SettingsChanged, cx| {
@@ -2090,6 +2096,8 @@ impl RightPaneView {
             list_filter_for: None,
             saved_done_tab: false,
             mentions_done_tab: false,
+            mentions_later_tab: false,
+            mention_wake: None,
             listed_text: std::collections::HashMap::new(),
             history_changes: std::collections::HashMap::new(),
             managing_members: None,
@@ -3605,6 +3613,7 @@ impl RightPaneView {
         }
         if !matches!(content, Some(RightPaneContent::Mentions(_))) {
             self.mentions_done_tab = false;
+            self.mentions_later_tab = false;
         }
         if matches!(content, Some(RightPaneContent::ChannelInfo(_))) {
             if self.info_clock.is_none() {
@@ -7576,6 +7585,10 @@ impl RightPaneView {
                 let (jump_channel, jump_post) = (item.channel_id.clone(), item.post.id.clone());
                 let jump_view = view.clone();
                 let saved = id == "right-pane.saved";
+                let later = (id == "right-pane.mentions"
+                    && crate::thread_snooze::editable(cx)
+                    && !crate::saved_done::mention_done(&item.post.id, cx))
+                .then(|| Self::mention_later(id, &item.post, cx));
                 let mark = if id == "right-pane.mentions" {
                     crate::saved_done::editable(cx).then(|| Self::mention_mark(id, &item.post, cx))
                 } else {
@@ -7641,6 +7654,7 @@ impl RightPaneView {
                                     .gap(theme.space(3.))
                                     .children(due_button)
                                     .children(note_button)
+                                    .children(later)
                                     .children(mark)
                                     .child(
                                         Button::new(gpui_kit::ElementId::Name(
@@ -8035,6 +8049,103 @@ impl RightPaneView {
         .on_click(move |_, _, cx| crate::saved_done::set(std::slice::from_ref(&post), !done, cx))
     }
 
+    /// Later, which snoozes a mention to a time picked from a menu, or on
+    /// the Later tab "Until 09:00 tomorrow", which brings it back (#1825).
+    fn mention_later(
+        id: &str,
+        post: &crate::channel::Post,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let now = crate::clock::now();
+        let until =
+            crate::thread_snooze::mention_until(&post.id, now.timestamp().as_millisecond(), cx);
+        let view = cx.entity().downgrade();
+        let post_id = post.id.to_string();
+        let label = match until.and_then(|until| {
+            crate::timed_mute::until_label(until, &now, crate::settings::ClockFormat::current(cx))
+        }) {
+            // "until tomorrow, 09:00" reads as a description; as a
+            // button it starts with a capital.
+            Some(until) => {
+                let mut chars = until.chars();
+                chars
+                    .next()
+                    .map(|first| first.to_uppercase().chain(chars).collect::<String>().into())
+                    .unwrap_or(until)
+            }
+            None if until.is_some() => t!("pane-mentions-wake"),
+            None => t!("pane-mentions-later"),
+        };
+        Button::new(gpui_kit::ElementId::Name(
+            format!("{id}.{}.later", post.id).into(),
+        ))
+        .variant(ButtonVariant::Link)
+        .size(ButtonSize::Xs)
+        .label(label)
+        .aria_label(if until.is_some() {
+            t!("pane-mentions-wake-label", author = post.author.to_string())
+        } else {
+            t!(
+                "pane-mentions-later-label",
+                author = post.author.to_string()
+            )
+        })
+        .on_click(move |event: &gpui_kit::ClickEvent, window, cx| {
+            if until.is_some() {
+                crate::thread_snooze::set_mention(&post_id, None, cx);
+                return;
+            }
+            let now = crate::clock::now();
+            let items = crate::nudges::After::offered(&now)
+                .into_iter()
+                .map(|after| {
+                    let (post, at) = (post_id.clone(), after.due_ms(&now));
+                    MenuItem::new(
+                        gpui_kit::ElementId::Name(
+                            format!("right-pane.mentions.later.{}", after.key()).into(),
+                        ),
+                        after.label(&now),
+                    )
+                    .on_click(move |_, _, cx| {
+                        crate::thread_snooze::set_mention(&post, Some(at), cx)
+                    })
+                })
+                .collect();
+            let at = event.position();
+            view.update(cx, |this, cx| this.open_menu(items, at, window, cx))
+                .ok();
+        })
+    }
+
+    /// Draws Recent mentions again when the next snoozed mention comes
+    /// back (#1825), checking at least every minute since the executor's
+    /// clock stops while the computer sleeps.
+    fn time_mention_wake(&mut self, now: i64, cx: &mut Context<Self>) {
+        let Some(next) = crate::thread_snooze::next_mention_wake(now, cx) else {
+            self.mention_wake = None;
+            return;
+        };
+        if self
+            .mention_wake
+            .as_ref()
+            .is_some_and(|(at, _)| *at == next)
+        {
+            return;
+        }
+        let wait = (next - now).clamp(0, 60_000) as u64;
+        let task = cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(wait))
+                .await;
+            this.update(cx, |this, cx| {
+                this.mention_wake = None;
+                cx.notify();
+            })
+            .ok();
+        });
+        self.mention_wake = Some((next, task));
+    }
+
     /// Handled, or Undo on the Handled tab, beside a mention's Jump
     /// (#1638). Its label names whose message it is, as every row has one.
     fn mention_mark(id: &str, post: &crate::channel::Post, cx: &App) -> Button {
@@ -8070,7 +8181,8 @@ impl RightPaneView {
     fn mention_tabs(
         &self,
         done_tab: bool,
-        (to_do, done): (usize, usize),
+        later_tab: bool,
+        (to_do, done, later): (usize, usize, usize),
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx);
@@ -8078,7 +8190,13 @@ impl RightPaneView {
         let tabs = crate::ui::toggle_group::ToggleGroup::new("right-pane.mentions.tabs")
             .aria_label(t!("pane-mentions"))
             .segmented(true)
-            .value([SharedString::from(if done_tab { "done" } else { "to-do" })])
+            .value([SharedString::from(if later_tab {
+                "later"
+            } else if done_tab {
+                "done"
+            } else {
+                "to-do"
+            })])
             .item(
                 crate::ui::toggle_group::ToggleGroupItem::new(
                     "right-pane.mentions.tabs.to-do",
@@ -8095,13 +8213,25 @@ impl RightPaneView {
                 .aria_label(t!("pane-mentions-done", count = done))
                 .child(t!("pane-mentions-done", count = done)),
             )
+            // Snoozed ones (#1825), while there are any.
+            .when(later > 0, |tabs| {
+                tabs.item(
+                    crate::ui::toggle_group::ToggleGroupItem::new(
+                        "right-pane.mentions.tabs.later",
+                        "later",
+                    )
+                    .aria_label(t!("pane-mentions-later-tab", count = later))
+                    .child(t!("pane-mentions-later-tab", count = later)),
+                )
+            })
             .on_change(move |next, _, cx| {
                 let Some(value) = next.first() else {
                     return;
                 };
-                let done = value.as_ref() == "done";
+                let (done, later) = (value.as_ref() == "done", value.as_ref() == "later");
                 view.update(cx, |pane, cx| {
                     pane.mentions_done_tab = done;
+                    pane.mentions_later_tab = later;
                     cx.notify();
                 })
                 .ok();
@@ -8111,11 +8241,12 @@ impl RightPaneView {
             .pt(theme.space(2.))
             .pb(theme.space(1.))
             .flex()
+            .flex_wrap()
             .items_center()
             .justify_between()
             .gap(theme.space(2.))
             .child(tabs)
-            .when(!done_tab && to_do > 1, |row| {
+            .when(!done_tab && !later_tab && to_do > 1, |row| {
                 let view = cx.entity().downgrade();
                 row.child(
                     Button::new("right-pane.mentions.handle-all")
@@ -8136,9 +8267,13 @@ impl RightPaneView {
         let Some(RightPaneContent::Mentions(posts)) = &self.content else {
             return;
         };
+        let now = crate::channel::now_ms();
         let to_do: Vec<ListedPost> = posts
             .iter()
-            .filter(|item| !crate::saved_done::mention_done(&item.post.id, cx))
+            .filter(|item| {
+                !crate::saved_done::mention_done(&item.post.id, cx)
+                    && crate::thread_snooze::mention_until(&item.post.id, now, cx).is_none()
+            })
             .cloned()
             .collect();
         let (shown, _) = self.filtered_mentions(&to_do, cx);
@@ -10411,9 +10546,22 @@ impl Render for RightPaneView {
                     .iter()
                     .cloned()
                     .partition(|item| crate::saved_done::mention_done(&item.post.id, cx));
-                let done_tab = self.mentions_done_tab;
-                let counts = (to_do.len(), done.len());
-                let tab = if done_tab { done } else { to_do };
+                let now = crate::channel::now_ms();
+                let (later, to_do): (Vec<ListedPost>, Vec<ListedPost>) =
+                    to_do.into_iter().partition(|item| {
+                        crate::thread_snooze::mention_until(&item.post.id, now, cx).is_some()
+                    });
+                self.time_mention_wake(now, cx);
+                let later_tab = self.mentions_later_tab && !later.is_empty();
+                let done_tab = self.mentions_done_tab && !later_tab;
+                let counts = (to_do.len(), done.len(), later.len());
+                let tab = if later_tab {
+                    later
+                } else if done_tab {
+                    done
+                } else {
+                    to_do
+                };
                 let (shown, filtered) = self.filtered_mentions(&tab, cx);
                 let empty = if filtered {
                     (
@@ -10446,7 +10594,7 @@ impl Render for RightPaneView {
                 let marking = crate::saved_done::editable(cx);
                 root.child(self.chromed_header(window, t!("pane-mentions"), None, cx))
                     .when(!posts.is_empty() && marking, |root| {
-                        root.child(self.mention_tabs(done_tab, counts, cx))
+                        root.child(self.mention_tabs(done_tab, later_tab, counts, cx))
                     })
                     .when(!posts.is_empty(), |root| {
                         root.child(self.mention_filters(cx))

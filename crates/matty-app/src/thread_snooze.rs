@@ -17,6 +17,9 @@ use matty_api::models::Preference;
 pub const CATEGORY: &str = "matty_thread_snooze";
 /// The preference category that holds the pins (#1646).
 pub const PIN_CATEGORY: &str = "matty_thread_pin";
+/// The preference category that holds snoozed mentions (#1825), the post's
+/// id as name.
+pub const MENTION_CATEGORY: &str = "matty_mention_snooze";
 
 /// Saves snoozes (true) or deletes them (false).
 pub type Save = Rc<dyn Fn(Vec<Preference>, bool, &mut App)>;
@@ -28,6 +31,8 @@ pub struct ThreadSnooze {
     until: Rc<HashMap<String, i64>>,
     /// When each pinned thread was pinned (#1646).
     pins: Rc<HashMap<String, i64>>,
+    /// When each snoozed mention comes back (#1825).
+    mentions: Rc<HashMap<String, i64>>,
     save: Option<Save>,
 }
 
@@ -38,6 +43,7 @@ impl ThreadSnooze {
         Self {
             until: Rc::default(),
             pins: Rc::default(),
+            mentions: Rc::default(),
             save: Some(save),
         }
     }
@@ -73,10 +79,12 @@ fn preference_in(category: &str, root: &str, until_ms: i64) -> Preference {
 pub fn load(preferences: &[Preference], cx: &mut App) {
     let until = from_preferences(preferences);
     let pins = times_in(preferences, PIN_CATEGORY);
+    let mentions = times_in(preferences, MENTION_CATEGORY);
     let mut snoozes = cx.try_global::<ThreadSnooze>().cloned().unwrap_or_default();
-    if *snoozes.until != until || *snoozes.pins != pins {
+    if *snoozes.until != until || *snoozes.pins != pins || *snoozes.mentions != mentions {
         snoozes.until = Rc::new(until);
         snoozes.pins = Rc::new(pins);
+        snoozes.mentions = Rc::new(mentions);
         cx.set_global(snoozes);
     }
 }
@@ -87,6 +95,7 @@ pub fn clear(cx: &mut App) {
     if let Some(mut snoozes) = cx.try_global::<ThreadSnooze>().cloned() {
         snoozes.until = Rc::default();
         snoozes.pins = Rc::default();
+        snoozes.mentions = Rc::default();
         cx.set_global(snoozes);
     }
 }
@@ -169,6 +178,63 @@ pub fn set_pin(root: &str, pin: Option<i64>, cx: &mut App) {
     if let Some(save) = save {
         save(vec![changed], saving, cx);
     }
+}
+
+/// When the mention `post_id` comes back, while it is still away at
+/// `now_ms` (#1825).
+pub fn mention_until(post_id: &str, now_ms: i64, cx: &App) -> Option<i64> {
+    cx.try_global::<ThreadSnooze>()
+        .and_then(|snoozes| snoozes.mentions.get(post_id).copied())
+        .filter(|until| *until > now_ms)
+}
+
+/// The soonest time a snoozed mention comes back after `now_ms`.
+pub fn next_mention_wake(now_ms: i64, cx: &App) -> Option<i64> {
+    cx.try_global::<ThreadSnooze>()?
+        .mentions
+        .values()
+        .copied()
+        .filter(|until| *until > now_ms)
+        .min()
+}
+
+/// Snoozes the mention `post_id` until `until_ms`, or brings it back
+/// with `None`, at once here and then on the server.
+pub fn set_mention(post_id: &str, until_ms: Option<i64>, cx: &mut App) {
+    let Some(mut snoozes) = cx.try_global::<ThreadSnooze>().cloned() else {
+        return;
+    };
+    let mut mentions = (*snoozes.mentions).clone();
+    let (changed, saving) = match until_ms {
+        Some(at) => {
+            mentions.insert(post_id.to_string(), at);
+            (preference_in(MENTION_CATEGORY, post_id, at), true)
+        }
+        None => match mentions.remove(post_id) {
+            Some(at) => (preference_in(MENTION_CATEGORY, post_id, at), false),
+            None => return,
+        },
+    };
+    snoozes.mentions = Rc::new(mentions);
+    let save = snoozes.save.clone();
+    cx.set_global(snoozes);
+    if let Some(save) = save {
+        save(vec![changed], saving, cx);
+    }
+}
+
+/// Mention snoozes that ended, which nothing needs any more.
+pub fn ended_mentions(now_ms: i64, cx: &App) -> Vec<String> {
+    cx.try_global::<ThreadSnooze>()
+        .map(|snoozes| {
+            snoozes
+                .mentions
+                .iter()
+                .filter(|(_, until)| **until <= now_ms)
+                .map(|(post, _)| post.clone())
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// How many threads are away at `now_ms` (#1662).

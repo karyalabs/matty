@@ -5039,6 +5039,9 @@ impl MainWindow {
             for root in crate::thread_snooze::ended(now, cx) {
                 crate::thread_snooze::set(&root, None, cx);
             }
+            for post in crate::thread_snooze::ended_mentions(now, cx) {
+                crate::thread_snooze::set_mention(&post, None, cx);
+            }
             // Held messages (#1641) need their readers' comings online.
             if let (Some(live), Some(account)) = (&self.live, self.nudge_account(cx)) {
                 let ids = crate::send_online::awaited(&account, cx);
