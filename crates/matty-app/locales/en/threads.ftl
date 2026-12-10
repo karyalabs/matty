@@ -96,6 +96,8 @@ threads-ago-years = { $count ->
 # Filtering the list by text (#1510).
 threads-filter-placeholder = Filter threads
 threads-filter-clear = Clear filter
+threads-channel-only = Only threads in { $channel }
+threads-channel-all = Show all
 threads-no-match = No threads match
 threads-filter-loaded = { $count ->
     [one] Only the thread loaded so far is filtered.

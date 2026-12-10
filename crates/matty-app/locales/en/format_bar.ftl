@@ -11,6 +11,7 @@ format-quote = Quote
 format-bullets = Bulleted list
 format-numbers = Numbered list
 format-tasks = Checklist
+format-date = Insert a date
 format-table = Table
 format-tidy-table = Tidy table
 # The header cells of an inserted table, to type over.

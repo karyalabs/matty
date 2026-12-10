@@ -1189,6 +1189,11 @@ impl MainWindow {
                     }
                 }
                 ChannelEvent::CreateLike => this.create_like(window, cx),
+                ChannelEvent::ThreadsHere => {
+                    if let Some(id) = this.selected_channel.clone() {
+                        this.threads_in(&id, cx);
+                    }
+                }
                 ChannelEvent::SearchDay(day) => {
                     if let Some(id) = this.selected_channel.clone() {
                         this.search_day(&id, day, window, cx);
@@ -1740,7 +1745,12 @@ impl MainWindow {
                 }
                 let id = match event {
                     SidebarEvent::Select(id) => id.clone(),
-                    SidebarEvent::OpenThreads => return this.show_threads(cx),
+                    SidebarEvent::OpenThreads => {
+                        // From the sidebar, every channel's threads.
+                        this.threads
+                            .update(cx, |threads, cx| threads.set_channel(None, cx));
+                        return this.show_threads(cx);
+                    }
                     SidebarEvent::OpenDrafts => return this.show_drafts(cx),
                     SidebarEvent::BrowseChannels => return this.browse_channels(window, cx),
                     SidebarEvent::NewMessage => return this.new_message(window, cx),
@@ -5104,6 +5114,22 @@ impl MainWindow {
             sidebar.select(Some(crate::sidebar::DRAFTS_ID.into()), cx)
         });
         cx.notify();
+    }
+
+    /// "Threads here" (#1696): Threads, showing only `channel`'s, named
+    /// by its real name rather than one the user gave it.
+    pub(super) fn threads_in(&mut self, channel: &SharedString, cx: &mut Context<Self>) {
+        let name = self
+            .live
+            .as_ref()
+            .and_then(|live| live.row_on_any_team(channel).0)
+            .map(|row| row.real_name.unwrap_or(row.name))
+            .unwrap_or_else(|| channel.clone());
+        let channel = channel.clone();
+        self.threads.update(cx, |threads, cx| {
+            threads.set_channel(Some((channel, name)), cx)
+        });
+        self.show_threads(cx);
     }
 
     /// Shows the followed threads in place of the channel.

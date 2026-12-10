@@ -9,7 +9,8 @@ use std::ops::Range;
 use gpui_icons::{LucideIcon, lucide};
 use gpui_kit::{
     App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    ParentElement as _, RenderOnce, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Window, div,
 };
 
 use super::{ChannelView, unwrap_selection};
@@ -17,6 +18,7 @@ use crate::settings::SettingsStore;
 use crate::style::{self, metrics, scaled};
 use crate::t;
 use crate::ui::button::{Button, ButtonSize, ButtonVariant, style_button};
+use crate::ui::calendar::{Calendar, CalendarState};
 use crate::ui::composer::ComposerState;
 use crate::ui::menu::{Menu, MenuItem, MenuState};
 use crate::ui::theme::UiTheme;
@@ -1470,6 +1472,89 @@ where
     )
 }
 
+/// "Insert a date" (#1697): a calendar under the button, and the day
+/// picked goes in at the caret written out with its weekday, so "Thursday
+/// the 18th" can't name a Friday.
+#[derive(IntoElement)]
+struct DateButton {
+    composer: Entity<ComposerState>,
+}
+
+impl RenderOnce for DateButton {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let theme = UiTheme::read(cx).clone();
+        let calendar = window.use_keyed_state(
+            SharedString::from(format!(
+                "composer.format.date.{}",
+                self.composer.entity_id()
+            )),
+            cx,
+            |_, cx| {
+                let mut calendar = CalendarState::new(cx);
+                let today = super::jump_date::today();
+                calendar.set_today(today, cx);
+                calendar.set_cursor(today, cx);
+                calendar
+            },
+        );
+        let focus = calendar.read(cx).focus.clone();
+        let label = t!("format-date");
+        let button_theme = theme.clone();
+        let trigger = style_button(
+            gpui_kit::base::Button::new("composer.format.date")
+                .accessibility_label(label.clone())
+                .child(
+                    lucide(LucideIcon::CalendarDays)
+                        .size(scaled(&theme, metrics::ICON))
+                        .text_color(theme.colors.muted_foreground),
+                ),
+            false,
+            ButtonVariant::Ghost,
+            ButtonSize::IconSm,
+            &button_theme,
+        );
+        let composer = self.composer;
+        style::tipped(
+            "composer.format.date.tip",
+            label,
+            gpui_kit::base::Popover::new("composer.format.date.popover")
+                .anchor(theme.direction.anchor(gpui_kit::Anchor::BottomLeft))
+                .track_focus(&focus)
+                .offset(theme.space(1.))
+                .trigger(trigger)
+                .content(move |_, _, cx| {
+                    let popover = cx.entity();
+                    let dismiss = popover.clone();
+                    crate::ui::date_picker::calendar_popup(&theme).child(
+                        Calendar::new(&calendar)
+                            .on_select({
+                                let calendar = calendar.clone();
+                                move |day, window, cx| {
+                                    let text = crate::ui::theme::locale::text(cx, day.long_text());
+                                    popover.update(cx, |popover, cx| popover.dismiss(window, cx));
+                                    calendar
+                                        .update(cx, |calendar, cx| calendar.set_selected(None, cx));
+                                    let composer = composer.clone();
+                                    // After the popover hands focus back to its button.
+                                    window.defer(cx, move |window, cx| {
+                                        composer.update(cx, |composer, cx| {
+                                            composer.input().update(cx, |input, cx| {
+                                                input.replace(text.to_string(), window, cx)
+                                            });
+                                            composer.focus(window, cx);
+                                        });
+                                    });
+                                }
+                            })
+                            .on_cancel(move |window, cx| {
+                                dismiss.update(cx, |popover, cx| popover.dismiss(window, cx))
+                            }),
+                    )
+                }),
+        )
+    }
+}
+
 /// The row of formats beyond bold, italic and code over `composer`, when
 /// the user turned it on: the channel's and the thread's composers share
 /// it (#683).
@@ -1600,7 +1685,10 @@ pub(crate) fn format_row(
                 composer,
                 lines(LineFormat::Tasks),
                 &theme,
-            )),
+            ))
+            .child(DateButton {
+                composer: composer.clone(),
+            }),
     )
 }
 
