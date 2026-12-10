@@ -5030,6 +5030,18 @@ impl Live {
                 {
                     *shown = Some(posts.clone());
                     self.thread_pages = (*older, *failed);
+                    // Someone whose reply just landed has stopped typing,
+                    // as in the channel.
+                    let newest = posts
+                        .iter()
+                        .max_by_key(|post| post.create_at)
+                        .map(|post| post.user_id.as_str());
+                    let typing = self.thread_typing.len();
+                    self.thread_typing
+                        .retain(|(id, _)| Some(id.as_str()) != newest);
+                    if self.thread_typing.len() != typing {
+                        update.thread_typing = Some(self.thread_typing_names());
+                    }
                     update.thread = self.thread_model();
                 }
             }
@@ -8421,6 +8433,29 @@ mod tests {
             live.expire_typing(Instant::now() + TYPING_FOR).1,
             Some(Vec::new())
         );
+        // Their reply landing ends it at once.
+        live.apply(&reply("ada", "r1"));
+        let landed = live.apply(&ChangeSet::Thread {
+            root_id: "r1".into(),
+            posts: Arc::from(vec![
+                matty_api::models::Post {
+                    id: "r1".into(),
+                    user_id: "bob".into(),
+                    create_at: 1,
+                    ..Default::default()
+                },
+                matty_api::models::Post {
+                    id: "r2".into(),
+                    root_id: "r1".into(),
+                    user_id: "ada".into(),
+                    create_at: 2,
+                    ..Default::default()
+                },
+            ]),
+            older: false,
+            failed: false,
+        });
+        assert_eq!(landed.thread_typing, Some(Vec::new()));
         live.apply(&reply("ada", "r1"));
         live.close_thread();
         assert!(!live.is_typing());
