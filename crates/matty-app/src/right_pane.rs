@@ -452,13 +452,16 @@ impl DatePreset {
     const ALL: [Self; 3] = [Self::Today, Self::Week, Self::Month];
 
     /// The term it adds, as the server reads it: `after:` leaves its own
-    /// day out, so a week that starts on Monday is after the Sunday.
-    fn term(self, today: jiff::civil::Date) -> Option<String> {
+    /// day out, so a week that starts on Monday is after the Sunday. The
+    /// week starts `first` days after Sunday (#1752).
+    fn term(self, today: jiff::civil::Date, first: u8) -> Option<String> {
         let day = |date: jiff::civil::Date| date.strftime("%Y-%m-%d").to_string();
         Some(match self {
             Self::Today => format!("on:{}", day(today)),
             Self::Week => {
-                let back = i64::from(today.weekday().to_monday_one_offset());
+                let since = (i64::from(today.weekday().to_sunday_zero_offset()) - i64::from(first))
+                    .rem_euclid(7);
+                let back = since + 1;
                 format!(
                     "after:{}",
                     day(today.checked_sub(jiff::Span::new().days(back)).ok()?)
@@ -7803,10 +7806,11 @@ impl RightPaneView {
         today: jiff::civil::Date,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
+        let first = crate::settings::WeekStart::current(cx).first_day();
         let theme = UiTheme::read(cx);
         div().flex().flex_wrap().gap(theme.space(1.5)).children(
             DatePreset::ALL.into_iter().filter_map(|preset| {
-                let term = preset.term(today)?;
+                let term = preset.term(today, first)?;
                 let on = query.split_whitespace().any(|word| word == term);
                 let run = with_date(query, &term);
                 Some(
@@ -10314,20 +10318,30 @@ mod tests {
     fn a_date_preset_replaces_the_date_already_in_the_query() {
         let today = jiff::civil::date(2026, 12, 10); // a Thursday
         assert_eq!(
-            DatePreset::Today.term(today).as_deref(),
+            DatePreset::Today.term(today, 1).as_deref(),
             Some("on:2026-12-10")
         );
         assert_eq!(
-            DatePreset::Week.term(today).as_deref(),
+            DatePreset::Week.term(today, 1).as_deref(),
             Some("after:2026-12-06")
         );
         assert_eq!(
-            DatePreset::Month.term(today).as_deref(),
+            DatePreset::Week.term(today, 0).as_deref(),
+            Some("after:2026-12-05")
+        );
+        assert_eq!(
+            DatePreset::Week
+                .term(jiff::civil::date(2026, 12, 6), 1)
+                .as_deref(),
+            Some("after:2026-11-29")
+        );
+        assert_eq!(
+            DatePreset::Month.term(today, 1).as_deref(),
             Some("after:2026-11-30")
         );
         let monday = jiff::civil::date(2026, 12, 7);
         assert_eq!(
-            DatePreset::Week.term(monday).as_deref(),
+            DatePreset::Week.term(monday, 1).as_deref(),
             Some("after:2026-12-06")
         );
         assert_eq!(

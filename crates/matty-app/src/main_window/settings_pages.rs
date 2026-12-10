@@ -24,7 +24,7 @@ use crate::dnd;
 use crate::mattermost_theme::ServerThemes;
 use crate::settings::{
     ClockFormat, MessageDisplay, NameFormat, RemoteImages, SendKey, Settings, ThemeChoice,
-    ThemeSource, UpdateChannel,
+    ThemeSource, UpdateChannel, WeekStart,
 };
 use crate::sidebar::Presence;
 use crate::style::{self, TypeStyleExt as _, metrics, scaled};
@@ -1963,6 +1963,36 @@ impl MainWindow {
                 }
             },
         );
+        let week_start = choices(
+            "preferences.week-start",
+            t!("prefs-week-start"),
+            match settings.week_start {
+                WeekStart::System => "system",
+                WeekStart::Monday => "monday",
+                WeekStart::Sunday => "sunday",
+            },
+            &[
+                ("system", t!("prefs-week-start-system")),
+                ("monday", t!("prefs-week-start-monday")),
+                ("sunday", t!("prefs-week-start-sunday")),
+            ],
+            {
+                let view = view.clone();
+                move |value, cx| {
+                    let start = match value {
+                        "monday" => WeekStart::Monday,
+                        "sunday" => WeekStart::Sunday,
+                        _ => WeekStart::System,
+                    };
+                    view.update(cx, |this, cx| {
+                        this.settings
+                            .update(cx, |store, cx| store.update(cx, |s| s.week_start = start));
+                        cx.notify();
+                    })
+                    .ok();
+                }
+            },
+        );
         let names_locked = crate::priority::Features::read(cx).names_locked;
         let names = selects.get(
             "preferences.names",
@@ -2252,6 +2282,11 @@ impl MainWindow {
                     .control(select(&width, t!("prefs-width"), &theme)),
             )
             .row(Row::new("preferences.clock", t!("prefs-clock")).control(clock))
+            .row(
+                Row::new("preferences.week-start", t!("prefs-week-start"))
+                    .description(t!("prefs-week-start-detail"))
+                    .control(week_start),
+            )
             .rows(zone)
             .row(
                 Row::new("preferences.names", t!("prefs-names-label"))

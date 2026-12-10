@@ -1574,6 +1574,11 @@ impl RenderOnce for DateButton {
                 calendar
             },
         );
+        // Settings may have changed the week's first day since (#1752).
+        let first = crate::settings::WeekStart::current(cx).calendar_weekday();
+        if calendar.read(cx).first_weekday() != first {
+            calendar.update(cx, |calendar, cx| calendar.set_first_weekday(first, cx));
+        }
         let focus = calendar.read(cx).focus.clone();
         let label = t!("format-date");
         let button_theme = theme.clone();

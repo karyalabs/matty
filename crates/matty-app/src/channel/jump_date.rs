@@ -55,6 +55,10 @@ impl JumpDateDialog {
         let today = today();
         self.calendar.update(cx, |calendar, cx| {
             calendar.set_today(today, cx);
+            calendar.set_first_weekday(
+                crate::settings::WeekStart::current(cx).calendar_weekday(),
+                cx,
+            );
             calendar.set_selected(None, cx);
             calendar.set_cursor(today, cx);
             calendar.set_limits(None, Some(today), cx);

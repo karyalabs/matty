@@ -231,6 +231,69 @@ impl ClockFormat {
     }
 }
 
+/// The day weeks start on, in calendars and "This week" (#1752).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WeekStart {
+    /// As where the computer says it is: Sunday in the United States,
+    /// Monday in most of Europe.
+    #[default]
+    System,
+    Monday,
+    Sunday,
+}
+
+impl WeekStart {
+    /// The choice in force; System outside an app (in tests).
+    pub fn current(cx: &App) -> Self {
+        SettingsStore::try_global(cx).map_or(Self::System, |store| store.read(cx).get().week_start)
+    }
+
+    /// Days after Sunday the week starts: 0 Sunday, 1 Monday, 6 Saturday.
+    pub fn first_day(self) -> u8 {
+        match self {
+            Self::System => region_first_day(crate::i18n::requested().as_deref().unwrap_or("")),
+            Self::Monday => 1,
+            Self::Sunday => 0,
+        }
+    }
+
+    /// The first day for a gpuicn calendar.
+    pub fn calendar_weekday(self) -> crate::ui::calendar::Weekday {
+        use crate::ui::calendar::Weekday;
+        match self.first_day() {
+            0 => Weekday::Sunday,
+            6 => Weekday::Saturday,
+            _ => Weekday::Monday,
+        }
+    }
+}
+
+/// The first day of the week where a locale's region is, as Unicode's
+/// CLDR has it: Sunday or Saturday in the places listed, else Monday.
+pub fn region_first_day(locale: &str) -> u8 {
+    const SUNDAY: &[&str] = &[
+        "AG", "AS", "BD", "BR", "BS", "BT", "BW", "BZ", "CA", "CO", "DM", "DO", "ET", "GT", "GU",
+        "HK", "HN", "ID", "IL", "IN", "JM", "JP", "KE", "KH", "KR", "LA", "MH", "MM", "MO", "MT",
+        "MX", "MZ", "NI", "NP", "PA", "PE", "PH", "PK", "PR", "PY", "SA", "SG", "SV", "TH", "TT",
+        "TW", "UM", "US", "VE", "VI", "WS", "YE", "ZA", "ZW",
+    ];
+    const SATURDAY: &[&str] = &[
+        "AE", "AF", "BH", "DJ", "DZ", "EG", "IQ", "IR", "JO", "KW", "LY", "OM", "QA", "SD", "SY",
+    ];
+    let locale = locale.split(['.', '@']).next().unwrap_or("");
+    let region = locale
+        .split(['-', '_'])
+        .skip(1)
+        .find(|part| part.len() == 2 && part.chars().all(|c| c.is_ascii_alphabetic()))
+        .map(str::to_ascii_uppercase);
+    match region.as_deref() {
+        Some(region) if SUNDAY.contains(&region) => 0,
+        Some(region) if SATURDAY.contains(&region) => 6,
+        _ => 1,
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LogLevel {
@@ -616,6 +679,8 @@ pub struct Settings {
     pub log_level: LogLevel,
     pub load_remote_images: RemoteImages,
     pub clock: ClockFormat,
+    /// The day weeks start on (#1752).
+    pub week_start: WeekStart,
     /// Enter sends by default; Ctrl+Enter for people who write in paragraphs.
     pub send_on: SendKey,
     /// Seconds a sent message waits, with Undo, before it goes; 0 sends at
@@ -888,6 +953,7 @@ impl Default for Settings {
             log_level: LogLevel::Info,
             load_remote_images: RemoteImages::Always,
             clock: ClockFormat::TwentyFourHour,
+            week_start: WeekStart::System,
             send_on: SendKey::Enter,
             format_bar: false,
             undo_send: 0,
@@ -2175,6 +2241,17 @@ mod tests {
         assert!(key.submits_on_enter("```rust\nfn main() {}\n```"));
         assert!(SendKey::Enter.submits_on_enter("```"));
         assert!(!SendKey::ModEnter.submits_on_enter("plain"));
+    }
+
+    #[test]
+    fn weeks_start_where_the_region_says() {
+        assert_eq!(region_first_day("en_US.UTF-8"), 0);
+        assert_eq!(region_first_day("en-GB"), 1);
+        assert_eq!(region_first_day("de_DE@euro"), 1);
+        assert_eq!(region_first_day("ar-EG"), 6);
+        assert_eq!(region_first_day("zh-Hant-TW"), 0);
+        assert_eq!(region_first_day("C"), 1);
+        assert_eq!(region_first_day(""), 1);
     }
 
     #[test]
