@@ -97,6 +97,12 @@ chan-save-code = Save code as a file…
 chan-save-code-done = Saved { $file }.
 chan-save-code-first = Saved the first code block as { $file }.
 chan-save-code-failed = Could not save the code. Try another folder.
+chan-save-picked-file = Save as a file…
+chan-save-picked-done = Saved { $count ->
+    [one] one message
+   *[other] { $count } messages
+} as { $file }.
+chan-save-picked-failed = Could not save the messages. Try another folder.
 chan-copy-quote = Copy as quote
 chan-reach = Notifies { $names }
 chan-reach-more = Notifies { $names } and { $count } more

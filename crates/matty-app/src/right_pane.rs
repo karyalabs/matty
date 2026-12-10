@@ -4500,6 +4500,23 @@ impl RightPaneView {
         self.stop_picking(window, cx);
     }
 
+    /// Saves the picked messages as a Markdown file (#1831).
+    fn save_picked_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(not(target_family = "wasm"))]
+        {
+            let posts: Vec<Post> = self.picked_posts().into_iter().cloned().collect();
+            let saved = crate::channel::save_picked_file(&posts, cx);
+            cx.spawn(async move |this, cx| {
+                if let Some(notice) = saved.await {
+                    this.update(cx, |_, cx| cx.emit(RightPaneEvent::Notice(notice)))
+                        .ok();
+                }
+            })
+            .detach();
+        }
+        self.stop_picking(window, cx);
+    }
+
     fn copy_picked(&mut self, markdown: bool, window: &mut Window, cx: &mut Context<Self>) {
         let posts: Vec<Post> = self.picked_posts().into_iter().cloned().collect();
         let ids: Vec<SharedString> = posts.iter().map(|post| post.id.clone()).collect();
@@ -4593,6 +4610,20 @@ impl RightPaneView {
                             cx.listener(|this, _, window, cx| this.copy_picked_links(window, cx)),
                         ),
                 )
+                .when(cfg!(not(target_family = "wasm")), |bar| {
+                    bar.child(
+                        Button::new("right-pane.picking.save-file")
+                            .variant(ButtonVariant::Outline)
+                            .size(ButtonSize::Sm)
+                            .disabled(count == 0)
+                            .label(t!("chan-save-picked-file"))
+                            .on_click(
+                                cx.listener(|this, _, window, cx| {
+                                    this.save_picked_file(window, cx)
+                                }),
+                            ),
+                    )
+                })
                 .child(
                     Button::new("right-pane.picking.copy")
                         .variant(ButtonVariant::Outline)
