@@ -57,3 +57,7 @@ drafts-delete-old-confirm = { $count ->
 drafts-send-title = Send message now
 drafts-send-text = Are you sure you want to send this message to { $name }?
 drafts-send-confirm = Yes, send now
+drafts-sort = Order
+drafts-sort-newest = Newest first
+drafts-sort-oldest = Oldest first
+drafts-sort-channel = By channel

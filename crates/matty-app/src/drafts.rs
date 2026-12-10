@@ -17,6 +17,7 @@ use crate::ui::{
     dialog::{DialogHandle, dialog_description, dialog_popup, dialog_title},
     input::{Input, InputEvent, InputState},
     markdown::markdown,
+    select::{Select, SelectEvent, SelectItem, SelectState},
     theme::UiTheme,
 };
 
@@ -91,6 +92,51 @@ pub struct DraftsView {
     /// The filter over a list of more than one draft (#1631), made on
     /// first show.
     filter: Option<(gpui_kit::Entity<InputState>, gpui_kit::Subscription)>,
+    /// How the list is ordered (#1848), with its picker, made with the
+    /// filter.
+    sort: DraftSort,
+    sort_select: Option<(gpui_kit::Entity<SelectState>, gpui_kit::Subscription)>,
+}
+
+/// How the Drafts list is ordered (#1848), for this window only.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum DraftSort {
+    #[default]
+    Newest,
+    Oldest,
+    Channel,
+}
+
+impl DraftSort {
+    const ALL: [Self; 3] = [Self::Newest, Self::Oldest, Self::Channel];
+
+    fn id(self) -> &'static str {
+        match self {
+            Self::Newest => "newest",
+            Self::Oldest => "oldest",
+            Self::Channel => "channel",
+        }
+    }
+
+    fn label(self) -> SharedString {
+        match self {
+            Self::Newest => t!("drafts-sort-newest"),
+            Self::Oldest => t!("drafts-sort-oldest"),
+            Self::Channel => t!("drafts-sort-channel"),
+        }
+    }
+
+    /// Orders `drafts`, which come newest first; a channel's drafts keep
+    /// that order among themselves.
+    fn sort(self, drafts: &mut [(usize, Draft)]) {
+        match self {
+            Self::Newest => {}
+            Self::Oldest => drafts.reverse(),
+            Self::Channel => {
+                drafts.sort_by_key(|(_, draft)| draft.channel_name.to_lowercase());
+            }
+        }
+    }
 }
 
 /// Whether a draft matches every word of `query` (lowercase), in its text
@@ -124,7 +170,39 @@ impl DraftsView {
             schedule: None,
             scheduling: None,
             filter: None,
+            sort: DraftSort::default(),
+            sort_select: None,
         }
+    }
+
+    /// The order picker beside the filter, made the first time it shows.
+    fn sort_select(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::Entity<SelectState> {
+        if let Some((select, _)) = &self.sort_select {
+            return select.clone();
+        }
+        let select = cx.new(|cx| {
+            let items = DraftSort::ALL
+                .iter()
+                .map(|sort| SelectItem::new(sort.id(), sort.label()));
+            let mut state = SelectState::new(items, window, cx);
+            state.set_value(Some(DraftSort::Newest.id().into()), window, cx);
+            state
+        });
+        let subscription = cx.subscribe(&select, |this, _, event: &SelectEvent, cx| {
+            if let SelectEvent::Change(Some(value)) = event {
+                this.sort = DraftSort::ALL
+                    .into_iter()
+                    .find(|sort| sort.id() == value.as_ref())
+                    .unwrap_or_default();
+                cx.notify();
+            }
+        });
+        self.sort_select = Some((select.clone(), subscription));
+        select
     }
 
     /// The filter field, made the first time the list needs one.
@@ -644,24 +722,39 @@ impl Render for DraftsView {
             return root.child(Self::empty(cx));
         }
         let filter = (drafts.len() > 1).then(|| self.filter_input(window, cx));
+        let sort_select = (drafts.len() > 1).then(|| self.sort_select(window, cx));
         let query = filter
             .as_ref()
             .map(|input| input.read(cx).value().trim().to_lowercase())
             .unwrap_or_default();
         // Cards keep their place in the whole list as their id, so a
         // filtered card keeps its hover and focus.
-        let shown: Vec<(usize, Draft)> = drafts
+        let mut shown: Vec<(usize, Draft)> = drafts
             .into_iter()
             .enumerate()
             .filter(|(_, draft)| query.is_empty() || draft_matches(draft, &query))
             .collect();
+        self.sort.sort(&mut shown);
         let root = root.children(filter.map(|input| {
             div()
                 .w_full()
                 .max_w(scaled(&theme, metrics::DRAFTS_MAX_WIDTH))
                 .px(scaled(&theme, metrics::GUTTER))
                 .pt(theme.space(4.))
-                .child(Input::new(&input).aria_label(t!("drafts-filter-placeholder")))
+                .flex()
+                .items_center()
+                .gap(theme.space(2.))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(Input::new(&input).aria_label(t!("drafts-filter-placeholder"))),
+                )
+                .children(sort_select.map(|select| {
+                    div()
+                        .w(scaled(&theme, 150.))
+                        .child(Select::new(&select).aria_label(t!("drafts-sort")))
+                }))
         }));
         if shown.is_empty() {
             return root.child(style::centered_empty(
@@ -709,6 +802,32 @@ mod tests {
         assert!(draft_matches(&draft, "seed"));
         assert!(draft_matches(&draft, "garden friday"));
         assert!(!draft_matches(&draft, "garden monday"));
+    }
+
+    #[test]
+    fn drafts_sort_oldest_first_or_by_channel() {
+        let draft = |channel: &str, body: &str| Draft {
+            channel_id: channel.to_lowercase().into(),
+            channel_name: channel.into(),
+            direct: false,
+            thread_root: None,
+            body: body.into(),
+            updated: "now".into(),
+            stale: false,
+        };
+        let drafts = vec![
+            (0, draft("Random", "newest")),
+            (1, draft("garden club", "middle")),
+            (2, draft("Random", "oldest")),
+        ];
+        let order = |sort: DraftSort| {
+            let mut drafts = drafts.clone();
+            sort.sort(&mut drafts);
+            drafts.iter().map(|(index, _)| *index).collect::<Vec<_>>()
+        };
+        assert_eq!(order(DraftSort::Newest), [0, 1, 2]);
+        assert_eq!(order(DraftSort::Oldest), [2, 1, 0]);
+        assert_eq!(order(DraftSort::Channel), [1, 0, 2]);
     }
 
     #[test]

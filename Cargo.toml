@@ -162,3 +162,22 @@ matty-markdown = { opt-level = "z" }
 matty-spell = { opt-level = "z" }
 matty-notify = { opt-level = "z" }
 matty-update = { opt-level = "z" }
+# Libraries those crates and the dialogs use, never in a frame: parsing
+# (Markdown, HTML, JSON, URLs, regular expressions, translations), dates,
+# diffs, HTTP and SVG drawing, whose pictures are cached.
+fluent-bundle = { opt-level = "z" }
+fluent-syntax = { opt-level = "z" }
+html5ever = { opt-level = "z" }
+markdown = { opt-level = "z" }
+pulldown-cmark = { opt-level = "z" }
+regex = { opt-level = "z" }
+regex-automata = { opt-level = "z" }
+regex-syntax = { opt-level = "z" }
+serde_json = { opt-level = "z" }
+similar = { opt-level = "z" }
+jiff = { opt-level = "z" }
+url = { opt-level = "z" }
+idna = { opt-level = "z" }
+reqwest = { opt-level = "z" }
+usvg = { opt-level = "z" }
+resvg = { opt-level = "z" }

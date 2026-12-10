@@ -94,6 +94,9 @@ pub struct ThreadModel {
     /// replied, by username; empty while older replies are unloaded,
     /// which may hold their answers.
     pub waiting_on: Vec<SharedString>,
+    /// Who wrote the loaded posts, the latest reply's author first and
+    /// the user left out, for `@` in the reply box (#1847).
+    pub people: Vec<UserProfile>,
 }
 
 impl ThreadModel {
@@ -116,6 +119,28 @@ fn own_place(item: &ListedPost, cx: &App) -> String {
     }
     let own = crate::user_notes::own_name(&item.channel_id, item.plain_name.clone(), cx);
     place.replacen(item.plain_name.as_ref(), own.as_ref(), 1)
+}
+
+/// A thread shows who replied once it has this many loaded replies
+/// (#1849), and names this many of them at most.
+const PEOPLE_ROW_REPLIES: usize = 4;
+const PEOPLE_ROW_MAX: usize = 6;
+
+/// Who wrote `replies`, by user id and name, with how many each: the
+/// most first, ties in the order they first replied (#1849).
+fn repliers(replies: &[Post]) -> Vec<(SharedString, SharedString, usize)> {
+    let mut people: Vec<(SharedString, SharedString, usize)> = Vec::new();
+    for reply in replies {
+        if reply.author_id.is_empty() {
+            continue;
+        }
+        match people.iter_mut().find(|(id, _, _)| *id == reply.author_id) {
+            Some((_, _, count)) => *count += 1,
+            None => people.push((reply.author_id.clone(), reply.author.clone(), 1)),
+        }
+    }
+    people.sort_by_key(|(_, _, count)| std::cmp::Reverse(*count));
+    people
 }
 
 /// A post listed outside its channel: saved, pinned or a mention.
@@ -5699,14 +5724,25 @@ impl RightPaneView {
         }
     }
 
+    /// The people who wrote in the open thread (#1847).
+    fn thread_people(&self) -> Vec<&UserProfile> {
+        match &self.content {
+            Some(RightPaneContent::Thread(thread)) => thread.people.iter().collect(),
+            _ => Vec::new(),
+        }
+    }
+
     /// Keeps the people whose presence the thread's avatars show.
     /// Suggestions for the reply composer's triggers, as in the channel's;
     /// the server's matches stand in for the thread's people.
     fn reply_suggestions(&self, trigger: char, query: &str, cx: &App) -> Vec<ComposerSuggestion> {
-        let found = crate::channel::composer_suggestions(
+        // The thread's own people come first, under their own heading
+        // (#1847): the one a reply names is nearly always among them.
+        let in_thread = self.thread_people();
+        let mut found = crate::channel::composer_suggestions(
             trigger,
             query,
-            std::iter::empty(),
+            in_thread.iter().copied(),
             &self.people,
             &self.directory,
             &crate::channel::OtherChannels::read(cx),
@@ -5717,6 +5753,16 @@ impl RightPaneView {
         );
         if trigger != '@' {
             return found;
+        }
+        for suggestion in &mut found {
+            let in_this_thread = suggestion.value.strip_prefix('@').is_some_and(|username| {
+                in_thread
+                    .iter()
+                    .any(|profile| profile.username.as_ref() == username)
+            });
+            if in_this_thread {
+                suggestion.section = Some(t!("chan-suggest-thread"));
+            }
         }
         crate::channel::with_mention_lists(
             found,
@@ -6179,6 +6225,78 @@ impl RightPaneView {
     fn shows_reply(&self, reply: &Post) -> bool {
         self.thread_person()
             .is_none_or(|(id, _)| *id == reply.author_id)
+    }
+
+    /// Who replied in a long thread and how often (#1849), each a button
+    /// that shows only their replies; once narrowed, the chip below
+    /// stands in for it.
+    fn thread_people_row(
+        &self,
+        thread: &ThreadModel,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
+        if self.thread_person().is_some() || thread.replies.len() < PEOPLE_ROW_REPLIES {
+            return None;
+        }
+        let people = repliers(&thread.replies);
+        if people.len() < 2 {
+            return None;
+        }
+        let theme = UiTheme::read(cx).clone();
+        let more = people.len().saturating_sub(PEOPLE_ROW_MAX);
+        let mut row = div()
+            .px(theme.space(4.))
+            .pb(theme.space(1.))
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(theme.space(1.))
+            .child(
+                div()
+                    .type_style(style::META, &theme)
+                    .text_color(theme.colors.muted_foreground)
+                    .child(t!("pane-thread-people")),
+            );
+        for (id, name, count) in people.into_iter().take(PEOPLE_ROW_MAX) {
+            let person = (id.clone(), name.clone());
+            row =
+                row.child(
+                    Button::new(gpui_kit::ElementId::Name(
+                        format!("right-pane.thread-people.{id}").into(),
+                    ))
+                    .variant(ButtonVariant::Ghost)
+                    .size(ButtonSize::Xs)
+                    .label(t!(
+                        "pane-thread-person",
+                        name = name.to_string(),
+                        count = count
+                    ))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.set_thread_only(Some(person.clone()), cx)
+                    })),
+                );
+        }
+        Some(
+            row.when(more > 0, |row| {
+                row.child(
+                    div()
+                        .type_style(style::META, &theme)
+                        .text_color(theme.colors.muted_foreground)
+                        .child(t!("pane-thread-people-more", count = more)),
+                )
+            })
+            .when(thread.older, |row| {
+                row.child(
+                    div()
+                        .type_style(style::META, &theme)
+                        .text_color(theme.colors.muted_foreground)
+                        .child(SharedString::from(format!(
+                            "· {}",
+                            t!("pane-thread-only-partial")
+                        ))),
+                )
+            }),
+        )
     }
 
     /// "Only Grace's replies ✕" over a narrowed thread (#1735), and a
@@ -10572,6 +10690,7 @@ impl Render for RightPaneView {
             }
             Some(RightPaneContent::Thread(thread)) => root
                 .child(self.chromed_header(window, t!("pane-thread"), Some(thread.place()), cx))
+                .children(self.thread_people_row(&thread, cx))
                 .children(self.thread_only_chip(&thread, cx))
                 .child(div().flex_1().min_h_0().child(self.thread(&thread, cx))),
             Some(RightPaneContent::ChannelInfo(channel)) => root
@@ -11413,6 +11532,30 @@ mod tests {
     use std::cell::RefCell;
     use std::rc::Rc;
 
+    #[test]
+    fn repliers_count_each_person_most_first() {
+        let by = |id: &str, author: &str| Post {
+            author_id: id.into(),
+            author: author.into(),
+            ..post(id)
+        };
+        let replies = vec![
+            by("u1", "Ada"),
+            by("u2", "Grace"),
+            by("u2", "Grace"),
+            by("u3", "Alan"),
+            post("system"),
+        ];
+        assert_eq!(
+            repliers(&replies),
+            vec![
+                ("u2".into(), "Grace".into(), 2),
+                ("u1".into(), "Ada".into(), 1),
+                ("u3".into(), "Alan".into(), 1),
+            ]
+        );
+    }
+
     fn post(id: &str) -> Post {
         Post {
             ai_generated: None,
@@ -11504,6 +11647,7 @@ mod tests {
             failed_older: failed,
             no_reactions: false,
             waiting_on: Vec::new(),
+            people: Vec::new(),
         }
     }
 
@@ -11850,6 +11994,7 @@ mod tests {
             failed_older: false,
             no_reactions: false,
             waiting_on: Vec::new(),
+            people: Vec::new(),
         };
         let window = cx.add_window(|window, cx| RightPaneView::new("me", window, cx));
         let view = window.root(cx).unwrap();
@@ -11928,6 +12073,7 @@ mod tests {
             failed_older: false,
             no_reactions: false,
             waiting_on: Vec::new(),
+            people: Vec::new(),
         };
         let window = cx.add_window(|window, cx| RightPaneView::new("me", window, cx));
         let view = window.root(cx).unwrap();
@@ -12012,6 +12158,7 @@ mod tests {
             failed_older: false,
             no_reactions: false,
             waiting_on: Vec::new(),
+            people: Vec::new(),
         };
         let window = cx.add_window(|window, cx| RightPaneView::new("me", window, cx));
         let view = window.root(cx).unwrap();
@@ -12088,6 +12235,7 @@ mod tests {
             failed_older: false,
             no_reactions: false,
             waiting_on: Vec::new(),
+            people: Vec::new(),
         };
         let window = cx.add_window(|window, cx| RightPaneView::new("me", window, cx));
         let view = window.root(cx).unwrap();
