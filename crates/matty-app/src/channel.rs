@@ -9931,6 +9931,7 @@ impl ChannelView {
                 embeds: Some((menus, previews_collapsed)),
                 reactable: !no_reactions,
                 image_width,
+                author_zone: profile.and_then(|profile| profile.time_zone.as_deref()),
             },
             cx,
         )
