@@ -94,6 +94,9 @@ memo-close = Close
 memo-remove = Remove
 memo-waiting = Waiting on this computer
 memo-due-title = Reminder
+memo-snooze = In 10 minutes
+memo-dismiss = Dismiss
+memo-snoozed = I will remind you again in 10 minutes.
 palette-memo = Remind me in a while…
 palette-memo-waiting = { $count ->
         [one] Remind me in a while… (1 waiting)

@@ -9041,16 +9041,46 @@ impl MainWindow {
                 sound: None,
             };
             self.notifier.show(&notification);
+            let view = cx.weak_entity();
+            let text = memo.text.clone();
             self.toasts.update(cx, |toasts, cx| {
                 toasts.push(
                     format!("memo-due.{now}.{index}"),
                     Notice::new(title)
                         .description(memo.text)
+                        .action(crate::t!("memo-snooze"), move |_, cx| {
+                            let text = text.clone();
+                            view.update(cx, |this, cx| this.snooze_memo(text, cx)).ok();
+                        })
+                        .cancel(crate::t!("memo-dismiss"))
                         .timeout(std::time::Duration::from_secs(60)),
                     cx,
                 );
             });
         }
+    }
+
+    /// Brings a reminder that came due back in ten minutes (#1748),
+    /// counted from when the button is pressed, since a hovered toast
+    /// waits. A repeating one keeps its own schedule: only this time
+    /// comes back.
+    fn snooze_memo(&mut self, text: String, cx: &mut Context<Self>) {
+        let memo = crate::memos::Memo {
+            text,
+            due_ms: crate::channel::now_ms() + 10 * 60_000,
+            repeat: None,
+        };
+        self.settings.update(cx, |store, cx| {
+            store.update(cx, |s| crate::memos::add(&mut s.memos, memo))
+        });
+        self.time_memos(cx);
+        self.toasts.update(cx, |toasts, cx| {
+            toasts.push(
+                "memo-snoozed",
+                Notice::new(crate::t!("memo-snoozed")).timeout(std::time::Duration::from_secs(4)),
+                cx,
+            );
+        });
     }
 
     /// Opens "Remind me in a while" (#1700).
