@@ -8863,6 +8863,7 @@ impl MainWindow {
                 && !crate::user_notes::sharing(cx),
             quiet_bots: self.settings.read(cx).get().quiet_bots,
             keywords_ignored: self.settings.read(cx).get().keywords_ignored.clone(),
+            channel_keywords: self.settings.read(cx).get().channel_keywords.clone(),
             ..matty_notify::AppState::default()
         };
         let app = self.split_seen(app, cx);

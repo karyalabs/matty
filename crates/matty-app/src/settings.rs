@@ -874,6 +874,9 @@ pub struct Settings {
     /// Categories muted for a while on this computer (#1763): the
     /// category id and when its mute ends, in Unix milliseconds.
     pub category_mutes: Vec<(String, i64)>,
+    /// Words that notify the user in one channel only (#1769), by
+    /// channel id; on this computer.
+    pub channel_keywords: Vec<(String, Vec<String>)>,
     /// People whose channel messages don't notify on this computer, by
     /// user id (#1740); their direct messages and mentions still do.
     pub quiet_people: Vec<String>,
@@ -1022,6 +1025,7 @@ impl Default for Settings {
             activity_hidden: Vec::new(),
             changes_hidden: Vec::new(),
             category_mutes: Vec::new(),
+            channel_keywords: Vec::new(),
             quiet_people: Vec::new(),
             due_told_on: String::new(),
             notes_on_composer: Vec::new(),
@@ -1192,6 +1196,36 @@ impl Settings {
     }
 
     /// Keywords stop notifying in `channel_id`, or notify there again.
+    /// The words that notify the user in `channel_id` only (#1769).
+    pub fn channel_words(&self, channel_id: &str) -> Vec<String> {
+        self.channel_keywords
+            .iter()
+            .find(|(channel, _)| channel == channel_id)
+            .map(|(_, words)| words.clone())
+            .unwrap_or_default()
+    }
+
+    /// Sets the words that notify the user in `channel_id` only, from
+    /// what the field holds: separated by commas, blanks and repeats
+    /// left out.
+    pub fn set_channel_words(&mut self, channel_id: &str, typed: &str) {
+        let mut words: Vec<String> = Vec::new();
+        for word in typed
+            .split(',')
+            .map(str::trim)
+            .filter(|word| !word.is_empty())
+        {
+            if !words.iter().any(|kept| kept.eq_ignore_ascii_case(word)) {
+                words.push(word.to_owned());
+            }
+        }
+        self.channel_keywords
+            .retain(|(channel, _)| channel != channel_id);
+        if !words.is_empty() {
+            self.channel_keywords.push((channel_id.to_owned(), words));
+        }
+    }
+
     pub fn ignore_keywords(&mut self, channel_id: &str, ignore: bool) {
         self.keywords_ignored.retain(|id| id != channel_id);
         if ignore {
@@ -1295,6 +1329,7 @@ impl Settings {
         self.activity_hidden = from.activity_hidden.clone();
         self.changes_hidden = from.changes_hidden.clone();
         self.category_mutes = from.category_mutes.clone();
+        self.channel_keywords = from.channel_keywords.clone();
         self.quiet_people = from.quiet_people.clone();
         self.due_told_on = from.due_told_on.clone();
         self.notes_on_composer = from.notes_on_composer.clone();

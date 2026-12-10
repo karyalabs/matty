@@ -188,6 +188,9 @@ pub struct AppState {
     /// Channels where the user's keywords don't notify (#1672); naming
     /// them still does.
     pub keywords_ignored: Vec<String>,
+    /// Words that count as a mention in one channel only (#1769), by
+    /// channel id; "ignore my keywords here" leaves them on.
+    pub channel_keywords: Vec<(String, Vec<String>)>,
 }
 
 /// A notification to show, laid out as the official Mattermost apps do:
@@ -220,6 +223,22 @@ pub struct Notification {
 /// be late, so notifications come back on time without waiting for it.
 pub fn dnd_active(end: Option<i64>, now: i64) -> bool {
     end.is_none_or(|end| now < end)
+}
+
+/// Whether `message` in `channel_id` has one of the words the user set
+/// to notify them in that channel only (#1769).
+fn channel_keyword(message: &str, channel_id: &str, app: &AppState) -> bool {
+    let Some((_, words)) = app
+        .channel_keywords
+        .iter()
+        .find(|(channel, _)| channel == channel_id)
+    else {
+        return false;
+    };
+    let message = crate::mention::without_code(message);
+    words
+        .iter()
+        .any(|word| crate::mention::has_word(&message, word))
 }
 
 /// Whether `event` notifies, and how: the official web app's rules
@@ -262,7 +281,8 @@ pub fn decide(
     } else {
         event.server_mentioned || user.keys.mentioned(&event.message)
     } || (!channel.ignore_channel_mentions
-        && user.keys.channel_mentioned(&event.message));
+        && user.keys.channel_mentioned(&event.message))
+        || channel_keyword(&event.message, &event.channel_id, app);
     let mention = direct || mentioned;
     // A bot's @channel or "all" level is noise; naming the user is not.
     if app.quiet_bots
@@ -581,6 +601,22 @@ mod tests {
                     ..app()
                 },
                 ..case("do not disturb, in a channel let through", true)
+            },
+            Case {
+                event: event("the build failed again"),
+                app: AppState {
+                    channel_keywords: vec![(event("").channel_id, vec!["failed".into()])],
+                    ..app()
+                },
+                ..case("a word that notifies in this channel only", true)
+            },
+            Case {
+                event: event("the build failed again"),
+                app: AppState {
+                    channel_keywords: vec![("elsewhere".into(), vec!["failed".into()])],
+                    ..app()
+                },
+                ..case("a word set for another channel", false)
             },
             Case {
                 event: event("hi @arya"),
