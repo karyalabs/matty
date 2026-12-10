@@ -2785,6 +2785,7 @@ impl MainWindow {
             .iter()
             .map(crate::settings::MentionList::label)
             .collect();
+        let labels_text = labels.join("\n");
         let store = self.settings.clone();
         Group::new("preferences.mention-lists", label.clone())
             .note(t!("prefs-this-computer"))
@@ -2807,6 +2808,64 @@ impl MainWindow {
                         &theme,
                     )),
             )
+            .row(
+                Row::new(
+                    "preferences.mention-lists.share",
+                    t!("prefs-mention-lists-share"),
+                )
+                .description(t!("prefs-mention-lists-share-detail"))
+                .control(
+                    div()
+                        .flex()
+                        .gap(theme.space(2.))
+                        .children((!labels_text.is_empty()).then(|| {
+                            Button::new("preferences.mention-lists.copy")
+                                .variant(ButtonVariant::Outline)
+                                .size(ButtonSize::Sm)
+                                .label(t!("prefs-mention-lists-copy"))
+                                .on_click(move |_, _, cx| {
+                                    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
+                                        labels_text.clone(),
+                                    ));
+                                    super::style_library::say(
+                                        t!("prefs-mention-lists-copied"),
+                                        false,
+                                        cx,
+                                    );
+                                })
+                        }))
+                        .child(
+                            Button::new("preferences.mention-lists.paste")
+                                .variant(ButtonVariant::Outline)
+                                .size(ButtonSize::Sm)
+                                .label(t!("prefs-mention-lists-paste"))
+                                .on_click(
+                                    cx.listener(|this, _, _, cx| this.paste_mention_lists(cx)),
+                                ),
+                        ),
+                ),
+            )
+    }
+
+    /// "Paste lists" (#1799): the lists on the clipboard, one per line.
+    /// A name already kept stays as it is.
+    fn paste_mention_lists(&mut self, cx: &mut Context<Self>) {
+        let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
+            return;
+        };
+        let kept = self.settings.read(cx).get().mention_lists.clone();
+        let Some(added) = crate::settings::MentionList::shared(&text, &kept) else {
+            self.push_error(t!("prefs-mention-lists-invalid").to_string(), cx);
+            return;
+        };
+        let count = added.len();
+        if count > 0 {
+            self.settings.update(cx, |store, cx| {
+                store.update(cx, |s| s.mention_lists.extend(added))
+            });
+        }
+        super::style_library::say(t!("prefs-mention-lists-pasted", count = count), false, cx);
+        cx.notify();
     }
 
     /// Adds the mention list the field holds (#1693), or says what is

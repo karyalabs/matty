@@ -485,6 +485,25 @@ impl MentionList {
         format!("@{}: {}", self.name, self.mentions()) // i18n-ignore
     }
 
+    /// Lists someone shared (#1799), one per line as Copy lists writes
+    /// them, that `kept` lacks: a name already kept stays as it is, and
+    /// the lists stop at the cap. None when no line reads as a list.
+    pub fn shared(text: &str, kept: &[MentionList]) -> Option<Vec<Self>> {
+        let lists: Vec<Self> = text.lines().filter_map(Self::parse).collect();
+        if lists.is_empty() {
+            return None;
+        }
+        let room = MENTION_LISTS_MAX.saturating_sub(kept.len());
+        let mut added: Vec<Self> = Vec::new();
+        for list in lists {
+            let known = kept.iter().chain(&added).any(|old| old.name == list.name);
+            if !known && added.len() < room {
+                added.push(list);
+            }
+        }
+        Some(added)
+    }
+
     /// What choosing the list writes: each person's mention.
     pub fn mentions(&self) -> String {
         self.people
@@ -1928,6 +1947,25 @@ mod tests {
         assert_eq!(list.label(), "@oncall: @ada @ken.thompson");
         assert!(MentionList::parse("oncall").is_none());
         assert!(MentionList::parse("oncall ada bad/name").is_none());
+    }
+
+    #[test]
+    fn shared_mention_lists_skip_names_already_kept() {
+        let kept = vec![MentionList::parse("oncall @ada").expect("a list")];
+        let text = "@oncall: @ken\n@design: @grace @ada\nhello, this/that\n@design: @linus\n";
+        let added = MentionList::shared(text, &kept).expect("lists");
+        assert_eq!(added.len(), 1);
+        assert_eq!(added[0].label(), "@design: @grace @ada");
+        let copied: Vec<String> = added.iter().map(MentionList::label).collect();
+        assert_eq!(
+            MentionList::shared(&copied.join("\n"), &[]).expect("lists"),
+            added
+        );
+        let full: Vec<MentionList> = (0..MENTION_LISTS_MAX)
+            .map(|n| MentionList::parse(&format!("list{n} @ada")).expect("a list"))
+            .collect();
+        assert_eq!(MentionList::shared(text, &full), Some(Vec::new()));
+        assert_eq!(MentionList::shared("hello", &kept), None);
     }
 
     #[test]

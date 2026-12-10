@@ -621,5 +621,15 @@ prefs-mention-lists-detail = Your own lists of people. Typing @ and the list's n
 prefs-mention-lists-placeholder = oncall @ada @ken.thompson
 prefs-mention-lists-invalid = Type a name for the list, then the usernames of the people in it.
 prefs-mention-lists-full = That's too many lists to keep. Remove some first.
+prefs-mention-lists-share = Share lists
+prefs-mention-lists-share-detail = Copy your lists as text to post for others, or paste lists someone shared to add them all.
+prefs-mention-lists-copy = Copy lists
+prefs-mention-lists-paste = Paste lists
+prefs-mention-lists-copied = Copied. Anyone can add them with Paste lists under Mention lists.
+prefs-mention-lists-pasted = { $count ->
+    [0] You already have every list that was shared.
+    [one] Added 1 mention list.
+   *[other] Added { $count } mention lists.
+}
 prefs-image-sites = Always load pictures from
 prefs-image-sites-detail = Pictures from these sites load without a click, on this computer. Right-click a link to add its site.
