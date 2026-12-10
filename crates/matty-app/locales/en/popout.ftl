@@ -20,6 +20,11 @@ popout-search = Search results for “{ $query }”
 
 notice-link-copied = Link copied
 notice-links-copied = Links copied
+notice-search-saved = Saved { $count ->
+    [one] 1 result
+   *[other] { $count } results
+} as { $file }.
+notice-search-save-failed = Could not save the results. Try another folder.
 notice-checklist-copied = Checklist copied
 notice-id-copied = Channel ID copied
 notice-saved-due = { $count ->
