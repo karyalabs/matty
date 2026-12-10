@@ -40,6 +40,9 @@ drafts-deleted = { $count ->
     [one] Draft deleted
    *[other] { $count } drafts deleted
 }
+# A draft the server dropped because of another device, as after the user
+# sent a message there.
+drafts-deleted-elsewhere = Draft deleted on another device
 drafts-deleted-undo = Undo
 drafts-delete-all-title = Delete all drafts
 drafts-delete-all-text = { $count ->
