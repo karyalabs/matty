@@ -8893,8 +8893,25 @@ impl MainWindow {
         if due.is_empty() || self.holding_notifications(cx) {
             return;
         }
+        // A repeating one comes back at its next time (#1741).
+        let zone = crate::clock::zone();
+        let again: Vec<crate::memos::Memo> = due
+            .iter()
+            .filter_map(|memo| {
+                let repeat = memo.repeat?;
+                Some(crate::memos::Memo {
+                    due_ms: crate::memos::next_due(memo.due_ms, repeat, now, &zone)?,
+                    ..memo.clone()
+                })
+            })
+            .collect();
         self.settings.update(cx, |store, cx| {
-            store.update(cx, |s| s.memos.retain(|memo| memo.due_ms > now))
+            store.update(cx, |s| {
+                s.memos.retain(|memo| memo.due_ms > now);
+                for memo in again {
+                    crate::memos::add(&mut s.memos, memo);
+                }
+            })
         });
         let show_text = self.settings.read(cx).get().notification_text;
         for (index, memo) in due.into_iter().enumerate() {

@@ -85,6 +85,11 @@ memo-in-hours = { $count ->
        *[other] { $count } hours
     }
 memo-set = Remind me
+memo-repeat-once = Once
+memo-repeat-weekdays = Every weekday
+memo-repeat-weekly = Every week
+memo-repeats-weekdays = every weekday
+memo-repeats-weekly = every week
 memo-close = Close
 memo-remove = Remove
 memo-waiting = Waiting on this computer

@@ -25,6 +25,53 @@ use crate::ui::{
 pub struct Memo {
     pub text: String,
     pub due_ms: i64,
+    /// Comes back at the same time of day (#1741).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repeat: Option<Repeat>,
+}
+
+/// How a reminder comes back after it fires (#1741).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Repeat {
+    /// Monday to Friday, at the same time of day.
+    Weekdays,
+    /// The same day of the week and time.
+    Weekly,
+}
+
+/// When a reminder that was due at `due_ms` comes back: the next time
+/// after `now_ms` at the same wall-clock time in `zone`, counted on the
+/// calendar so a clock change doesn't move it. Missed ones (after sleep)
+/// are skipped, so it fires once, not once per missed day.
+pub fn next_due(
+    due_ms: i64,
+    repeat: Repeat,
+    now_ms: i64,
+    zone: &jiff::tz::TimeZone,
+) -> Option<i64> {
+    use jiff::civil::Weekday;
+    let first = jiff::Timestamp::from_millisecond(due_ms)
+        .ok()?
+        .to_zoned(zone.clone());
+    let step = match repeat {
+        Repeat::Weekdays => jiff::Span::new().days(1),
+        Repeat::Weekly => jiff::Span::new().weeks(1),
+    };
+    let mut at = first.datetime();
+    // At most a few years of missed days.
+    for _ in 0..2000 {
+        at = at.checked_add(step).ok()?;
+        let zoned = at.to_zoned(zone.clone()).ok()?;
+        let weekend = matches!(zoned.weekday(), Weekday::Saturday | Weekday::Sunday);
+        if repeat == Repeat::Weekdays && weekend {
+            continue;
+        }
+        let ms = zoned.timestamp().as_millisecond();
+        if ms > now_ms {
+            return Some(ms);
+        }
+    }
+    None
 }
 
 /// At most this many wait at once; the soonest stay.
@@ -57,6 +104,8 @@ pub struct MemoDialog {
     handle: DialogHandle,
     /// The wait chosen, in minutes.
     wait: i64,
+    /// Whether it comes back, and how (#1741).
+    repeat: Option<Repeat>,
     focus_input: bool,
     _subscription: gpui_kit::Subscription,
 }
@@ -77,6 +126,7 @@ impl MemoDialog {
             input,
             handle: DialogHandle::new(false),
             wait: WAITS[1],
+            repeat: None,
             focus_input: false,
             _subscription: subscription,
         }
@@ -101,6 +151,7 @@ impl MemoDialog {
         let memo = Memo {
             text,
             due_ms: crate::channel::now_ms() + self.wait * 60_000,
+            repeat: self.repeat.take(),
         };
         SettingsStore::global(cx).update(cx, |store, cx| {
             store.update(cx, |settings| add(&mut settings.memos, memo))
@@ -154,6 +205,31 @@ impl Render for MemoDialog {
                     cx.notify();
                 }))
             }));
+        let repeats = div().flex().flex_wrap().gap(theme.space(1.)).children(
+            [
+                (None, t!("memo-repeat-once")),
+                (Some(Repeat::Weekdays), t!("memo-repeat-weekdays")),
+                (Some(Repeat::Weekly), t!("memo-repeat-weekly")),
+            ]
+            .into_iter()
+            .enumerate()
+            .map(|(index, (repeat, label))| {
+                Button::new(gpui_kit::ElementId::Name(
+                    format!("memo.repeat.{index}").into(),
+                ))
+                .variant(if repeat == self.repeat {
+                    ButtonVariant::Secondary
+                } else {
+                    ButtonVariant::Ghost
+                })
+                .size(ButtonSize::Sm)
+                .label(label)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.repeat = repeat;
+                    cx.notify();
+                }))
+            }),
+        );
         let list = (!waiting.is_empty()).then(|| {
             div()
                 .flex()
@@ -167,7 +243,17 @@ impl Render for MemoDialog {
                         .child(t!("memo-waiting")),
                 )
                 .children(waiting.into_iter().enumerate().map(|(index, memo)| {
-                    let when = crate::scheduled::when_label(memo.due_ms, &now, clock);
+                    let mut when =
+                        crate::scheduled::when_label(memo.due_ms, &now, clock).to_string();
+                    match memo.repeat {
+                        Some(Repeat::Weekdays) => {
+                            when = format!("{when} · {}", t!("memo-repeats-weekdays"))
+                        }
+                        Some(Repeat::Weekly) => {
+                            when = format!("{when} · {}", t!("memo-repeats-weekly"))
+                        }
+                        None => {}
+                    }
                     div()
                         .id(gpui_kit::ElementId::Name(
                             format!("memo.row.{index}").into(),
@@ -208,6 +294,7 @@ impl Render for MemoDialog {
             .child(dialog_description("memo.description", cx).child(t!("memo-description")))
             .child(Input::new(&self.input).aria_label(t!("memo-title")))
             .child(waits)
+            .child(repeats)
             .when_some(list, |dialog, list| dialog.child(list))
             .child(
                 div()
@@ -247,11 +334,42 @@ mod tests {
                 Memo {
                     text: format!("{due_ms}"),
                     due_ms,
+                    repeat: None,
                 },
             );
         }
         assert_eq!(memos.len(), MAX);
         assert_eq!(memos[0].due_ms, 0);
         assert_eq!(memos[MAX - 1].due_ms, MAX as i64 - 1);
+    }
+
+    #[test]
+    fn repeats_skip_weekends_and_missed_days() {
+        let zone = jiff::tz::TimeZone::get("Europe/Berlin").unwrap();
+        let at = |text: &str| {
+            text.parse::<jiff::civil::DateTime>()
+                .unwrap()
+                .to_zoned(zone.clone())
+                .unwrap()
+                .timestamp()
+                .as_millisecond()
+        };
+        // Friday 9:00, fired: next is Monday 9:00.
+        let friday = at("2026-12-11T09:00");
+        assert_eq!(
+            next_due(friday, Repeat::Weekdays, friday, &zone),
+            Some(at("2026-12-14T09:00"))
+        );
+        // Asleep until Wednesday noon: Thursday 9:00, once.
+        assert_eq!(
+            next_due(friday, Repeat::Weekdays, at("2026-12-16T12:00"), &zone),
+            Some(at("2026-12-17T09:00"))
+        );
+        // Over the clock change, still 9:00 on the wall.
+        let before = at("2026-03-26T09:00");
+        assert_eq!(
+            next_due(before, Repeat::Weekly, before, &zone),
+            Some(at("2026-04-02T09:00"))
+        );
     }
 }
