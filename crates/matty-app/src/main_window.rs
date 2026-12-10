@@ -372,6 +372,9 @@ pub struct MainWindow {
     /// Threads opened in the right pane, newest first, as (channel, root),
     /// for Reopen closed thread (#1632).
     recent_threads: Vec<crate::switcher::RecentThread>,
+    /// Direct messages closed this session, oldest first, by the other
+    /// person's id and name (#1736).
+    recently_closed: Vec<(SharedString, SharedString)>,
     /// A channel made with "New channel like this" (#1688), by its URL
     /// handle, waiting for its sidebar row to get the header and category.
     pending_like: Option<(SharedString, crate::directory::Like)>,
@@ -2164,6 +2167,7 @@ impl MainWindow {
             team_places: Default::default(),
             right_pane_open: false,
             recent_threads: Vec::new(),
+            recently_closed: Vec::new(),
             pending_like: None,
             recent_notified: Default::default(),
             last_notified: Default::default(),
@@ -5699,6 +5703,31 @@ impl MainWindow {
             });
         }
         let mut model = self.sidebar.read(cx).model().clone();
+        let closed: Vec<crate::sidebar::ChannelRow> = model
+            .categories
+            .iter()
+            .flat_map(|category| category.rows.iter())
+            .filter(|row| row.id == id)
+            .take(1)
+            .cloned()
+            .collect();
+        self.remember_closed(&closed);
+        if let Some(user) = closed.first().and_then(|row| row.person.clone()) {
+            let view = cx.weak_entity();
+            self.toasts.update(cx, |toasts, cx| {
+                toasts.push(
+                    "close-direct",
+                    Notice::new(crate::t!("notice-conversation-closed"))
+                        .action(crate::t!("notice-undo"), move |window, cx| {
+                            let user = user.clone();
+                            view.update(cx, |this, cx| this.open_direct(user, window, cx))
+                                .ok();
+                        })
+                        .timeout(std::time::Duration::from_secs(6)),
+                    cx,
+                );
+            });
+        }
         model.remove(&id);
         let next = model
             .categories
@@ -8469,6 +8498,14 @@ impl MainWindow {
             }
         }
         let mut model = self.sidebar.read(cx).model().clone();
+        let closed: Vec<crate::sidebar::ChannelRow> = model
+            .categories
+            .iter()
+            .flat_map(|category| category.rows.iter())
+            .filter(|row| ids.contains(&row.id))
+            .cloned()
+            .collect();
+        self.remember_closed(&closed);
         for id in &ids {
             model.remove(id);
         }

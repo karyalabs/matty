@@ -47,6 +47,7 @@ notice-thread-emails-none = No e-mail addresses to copy in this thread.
 notice-mention-cut = Mentioned the first 20 people. Add others by hand.
 notice-version-restored = Message restored
 notice-undo = Undo
+notice-conversation-closed = Conversation closed
 notice-waiting-put-away = Waiting on line hidden for this thread
 notice-link-failed = Couldn't copy the link. Try again once you're connected.
 notice-integration-refused = The integration couldn't take that: { $error }

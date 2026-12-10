@@ -60,6 +60,9 @@ pub struct Elsewhere {
     pub servers: Vec<ServerChannels>,
     /// Threads opened lately in the right pane, the latest first (#1636).
     pub threads: Vec<RecentThread>,
+    /// Direct messages closed this session, the latest first (#1736),
+    /// by the other person's id and name.
+    pub closed: Vec<(SharedString, SharedString)>,
     /// The team's roles let the user make a channel: typed words with no
     /// channel of that name offer one (#1658).
     pub can_create: bool,
@@ -641,6 +644,7 @@ mod tests {
                 ],
             }],
             threads: Vec::new(),
+            closed: Vec::new(),
             can_create: false,
         }
     }

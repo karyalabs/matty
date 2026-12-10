@@ -85,6 +85,9 @@ pub enum SwitcherEvent {
         name: SharedString,
         text: SharedString,
     },
+    /// The user picked a direct message closed this session, by the
+    /// other person's id (#1736).
+    Reopen(SharedString),
     /// The user picked a recent thread (#1636).
     OpenThread {
         channel: SharedString,
@@ -97,6 +100,8 @@ const SEARCH_PREFIX: &str = "~search:";
 const CREATE_PREFIX: &str = "~create:";
 /// The value of a recent thread's row; its place in the list follows it.
 const THREAD_PREFIX: &str = "~thread:";
+/// The value of a closed conversation's row; the person's id follows it.
+const CLOSED_PREFIX: &str = "~closed:";
 /// The value of the open-link row; the link follows it.
 const LINK_PREFIX: &str = "~link:";
 /// The value of a "Send to …" row: the channel id, `:`, then the text.
@@ -371,6 +376,8 @@ impl Switcher {
                 name,
                 text: text.to_string().into(),
             }
+        } else if let Some(user) = value.strip_prefix(CLOSED_PREFIX) {
+            SwitcherEvent::Reopen(user.to_string().into())
         } else if let Some(index) = value.strip_prefix(THREAD_PREFIX) {
             let thread = self.elsewhere.threads.get(index.parse::<usize>().ok()?)?;
             SwitcherEvent::OpenThread {
@@ -575,6 +582,17 @@ impl Switcher {
                     }),
             );
             items.extend(recent_items);
+            // Conversations closed this session, first in the empty
+            // switcher (#1736); typing finds the person anyway.
+            if wanted.is_empty() {
+                let closed = self.elsewhere.closed.iter().take(5).map(|(user, name)| {
+                    CommandItem::new(format!("{CLOSED_PREFIX}{user}"), name.clone())
+                        .group(t!("switcher-group-closed"))
+                        .icon(LucideIcon::RotateCcw)
+                        .keywords([name.clone()])
+                });
+                items.splice(0..0, closed);
+            }
             // Threads opened lately whose first words match (#1636).
             if !wanted.is_empty() {
                 items.extend(

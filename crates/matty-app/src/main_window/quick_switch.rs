@@ -9,6 +9,9 @@ use super::{ConnectionState, MainWindow};
 use crate::switcher::{Elsewhere, SwitcherEvent, TeamChannels};
 use crate::ui::toast::Notice;
 
+/// How many closed conversations the switcher offers again.
+const CLOSED_KEPT: usize = 8;
+
 impl MainWindow {
     /// Cmd/Ctrl+K: the switcher, with what it lists beyond the shown team.
     pub(super) fn open_switcher(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -79,8 +82,46 @@ impl MainWindow {
             recent,
             servers,
             threads,
+            closed: self.reopenable(cx),
             can_create: self.team_rights(cx).create(),
         }
+    }
+
+    /// Direct messages closed this session that are still closed, the
+    /// latest first (#1736).
+    fn reopenable(&self, cx: &Context<Self>) -> Vec<(SharedString, SharedString)> {
+        let model = self.sidebar.read(cx).model();
+        let open: std::collections::HashSet<&SharedString> = model
+            .categories
+            .iter()
+            .flat_map(|category| category.rows.iter())
+            .filter_map(|row| row.person.as_ref())
+            .collect();
+        self.recently_closed
+            .iter()
+            .rev()
+            .filter(|(user, _)| !open.contains(user))
+            .cloned()
+            .collect()
+    }
+
+    /// Keeps the direct messages among `rows` for "Recently closed" in
+    /// the switcher (#1736): this session only, at most a few.
+    pub(super) fn remember_closed<'a>(
+        &mut self,
+        rows: impl IntoIterator<Item = &'a crate::sidebar::ChannelRow>,
+    ) {
+        for row in rows {
+            let (crate::sidebar::ChannelKind::Direct { .. }, Some(user)) = (&row.kind, &row.person)
+            else {
+                continue;
+            };
+            self.recently_closed.retain(|(other, _)| other != user);
+            let name = row.real_name.clone().unwrap_or_else(|| row.name.clone());
+            self.recently_closed.push((user.clone(), name));
+        }
+        let extra = self.recently_closed.len().saturating_sub(CLOSED_KEPT);
+        self.recently_closed.drain(..extra);
     }
 
     /// "Send to …" from the quick switcher (#1702): posts `text` in
@@ -153,6 +194,7 @@ impl MainWindow {
             SwitcherEvent::CreateChannel(name) => self.open_create_channel_named(name, window, cx),
             SwitcherEvent::PopOut(id) => self.pop_out_channel(id.clone(), cx),
             SwitcherEvent::OpenInSplit(id) => self.open_in_split(id.clone(), window, cx),
+            SwitcherEvent::Reopen(user) => self.open_direct(user.clone(), window, cx),
             SwitcherEvent::OpenThread { channel, root } => {
                 self.open_recent_thread(channel.clone(), root.clone(), window, cx)
             }

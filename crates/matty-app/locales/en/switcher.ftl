@@ -7,6 +7,7 @@ switcher-move-placeholder = Move the thread to a channel or person…
 switcher-group-pinned-searches = Pinned searches
 switcher-group-recent-searches = Recent searches
 switcher-group-recent-threads = Recent threads
+switcher-group-closed = Recently closed
 switcher-move-draft-placeholder = Move the draft to a channel or person…
 switcher-open-link = Open link
 switcher-group-link = Link
