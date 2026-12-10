@@ -8849,6 +8849,15 @@ fn archived_note(
 }
 
 impl crate::find_bar::FindHost for RightPaneView {
+    fn find_post(&self, id: &str) -> Option<&Post> {
+        let Some(RightPaneContent::Thread(thread)) = &self.content else {
+            return None;
+        };
+        std::iter::once(&thread.root)
+            .chain(thread.replies.iter())
+            .find(|post| post.id.as_ref() == id)
+    }
+
     fn find(&self) -> Option<&crate::find_bar::FindBar> {
         self.find.as_ref()
     }

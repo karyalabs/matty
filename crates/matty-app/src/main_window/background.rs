@@ -246,6 +246,7 @@ impl MainWindow {
             dnd_allowed: crate::dnd_allow::people(cx),
             show_preview: self.settings.read(cx).get().notification_text,
             quiet_bots: self.settings.read(cx).get().quiet_bots,
+            keywords_ignored: self.settings.read(cx).get().keywords_ignored.clone(),
             ..matty_notify::AppState::default()
         };
         // Only quiet hours, which the summary watches for its end; this

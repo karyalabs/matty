@@ -905,6 +905,10 @@ impl NotifyDefaults {
 
 pub struct NotificationsView {
     channel: SharedString,
+    channel_id: SharedString,
+    /// The user's keywords don't notify here (#1672): kept on this
+    /// computer, not with the server's preferences.
+    keywords_ignored: bool,
     muted: bool,
     prefs: ChannelNotifications,
     /// Mobile follows the desktop choices, as Mattermost's "Use the same
@@ -927,6 +931,8 @@ impl NotificationsView {
     pub fn new() -> Self {
         Self {
             channel: SharedString::default(),
+            channel_id: SharedString::default(),
+            keywords_ignored: false,
             muted: false,
             prefs: ChannelNotifications::default(),
             mobile_same: true,
@@ -942,12 +948,20 @@ impl NotificationsView {
     pub fn open(
         &mut self,
         channel: SharedString,
+        channel_id: SharedString,
         muted: bool,
         prefs: ChannelNotifications,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.keywords_ignored = crate::settings::SettingsStore::global(cx)
+            .read(cx)
+            .get()
+            .keywords_ignored
+            .iter()
+            .any(|id| *id == *channel_id);
         self.channel = channel;
+        self.channel_id = channel_id;
         self.muted = muted;
         self.prefs = prefs;
         self.mobile_same = Self::mobile_matches(prefs);
@@ -1036,6 +1050,12 @@ impl NotificationsView {
 
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.handle.close(window, cx);
+        let (channel_id, ignore) = (self.channel_id.clone(), self.keywords_ignored);
+        if !channel_id.is_empty() {
+            crate::settings::SettingsStore::global(cx).update(cx, |store, cx| {
+                store.update(cx, |settings| settings.ignore_keywords(&channel_id, ignore))
+            });
+        }
         cx.emit(NotificationsEvent::Save {
             muted: self.muted,
             notifications: self.saved_prefs(),
@@ -1292,6 +1312,15 @@ impl Render for NotificationsView {
                         prefs.ignore_channel_mentions,
                         muted,
                         |this, next| this.prefs.ignore_channel_mentions = next,
+                        cx,
+                    ))
+                    .child(self.switch_row(
+                        "channel.notifications.ignore-keywords",
+                        t!("channel-notifications-ignore-keywords"),
+                        t!("channel-notifications-ignore-keywords-detail"),
+                        self.keywords_ignored,
+                        muted,
+                        |this, next| this.keywords_ignored = next,
                         cx,
                     ))
                     .child(self.switch_row(

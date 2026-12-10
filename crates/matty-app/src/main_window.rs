@@ -8034,6 +8034,7 @@ impl MainWindow {
             visible_thread,
             show_preview: self.settings.read(cx).get().notification_text,
             quiet_bots: self.settings.read(cx).get().quiet_bots,
+            keywords_ignored: self.settings.read(cx).get().keywords_ignored.clone(),
             ..matty_notify::AppState::default()
         };
         let app = self.split_seen(app, cx);
