@@ -595,7 +595,11 @@ impl Switcher {
             let (pinned, recent) = {
                 let settings = crate::settings::SettingsStore::global(cx).read(cx).get();
                 (
-                    settings.pinned_searches.clone(),
+                    settings
+                        .pinned_searches
+                        .iter()
+                        .map(|pin| (pin.clone(), settings.search_name(pin).map(str::to_owned)))
+                        .collect::<Vec<_>>(),
                     settings.recent_searches.clone(),
                 )
             };
@@ -609,7 +613,7 @@ impl Switcher {
                         let search = search.to_lowercase();
                         search != wanted
                             && search.contains(&wanted)
-                            && !pinned.iter().any(|pin| pin.to_lowercase() == search)
+                            && !pinned.iter().any(|(pin, _)| pin.to_lowercase() == search)
                     })
                     .take(3)
                     .collect();
@@ -623,15 +627,27 @@ impl Switcher {
             items.extend(
                 pinned
                     .into_iter()
-                    .filter(|pin| {
+                    .filter(|(pin, name)| {
                         let pin = pin.to_lowercase();
-                        pin != wanted && (wanted.is_empty() || pin.contains(&wanted))
+                        // A named search is found by its name too (#1884).
+                        let named = name
+                            .as_ref()
+                            .is_some_and(|name| name.to_lowercase().contains(&wanted));
+                        pin != wanted && (wanted.is_empty() || pin.contains(&wanted) || named)
                     })
-                    .map(|pin| {
-                        CommandItem::new(format!("{SEARCH_PREFIX}{pin}"), pin.clone())
-                            .group(t!("switcher-group-pinned-searches"))
-                            .icon(LucideIcon::Pin)
-                            .keywords([SharedString::from(pin)])
+                    .map(|(pin, name)| {
+                        let item = CommandItem::new(
+                            format!("{SEARCH_PREFIX}{pin}"),
+                            name.clone().unwrap_or_else(|| pin.clone()),
+                        )
+                        .group(t!("switcher-group-pinned-searches"))
+                        .icon(LucideIcon::Pin);
+                        match name {
+                            Some(name) => item
+                                .description(pin.clone())
+                                .keywords([SharedString::from(name), SharedString::from(pin)]),
+                            None => item.keywords([SharedString::from(pin)]),
+                        }
                     }),
             );
             items.extend(recent_items);

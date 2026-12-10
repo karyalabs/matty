@@ -938,6 +938,8 @@ pub struct Settings {
     /// Searches pinned above the recent ones, at most [`PINNED_SEARCHES`]
     /// (#1590); they never rotate out, and a full list takes no more.
     pub pinned_searches: Vec<String>,
+    /// The names the user gave pinned searches, as (query, name) (#1884).
+    pub search_names: Vec<(String, String)>,
     /// Messages the user hid on this device, oldest first, at most
     /// [`HIDDEN_POSTS`] (#1566).
     pub hidden_posts: Vec<String>,
@@ -1146,6 +1148,7 @@ impl Default for Settings {
             recent_searches: Vec::new(),
             recent_commands: Vec::new(),
             pinned_searches: Vec::new(),
+            search_names: Vec::new(),
             hidden_posts: Vec::new(),
             guarded_channels: Vec::new(),
             guard_outside: false,
@@ -1179,6 +1182,9 @@ impl Default for Settings {
 
 /// How many searches the Search pane offers again.
 pub const RECENT_SEARCHES: usize = 10;
+/// The longest name a pinned search takes, in characters (#1884).
+pub const SEARCH_NAME_MAX: usize = 60;
+
 /// How many searches [`Settings::pinned_searches`] keeps.
 pub const PINNED_SEARCHES: usize = 20;
 
@@ -1461,12 +1467,35 @@ impl Settings {
         }
         self.pinned_searches
             .retain(|seen| !seen.eq_ignore_ascii_case(query));
+        if !pin {
+            self.name_search(query, "");
+        }
         if pin {
             self.recent_searches
                 .retain(|seen| !seen.eq_ignore_ascii_case(query));
             self.pinned_searches.push(query.to_owned());
         } else {
             self.remember_search(query);
+        }
+    }
+
+    /// The name the user gave the pinned search `query`, if any (#1884).
+    pub fn search_name(&self, query: &str) -> Option<&str> {
+        self.search_names
+            .iter()
+            .find(|(named, _)| named.eq_ignore_ascii_case(query.trim()))
+            .map(|(_, name)| name.as_str())
+    }
+
+    /// Names the search `query`, or takes its name away when `name` is
+    /// empty.
+    pub fn name_search(&mut self, query: &str, name: &str) {
+        let (query, name) = (query.trim(), name.trim());
+        self.search_names
+            .retain(|(named, _)| !named.eq_ignore_ascii_case(query));
+        if !query.is_empty() && !name.is_empty() {
+            let name: String = name.chars().take(SEARCH_NAME_MAX).collect();
+            self.search_names.push((query.to_owned(), name));
         }
     }
 
@@ -1519,6 +1548,7 @@ impl Settings {
         self.recent_searches = from.recent_searches.clone();
         self.paused_servers = from.paused_servers.clone();
         self.pinned_searches = from.pinned_searches.clone();
+        self.search_names = from.search_names.clone();
         self.hidden_posts = from.hidden_posts.clone();
         self.guarded_channels = from.guarded_channels.clone();
         self.guard_outside = from.guard_outside;
@@ -2249,6 +2279,25 @@ mod tests {
         assert_eq!(settings.hidden_posts.last().map(String::as_str), Some("p1"));
         settings.hide_post("p1", false);
         assert!(!settings.hidden_posts.iter().any(|id| id == "p1"));
+    }
+
+    #[test]
+    fn a_pinned_search_keeps_its_name_until_unpinned() {
+        let mut settings = Settings::default();
+        settings.pin_search("in:ops failed", true);
+        settings.name_search("in:ops failed", "  Failed deploys ");
+        assert_eq!(
+            settings.search_name("IN:OPS FAILED"),
+            Some("Failed deploys")
+        );
+        settings.name_search("in:ops failed", "Broken builds");
+        assert_eq!(settings.search_names.len(), 1);
+        assert_eq!(settings.search_name("in:ops failed"), Some("Broken builds"));
+        settings.name_search("in:ops failed", "");
+        assert_eq!(settings.search_name("in:ops failed"), None);
+        settings.name_search("in:ops failed", "Again");
+        settings.pin_search("in:ops failed", false);
+        assert_eq!(settings.search_name("in:ops failed"), None);
     }
 
     #[test]
