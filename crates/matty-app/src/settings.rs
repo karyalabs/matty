@@ -316,6 +316,15 @@ pub struct RecentServer {
 /// How many servers the server step remembers.
 pub const RECENT_SERVERS: usize = 3;
 
+/// Whether `text` is one http(s) link with no spaces, for the meeting
+/// link setting (#1739).
+pub fn is_web_link(text: &str) -> bool {
+    let rest = text
+        .strip_prefix("https://")
+        .or_else(|| text.strip_prefix("http://"));
+    rest.is_some_and(|rest| !rest.is_empty() && !rest.contains(char::is_whitespace))
+}
+
 /// Issue keys as links (#1507): `prefix` then digits, as in `PROJ-123`,
 /// opens `url` with `{id}` the digits.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -626,6 +635,9 @@ pub struct Settings {
     pub paste_code_blocks: bool,
     /// Issue keys such as `PROJ-123` that show as links (#1507).
     pub link_rules: Vec<LinkRule>,
+    /// The user's own meeting room (Zoom, Meet, Teams…), for "Insert my
+    /// meeting link" (#1739); empty when not set.
+    pub meeting_link: String,
     /// Rules that file new channels into categories by name (#1682).
     pub category_rules: Vec<CategoryRule>,
     /// The user's own lists of people to mention at once (#1693).
@@ -879,6 +891,7 @@ impl Default for Settings {
             clean_links: true,
             paste_code_blocks: true,
             link_rules: Vec::new(),
+            meeting_link: String::new(),
             category_rules: Vec::new(),
             mention_lists: Vec::new(),
             server_styles: std::collections::BTreeMap::new(),

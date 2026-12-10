@@ -522,6 +522,20 @@ pub fn menu_items(
             .icon(LucideIcon::Link),
         );
     }
+    // The user's own meeting room (#1739), from Settings.
+    let meeting = crate::settings::SettingsStore::try_global(cx)
+        .map(|store| store.read(cx).get().meeting_link.clone())
+        .filter(|link| crate::settings::is_web_link(link));
+    if let Some(url) = meeting {
+        let insert = insert.clone();
+        let link = crate::channel::titled_link(&t!("saved-replies-meeting-title"), &url);
+        items.push(
+            MenuItem::new("saved-replies.meeting", t!("saved-replies-meeting"))
+                .icon(LucideIcon::Video)
+                .description(url)
+                .on_click(move |_, window, cx| insert(link.clone().into(), window, cx)),
+        );
+    }
     if !replies.is_empty() && !channel.is_empty() {
         items.push(
             MenuItem::submenu(

@@ -2681,9 +2681,39 @@ impl MainWindow {
             toolbar,
             self.link_rules_group(cx),
             writing,
+            self.meeting_link_group(cx),
             self.mention_lists_group(cx),
             privacy,
         ]
+    }
+
+    /// "My meeting link" (#1739): the room "Insert my meeting link" puts
+    /// in a message.
+    fn meeting_link_group(&self, cx: &mut Context<Self>) -> Group {
+        let label = t!("prefs-meeting-link");
+        let typed = self.meeting_link.read(cx).value().trim().to_string();
+        let mut row = Row::new("preferences.meeting-link", label.clone())
+            .description(t!("prefs-meeting-link-detail"))
+            .stacked()
+            .control(Input::new(&self.meeting_link).aria_label(label.clone()));
+        if !typed.is_empty() && !crate::settings::is_web_link(&typed) {
+            row = row.description(t!("prefs-meeting-link-invalid"));
+        }
+        Group::new("preferences.meeting-link", label).row(row)
+    }
+
+    /// Keeps the meeting link typed in Settings when it is a web link, or
+    /// clears it when the field is empty (#1739).
+    pub(super) fn save_meeting_link(&mut self, cx: &mut Context<Self>) {
+        let typed = self.meeting_link.read(cx).value().trim().to_string();
+        if !typed.is_empty() && !crate::settings::is_web_link(&typed) {
+            cx.notify();
+            return;
+        }
+        self.settings.update(cx, |store, cx| {
+            store.update(cx, |settings| settings.meeting_link = typed)
+        });
+        cx.notify();
     }
 
     /// The user's own mention lists (#1693), one per line, each with a

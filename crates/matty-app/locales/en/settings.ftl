@@ -354,6 +354,9 @@ prefs-hidden-messages-detail = { $count ->
 }
 prefs-hidden-messages-show = Show all
 prefs-link-rules = Issue links
+prefs-meeting-link = My meeting link
+prefs-meeting-link-detail = Your own Zoom, Meet or Teams room. "Insert my meeting link" in the saved replies menu puts it in a message.
+prefs-meeting-link-invalid = Not saved: type a link that starts with https://.
 prefs-link-rules-detail = Turn issue keys such as PROJ-123 in messages into links. Type the key's start and the address with {"{"}id{"}"} for its number, then press Enter.
 prefs-link-rules-placeholder = PROJ- https://tracker.example.com/browse/PROJ-{"{"}id{"}"}
 prefs-link-rules-invalid = Type the key's start (such as PROJ-), a space, and a web address with {"{"}id{"}"} in it.

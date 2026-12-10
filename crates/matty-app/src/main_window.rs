@@ -303,6 +303,8 @@ pub struct MainWindow {
     mention_lists: Entity<InputState>,
     /// The automatic reply's message (#969).
     auto_reply: Entity<InputState>,
+    /// Settings' "My meeting link" field (#1739).
+    meeting_link: Entity<InputState>,
     /// The server takes `highlight_keys`: it is licensed (#192).
     highlight_keys: bool,
     /// Preferences' interface and code font menus (#706).
@@ -2092,6 +2094,24 @@ impl MainWindow {
             }
         })
         .detach();
+        let meeting_link = cx.new(|cx| {
+            let mut input = InputState::new(window, cx).placeholder("https://"); // i18n-ignore
+            if let Some(store) = crate::settings::SettingsStore::try_global(cx) {
+                let link = store.read(cx).get().meeting_link.clone();
+                input.set_value(link, window, cx);
+            }
+            input
+        });
+        cx.subscribe_in(
+            &meeting_link,
+            window,
+            |this, _, event: &InputEvent, _, cx| {
+                if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                    this.save_meeting_link(cx);
+                }
+            },
+        )
+        .detach();
         let (ui_font, code_font) = font_menus::menus(window, cx);
         let history: Vec<SharedString> = selected_channel.iter().cloned().collect();
         // A click on a notification opens its channel at its post (#139).
@@ -2136,6 +2156,7 @@ impl MainWindow {
             category_rules,
             mention_lists,
             auto_reply,
+            meeting_link,
             highlight_keys: crate::preview::enabled(),
             ui_font,
             code_font,
