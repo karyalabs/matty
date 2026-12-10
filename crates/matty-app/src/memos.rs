@@ -5,7 +5,7 @@
 //! computer's settings, so they fire only here.
 
 use gpui_kit::{
-    AppContext as _, Context, Entity, EventEmitter, Focusable as _, InteractiveElement as _,
+    App, AppContext as _, Context, Entity, EventEmitter, Focusable as _, InteractiveElement as _,
     IntoElement, ParentElement as _, Render, SharedString, Styled as _, Window, div,
     prelude::FluentBuilder as _,
 };
@@ -80,6 +80,9 @@ pub const MAX: usize = 20;
 /// The waits the dialog offers, in minutes.
 pub const WAITS: [i64; 4] = [10, 30, 60, 180];
 
+/// The wait that means "at a time the user picks" (#1771).
+const AT_TIME: i64 = 0;
+
 /// How a wait of `minutes` reads on its button.
 fn wait_label(minutes: i64) -> SharedString {
     if minutes < 60 {
@@ -106,8 +109,11 @@ pub struct MemoDialog {
     wait: i64,
     /// Whether it comes back, and how (#1741).
     repeat: Option<Repeat>,
+    /// The time picked when the wait is [`AT_TIME`] (#1771).
+    when: Entity<crate::ui::date_time_picker::DateTimeState>,
     focus_input: bool,
     _subscription: gpui_kit::Subscription,
+    _when_subscription: gpui_kit::Subscription,
 }
 
 impl EventEmitter<MemosChanged> for MemoDialog {}
@@ -122,13 +128,20 @@ impl MemoDialog {
                 }
                 cx.notify();
             });
+        let when = crate::when::state(cx);
+        let when_subscription = cx.subscribe(
+            &when,
+            |_, _, _: &crate::ui::date_time_picker::DateTimeEvent, cx| cx.notify(),
+        );
         Self {
             input,
             handle: DialogHandle::new(false),
             wait: WAITS[1],
             repeat: None,
+            when,
             focus_input: false,
             _subscription: subscription,
+            _when_subscription: when_subscription,
         }
     }
 
@@ -138,6 +151,8 @@ impl MemoDialog {
     }
 
     pub fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let clock = crate::settings::ClockFormat::current(cx);
+        crate::when::reset(&self.when, None, &crate::clock::now(), clock, cx);
         self.handle.open(window, cx);
         self.focus_input = true;
         cx.notify();
@@ -148,9 +163,12 @@ impl MemoDialog {
         if text.is_empty() {
             return;
         }
+        let Some(due_ms) = self.due_ms(cx) else {
+            return;
+        };
         let memo = Memo {
             text,
-            due_ms: crate::channel::now_ms() + self.wait * 60_000,
+            due_ms,
             repeat: self.repeat.take(),
         };
         SettingsStore::global(cx).update(cx, |store, cx| {
@@ -160,6 +178,16 @@ impl MemoDialog {
             .update(cx, |input, cx| input.set_value("", window, cx));
         self.handle.close(window, cx);
         cx.emit(MemosChanged);
+    }
+
+    /// When the reminder would come: after the wait, or at the time
+    /// picked if it is still ahead.
+    fn due_ms(&self, cx: &App) -> Option<i64> {
+        if self.wait == AT_TIME {
+            crate::when::picked(&self.when, &crate::clock::now(), cx).map(|at| at * 1000)
+        } else {
+            Some(crate::channel::now_ms() + self.wait * 60_000)
+        }
     }
 
     fn remove(&mut self, memo: &Memo, cx: &mut Context<Self>) {
@@ -204,7 +232,23 @@ impl Render for MemoDialog {
                     this.wait = minutes;
                     cx.notify();
                 }))
-            }));
+            }))
+            .child(
+                Button::new("memo.wait.at")
+                    .variant(if self.wait == AT_TIME {
+                        ButtonVariant::Secondary
+                    } else {
+                        ButtonVariant::Ghost
+                    })
+                    .size(ButtonSize::Sm)
+                    .label(t!("memo-at-time"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.wait = AT_TIME;
+                        cx.notify();
+                    })),
+            );
+        let at_time = self.wait == AT_TIME;
+        let past = at_time && self.due_ms(cx).is_none();
         let repeats = div().flex().flex_wrap().gap(theme.space(1.)).children(
             [
                 (None, t!("memo-repeat-once")),
@@ -294,6 +338,20 @@ impl Render for MemoDialog {
             .child(dialog_description("memo.description", cx).child(t!("memo-description")))
             .child(Input::new(&self.input).aria_label(t!("memo-title")))
             .child(waits)
+            .when(at_time, |dialog| {
+                dialog.child(
+                    crate::ui::date_time_picker::DateTimePicker::new("memo.when", &self.when)
+                        .aria_label(t!("memo-at-time")),
+                )
+            })
+            .when(past, |dialog| {
+                dialog.child(
+                    div()
+                        .text_xs()
+                        .text_color(theme.colors.muted_foreground)
+                        .child(t!("memo-at-past")),
+                )
+            })
             .child(repeats)
             .when_some(list, |dialog, list| dialog.child(list))
             .child(
@@ -314,7 +372,7 @@ impl Render for MemoDialog {
                     .child(
                         Button::new("memo.set")
                             .label(t!("memo-set"))
-                            .disabled(empty)
+                            .disabled(empty || past)
                             .on_click(cx.listener(|this, _, window, cx| this.set(window, cx))),
                     ),
             )

@@ -85,6 +85,8 @@ memo-in-hours = { $count ->
        *[other] { $count } hours
     }
 memo-set = Remind me
+memo-at-time = At a time…
+memo-at-past = Pick a time still ahead.
 memo-repeat-once = Once
 memo-repeat-weekdays = Every weekday
 memo-repeat-weekly = Every week
