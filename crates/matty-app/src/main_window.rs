@@ -3756,6 +3756,20 @@ impl MainWindow {
                 run,
             });
         }
+        // Mark read except mentions (#1704), when it would read any.
+        let quiet_unread = self.sidebar.read(cx).unread_without_mentions().len();
+        if quiet_unread > 0 {
+            let main = cx.weak_entity();
+            let run: crate::channel::CommandRun = std::rc::Rc::new(move |_, cx| {
+                main.update(cx, |this, cx| this.mark_read_except_mentions(cx))
+                    .ok();
+            });
+            commands.push(crate::channel::ChannelCommand {
+                id: "app.read-except-mentions".into(),
+                label: crate::t!("palette-read-except", count = quiet_unread),
+                run,
+            });
+        }
         // What I wrote today or yesterday (#1703), for a stand-up.
         for (id, days_back, label) in [
             ("app.wrote-today", 0, crate::t!("palette-wrote-today")),
@@ -8122,6 +8136,47 @@ impl MainWindow {
         self.mark_all_quiet = false;
         self.mark_all_dialog.open(window, cx);
         cx.notify();
+    }
+
+    /// "Mark read except mentions" (#1704): reads the team's unread
+    /// channels where no one mentioned the user, keeping mentions and
+    /// direct messages, with one Undo for them all.
+    fn mark_read_except_mentions(&mut self, cx: &mut Context<Self>) {
+        if self.refused_offline("mark read", cx) {
+            return;
+        }
+        let ids = self.sidebar.read(cx).unread_without_mentions();
+        if ids.is_empty() {
+            return;
+        }
+        let points: Vec<(SharedString, i64)> = ids
+            .iter()
+            .filter_map(|id| Some((id.clone(), self.undo_read_point(id, cx)?)))
+            .collect();
+        self.view_channels(&ids);
+        self.sidebar
+            .update(cx, |sidebar, cx| sidebar.mark_many_read(&ids, cx));
+        let view = cx.weak_entity();
+        let points = std::cell::RefCell::new(Some(points));
+        self.toasts.update(cx, |toasts, cx| {
+            toasts.push(
+                "undo-read-except",
+                Notice::new(crate::t!("read-except-done", count = ids.len()))
+                    .action(crate::t!("undo-read-undo"), move |_, cx| {
+                        let Some(points) = points.borrow_mut().take() else {
+                            return;
+                        };
+                        view.update(cx, |this, cx| {
+                            for (id, since) in points {
+                                this.undo_read(id, since, cx);
+                            }
+                        })
+                        .ok();
+                    })
+                    .timeout(std::time::Duration::from_secs(10)),
+                cx,
+            );
+        });
     }
 
     /// Reads every channel, direct message and followed thread of the team.

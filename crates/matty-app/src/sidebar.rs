@@ -663,6 +663,40 @@ impl SidebarModel {
             .collect()
     }
 
+    /// The unread channels "Mark read except mentions" clears (#1704):
+    /// public and private channels with no mention of the user, not muted
+    /// and not hidden. Direct and group messages stay unread.
+    pub fn unread_without_mentions(
+        &self,
+        hidden: &std::collections::HashSet<String>,
+    ) -> Vec<SharedString> {
+        let mut ids: Vec<SharedString> = Vec::new();
+        for row in self.rows() {
+            if row.unread
+                && !row.muted
+                && row.mentions == 0
+                && matches!(row.kind, ChannelKind::Public | ChannelKind::Private)
+                && !hidden.contains(row.id.as_ref())
+                && !ids.contains(&row.id)
+            {
+                ids.push(row.id.clone());
+            }
+        }
+        ids
+    }
+
+    /// Clears the unread marks of `ids`.
+    pub fn mark_read(&mut self, ids: &[SharedString]) {
+        for row in self
+            .categories
+            .iter_mut()
+            .flat_map(|category| category.rows.iter_mut())
+            .filter(|row| ids.contains(&row.id))
+        {
+            row.unread = false;
+        }
+    }
+
     /// Clears every unread mark and mention count.
     pub fn mark_all_read(&mut self) {
         for row in self
@@ -1936,6 +1970,16 @@ impl SidebarView {
 
     pub fn mark_all_read(&mut self, cx: &mut Context<Self>) {
         self.model.mark_all_read();
+        cx.notify();
+    }
+
+    /// See [`SidebarModel::unread_without_mentions`].
+    pub fn unread_without_mentions(&self) -> Vec<SharedString> {
+        self.model.unread_without_mentions(&self.hidden_rows)
+    }
+
+    pub fn mark_many_read(&mut self, ids: &[SharedString], cx: &mut Context<Self>) {
+        self.model.mark_read(ids);
         cx.notify();
     }
 
@@ -3627,6 +3671,40 @@ pub fn ruled_moves(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn read_except_mentions_keeps_mentions_people_muted_and_hidden() {
+        let mut quiet = ChannelRow::new("c1", "Quiet", ChannelKind::Public).unread();
+        quiet.mentions = 0;
+        let mut mentioned = ChannelRow::new("c2", "Mentioned", ChannelKind::Private).unread();
+        mentioned.mentions = 2;
+        let mut muted = ChannelRow::new("c3", "Muted", ChannelKind::Public).unread();
+        muted.muted = true;
+        let hidden = ChannelRow::new("c4", "Hidden", ChannelKind::Public).unread();
+        let dm = ChannelRow::new(
+            "d1",
+            "Ada",
+            ChannelKind::Direct {
+                presence: Presence::Online,
+            },
+        )
+        .unread();
+        let read = ChannelRow::new("c5", "Read", ChannelKind::Public);
+        let mut model = SidebarModel {
+            categories: vec![Category::new(
+                "channels",
+                "Channels",
+                vec![quiet, mentioned, muted, hidden, dm, read],
+            )],
+            ..SidebarModel::default()
+        };
+        let hidden: std::collections::HashSet<String> = ["c4".to_string()].into();
+        let ids = model.unread_without_mentions(&hidden);
+        assert_eq!(ids, vec![SharedString::from("c1")]);
+        model.mark_read(&ids);
+        assert!(model.unread_without_mentions(&hidden).is_empty());
+        assert!(model.rows().any(|row| row.id == "c2" && row.unread));
+    }
 
     #[test]
     fn row_times_shrink_to_minutes_hours_weekdays_then_dates() {

@@ -451,6 +451,14 @@ chan-jump-date-cancel = Cancel
 undo-send-sending = Sending…
 undo-send-undo = Undo
 undo-read-done = Marked { $name } as read
+read-except-done = { $count ->
+        [one] Marked 1 channel as read. Mentions and direct messages stay unread.
+       *[other] Marked { $count } channels as read. Mentions and direct messages stay unread.
+    }
+palette-read-except = { $count ->
+        [one] Mark read except mentions (1 channel)
+       *[other] Mark read except mentions ({ $count } channels)
+    }
 undo-read-undo = Undo
 # After saving an edit to a message, with Undo to put the old text back.
 undo-edit-done = Message edited
