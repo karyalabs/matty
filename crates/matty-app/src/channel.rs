@@ -14,7 +14,7 @@ pub(crate) use outgoing::{
 mod slash;
 
 use gpui_icons::{LucideIcon, lucide};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -1489,7 +1489,14 @@ enum Row {
     /// or a failed page with Retry. Empty while the transcript runs to the
     /// newest post.
     Newer,
+    /// Bot and integration posts `first..=last` folded into one line
+    /// (#1724); never selectable.
+    Fold { first: usize, last: usize },
 }
+
+/// The fewest bot and integration posts in a row that fold (#1724); the
+/// newest of them stays out of the fold.
+const FOLD_RUN: usize = 4;
 
 /// Where the transcript stands in the channel's history.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -1775,6 +1782,54 @@ impl Hidden {
         (self.integrations && hides_as_integration(post))
             || (self.activity && matches!(post.kind, PostKind::System { activity: true }))
     }
+}
+
+/// Takes what `hidden` names out of `rows`, then folds runs of bot and
+/// integration posts unless those are hidden altogether.
+fn shape(rows: &mut Vec<Row>, posts: &[Post], hidden: Hidden, unfolded: &HashSet<SharedString>) {
+    if hidden.any() {
+        drop_hidden_rows(rows, posts, hidden);
+    }
+    if !hidden.integrations {
+        fold_rows(rows, posts, unfolded);
+    }
+}
+
+/// Folds each run of at least [`FOLD_RUN`] bot and integration posts in
+/// `rows` into a [`Row::Fold`], leaving the run's newest post out of it,
+/// unless the run's first post is in `unfolded` (#1724).
+fn fold_rows(rows: &mut Vec<Row>, posts: &[Post], unfolded: &HashSet<SharedString>) {
+    let folds = |index: usize| posts.get(index).is_some_and(hides_as_integration);
+    let mut shaped = Vec::with_capacity(rows.len());
+    let mut at = 0;
+    while at < rows.len() {
+        let mut end = at;
+        while matches!(rows.get(end), Some(Row::Post(index)) if folds(*index)) {
+            end += 1;
+        }
+        let run = end - at;
+        let first = match rows.get(at) {
+            Some(Row::Post(index)) => *index,
+            _ => 0,
+        };
+        let open = posts
+            .get(first)
+            .is_some_and(|post| unfolded.contains(&post.id));
+        if run >= FOLD_RUN && !open {
+            if let Some(Row::Post(last)) = rows.get(end - 2) {
+                shaped.push(Row::Fold { first, last: *last });
+            }
+            shaped.push(rows[end - 1].clone());
+            at = end;
+        } else if run > 0 {
+            shaped.extend_from_slice(&rows[at..end]);
+            at = end;
+        } else {
+            shaped.push(rows[at].clone());
+            at += 1;
+        }
+    }
+    *rows = shaped;
 }
 
 /// Takes what `hidden` names out of `rows`, and the day dividers left
@@ -2619,6 +2674,8 @@ pub struct ChannelView {
     held_schedule: Option<i64>,
     /// Renames a tray file (#1497).
     file_rename: Entity<crate::file_rename::FileRename>,
+    /// The first posts of the folded runs the user opened (#1724).
+    unfolded: HashSet<SharedString>,
     reply_editor: Entity<crate::saved_replies::ReplyEditor>,
     held_send: Option<SharedString>,
     /// "Send and remind me if no reply" (#1601): when the reminder comes
@@ -3429,6 +3486,7 @@ impl ChannelView {
             send_guard: DialogHandle::new(false),
             held_schedule: None,
             file_rename,
+            unfolded: HashSet::new(),
             reply_editor,
             held_send: None,
             remind_next: None,
@@ -3549,8 +3607,8 @@ impl ChannelView {
         }
         self.rows = Rc::new(model.as_ref().map(ChannelModel::rows).unwrap_or_default());
         let hidden = self.hidden(cx);
-        if let Some(model) = model.as_ref().filter(|_| hidden.any()) {
-            drop_hidden_rows(Rc::make_mut(&mut self.rows), &model.posts, hidden);
+        if let Some(model) = model.as_ref() {
+            self.shape_rows(model, hidden);
         }
         if switched {
             crate::apps::forget(cx.entity_id(), cx);
@@ -3972,8 +4030,19 @@ impl ChannelView {
         if hide.any() {
             drop_hidden_rows(Rc::make_mut(&mut self.rows), &model.posts, hide);
         }
+        // Only the new rows fold (#1724): nothing already shown moves.
+        if !hide.integrations {
+            let rows = Rc::make_mut(&mut self.rows);
+            let mut fresh = rows.split_off(before.saturating_sub(1).min(rows.len()));
+            fold_rows(&mut fresh, &model.posts, &self.unfolded);
+            rows.append(&mut fresh);
+        }
         #[cfg(test)]
-        debug_assert!(hide.any() || *self.rows == model.rows());
+        debug_assert!(
+            hide.any()
+                || self.rows.iter().any(|row| matches!(row, Row::Fold { .. }))
+                || *self.rows == model.rows()
+        );
         let added = self.rows.len().saturating_sub(before);
         self.history.loading_newer = false;
         self.refresh_mention_hops();
@@ -4039,9 +4108,7 @@ impl ChannelView {
             return;
         }
         self.rows = Rc::new(model.rows());
-        if hide.any() {
-            drop_hidden_rows(Rc::make_mut(&mut self.rows), &model.posts, hide);
-        }
+        shape(Rc::make_mut(&mut self.rows), &model.posts, hide, &self.unfolded);
         let added = self.rows.len().saturating_sub(before);
         self.selection = self.selection.map(|row| row + added);
         self.list.update(cx, |list, cx| {
@@ -4610,9 +4677,7 @@ impl ChannelView {
             }
         }
         self.rows = Rc::new(model.rows());
-        if hide.any() {
-            drop_hidden_rows(Rc::make_mut(&mut self.rows), &model.posts, hide);
-        }
+        shape(Rc::make_mut(&mut self.rows), &model.posts, hide, &self.unfolded);
         let (range, count) = changed_rows(&before, &model.row_keys(&self.rows));
         let rows = self.rows.len();
         self.list.update(cx, |list, cx| {
@@ -4694,9 +4759,7 @@ impl ChannelView {
             (first < model.posts.len()).then_some(first)
         });
         self.rows = Rc::new(model.rows());
-        if hide.any() {
-            drop_hidden_rows(Rc::make_mut(&mut self.rows), &model.posts, hide);
-        }
+        shape(Rc::make_mut(&mut self.rows), &model.posts, hide, &self.unfolded);
         let (range, count) = changed_rows(&before, &model.row_keys(&self.rows));
         let rows = self.rows.len();
         self.refresh_mention_hops();
@@ -5726,6 +5789,40 @@ impl ChannelView {
         })
     }
 
+    /// Shapes the freshly built rows for `model`: hidden rows out, runs of
+    /// bot posts folded.
+    fn shape_rows(&mut self, model: &ChannelModel, hidden: Hidden) {
+        shape(Rc::make_mut(&mut self.rows), &model.posts, hidden, &self.unfolded);
+    }
+
+    /// Opens the folded run starting at post `first` (#1724).
+    fn unfold(&mut self, first: SharedString, cx: &mut Context<Self>) {
+        let Some(model) = self.model.clone() else {
+            return;
+        };
+        if !self.unfolded.insert(first) {
+            return;
+        }
+        let before = model.row_keys(&self.rows);
+        self.rows = Rc::new(model.rows());
+        let hidden = self.hidden(cx);
+        self.shape_rows(&model, hidden);
+        let (range, count) = changed_rows(&before, &model.row_keys(&self.rows));
+        let total = self.rows.len();
+        self.selection = None;
+        self.refresh_mention_hops();
+        self.list.update(cx, |list, cx| {
+            let after = range.start + count;
+            if list.splice(range, count, cx) {
+                // The post after the fold joins its group again.
+                list.remeasure_items(after..(after + 1).min(total), cx);
+            } else {
+                list.reset(total, cx);
+            }
+        });
+        cx.notify();
+    }
+
     /// What the user hid in this channel (#1678, #1722).
     fn hidden(&self, cx: &App) -> Hidden {
         Hidden {
@@ -5781,12 +5878,9 @@ impl ChannelView {
             })
         });
         let before = model.row_keys(&self.rows);
-        let mut rows = model.rows();
+        self.rows = Rc::new(model.rows());
         let hidden = self.hidden(cx);
-        if hidden.any() {
-            drop_hidden_rows(&mut rows, &model.posts, hidden);
-        }
-        self.rows = Rc::new(rows);
+        self.shape_rows(&model, hidden);
         let (range, count) = changed_rows(&before, &model.row_keys(&self.rows));
         let total = self.rows.len();
         self.selection = None;
@@ -9434,6 +9528,66 @@ impl ChannelView {
     /// one line per event with the people in it set in the body color and
     /// the rest muted. The time shows in the gutter on hover, like a
     /// continuation, and there are no actions.
+    /// A folded run of bot and integration posts (#1724): who posted
+    /// them, and Show.
+    fn fold_row(posts: &[Post], cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let theme = UiTheme::read(cx).clone();
+        let mut names: Vec<&SharedString> = Vec::new();
+        for post in posts {
+            if !names.contains(&&post.author) {
+                names.push(&post.author);
+            }
+        }
+        let first = names.first().map(|name| name.to_string()).unwrap_or_default();
+        let label = t!(
+            "chan-fold",
+            count = posts.len(),
+            name = first,
+            others = names.len().saturating_sub(1)
+        );
+        let id = posts.first().map(|post| post.id.clone()).unwrap_or_default();
+        let slot = scaled(&theme, metrics::ROW_SLOT);
+        let open = cx.listener(move |this, _: &gpui_kit::ClickEvent, _, cx| {
+            this.unfold(id.clone(), cx)
+        });
+        div()
+            .px(scaled(&theme, metrics::GUTTER))
+            .py(theme.space(1.))
+            .flex()
+            .items_center()
+            .gap(theme.space(2.))
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .w(slot)
+                    .flex()
+                    .justify_center()
+                    .child(
+                        lucide(LucideIcon::Bot)
+                            .size(scaled(&theme, metrics::ICON_SMALL))
+                            .text_color(theme.colors.muted_foreground),
+                    ),
+            )
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .type_style(style::META, &theme)
+                    .text_color(theme.colors.muted_foreground)
+                    .child(label.clone()),
+            )
+            .child(
+                Button::new(gpui_kit::ElementId::Name(
+                    format!("fold.{}", posts.first().map_or("", |post| post.id.as_ref())).into(),
+                ))
+                .variant(ButtonVariant::Ghost)
+                .size(ButtonSize::Xs)
+                .label(t!("chan-fold-show"))
+                .aria_label(t!("chan-fold-show-label", what = label.to_string()))
+                .on_click(open),
+            )
+    }
+
     fn system_row(post: &Post, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
         let time: SharedString = ClockFormat::current(cx).format(post.time).into();
@@ -9763,8 +9917,27 @@ impl ChannelView {
                         let post = &channel.posts[*post];
                         view.update(cx, |_, cx| Self::system_row(post, cx).into_any_element())
                     }
+                    Some(Row::Fold { first, last }) => {
+                        let posts = channel.posts.get(*first..=*last).unwrap_or_default();
+                        view.update(cx, |_, cx| Self::fold_row(posts, cx).into_any_element())
+                    }
                     Some(Row::Post(post)) => {
                         let post = &channel.posts[*post];
+                        // The post after a fold heads its own group (#1724).
+                        let unfolded;
+                        let post = if post.continues
+                            && matches!(
+                                index.checked_sub(1).and_then(|at| rows.get(at)),
+                                Some(Row::Fold { .. })
+                            ) {
+                            unfolded = Post {
+                                continues: false,
+                                ..post.clone()
+                            };
+                            &unfolded
+                        } else {
+                            post
+                        };
                         // A webhook posts under its own name; its card
                         // names the person who made it.
                         let profile = if post.webhook.is_some() {
@@ -12238,6 +12411,46 @@ mod tests {
                 Row::Newer,
             ]
         );
+    }
+
+    #[test]
+    fn runs_of_four_bot_posts_fold_but_their_newest_stays() {
+        let bot = |id: &str| Post {
+            tag: Some(crate::profile::AuthorTag::Bot),
+            ..post(id, "Today")
+        };
+        let posts = vec![
+            bot("b0"),
+            bot("b1"),
+            bot("b2"),
+            bot("b3"),
+            post("p4", "Today"),
+            bot("b5"),
+            bot("b6"),
+            bot("b7"),
+            post("p8", "Today"),
+        ];
+        let rows: Vec<Row> = std::iter::once(Row::Day("Today".into()))
+            .chain((0..posts.len()).map(Row::Post))
+            .collect();
+        let mut folded = rows.clone();
+        fold_rows(&mut folded, &posts, &HashSet::new());
+        assert_eq!(
+            folded,
+            vec![
+                Row::Day("Today".into()),
+                Row::Fold { first: 0, last: 2 },
+                Row::Post(3),
+                Row::Post(4),
+                Row::Post(5),
+                Row::Post(6),
+                Row::Post(7),
+                Row::Post(8),
+            ]
+        );
+        let mut opened = rows.clone();
+        fold_rows(&mut opened, &posts, &HashSet::from([SharedString::from("b0")]));
+        assert_eq!(opened, rows);
     }
 
     #[test]

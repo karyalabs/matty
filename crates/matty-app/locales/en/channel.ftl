@@ -563,3 +563,10 @@ sharing-stop-command = Stop screen sharing mode
 # A meeting link's button, and the palette command for the latest one.
 meeting-join = Join { $provider } meeting
 meeting-join-here = Join the { $provider } meeting posted here
+chan-fold = { $others ->
+    [0] { $count } bot posts from { $name }
+    [one] { $count } bot posts from { $name } and 1 other
+   *[other] { $count } bot posts from { $name } and { $others } others
+}
+chan-fold-show = Show
+chan-fold-show-label = Show { $what }
