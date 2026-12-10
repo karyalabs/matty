@@ -917,6 +917,9 @@ pub enum SidebarEvent {
     SortCategory { id: SharedString, sorting: Sorting },
     /// "Mute category" or "Unmute category" from its menu.
     MuteCategory { id: SharedString, muted: bool },
+    /// A choice under a category's "Mute category" (#1763): for a while,
+    /// or until unmuted.
+    MuteCategoryFor { id: SharedString, choice: MuteFor },
     /// "Mark category as read" from its menu; its rows are already clear.
     MarkCategoryRead(Vec<SharedString>),
     /// "Move up" or "Move down" in a row's Move to menu: within its
@@ -1627,18 +1630,49 @@ impl SidebarView {
             .disabled(ids.is_empty()),
         );
         // As in the web app, the direct messages category can't be muted.
-        if category.kind != CategoryKind::Direct {
-            items.push(emit(
+        if category.kind != CategoryKind::Direct && category.muted {
+            let unmute = emit(
                 "sidebar.category.mute",
-                if category.muted {
-                    t!("sidebar-unmute-category")
-                } else {
-                    t!("sidebar-mute-category")
-                },
+                t!("sidebar-unmute-category"),
                 SidebarEvent::MuteCategory {
                     id: id.clone(),
-                    muted: !category.muted,
+                    muted: false,
                 },
+            );
+            let ends = crate::settings::SettingsStore::try_global(cx)
+                .and_then(|store| store.read(cx).get().category_mute_end(&id));
+            items.push(
+                match ends.and_then(|until| {
+                    crate::timed_mute::until_label(
+                        until,
+                        &crate::clock::now(),
+                        crate::settings::ClockFormat::current(cx),
+                    )
+                }) {
+                    Some(until) => unmute.description(until),
+                    None => unmute,
+                },
+            );
+        } else if category.kind != CategoryKind::Direct {
+            // For a while, as a channel can be (#1763).
+            let choices = MuteFor::ALL.map(|choice| {
+                let (view, id) = (view.clone(), id.clone());
+                MenuItem::new(choice.id("sidebar.category.mute"), choice.label()).on_click(
+                    move |_, _, cx| {
+                        view.update(cx, |_, cx| {
+                            cx.emit(SidebarEvent::MuteCategoryFor {
+                                id: id.clone(),
+                                choice,
+                            })
+                        })
+                        .ok();
+                    },
+                )
+            });
+            items.push(MenuItem::submenu(
+                "sidebar.category.mute",
+                t!("sidebar-mute-category"),
+                choices,
             ));
         }
         if custom {

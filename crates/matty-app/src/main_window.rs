@@ -1914,12 +1914,12 @@ impl MainWindow {
                         return;
                     }
                     SidebarEvent::MuteCategory { id, muted } => {
-                        if let Some(live) = &this.live {
-                            live.send(matty_sync::Command::MuteCategory {
-                                category_id: id.to_string(),
-                                muted: *muted,
-                            });
-                        }
+                        this.mute_category(id, *muted, None, cx);
+                        return;
+                    }
+                    SidebarEvent::MuteCategoryFor { id, choice } => {
+                        let until = choice.until(&crate::clock::now());
+                        this.mute_category(id, true, until, cx);
                         return;
                     }
                     SidebarEvent::MarkCategoryRead(ids) => {
@@ -5683,6 +5683,38 @@ impl MainWindow {
         }
     }
 
+    /// Mutes the category `id` or unmutes it; a mute with an end
+    /// (#1763) is kept on this computer, which unmutes it then.
+    fn mute_category(
+        &mut self,
+        id: &SharedString,
+        muted: bool,
+        until: Option<i64>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(live) = &self.live {
+            live.send(matty_sync::Command::MuteCategory {
+                category_id: id.to_string(),
+                muted,
+            });
+        }
+        let id = id.to_string();
+        let known = self.settings.read(cx).get().category_mute_end(&id);
+        if known.is_some() || until.is_some() {
+            self.settings.update(cx, |store, cx| {
+                store.update(cx, |settings| {
+                    settings
+                        .category_mutes
+                        .retain(|(category, _)| *category != id);
+                    if let Some(until) = until.filter(|_| muted) {
+                        settings.category_mutes.push((id.clone(), until));
+                    }
+                })
+            });
+            self.time_next_unmute(cx);
+        }
+    }
+
     /// Records when `id`'s mute ends, here and in the user's preferences,
     /// and times the next unmute.
     fn set_mute_end(&mut self, id: &SharedString, until: Option<i64>, cx: &mut Context<Self>) {
@@ -5739,9 +5771,20 @@ impl MainWindow {
     /// Waits for the first timed mute to end, then unmutes every channel
     /// whose mute has ended.
     fn time_next_unmute(&mut self, cx: &mut Context<Self>) {
+        let categories: Vec<i64> = self
+            .settings
+            .read(cx)
+            .get()
+            .category_mutes
+            .iter()
+            .map(|(_, until)| *until)
+            .collect();
         let Some(first) = cx
             .try_global::<MuteExpiries>()
-            .and_then(|expiries| expiries.0.values().min().copied())
+            .into_iter()
+            .flat_map(|expiries| expiries.0.values().copied())
+            .chain(categories)
+            .min()
         else {
             self.mute_timer = None;
             return;
@@ -5768,6 +5811,18 @@ impl MainWindow {
                     .unwrap_or_default();
                 for id in ended {
                     this.set_muted(id, false, cx);
+                }
+                let categories: Vec<SharedString> = this
+                    .settings
+                    .read(cx)
+                    .get()
+                    .category_mutes
+                    .iter()
+                    .filter(|(_, until)| *until <= now)
+                    .map(|(id, _)| id.clone().into())
+                    .collect();
+                for id in categories {
+                    this.mute_category(&id, false, None, cx);
                 }
                 this.time_next_unmute(cx);
             })

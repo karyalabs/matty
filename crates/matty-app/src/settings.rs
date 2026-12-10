@@ -871,6 +871,9 @@ pub struct Settings {
     /// Channels whose header, purpose and name change notes the user hid,
     /// by channel id (#1758); their own changes still show.
     pub changes_hidden: Vec<String>,
+    /// Categories muted for a while on this computer (#1763): the
+    /// category id and when its mute ends, in Unix milliseconds.
+    pub category_mutes: Vec<(String, i64)>,
     /// People whose channel messages don't notify on this computer, by
     /// user id (#1740); their direct messages and mentions still do.
     pub quiet_people: Vec<String>,
@@ -1018,6 +1021,7 @@ impl Default for Settings {
             integrations_hidden: Vec::new(),
             activity_hidden: Vec::new(),
             changes_hidden: Vec::new(),
+            category_mutes: Vec::new(),
             quiet_people: Vec::new(),
             due_told_on: String::new(),
             notes_on_composer: Vec::new(),
@@ -1115,6 +1119,15 @@ impl Settings {
             let over = self.hidden_posts.len().saturating_sub(HIDDEN_POSTS);
             self.hidden_posts.drain(..over);
         }
+    }
+
+    /// When the category `id`'s mute ends, if it was muted for a while
+    /// (#1763).
+    pub fn category_mute_end(&self, id: &str) -> Option<i64> {
+        self.category_mutes
+            .iter()
+            .find(|(category, _)| category == id)
+            .map(|(_, until)| *until)
     }
 
     /// Whether a message to `channel_id` asks before it goes (#1669).
@@ -1281,6 +1294,7 @@ impl Settings {
         self.integrations_hidden = from.integrations_hidden.clone();
         self.activity_hidden = from.activity_hidden.clone();
         self.changes_hidden = from.changes_hidden.clone();
+        self.category_mutes = from.category_mutes.clone();
         self.quiet_people = from.quiet_people.clone();
         self.due_told_on = from.due_told_on.clone();
         self.notes_on_composer = from.notes_on_composer.clone();
