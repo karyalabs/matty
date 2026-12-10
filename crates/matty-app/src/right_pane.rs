@@ -974,6 +974,9 @@ pub struct RightPaneView {
     /// The listing a thread was opened from, by its root, for the thread
     /// header's Back button, as in Mattermost.
     back: Option<(SharedString, RightPaneContent)>,
+    /// The root of the thread whose files show in place of its
+    /// conversation (#1723).
+    thread_files: Option<SharedString>,
     /// The saved, pinned or mentions listing has yet to come from sync.
     loading: bool,
     /// The reply box takes the caret once the thread is on screen: a thread
@@ -1986,6 +1989,7 @@ impl RightPaneView {
             managing_members: None,
             members_copied: None,
             back: None,
+            thread_files: None,
             loading: false,
             focus_reply: false,
             hints: SearchHints::default(),
@@ -5381,6 +5385,7 @@ impl RightPaneView {
         // Older replies may not be loaded yet; the server's count holds.
         let count = thread.reply_count.max(thread.replies.len());
         let label = t!("pane-replies", count = count);
+        let files = thread_files(thread).len();
         let dismissed = waiting_dismissed(&thread.root.id, cx);
         let waiting = (!thread.waiting_on.is_empty() && !dismissed).then(|| {
             let names: Vec<String> = thread
@@ -5456,6 +5461,31 @@ impl RightPaneView {
                         .child(label),
                 )
                 .child(div().flex_1().h(style::hairline()).bg(theme.colors.border))
+                .when(files > 0, |row| {
+                    use crate::ui::tooltip::AnchoredTooltip as _;
+                    let (view, root) = (view.clone(), thread.root.id.clone());
+                    let tip = t!("pane-thread-files-count", count = files);
+                    row.child(
+                        Button::new("right-pane.thread-files")
+                            .variant(ButtonVariant::Ghost)
+                            .size(ButtonSize::Xs)
+                            .aria_label(tip.clone())
+                            .child(
+                                lucide(LucideIcon::Paperclip)
+                                    .size(scaled(&theme, metrics::ICON_SMALL))
+                                    .text_color(theme.colors.muted_foreground),
+                            )
+                            .label(files.to_string())
+                            .on_click(move |_, _, cx| {
+                                let root = root.clone();
+                                view.update(cx, |this, cx| this.show_thread_files(Some(root), cx))
+                                    .ok();
+                            })
+                            .anchored_tooltip(move |_, cx| {
+                                crate::ui::tooltip::text_tooltip(tip.clone(), cx)
+                            }),
+                    )
+                })
                 .when(thread.following, |row| {
                     use crate::ui::tooltip::AnchoredTooltip as _;
                     let root = thread.root.id.to_string();
@@ -5518,6 +5548,52 @@ impl RightPaneView {
                         }),
                 ),
         )
+    }
+
+    /// Shows the thread's files in place of its conversation, or the
+    /// conversation again (#1723).
+    fn show_thread_files(&mut self, root: Option<SharedString>, cx: &mut Context<Self>) {
+        if self.thread_files != root {
+            self.thread_files = root;
+            cx.notify();
+        }
+    }
+
+    /// Above a thread's files: how many, and the way back to the thread.
+    fn thread_files_bar(
+        &self,
+        thread: &ThreadModel,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let theme = UiTheme::read(cx).clone();
+        let count = thread_files(thread).len();
+        div()
+            .flex_shrink_0()
+            .px(theme.space(2.))
+            .py(theme.space(1.))
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(theme.space(2.))
+            .child(
+                Button::new("right-pane.thread-files.back")
+                    .variant(ButtonVariant::Ghost)
+                    .size(ButtonSize::Sm)
+                    .child(
+                        lucide(LucideIcon::ArrowLeft)
+                            .size(scaled(&theme, metrics::ICON_SMALL))
+                            .text_color(theme.colors.muted_foreground),
+                    )
+                    .label(t!("pane-back-thread"))
+                    .on_click(cx.listener(|this, _, _, cx| this.show_thread_files(None, cx))),
+            )
+            .child(
+                div()
+                    .pr(theme.space(2.))
+                    .type_style(style::META, &theme)
+                    .text_color(theme.colors.muted_foreground)
+                    .child(t!("pane-thread-files-count", count = count)),
+            )
     }
 
     fn thread(&self, thread: &ThreadModel, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -9032,6 +9108,18 @@ impl Render for RightPaneView {
                 });
         }
         match self.content.clone() {
+            Some(RightPaneContent::Thread(thread))
+                if self.thread_files.as_ref() == Some(&thread.root.id) =>
+            {
+                root.child(self.chromed_header(
+                    window,
+                    t!("pane-thread-files"),
+                    Some(thread.place()),
+                    cx,
+                ))
+                .child(self.thread_files_bar(&thread, cx))
+                .child(self.found_files(&thread_files(&thread), false, cx))
+            }
             Some(RightPaneContent::Thread(thread)) => root
                 .child(self.chromed_header(window, t!("pane-thread"), Some(thread.place()), cx))
                 .child(div().flex_1().min_h_0().child(self.thread(&thread, cx))),
@@ -9527,6 +9615,28 @@ fn thread_people(thread: &ThreadModel) -> Vec<SharedString> {
     ids
 }
 
+/// The files in `thread`, newest first (#1723).
+fn thread_files(thread: &ThreadModel) -> Vec<FoundFile> {
+    let mut posts: Vec<&Post> = std::iter::once(&thread.root)
+        .chain(&thread.replies)
+        .filter(|post| post.status == PostStatus::Sent)
+        .collect();
+    posts.sort_by_key(|post| std::cmp::Reverse(post.created_ms));
+    posts
+        .into_iter()
+        .flat_map(|post| {
+            post.files.iter().map(|file| FoundFile {
+                file: file.clone(),
+                channel_id: thread.channel_id.clone(),
+                channel_name: thread.channel_name.clone(),
+                post_id: post.id.clone(),
+                author: post.author.clone(),
+                day: post.day.clone(),
+            })
+        })
+        .collect()
+}
+
 /// The posts in `thread` that mention the user and aren't theirs, which a
 /// reply there answers (#1643).
 fn answered_mentions(thread: &ThreadModel) -> Vec<String> {
@@ -9775,6 +9885,31 @@ mod tests {
             image_sizes: vec![],
             priority: None,
         }
+    }
+
+    #[test]
+    fn a_threads_files_come_newest_first_without_failed_posts() {
+        let file = |name: &str| crate::attachments::PostFile {
+            id: name.to_string().into(),
+            name: name.to_string().into(),
+            size: 1,
+            preview: None,
+            width: 0,
+            height: 0,
+            missing: false,
+        };
+        let mut model = thread(0..3, false, false);
+        model.root.files = vec![file("spec.pdf")];
+        model.root.created_ms = 1;
+        model.replies[0].files = vec![file("a.png"), file("b.png")];
+        model.replies[0].created_ms = 2;
+        model.replies[1].files = vec![file("lost.log")];
+        model.replies[1].status = PostStatus::Failed;
+        let names: Vec<String> = thread_files(&model)
+            .iter()
+            .map(|found| format!("{}:{}", found.post_id, found.file.name))
+            .collect();
+        assert_eq!(names, vec!["r0:a.png", "r0:b.png", "root:spec.pdf"]);
     }
 
     #[test]
