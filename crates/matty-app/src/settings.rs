@@ -877,6 +877,10 @@ pub struct Settings {
     /// Words that notify the user in one channel only (#1769), by
     /// channel id; on this computer.
     pub channel_keywords: Vec<(String, Vec<String>)>,
+    /// Where an unread channel opens, by channel id, over
+    /// `open_at_newest` (#1773): true at the newest message, false where
+    /// the user left off. On this computer.
+    pub opens_at: Vec<(String, bool)>,
     /// People whose channel messages don't notify on this computer, by
     /// user id (#1740); their direct messages and mentions still do.
     pub quiet_people: Vec<String>,
@@ -1026,6 +1030,7 @@ impl Default for Settings {
             changes_hidden: Vec::new(),
             category_mutes: Vec::new(),
             channel_keywords: Vec::new(),
+            opens_at: Vec::new(),
             quiet_people: Vec::new(),
             due_told_on: String::new(),
             notes_on_composer: Vec::new(),
@@ -1196,6 +1201,24 @@ impl Settings {
     }
 
     /// Keywords stop notifying in `channel_id`, or notify there again.
+    /// Where `channel_id` opens when unread (#1773): `Some(true)` at the
+    /// newest message, `Some(false)` where the user left off, `None` as
+    /// `open_at_newest` says.
+    pub fn opens_at_newest(&self, channel_id: &str) -> Option<bool> {
+        self.opens_at
+            .iter()
+            .find(|(channel, _)| channel == channel_id)
+            .map(|(_, newest)| *newest)
+    }
+
+    /// Sets where `channel_id` opens; `None` follows the default again.
+    pub fn set_opens_at(&mut self, channel_id: &str, newest: Option<bool>) {
+        self.opens_at.retain(|(channel, _)| channel != channel_id);
+        if let Some(newest) = newest {
+            self.opens_at.push((channel_id.to_owned(), newest));
+        }
+    }
+
     /// The words that notify the user in `channel_id` only (#1769).
     pub fn channel_words(&self, channel_id: &str) -> Vec<String> {
         self.channel_keywords
@@ -1330,6 +1353,7 @@ impl Settings {
         self.changes_hidden = from.changes_hidden.clone();
         self.category_mutes = from.category_mutes.clone();
         self.channel_keywords = from.channel_keywords.clone();
+        self.opens_at = from.opens_at.clone();
         self.quiet_people = from.quiet_people.clone();
         self.due_told_on = from.due_told_on.clone();
         self.notes_on_composer = from.notes_on_composer.clone();

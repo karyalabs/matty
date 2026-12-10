@@ -601,3 +601,7 @@ chan-menu-next-message = Tell me about the next message here
 chan-menu-next-message-off = Stop waiting for the next message
 chan-next-message-on = The next message here will notify you, whatever this channel's settings.
 chan-next-message-off = No longer waiting for the next message here.
+chan-menu-opens-at = Open this channel at
+chan-opens-at-default = As in Preferences
+chan-opens-at-left-off = Where I left off
+chan-opens-at-newest = The newest message

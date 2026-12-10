@@ -3859,9 +3859,15 @@ impl ChannelView {
         self.editing = None;
         // Open at the "New messages" line when there is one, as Mattermost
         // does, so nothing unread scrolls past; the pill leads to the end.
+        // A channel can open its own way (#1773).
         let at_end = std::mem::take(&mut self.open_at_end)
-            || SettingsStore::try_global(cx)
-                .is_some_and(|store| store.read(cx).get().open_at_newest);
+            || SettingsStore::try_global(cx).is_some_and(|store| {
+                let settings = store.read(cx).get();
+                model
+                    .as_ref()
+                    .and_then(|model| settings.opens_at_newest(&model.id))
+                    .unwrap_or(settings.open_at_newest)
+            });
         let divider = self.rows.iter().position(|row| *row == Row::NewMessages);
         if switched {
             self.mention_hops.clear();
@@ -6025,6 +6031,17 @@ impl ChannelView {
                     .any(|id| *id == *model.id)
             })
         })
+    }
+
+    /// Where this channel opens when unread (#1773).
+    fn set_opens_at(&mut self, newest: Option<bool>, cx: &mut Context<Self>) {
+        let Some(id) = self.model.as_ref().map(|model| model.id.to_string()) else {
+            return;
+        };
+        SettingsStore::global(cx).update(cx, |store, cx| {
+            store.update(cx, |settings| settings.set_opens_at(&id, newest))
+        });
+        self.rebuild_header_menu(cx);
     }
 
     /// "Collapse previews here" (#1718): this channel's link previews
@@ -8289,6 +8306,39 @@ impl ChannelView {
                 },
                 on_view(Self::toggle_guard),
             ),
+            {
+                let opens = model.and_then(|model| {
+                    SettingsStore::try_global(cx)
+                        .and_then(|store| store.read(cx).get().opens_at_newest(&model.id))
+                });
+                let label = t!("chan-menu-opens-at");
+                MenuItem::submenu(
+                    "channel.menu.opens-at",
+                    label.clone(),
+                    [
+                        ("default", None, t!("chan-opens-at-default")),
+                        ("left-off", Some(false), t!("chan-opens-at-left-off")),
+                        ("newest", Some(true), t!("chan-opens-at-newest")),
+                    ]
+                    .map(|(name, choice, item)| {
+                        let view = view.clone();
+                        act(
+                            format!("channel.menu.opens-at.{name}").into(),
+                            item.clone(),
+                            Some(t!(
+                                "palette-submenu",
+                                menu = label.to_string(),
+                                item = item.to_string()
+                            )),
+                            Rc::new(move |_: &mut Window, cx: &mut App| {
+                                view.update(cx, |this, cx| this.set_opens_at(choice, cx))
+                                    .ok();
+                            }),
+                        )
+                        .checked(opens == choice)
+                    }),
+                )
+            },
             listed(
                 "channel.menu.collapse-previews",
                 if self.previews_collapsed_here(cx) {
