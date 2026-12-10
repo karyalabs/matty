@@ -53,6 +53,8 @@ open-items-copied = { $count ->
    *[other] { $count } open items copied
 }
 palette-wrote-yesterday = What I wrote yesterday
+palette-wrote-this-week = What I wrote this week
+palette-wrote-last-week = What I wrote last week
 recent-notifications-placeholder = Find a notification…
 recent-notifications-actions = Actions
 recent-notifications-mark-read = { $count ->
