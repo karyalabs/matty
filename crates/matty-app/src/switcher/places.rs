@@ -106,6 +106,9 @@ struct Keys {
     color: Option<String>,
     /// A person's job title, so typing "payroll" finds them (#1709).
     position: Option<String>,
+    /// A channel's purpose, so typing "payroll" finds the channel about it
+    /// (#1762).
+    purpose: Option<String>,
 }
 
 impl Place {
@@ -125,6 +128,7 @@ impl Place {
                 .position
                 .as_ref()
                 .map(|position| position.to_lowercase()),
+            purpose: row.purpose.as_ref().map(|purpose| purpose.to_lowercase()),
         };
         Self {
             row: row.clone(),
@@ -317,7 +321,20 @@ impl Places {
                 Bucket::Recent => t!("switcher-group-recent"),
                 Bucket::Rest => place.home.clone(),
             };
-            items.push(item(place, group));
+            let mut found = item(place, group);
+            // Found by its purpose alone: the purpose says why it is
+            // listed, and the palette's own filter keeps it (#1762).
+            if only_by_purpose(&query, place)
+                && let Some(purpose) = &place.row.purpose
+            {
+                if place.note.is_none() {
+                    found = found.description(purpose.clone());
+                }
+                let mut keywords = found.keywords.clone();
+                keywords.push(purpose.clone());
+                found = found.keywords(keywords);
+            }
+            items.push(found);
             if place.row.mentions > 0 {
                 trailing.push((place.value.clone(), place.row.mentions));
             }
@@ -464,6 +481,7 @@ fn match_rank(query: &str, place: &Place) -> Option<u8> {
         .and_then(|position| matches(query, position))
         .filter(|rank| *rank < 2)
         .map(|_| 2);
+    let purpose = by_purpose(query, place).then_some(3);
     // A group message's name lists everyone in it, so a person's name
     // finds their direct message before the groups they are in.
     let group = u8::from(matches!(place.row.kind, ChannelKind::Group { .. }));
@@ -474,7 +492,31 @@ fn match_rank(query: &str, place: &Place) -> Option<u8> {
         .chain(team)
         .chain(color)
         .chain(position)
+        .chain(purpose)
         .min()
+}
+
+/// Whether a word of the row's purpose starts with `query`, three letters
+/// or more: a purpose is a sentence, so fewer, or letters scattered, would
+/// find most channels.
+fn by_purpose(query: &str, place: &Place) -> bool {
+    query.chars().count() >= 3
+        && place
+            .keys
+            .purpose
+            .as_deref()
+            .and_then(|purpose| matches(query, purpose))
+            .is_some_and(|rank| rank < 2)
+}
+
+/// Whether only the row's purpose finds it, so the row shows the purpose
+/// to say why it is there.
+fn only_by_purpose(query: &str, place: &Place) -> bool {
+    by_purpose(query, place)
+        && std::iter::once(place.keys.name.as_str())
+            .chain(place.keys.handle.as_deref())
+            .chain(place.keys.note.as_deref())
+            .all(|text| matches(query, text).is_none())
 }
 
 /// Whether `query` is in the row's name, handle or team as typed, not
@@ -490,6 +532,7 @@ fn literal(query: &str, place: &Place) -> bool {
             .iter()
             .chain(&keys.position)
             .any(|key| matches(query, key).is_some_and(|rank| rank < 2))
+        || by_purpose(query, place)
 }
 
 /// How well `query` finds `text`, both lowercase: 0 when it is the whole
@@ -817,6 +860,38 @@ mod tests {
         assert_eq!(icon("dm"), Some(LucideIcon::Pencil));
         assert_eq!(icon("general"), Some(LucideIcon::Hash));
         assert_eq!(icon("town-square"), Some(LucideIcon::Hash));
+    }
+
+    #[test]
+    fn a_purpose_finds_its_channel_and_says_so() {
+        let mut model = shown();
+        for row in model
+            .categories
+            .iter_mut()
+            .flat_map(|category| &mut category.rows)
+        {
+            if row.id == "random" {
+                row.purpose = Some("Weekly payroll questions".into());
+            }
+        }
+        let (items, _) = super::items(&model, &Elsewhere::default(), "payroll", false);
+        let random = items.iter().find(|item| item.value == "random");
+        assert_eq!(
+            random.and_then(|item| item.description.clone()),
+            Some("Weekly payroll questions".into())
+        );
+        let found = |query: &str| {
+            let (items, _) = super::items(&model, &Elsewhere::default(), query, false);
+            items.iter().any(|item| item.value == "random")
+        };
+        assert!(found("quest"));
+        // Two letters, or letters scattered, are too few to go by.
+        assert!(!found("we"));
+        assert!(!found("wkly"));
+        // Found by its own name, it shows no purpose.
+        let (items, _) = super::items(&model, &Elsewhere::default(), "random", false);
+        let random = items.iter().find(|item| item.value == "random");
+        assert_eq!(random.and_then(|item| item.description.clone()), None);
     }
 
     #[test]

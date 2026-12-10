@@ -5422,6 +5422,9 @@ impl Live {
                         }
                         row.shared = channel.shared;
                         row.active_at = channel.active_at;
+                        row.purpose = Some(channel.purpose.trim())
+                            .filter(|purpose| !purpose.is_empty())
+                            .map(|purpose| purpose.to_owned().into());
                         if channel.unreads.messages > 0 {
                             row = row.unread();
                         }
@@ -6063,6 +6066,7 @@ mod tests {
             active_at: 0,
             last_viewed_at: 0,
             shared: false,
+            purpose: String::new(),
         }
     }
 

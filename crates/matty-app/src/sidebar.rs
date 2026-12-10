@@ -130,6 +130,8 @@ pub struct ChannelRow {
     /// A direct message's person's job title, which the switcher finds
     /// them by (#1709).
     pub position: Option<SharedString>,
+    /// A channel's purpose, which the switcher also finds it by (#1762).
+    pub purpose: Option<SharedString>,
 }
 
 /// When `millis` was, as short as a row's end allows (#1699): "now",
@@ -294,6 +296,7 @@ impl ChannelRow {
             color: None,
             active_at: 0,
             position: None,
+            purpose: None,
         }
     }
 
