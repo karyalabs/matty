@@ -101,6 +101,8 @@ struct Keys {
     /// The color tag's name, so typing "green" finds the green rows
     /// (#1598).
     color: Option<String>,
+    /// A person's job title, so typing "payroll" finds them (#1709).
+    position: Option<String>,
 }
 
 impl Place {
@@ -116,6 +118,10 @@ impl Place {
             handle: row.handle.as_ref().map(|handle| handle.to_lowercase()),
             note: note.as_ref().map(|note| note.to_lowercase()),
             color: row.color.map(|color| color.label().to_lowercase()),
+            position: row
+                .position
+                .as_ref()
+                .map(|position| position.to_lowercase()),
         };
         Self {
             row: row.clone(),
@@ -447,6 +453,14 @@ fn match_rank(query: &str, place: &Place) -> Option<u8> {
         .and_then(|color| matches(query, color))
         .filter(|rank| *rank < 2)
         .map(|_| 2);
+    // A job title finds its person by a word's start, below people named
+    // so: "pm" would find half the company by its letters.
+    let position = keys
+        .position
+        .as_deref()
+        .and_then(|position| matches(query, position))
+        .filter(|rank| *rank < 2)
+        .map(|_| 2);
     // A group message's name lists everyone in it, so a person's name
     // finds their direct message before the groups they are in.
     let group = u8::from(matches!(place.row.kind, ChannelKind::Group { .. }));
@@ -456,6 +470,7 @@ fn match_rank(query: &str, place: &Place) -> Option<u8> {
         .map(|rank| if rank == 0 { rank } else { rank + group })
         .chain(team)
         .chain(color)
+        .chain(position)
         .min()
 }
 
@@ -469,8 +484,9 @@ fn literal(query: &str, place: &Place) -> bool {
         .any(|text| matches(query, text).is_some_and(|rank| rank < 3))
         || keys
             .color
-            .as_deref()
-            .is_some_and(|color| matches(query, color).is_some_and(|rank| rank < 2))
+            .iter()
+            .chain(&keys.position)
+            .any(|key| matches(query, key).is_some_and(|rank| rank < 2))
 }
 
 /// How well `query` finds `text`, both lowercase: 0 when it is the whole
@@ -528,7 +544,11 @@ fn item(place: &Place, group: SharedString) -> CommandItem {
         let deactivated = row
             .deactivated
             .then(|| t!("switcher-deactivated").to_string());
-        let description: Vec<String> = handle.into_iter().chain(deactivated).collect();
+        let description: Vec<String> = handle
+            .into_iter()
+            .chain(row.position.as_ref().map(|position| position.to_string()))
+            .chain(deactivated)
+            .collect();
         if !description.is_empty() {
             item = item.description(SharedString::from(description.join(" · "))); // i18n-ignore
         }
@@ -542,6 +562,7 @@ fn item(place: &Place, group: SharedString) -> CommandItem {
         .into_iter()
         .chain(row.handle.clone())
         .chain(place.note.clone())
+        .chain(row.position.clone())
         .collect();
     if !keywords.is_empty() {
         item = item.keywords(keywords);
@@ -792,6 +813,41 @@ mod tests {
         assert_eq!(icon("dm"), Some(LucideIcon::Pencil));
         assert_eq!(icon("general"), Some(LucideIcon::Hash));
         assert_eq!(icon("town-square"), Some(LucideIcon::Hash));
+    }
+
+    #[test]
+    fn a_job_title_finds_its_person_by_a_words_start() {
+        let mut model = shown();
+        for row in model
+            .categories
+            .iter_mut()
+            .flat_map(|category| &mut category.rows)
+        {
+            if row.id == "dm" {
+                row.position = Some("Payroll Lead".into());
+            }
+        }
+        let places = Places::new(
+            &model,
+            &elsewhere(),
+            false,
+            &Default::default(),
+            &Default::default(),
+        );
+        let found = |query: &str| {
+            let (items, _) = places.items(model.selected.as_ref(), &[], query);
+            items.iter().any(|item| item.value == "dm")
+        };
+        assert!(found("payroll"));
+        assert!(found("lead"));
+        // Its letters scattered find nothing.
+        assert!(!found("pyrl"));
+        let (items, _) = super::items(&model, &Elsewhere::default(), "", false);
+        let dm = items.iter().find(|item| item.value == "dm");
+        assert!(
+            dm.and_then(|item| item.description.as_ref())
+                .is_some_and(|text| text.contains("Payroll Lead"))
+        );
     }
 
     #[test]

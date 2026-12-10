@@ -5409,6 +5409,10 @@ impl Live {
                                 crate::profile::AuthorTag::shown(person, self.guest_tags)
                             });
                             row.deactivated = person.is_some_and(|person| person.delete_at != 0);
+                            row.position = person
+                                .map(|person| person.position.trim())
+                                .filter(|position| !position.is_empty())
+                                .map(|position| position.to_owned().into());
                         }
                         if let Some(person) = &channel.dm_user {
                             row = row.handle(person.username.clone());

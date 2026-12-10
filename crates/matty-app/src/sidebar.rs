@@ -127,6 +127,9 @@ pub struct ChannelRow {
     /// When the channel last saw a message (Unix ms), shown at the row's
     /// end when the user asks for it (#1699); 0 when unknown.
     pub active_at: i64,
+    /// A direct message's person's job title, which the switcher finds
+    /// them by (#1709).
+    pub position: Option<SharedString>,
 }
 
 /// When `millis` was, as short as a row's end allows (#1699): "now",
@@ -290,6 +293,7 @@ impl ChannelRow {
             real_name: None,
             color: None,
             active_at: 0,
+            position: None,
         }
     }
 
