@@ -4497,6 +4497,39 @@ impl RightPaneView {
         cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text));
     }
 
+    /// Saves the whole thread as a Markdown file (#1780).
+    #[cfg(not(target_family = "wasm"))]
+    fn save_thread(&self, cx: &mut Context<Self>) {
+        let Some(RightPaneContent::Thread(thread)) = &self.content else {
+            return;
+        };
+        let loaded = thread
+            .replies
+            .iter()
+            .filter(|reply| reply.status == PostStatus::Sent)
+            .count();
+        let unloaded = if thread.older {
+            thread.reply_count.saturating_sub(loaded)
+        } else {
+            0
+        };
+        let text = crate::channel::thread_text(&thread.root, &thread.replies, unloaded, true, cx);
+        let saved = crate::channel::save_as("thread.md", text, cx); // i18n-ignore
+        cx.spawn(async move |this, cx| {
+            let notice = match saved.await {
+                None => return,
+                Some(Ok(file)) if unloaded > 0 => {
+                    t!("pane-save-thread-partial", file = file, count = unloaded)
+                }
+                Some(Ok(file)) => t!("pane-save-thread-done", file = file),
+                Some(Err(())) => t!("pane-save-thread-failed"),
+            };
+            this.update(cx, |_, cx| cx.emit(RightPaneEvent::Notice(notice)))
+                .ok();
+        })
+        .detach();
+    }
+
     /// The right-click menu of a thread row: a reaction submenu and copy;
     /// on a reply the server does not have yet, copy, Retry if it failed,
     /// and the channel's Edit and Discard… while it waits to send (#195).
@@ -4935,6 +4968,27 @@ impl RightPaneView {
                 ),
                 MenuItem::separator(),
             ]);
+            // Save thread as a file (#1780), after Copy thread.
+            #[cfg(not(target_family = "wasm"))]
+            {
+                let save_view = view.clone();
+                keep(
+                    "save-thread",
+                    t!("pane-save-thread"),
+                    Rc::new(move |_, cx| {
+                        save_view.update(cx, |this, cx| this.save_thread(cx)).ok();
+                    }),
+                );
+                let view = view.clone();
+                items.insert(
+                    items.len().saturating_sub(1),
+                    MenuItem::new("thread.context.save-thread", t!("pane-save-thread")).on_click(
+                        move |_, _, cx| {
+                            view.update(cx, |this, cx| this.save_thread(cx)).ok();
+                        },
+                    ),
+                );
+            }
             // A "Waiting on" line put away comes back from here (#1624).
             if !reply
                 && waiting_dismissed(&post.id, cx)

@@ -2241,6 +2241,40 @@ fn code_file_name(language: Option<&str>) -> String {
     format!("snippet.{extension}") // i18n-ignore
 }
 
+/// Asks where to save `text`, offering `name` in the download folder, and
+/// writes it there. Resolves to `None` when cancelled, else the saved
+/// file's name, or `Err` when it could not be asked or written.
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn save_as(
+    name: &str,
+    text: String,
+    cx: &mut gpui_kit::App,
+) -> impl std::future::Future<Output = Option<Result<String, ()>>> + 'static {
+    let folder = crate::settings::SettingsStore::try_global(cx)
+        .and_then(|store| store.read(cx).get().download_folder.clone())
+        .or_else(dirs::home_dir)
+        .unwrap_or_default();
+    let answer = cx.prompt_for_new_path(&folder, Some(name));
+    async move {
+        let path = match answer.await {
+            Ok(Ok(Some(path))) => path,
+            Ok(Ok(None)) | Err(_) => return None,
+            Ok(Err(error)) => {
+                tracing::warn!(%error, "could not ask where to save");
+                return Some(Err(()));
+            }
+        };
+        if let Err(error) = std::fs::write(&path, text) {
+            tracing::warn!(%error, "could not save the file");
+            return Some(Err(()));
+        }
+        Some(Ok(path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default()))
+    }
+}
+
 /// Asks where to save `code` and writes it there, saying how it went.
 #[cfg(not(target_family = "wasm"))]
 fn save_code_file(
@@ -2249,38 +2283,13 @@ fn save_code_file(
     more: bool,
     cx: &mut gpui_kit::Context<ChannelView>,
 ) {
-    let folder = crate::settings::SettingsStore::try_global(cx)
-        .and_then(|store| store.read(cx).get().download_folder.clone())
-        .or_else(dirs::home_dir)
-        .unwrap_or_default();
-    let answer = cx.prompt_for_new_path(&folder, Some(&code_file_name(language)));
+    let saved = save_as(&code_file_name(language), code, cx);
     cx.spawn(async move |this, cx| {
-        let path = match answer.await {
-            Ok(Ok(Some(path))) => path,
-            // Cancelled.
-            Ok(Ok(None)) => return,
-            Ok(Err(error)) => {
-                tracing::warn!(%error, "could not ask where to save the code");
-                this.update(cx, |_, cx| {
-                    cx.emit(ChannelEvent::Notice(t!("chan-save-code-failed")))
-                })
-                .ok();
-                return;
-            }
-            Err(_) => return,
-        };
-        let written = std::fs::write(&path, code);
-        let file = path
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        let text = match written {
-            Ok(()) if more => t!("chan-save-code-first", file = file),
-            Ok(()) => t!("chan-save-code-done", file = file),
-            Err(error) => {
-                tracing::warn!(%error, "could not save the code");
-                t!("chan-save-code-failed")
-            }
+        let text = match saved.await {
+            None => return,
+            Some(Ok(file)) if more => t!("chan-save-code-first", file = file),
+            Some(Ok(file)) => t!("chan-save-code-done", file = file),
+            Some(Err(())) => t!("chan-save-code-failed"),
         };
         this.update(cx, |_, cx| cx.emit(ChannelEvent::Notice(text)))
             .ok();
