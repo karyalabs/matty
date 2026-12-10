@@ -191,6 +191,11 @@ pub enum Ask {
     MoveThread(SharedString),
     /// Move the user's own message to another channel (#1794).
     MoveMine(SharedString),
+    /// Move the user's message into the thread above it (#1895).
+    MoveIntoThread {
+        post: SharedString,
+        root: SharedString,
+    },
     /// Reveal, burn now, or drop a burn-on-read post.
     Burn(crate::burn::BurnRequest),
     /// Offline, the user asked for this action (as sync names it).
@@ -1644,6 +1649,10 @@ impl PopOutView {
             }),
             ChannelEvent::MoveThread(post) => Some(Ask::MoveThread(post.clone())),
             ChannelEvent::MoveMine(post) => Some(Ask::MoveMine(post.clone())),
+            ChannelEvent::MoveIntoThread { post, root } => Some(Ask::MoveIntoThread {
+                post: post.clone(),
+                root: root.clone(),
+            }),
             ChannelEvent::Burn(request) => Some(Ask::Burn(request.clone())),
             ChannelEvent::Leave => Some(Ask::Leave(channel.clone())),
             ChannelEvent::Archive => Some(Ask::Archive(channel.clone())),

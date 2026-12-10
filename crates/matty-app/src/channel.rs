@@ -591,6 +591,15 @@ pub(crate) fn movable_mine(post: &Post) -> bool {
         && post.priority.is_none()
 }
 
+/// The nearest earlier message in `posts` that `id` could become a reply
+/// to (#1895): sent, an ordinary message, and not a burn-on-read one.
+fn thread_above<'a>(posts: &'a [Post], id: &str) -> Option<&'a Post> {
+    let at = posts.iter().position(|post| post.id.as_ref() == id)?;
+    posts[..at].iter().rev().find(|post| {
+        post.status == PostStatus::Sent && post.kind == PostKind::Regular && post.burn.is_none()
+    })
+}
+
 pub(crate) fn deletable(post: &Post, away: bool, delete_others: bool) -> bool {
     if post.mine {
         return post.status == PostStatus::Sent || waiting_to_send(post, away);
@@ -1516,6 +1525,9 @@ struct PostRights {
     flag: bool,
     /// Quote posts into the composer, which is open.
     quote: bool,
+    /// The thread just above the post the menu is for, and who started it,
+    /// when the user's message could move into it (#1895).
+    thread_above: Option<(SharedString, SharedString)>,
     /// Reply privately to a post's author: not in a direct or group
     /// message.
     private_reply: bool,
@@ -2918,6 +2930,12 @@ pub enum ChannelEvent {
     /// The user wants their own message moved to another channel where the
     /// server can't move threads (#1794): posted there, then deleted here.
     MoveMine(SharedString),
+    /// The user wants their own message `post` to become a reply in the
+    /// thread just above it, `root` (#1895): posted there, then deleted.
+    MoveIntoThread {
+        post: SharedString,
+        root: SharedString,
+    },
     /// "Remind me about this channel" (#1835): the channel's id and name.
     RemindAbout(SharedString, SharedString),
     /// "Next unread" at the end of the channel (#1857): the channel to open.
@@ -3316,6 +3334,9 @@ pub struct ChannelView {
     me: SharedString,
     /// Characters in the composer, for the Send button and the counter.
     draft_len: usize,
+    /// The channel and when the user began writing in its empty box, for
+    /// "3 new messages since you started writing" (#1894).
+    writing_since: Option<(SharedString, i64)>,
     /// Words in the composer, counted once the draft is long (#1781).
     draft_words: usize,
     /// The message shows as it will post, above the composer (#219).
@@ -3484,7 +3505,7 @@ impl PostHost for ChannelView {
             return;
         };
         self.select_post(&id, window, cx);
-        let delete_others = self.post_rights();
+        let delete_others = self.post_rights_for(&post);
         let mut items = post_row::link_items(&cx.entity().downgrade(), &url, &post, cx);
         if let Some(item) = self.add_my_link_item(&url, &post, cx) {
             items.insert(items.len().saturating_sub(1), item);
@@ -3513,7 +3534,7 @@ impl PostHost for ChannelView {
             return;
         };
         self.select_post(&id, window, cx);
-        let delete_others = self.post_rights();
+        let delete_others = self.post_rights_for(&post);
         let mut items = post_row::file_items(&cx.entity().downgrade(), &file, &post.files, cx);
         items.extend(Self::context_items_for(&post, self.away, delete_others, cx));
         self.open_menu(items, at, window, cx);
@@ -3937,8 +3958,17 @@ impl ChannelView {
                         this.sent.edited(&text);
                         this.draft_changed(&text, cx);
                         let slash_changed = this.slash.edited(&text);
+                        if this.draft_len == 0 && this.writing_since.take().is_some() {
+                            cx.notify();
+                        }
                         // A restored draft is not the user typing.
                         if !this.draft.is_saved(&text) {
+                            if this.draft_len > 0
+                                && this.writing_since.is_none()
+                                && let Some(model) = this.model.as_ref()
+                            {
+                                this.writing_since = Some((model.id.clone(), now_ms()));
+                            }
                             this.schedule_draft_save(cx);
                             if this.draft_len > 0 {
                                 cx.emit(ChannelEvent::Typing { root: None });
@@ -4107,6 +4137,7 @@ impl ChannelView {
             deleting_picked: Vec::new(),
             me: me.into(),
             draft_len: 0,
+            writing_since: None,
             draft_words: 0,
             previewing: false,
             draft: Default::default(),
@@ -4821,6 +4852,20 @@ impl ChannelView {
     }
 
     /// The post `id` in the model.
+    /// [`Self::post_rights`] for a menu on `post`, with the thread above
+    /// it when the user's message could move into it (#1895).
+    fn post_rights_for(&self, post: &Post) -> PostRights {
+        let mut rights = self.post_rights();
+        if rights.quote
+            && movable_mine(post)
+            && let Some(model) = self.model.as_ref()
+        {
+            rights.thread_above = thread_above(&model.posts, &post.id)
+                .map(|above| (above.thread_root(), above.author.clone()));
+        }
+        rights
+    }
+
     fn post_rights(&self) -> PostRights {
         self.model.as_ref().map_or_else(
             || PostRights {
@@ -4842,6 +4887,7 @@ impl ChannelView {
                     model.kind,
                     ChannelKind::Direct { .. } | ChannelKind::Group { .. }
                 ),
+                thread_above: None,
             },
         )
     }
@@ -6927,6 +6973,7 @@ impl ChannelView {
         let unfurl = self.link.sent(&body);
         self._link_task = None;
         let file_ids_empty = file_ids.is_empty();
+        crate::settings::note_mentions(&body, cx);
         cx.emit(ChannelEvent::Send {
             text: body.clone(),
             files: file_ids,
@@ -7876,7 +7923,7 @@ impl ChannelView {
             return;
         };
         self.menu_selection = gpui_kit::base::TextSelection::selected_text(window, cx);
-        let delete_others = self.post_rights();
+        let delete_others = self.post_rights_for(&post);
         let mut items = match menu {
             PostMenu::More => Self::more_items_for(&post, self.away, delete_others, cx),
             PostMenu::Context => Self::context_items_for(&post, self.away, delete_others, cx),
@@ -8321,6 +8368,21 @@ impl ChannelView {
                 Box::new(move |_, _, cx| cx.emit(ChannelEvent::MoveMine(id.clone()))),
             ));
         }
+        if let Some((root, name)) = rights.thread_above.clone()
+            && movable_mine(post)
+        {
+            let id = id.clone();
+            items.push(act(
+                "move-into-thread",
+                t!("chan-move-into-thread", name = name.to_string()),
+                Box::new(move |_, _, cx| {
+                    cx.emit(ChannelEvent::MoveIntoThread {
+                        post: id.clone(),
+                        root: root.clone(),
+                    })
+                }),
+            ));
+        }
         items.extend([
             {
                 let id = id.clone();
@@ -8614,7 +8676,13 @@ impl ChannelView {
         };
         let post = self.model.as_ref()?.posts.get(index)?;
         let record = std::cell::RefCell::new(Vec::new());
-        Self::more_items_recording(post, self.away, self.post_rights(), Some(&record), cx);
+        Self::more_items_recording(
+            post,
+            self.away,
+            self.post_rights_for(post),
+            Some(&record),
+            cx,
+        );
         Some((t!("palette-group-message"), record.into_inner()))
     }
 
@@ -11766,6 +11834,7 @@ impl ChannelView {
             .children(self.scheduled_hint(cx))
             .children(self.held_hint(cx))
             .children(self.old_draft_hint(cx))
+            .children(self.written_meanwhile_hint(cx))
             .children(self.note_hint(cx))
             .children(self.reach_hint(cx))
             .children(self.time_hint(cx))
@@ -12988,17 +13057,27 @@ pub(crate) fn composer_suggestions<'a>(
 }
 
 /// Now and the user's clock, for the availability a person suggestion
-/// shows (#1516).
+/// shows (#1516), and who the user mentioned lately, newest first, which
+/// the people come in (#1892).
 pub(crate) struct SuggestClock {
     now: jiff::Zoned,
     format: ClockFormat,
+    mentioned: Vec<String>,
 }
 
 impl SuggestClock {
     pub(crate) fn now(cx: &App) -> Self {
+        let mentioned = SettingsStore::try_global(cx)
+            .and_then(|store| {
+                let settings = store.read(cx).get();
+                let account = settings.account.as_ref()?.data_key();
+                Some(settings.mentioned_lately(&account))
+            })
+            .unwrap_or_default();
         Self {
             now: crate::clock::now(),
             format: ClockFormat::current(cx),
+            mentioned,
         }
     }
 }
@@ -13056,9 +13135,25 @@ fn people_suggestions<'a>(
             by_name_or_username(profile) || profile.position.as_deref().is_some_and(starts_a_word)
         })
         .partition(by_name_or_username);
-    let (by_username, by_name): (Vec<_>, Vec<_>) = named
+    let (mut by_username, mut by_name): (Vec<_>, Vec<_>) = named
         .into_iter()
         .partition(|profile| profile.username.to_lowercase().starts_with(query));
+    // Within each kind of match, who the user mentioned lately comes first
+    // (#1892); an exact username still leads.
+    if let Some(clock) = clock.filter(|clock| !clock.mentioned.is_empty()) {
+        let rank = |profile: &&UserProfile| {
+            let username = profile.username.to_lowercase();
+            let exact = username != query;
+            let lately = clock
+                .mentioned
+                .iter()
+                .position(|name| *name == username)
+                .unwrap_or(usize::MAX);
+            (exact, lately)
+        };
+        by_username.sort_by_key(rank);
+        by_name.sort_by_key(rank);
+    }
     by_username
         .into_iter()
         .chain(by_name)
@@ -13761,6 +13856,7 @@ mod tests {
         let clock = SuggestClock {
             now: "2026-12-09T18:10:00[UTC]".parse().unwrap(),
             format: ClockFormat::TwentyFourHour,
+            mentioned: Vec::new(),
         };
         let ada = |presence, zone: Option<&str>| UserProfile {
             presence,
@@ -14107,6 +14203,26 @@ mod tests {
             status: PostStatus::Pending,
             ..mine.clone()
         }));
+    }
+
+    #[test]
+    fn a_message_moves_into_the_nearest_sent_thread_above() {
+        let posts = vec![
+            post("a", "Today"),
+            Post {
+                root_id: "a".into(),
+                ..post("b", "Today")
+            },
+            Post {
+                status: PostStatus::Pending,
+                ..post("c", "Today")
+            },
+            post("d", "Today"),
+        ];
+        let above = thread_above(&posts, "d").map(Post::thread_root);
+        assert_eq!(above.as_deref(), Some("a"));
+        assert!(thread_above(&posts, "a").is_none());
+        assert!(thread_above(&posts, "missing").is_none());
     }
 
     fn post(id: &str, day: &str) -> Post {
@@ -15728,5 +15844,40 @@ mod floating_day_tests {
         assert_eq!(day_above(&rows, 3, false).as_deref(), Some("Monday"));
         assert_eq!(day_above(&rows, 5, false).as_deref(), Some("Yesterday"));
         assert_eq!(day_above(&rows, 99, false).as_deref(), Some("Yesterday"));
+    }
+    #[test]
+    fn people_mentioned_lately_come_first_among_equal_matches() {
+        let person = |username: &str| crate::profile::UserProfile {
+            attributes: None,
+            user_id: username.to_string().into(),
+            username: username.to_string().into(),
+            display_name: username.to_string().into(),
+            position: None,
+            presence: crate::sidebar::Presence::Offline,
+            status: None,
+            time_zone: None,
+            tag: None,
+            email: None,
+            last_active: None,
+            full_name: None,
+            role: None,
+            own: false,
+        };
+        let (ada, alan, al) = (person("ada"), person("alan"), person("al"));
+        let clock = super::SuggestClock {
+            now: "2026-12-09T18:10:00[UTC]".parse().unwrap(),
+            format: crate::settings::ClockFormat::TwentyFourHour,
+            mentioned: vec!["alan".into(), "al".into()],
+        };
+        let order = |query: &str| {
+            super::people_suggestions([&ada, &alan, &al].into_iter(), query, 8, Some(&clock))
+                .into_iter()
+                .map(|found| found.value.to_string())
+                .collect::<Vec<_>>()
+        };
+        // Alan was mentioned last, so leads; ada was never mentioned.
+        assert_eq!(order("a"), ["@alan", "@al", "@ada"]);
+        // An exact username still comes first.
+        assert_eq!(order("al"), ["@al", "@alan"]);
     }
 }

@@ -39,6 +39,8 @@ chan-not-sent = Not sent
 chan-sent-at = { $date } at { $time }
 chan-move-mine = Move to another channel…
 chan-moved-mine = Message moved
+chan-move-into-thread = Move into { $name }’s thread above
+chan-moved-into-thread = Message moved into the thread
 chan-sent-at-theirs = { $date } at { $time } ({ $theirs } for { $name })
 chan-unsupported = This message type isn't supported yet.
 chan-open-in-browser = Open in browser
@@ -664,6 +666,12 @@ chan-held-for-online = { $count ->
    *[other] { $count } messages will send when { $name } is online.
 }
 chan-held-send-now = Send now
+# Others posted while the user was writing (#1894).
+chan-written-meanwhile = { $count ->
+    [one] 1 new message since you started writing.
+   *[other] { $count } new messages since you started writing.
+}
+chan-written-meanwhile-show = Show
 # Held on this computer until a time, where the server can't schedule (#1890).
 chan-send-later-local = Waits on this computer and sends while Matty runs
 chan-held-until = { $count ->
