@@ -10537,6 +10537,74 @@ impl MainWindow {
         cx: &mut Context<Self>,
     ) {
         self.go_to_link(&url, true, window, cx);
+        if crate::meetings::provider(&url).is_some() {
+            self.offer_meeting_status(cx);
+        }
+    }
+
+    /// Joining a meeting from a message offers "In a meeting" for an hour
+    /// (#1861), unless a custom status is already set or the user said not
+    /// to ask again.
+    fn offer_meeting_status(&mut self, cx: &mut Context<Self>) {
+        if !self.settings.read(cx).get().meeting_status_offer {
+            return;
+        }
+        let has_status = self.live.as_ref().is_some_and(|live| {
+            live.me_user()
+                .and_then(crate::custom_status::StatusLine::of)
+                .is_some()
+        });
+        if has_status {
+            return;
+        }
+        let view = cx.weak_entity();
+        let never = cx.weak_entity();
+        self.toasts.update(cx, |toasts, cx| {
+            toasts.push(
+                "meeting-status",
+                Notice::new(crate::t!("meeting-status-offer"))
+                    .action(crate::t!("meeting-status-set"), move |_, cx| {
+                        view.update(cx, |this, cx| {
+                            let (emoji, text, duration) =
+                                crate::custom_status::suggestions()[0].clone();
+                            let status = crate::custom_status::to_server(
+                                emoji,
+                                &text,
+                                duration,
+                                None,
+                                &crate::clock::now(),
+                            );
+                            let command = || matty_sync::Command::SetCustomStatus {
+                                status: Some(status.clone()),
+                            };
+                            if let Some(live) = &this.live {
+                                live.send(command());
+                            }
+                            if this.settings.read(cx).get().status_everywhere {
+                                this.tell_other_servers(command, cx);
+                            }
+                        })
+                        .ok();
+                    })
+                    .cancel(crate::t!("meeting-status-never"))
+                    .on_dismiss(move |why, cx| {
+                        if why != crate::ui::toast::NoticeDismissal::Cancel {
+                            return;
+                        }
+                        never
+                            .update(cx, |this, cx| {
+                                this.settings.update(cx, |store, cx| {
+                                    store.update(cx, |settings| {
+                                        settings.meeting_status_offer = false
+                                    })
+                                })
+                            })
+                            .ok();
+                    })
+                    .timeout(std::time::Duration::from_secs(20)),
+                cx,
+            );
+        });
     }
 
     /// Opens where `url` goes; anywhere outside Matty only when `external`,

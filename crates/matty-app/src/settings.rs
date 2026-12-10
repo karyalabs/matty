@@ -750,6 +750,8 @@ pub struct Settings {
     /// Asks "Did you mean @…?" before a mention that nearly names a
     /// member goes (#1853).
     pub mention_check: bool,
+    /// Joining a meeting from a message offers "In a meeting" (#1861).
+    pub meeting_status_offer: bool,
     /// Asks before a reply wakes a thread quiet for a month (#1810).
     pub quiet_thread_check: bool,
     /// Pasted links lose their tracking parameters (#1505).
@@ -1076,6 +1078,7 @@ impl Default for Settings {
             undo_delete: 0,
             duplicate_check: true,
             mention_check: true,
+            meeting_status_offer: true,
             quiet_thread_check: true,
             clean_links: true,
             paste_code_blocks: true,

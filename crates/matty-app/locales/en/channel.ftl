@@ -661,6 +661,9 @@ sharing-start-command = Start screen sharing mode
 sharing-stop-command = Stop screen sharing mode
 # A meeting link's button, and the palette command for the latest one.
 meeting-join = Join { $provider } meeting
+meeting-status-offer = Set your status to In a meeting for an hour?
+meeting-status-set = Set status
+meeting-status-never = Don't ask again
 meeting-join-here = Join the { $provider } meeting posted here
 chan-fold = { $others ->
     [0] { $count } bot posts from { $name }
