@@ -360,6 +360,15 @@ prefs-own-choices-none = None yet. Choices you make for one channel alone, such 
 prefs-own-choices-gone = A channel you left
 prefs-own-choices-open = Open
 prefs-own-choices-reset = Reset
+# People the user made choices about (#1887).
+prefs-people-choices = People with your own choices
+prefs-people-choices-none = None yet. Choices you make about one person on their profile card, such as VIP or a note, show here.
+prefs-people-vip = VIP
+prefs-people-dnd = Can reach you in Do not disturb
+prefs-people-online = Tell you when online
+prefs-people-quiet = Quiet in channels
+prefs-people-hidden = Hidden
+prefs-people-note = Note
 prefs-muted-words = Muted words
 prefs-muted-words-detail = Messages with these words or phrases fold to a line with Show, and don't notify. Your own messages always show.
 prefs-muted-words-placeholder = Add a word or phrase

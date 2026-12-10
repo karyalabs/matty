@@ -76,6 +76,13 @@ pub fn watched(user_id: &str, cx: &App) -> bool {
         .is_some_and(|watch| watch.people.contains(user_id))
 }
 
+/// Everyone the user waits for (#1887).
+pub fn people(cx: &App) -> Vec<String> {
+    cx.try_global::<OnlineWatch>()
+        .map(|watch| watch.people.iter().cloned().collect())
+        .unwrap_or_default()
+}
+
 /// Whether asks can change here: a window is signed in.
 pub fn editable(cx: &App) -> bool {
     cx.try_global::<OnlineWatch>()
