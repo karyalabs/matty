@@ -6490,6 +6490,33 @@ impl ChannelView {
         }));
     }
 
+    /// Whether this channel stays unread when opened (#1852).
+    fn keeps_unread(&self, cx: &App) -> bool {
+        self.model.as_ref().is_some_and(|model| {
+            SettingsStore::try_global(cx)
+                .is_some_and(|store| store.read(cx).get().keeps_unread(&model.id))
+        })
+    }
+
+    /// "Keep unread until I mark it read" (#1852): opening the channel
+    /// leaves its unread messages and New messages line, as for a queue
+    /// of requests; Mark as read clears it. On this computer.
+    fn toggle_keep_unread(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.model.as_ref().map(|model| model.id.to_string()) else {
+            return;
+        };
+        let keep = !self.keeps_unread(cx);
+        SettingsStore::global(cx).update(cx, |store, cx| {
+            store.update(cx, |settings| settings.set_keep_unread(&id, keep))
+        });
+        self.rebuild_header_menu(cx);
+        cx.emit(ChannelEvent::Notice(if keep {
+            t!("chan-keep-unread-on")
+        } else {
+            t!("chan-keep-unread-off")
+        }));
+    }
+
     /// "Ask before I send here" (#1669): turns the question on or off
     /// for this channel, on this computer.
     fn toggle_guard(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
@@ -8647,6 +8674,15 @@ impl ChannelView {
                 "channel.menu.remind",
                 t!("chan-menu-remind"),
                 on_view(Self::remind_about),
+            ),
+            listed(
+                "channel.menu.keep-unread",
+                if self.keeps_unread(cx) {
+                    t!("chan-menu-keep-unread-off")
+                } else {
+                    t!("chan-menu-keep-unread-on")
+                },
+                on_view(Self::toggle_keep_unread),
             ),
             listed(
                 "channel.menu.guard",

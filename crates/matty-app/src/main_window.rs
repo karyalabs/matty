@@ -5627,20 +5627,35 @@ impl MainWindow {
         if previous.as_ref() != Some(&id) {
             kept = self.kept_unread.take();
         }
+        // A channel kept unread (#1852) is opened without being viewed, and
+        // stays unread when left, like one marked unread.
+        let keep = crate::settings::SettingsStore::try_global(cx)
+            .is_some_and(|store| store.read(cx).get().keeps_unread(&id));
         self.notifier.withdraw(&id);
         self.paused.read(&id);
         self.away.read(&id);
         if let Some(live) = &self.live
             && previous.as_ref() != Some(&id)
         {
-            live.send(matty_sync::Command::ViewChannel {
-                channel_id: id.to_string(),
-                prev_channel_id: previous
-                    .as_ref()
-                    .filter(|previous| kept.as_ref() != Some(*previous))
-                    .map(ToString::to_string)
-                    .unwrap_or_default(),
-            });
+            let previous: String = previous
+                .as_ref()
+                .filter(|previous| kept.as_ref() != Some(*previous))
+                .map(ToString::to_string)
+                .unwrap_or_default();
+            if !keep {
+                live.send(matty_sync::Command::ViewChannel {
+                    channel_id: id.to_string(),
+                    prev_channel_id: previous,
+                });
+            } else if !previous.is_empty() {
+                live.send(matty_sync::Command::ViewChannel {
+                    channel_id: previous,
+                    prev_channel_id: String::new(),
+                });
+            }
+        }
+        if keep && previous.as_ref() != Some(&id) {
+            self.kept_unread = Some(id.clone());
         }
         self.sidebar
             .update(cx, |sidebar, cx| sidebar.select(Some(id.clone()), cx));
@@ -8600,7 +8615,11 @@ impl MainWindow {
             return false;
         };
         let undo = self.undo_read_point(&id, cx);
-        self.kept_unread = None;
+        // A channel kept unread (#1852) is read now, and what comes next
+        // stays unread again.
+        let keep = crate::settings::SettingsStore::try_global(cx)
+            .is_some_and(|store| store.read(cx).get().keeps_unread(&id));
+        self.kept_unread = keep.then(|| id.clone());
         self.view_channels(std::slice::from_ref(&id));
         self.sidebar
             .update(cx, |sidebar, cx| sidebar.mark_read(&id, cx));

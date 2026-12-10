@@ -1006,6 +1006,7 @@ pub(crate) fn channels_with_own_choices(cx: &App) -> Vec<String> {
         let settings = store.read(cx).get();
         for list in [
             &settings.guarded_channels,
+            &settings.keep_unread,
             &settings.notify_spaced,
             &settings.keywords_ignored,
             &settings.integrations_hidden,
@@ -1063,7 +1064,7 @@ pub(crate) fn own_choices(channel_id: &str, cx: &App) -> Vec<OwnChoice> {
             SharedString,
             bool,
             fn(&mut crate::settings::Settings, &str),
-        ); 9];
+        ); 10];
         let lists: Lists = [
             (
                 "guard",
@@ -1075,6 +1076,12 @@ pub(crate) fn own_choices(channel_id: &str, cx: &App) -> Vec<OwnChoice> {
                     s.guarded_channels.retain(|kept| kept != id);
                     s.unguarded_channels.retain(|kept| kept != id);
                 },
+            ),
+            (
+                "keep-unread",
+                t!("pane-mine-keep-unread"),
+                settings.keeps_unread(&id),
+                |s, id| s.keep_unread.retain(|kept| kept != id),
             ),
             (
                 "spaced",
