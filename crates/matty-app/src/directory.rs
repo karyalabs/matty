@@ -1767,6 +1767,50 @@ fn email_list(text: &str) -> Vec<String> {
         .collect()
 }
 
+/// A pasted list of people such as `@ada, @grace bob` (#1862): the ids of
+/// the `profiles` it names, in the list's order, and the names nobody
+/// matches. A search is a list only when it names two or more people by
+/// their exact username, so "ada lovelace" stays a plain search.
+fn handle_list(
+    query: &str,
+    profiles: &[UserProfile],
+    members: &[UserProfile],
+) -> Option<(Vec<SharedString>, Vec<String>)> {
+    let names: Vec<&str> = query
+        .split(|c: char| c == ',' || c == ';' || c.is_whitespace())
+        .map(|name| name.trim().trim_start_matches('@'))
+        .filter(|name| !name.is_empty())
+        .collect();
+    if names.len() < 2 {
+        return None;
+    }
+    let find = |people: &[UserProfile], name: &str| {
+        people
+            .iter()
+            .find(|person| person.username.eq_ignore_ascii_case(name))
+            .map(|person| person.user_id.clone())
+    };
+    let mut found = Vec::new();
+    let mut missing = Vec::new();
+    let mut known = 0;
+    for name in names {
+        if let Some(id) = find(profiles, name) {
+            known += 1;
+            if !found.contains(&id) {
+                found.push(id);
+            }
+        } else if find(members, name).is_some() {
+            known += 1;
+        } else if !missing
+            .iter()
+            .any(|missed: &String| missed.eq_ignore_ascii_case(name))
+        {
+            missing.push(name.to_owned());
+        }
+    }
+    (known >= 2).then_some((found, missing))
+}
+
 impl AddMembersView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let search =
@@ -2073,6 +2117,105 @@ impl AddMembersView {
         self.group_pending = Some(group_id.clone());
         cx.emit(AddMembersEvent::GroupMembers(group_id));
         cx.notify();
+    }
+
+    /// Ticks everyone a pasted list names (#1862) and clears the search.
+    fn select_listed(
+        &mut self,
+        ids: Vec<SharedString>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        for id in ids {
+            if !self.selected.contains(&id) {
+                self.selected.push(id);
+            }
+        }
+        self.search
+            .update(cx, |search, cx| search.set_value("", window, cx));
+        self.focus_search = true;
+        cx.notify();
+    }
+
+    /// The row over a pasted list's people (#1862): one click ticks them
+    /// all; the names nobody matched are listed under it.
+    fn list_row(
+        &self,
+        ids: &[SharedString],
+        missing: &[String],
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::AnyElement {
+        let theme = UiTheme::read(cx).clone();
+        let ids = ids.to_vec();
+        let count = ids.len();
+        let label = t!("add-members-list-select", count = count);
+        div()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .id("add-members.list-select")
+                    .role(gpui_kit::Role::Button)
+                    .aria_label(label.clone())
+                    .h(scaled(&theme, metrics::ROW_HEIGHT + 8.))
+                    .px(theme.space(2.))
+                    .mx(theme.space(-2.))
+                    .rounded(theme.radius.md)
+                    .flex()
+                    .items_center()
+                    .gap(theme.space(3.))
+                    .when(count > 0, |row| {
+                        row.cursor_pointer()
+                            .hover(|style| style.bg(theme.colors.accent))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.select_listed(ids.clone(), window, cx)
+                            }))
+                    })
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .size(scaled(&theme, 24.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(
+                                lucide(LucideIcon::ListChecks)
+                                    .size(scaled(&theme, 14.))
+                                    .text_color(theme.colors.muted_foreground),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .type_style(style::UI, &theme)
+                            .text_color(if count > 0 {
+                                theme.colors.foreground
+                            } else {
+                                theme.colors.muted_foreground
+                            })
+                            .child(label),
+                    ),
+            )
+            .when(!missing.is_empty(), |list| {
+                list.child(
+                    div()
+                        .px(theme.space(2.))
+                        .pb(theme.space(1.))
+                        .type_style(style::META, &theme)
+                        .text_color(theme.colors.muted_foreground)
+                        .child(t!(
+                            "add-members-list-missing",
+                            count = missing.len(),
+                            names = missing
+                                .iter()
+                                .map(|name| format!("@{name}"))
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        )),
+                )
+            })
+            .into_any_element()
     }
 
     fn group_row(
@@ -2444,21 +2587,32 @@ impl Render for AddMembersView {
                 .map(|channel| self.guest_channel_row(channel, cx).into_any_element())
                 .collect()
         } else {
-            let mut rows: Vec<_> = self
-                .profiles
-                .iter()
-                .filter(|profile| {
-                    query.is_empty()
-                        || profile.display_name.to_lowercase().contains(&query)
-                        || profile.username.to_lowercase().contains(&query)
-                })
-                .map(|profile| self.row(profile, cx).into_any_element())
-                .collect();
-            rows.extend(
-                self.already_in(&query)
-                    .map(|profile| self.member_row(profile, cx).into_any_element()),
-            );
-            rows
+            if let Some((ids, missing)) = handle_list(&query, &self.profiles, &self.members) {
+                let mut rows = vec![self.list_row(&ids, &missing, cx)];
+                rows.extend(ids.iter().filter_map(|id| {
+                    self.profiles
+                        .iter()
+                        .find(|profile| profile.user_id == *id)
+                        .map(|profile| self.row(profile, cx).into_any_element())
+                }));
+                rows
+            } else {
+                let mut rows: Vec<_> = self
+                    .profiles
+                    .iter()
+                    .filter(|profile| {
+                        query.is_empty()
+                            || profile.display_name.to_lowercase().contains(&query)
+                            || profile.username.to_lowercase().contains(&query)
+                    })
+                    .map(|profile| self.row(profile, cx).into_any_element())
+                    .collect();
+                rows.extend(
+                    self.already_in(&query)
+                        .map(|profile| self.member_row(profile, cx).into_any_element()),
+                );
+                rows
+            }
         };
         let emails = self.typed_emails(cx).len();
         let guest_channels = team.as_ref().map_or(0, |team| team.guest_channels.len());
@@ -3156,6 +3310,40 @@ impl Render for JoinTeamView {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_pasted_list_picks_the_people_it_names() {
+        use super::handle_list;
+        use crate::{profile::UserProfile, sidebar::Presence};
+        let person = |name: &str| UserProfile {
+            user_id: format!("id-{name}").into(),
+            username: name.to_string().into(),
+            display_name: name.to_string().into(),
+            position: None,
+            presence: Presence::Offline,
+            status: None,
+            time_zone: None,
+            tag: None,
+            email: None,
+            last_active: None,
+            full_name: None,
+            role: None,
+            own: false,
+            attributes: None,
+        };
+        let profiles = [person("ada"), person("grace"), person("alan")];
+        let members = [person("linus")];
+        assert_eq!(handle_list("ada", &profiles, &members), None);
+        // A name search with a space is not a list.
+        assert_eq!(handle_list("ada lovelace", &profiles, &members), None);
+        assert_eq!(
+            handle_list("@Grace, @ada  ada;@linus @bob", &profiles, &members),
+            Some((
+                vec!["id-grace".into(), "id-ada".into()],
+                vec!["bob".to_string()]
+            ))
+        );
+    }
+
     #[test]
     fn browse_sorts_by_members_newest_and_activity() {
         use super::{BrowseSort, DirectoryChannel};

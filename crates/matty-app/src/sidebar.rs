@@ -980,6 +980,8 @@ pub struct SidebarView {
     /// open or mentioning them; the model keeps them, for badges and the
     /// switcher.
     hidden_rows: std::rc::Rc<std::collections::HashSet<String>>,
+    /// The hidden rows that come back on any new message (#1863).
+    hidden_until_new: std::rc::Rc<std::collections::HashSet<String>>,
     /// Screen sharing mode hides direct and group messages (#1822).
     hide_direct: bool,
     /// The signed-in user, drawn in the footer.
@@ -1123,6 +1125,11 @@ impl SidebarView {
                 this.hidden_rows = std::rc::Rc::new(hidden);
                 cx.notify();
             }
+            let until_new = crate::user_notes::hidden_until_new(cx);
+            if *this.hidden_until_new != until_new {
+                this.hidden_until_new = std::rc::Rc::new(until_new);
+                cx.notify();
+            }
             if model != this.model {
                 this.model = model;
                 cx.notify();
@@ -1162,6 +1169,7 @@ impl SidebarView {
             middle_down: None,
             collapse_unreads: false,
             hidden_rows: std::rc::Rc::new(crate::user_notes::hidden(cx)),
+            hidden_until_new: std::rc::Rc::new(crate::user_notes::hidden_until_new(cx)),
             hide_direct: hides_direct(cx),
             account: None,
             scroll: gpui_kit::ScrollHandle::new(),
@@ -1404,27 +1412,32 @@ impl SidebarView {
             items.push(Self::tag_menu(row, cx));
             let key = crate::user_notes::hidden_key(&row.id);
             let hidden = self.hidden_rows.contains(row.id.as_ref());
-            items.push(
-                MenuItem::new(
-                    "sidebar.row.hide",
-                    if hidden {
-                        t!("sidebar-show-row")
-                    } else {
-                        t!("sidebar-hide-row")
-                    },
-                )
-                .on_click(move |_, _, cx| {
-                    crate::user_notes::set(
-                        &key,
-                        if hidden {
-                            ""
-                        } else {
-                            crate::user_notes::HIDDEN
-                        },
-                        cx,
+            if hidden {
+                items.push(
+                    MenuItem::new("sidebar.row.hide", t!("sidebar-show-row"))
+                        .on_click(move |_, _, cx| crate::user_notes::set(&key, "", cx)),
+                );
+            } else {
+                let until_new_key = key.clone();
+                items.push(
+                    MenuItem::new("sidebar.row.hide", t!("sidebar-hide-row")).on_click(
+                        move |_, _, cx| crate::user_notes::set(&key, crate::user_notes::HIDDEN, cx),
+                    ),
+                );
+                items.push(
+                    MenuItem::new(
+                        "sidebar.row.hide-until-new",
+                        t!("sidebar-hide-row-until-new"),
                     )
-                }),
-            );
+                    .on_click(move |_, _, cx| {
+                        crate::user_notes::set(
+                            &until_new_key,
+                            crate::user_notes::HIDDEN_UNTIL_NEW,
+                            cx,
+                        )
+                    }),
+                );
+            }
         }
         if !direct && row.handle.as_deref() != Some(DEFAULT_CHANNEL) {
             items.push(emit(
@@ -3361,6 +3374,7 @@ impl SidebarView {
             self.model.selected.as_ref(),
             self.collapse_unreads,
             &self.hidden_rows,
+            &self.hidden_until_new,
         );
         if self.hide_direct {
             let open = self.model.selected.as_ref();
@@ -3738,6 +3752,7 @@ fn shown_rows<'a>(
     selected: Option<&SharedString>,
     collapse_unreads: bool,
     hidden: &std::collections::HashSet<String>,
+    until_new: &std::collections::HashSet<String>,
 ) -> Vec<&'a ChannelRow> {
     category
         .rows
@@ -3746,7 +3761,10 @@ fn shown_rows<'a>(
             !category.collapsed || (row.unread && !collapse_unreads) || selected == Some(&row.id)
         })
         .filter(|row| {
-            !hidden.contains(row.id.as_ref()) || row.mentions > 0 || selected == Some(&row.id)
+            !hidden.contains(row.id.as_ref())
+                || row.mentions > 0
+                || selected == Some(&row.id)
+                || (row.unread && until_new.contains(row.id.as_ref()))
         })
         .collect()
 }
@@ -3948,20 +3966,30 @@ mod tests {
         let open = SharedString::from("d");
         let none = std::collections::HashSet::new();
         assert_eq!(
-            ids(shown_rows(&category, Some(&open), false, &none)),
+            ids(shown_rows(&category, Some(&open), false, &none, &none)),
             ["b", "c", "d"]
         );
-        assert_eq!(ids(shown_rows(&category, Some(&open), true, &none)), ["d"]);
+        assert_eq!(
+            ids(shown_rows(&category, Some(&open), true, &none, &none)),
+            ["d"]
+        );
         category.collapsed = false;
         assert_eq!(
-            ids(shown_rows(&category, None, true, &none)),
+            ids(shown_rows(&category, None, true, &none, &none)),
             ["a", "b", "c", "d"]
         );
         // Hidden rows show while open or mentioning the user.
         let hidden = ["a", "c", "d"].map(String::from).into_iter().collect();
         assert_eq!(
-            ids(shown_rows(&category, Some(&open), true, &hidden)),
+            ids(shown_rows(&category, Some(&open), true, &hidden, &none)),
             ["b", "c", "d"]
+        );
+        // A row hidden until something new shows once it is unread (#1863).
+        let hidden = ["a", "b", "c", "d"].map(String::from).into_iter().collect();
+        let until_new = ["a", "b"].map(String::from).into_iter().collect();
+        assert_eq!(
+            ids(shown_rows(&category, None, false, &hidden, &until_new)),
+            ["b", "c"]
         );
     }
 
