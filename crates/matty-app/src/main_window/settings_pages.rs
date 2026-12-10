@@ -2503,6 +2503,16 @@ impl MainWindow {
                     )),
             )
             .row(
+                Row::new("preferences.read-at-bottom", t!("prefs-read-at-bottom"))
+                    .description(t!("prefs-read-at-bottom-detail"))
+                    .control(self.local_switch(
+                        "preferences.read-at-bottom.switch",
+                        t!("prefs-read-at-bottom"),
+                        settings.read_at_bottom,
+                        |s, v| s.read_at_bottom = v,
+                    )),
+            )
+            .row(
                 Row::new("preferences.week-start", t!("prefs-week-start"))
                     .description(t!("prefs-week-start-detail"))
                     .control(week_start),
@@ -2687,6 +2697,24 @@ impl MainWindow {
                         }),
                 ),
             );
+            if on {
+                reading = reading.row(
+                    Row::new(
+                        "preferences.auto-unfollow-quiet",
+                        t!("prefs-auto-unfollow-quiet"),
+                    )
+                    .description(t!(
+                        "prefs-auto-unfollow-quiet-detail",
+                        days = crate::threads::QUIET_DAYS
+                    ))
+                    .control(self.local_switch(
+                        "preferences.auto-unfollow-quiet.switch",
+                        t!("prefs-auto-unfollow-quiet"),
+                        settings.auto_unfollow_quiet,
+                        |s, v| s.auto_unfollow_quiet = v,
+                    )),
+                );
+            }
         }
         let mod_enter = match Platform::current() {
             Platform::MacOs => t!("prefs-send-cmd-enter"),

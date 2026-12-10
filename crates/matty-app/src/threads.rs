@@ -260,6 +260,39 @@ impl ThreadsView {
             .filter(|id| self.model.threads.iter().any(|row| row.id() == *id))
             .cloned();
         self.select(keep, cx);
+        self.unfollow_quiet_by_themselves(cx);
+    }
+
+    /// With "Unfollow quiet threads by themselves" (#1899), once a day:
+    /// the quiet threads go, except those the user brought back before.
+    fn unfollow_quiet_by_themselves(&mut self, cx: &mut Context<Self>) {
+        if crate::offline() || self.model.threads.is_empty() {
+            return;
+        }
+        let Some(store) = SettingsStore::try_global(cx) else {
+            return;
+        };
+        let today = crate::clock::now().date().to_string();
+        let (on, done, kept) = {
+            let settings = store.read(cx).get();
+            (
+                settings.auto_unfollow_quiet,
+                settings.quiet_unfollowed_on == today,
+                settings.keep_followed.clone(),
+            )
+        };
+        if !on || done {
+            return;
+        }
+        store.update(cx, |store, cx| {
+            store.update(cx, |settings| settings.quiet_unfollowed_on = today)
+        });
+        let quiet: Vec<SharedString> = self
+            .quiet(cx)
+            .into_iter()
+            .filter(|root| !kept.iter().any(|kept| kept == root.as_ref()))
+            .collect();
+        self.unfollow(quiet, cx);
     }
 
     /// Undo on "Unfollowed thread" (#1571): the row is back where it was
@@ -789,6 +822,11 @@ impl ThreadsView {
     /// Unfollows every quiet thread at once, with one Undo for them all.
     fn unfollow_quiet(&mut self, cx: &mut Context<Self>) {
         let quiet = self.quiet(cx);
+        self.unfollow(quiet, cx);
+    }
+
+    /// Unfollows `quiet`, with one Undo for them all.
+    fn unfollow(&mut self, quiet: Vec<SharedString>, cx: &mut Context<Self>) {
         if quiet.is_empty() {
             return;
         }
@@ -1774,6 +1812,54 @@ mod tests {
     /// #122: a list that ends short of the server's threads asks for the
     /// next page once, shows its progress, and after a failure waits for
     /// Retry.
+    /// #1899: with the setting on, quiet read threads go once a day,
+    /// except one the user brought back before.
+    #[gpui_kit::test]
+    fn quiet_threads_are_unfollowed_by_themselves_once_a_day(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| {
+            crate::ui::theme::init(cx);
+            crate::settings::SettingsStore::init(None, cx);
+        });
+        let long_ago = crate::clock::now().timestamp().as_millisecond() - 40 * 24 * 60 * 60 * 1000;
+        let mut model = crate::preview::threads();
+        for row in &mut model.threads {
+            row.summary.last_at = long_ago;
+            row.summary.unread_replies = 0;
+            row.summary.unread_mentions = 0;
+        }
+        let roots: Vec<SharedString> = model.threads.iter().map(|row| row.id().clone()).collect();
+        assert!(roots.len() >= 2);
+        let kept = roots[0].clone();
+        cx.update(|cx| {
+            SettingsStore::global(cx).update(cx, |store, cx| {
+                store.update(cx, |settings| {
+                    settings.auto_unfollow_quiet = true;
+                    settings.keep_followed(std::slice::from_ref(&kept));
+                })
+            })
+        });
+        let window =
+            cx.add_window(|window, cx| ThreadsView::new(ThreadsModel::default(), "me", window, cx));
+        let view = window.root(cx).unwrap();
+        let unfollowed = Rc::new(RefCell::new(Vec::new()));
+        cx.update(|cx| {
+            let unfollowed = unfollowed.clone();
+            cx.subscribe(&view, move |_, event: &ThreadsEvent, _| {
+                if let ThreadsEvent::UnfollowMany(roots) = event {
+                    unfollowed.borrow_mut().push(roots.clone());
+                }
+            })
+            .detach();
+        });
+        cx.update(|cx| view.update(cx, |view, cx| view.set_model(model.clone(), cx)));
+        cx.run_until_parked();
+        cx.update(|cx| view.update(cx, |view, cx| view.set_model(model.clone(), cx)));
+        cx.run_until_parked();
+        let unfollowed = unfollowed.borrow();
+        assert_eq!(unfollowed.len(), 1, "once a day");
+        assert_eq!(unfollowed[0], roots[1..].to_vec());
+    }
+
     #[gpui_kit::test]
     fn the_end_of_the_list_asks_for_more_threads(cx: &mut gpui_kit::TestAppContext) {
         cx.update(|cx| {

@@ -309,6 +309,8 @@ prefs-remote-images-always-hint = Images from other sites show in messages and p
 prefs-remote-images-ask-hint = Images from other sites wait until you click them.
 prefs-threads = Threads
 prefs-reading = Reading
+prefs-read-at-bottom = Mark read only at the newest message
+prefs-read-at-bottom-detail = A channel with more new messages than fit on screen stays unread until you scroll down to the newest one. On this computer only.
 prefs-writing = Writing
 prefs-privacy = Privacy
 prefs-format-bar = Formatting bar
@@ -325,6 +327,8 @@ prefs-skin-tone-detail = For hands and people in the emoji picker.
 prefs-skin-tone-option = Skin tone { $tone }
 prefs-collapsed-threads = Collapsed reply threads
 prefs-collapsed-threads-detail = Replies stay in their thread instead of the channel.
+prefs-auto-unfollow-quiet = Unfollow quiet threads by themselves
+prefs-auto-unfollow-quiet-detail = Once a day, read threads with no reply in { $days } days are unfollowed, with Undo. A thread you bring back stays followed. On this computer only.
 
 ## Notifications
 
