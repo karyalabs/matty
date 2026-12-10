@@ -371,6 +371,32 @@ impl LinkRule {
     }
 }
 
+/// Which buttons a message's hover toolbar holds besides reactions and
+/// More (#1663). Each is still in the message menu either way.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HoverButtons {
+    pub reply: bool,
+    pub save: bool,
+    pub forward: bool,
+    pub copy_link: bool,
+    pub mark_unread: bool,
+    pub pin: bool,
+}
+
+impl Default for HoverButtons {
+    fn default() -> Self {
+        Self {
+            reply: true,
+            save: true,
+            forward: false,
+            copy_link: false,
+            mark_unread: false,
+            pin: false,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -444,6 +470,8 @@ pub struct Settings {
     /// by data key, each until a time in milliseconds ([`i64::MAX`] until
     /// turned back on).
     pub paused_servers: std::collections::BTreeMap<String, i64>,
+    /// The message hover toolbar's buttons (#1663).
+    pub hover_buttons: HoverButtons,
     /// Collapsing a sidebar category hides its unread channels too, as
     /// the official client's "Collapse category with unread channels".
     pub collapse_unreads: bool,
@@ -659,6 +687,7 @@ impl Default for Settings {
             search_hide_muted: false,
             quiet_bots: false,
             paused_servers: std::collections::BTreeMap::new(),
+            hover_buttons: HoverButtons::default(),
             collapse_unreads: false,
             cache_size_mb: 500,
             download_folder: None,

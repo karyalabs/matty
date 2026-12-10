@@ -2630,7 +2630,72 @@ impl MainWindow {
                         |s, v| s.send_typing = v,
                     ))
             });
-        vec![reading, self.link_rules_group(cx), writing, privacy]
+        let toolbar = self.hover_buttons_group(cx);
+        vec![
+            reading,
+            toolbar,
+            self.link_rules_group(cx),
+            writing,
+            privacy,
+        ]
+    }
+
+    /// Which buttons a message's hover toolbar holds (#1663).
+    fn hover_buttons_group(&self, cx: &App) -> Group {
+        let buttons = self.settings.read(cx).get().hover_buttons;
+        type Write = fn(&mut Settings, bool);
+        let rows: [(&'static str, &'static str, SharedString, bool, Write); 6] = [
+            (
+                "preferences.hover-reply",
+                "preferences.hover-reply.switch",
+                t!("prefs-hover-reply"),
+                buttons.reply,
+                |s, v| s.hover_buttons.reply = v,
+            ),
+            (
+                "preferences.hover-save",
+                "preferences.hover-save.switch",
+                t!("prefs-hover-save"),
+                buttons.save,
+                |s, v| s.hover_buttons.save = v,
+            ),
+            (
+                "preferences.hover-forward",
+                "preferences.hover-forward.switch",
+                t!("prefs-hover-forward"),
+                buttons.forward,
+                |s, v| s.hover_buttons.forward = v,
+            ),
+            (
+                "preferences.hover-copy-link",
+                "preferences.hover-copy-link.switch",
+                t!("prefs-hover-copy-link"),
+                buttons.copy_link,
+                |s, v| s.hover_buttons.copy_link = v,
+            ),
+            (
+                "preferences.hover-mark-unread",
+                "preferences.hover-mark-unread.switch",
+                t!("prefs-hover-mark-unread"),
+                buttons.mark_unread,
+                |s, v| s.hover_buttons.mark_unread = v,
+            ),
+            (
+                "preferences.hover-pin",
+                "preferences.hover-pin.switch",
+                t!("prefs-hover-pin"),
+                buttons.pin,
+                |s, v| s.hover_buttons.pin = v,
+            ),
+        ];
+        let mut group = Group::new("preferences.hover-buttons", t!("prefs-hover-buttons"))
+            .note(t!("prefs-this-computer"));
+        for (row, switch, label, on, write) in rows {
+            group = group.row(
+                Row::new(row, label.clone()).control(self.local_switch(switch, label, on, write)),
+            );
+        }
+        group
     }
 
     /// Issue keys as links (#1507): the rules, each a tag, and a field to

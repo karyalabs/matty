@@ -8712,24 +8712,22 @@ impl ChannelView {
             .child(row)
     }
 
-    /// A post's hover toolbar: the shared one, with reply in thread and
-    /// save for a sent post.
+    /// A post's hover toolbar: the shared one, with the buttons the user
+    /// chose (#1663): reply in thread and save unless turned off, and
+    /// forward, copy link, mark as unread and pin when turned on.
     fn hover_actions(
         view: &gpui_kit::WeakEntity<Self>,
         post: &Post,
         cx: &mut App,
     ) -> gpui_kit::AnyElement {
         let id = post.id.clone();
-        let root = post.thread_root();
-        let saved = post.saved;
-        let save_label = if saved {
-            t!("chan-unsave")
-        } else {
-            t!("chan-save")
-        };
-        let save_id = id.clone();
-        let extra = vec![
-            extra_action(
+        let buttons = crate::settings::SettingsStore::try_global(cx)
+            .map(|store| store.read(cx).get().hover_buttons)
+            .unwrap_or_default();
+        let mut extra = Vec::new();
+        if buttons.reply {
+            let root = post.thread_root();
+            extra.push(extra_action(
                 view,
                 &id,
                 "reply",
@@ -8737,21 +8735,84 @@ impl ChannelView {
                 t!("chan-reply-in-thread"),
                 move |_, _, cx| cx.emit(ChannelEvent::OpenThread(root.clone())),
                 cx,
-            ),
-            extra_action(
+            ));
+        }
+        if buttons.forward {
+            let forward = id.clone();
+            extra.push(extra_action(
+                view,
+                &id,
+                "forward",
+                LucideIcon::Forward,
+                t!("chan-forward"),
+                move |_, _, cx| cx.emit(ChannelEvent::Forward(forward.clone())),
+                cx,
+            ));
+        }
+        if buttons.copy_link {
+            let link = id.clone();
+            extra.push(extra_action(
+                view,
+                &id,
+                "copy-link",
+                LucideIcon::Link,
+                t!("chan-copy-link"),
+                move |_, _, cx| cx.emit(ChannelEvent::CopyLink(link.clone())),
+                cx,
+            ));
+        }
+        if buttons.mark_unread {
+            let unread = id.clone();
+            extra.push(extra_action(
+                view,
+                &id,
+                "unread",
+                LucideIcon::MailOpen,
+                t!("chan-mark-unread"),
+                move |_, _, cx| cx.emit(ChannelEvent::MarkUnread(unread.clone())),
+                cx,
+            ));
+        }
+        if buttons.pin {
+            let pin = id.clone();
+            extra.push(extra_action(
+                view,
+                &id,
+                "pin",
+                if post.pinned {
+                    LucideIcon::PinOff
+                } else {
+                    LucideIcon::Pin
+                },
+                if post.pinned {
+                    t!("chan-unpin")
+                } else {
+                    t!("chan-pin")
+                },
+                move |this, _, cx| this.toggle_pin(pin.clone(), cx),
+                cx,
+            ));
+        }
+        if buttons.save {
+            let save = id.clone();
+            extra.push(extra_action(
                 view,
                 &id,
                 "save",
-                if saved {
+                if post.saved {
                     LucideIcon::BookmarkCheck
                 } else {
                     LucideIcon::Bookmark
                 },
-                save_label,
-                move |this, _, cx| this.toggle_save(save_id.clone(), cx),
+                if post.saved {
+                    t!("chan-unsave")
+                } else {
+                    t!("chan-save")
+                },
+                move |this, _, cx| this.toggle_save(save.clone(), cx),
                 cx,
-            ),
-        ];
+            ));
+        }
         post_row::hover_actions(view, post, extra, cx)
     }
 
