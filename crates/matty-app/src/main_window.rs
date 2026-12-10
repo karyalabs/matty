@@ -454,6 +454,9 @@ pub struct MainWindow {
     /// What Do not disturb or quiet hours held back, summed up when they
     /// end (#1509), and the timer that looks for the end.
     paused: crate::paused_summary::Tally,
+    /// Quiet hours showing Do not disturb (#1816): whether they are, and
+    /// the presence they replaced, which comes back when they end.
+    quiet_dnd: (bool, Option<crate::sidebar::Presence>),
     /// What notified while the computer sat idle (#1795), summed up when
     /// the user is back.
     away: crate::paused_summary::Tally,
@@ -2294,6 +2297,7 @@ impl MainWindow {
             _live_task: None,
             _idle_task: Self::watch_idle(cx),
             paused: crate::paused_summary::Tally::default(),
+            quiet_dnd: (false, None),
             away: crate::paused_summary::Tally::default(),
             long_idle: false,
             _paused_task: Self::watch_paused(cx),
@@ -2464,6 +2468,7 @@ impl MainWindow {
     }
 
     fn look_paused(&mut self, cx: &mut Context<Self>) {
+        self.show_quiet_dnd(cx);
         // Quiet hours pause every server; the shown one's Do not disturb
         // covers its own.
         let paused = self.live.is_some() && self.holding_notifications(cx)
@@ -9970,6 +9975,39 @@ impl MainWindow {
                     cx,
                 );
             });
+        }
+    }
+
+    /// Sets Do not disturb, until they end, when quiet hours start with
+    /// "Show Do not disturb" on, and puts back what it replaced when they
+    /// end (#1816). Only a status it set is undone, and only an online or
+    /// away one is replaced: an out of office or a status the user chose
+    /// meanwhile is theirs.
+    fn show_quiet_dnd(&mut self, cx: &mut Context<Self>) {
+        use crate::sidebar::Presence;
+        if self.live.is_none() {
+            return;
+        }
+        let quiet = self.settings.read(cx).get().quiet_hours;
+        let showing = quiet.show_dnd && quiet.holds_now();
+        if showing == self.quiet_dnd.0 {
+            return;
+        }
+        self.quiet_dnd.0 = showing;
+        let presence = self.account.read(cx).account().presence;
+        if showing {
+            if matches!(presence, Presence::Online | Presence::Away) {
+                self.quiet_dnd.1 = Some(presence);
+                let end = quiet.end_now();
+                self.account.update(cx, |account, cx| {
+                    account.set_presence(Presence::Dnd, end, cx)
+                });
+            }
+        } else if let Some(before) = self.quiet_dnd.1.take()
+            && presence == Presence::Dnd
+        {
+            self.account
+                .update(cx, |account, cx| account.set_presence(before, None, cx));
         }
     }
 

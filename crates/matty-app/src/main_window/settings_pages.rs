@@ -1727,6 +1727,7 @@ impl MainWindow {
             cx,
         );
         let weekends = t!("prefs-quiet-hours-weekends");
+        let show_dnd = t!("prefs-quiet-hours-show-dnd");
         group
             .row(
                 Row::new("preferences.quiet-hours.span", t!("prefs-quiet-hours-span")).control(
@@ -1755,6 +1756,16 @@ impl MainWindow {
                         weekends,
                         quiet.weekends,
                         |s, v| s.quiet_hours.weekends = v,
+                    )),
+            )
+            .row(
+                Row::new("preferences.quiet-hours.show-dnd", show_dnd.clone())
+                    .description(t!("prefs-quiet-hours-show-dnd-detail"))
+                    .control(self.local_switch(
+                        "preferences.quiet-hours.show-dnd.switch",
+                        show_dnd,
+                        quiet.show_dnd,
+                        |s, v| s.quiet_hours.show_dnd = v,
                     )),
             )
             .row(summary)
