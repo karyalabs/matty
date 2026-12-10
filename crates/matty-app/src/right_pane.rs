@@ -6013,7 +6013,9 @@ impl RightPaneView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
-        let count = thread_files(thread).len();
+        let files = thread_files(thread);
+        let count = files.len();
+        let ids: Vec<SharedString> = files.iter().map(|found| found.file.id.clone()).collect();
         div()
             .flex_shrink_0()
             .px(theme.space(2.))
@@ -6041,6 +6043,20 @@ impl RightPaneView {
                     .text_color(theme.colors.muted_foreground)
                     .child(t!("pane-thread-files-count", count = count)),
             )
+            // Every file of the loaded thread, quietly (#1823).
+            .when(count > 1, |bar| {
+                bar.child(
+                    Button::new("right-pane.thread-files.download-all")
+                        .variant(ButtonVariant::Ghost)
+                        .size(ButtonSize::Sm)
+                        .label(t!("pane-thread-files-download"))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            for file in crate::post_row::quiet_downloads(&ids, cx) {
+                                this.open_post_file(file, cx);
+                            }
+                        })),
+                )
+            })
     }
 
     fn thread(&self, thread: &ThreadModel, cx: &mut Context<Self>) -> impl IntoElement + use<> {

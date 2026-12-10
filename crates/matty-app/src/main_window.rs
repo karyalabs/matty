@@ -8354,10 +8354,14 @@ impl MainWindow {
                         .size(scaled(&theme, metrics::ICON_SMALL))
                         .text_color(theme.colors.muted_foreground),
                 )
-                .child(div().min_w_0().truncate().child(if self.sharing_holds(cx) {
-                    crate::t!("sharing-banner-held")
-                } else {
-                    crate::t!("sharing-banner")
+                .child(div().min_w_0().truncate().child({
+                    let direct = self.settings.read(cx).get().sharing_hides_direct;
+                    match (self.sharing_holds(cx), direct) {
+                        (true, true) => crate::t!("sharing-banner-held-direct"),
+                        (true, false) => crate::t!("sharing-banner-held"),
+                        (false, true) => crate::t!("sharing-banner-direct"),
+                        (false, false) => crate::t!("sharing-banner"),
+                    }
                 }))
                 .child(
                     Button::new("sharing-banner.stop")

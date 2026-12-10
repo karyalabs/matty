@@ -966,6 +966,8 @@ pub struct SidebarView {
     /// open or mentioning them; the model keeps them, for badges and the
     /// switcher.
     hidden_rows: std::rc::Rc<std::collections::HashSet<String>>,
+    /// Screen sharing mode hides direct and group messages (#1822).
+    hide_direct: bool,
     /// The signed-in user, drawn in the footer.
     account: Option<Entity<crate::account::AccountView>>,
     /// The tree's scroll position, for the unread pills.
@@ -1098,6 +1100,11 @@ impl SidebarView {
             name_rows(&mut model, &crate::user_notes::aliases(cx));
             tag_rows(&mut model, &crate::user_notes::tags(cx));
             let hidden = crate::user_notes::hidden(cx);
+            let hide_direct = hides_direct(cx);
+            if this.hide_direct != hide_direct {
+                this.hide_direct = hide_direct;
+                cx.notify();
+            }
             if *this.hidden_rows != hidden {
                 this.hidden_rows = std::rc::Rc::new(hidden);
                 cx.notify();
@@ -1141,6 +1148,7 @@ impl SidebarView {
             middle_down: None,
             collapse_unreads: false,
             hidden_rows: std::rc::Rc::new(crate::user_notes::hidden(cx)),
+            hide_direct: hides_direct(cx),
             account: None,
             scroll: gpui_kit::ScrollHandle::new(),
             painted: Default::default(),
@@ -3334,12 +3342,23 @@ impl SidebarView {
     }
 
     fn shown_rows<'a>(&self, category: &'a Category) -> Vec<&'a ChannelRow> {
-        shown_rows(
+        let mut rows = shown_rows(
             category,
             self.model.selected.as_ref(),
             self.collapse_unreads,
             &self.hidden_rows,
-        )
+        );
+        if self.hide_direct {
+            let open = self.model.selected.as_ref();
+            rows.retain(|row| {
+                open == Some(&row.id)
+                    || !matches!(
+                        row.kind,
+                        ChannelKind::Direct { .. } | ChannelKind::Group { .. }
+                    )
+            });
+        }
+        rows
     }
 
     /// The categories as one list whose rows and headers drag, or move
@@ -3690,6 +3709,14 @@ fn asks_for_user(row: &ChannelRow) -> bool {
                 row.kind,
                 ChannelKind::Direct { .. } | ChannelKind::Group { .. }
             )
+}
+
+/// Whether screen sharing mode hides direct and group messages now
+/// (#1822).
+fn hides_direct(cx: &App) -> bool {
+    crate::user_notes::sharing(cx)
+        && crate::settings::SettingsStore::try_global(cx)
+            .is_none_or(|store| store.read(cx).get().sharing_hides_direct)
 }
 
 fn shown_rows<'a>(

@@ -1773,8 +1773,17 @@ impl MainWindow {
                 self.settings.read(cx).get().sharing_quiet,
                 |s, v| s.sharing_quiet = v,
             ));
+        let hide_direct = t!("prefs-sharing-hides-direct");
+        let hide_direct = Row::new("preferences.sharing-hides-direct", hide_direct.clone())
+            .description(t!("prefs-sharing-hides-direct-detail"))
+            .control(self.local_switch(
+                "preferences.sharing-hides-direct.switch",
+                hide_direct,
+                self.settings.read(cx).get().sharing_hides_direct,
+                |s, v| s.sharing_hides_direct = v,
+            ));
         if !quiet.on {
-            return group.row(summary).row(away).row(sharing);
+            return group.row(summary).row(away).row(sharing).row(hide_direct);
         }
         let clock = self.settings.read(cx).get().clock;
         let hours: Vec<(&'static str, SharedString)> = crate::quiet_hours::HOURS
@@ -1858,6 +1867,7 @@ impl MainWindow {
             .row(summary)
             .row(away)
             .row(sharing)
+            .row(hide_direct)
     }
 
     /// A switch for a local setting.

@@ -1596,13 +1596,16 @@ impl Live {
     }
 
     /// The name a file was posted with, when its post is in the open
-    /// channel or the search results.
+    /// channel, the open thread or the search results.
     pub fn file_name(&self, file_id: &str) -> Option<String> {
         let searched = self.search.as_ref().and_then(|(_, posts)| posts.as_deref());
+        // A reply's files are in the open thread, not the channel (#1823).
+        let thread = self.thread.as_ref().and_then(|(_, posts)| posts.as_deref());
         self.posts
             .as_deref()
             .into_iter()
             .chain(searched)
+            .chain(thread)
             .flatten()
             .flat_map(|post| &post.metadata.files)
             .chain(self.search_files.iter())
