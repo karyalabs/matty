@@ -437,6 +437,25 @@ struct SearchWith {
     oldest: bool,
     /// Posts by bots and integrations left out (#1764).
     no_bots: bool,
+    /// One result per thread: a long thread's matches stop filling the
+    /// list (#1793).
+    per_thread: bool,
+}
+
+/// Keeps the first of `shown` from each thread, a root and its replies
+/// being one (#1793); how many it folded away.
+fn one_per_thread(shown: &mut Vec<ListedPost>) -> usize {
+    let before = shown.len();
+    let mut seen = std::collections::HashSet::new();
+    shown.retain(|item| {
+        let thread = if item.post.root_id.is_empty() {
+            &item.post.id
+        } else {
+            &item.post.root_id
+        };
+        seen.insert(thread.clone())
+    });
+    before - shown.len()
 }
 
 /// Whether `post` came from a bot or an integration, and not the user.
@@ -6470,10 +6489,13 @@ impl RightPaneView {
         let before_with = shown.len();
         let with = self.search_with;
         shown.retain(|item| with.keeps(&item.post));
-        let hidden_by_with = before_with - shown.len();
         if with.oldest {
             shown.sort_by_key(|item| item.post.created_ms);
         }
+        if with.per_thread {
+            one_per_thread(&mut shown);
+        }
+        let hidden_by_with = before_with - shown.len();
         let in_muted = model
             .results
             .iter()
@@ -6734,6 +6756,13 @@ impl RightPaneView {
                 LucideIcon::BotOff,
                 with.no_bots,
                 |with| with.no_bots = !with.no_bots,
+            ))
+            .child(chip(
+                "right-pane.search.per-thread",
+                t!("pane-search-per-thread"),
+                LucideIcon::ListCollapse,
+                with.per_thread,
+                |with| with.per_thread = !with.per_thread,
             ))
             .when(hidden > 0, |row| {
                 row.child(
@@ -11879,6 +11908,27 @@ mod tests {
         assert_eq!(with("@channel the demo moved"), MentionType::Group);
         assert_eq!(with("thanks @developers"), MentionType::Group);
         assert_eq!(with("the deploy is done, `@ada`"), MentionType::Keyword);
+    }
+
+    #[test]
+    fn one_per_thread_keeps_the_first_of_each() {
+        let listed = |id: &str, root: &str| ListedPost {
+            channel_id: "town".into(),
+            channel_name: "town".into(),
+            post: Post {
+                root_id: root.to_string().into(),
+                ..post(id)
+            },
+        };
+        let mut shown = vec![
+            listed("r2", "root"),
+            listed("solo", ""),
+            listed("root", ""),
+            listed("r1", "root"),
+        ];
+        assert_eq!(one_per_thread(&mut shown), 2);
+        let ids: Vec<&str> = shown.iter().map(|item| item.post.id.as_ref()).collect();
+        assert_eq!(ids, ["r2", "solo"]);
     }
 
     #[test]
