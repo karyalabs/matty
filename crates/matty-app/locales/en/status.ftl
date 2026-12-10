@@ -58,6 +58,9 @@ status-field = Status
 # The status emoji button's accessible name.
 status-emoji = Emoji: { $name }
 status-recent = Recent
+status-presets = My presets
+status-preset-keep = Keep as a preset
+status-preset-remove = Remove the preset “{ $text }”
 status-suggestions = Suggestions
 # A suggested status's accessible name: its text and when it clears.
 status-offer = { $text }, { $duration }

@@ -28,6 +28,10 @@ pub struct Memo {
     /// Comes back at the same time of day (#1741).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repeat: Option<Repeat>,
+    /// The channel it is about, opened when its notification is clicked
+    /// (#1835).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel_id: Option<String>,
 }
 
 /// How a reminder comes back after it fires (#1741).
@@ -114,6 +118,8 @@ pub struct MemoDialog {
     focus_input: bool,
     /// The waiting reminder being changed (#1809): saving replaces it.
     editing: Option<Memo>,
+    /// The channel the reminder is about (#1835).
+    channel: Option<String>,
     _subscription: gpui_kit::Subscription,
     _when_subscription: gpui_kit::Subscription,
 }
@@ -143,6 +149,7 @@ impl MemoDialog {
             when,
             focus_input: false,
             editing: None,
+            channel: None,
             _subscription: subscription,
             _when_subscription: when_subscription,
         }
@@ -157,9 +164,26 @@ impl MemoDialog {
         let clock = crate::settings::ClockFormat::current(cx);
         crate::when::reset(&self.when, None, &crate::clock::now(), clock, cx);
         self.editing = None;
+        self.channel = None;
         self.handle.open(window, cx);
         self.focus_input = true;
         cx.notify();
+    }
+
+    /// Opens it about a channel (#1835): the words name the channel, and the
+    /// reminder's notification opens it.
+    pub fn open_for_channel(
+        &mut self,
+        channel_id: SharedString,
+        name: SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open(window, cx);
+        self.channel = Some(channel_id.to_string());
+        self.input.update(cx, |input, cx| {
+            input.set_value(t!("memo-channel-text", name = name.to_string()), window, cx)
+        });
     }
 
     fn set(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -174,6 +198,7 @@ impl MemoDialog {
             text,
             due_ms,
             repeat: self.repeat.take(),
+            channel_id: self.channel.take(),
         };
         let replaced = self.editing.take();
         if replaced.is_some() {
@@ -214,6 +239,7 @@ impl MemoDialog {
         crate::when::reset(&self.when, at.as_ref(), &now, clock, cx);
         self.wait = AT_TIME;
         self.repeat = memo.repeat;
+        self.channel = memo.channel_id.clone();
         self.input.update(cx, |input, cx| {
             input.set_value(memo.text.clone(), window, cx)
         });
@@ -466,6 +492,7 @@ mod tests {
                     text: format!("{due_ms}"),
                     due_ms,
                     repeat: None,
+                    channel_id: None,
                 },
             );
         }
