@@ -490,6 +490,9 @@ pub struct MainWindow {
     /// The open channel the user marked unread: it is not viewed again
     /// until they switch away and back (#146).
     kept_unread: Option<gpui_kit::SharedString>,
+    /// The open channel waiting for the user to reach its newest message
+    /// before it is read (#1897).
+    reading_down: Option<gpui_kit::SharedString>,
     /// The channel whose member list was asked for as a mention was
     /// typed (#1853), so it is asked once.
     members_asked: Option<gpui_kit::SharedString>,
@@ -1679,6 +1682,9 @@ impl MainWindow {
                 ChannelEvent::MarkRead => {
                     this.mark_open_channel_read(cx);
                 }
+                // Checked again after a moment: a channel can show its end for
+                // a frame before it scrolls to its New messages line.
+                ChannelEvent::ReachedNewest => this.view_later(window, cx),
                 ChannelEvent::Leave => {
                     if let Some(id) = this.selected_channel.clone() {
                         this.leave_channel(id, window, cx);
@@ -2374,6 +2380,7 @@ impl MainWindow {
             persistent: matty_notify::Persistent::default(),
             _persistent_task: None,
             kept_unread: None,
+            reading_down: None,
             members_asked: None,
             triaging: None,
             triage_on_load: None,
@@ -5797,13 +5804,25 @@ impl MainWindow {
         // A channel marked unread stays unread when the user leaves it, as
         // in Mattermost: the server reads the previous channel otherwise.
         let mut kept = None;
+        let mut read_down = None;
         if previous.as_ref() != Some(&id) {
             kept = self.kept_unread.take();
+            read_down = self.reading_down.take();
         }
         // A channel kept unread (#1852) is opened without being viewed, and
         // stays unread when left, like one marked unread.
         let keep = crate::settings::SettingsStore::try_global(cx)
             .is_some_and(|store| store.read(cx).get().keeps_unread(&id));
+        // With "Mark read only at the newest message" (#1897) an unread
+        // channel waits for the user to scroll down to its end.
+        let wait = !keep
+            && previous.as_ref() != Some(&id)
+            && self.sidebar.read(cx).is_unread(&id)
+            && crate::settings::SettingsStore::try_global(cx)
+                .is_some_and(|store| store.read(cx).get().read_at_bottom);
+        if wait {
+            self.reading_down = Some(id.clone());
+        }
         self.notifier.withdraw(&id);
         self.paused.read(&id);
         self.away.read(&id);
@@ -5812,10 +5831,12 @@ impl MainWindow {
         {
             let previous: String = previous
                 .as_ref()
-                .filter(|previous| kept.as_ref() != Some(*previous))
+                .filter(|previous| {
+                    kept.as_ref() != Some(*previous) && read_down.as_ref() != Some(*previous)
+                })
                 .map(ToString::to_string)
                 .unwrap_or_default();
-            if !keep {
+            if !keep && !wait {
                 live.send(matty_sync::Command::ViewChannel {
                     channel_id: id.to_string(),
                     prev_channel_id: previous,
@@ -5830,8 +5851,17 @@ impl MainWindow {
         if keep && previous.as_ref() != Some(&id) {
             self.kept_unread = Some(id.clone());
         }
-        self.sidebar
-            .update(cx, |sidebar, cx| sidebar.select(Some(id.clone()), cx));
+        self.sidebar.update(cx, |sidebar, cx| {
+            if wait {
+                sidebar.highlight(Some(id.clone()), cx)
+            } else {
+                sidebar.select(Some(id.clone()), cx)
+            }
+        });
+        if previous.as_ref() != Some(&id) {
+            self.channel
+                .update(cx, |view, cx| view.wait_for_newest(wait, cx));
+        }
         if crate::preview::enabled() {
             let model = crate::preview::channel(&id)
                 .or_else(|| self.joined.iter().find(|c| c.id == id).cloned());
@@ -8799,6 +8829,10 @@ impl MainWindow {
         let keep = crate::settings::SettingsStore::try_global(cx)
             .is_some_and(|store| store.read(cx).get().keeps_unread(&id));
         self.kept_unread = keep.then(|| id.clone());
+        if self.reading_down.take().is_some() {
+            self.channel
+                .update(cx, |view, cx| view.wait_for_newest(false, cx));
+        }
         self.view_channels(std::slice::from_ref(&id));
         self.sidebar
             .update(cx, |sidebar, cx| sidebar.mark_read(&id, cx));
@@ -9363,6 +9397,11 @@ impl MainWindow {
             kept_unread: self.kept_unread.as_ref() == Some(&id),
         };
         if seen.views() {
+            if self.reading_down.as_ref() == Some(&id) {
+                self.reading_down = None;
+                self.channel
+                    .update(cx, |view, cx| view.wait_for_newest(false, cx));
+            }
             self.view_channels(std::slice::from_ref(&id));
             self.sidebar
                 .update(cx, |sidebar, cx| sidebar.mark_read(&id, cx));

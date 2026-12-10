@@ -702,6 +702,9 @@ pub struct Settings {
     /// Unread rows end with how many messages are new, in place of the
     /// dot (#1879).
     pub sidebar_unread_counts: bool,
+    /// A channel opened with more new messages than fit stays unread until
+    /// the user scrolls down to its newest message (#1897).
+    pub read_at_bottom: bool,
     /// Search results leave out messages from muted channels.
     pub search_hide_muted: bool,
     /// Bots and webhooks notify only when they name the user or write to
@@ -1072,6 +1075,7 @@ impl Default for Settings {
             show_positions: false,
             sidebar_times: false,
             sidebar_unread_counts: false,
+            read_at_bottom: false,
             search_hide_muted: false,
             quiet_bots: false,
             paused_servers: std::collections::BTreeMap::new(),

@@ -2779,6 +2779,9 @@ pub enum ChannelEvent {
     MarkUnread(SharedString),
     /// "Mark as read up to here" on the newest message: the whole channel.
     MarkRead,
+    /// The user scrolled down to the newest message of a channel that
+    /// waits for that before it is read (#1897).
+    ReachedNewest,
     /// "Copy link" on a post: the window puts its permalink on the
     /// clipboard, since only sync knows the server and the team (#133).
     CopyLink(SharedString),
@@ -3348,6 +3351,10 @@ pub struct ChannelView {
     pending_seq: usize,
     /// Set by the jump pill so the latest snapshot opens at the end.
     open_at_end: bool,
+    /// Tell the window when the newest message comes on screen (#1897):
+    /// whether it was there at the last check, and whether a frame after
+    /// layout already checked again.
+    wait_for_newest: Option<(bool, bool)>,
     /// `style::composer_cap` as of the last render.
     composer_cap: Pixels,
     /// The connection is down: sends wait, and their rows say so.
@@ -4144,6 +4151,7 @@ impl ChannelView {
             _draft_task: None,
             pending_seq: 0,
             open_at_end: false,
+            wait_for_newest: None,
             composer_cap: px(320.),
             away: crate::preview::connection() != crate::main_window::ConnectionState::Online,
             offline: crate::preview::connection() == crate::main_window::ConnectionState::Offline,
@@ -4903,6 +4911,29 @@ impl ChannelView {
     /// channel's end and is not scrolled up from it (#145).
     pub fn at_newest(&self, cx: &gpui_kit::App) -> bool {
         self.model.is_some() && self.history.at_end && !self.list.read(cx).is_scrolled_up()
+    }
+
+    /// Says [`ChannelEvent::ReachedNewest`] each time the newest message
+    /// comes on screen (#1897), until told to stop.
+    pub fn wait_for_newest(&mut self, wait: bool, cx: &mut Context<Self>) {
+        self.wait_for_newest = wait.then_some((false, false));
+        cx.notify();
+    }
+
+    fn check_newest(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((was_at_newest, rechecked)) = self.wait_for_newest else {
+            return;
+        };
+        let at_newest = self.at_newest(cx);
+        // A short channel's list settles at its end only once laid out,
+        // which draws nothing new here.
+        let recheck = !at_newest && !rechecked;
+        self.wait_for_newest = Some((at_newest, rechecked || recheck));
+        if at_newest && !was_at_newest {
+            cx.on_next_frame(window, |_, _, cx| cx.emit(ChannelEvent::ReachedNewest));
+        } else if recheck {
+            cx.on_next_frame(window, |_, _, cx| cx.notify());
+        }
     }
 
     fn jump_latest(&mut self, cx: &mut Context<Self>) {
@@ -12554,6 +12585,9 @@ impl ChannelView {
             Self::empty_channel(&channel, cx).into_any_element()
         } else {
             self.shown_posts = true;
+            if !channel.loading {
+                self.check_newest(window, cx);
+            }
             // Back at the newest messages by hand: nothing to go back to,
             // once the jump's own scroll has settled (its tint shows).
             if self.jumped_from.is_some()

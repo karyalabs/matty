@@ -2503,6 +2503,16 @@ impl MainWindow {
                     )),
             )
             .row(
+                Row::new("preferences.read-at-bottom", t!("prefs-read-at-bottom"))
+                    .description(t!("prefs-read-at-bottom-detail"))
+                    .control(self.local_switch(
+                        "preferences.read-at-bottom.switch",
+                        t!("prefs-read-at-bottom"),
+                        settings.read_at_bottom,
+                        |s, v| s.read_at_bottom = v,
+                    )),
+            )
+            .row(
                 Row::new("preferences.week-start", t!("prefs-week-start"))
                     .description(t!("prefs-week-start-detail"))
                     .control(week_start),
