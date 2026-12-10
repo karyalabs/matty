@@ -432,11 +432,15 @@ struct SearchWith {
     links: bool,
     /// Loaded results read oldest first (#1754).
     oldest: bool,
+    /// Posts by bots and integrations left out (#1764).
+    no_bots: bool,
 }
 
 impl SearchWith {
     fn keeps(self, post: &crate::channel::Post) -> bool {
-        (!self.files || !post.files.is_empty())
+        let bot = post.webhook.is_some() || post.tag == Some(crate::profile::AuthorTag::Bot);
+        (!self.no_bots || !bot || post.mine)
+            && (!self.files || !post.files.is_empty())
             && (!self.links
                 || !matty_markdown::web_links(&matty_markdown::parse(&post.body)).is_empty())
     }
@@ -6618,6 +6622,13 @@ impl RightPaneView {
                 LucideIcon::ArrowUpNarrowWide,
                 with.oldest,
                 |with| with.oldest = !with.oldest,
+            ))
+            .child(chip(
+                "right-pane.search.no-bots",
+                t!("pane-search-no-bots"),
+                LucideIcon::BotOff,
+                with.no_bots,
+                |with| with.no_bots = !with.no_bots,
             ))
             .when(hidden > 0, |row| {
                 row.child(
