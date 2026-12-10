@@ -49,6 +49,9 @@ use crate::ui::{
     theme::UiTheme,
 };
 
+/// A post's author's presence and time zone, when the pane knows them.
+type Author = Option<(Presence, Option<SharedString>)>;
+
 /// The reply tray's upload ids start with this, so the window can tell
 /// them from the channel tray's.
 pub const UPLOAD_PREFIX: &str = "thread-upload";
@@ -437,7 +440,7 @@ struct SearchWith {
 }
 
 /// Whether `post` came from a bot or an integration, and not the user.
-fn by_bot(post: &crate::channel::Post) -> bool {
+pub(crate) fn by_bot(post: &crate::channel::Post) -> bool {
     !post.mine && (post.webhook.is_some() || post.tag == Some(crate::profile::AuthorTag::Bot))
 }
 
@@ -3006,19 +3009,20 @@ impl RightPaneView {
         cx.notify();
     }
 
-    /// The presence of a post's author among the pane's people.
-    fn presence_of(&self, author: &str) -> Option<Presence> {
+    /// A post's author among the pane's people: their presence dot and
+    /// time zone, for their clock in the time's tooltip (#1786).
+    fn author_of(&self, author: &str) -> Author {
         self.profiles
             .iter()
             .find(|profile| profile.display_name == author)
-            .map(|profile| profile.presence)
+            .map(|profile| (profile.presence, profile.time_zone.clone()))
     }
 
-    /// [`Self::presence_of`] from a row drawn outside the pane's own render;
+    /// [`Self::author_of`] from a row drawn outside the pane's own render;
     /// inside it the pane is being updated and cannot be read.
-    fn presence_in(view: &gpui_kit::WeakEntity<Self>, author: &str, cx: &App) -> Option<Presence> {
+    fn author_in(view: &gpui_kit::WeakEntity<Self>, author: &str, cx: &App) -> Author {
         view.upgrade()
-            .and_then(|pane| pane.read(cx).presence_of(author))
+            .and_then(|pane| pane.read(cx).author_of(author))
     }
 
     fn reply_post(&self, id: &SharedString) -> Option<&Post> {
@@ -5517,9 +5521,11 @@ impl RightPaneView {
             bool,
             f32,
         ),
-        presence: Option<Presence>,
+        author: Author,
         cx: &mut App,
     ) -> impl IntoElement + use<> {
+        let (presence, zone) = author.unzip();
+        let zone = zone.flatten();
         let theme = UiTheme::read(cx).clone();
         let id = post.id.clone();
         let initial: String = post.author.chars().take(1).collect();
@@ -5550,6 +5556,7 @@ impl RightPaneView {
                     && post.status == PostStatus::Sent
                     && view.upgrade().is_none_or(|pane| pane.read(cx).may_react()),
                 image_width,
+                author_zone: zone.as_deref(),
             },
             cx,
         )
@@ -5997,7 +6004,7 @@ impl RightPaneView {
                         true,
                         highlight(0, &model.root),
                         (away, None, Some(&menus.borrow()), true, image_width),
-                        Self::presence_in(&view, &model.root.author, cx),
+                        Self::author_in(&view, &model.root.author, cx),
                         cx,
                     )
                     .into_any_element(),
@@ -6025,7 +6032,7 @@ impl RightPaneView {
                                 false,
                                 highlight(index, reply),
                                 (away, editor, Some(&menus.borrow()), true, image_width),
-                                Self::presence_in(&view, &reply.author, cx),
+                                Self::author_in(&view, &reply.author, cx),
                                 cx,
                             );
                             if model.new_from.as_ref() == Some(&reply.id) {
@@ -7063,7 +7070,7 @@ impl RightPaneView {
                             true,
                             MessageHighlight::None,
                             (false, None, None, false, self.inline_image_width(cx)),
-                            self.presence_of(&item.post.author),
+                            self.author_of(&item.post.author),
                             cx,
                         ))
                     })
@@ -7489,7 +7496,7 @@ impl RightPaneView {
                             false,
                             self.inline_image_width(cx),
                         ),
-                        self.presence_of(&item.post.author),
+                        self.author_of(&item.post.author),
                         cx,
                     ))
                     .children(
@@ -10945,7 +10952,9 @@ mod tests {
         });
         draw(&mut cx);
         assert_eq!(
-            view.read_with(&cx, |pane, _| pane.presence_of("Ada")),
+            view.read_with(&cx, |pane, _| pane
+                .author_of("Ada")
+                .map(|(presence, _)| presence)),
             Some(Presence::Online)
         );
     }

@@ -366,7 +366,30 @@ pub enum ScheduleDialogEvent {
     Confirm {
         at: i64,
         message: Option<SharedString>,
+        /// How many weeks running the message posts (#1784): 1 once.
+        weeks: u8,
     },
+}
+
+/// The weekly repeats "Repeat" offers (#1784); 1 is once.
+const REPEATS: [u8; 6] = [1, 2, 3, 4, 6, 8];
+
+/// `weeks` times a week apart from `at` (ms), as the local calendar
+/// counts weeks, so a repeat keeps its time of day across a clock change.
+pub fn weekly(at: i64, weeks: u8) -> Vec<i64> {
+    let zone = crate::clock::now().time_zone().clone();
+    let Ok(first) = jiff::Timestamp::from_millisecond(at) else {
+        return vec![at];
+    };
+    let first = first.to_zoned(zone);
+    (0..weeks.max(1))
+        .filter_map(|week| {
+            first
+                .checked_add(jiff::Span::new().weeks(i64::from(week)))
+                .ok()
+                .map(|time| time.timestamp().as_millisecond())
+        })
+        .collect()
 }
 
 /// Picks when a message posts, a time still ahead, and for an edit the
@@ -378,6 +401,9 @@ pub struct ScheduleDialog {
     message: Option<Entity<TextareaState>>,
     /// Picks a reminder's time instead (#1021).
     reminder: bool,
+    /// "Repeat": once, or weekly for a few weeks (#1784); only where a
+    /// new channel message is scheduled.
+    repeat: Option<Entity<crate::ui::select::SelectState>>,
     _subscriptions: Vec<gpui_kit::Subscription>,
 }
 
@@ -395,7 +421,43 @@ impl ScheduleDialog {
             when,
             message: None,
             reminder: false,
+            repeat: None,
         }
+    }
+
+    /// Offers "Repeat" weekly for a few weeks (#1784).
+    pub fn with_repeat(mut self, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        self.repeat = Some(cx.new(|cx| {
+            let mut state = crate::ui::select::SelectState::new(
+                REPEATS.map(|weeks| {
+                    crate::ui::select::SelectItem::new(
+                        SharedString::from(weeks.to_string()),
+                        if weeks == 1 {
+                            t!("schedule-repeat-once")
+                        } else {
+                            t!("schedule-repeat-weeks", weeks = weeks)
+                        },
+                    )
+                }),
+                window,
+                cx,
+            );
+            state.set_value(Some("1".into()), window, cx);
+            state
+        }));
+        self
+    }
+
+    /// The weeks "Repeat" asks for; 1 without it or while editing.
+    fn weeks(&self, cx: &App) -> u8 {
+        if self.message.is_some() {
+            return 1;
+        }
+        self.repeat
+            .as_ref()
+            .and_then(|repeat| repeat.read(cx).value())
+            .and_then(|weeks| weeks.parse().ok())
+            .unwrap_or(1)
     }
 
     /// Words the dialog for "Remind me → Custom…".
@@ -423,6 +485,11 @@ impl ScheduleDialog {
             .map(|at| at.to_zoned(now.time_zone().clone()));
         let clock = ClockFormat::current(cx);
         crate::when::reset(&self.when, at.as_ref(), &now, clock, cx);
+        if let Some(repeat) = &self.repeat {
+            repeat.update(cx, |repeat, cx| {
+                repeat.set_value(Some("1".into()), window, cx)
+            });
+        }
         self.message = message.map(|text| {
             cx.new(|cx| {
                 TextareaState::new(window, cx)
@@ -454,7 +521,8 @@ impl ScheduleDialog {
         if !self.reminder && message.is_none() {
             cx.set_global(RecentCustomTime(Some(at)));
         }
-        cx.emit(ScheduleDialogEvent::Confirm { at, message });
+        let weeks = self.weeks(cx);
+        cx.emit(ScheduleDialogEvent::Confirm { at, message, weeks });
     }
 }
 
@@ -502,6 +570,20 @@ impl Render for ScheduleDialog {
                         .child(t!("schedule-time-passed")),
                 )
             })
+            .children(self.repeat.as_ref().filter(|_| !editing).map(|repeat| {
+                div()
+                    .pt(theme.space(2.))
+                    .flex()
+                    .flex_col()
+                    .gap(theme.space(1.))
+                    .child(
+                        div()
+                            .type_style(style::META, &theme)
+                            .text_color(theme.colors.muted_foreground)
+                            .child(t!("schedule-repeat")),
+                    )
+                    .child(crate::ui::select::Select::new(repeat).aria_label(t!("schedule-repeat")))
+            }))
             .child(
                 div()
                     .flex()
@@ -598,7 +680,7 @@ impl ScheduledView {
         let subscription = cx.subscribe(
             &dialog,
             |this: &mut Self, _, event: &ScheduleDialogEvent, cx| {
-                let ScheduleDialogEvent::Confirm { at, message } = event;
+                let ScheduleDialogEvent::Confirm { at, message, .. } = event;
                 if let Some(mut post) = this.editing.take() {
                     post.scheduled_at = *at;
                     if let Some(message) = message {
@@ -1024,6 +1106,20 @@ mod tests {
             labels("2026-11-04T23:30:00+00:00[UTC]"),
             ["In 1 hour (Tomorrow at 00:30)"]
         );
+    }
+
+    #[test]
+    fn weekly_repeats_are_a_week_apart() {
+        let at = 1_796_900_000_000;
+        let times = super::weekly(at, 3);
+        assert_eq!(times.len(), 3);
+        assert_eq!(times[0], at);
+        // A week, give or take an hour where the clocks change.
+        for pair in times.windows(2) {
+            let gap = pair[1] - pair[0];
+            assert!((gap - 7 * 86_400_000).abs() <= 3_600_000, "{gap}");
+        }
+        assert_eq!(super::weekly(at, 0), vec![at], "never fewer than once");
     }
 
     #[test]

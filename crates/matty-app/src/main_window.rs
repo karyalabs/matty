@@ -498,6 +498,9 @@ pub struct MainWindow {
     /// "Forward to …" with an optional comment, once the switcher picked
     /// where (#213).
     forward: Entity<crate::forward::ForwardView>,
+    /// The other picked messages a forward started from Select messages
+    /// carries (#1783), until the switcher picks where.
+    forward_more: Vec<SharedString>,
     /// The private note editor a profile card opens (#1494).
     note_editor: Entity<crate::user_notes::NoteEditor>,
     /// "Note to self" (#1534).
@@ -982,19 +985,26 @@ impl MainWindow {
             |this, _, event: &AccountEvent, window, cx| match event {
                 // The menu already shows the change.
                 AccountEvent::SetPresence(presence, dnd_end) => {
+                    let command = || matty_sync::Command::SetStatus {
+                        status: crate::live::status(*presence).into(),
+                        dnd_end_time: *dnd_end,
+                    };
                     if let Some(live) = &this.live {
-                        live.send(matty_sync::Command::SetStatus {
-                            status: crate::live::status(*presence).into(),
-                            dnd_end_time: *dnd_end,
-                        });
+                        live.send(command());
+                    }
+                    if this.settings.read(cx).get().status_everywhere {
+                        this.tell_other_servers(command, cx);
                     }
                 }
-                // Custom status text has no sync command yet (#136).
                 AccountEvent::SetStatus(status) => {
+                    let command = || matty_sync::Command::SetCustomStatus {
+                        status: status.clone(),
+                    };
                     if let Some(live) = &this.live {
-                        live.send(matty_sync::Command::SetCustomStatus {
-                            status: status.clone(),
-                        });
+                        live.send(command());
+                    }
+                    if this.settings.read(cx).get().status_everywhere {
+                        this.tell_other_servers(command, cx);
                     }
                 }
                 AccountEvent::EditProfile => this.edit_profile(window, cx),
@@ -1321,15 +1331,22 @@ impl MainWindow {
                     files,
                     at,
                     priority,
+                    weeks,
                 } => {
                     if let Some(channel) = this.selected_channel.clone() {
-                        this.schedule_message(
-                            channel.to_string(),
-                            String::new(),
-                            (text, files, *at),
-                            priority.clone(),
-                            cx,
-                        );
+                        // The last first, so the toast names the first
+                        // time; files go with the first only, as one file
+                        // belongs to one post.
+                        for time in crate::scheduled::weekly(*at, *weeks).into_iter().rev() {
+                            let files: &[SharedString] = if time == *at { files } else { &[] };
+                            this.schedule_message(
+                                channel.to_string(),
+                                String::new(),
+                                (text, files, time),
+                                priority.clone(),
+                                cx,
+                            );
+                        }
                     }
                 }
                 ChannelEvent::OpenScheduled => this.show_scheduled(cx),
@@ -1778,6 +1795,7 @@ impl MainWindow {
                     }
                 }
                 ChannelEvent::Forward(post) => this.start_forward(post.clone(), window, cx),
+                ChannelEvent::ForwardMany(posts) => this.start_forward_many(posts, window, cx),
                 ChannelEvent::MoveThread(post) => this.start_move_thread(post.clone(), window, cx),
                 ChannelEvent::Flag(target) => this.start_flag(target.clone(), window, cx),
                 ChannelEvent::Burn(request) => this.burn_request(request, window, cx),
@@ -1999,11 +2017,23 @@ impl MainWindow {
         let forward = cx.new(|cx| crate::forward::ForwardView::new(window, cx));
         cx.subscribe(
             &forward,
-            |this, _, event: &crate::forward::ForwardEvent, cx| match &event.server {
-                Some(server) => {
-                    this.forward_to_server(&event.post, server, &event.to, &event.comment, cx)
+            |this, _, event: &crate::forward::ForwardEvent, cx| {
+                // The comment goes above the first; each message is its
+                // own post, since the server cards one permalink a post.
+                let posts = std::iter::once(&event.post).chain(&event.more);
+                for (index, post) in posts.enumerate() {
+                    let comment = if index == 0 {
+                        event.comment.as_str()
+                    } else {
+                        ""
+                    };
+                    match &event.server {
+                        Some(server) => {
+                            this.forward_to_server(post, server, &event.to, comment, cx)
+                        }
+                        None => this.forward(post, &event.to, comment, cx),
+                    }
                 }
-                None => this.forward(&event.post, &event.to, &event.comment, cx),
             },
         )
         .detach();
@@ -2274,6 +2304,7 @@ impl MainWindow {
             web_path: None,
             link_join: DialogHandle::new(false),
             forward,
+            forward_more: Vec::new(),
             note_editor,
             self_note,
             flag,
@@ -3228,6 +3259,30 @@ impl MainWindow {
     /// only lets go back into the same one, since nobody else could open
     /// the quoted card.
     fn start_forward(&mut self, post: SharedString, window: &mut Window, cx: &mut Context<Self>) {
+        self.start_forward_with(post, Vec::new(), window, cx);
+    }
+
+    /// Forwards the messages picked in Select messages (#1783), oldest
+    /// first, to one place with one comment.
+    pub(super) fn start_forward_many(
+        &mut self,
+        posts: &[SharedString],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some((first, more)) = posts.split_first() {
+            self.start_forward_with(first.clone(), more.to_vec(), window, cx);
+        }
+    }
+
+    fn start_forward_with(
+        &mut self,
+        post: SharedString,
+        more: Vec<SharedString>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.forward_more = more;
         let channel = self
             .live
             .as_ref()
@@ -3284,6 +3339,7 @@ impl MainWindow {
     ) {
         let name = self.channel_name(&to, cx);
         let forward = self.forward.clone();
+        let more = std::mem::take(&mut self.forward_more);
         // After the switcher has closed and handed focus back.
         cx.spawn_in(window, async move |_, cx| {
             cx.background_executor()
@@ -3291,7 +3347,8 @@ impl MainWindow {
                 .await;
             forward
                 .update_in(cx, |view, window, cx| {
-                    view.open(post, to, name, note, window, cx)
+                    view.open(post, to, name, note, window, cx);
+                    view.set_more(more, cx);
                 })
                 .ok();
         })
@@ -3323,13 +3380,15 @@ impl MainWindow {
             })
             .unwrap_or_else(|| ("the other server".into(), "the channel".into()));
         let forward = self.forward.clone();
+        let more = std::mem::take(&mut self.forward_more);
         cx.spawn_in(window, async move |_, cx| {
             cx.background_executor()
                 .timer(std::time::Duration::from_millis(200))
                 .await;
             forward
                 .update_in(cx, |view, window, cx| {
-                    view.open_on_server(post, to, name, server, server_name, window, cx)
+                    view.open_on_server(post, to, name, server, server_name, window, cx);
+                    view.set_more(more, cx);
                 })
                 .ok();
         })

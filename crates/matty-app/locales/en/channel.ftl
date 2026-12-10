@@ -37,6 +37,7 @@ chan-pending-offline = Will send when back online
 chan-sending = Sending…
 chan-not-sent = Not sent
 chan-sent-at = { $date } at { $time }
+chan-sent-at-theirs = { $date } at { $time } ({ $theirs } for { $name })
 chan-unsupported = This message type isn't supported yet.
 chan-open-in-browser = Open in browser
 
@@ -84,6 +85,7 @@ chan-remind-custom = Custom…
 
 chan-copy-text = Copy text
 chan-copy-links = Copy links
+chan-forward-picked = Forward
 chan-copy-markdown = Copy as Markdown
 chan-copy-table = Copy table
 chan-save-code = Save code as a file…

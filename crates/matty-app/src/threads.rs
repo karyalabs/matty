@@ -138,6 +138,9 @@ pub struct ThreadsView {
     /// Only threads that mention the user: in the root, or among the
     /// unread replies (#1675).
     mentions: bool,
+    /// Leaves out threads a bot or webhook started, unless they mention
+    /// the user (#1787).
+    no_bots: bool,
     /// The signed-in user's id, for `mine`.
     my_id: SharedString,
     /// The open thread, drawn by the same view as the right pane.
@@ -203,6 +206,7 @@ impl ThreadsView {
             unread_only: false,
             mine: false,
             mentions: false,
+            no_bots: false,
             my_id: SharedString::default(),
             detail,
             scroll: gpui_kit::ScrollHandle::new(),
@@ -412,13 +416,17 @@ impl ThreadsView {
             .is_none_or(|(id, _)| row.thread.channel_id == *id)
             && (!self.mine || row.thread.root.author_id == self.my_id)
             && (!self.mentions || row.summary.unread_mentions > 0 || row.thread.root.mentions_me)
+            && (!self.no_bots
+                || !crate::right_pane::by_bot(&row.thread.root)
+                || row.summary.unread_mentions > 0
+                || row.thread.root.mentions_me)
     }
 
     /// One of the switches beside the filter field.
     fn narrow_toggle(
         &self,
         id: &'static str,
-        text: SharedString,
+        text: gpui_kit::AnyElement,
         label: SharedString,
         on: bool,
         set: fn(&mut Self, bool),
@@ -521,7 +529,7 @@ impl ThreadsView {
             .child(div().flex_1().min_w_0().child(field))
             .child(self.narrow_toggle(
                 "threads.filter.mine",
-                t!("threads-filter-mine"),
+                t!("threads-filter-mine").into_any_element(),
                 t!("threads-filter-mine-label"),
                 self.mine,
                 |this, on| this.mine = on,
@@ -529,12 +537,25 @@ impl ThreadsView {
             ))
             .child(self.narrow_toggle(
                 "threads.filter.mentions",
-                t!("threads-filter-mentions"),
+                t!("threads-filter-mentions").into_any_element(),
                 t!("threads-filter-mentions-label"),
                 self.mentions,
                 |this, on| this.mentions = on,
                 cx,
-            ));
+            ))
+            .child(
+                self.narrow_toggle(
+                    "threads.filter.no-bots",
+                    lucide(LucideIcon::BotOff)
+                        .size(theme.text(14.))
+                        .text_color(theme.colors.foreground)
+                        .into_any_element(),
+                    t!("threads-filter-no-bots-label"),
+                    self.no_bots,
+                    |this, on| this.no_bots = on,
+                    cx,
+                ),
+            );
         div()
             .flex_shrink_0()
             .px(scaled(&theme, metrics::GUTTER))
@@ -1553,7 +1574,7 @@ impl Render for ThreadsView {
         let theme = UiTheme::read(cx).clone();
         let query = self.query(cx);
         let filtering = !query.is_empty();
-        let narrowed = self.mine || self.mentions || self.channel.is_some();
+        let narrowed = self.mine || self.mentions || self.no_bots || self.channel.is_some();
         let now_ms = jiff::Timestamp::now().as_millisecond();
         self.wake_for_snoozes(now_ms, cx);
         let mut snoozed = 0;

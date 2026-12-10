@@ -352,6 +352,20 @@ impl MainWindow {
         }
     }
 
+    /// Sends what `command` makes to every signed-in server but the shown
+    /// one: "Use my status on all my servers" (#1785).
+    pub(super) fn tell_other_servers(
+        &self,
+        command: impl Fn() -> matty_sync::Command,
+        cx: &Context<Self>,
+    ) {
+        for running in &self.watches.running {
+            if !self.is_shown(running.watch.data_key(), cx) {
+                running.watch.send(command());
+            }
+        }
+    }
+
     /// Whether `data_key` names the server the window shows.
     pub(super) fn is_shown(&self, data_key: &str, cx: &Context<Self>) -> bool {
         self.settings

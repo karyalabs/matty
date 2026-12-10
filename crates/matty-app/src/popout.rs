@@ -180,6 +180,11 @@ pub enum Ask {
         channel: SharedString,
         post: SharedString,
     },
+    /// Messages picked in Select messages, to forward together (#1783).
+    ForwardMany {
+        channel: SharedString,
+        posts: Vec<SharedString>,
+    },
     Leave(SharedString),
     Archive(SharedString),
     /// Move this post's thread to another channel.
@@ -1630,6 +1635,10 @@ impl PopOutView {
                 channel: channel.clone(),
                 post: post.clone(),
             }),
+            ChannelEvent::ForwardMany(posts) => Some(Ask::ForwardMany {
+                channel: channel.clone(),
+                posts: posts.clone(),
+            }),
             ChannelEvent::MoveThread(post) => Some(Ask::MoveThread(post.clone())),
             ChannelEvent::Burn(request) => Some(Ask::Burn(request.clone())),
             ChannelEvent::Leave => Some(Ask::Leave(channel.clone())),
@@ -1725,13 +1734,30 @@ impl PopOutView {
                 files,
                 at,
                 priority,
+                weeks,
             } => {
                 let (file_ids, _) = live.take_files(files);
+                // One a week (#1784); the files go with the first only.
+                let mut times = crate::scheduled::weekly(*at, *weeks).into_iter();
+                let first = times.next().unwrap_or(*at);
+                for time in times {
+                    live.send(matty_sync::Command::Schedule(Box::new(
+                        matty_api::models::ScheduledPost {
+                            channel_id: channel_id.clone(),
+                            message: text.to_string(),
+                            scheduled_at: time,
+                            metadata: matty_api::models::ScheduledMetadata {
+                                priority: priority.clone(),
+                            },
+                            ..Default::default()
+                        },
+                    )));
+                }
                 matty_sync::Command::Schedule(Box::new(matty_api::models::ScheduledPost {
                     channel_id,
                     message: text.to_string(),
                     file_ids,
-                    scheduled_at: *at,
+                    scheduled_at: first,
                     metadata: matty_api::models::ScheduledMetadata {
                         priority: priority.clone(),
                     },

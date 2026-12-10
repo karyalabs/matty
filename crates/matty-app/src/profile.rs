@@ -202,6 +202,23 @@ pub fn local_time(zone: &str, clock: crate::settings::ClockFormat) -> Option<Str
     Some(clock.format(now.hour() as u16 * 60 + now.minute() as u16))
 }
 
+/// The clock in `zone` at `at`, when it reads differently from `viewer`'s
+/// then: a message's time "for them" (#1786). `None` for an unknown zone or
+/// one keeping the viewer's time. Their zone today, not where they were.
+pub fn their_clock(
+    zone: &str,
+    viewer: &jiff::tz::TimeZone,
+    at: jiff::Timestamp,
+    clock: crate::settings::ClockFormat,
+) -> Option<String> {
+    let zone = jiff::tz::TimeZone::get(zone).ok()?;
+    if zone.to_offset(at) == viewer.to_offset(at) {
+        return None;
+    }
+    let there = at.to_zoned(zone);
+    Some(clock.format(there.hour() as u16 * 60 + there.minute() as u16))
+}
+
 /// How far `zone`'s clock runs from the viewer's, as Mattermost's profile
 /// card words it: "5.5 hr ahead", "3 hr behind"; `None` when the two clocks
 /// agree or `zone` is unknown.
@@ -1664,6 +1681,26 @@ mod tests {
         assert_eq!(
             label(400 * 24 * 60).as_deref(),
             Some("Last online October 19, 2025")
+        );
+    }
+
+    #[test]
+    fn their_clock_shows_only_a_different_time() {
+        use crate::settings::ClockFormat;
+        let at: jiff::Timestamp = "2026-07-01T09:05:00Z".parse().unwrap();
+        let viewer = jiff::tz::TimeZone::get("Europe/London").unwrap();
+        assert_eq!(
+            their_clock("America/New_York", &viewer, at, ClockFormat::TwentyFourHour).as_deref(),
+            Some("05:05")
+        );
+        // Lisbon keeps London's summer time.
+        assert_eq!(
+            their_clock("Europe/Lisbon", &viewer, at, ClockFormat::TwentyFourHour),
+            None
+        );
+        assert_eq!(
+            their_clock("Nowhere/Else", &viewer, at, ClockFormat::TwentyFourHour),
+            None
         );
     }
 

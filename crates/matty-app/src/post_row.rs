@@ -220,6 +220,39 @@ pub(crate) struct RowParts<'a> {
     /// The widest an inline image in the text shows. An inline image is
     /// measured once, not against the column, so a narrow pane gives less.
     pub image_width: f32,
+    /// The author's time zone, for their clock in the time's tooltip
+    /// (#1786); `None` for the user's own posts or an unknown zone.
+    pub author_zone: Option<&'a str>,
+}
+
+/// "Tuesday, November 3, 2026 at 09:05", with the author's own clock
+/// after it when theirs reads differently (#1786).
+fn sent_at(post: &Post, time: &str, author_zone: Option<&str>, cx: &App) -> SharedString {
+    let theirs = author_zone
+        .filter(|_| !post.mine && post.created_ms > 0)
+        .and_then(|zone| {
+            let at = jiff::Timestamp::from_millisecond(post.created_ms).ok()?;
+            crate::profile::their_clock(
+                zone,
+                &jiff::tz::TimeZone::system(),
+                at,
+                crate::settings::ClockFormat::current(cx),
+            )
+        });
+    match theirs {
+        Some(theirs) => t!(
+            "chan-sent-at-theirs",
+            date = post.date.to_string(),
+            time = time.to_string(),
+            theirs = theirs,
+            name = post.author.to_string()
+        ),
+        None => t!(
+            "chan-sent-at",
+            date = post.date.to_string(),
+            time = time.to_string()
+        ),
+    }
 }
 
 fn element_id<H: PostHost>(id: &str, part: &str) -> gpui_kit::ElementId {
@@ -285,13 +318,7 @@ pub(crate) fn post_message<H: PostHost>(
     .copy_prefix(copy_prefix(post, cx))
     .when(
         matches!(post.status, PostStatus::Sent | PostStatus::Ephemeral) && !post.date.is_empty(),
-        |row| {
-            row.timestamp_tooltip(t!(
-                "chan-sent-at",
-                date = post.date.to_string(),
-                time = time.to_string()
-            ))
-        },
+        |row| row.timestamp_tooltip(sent_at(post, &time, parts.author_zone, cx)),
     )
     // A queued post (#195), or one waiting for a reply, keeps its header so its
     // clock shows, as does a checklist for its count (#1733).

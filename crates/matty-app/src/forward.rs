@@ -23,6 +23,9 @@ pub struct ForwardEvent {
     /// Another saved server's key, when the forward goes there as a
     /// quote (#1679).
     pub server: Option<SharedString>,
+    /// More messages picked with `post`, oldest first, each forwarded as
+    /// its own post after it (#1783).
+    pub more: Vec<SharedString>,
 }
 
 /// Where a forward goes, while the dialog asks for a comment.
@@ -34,6 +37,7 @@ struct Target {
     /// channel or conversation.
     note: Option<SharedString>,
     server: Option<SharedString>,
+    more: Vec<SharedString>,
 }
 
 /// The forward dialog's body; the window wraps it in `dialog`.
@@ -92,6 +96,7 @@ impl ForwardView {
             name,
             note,
             server: None,
+            more: Vec::new(),
         });
         self.comment
             .update(cx, |comment, cx| comment.set_value("", window, cx));
@@ -127,9 +132,21 @@ impl ForwardView {
         }
     }
 
+    /// Forwards these picked messages too, after the first (#1783).
+    pub fn set_more(&mut self, more: Vec<SharedString>, cx: &mut Context<Self>) {
+        if let Some(target) = self.target.as_mut() {
+            target.more = more;
+        }
+        cx.notify();
+    }
+
     fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(Target {
-            post, to, server, ..
+            post,
+            to,
+            server,
+            more,
+            ..
         }) = self.target.take()
         else {
             return;
@@ -141,6 +158,7 @@ impl ForwardView {
             to,
             comment,
             server,
+            more,
         });
     }
 }
@@ -166,7 +184,14 @@ impl Render for ForwardView {
         }
         let title = self.target.as_ref().map_or_else(
             || t!("forward-title-unknown"),
-            |target| t!("forward-title", name = target.name.to_string()),
+            |target| match target.more.len() {
+                0 => t!("forward-title", name = target.name.to_string()),
+                more => t!(
+                    "forward-title-many",
+                    count = more + 1,
+                    name = target.name.to_string()
+                ),
+            },
         );
         div()
             .flex()
@@ -178,7 +203,17 @@ impl Render for ForwardView {
                     self.target
                         .as_ref()
                         .and_then(|target| target.note.clone())
-                        .unwrap_or_else(|| t!("forward-description")),
+                        .unwrap_or_else(|| {
+                            if self
+                                .target
+                                .as_ref()
+                                .is_some_and(|target| !target.more.is_empty())
+                            {
+                                t!("forward-description-many")
+                            } else {
+                                t!("forward-description")
+                            }
+                        }),
                 ),
             )
             .child(Input::new(&self.comment).aria_label(t!("forward-comment")))
