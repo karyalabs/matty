@@ -341,6 +341,9 @@ pub struct SearchModel {
     /// The results' channels by their plain sidebar names, for the
     /// channel buttons (#1665).
     pub channel_names: std::collections::HashMap<SharedString, SharedString>,
+    /// The URL handles of the results' public and private channels, for
+    /// leaving one out with `-in:` (#1841).
+    pub channel_handles: std::collections::HashMap<SharedString, SharedString>,
 }
 
 /// What search's `in:` and `from:` suggest: channels as (handle, shown
@@ -6883,7 +6886,15 @@ impl RightPaneView {
             )
         })
         .when(channels.len() > 1, |body| {
-            body.child(self.channel_chips(&channels, total, narrowed.as_ref(), cx))
+            let handle = narrowed.as_ref().and_then(|id| {
+                let handle = model.channel_handles.get(id)?.clone();
+                let name = channels
+                    .iter()
+                    .find(|(channel, _, _)| channel == id)
+                    .map(|(_, name, _)| name.clone())?;
+                Some((handle, name))
+            });
+            body.child(self.channel_chips(&channels, total, narrowed.as_ref(), handle, cx))
         })
         .when(!model.results.is_empty(), |body| {
             body.child(self.with_chips(hidden_by_with, model.more, cx))
@@ -6916,6 +6927,7 @@ impl RightPaneView {
         channels: &[(SharedString, SharedString, usize)],
         total: usize,
         narrowed: Option<&SharedString>,
+        handle: Option<(SharedString, SharedString)>,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
@@ -6963,7 +6975,33 @@ impl RightPaneView {
                 cx,
             ));
         }
+        // The picked channel can be left out instead (#1841): the search
+        // runs again with `-in:` it.
+        if let Some((handle, name)) = handle {
+            row = row.child(
+                Button::new("right-pane.search.channel.leave-out")
+                    .variant(ButtonVariant::Outline)
+                    .size(ButtonSize::Sm)
+                    .label(t!("pane-search-leave-out", channel = name.to_string()))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.search_without(format!("-in:{handle}"), window, cx);
+                    })),
+            );
+        }
         row
+    }
+
+    /// Searches again with `term` added, such as `-in:random` (#1841).
+    fn search_without(&mut self, term: String, window: &mut Window, cx: &mut Context<Self>) {
+        let query = self.search.read(cx).value().trim().to_string();
+        if query.split_whitespace().any(|word| word == term) {
+            return;
+        }
+        let query = format!("{query} {term}");
+        self.search
+            .update(cx, |input, cx| input.set_value(query, window, cx));
+        self.search_channel = None;
+        self.submit_search(cx);
     }
 
     /// "With files" and "With links" (#1750): narrow the loaded results,

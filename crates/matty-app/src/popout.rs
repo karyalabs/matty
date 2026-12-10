@@ -570,6 +570,7 @@ fn searching(query: &SharedString, live: Option<&Live>) -> crate::right_pane::Se
         query: query.clone(),
         muted: Default::default(),
         channel_names: Default::default(),
+        channel_handles: Default::default(),
     }
 }
 

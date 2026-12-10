@@ -3281,6 +3281,7 @@ impl Live {
                 .collect(),
             muted: Default::default(),
             channel_names: Default::default(),
+            channel_handles: Default::default(),
         };
         self.fill_listed(&mut model.results);
         model.muted = model
@@ -3301,17 +3302,31 @@ impl Live {
                 Some((item.channel_id.clone(), name))
             })
             .collect();
+        model.channel_handles = model
+            .results
+            .iter()
+            .filter_map(|item| {
+                let channel = self.sidebar_channel_anywhere(&item.channel_id)?;
+                matches!(channel.kind.as_str(), "O" | "P")
+                    .then(|| (item.channel_id.clone(), channel.name.clone().into()))
+            })
+            .collect();
         Some(model)
     }
 
     /// A channel's name in any team's sidebar.
     fn channel_name(&self, channel_id: &str) -> Option<SharedString> {
+        self.sidebar_channel_anywhere(channel_id)
+            .map(|channel| self.sidebar_name(channel).into())
+    }
+
+    /// A channel as any team's sidebar holds it.
+    fn sidebar_channel_anywhere(&self, channel_id: &str) -> Option<&SidebarChannel> {
         self.sections
             .values()
             .flat_map(|sections| sections.iter())
             .flat_map(|section| section.channels.iter())
             .find(|channel| channel.id == channel_id)
-            .map(|channel| self.sidebar_name(channel).into())
     }
 
     /// Why `channel_id` takes no new posts, as the note that stands in for
