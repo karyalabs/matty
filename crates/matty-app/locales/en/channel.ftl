@@ -241,6 +241,13 @@ chan-created-private = Private channel created on { $date }.
 chan-intro-notifications = Notification preferences
 chan-new-messages = New messages
 chan-new-messages-since = New messages · { $count } since { $time }
+# With who wrote them, most recent first (#1881).
+chan-new-messages-from-one = New messages · { $count } since { $time } from { $first }
+chan-new-messages-from-two = New messages · { $count } since { $time } from { $first } and { $second }
+chan-new-messages-from-more = New messages · { $count } since { $time } from { $first }, { $second } and { $others ->
+    [one] 1 other
+   *[other] { $others } others
+}
 chan-download = Download
 # In a file's menu on a message with several files: downloads them all.
 chan-download-all = Download all { $count } files

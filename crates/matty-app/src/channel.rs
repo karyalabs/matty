@@ -330,7 +330,7 @@ fn unread_from(posts: &[Post], first: usize) -> usize {
 /// The "New messages" line's words: how many, and since when, as
 /// "New messages · 12 since 09:05" (#1843). With newer pages not loaded
 /// yet, the count says "12+".
-fn new_messages_label(channel: &ChannelModel, at_end: bool, cx: &App) -> SharedString {
+fn new_messages_label(channel: &ChannelModel, at_end: bool, names: bool, cx: &App) -> SharedString {
     let Some(first) = channel.first_unread else {
         return t!("chan-new-messages");
     };
@@ -341,15 +341,68 @@ fn new_messages_label(channel: &ChannelModel, at_end: bool, cx: &App) -> SharedS
     if count == 0 {
         return t!("chan-new-messages");
     }
-    t!(
-        "chan-new-messages-since",
-        count = if at_end {
-            count.to_string()
-        } else {
-            format!("{count}+")
-        },
-        time = ClockFormat::current(cx).format(post.time)
-    )
+    let count = if at_end {
+        count.to_string()
+    } else {
+        format!("{count}+")
+    };
+    let time = ClockFormat::current(cx).format(post.time);
+    // Who wrote them, most recent first (#1881).
+    let shown = if names { 2 } else { 0 };
+    let (names, others) = unread_authors(&channel.posts, first, shown, |author| {
+        crate::hidden_users::hidden(author, cx)
+    });
+    match names.as_slice() {
+        [first] => t!(
+            "chan-new-messages-from-one",
+            count = count,
+            time = time,
+            first = first.to_string()
+        ),
+        [first, second] if others == 0 => t!(
+            "chan-new-messages-from-two",
+            count = count,
+            time = time,
+            first = first.to_string(),
+            second = second.to_string()
+        ),
+        [first, second] => t!(
+            "chan-new-messages-from-more",
+            count = count,
+            time = time,
+            first = first.to_string(),
+            second = second.to_string(),
+            others = others
+        ),
+        _ => t!("chan-new-messages-since", count = count, time = time),
+    }
+}
+
+/// The people who wrote from the first unread on, most recent first: up
+/// to `shown` names and how many more (#1881). The user's own messages,
+/// system messages and the people they hid don't count.
+fn unread_authors(
+    posts: &[Post],
+    first: usize,
+    shown: usize,
+    hidden: impl Fn(&str) -> bool,
+) -> (Vec<SharedString>, usize) {
+    let mut authors: Vec<(&SharedString, &SharedString)> = Vec::new();
+    for post in posts.iter().skip(first).rev() {
+        if post.mine || matches!(post.kind, PostKind::System { .. }) || hidden(&post.author_id) {
+            continue;
+        }
+        if !authors.iter().any(|(id, _)| **id == post.author_id) {
+            authors.push((&post.author_id, &post.author));
+        }
+    }
+    let others = authors.len().saturating_sub(shown);
+    let names = authors
+        .into_iter()
+        .take(shown)
+        .map(|(_, name)| name.clone())
+        .collect();
+    (names, others)
 }
 
 /// The row that shows `post` in `rows`.
@@ -11023,7 +11076,9 @@ impl ChannelView {
         let profiles = self.profile_index.clone();
         let view = cx.entity();
         let centered = centered_width(cx);
-        let new_messages = new_messages_label(&channel, self.history.at_end, cx);
+        // A narrow column keeps the line to one row: no names (#1881).
+        let names = !matches!(self.list_width.get(), width if width > 0. && width < 640.);
+        let new_messages = new_messages_label(&channel, self.history.at_end, names, cx);
         MessageList::new("channel.transcript", &self.list, move |index, _, cx| {
             centered_row(
                 centered,
@@ -13951,6 +14006,35 @@ mod tests {
         assert_eq!(unread_from(&posts, 1), 2);
         assert_eq!(unread_from(&posts, 4), 1);
         assert_eq!(unread_from(&posts, 9), 0);
+    }
+
+    #[test]
+    fn the_new_messages_line_names_who_wrote_most_recent_first() {
+        let by = |id: &str, author: &str| Post {
+            author_id: author.to_string().into(),
+            author: author.to_string().into(),
+            ..post(id, "Today")
+        };
+        let posts = vec![
+            by("old", "zed"),
+            by("a", "ana"),
+            by("b", "raj"),
+            Post {
+                mine: true,
+                ..by("c", "me")
+            },
+            by("d", "ana"),
+            by("e", "lee"),
+            by("f", "kim"),
+        ];
+        let none = |_: &str| false;
+        let (names, others) = unread_authors(&posts, 1, 2, none);
+        assert_eq!(names, vec!["kim", "lee"]);
+        assert_eq!(others, 2);
+        let (names, others) = unread_authors(&posts, 1, 2, |author| author == "kim");
+        assert_eq!(names, vec!["lee", "ana"]);
+        assert_eq!(others, 1);
+        assert_eq!(unread_authors(&posts, 6, 2, none), (vec!["kim".into()], 0));
     }
 
     #[test]
