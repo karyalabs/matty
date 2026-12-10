@@ -269,6 +269,42 @@ async fn an_edit_before_its_post_counts_once_and_keeps_the_edit() {
     assert_eq!(unreads(&store, "c1", UnreadMode::AllPosts), (1, 0));
 }
 
+/// #1904: pinning, unpinning and deleting a pinned post move the
+/// header's pinned count; an edit that leaves the pin alone doesn't.
+#[tokio::test]
+async fn pins_move_the_pinned_count() {
+    let original = post("p2", "c1", "", "u2", 20);
+    let pinned = Post {
+        is_pinned: true,
+        update_at: 21,
+        ..original.clone()
+    };
+    let reworded = Post {
+        message: "edited".into(),
+        update_at: 22,
+        ..pinned.clone()
+    };
+    let deleted = Post {
+        delete_at: 23,
+        ..reworded.clone()
+    };
+    let (seen, _store, _dir) = run(vec![
+        posted(original, &[]),
+        event(WsEvent::PostEdited(Box::new(pinned))),
+        event(WsEvent::PostEdited(Box::new(reworded))),
+        event(WsEvent::PostDeleted(Box::new(deleted))),
+    ])
+    .await;
+    let moves: Vec<i64> = seen
+        .iter()
+        .filter_map(|c| match c {
+            ChangeSet::PinCount { channel_id, delta } if channel_id == "c1" => Some(*delta),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(moves, [1, -1]);
+}
+
 #[tokio::test]
 async fn edits_and_deletes_change_the_window() {
     let edited = Post {

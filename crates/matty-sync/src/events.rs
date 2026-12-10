@@ -87,11 +87,16 @@ pub(crate) fn apply(
             dirty.direct.push(ChangeSet::Ephemeral(Arc::from(post)));
         }
         WsEvent::PostEdited(post) => {
-            let known = posts::post(conn, &post.id)?.is_some();
-            if !known {
+            let Some(stored) = posts::post(conn, &post.id)? else {
                 // The edit outran `posted`: count it now, so the late
                 // `posted` is a no-op and nothing counts twice.
                 return new_post(conn, &post, me, false, dirty, fetches);
+            };
+            if stored.is_pinned != post.is_pinned {
+                dirty.direct.push(ChangeSet::PinCount {
+                    channel_id: post.channel_id.clone(),
+                    delta: if post.is_pinned { 1 } else { -1 },
+                });
             }
             posts::insert_posts(conn, std::slice::from_ref(&*post))?;
             touch_posts(&post, dirty);
@@ -106,6 +111,12 @@ pub(crate) fn apply(
                 return Ok(());
             };
             posts::mark_deleted(conn, &post.id, post.delete_at)?;
+            if stored.is_pinned && stored.delete_at == 0 {
+                dirty.direct.push(ChangeSet::PinCount {
+                    channel_id: stored.channel_id.clone(),
+                    delta: -1,
+                });
+            }
             if !stored.root_id.is_empty() {
                 posts::add_replies(conn, &stored.root_id, -1)?;
             }
