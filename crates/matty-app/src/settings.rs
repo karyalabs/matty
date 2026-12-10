@@ -606,6 +606,9 @@ pub struct Settings {
     pub category_rules: Vec<CategoryRule>,
     /// The user's own lists of people to mention at once (#1693).
     pub mention_lists: Vec<MentionList>,
+    /// A built-in style for one saved server, by its data key, over the
+    /// style chosen for every server (#1694).
+    pub server_styles: std::collections::BTreeMap<String, String>,
     /// Channels the rules have filed, oldest first, so a channel the user
     /// moves back is left where they put it (#1682).
     pub category_ruled: Vec<String>,
@@ -828,6 +831,7 @@ impl Default for Settings {
             link_rules: Vec::new(),
             category_rules: Vec::new(),
             mention_lists: Vec::new(),
+            server_styles: std::collections::BTreeMap::new(),
             category_ruled: Vec::new(),
             preview_muted_sites: Vec::new(),
             nudges: Vec::new(),
@@ -1108,6 +1112,7 @@ impl Settings {
         self.keywords_ignored = from.keywords_ignored.clone();
         self.integrations_hidden = from.integrations_hidden.clone();
         self.reply_pins = from.reply_pins.clone();
+        self.server_styles = from.server_styles.clone();
         self.category_ruled = from.category_ruled.clone();
         self.waiting_dismissed = from.waiting_dismissed.clone();
         self.preview_choices = from.preview_choices.clone();

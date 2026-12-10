@@ -4597,6 +4597,14 @@ impl MainWindow {
         } else {
             style = style.note(t!("prefs-this-computer"));
         }
+        // The server shown has a style of its own (#1694): what is chosen
+        // here shows on the other servers.
+        if let Some(preset) = settings.server_style() {
+            style = style.note(t!(
+                "prefs-style-server-own",
+                name = super::style_library::preset_name(preset).to_string()
+            ));
+        }
         let editor = super::style_editor::editor(&store, cx);
         // The accent as a hex color (#855): it shows the accent, and takes
         // a typed or pasted one, such as a brand color.
@@ -5087,7 +5095,14 @@ impl MainWindow {
             .read(cx)
             .get()
             .server_paused(key, jiff::Timestamp::now().as_millisecond());
-        let built = (index, count, shown, paused);
+        let style = self
+            .settings
+            .read(cx)
+            .get()
+            .server_styles
+            .get(key.as_ref())
+            .cloned();
+        let built = (index, count, shown, paused, style.clone());
         if let Some((menu, at)) = selects.server_menus.get(key)
             && *at == built
         {
@@ -5163,6 +5178,50 @@ impl MainWindow {
                     .on_click(pause(Some(i64::MAX))),
             );
         }
+        // A look of its own (#1694), so it is clear which server is shown.
+        let set_style = |preset: Option<crate::style::Preset>| {
+            let (main, key) = (cx.entity().downgrade(), key.to_string());
+            move |_: &gpui_kit::ClickEvent, _: &mut Window, cx: &mut App| {
+                main.update(cx, |this, cx| {
+                    let key = key.clone();
+                    this.settings.update(cx, |store, cx| {
+                        store.update(cx, |s| match preset {
+                            Some(preset) => {
+                                s.server_styles.insert(key, preset.id().to_owned());
+                            }
+                            None => {
+                                s.server_styles.remove(&key);
+                            }
+                        })
+                    });
+                })
+                .ok();
+            }
+        };
+        let mut looks = vec![
+            MenuItem::new(
+                "preferences.server.style.same",
+                t!("prefs-server-style-same"),
+            )
+            .checked(style.is_none())
+            .on_click(set_style(None)),
+            MenuItem::separator(),
+        ];
+        looks.extend(crate::style::Preset::ALL.into_iter().map(|preset| {
+            MenuItem::new(
+                gpui_kit::ElementId::Name(
+                    format!("preferences.server.style.{}", preset.id()).into(),
+                ),
+                super::style_library::preset_name(preset),
+            )
+            .checked(style.as_deref() == Some(preset.id()))
+            .on_click(set_style(Some(preset)))
+        }));
+        items.push(MenuItem::separator());
+        items.push(
+            MenuItem::submenu("preferences.server.style", t!("prefs-server-style"), looks)
+                .icon(LucideIcon::Palette),
+        );
         items.push(MenuItem::separator());
         let (id, label) = if shown {
             ("preferences.server.sign-out", t!("prefs-server-sign-out"))

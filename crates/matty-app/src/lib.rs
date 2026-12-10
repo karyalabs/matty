@@ -932,9 +932,11 @@ pub(crate) fn apply_theme(window: &Window, cx: &mut App) {
         theme.fonts.mono = chosen.mono;
         UiTheme::set(cx, theme);
     }
-    // The account's Mattermost theme, when chosen and known (#214), sets
-    // light or dark itself.
-    if settings.theme_source == ThemeSource::Mattermost
+    // A server with a style of its own (#1694) shows in it, light or
+    // dark as chosen, whatever every other server shows.
+    if let Some(preset) = settings.server_style() {
+        style::install_style(&preset.style(), mode, cx);
+    } else if settings.theme_source == ThemeSource::Mattermost
         && let Some(imported) = mattermost_theme::shown(&settings, cx)
     {
         let (theme, palette) = imported.ui();
