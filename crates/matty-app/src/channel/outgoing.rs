@@ -679,6 +679,7 @@ impl ChannelView {
             .as_ref()
             .filter(|text| !mentions_channel_wide(text))
             .and_then(|text| groups_to_ask_about(text, crate::user_groups::UserGroups::read(cx)));
+        let asks_groups = groups.is_some();
         let (title, description) = match groups {
             Some((names, people)) => (
                 t!(
@@ -707,9 +708,31 @@ impl ChannelView {
                 t!("chan-wide-description", count = members),
             ),
         };
+        // Who won't see it soon (#1808): counted among loaded members.
+        let away = self
+            .model
+            .as_ref()
+            .filter(|_| !asks_groups)
+            .and_then(|channel| {
+                let out = channel
+                    .profiles
+                    .iter()
+                    .filter(|profile| {
+                        !profile.own && profile.presence == crate::sidebar::Presence::OutOfOffice
+                    })
+                    .count();
+                (out > 0).then(|| {
+                    if channel.profiles.len() < channel.members {
+                        t!("chan-wide-ooo-at-least", count = out)
+                    } else {
+                        t!("chan-wide-ooo", count = out)
+                    }
+                })
+            });
         let popup = dialog_popup("channel.wide.popup", t!("chan-wide-label"), cx)
             .child(dialog_title("channel.wide.title", cx).child(title))
             .child(dialog_description("channel.wide.description", cx).child(description))
+            .children(away.map(|away| dialog_description("channel.wide.away", cx).child(away)))
             .child(
                 div()
                     .flex()
