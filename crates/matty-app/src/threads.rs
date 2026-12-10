@@ -11,7 +11,7 @@ use gpui_kit::{
 };
 
 use crate::channel::ReplySummary;
-use crate::right_pane::{RightPaneContent, RightPaneView, ThreadModel};
+use crate::right_pane::{RightPaneContent, RightPaneEvent, RightPaneView, ThreadModel};
 use crate::settings::{ClockFormat, SettingsChanged, SettingsStore};
 use crate::style::{self, TypeStyleExt as _, metrics, scaled};
 use crate::t;
@@ -132,6 +132,9 @@ pub struct ThreadsView {
     chrome: crate::chrome::PaneChrome,
     model: ThreadsModel,
     selected: Option<SharedString>,
+    /// The open thread was marked unread from inside it (#1869): keep it
+    /// unread while it stays open, until the user picks it again.
+    left_unread: bool,
     unread_only: bool,
     /// Only threads the user started (#1675).
     mine: bool,
@@ -191,6 +194,12 @@ impl ThreadsView {
         )
         .detach();
         let detail = cx.new(|cx| RightPaneView::new(me, window, cx));
+        cx.subscribe(&detail, |this, _, event: &RightPaneEvent, _| {
+            if matches!(event, RightPaneEvent::MarkUnread(_)) {
+                this.left_unread = true;
+            }
+        })
+        .detach();
         let filter =
             cx.new(|cx| InputState::new(window, cx).placeholder(t!("threads-filter-placeholder")));
         cx.subscribe(&filter, |_, _, event: &InputEvent, cx| {
@@ -203,6 +212,7 @@ impl ThreadsView {
             chrome: Default::default(),
             model: ThreadsModel::default(),
             selected: None,
+            left_unread: false,
             unread_only: false,
             mine: false,
             mentions: false,
@@ -277,6 +287,9 @@ impl ThreadsView {
 
     fn select(&mut self, id: Option<SharedString>, cx: &mut Context<Self>) {
         let changed = self.selected != id;
+        if changed {
+            self.left_unread = false;
+        }
         self.selected = id.clone();
         let row = id.and_then(|id| self.model.threads.iter_mut().find(|row| *row.id() == id));
         let Some(row) = row else {
@@ -285,9 +298,12 @@ impl ThreadsView {
             cx.notify();
             return;
         };
-        // Opening a thread reads its replies.
-        let unread = row.summary.unread();
-        row.summary.mark_read();
+        // Opening a thread reads its replies, unless the user just marked
+        // it unread from inside (#1869).
+        let unread = row.summary.unread() && !self.left_unread;
+        if unread {
+            row.summary.mark_read();
+        }
         let root = row.id().clone();
         if changed {
             let content = Some(RightPaneContent::Thread(Box::new(row.thread.clone())));
@@ -1221,7 +1237,10 @@ impl ThreadsView {
                     }
                 }),
             )
-            .on_click(cx.listener(move |this, _, _, cx| this.select(Some(id.clone()), cx)))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.left_unread = false;
+                this.select(Some(id.clone()), cx)
+            }))
             .child(
                 div()
                     .absolute()
