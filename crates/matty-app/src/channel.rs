@@ -7,6 +7,7 @@ pub(crate) mod format_bar;
 mod jump_date;
 pub(crate) mod links_dialog;
 pub(crate) mod outgoing;
+mod tick_tasks;
 pub(crate) use outgoing::{
     CheckTexts, check_dialog, mentions_attachment, mentions_secret, repeats_recent, substituted,
     substitution,
@@ -159,46 +160,9 @@ pub fn task_progress(body: &str) -> Option<(usize, usize)> {
     if !body.contains("[ ]") && !body.contains("[x]") && !body.contains("[X]") {
         return None;
     }
-    let (mut done, mut total, mut fence) = (0, 0, None::<&str>);
-    for line in body.lines() {
-        let line = line.trim_start();
-        if let Some(open) = fence {
-            if line.starts_with(open) {
-                fence = None;
-            }
-            continue;
-        }
-        if line.starts_with("```") || line.starts_with("~~~") {
-            fence = Some(&line[..3]);
-            continue;
-        }
-        let item = line
-            .strip_prefix("- ")
-            .or_else(|| line.strip_prefix("* "))
-            .or_else(|| line.strip_prefix("+ "))
-            .or_else(|| {
-                let rest = line.trim_start_matches(|c: char| c.is_ascii_digit());
-                (rest.len() < line.len())
-                    .then(|| rest.strip_prefix(". ").or_else(|| rest.strip_prefix(") ")))
-                    .flatten()
-            });
-        let Some(item) = item.map(str::trim_start) else {
-            continue;
-        };
-        let ticked = if item.starts_with("[ ]") {
-            false
-        } else if item.starts_with("[x]") || item.starts_with("[X]") {
-            true
-        } else {
-            continue;
-        };
-        if !item[3..].is_empty() && !item[3..].starts_with(' ') {
-            continue;
-        }
-        total += 1;
-        done += usize::from(ticked);
-    }
-    (total > 0).then_some((done, total))
+    let tasks = tick_tasks::tasks(body);
+    let done = tasks.iter().filter(|task| task.ticked).count();
+    (!tasks.is_empty()).then_some((done, tasks.len()))
 }
 
 /// "3 of 5 done" in a message's header, for its checklist (#1733).
@@ -2787,6 +2751,9 @@ pub struct ChannelView {
     /// Confirmations for archiving the channel and making it private.
     archive: DialogHandle,
     convert: DialogHandle,
+    /// "Tick tasks" on the user's own checklist (#1734).
+    tick: DialogHandle,
+    ticking: Option<tick_tasks::Ticking>,
     /// The name menu's commands, for the command palette to list.
     commands: Vec<ChannelCommand>,
     /// The full emoji picker, in a popover on the composer's emoji button.
@@ -3593,6 +3560,8 @@ impl ChannelView {
             archive: DialogHandle::new(false),
             commands: Vec::new(),
             convert: DialogHandle::new(false),
+            tick: DialogHandle::new(false),
+            ticking: None,
             picker,
             gifs,
             picker_open: false,
@@ -7430,6 +7399,14 @@ impl ChannelView {
                 Box::new(move |this, window, cx| this.start_edit(edit_id.clone(), window, cx)),
             ));
         }
+        if Self::can_tick(post, cx) {
+            let tick_id = id.clone();
+            items.push(act(
+                "tick-tasks",
+                t!("chan-tick-tasks"),
+                Box::new(move |this, window, cx| this.start_ticking(tick_id.clone(), window, cx)),
+            ));
+        }
         items.extend(copy_items);
         if quotable(post) {
             let quote = QuoteCopy::new(post, cx);
@@ -11062,6 +11039,7 @@ impl Render for ChannelView {
             })
             .child(self.persistent_dialog(window, cx))
             .child(self.archive_dialog(window, cx))
+            .child(self.tick_dialog(window, cx))
             .child(self.convert_dialog(window, cx))
             .child(self.lightbox(window, cx))
             .child(self.schedule_dialog.clone())

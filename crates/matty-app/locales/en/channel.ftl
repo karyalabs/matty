@@ -20,6 +20,10 @@ chan-reaction-click-remove = (click to remove)
 
 chan-only-you = Only visible to you
 chan-pinned = Pinned
+chan-tick-tasks = Tick tasks…
+chan-tick-tasks-title = Tick tasks
+chan-tick-tasks-description = Saving edits your message, so everyone sees the new ticks.
+chan-tick-tasks-save = Save
 chan-tasks-done = { $done } of { $total } done
 chan-saved = Saved
 chan-edited = Edited
