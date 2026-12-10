@@ -901,6 +901,11 @@ pub struct Settings {
     /// Channels where a message waits for "Send here?" before it goes,
     /// by channel id (#1669).
     pub guarded_channels: Vec<String>,
+    /// Asks before each message in a channel with guests or shared with
+    /// another organization (#1812).
+    pub guard_outside: bool,
+    /// Channels where the user turned that question off (#1812).
+    pub unguarded_channels: Vec<String>,
     /// Channels where the user's keywords don't notify, by channel id
     /// (#1672).
     pub keywords_ignored: Vec<String>,
@@ -1084,6 +1089,8 @@ impl Default for Settings {
             pinned_searches: Vec::new(),
             hidden_posts: Vec::new(),
             guarded_channels: Vec::new(),
+            guard_outside: false,
+            unguarded_channels: Vec::new(),
             keywords_ignored: Vec::new(),
             integrations_hidden: Vec::new(),
             activity_hidden: Vec::new(),
@@ -1205,11 +1212,25 @@ impl Settings {
         self.guarded_channels.iter().any(|id| id == channel_id)
     }
 
-    /// Asks before sending to `channel_id`, or stops asking.
+    /// Whether a message to `channel_id` asks before it goes, counting
+    /// the rule for channels others can read (#1812): `outside` when
+    /// it has guests or is shared with another organization.
+    pub fn guards_in(&self, channel_id: &str, outside: bool) -> bool {
+        self.guards(channel_id)
+            || (self.guard_outside
+                && outside
+                && !self.unguarded_channels.iter().any(|id| id == channel_id))
+    }
+
+    /// Asks before sending to `channel_id`, or stops asking; stopping
+    /// also overrides the rule for channels others can read (#1812).
     pub fn guard_channel(&mut self, channel_id: &str, guard: bool) {
         self.guarded_channels.retain(|id| id != channel_id);
+        self.unguarded_channels.retain(|id| id != channel_id);
         if guard {
             self.guarded_channels.push(channel_id.to_owned());
+        } else {
+            self.unguarded_channels.push(channel_id.to_owned());
         }
     }
 
@@ -1426,6 +1447,8 @@ impl Settings {
         self.pinned_searches = from.pinned_searches.clone();
         self.hidden_posts = from.hidden_posts.clone();
         self.guarded_channels = from.guarded_channels.clone();
+        self.guard_outside = from.guard_outside;
+        self.unguarded_channels = from.unguarded_channels.clone();
         self.keywords_ignored = from.keywords_ignored.clone();
         self.integrations_hidden = from.integrations_hidden.clone();
         self.activity_hidden = from.activity_hidden.clone();
@@ -2106,6 +2129,20 @@ mod tests {
         assert_eq!(settings.guarded_channels.len(), 1);
         settings.guard_channel("c1", false);
         assert!(!settings.guards("c1"));
+    }
+
+    #[test]
+    fn channels_others_read_ask_unless_turned_off_there() {
+        let mut settings = Settings::default();
+        assert!(!settings.guards_in("guests", true));
+        settings.guard_outside = true;
+        assert!(settings.guards_in("guests", true));
+        assert!(!settings.guards_in("inside", false));
+        settings.guard_channel("guests", false);
+        assert!(!settings.guards_in("guests", true));
+        settings.guard_channel("guests", true);
+        assert!(settings.guards_in("guests", true));
+        assert!(settings.unguarded_channels.is_empty());
     }
 
     #[test]

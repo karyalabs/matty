@@ -2649,6 +2649,16 @@ impl MainWindow {
                     )),
             )
             .row(
+                Row::new("preferences.guard-outside", t!("prefs-guard-outside"))
+                    .description(t!("prefs-guard-outside-detail"))
+                    .control(self.local_switch(
+                        "preferences.guard-outside.switch",
+                        t!("prefs-guard-outside"),
+                        settings.guard_outside,
+                        |s, v| s.guard_outside = v,
+                    )),
+            )
+            .row(
                 Row::new("preferences.format-bar", t!("prefs-format-bar"))
                     .description(t!("prefs-format-bar-detail"))
                     .control(self.local_switch(

@@ -563,6 +563,11 @@ chan-secret-description = Your message looks like it holds a private key or acce
 chan-guard-title = Send to { $channel }?
 chan-guard-description = You asked to check each message before it goes to { $channel }.
 chan-guard-send = Send
+chan-guard-guests = { $count ->
+        [one] { $channel } has a guest, who will read this too.
+       *[other] { $channel } has { $count } guests, who will read this too.
+    }
+chan-guard-shared = { $channel } is shared with another organization, whose members will read this too.
 chan-menu-guard-on = Ask before I send here
 chan-menu-guard-off = Stop asking before I send here
 chan-menu-integrations-hide = Hide bot and integration posts
