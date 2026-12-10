@@ -1350,6 +1350,10 @@ pub struct RightPaneView {
     leave: DialogHandle,
     /// Asks before a link whose text names another site opens (#1644).
     link_check: crate::link_check::LinkCheck,
+    /// "Between…" under the search field (#1872), and the query it adds
+    /// its dates to.
+    between: Entity<crate::search_between::SearchBetween>,
+    between_query: SharedString,
     /// "View source": the dialog, and the text it shows.
     source: DialogHandle,
     source_body: Option<SharedString>,
@@ -1978,6 +1982,16 @@ impl RightPaneView {
     }
 
     pub fn new(me: impl Into<SharedString>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let between = cx.new(crate::search_between::SearchBetween::new);
+        cx.subscribe(
+            &between,
+            |this: &mut Self, _, event: &crate::search_between::SearchBetweenEvent, cx| {
+                let terms = crate::search_between::between_terms(event.from, event.to);
+                let query = with_date(&this.between_query, &terms);
+                cx.emit(RightPaneEvent::Search(query.into()));
+            },
+        )
+        .detach();
         // Hiding someone, or showing one of their posts, changes rows'
         // heights (#1490).
         cx.observe_global::<crate::hidden_users::HiddenUsers>(|this, cx| {
@@ -2383,6 +2397,8 @@ impl RightPaneView {
             lightbox_items: Vec::new(),
             leave: DialogHandle::new(false),
             link_check: Default::default(),
+            between,
+            between_query: SharedString::default(),
             source: DialogHandle::new(false),
             source_body: None,
             source_wide: false,
@@ -8837,8 +8853,11 @@ impl RightPaneView {
     ) -> impl IntoElement + use<> {
         let first = crate::settings::WeekStart::current(cx).first_day();
         let theme = UiTheme::read(cx);
-        div().flex().flex_wrap().gap(theme.space(1.5)).children(
-            DatePreset::ALL.into_iter().filter_map(|preset| {
+        div()
+            .flex()
+            .flex_wrap()
+            .gap(theme.space(1.5))
+            .children(DatePreset::ALL.into_iter().filter_map(|preset| {
                 let term = preset.term(today, first)?;
                 let on = query.split_whitespace().any(|word| word == term);
                 let run = with_date(query, &term);
@@ -8858,8 +8877,27 @@ impl RightPaneView {
                         cx.emit(RightPaneEvent::Search(run.clone().into()))
                     })),
                 )
-            }),
-        )
+            }))
+            .child({
+                let words: Vec<&str> = query.split_whitespace().collect();
+                let on = words.iter().any(|word| word.starts_with("after:"))
+                    && words.iter().any(|word| word.starts_with("before:"));
+                let query = query.clone();
+                Button::new("right-pane.search.date.between")
+                    .variant(if on {
+                        ButtonVariant::Secondary
+                    } else {
+                        ButtonVariant::Outline
+                    })
+                    .size(ButtonSize::Sm)
+                    .label(t!("search-between"))
+                    .aria_label(t!("search-between-title"))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.between_query = query.clone();
+                        this.between
+                            .update(cx, |between, cx| between.open(window, cx));
+                    }))
+            })
     }
 
     /// This team or All teams, as the web app's search offers someone on
@@ -10738,6 +10776,7 @@ impl Render for RightPaneView {
         }
         let theme = UiTheme::read(cx).clone();
         let root = div()
+            .child(self.between.clone())
             .child(self.lightbox(window, cx))
             .child(self.leave_dialog(window, cx))
             .child(self.link_check.dialog(

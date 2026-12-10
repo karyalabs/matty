@@ -85,6 +85,7 @@ pub mod right_pane;
 pub mod saved_done;
 pub mod saved_replies;
 pub mod scheduled;
+pub mod search_between;
 pub mod secrets;
 pub mod security;
 pub mod self_note;
