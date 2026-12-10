@@ -9,6 +9,7 @@ switcher-group-recent-searches = Recent searches
 switcher-group-recent-threads = Recent threads
 switcher-group-closed = Recently closed
 switcher-move-draft-placeholder = Move the draft to a channel or person…
+switcher-also-send-placeholder = Also send to a channel or person…
 switcher-open-link = Open link
 switcher-group-link = Link
 switcher-search-messages = Search messages for “{ $query }”

@@ -1009,6 +1009,7 @@ impl ChannelView {
                         this.send_and_remind_items(false, cx),
                     ));
                     items.extend(this.send_online_item(cx));
+                    items.extend(this.also_send_item(cx));
                     this.open_menu(items, at, window, cx)
                 })
                 .ok();
@@ -1258,6 +1259,24 @@ impl ChannelView {
                 view.update(cx, |this, cx| this.hold_for_online(window, cx))
                     .ok();
             }),
+        )
+    }
+
+    /// "Send here and to…" (#1737) for the send menus.
+    pub(super) fn also_send_item(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> Option<crate::ui::menu::MenuItem> {
+        if self.burn {
+            return None;
+        }
+        let pick = cx.entity().downgrade();
+        Some(
+            crate::ui::menu::MenuItem::new("composer.also-send", crate::t!("chan-also-send"))
+                .on_click(move |_, _, cx| {
+                    pick.update(cx, |_, cx| cx.emit(ChannelEvent::PickAlsoSend))
+                        .ok();
+                }),
         )
     }
 

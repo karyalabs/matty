@@ -88,6 +88,13 @@ pub enum SwitcherEvent {
     /// The user picked a direct message closed this session, by the
     /// other person's id (#1736).
     Reopen(SharedString),
+    /// The user picked where the message being sent in `from` also goes
+    /// (#1737).
+    AlsoSend {
+        from: SharedString,
+        channel: SharedString,
+        name: SharedString,
+    },
     /// The user picked a recent thread (#1636).
     OpenThread {
         channel: SharedString,
@@ -227,6 +234,8 @@ enum Pick {
     },
     /// Where to move the draft now in this channel.
     MoveDraft(SharedString),
+    /// Where the message being sent in this channel also goes (#1737).
+    AlsoSend(SharedString),
 }
 
 pub struct Switcher {
@@ -342,6 +351,20 @@ impl Switcher {
                 return Some(SwitcherEvent::MoveThread {
                     post,
                     channel: value.clone(),
+                });
+            }
+            Some(Pick::AlsoSend(from)) => {
+                let name = self
+                    .model
+                    .categories
+                    .iter()
+                    .flat_map(|category| category.rows.iter())
+                    .find(|row| row.id == *value)
+                    .map(|row| row.real_name.clone().unwrap_or(row.name.clone()))?;
+                return Some(SwitcherEvent::AlsoSend {
+                    from,
+                    channel: value.clone(),
+                    name,
                 });
             }
             Some(Pick::MoveDraft(from)) => {
@@ -484,6 +507,12 @@ impl Switcher {
             Some(Pick::AddTo(_)) => only_channels(&self.model, &mut items),
             Some(Pick::MoveThread { from, .. } | Pick::MoveDraft(from)) => {
                 items.retain(|item| item.value != *from)
+            }
+            // Channels that ask before a send stay out: the copy goes
+            // without asking (#1737).
+            Some(Pick::AlsoSend(from)) => {
+                let settings = crate::settings::SettingsStore::global(cx).read(cx).get();
+                items.retain(|item| item.value != *from && !settings.guards(&item.value))
             }
             _ => {}
         }
@@ -710,6 +739,22 @@ impl Switcher {
         self.refresh(cx);
         self.command.update(cx, |state, cx| {
             state.set_placeholder(t!("switcher-move-placeholder"), window, cx)
+        });
+        self.open(window, cx);
+    }
+
+    /// Opens the switcher to pick where the message being sent in `from`
+    /// also goes (#1737).
+    pub fn open_also_send(
+        &mut self,
+        from: SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.forwarding = Some(Pick::AlsoSend(from));
+        self.refresh(cx);
+        self.command.update(cx, |state, cx| {
+            state.set_placeholder(t!("switcher-also-send-placeholder"), window, cx)
         });
         self.open(window, cx);
     }

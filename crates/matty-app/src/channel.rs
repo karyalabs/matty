@@ -2259,6 +2259,17 @@ pub enum ChannelEvent {
         /// Remind the user at this time (ms) if no one replies (#1601).
         remind: Option<i64>,
     },
+    /// "Send here and to…" (#1737): the message just sent here goes to
+    /// `channel` too, as text; `files` says whether it had files, which
+    /// stay here.
+    AlsoSend {
+        channel: SharedString,
+        name: SharedString,
+        text: SharedString,
+        files: bool,
+    },
+    /// "Send here and to…" was chosen: the window asks where (#1737).
+    PickAlsoSend,
     /// The user scheduled the composer's text and these uploads for `at`
     /// (ms since the epoch) (#220); the composer is already clear.
     Schedule {
@@ -2744,6 +2755,11 @@ pub struct ChannelView {
     /// checks, and given to the message that goes.
     remind_next: Option<i64>,
     remind_send: Option<i64>,
+    /// "Send here and to…" (#1737): the other channel, by id and name,
+    /// for the next send, taken and kept through its checks as with
+    /// `remind_next`.
+    also_next: Option<(SharedString, SharedString)>,
+    also_send: Option<(SharedString, SharedString)>,
     /// Checks persistent notifications before an urgent post goes, as the
     /// web app does; `held_send` holds the message meanwhile.
     persistent: DialogHandle,
@@ -3554,6 +3570,8 @@ impl ChannelView {
             reply_editor,
             held_send: None,
             remind_next: None,
+            also_next: None,
+            also_send: None,
             remind_send: None,
             persistent: DialogHandle::new(false),
             persistent_ask: None,
@@ -5736,6 +5754,7 @@ impl ChannelView {
     /// outbox). Blank text and text over the limit stay in the composer.
     fn send(&mut self, text: SharedString, window: &mut Window, cx: &mut Context<Self>) {
         self.remind_send = self.remind_next.take();
+        self.also_send = self.also_next.take();
         crate::composer_history::record(&text, cx);
         self.sent.reset();
         if self.run_slash(&text, window, cx) {
@@ -6165,14 +6184,25 @@ impl ChannelView {
         self.draft_len = 0;
         let unfurl = self.link.sent(&body);
         self._link_task = None;
+        let file_ids_empty = file_ids.is_empty();
         cx.emit(ChannelEvent::Send {
-            text: body,
+            text: body.clone(),
             files: file_ids,
             unfurl,
             priority,
             burn,
             remind: self.remind_send.take(),
         });
+        if let Some((channel, name)) = self.also_send.take()
+            && !burn
+        {
+            cx.emit(ChannelEvent::AlsoSend {
+                channel,
+                name,
+                text: body.clone(),
+                files: !file_ids_empty,
+            });
+        }
     }
 
     fn retry(&mut self, id: SharedString, cx: &mut Context<Self>) {
@@ -6961,6 +6991,21 @@ impl ChannelView {
 
     /// Opens the shared menu at the pointer with `items`.
     /// "Send and remind me if no reply", and when (#1601).
+    /// Sends the composer's message here and, once its checks pass, to
+    /// `channel` too (#1737).
+    pub fn send_also(
+        &mut self,
+        channel: SharedString,
+        name: SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.also_next = Some((channel, name));
+        let text = self.composer.read(cx).value(cx);
+        self.send(text, window, cx);
+        self.also_next = None;
+    }
+
     pub(super) fn send_and_remind_items(
         &self,
         heading: bool,
@@ -10692,10 +10737,9 @@ impl ChannelView {
                                                 }
                                                 let mut items =
                                                     this.send_and_remind_items(true, cx);
-                                                if let Some(item) = this.send_online_item(cx) {
-                                                    items.push(MenuItem::separator());
-                                                    items.push(item);
-                                                }
+                                                items.push(MenuItem::separator());
+                                                items.extend(this.also_send_item(cx));
+                                                items.extend(this.send_online_item(cx));
                                                 this.open_menu(items, event.position, window, cx);
                                             },
                                         ),

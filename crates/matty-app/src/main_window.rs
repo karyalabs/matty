@@ -1218,6 +1218,22 @@ impl MainWindow {
                         this.threads_in(&id, cx);
                     }
                 }
+                ChannelEvent::PickAlsoSend => {
+                    if let Some(from) = this.selected_channel.clone() {
+                        let switcher = this.switcher.clone();
+                        window.on_next_frame(move |window, cx| {
+                            switcher.update(cx, |switcher, cx| {
+                                switcher.open_also_send(from, window, cx)
+                            });
+                        });
+                    }
+                }
+                ChannelEvent::AlsoSend {
+                    channel,
+                    name,
+                    text,
+                    files,
+                } => this.send_also_to(channel.clone(), name.clone(), text.to_string(), *files, cx),
                 ChannelEvent::SavedHere => {
                     if let Some(id) = this.selected_channel.clone() {
                         this.show_saved_in(&id, cx);

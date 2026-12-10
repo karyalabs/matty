@@ -124,6 +124,25 @@ impl MainWindow {
         self.recently_closed.drain(..extra);
     }
 
+    /// The copy of a message just sent, for "Send here and to…" (#1737):
+    /// posted as text, saying when its files stayed behind.
+    pub(super) fn send_also_to(
+        &mut self,
+        channel: SharedString,
+        name: SharedString,
+        text: String,
+        files: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if text.trim().is_empty() {
+            return;
+        }
+        self.send_from_switcher(channel, name, text, cx);
+        if files {
+            self.push_error(crate::t!("chan-also-send-no-files").to_string(), cx);
+        }
+    }
+
     /// "Send to …" from the quick switcher (#1702): posts `text` in
     /// `channel` and leaves the user where they were, with a notice that
     /// opens it.
@@ -194,6 +213,17 @@ impl MainWindow {
             SwitcherEvent::CreateChannel(name) => self.open_create_channel_named(name, window, cx),
             SwitcherEvent::PopOut(id) => self.pop_out_channel(id.clone(), cx),
             SwitcherEvent::OpenInSplit(id) => self.open_in_split(id.clone(), window, cx),
+            SwitcherEvent::AlsoSend {
+                from,
+                channel,
+                name,
+            } => {
+                if self.selected_channel.as_ref() == Some(from) {
+                    let (channel, name) = (channel.clone(), name.clone());
+                    self.channel
+                        .update(cx, |view, cx| view.send_also(channel, name, window, cx));
+                }
+            }
             SwitcherEvent::Reopen(user) => self.open_direct(user.clone(), window, cx),
             SwitcherEvent::OpenThread { channel, root } => {
                 self.open_recent_thread(channel.clone(), root.clone(), window, cx)
