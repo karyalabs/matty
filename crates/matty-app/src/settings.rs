@@ -503,6 +503,15 @@ pub const PREVIEW_MUTED_MAX: usize = 100;
 
 /// The lowercase host of a web link, without a leading `www.`, which
 /// names the site its previews are muted by.
+/// Whether `host` is `site` or one of its subdomains. Hosts compare whole
+/// labels, so `example.com` spares `notexample.com`.
+pub fn on_site(host: &str, site: &str) -> bool {
+    host == site
+        || host
+            .strip_suffix(site)
+            .is_some_and(|rest| rest.ends_with('.'))
+}
+
 pub fn preview_host(url: &str) -> Option<String> {
     let url = url::Url::parse(url).ok()?;
     if !matches!(url.scheme(), "http" | "https") {
@@ -673,6 +682,9 @@ pub struct Settings {
     pub cache_size_mb: u32,
     pub download_folder: Option<PathBuf>,
     pub update_channel: UpdateChannel,
+    /// The Matty version that last ran here, so an update can say what is
+    /// new once (#1775). `None` before the first launch that kept it.
+    pub last_version: Option<String>,
     /// Checks for updates on its own every few hours, as the desktop
     /// app's "Automatically check for updates". Off, only Check now does.
     pub check_updates_automatically: bool,
@@ -716,6 +728,9 @@ pub struct Settings {
     /// Sites whose links show no preview card or image, lowercase hosts
     /// (#1522).
     pub preview_muted_sites: Vec<String>,
+    /// Sites whose pictures load even with "Load remote images: Ask",
+    /// lowercase hosts (#1774).
+    pub image_sites: Vec<String>,
     /// The user's messages waiting for a reply (#1525).
     pub nudges: Vec<crate::nudges::Nudge>,
     /// "Remind me in a while" (#1700): lines to show when their time
@@ -877,6 +892,10 @@ pub struct Settings {
     /// Words that notify the user in one channel only (#1769), by
     /// channel id; on this computer.
     pub channel_keywords: Vec<(String, Vec<String>)>,
+    /// Where an unread channel opens, by channel id, over
+    /// `open_at_newest` (#1773): true at the newest message, false where
+    /// the user left off. On this computer.
+    pub opens_at: Vec<(String, bool)>,
     /// People whose channel messages don't notify on this computer, by
     /// user id (#1740); their direct messages and mentions still do.
     pub quiet_people: Vec<String>,
@@ -958,6 +977,7 @@ impl Default for Settings {
             cache_size_mb: 500,
             download_folder: None,
             update_channel: UpdateChannel::for_this_build(),
+            last_version: None,
             check_updates_automatically: true,
             log_level: LogLevel::Info,
             load_remote_images: RemoteImages::Always,
@@ -978,6 +998,7 @@ impl Default for Settings {
             server_styles: std::collections::BTreeMap::new(),
             category_ruled: Vec::new(),
             preview_muted_sites: Vec::new(),
+            image_sites: Vec::new(),
             nudges: Vec::new(),
             memos: Vec::new(),
             held_for_online: Vec::new(),
@@ -1026,6 +1047,7 @@ impl Default for Settings {
             changes_hidden: Vec::new(),
             category_mutes: Vec::new(),
             channel_keywords: Vec::new(),
+            opens_at: Vec::new(),
             quiet_people: Vec::new(),
             due_told_on: String::new(),
             notes_on_composer: Vec::new(),
@@ -1196,6 +1218,24 @@ impl Settings {
     }
 
     /// Keywords stop notifying in `channel_id`, or notify there again.
+    /// Where `channel_id` opens when unread (#1773): `Some(true)` at the
+    /// newest message, `Some(false)` where the user left off, `None` as
+    /// `open_at_newest` says.
+    pub fn opens_at_newest(&self, channel_id: &str) -> Option<bool> {
+        self.opens_at
+            .iter()
+            .find(|(channel, _)| channel == channel_id)
+            .map(|(_, newest)| *newest)
+    }
+
+    /// Sets where `channel_id` opens; `None` follows the default again.
+    pub fn set_opens_at(&mut self, channel_id: &str, newest: Option<bool>) {
+        self.opens_at.retain(|(channel, _)| channel != channel_id);
+        if let Some(newest) = newest {
+            self.opens_at.push((channel_id.to_owned(), newest));
+        }
+    }
+
     /// The words that notify the user in `channel_id` only (#1769).
     pub fn channel_words(&self, channel_id: &str) -> Vec<String> {
         self.channel_keywords
@@ -1330,6 +1370,8 @@ impl Settings {
         self.changes_hidden = from.changes_hidden.clone();
         self.category_mutes = from.category_mutes.clone();
         self.channel_keywords = from.channel_keywords.clone();
+        self.opens_at = from.opens_at.clone();
+        self.last_version = from.last_version.clone();
         self.quiet_people = from.quiet_people.clone();
         self.due_told_on = from.due_told_on.clone();
         self.notes_on_composer = from.notes_on_composer.clone();
@@ -1432,12 +1474,21 @@ impl Settings {
         let Some(host) = preview_host(url) else {
             return false;
         };
-        self.preview_muted_sites.iter().any(|site| {
-            host == *site
-                || host
-                    .strip_suffix(site.as_str())
-                    .is_some_and(|rest| rest.ends_with('.'))
-        })
+        self.preview_muted_sites
+            .iter()
+            .any(|site| on_site(&host, site))
+    }
+
+    /// Always loads, or again asks before loading, pictures from `host`'s
+    /// site (#1774).
+    pub fn trust_images(&mut self, host: &str, trusted: bool) {
+        let host = host.to_lowercase();
+        self.image_sites.retain(|site| *site != host);
+        if trusted && !host.is_empty() {
+            self.image_sites.push(host);
+            let extra = self.image_sites.len().saturating_sub(PREVIEW_MUTED_MAX);
+            self.image_sites.drain(..extra);
+        }
     }
 
     /// Stops or restarts previews of links to `host`'s site.

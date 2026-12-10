@@ -2328,9 +2328,11 @@ impl MainWindow {
                 Row::new("preferences.preview-muted", t!("prefs-preview-muted"))
                     .description(t!("prefs-preview-muted-detail"))
                     .stacked()
-                    .control(muted_sites(
+                    .control(site_tags(
+                        "preferences.preview-muted",
                         &settings.preview_muted_sites,
                         self.settings.clone(),
+                        |settings, site| settings.mute_previews(site, false),
                         &theme,
                     )),
             )
@@ -2699,6 +2701,18 @@ impl MainWindow {
                     })
                     .control(select(&images, t!("prefs-remote-images"), &theme)),
             )
+            .rows((settings.load_remote_images == RemoteImages::Ask).then(|| {
+                Row::new("preferences.image-sites", t!("prefs-image-sites"))
+                    .description(t!("prefs-image-sites-detail"))
+                    .stacked()
+                    .control(site_tags(
+                        "preferences.image-sites",
+                        &settings.image_sites,
+                        self.settings.clone(),
+                        |settings, site| settings.trust_images(site, false),
+                        &theme,
+                    ))
+            }))
             .row({
                 let typing = t!("prefs-send-typing");
                 Row::new("preferences.send-typing", typing.clone())
@@ -4482,13 +4496,14 @@ pub(super) fn choices(
     })
 }
 
-/// A keyword list as removable tags, then the field that adds more, in
-/// one wrapping line (#192). Each tag's remove button calls `on_remove`.
-/// The sites whose links show no preview (#1522), each a tag that
-/// removes it.
-fn muted_sites(
+/// A list of sites, as the ones whose links show no preview (#1522) or
+/// whose pictures always load (#1774), each a tag whose remove button
+/// calls `remove`.
+fn site_tags(
+    id: &'static str,
     sites: &[String],
     store: gpui_kit::Entity<crate::settings::SettingsStore>,
+    remove: fn(&mut crate::settings::Settings, &str),
     theme: &UiTheme,
 ) -> Div {
     let theme_muted = theme.colors.muted_foreground;
@@ -4506,7 +4521,7 @@ fn muted_sites(
             )
         })
         .children(sites.iter().map(|site| {
-            let tag_id: SharedString = format!("preferences.preview-muted.{site}").into();
+            let tag_id: SharedString = format!("{id}.{site}").into();
             let (store, site) = (store.clone(), site.clone());
             div()
                 .debug_selector({
@@ -4514,13 +4529,13 @@ fn muted_sites(
                     move || tag_id.to_string()
                 })
                 .child(Tag::new(tag_id, site.clone()).on_remove(move |_, _, cx| {
-                    store.update(cx, |store, cx| {
-                        store.update(cx, |s| s.mute_previews(&site, false))
-                    });
+                    store.update(cx, |store, cx| store.update(cx, |s| remove(s, &site)));
                 }))
         }))
 }
 
+/// A keyword list as removable tags, then the field that adds more, in
+/// one wrapping line (#192). Each tag's remove button calls `on_remove`.
 fn keyword_editor(
     id: &'static str,
     label: SharedString,

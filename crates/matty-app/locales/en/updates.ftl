@@ -19,3 +19,8 @@ update-unsupported-detail = Download new versions from Matty's releases page.
 update-open-releases = Open releases
 update-web = Matty on the web is always up to date
 update-web-detail = Reload the page to get the latest version.
+
+# After an update (#1775).
+update-updated = Matty updated to { $version }
+update-updated-detail = See what changed in this release.
+update-whats-new = What's new

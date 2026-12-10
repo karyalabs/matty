@@ -38,6 +38,47 @@ const TOAST: &str = "update.ready";
 const CHECK_TOAST: &str = "update.check";
 /// Where builds that do not update themselves get new versions.
 const RELEASES_URL: &str = "https://github.com/karyalabs/matty/releases";
+/// The id of the toast that says Matty was updated.
+const UPDATED_TOAST: &str = "update.whats-new";
+
+/// Whether Matty moved up to `current` since `last` ran here (#1775): a
+/// first launch, a downgrade or a version that does not parse says
+/// nothing.
+pub(crate) fn updated_since(last: Option<&str>, current: &str) -> bool {
+    let parse = |version: &str| Version::parse(version.trim_start_matches('v')).ok();
+    match (last.and_then(parse), parse(current)) {
+        (Some(last), Some(current)) => current > last,
+        _ => false,
+    }
+}
+
+/// After an update, says so once with a link to the release's notes
+/// (#1775), then remembers this version. `MATTY_PREVIEW=updated` shows it
+/// for a made-up earlier version.
+fn whats_new(toasts: &Entity<ToastState>, cx: &mut App) {
+    let preview = std::env::var("MATTY_PREVIEW").as_deref() == Ok("updated");
+    if crate::preview::enabled() && !preview {
+        return;
+    }
+    let store = SettingsStore::global(cx);
+    let last = store.read(cx).get().last_version.clone();
+    if preview || updated_since(last.as_deref(), crate::VERSION) {
+        let url = format!("{RELEASES_URL}/tag/v{}", crate::VERSION);
+        let notice = Notice::new(t!("update-updated", version = crate::VERSION))
+            .description(t!("update-updated-detail"))
+            .action(t!("update-whats-new"), move |_, cx| cx.open_url(&url))
+            .cancel(t!("update-dismiss"))
+            .persistent();
+        toasts.update(cx, |toasts, cx| toasts.push(UPDATED_TOAST, notice, cx));
+    }
+    if !preview && last.as_deref() != Some(crate::VERSION) {
+        store.update(cx, |store, cx| {
+            store.update(cx, |settings| {
+                settings.last_version = Some(crate::VERSION.to_owned())
+            })
+        });
+    }
+}
 
 /// Decides when a ready update may be offered: only once no composer has
 /// held unsent text with focus for [`IDLE`].
@@ -179,6 +220,7 @@ impl UpdatePrompt {
         window: &mut Window,
         cx: &mut App,
     ) -> Entity<Self> {
+        whats_new(&toasts, cx);
         cx.new(|cx| {
             let mut this = Self::new(toasts, cx);
             if std::env::var("MATTY_PREVIEW").as_deref() == Ok("update") {
@@ -541,6 +583,19 @@ impl UpdatePrompt {
 mod tests {
     use super::*;
     use gpui_kit::TestAppContext;
+
+    #[test]
+    fn an_update_is_news_once() {
+        assert!(updated_since(Some("0.1.0-beta.34"), "0.1.0-beta.35"));
+        assert!(updated_since(Some("0.1.0-beta.35"), "0.1.0"));
+        assert!(!updated_since(Some("0.1.0-beta.35"), "0.1.0-beta.35"));
+        assert!(
+            !updated_since(Some("0.1.0"), "0.1.0-beta.35"),
+            "a downgrade"
+        );
+        assert!(!updated_since(None, "0.1.0-beta.35"), "a first launch");
+        assert!(!updated_since(Some("dev"), "0.1.0-beta.35"));
+    }
 
     #[test]
     fn the_prompt_waits_for_the_composers_to_stay_free() {

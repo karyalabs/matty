@@ -563,6 +563,7 @@ impl MainWindow {
                 let names = store.read(cx).get().name_format;
                 let ask_images = store.read(cx).get().load_remote_images == RemoteImages::Ask;
                 let words = store.read(cx).get().channel_keywords.clone();
+                let image_sites = store.read(cx).get().image_sites.clone();
                 if let Some(live) = this.live.as_mut() {
                     let update = live.set_names(names);
                     this.apply_update(update, window, cx);
@@ -572,11 +573,12 @@ impl MainWindow {
                     this.apply_update(update, window, cx);
                 }
                 if let Some(live) = this.live.as_mut() {
-                    let update = live.set_ask_remote_images(ask_images);
+                    let update = live.set_ask_remote_images(ask_images, &image_sites);
                     this.apply_update(update, window, cx);
                 } else if crate::preview::enabled() {
-                    cx.global::<crate::remote_images::RemoteImages>()
-                        .set_ask_first(ask_images);
+                    let images = cx.global::<crate::remote_images::RemoteImages>();
+                    images.set_ask_first(ask_images);
+                    images.set_trusted(&image_sites);
                 }
                 cx.notify();
             },
@@ -2520,6 +2522,7 @@ impl MainWindow {
         let _ = live.set_channel_words(&self.settings.read(cx).get().channel_keywords);
         let _ = live.set_ask_remote_images(
             self.settings.read(cx).get().load_remote_images == RemoteImages::Ask,
+            &self.settings.read(cx).get().image_sites,
         );
         // Another account's timed mutes are not this one's.
         cx.set_global(MuteExpiries::default());
