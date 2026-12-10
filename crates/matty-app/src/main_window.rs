@@ -161,6 +161,8 @@ const CONTENT_MIN: f32 = 260.;
 /// How long the open channel waits after a post before it checks whether
 /// the user saw it (#145).
 const VIEW_DEBOUNCE: std::time::Duration = std::time::Duration::from_secs(1);
+/// How long "Only notify me from here" lasts (#1898).
+const NOTIFY_ONLY: std::time::Duration = std::time::Duration::from_secs(60 * 60);
 
 /// What decides whether the open channel counts as viewed (#145).
 #[derive(Clone, Copy, Debug)]
@@ -483,6 +485,8 @@ pub struct MainWindow {
     /// Views the open channel a moment after a post arrives in it, if the
     /// user can see it then (#145).
     _view_task: Option<gpui_kit::Task<()>>,
+    /// Ends "Only notify me from here" when its hour is up (#1898).
+    _notify_only_task: Option<gpui_kit::Task<()>>,
     /// Urgent posts whose notification repeats until read or
     /// acknowledged (#220).
     persistent: matty_notify::Persistent,
@@ -1860,6 +1864,9 @@ impl MainWindow {
                 ChannelEvent::MoveIntoThread { post, root } => {
                     this.move_into_thread(post.clone(), root.clone(), cx)
                 }
+                ChannelEvent::NotifyOnly(id, name) => {
+                    this.toggle_notify_only(id.clone(), name.clone(), cx)
+                }
                 ChannelEvent::RemindAbout(id, name) => {
                     let (id, name) = (id.clone(), name.clone());
                     this.memo
@@ -2377,6 +2384,7 @@ impl MainWindow {
             forget: None,
             _typing_task: None,
             _view_task: None,
+            _notify_only_task: None,
             persistent: matty_notify::Persistent::default(),
             _persistent_task: None,
             kept_unread: None,
@@ -9564,6 +9572,18 @@ impl MainWindow {
                 quieted(crate::why_notified::Reason::MutedTeam, cx);
                 return;
             }
+            // For a while only one channel notifies (#1898).
+            if self
+                .settings
+                .read(cx)
+                .get()
+                .notify_only_from(crate::channel::now_ms())
+                .is_some_and(|only| only != notification.channel_id)
+            {
+                quieted(crate::why_notified::Reason::NotifyOnly, cx);
+                self.remember_notification(&notification);
+                return;
+            }
             if self.long_idle {
                 let server = self.shown_server(cx);
                 self.away.hold(crate::paused_summary::shown(
@@ -9688,6 +9708,14 @@ impl MainWindow {
                 if this
                     .update(cx, |this, cx| {
                         this.tell_due(cx);
+                        // Its hour ran out while Matty was closed (#1898).
+                        let now = crate::channel::now_ms();
+                        let settings = this.settings.read(cx).get();
+                        if settings.notify_only.is_some()
+                            && settings.notify_only_from(now).is_none()
+                        {
+                            this.end_notify_only(cx);
+                        }
                         if settled {
                             this.remind_dnd(cx);
                         }
@@ -9768,6 +9796,76 @@ impl MainWindow {
                             .ok();
                     })
                     .timeout(std::time::Duration::from_secs(60)),
+                cx,
+            );
+        });
+    }
+
+    /// Only `channel` notifies for the next hour, or, when it already
+    /// does, every channel again (#1898).
+    fn toggle_notify_only(
+        &mut self,
+        channel: SharedString,
+        name: SharedString,
+        cx: &mut Context<Self>,
+    ) {
+        if crate::channel::notifies_alone(&channel, cx) {
+            self.end_notify_only(cx);
+            return;
+        }
+        let until = crate::channel::now_ms() + NOTIFY_ONLY.as_millis() as i64;
+        self.settings.update(cx, |store, cx| {
+            store.update(cx, |settings| {
+                settings.notify_only = Some((channel.to_string(), name.to_string(), until))
+            })
+        });
+        self._notify_only_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(NOTIFY_ONLY).await;
+            this.update(cx, |this, cx| this.end_notify_only(cx)).ok();
+        }));
+        self.channel
+            .update(cx, |channel, cx| channel.rebuild_header_menu(cx));
+        let until_label = crate::timed_mute::until_label(
+            until,
+            &crate::clock::now(),
+            crate::settings::ClockFormat::current(cx),
+        )
+        .unwrap_or_default()
+        .to_string();
+        let view = cx.weak_entity();
+        self.toasts.update(cx, |toasts, cx| {
+            toasts.push(
+                "notify-only",
+                Notice::new(crate::t!(
+                    "chan-notify-only-on",
+                    channel = name.to_string(),
+                    until = until_label
+                ))
+                .action(crate::t!("chan-notify-only-stop"), move |_, cx| {
+                    view.update(cx, |this, cx| this.end_notify_only(cx)).ok();
+                })
+                .timeout(std::time::Duration::from_secs(10)),
+                cx,
+            );
+        });
+    }
+
+    /// Every channel notifies again (#1898), said once.
+    fn end_notify_only(&mut self, cx: &mut Context<Self>) {
+        if self.settings.read(cx).get().notify_only.is_none() {
+            return;
+        }
+        self._notify_only_task = None;
+        self.settings.update(cx, |store, cx| {
+            store.update(cx, |settings| settings.notify_only = None)
+        });
+        self.channel
+            .update(cx, |channel, cx| channel.rebuild_header_menu(cx));
+        self.toasts.update(cx, |toasts, cx| {
+            toasts.push(
+                "notify-only-off",
+                Notice::new(crate::t!("chan-notify-only-off"))
+                    .timeout(std::time::Duration::from_secs(8)),
                 cx,
             );
         });

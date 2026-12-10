@@ -34,6 +34,8 @@ pub enum Reason {
     Spaced,
     /// The user was sharing their screen (#1813).
     Sharing,
+    /// For a while only another channel notifies (#1898).
+    NotifyOnly,
 }
 
 impl Reason {
@@ -83,6 +85,7 @@ impl Reason {
             Reason::QuietPerson => t!("why-quiet-person"),
             Reason::Spaced => t!("why-spaced"),
             Reason::Sharing => t!("why-sharing"),
+            Reason::NotifyOnly => t!("why-notify-only"),
         }
     }
 }

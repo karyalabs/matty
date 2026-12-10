@@ -2064,6 +2064,12 @@ pub(crate) struct NextMessage(pub std::collections::HashSet<SharedString>);
 impl gpui_kit::Global for NextMessage {}
 
 /// Whether the next message in `channel` will notify (#1768).
+/// Whether `channel` alone notifies right now (#1898).
+pub(crate) fn notifies_alone(channel: &str, cx: &App) -> bool {
+    SettingsStore::try_global(cx)
+        .is_some_and(|store| store.read(cx).get().notify_only_from(now_ms()) == Some(channel))
+}
+
 pub(crate) fn watching_next(channel: &str, cx: &App) -> bool {
     cx.try_global::<NextMessage>()
         .is_some_and(|next| next.0.iter().any(|id| id.as_ref() == channel))
@@ -2939,6 +2945,9 @@ pub enum ChannelEvent {
         post: SharedString,
         root: SharedString,
     },
+    /// "Only notify me from here for an hour" (#1898), or stop it: the
+    /// channel's id and name.
+    NotifyOnly(SharedString, SharedString),
     /// "Remind me about this channel" (#1835): the channel's id and name.
     RemindAbout(SharedString, SharedString),
     /// "Next unread" at the end of the channel (#1857): the channel to open.
@@ -6744,6 +6753,15 @@ impl ChannelView {
         }
     }
 
+    fn toggle_notify_only(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(model) = &self.model {
+            cx.emit(ChannelEvent::NotifyOnly(
+                model.id.clone(),
+                model.name.clone(),
+            ));
+        }
+    }
+
     fn toggle_next_message(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         let Some(id) = self.model.as_ref().map(|model| model.id.clone()) else {
             return;
@@ -9086,6 +9104,15 @@ impl ChannelView {
                     t!("chan-menu-next-message")
                 },
                 on_view(Self::toggle_next_message),
+            ),
+            listed(
+                "channel.menu.notify-only",
+                if model.is_some_and(|model| notifies_alone(&model.id, cx)) {
+                    t!("chan-menu-notify-only-off")
+                } else {
+                    t!("chan-menu-notify-only")
+                },
+                on_view(Self::toggle_notify_only),
             ),
             listed(
                 "channel.menu.remind",

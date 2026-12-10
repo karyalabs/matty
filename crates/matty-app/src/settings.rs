@@ -965,6 +965,9 @@ pub struct Settings {
     /// Teams muted for the user, by id (#1855): no unread mark, and only
     /// mentions notify.
     pub muted_teams: Vec<String>,
+    /// For a while only this channel notifies (#1898): its id, its name,
+    /// and when that ends, in Unix milliseconds.
+    pub notify_only: Option<(String, String, i64)>,
     /// Channels where the user's keywords don't notify, by channel id
     /// (#1672).
     pub keywords_ignored: Vec<String>,
@@ -1170,6 +1173,7 @@ impl Default for Settings {
             unguarded_channels: Vec::new(),
             keep_unread: Vec::new(),
             muted_teams: Vec::new(),
+            notify_only: None,
             keywords_ignored: Vec::new(),
             integrations_hidden: Vec::new(),
             activity_hidden: Vec::new(),
@@ -1222,6 +1226,14 @@ pub struct EmojiUse {
 pub const EMOJI_USAGE: usize = 100;
 
 impl Settings {
+    /// The channel that alone notifies right now (#1898), if any.
+    pub fn notify_only_from(&self, now_ms: i64) -> Option<&str> {
+        self.notify_only
+            .as_ref()
+            .filter(|(_, _, until)| *until > now_ms)
+            .map(|(channel, _, _)| channel.as_str())
+    }
+
     /// Whether the server `data_key` names has its notifications paused
     /// at `now_ms`.
     pub fn server_paused(&self, data_key: &str, now_ms: i64) -> bool {
@@ -2151,6 +2163,15 @@ pub fn note_mentions(text: &str, cx: &mut gpui_kit::App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_one_channel_notifies_until_its_time_is_up() {
+        let mut settings = Settings::default();
+        assert_eq!(settings.notify_only_from(1_000), None);
+        settings.notify_only = Some(("c1".into(), "Incident".into(), 5_000));
+        assert_eq!(settings.notify_only_from(1_000), Some("c1"));
+        assert_eq!(settings.notify_only_from(5_000), None);
+    }
 
     #[test]
     fn a_channel_kept_unread_is_kept_once_and_can_be_let_go() {
