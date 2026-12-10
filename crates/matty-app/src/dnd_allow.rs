@@ -1,10 +1,12 @@
-//! People who get through Do not disturb, as Teams' priority access and
-//! Slack's "notify me anyway" offer: with Do not disturb on, their direct
-//! messages and mentions still notify. Mattermost has no such list, so it
-//! is kept as the user's own preference (category [`CATEGORY`], the
-//! person's id as name, "true" or "false") and syncs to their other Matty
-//! windows and devices. Desktop notifications are decided here, so the
-//! list works with any server; the server's mobile push doesn't know it.
+//! People, and channels (#1767), who get through Do not disturb, as
+//! Teams' priority access and Slack's "notify me anyway" offer: with Do
+//! not disturb on, their direct messages and mentions (or what notifies
+//! from the channel) still notify. Mattermost has no such list, so it is
+//! kept as the user's own preference (category [`CATEGORY`], the person's
+//! or channel's id as name, "true" or "false") and syncs to their other
+//! Matty windows and devices. Desktop notifications are decided here, so
+//! the list works with any server; the server's mobile push doesn't know
+//! it.
 
 use std::collections::HashSet;
 use std::rc::Rc;

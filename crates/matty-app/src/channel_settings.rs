@@ -911,6 +911,9 @@ pub struct NotificationsView {
     keywords_ignored: bool,
     /// At most one notification in a while (#1711), device-local.
     spaced: bool,
+    /// What notifies here still does during Do not disturb (#1767),
+    /// synced as the people who get through are.
+    through_dnd: bool,
     muted: bool,
     prefs: ChannelNotifications,
     /// Mobile follows the desktop choices, as Mattermost's "Use the same
@@ -936,6 +939,7 @@ impl NotificationsView {
             channel_id: SharedString::default(),
             keywords_ignored: false,
             spaced: false,
+            through_dnd: false,
             muted: false,
             prefs: ChannelNotifications::default(),
             mobile_same: true,
@@ -969,6 +973,7 @@ impl NotificationsView {
             .notify_spaced
             .iter()
             .any(|id| *id == *channel_id);
+        self.through_dnd = crate::dnd_allow::allowed(&channel_id, cx);
         self.channel = channel;
         self.channel_id = channel_id;
         self.muted = muted;
@@ -1068,6 +1073,9 @@ impl NotificationsView {
                     settings.space_notifications(&channel_id, spaced);
                 })
             });
+            if self.through_dnd != crate::dnd_allow::allowed(&channel_id, cx) {
+                crate::dnd_allow::set(&channel_id, self.through_dnd, cx);
+            }
         }
         cx.emit(NotificationsEvent::Save {
             muted: self.muted,
@@ -1348,6 +1356,17 @@ impl Render for NotificationsView {
                         |this, next| this.spaced = next,
                         cx,
                     ))
+                    .when(crate::dnd_allow::editable(cx), |body| {
+                        body.child(self.switch_row(
+                            "channel.notifications.through-dnd",
+                            t!("channel-notifications-through-dnd"),
+                            t!("channel-notifications-through-dnd-detail"),
+                            self.through_dnd,
+                            muted,
+                            |this, next| this.through_dnd = next,
+                            cx,
+                        ))
+                    })
                     .child(self.switch_row(
                         "channel.notifications.mentions-only",
                         t!("channel-notifications-mentions-only"),

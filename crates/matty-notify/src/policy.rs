@@ -169,7 +169,8 @@ pub struct AppState {
     pub me: String,
     /// The user's status is Do not disturb or Out of office.
     pub dnd: bool,
-    /// People whose messages notify even during Do not disturb.
+    /// People, and channels (#1767), whose messages notify even during
+    /// Do not disturb.
     pub dnd_allowed: Vec<String>,
     /// A Matty window has focus.
     pub focused: bool,
@@ -236,7 +237,10 @@ pub fn decide(
     {
         return None;
     }
-    let held_by_dnd = app.dnd && !app.dnd_allowed.contains(&event.author_id);
+    // A person, or a channel (#1767), the user lets through.
+    let held_by_dnd = app.dnd
+        && !app.dnd_allowed.contains(&event.author_id)
+        && !app.dnd_allowed.contains(&event.channel_id);
     if !event.forced && (channel.muted || held_by_dnd) {
         return None;
     }
@@ -568,6 +572,15 @@ mod tests {
                     ..app()
                 },
                 ..case("do not disturb, someone else let through", false)
+            },
+            Case {
+                event: event("hi @arya"),
+                app: AppState {
+                    dnd: true,
+                    dnd_allowed: vec![event("").channel_id],
+                    ..app()
+                },
+                ..case("do not disturb, in a channel let through", true)
             },
             Case {
                 event: event("hi @arya"),
