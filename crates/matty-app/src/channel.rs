@@ -7548,6 +7548,26 @@ impl ChannelView {
                 },
             );
         }
+        // Lines on the clipboard can go in as a list (#1726).
+        let lines = cx
+            .read_from_clipboard()
+            .and_then(|item| item.text())
+            .map_or(0, |text| {
+                text.lines().filter(|line| !line.trim().is_empty()).count()
+            });
+        if lines > 1 {
+            let composer = self.composer.downgrade();
+            commands.push(ChannelCommand {
+                id: "channel.paste-list".into(),
+                label: t!("chan-paste-list", count = lines),
+                run: Rc::new(move |window, cx| {
+                    if let Some(composer) = composer.upgrade() {
+                        composer.update(cx, |composer, cx| composer.focus(window, cx));
+                        format_bar::paste_list(&composer, window, cx);
+                    }
+                }),
+            });
+        }
         (group, commands)
     }
 

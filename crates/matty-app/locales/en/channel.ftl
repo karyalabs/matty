@@ -571,3 +571,4 @@ chan-fold = { $others ->
 }
 chan-fold-show = Show
 chan-fold-show-label = Show { $what }
+chan-paste-list = Paste { $count } lines as a list
