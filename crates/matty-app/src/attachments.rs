@@ -501,6 +501,26 @@ impl UploadTray {
         Some(upload.clone())
     }
 
+    /// Where the file `id` is among the files: its index and how many
+    /// there are.
+    pub fn place(&self, id: &str) -> Option<(usize, usize)> {
+        let at = self.uploads.iter().position(|upload| upload.id == id)?;
+        Some((at, self.uploads.len()))
+    }
+
+    /// Moves the file `id` one place earlier or later (#1766), so files
+    /// go in the order the user wants; returns where it is now.
+    pub fn move_upload(&mut self, id: &str, earlier: bool) -> Option<(usize, usize)> {
+        let (at, count) = self.place(id)?;
+        let to = if earlier {
+            at.checked_sub(1)?
+        } else {
+            Some(at + 1).filter(|to| *to < count)?
+        };
+        self.uploads.swap(at, to);
+        Some((to, count))
+    }
+
     /// Takes a file out of the tray. True when a waiting send is now due.
     pub fn remove(&mut self, id: &str) -> bool {
         self.uploads.retain(|upload| upload.id != id);
@@ -1268,6 +1288,21 @@ mod tests {
         assert!(tray.rename("gone", "x".into()).is_none());
         assert!(tray.renamable(&renamed.id));
         assert!(!tray.renamable("kq3x9file"));
+    }
+
+    #[test]
+    fn a_file_moves_one_place_at_a_time() {
+        let mut tray = UploadTray::new("t");
+        let added = tray.admit(vec![file("a.png", 1), file("b.png", 2), file("c.png", 3)]);
+        let names = |tray: &UploadTray| -> Vec<String> {
+            tray.uploads().iter().map(|u| u.name.to_string()).collect()
+        };
+        assert_eq!(tray.move_upload(&added[2].id, true), Some((1, 3)));
+        assert_eq!(names(&tray), ["a.png", "c.png", "b.png"]);
+        assert_eq!(tray.move_upload(&added[0].id, true), None);
+        assert_eq!(tray.move_upload(&added[1].id, false), None);
+        assert_eq!(tray.move_upload(&added[0].id, false), Some((1, 3)));
+        assert_eq!(names(&tray), ["c.png", "a.png", "b.png"]);
     }
 
     type Seen = std::rc::Rc<std::cell::Cell<Option<gpui_kit::Bounds<gpui_kit::Pixels>>>>;

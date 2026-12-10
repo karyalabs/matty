@@ -1999,6 +1999,11 @@ impl RightPaneView {
             },
         )
         .detach();
+        cx.subscribe(
+            &file_rename,
+            |this, _, moved: &crate::file_rename::FileMoved, cx| this.move_upload(moved, cx),
+        )
+        .detach();
         Self {
             chrome: Default::default(),
             menu_selection: String::new(),
@@ -2796,10 +2801,22 @@ impl RightPaneView {
             .when(renamable, |chip| {
                 chip.on_click(cx.listener(move |this, _, window, cx| {
                     let (id, name) = (rename.clone(), name.clone());
+                    let place = this.tray.place(&id).unwrap_or((0, 1));
                     this.file_rename
-                        .update(cx, |dialog, cx| dialog.open(id, name, window, cx));
+                        .update(cx, |dialog, cx| dialog.open(id, name, place, window, cx));
                 }))
             })
+    }
+
+    /// Moves a tray file one place earlier or later (#1766).
+    fn move_upload(&mut self, moved: &crate::file_rename::FileMoved, cx: &mut Context<Self>) {
+        let Some(place) = self.tray.move_upload(&moved.id, moved.earlier) else {
+            return;
+        };
+        self.file_rename
+            .update(cx, |dialog, cx| dialog.set_place(place, cx));
+        self.schedule_draft_save(cx);
+        cx.notify();
     }
 
     /// Uploads the tray file `id` again under the name the user gave it.
