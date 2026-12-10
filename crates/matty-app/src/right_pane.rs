@@ -440,7 +440,7 @@ struct SearchWith {
 }
 
 /// Whether `post` came from a bot or an integration, and not the user.
-fn by_bot(post: &crate::channel::Post) -> bool {
+pub(crate) fn by_bot(post: &crate::channel::Post) -> bool {
     !post.mine && (post.webhook.is_some() || post.tag == Some(crate::profile::AuthorTag::Bot))
 }
 
