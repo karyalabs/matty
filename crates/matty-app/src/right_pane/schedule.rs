@@ -94,8 +94,13 @@ impl RightPaneView {
                 view.update(cx, |this, cx| {
                     let draft = this.composer.read(cx).value(cx);
                     let composer = this.composer.downgrade();
+                    let channel = match this.content.as_ref() {
+                        Some(RightPaneContent::Thread(thread)) => thread.channel_id.to_string(),
+                        _ => String::new(),
+                    };
                     let items = crate::saved_replies::menu_items(
                         &draft,
+                        &channel,
                         move |text, window, cx| {
                             composer
                                 .update(cx, |composer, cx| {
