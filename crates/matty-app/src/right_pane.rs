@@ -610,6 +610,13 @@ pub enum RightPaneEvent {
     /// "Mark all handled" marked these mentions, for the window's Undo
     /// (#1715).
     MentionsHandled(Vec<String>),
+    /// "Copy e-mail addresses" for a thread (#1719): who wrote in it,
+    /// for the window to look up; `partial` when older replies are not
+    /// loaded.
+    CopyThreadEmails {
+        ids: Vec<SharedString>,
+        partial: bool,
+    },
     /// "Mention everyone in this thread": the user ids of who wrote in
     /// it, first post first, for the window to name by username; `partial`
     /// when older replies are not loaded.
@@ -1552,18 +1559,20 @@ impl RightPaneView {
         let Some(RightPaneContent::Thread(thread)) = self.content.as_ref() else {
             return;
         };
-        let mut ids: Vec<SharedString> = Vec::new();
-        for post in std::iter::once(&thread.root).chain(&thread.replies) {
-            let person = post.status == PostStatus::Sent
-                && post.webhook.is_none()
-                && !matches!(post.kind, crate::channel::PostKind::System { .. })
-                && !post.author_id.is_empty();
-            if person && !ids.contains(&post.author_id) {
-                ids.push(post.author_id.clone());
-            }
-        }
         cx.emit(RightPaneEvent::MentionPeople {
-            ids,
+            ids: thread_people(thread),
+            partial: thread.older,
+        });
+    }
+
+    /// Asks the window to copy the e-mail addresses of who wrote in the
+    /// open thread (#1719).
+    fn copy_thread_emails(&mut self, cx: &mut Context<Self>) {
+        let Some(RightPaneContent::Thread(thread)) = self.content.as_ref() else {
+            return;
+        };
+        cx.emit(RightPaneEvent::CopyThreadEmails {
+            ids: thread_people(thread),
             partial: thread.older,
         });
     }
@@ -4763,6 +4772,19 @@ impl RightPaneView {
                         t!("pane-mention-thread"),
                         Rc::new(move |_, cx| {
                             view.update(cx, |this, cx| this.mention_everyone(cx)).ok();
+                        }),
+                    ),
+                );
+            }
+            {
+                let view = view.clone();
+                items.insert(
+                    items.len() - 1,
+                    rec(
+                        "thread-emails",
+                        t!("pane-thread-emails"),
+                        Rc::new(move |_, cx| {
+                            view.update(cx, |this, cx| this.copy_thread_emails(cx)).ok();
                         }),
                     ),
                 );
@@ -9420,6 +9442,22 @@ pub(crate) fn set_waiting_shown(root: &str, shown: bool, cx: &mut App) {
             }
         })
     });
+}
+
+/// Who wrote in `thread`, first post first: people, not integrations or
+/// system messages.
+fn thread_people(thread: &ThreadModel) -> Vec<SharedString> {
+    let mut ids: Vec<SharedString> = Vec::new();
+    for post in std::iter::once(&thread.root).chain(&thread.replies) {
+        let person = post.status == PostStatus::Sent
+            && post.webhook.is_none()
+            && !matches!(post.kind, crate::channel::PostKind::System { .. })
+            && !post.author_id.is_empty();
+        if person && !ids.contains(&post.author_id) {
+            ids.push(post.author_id.clone());
+        }
+    }
+    ids
 }
 
 /// The posts in `thread` that mention the user and aren't theirs, which a

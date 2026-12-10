@@ -2025,6 +2025,18 @@ impl PopOutView {
                     );
                 });
             }
+            RightPaneEvent::CopyThreadEmails { ids, partial } => {
+                let Some(live) = self.live.as_ref() else {
+                    return;
+                };
+                let found = crate::main_window::thread_emails(live, ids);
+                if !found.0.is_empty() {
+                    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(found.0.join(", ")));
+                }
+                let text = crate::main_window::thread_emails_notice(&found, *partial);
+                self.toast("channel-notice", text, cx);
+                return;
+            }
             RightPaneEvent::MentionPeople { ids, partial } => {
                 let Some(live) = self.live.as_ref() else {
                     return;

@@ -6208,6 +6208,23 @@ impl MainWindow {
             RightPaneEvent::ToggleExpand => self.toggle_right_pane_expanded(cx),
             RightPaneEvent::Search(query) => self.search(query.clone(), window, cx),
             RightPaneEvent::SearchMine => self.search_mine(None, window, cx),
+            RightPaneEvent::CopyThreadEmails { ids, partial } => {
+                let Some(live) = self.live.as_ref() else {
+                    return;
+                };
+                let found = thread_emails(live, ids);
+                if !found.0.is_empty() {
+                    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(found.0.join(", ")));
+                }
+                let text = thread_emails_notice(&found, *partial);
+                self.toasts.update(cx, |toasts, cx| {
+                    toasts.push(
+                        "channel-notice",
+                        Notice::new(text).timeout(std::time::Duration::from_secs(4)),
+                        cx,
+                    );
+                });
+            }
             RightPaneEvent::MentionPeople { ids, partial } => {
                 let Some(live) = self.live.as_ref() else {
                     return;
@@ -10520,6 +10537,48 @@ pub(crate) fn thread_mentions(live: &Live, ids: &[SharedString]) -> Option<(Stri
         .collect();
     let cut = names.len() > MAX;
     (!names.is_empty()).then(|| (names[..names.len().min(MAX)].join(" "), cut))
+}
+
+/// The e-mail addresses of `ids` for a thread's "Copy e-mail addresses"
+/// (#1719), without the user, bots and deactivated people, and how many
+/// people's addresses the server kept back.
+pub(crate) fn thread_emails(live: &Live, ids: &[SharedString]) -> (Vec<String>, usize) {
+    let me = live.me_user().map(|me| me.id.clone()).unwrap_or_default();
+    let mut addresses = Vec::new();
+    let mut hidden = 0;
+    for user in ids
+        .iter()
+        .filter(|id| id.as_ref() != me)
+        .filter_map(|id| live.user(id))
+        .filter(|user| !user.is_bot && user.delete_at == 0)
+    {
+        if user.email.trim().is_empty() {
+            hidden += 1;
+        } else if !addresses.contains(&user.email) {
+            addresses.push(user.email.clone());
+        }
+    }
+    (addresses, hidden)
+}
+
+/// What "Copy e-mail addresses" says once it has copied, or could not.
+pub(crate) fn thread_emails_notice(
+    (addresses, hidden): &(Vec<String>, usize),
+    partial: bool,
+) -> SharedString {
+    if addresses.is_empty() {
+        crate::t!("notice-thread-emails-none")
+    } else if *hidden > 0 {
+        crate::t!(
+            "notice-thread-emails-some",
+            count = addresses.len(),
+            hidden = *hidden
+        )
+    } else if partial {
+        crate::t!("notice-thread-emails-loaded", count = addresses.len())
+    } else {
+        crate::t!("notice-thread-emails", count = addresses.len())
+    }
 }
 
 /// `from:` the user's username, and `in:` the channel when given.

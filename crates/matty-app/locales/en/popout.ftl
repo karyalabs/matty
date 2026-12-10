@@ -37,6 +37,13 @@ notice-saved-picked = { $count ->
 }
 notice-mention-loaded = Mentioned the people in the loaded replies. Older replies may have more.
 notice-mention-nobody = No one else to mention in this thread.
+notice-thread-emails = { $count ->
+    [one] Copied 1 e-mail address.
+   *[other] Copied { $count } e-mail addresses.
+}
+notice-thread-emails-some = Copied { $count } e-mail addresses; { $hidden } hidden by the server.
+notice-thread-emails-loaded = Copied { $count } e-mail addresses from the loaded replies.
+notice-thread-emails-none = No e-mail addresses to copy in this thread.
 notice-mention-cut = Mentioned the first 20 people. Add others by hand.
 notice-version-restored = Message restored
 notice-undo = Undo
