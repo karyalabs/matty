@@ -635,6 +635,9 @@ pub struct Settings {
     /// Channels where the user's keywords don't notify, by channel id
     /// (#1672).
     pub keywords_ignored: Vec<String>,
+    /// Channels whose bot and integration posts the user hid, by channel
+    /// id (#1678).
+    pub integrations_hidden: Vec<String>,
     /// Threads whose "Waiting on" line the user put away, by root id,
     /// oldest first, at most [`WAITING_DISMISSED`] (#1619). An edit that
     /// names new people does not bring the line back: the user said the
@@ -752,6 +755,7 @@ impl Default for Settings {
             hidden_posts: Vec::new(),
             guarded_channels: Vec::new(),
             keywords_ignored: Vec::new(),
+            integrations_hidden: Vec::new(),
             waiting_dismissed: Vec::new(),
             emoji_usage: Vec::new(),
             skin_tone: None,
@@ -957,6 +961,7 @@ impl Settings {
         self.hidden_posts = from.hidden_posts.clone();
         self.guarded_channels = from.guarded_channels.clone();
         self.keywords_ignored = from.keywords_ignored.clone();
+        self.integrations_hidden = from.integrations_hidden.clone();
         self.waiting_dismissed = from.waiting_dismissed.clone();
         self.preview_choices = from.preview_choices.clone();
         self.emoji_usage = from.emoji_usage.clone();

@@ -1915,8 +1915,11 @@ impl MainWindow {
         let forward = cx.new(|cx| crate::forward::ForwardView::new(window, cx));
         cx.subscribe(
             &forward,
-            |this, _, event: &crate::forward::ForwardEvent, cx| {
-                this.forward(&event.post, &event.to, &event.comment, cx)
+            |this, _, event: &crate::forward::ForwardEvent, cx| match &event.server {
+                Some(server) => {
+                    this.forward_to_server(&event.post, server, &event.to, &event.comment, cx)
+                }
+                None => this.forward(&event.post, &event.to, &event.comment, cx),
             },
         )
         .detach();
@@ -2918,6 +2921,80 @@ impl MainWindow {
         });
     }
 
+    /// Forwards a post to a channel on another saved server (#1679): a
+    /// permalink opens nothing there, so it goes as a quote naming who
+    /// wrote it and when, with the link back. Files stay behind.
+    fn forward_to_server(
+        &mut self,
+        post_id: &str,
+        server: &SharedString,
+        to: &SharedString,
+        comment: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let channel_post = self
+            .channel
+            .read(cx)
+            .model()
+            .and_then(|model| model.posts.iter().find(|post| post.id.as_ref() == post_id))
+            .cloned();
+        let post = channel_post.or_else(|| match self.right_pane.read(cx).content() {
+            Some(crate::right_pane::RightPaneContent::Thread(thread)) => {
+                std::iter::once(&thread.root)
+                    .chain(thread.replies.iter())
+                    .find(|post| post.id.as_ref() == post_id)
+                    .cloned()
+            }
+            _ => None,
+        });
+        let quote = post.map(|post| {
+            let link = self.permalink(post_id);
+            crate::channel::QuoteCopy::new(&post, cx).text(link.as_deref())
+        });
+        let watch = self.watches.get(server);
+        let (Some(quote), Some(watch)) = (quote, watch) else {
+            self.push_error(
+                "Couldn't forward the message. Try again once you're connected.",
+                cx,
+            );
+            return;
+        };
+        let comment = comment.trim();
+        let message = if comment.is_empty() {
+            quote
+        } else {
+            format!("{comment}\n\n{quote}")
+        };
+        watch.send(matty_sync::Command::SendPost {
+            pending_post_id: String::new(),
+            channel_id: to.to_string(),
+            root_id: String::new(),
+            message,
+            file_ids: Vec::new(),
+            local_files: Vec::new(),
+            props: crate::embeds::send_props(true),
+            kind: String::new(),
+            priority: None,
+        });
+        let name = self
+            .other_server_channels(cx)
+            .into_iter()
+            .find(|channels| channels.key == *server)
+            .and_then(|channels| {
+                let row = channels.channels.iter().find(|(_, row)| row.id == *to)?;
+                Some(format!("{} on {}", row.1.name, channels.name))
+            })
+            .unwrap_or_else(|| "the other server".to_string());
+        self.toasts.update(cx, |toasts, cx| {
+            toasts.push(
+                "forward",
+                Notice::new(format!("Forwarded to {name}"))
+                    .timeout(std::time::Duration::from_secs(4)),
+                cx,
+            );
+        });
+    }
+
     /// The channel's real name, as others know it, for the dialogs that
     /// confirm an action they see; or "the channel".
     fn channel_name(&self, channel: &SharedString, cx: &gpui_kit::App) -> SharedString {
@@ -3000,9 +3077,14 @@ impl MainWindow {
         }
         // After the menu has closed and handed focus back, so the
         // switcher's field keeps it.
+        // It lists the other saved servers' channels too (#1679).
+        let elsewhere = self.elsewhere(cx);
         let switcher = self.switcher.clone();
         window.on_next_frame(move |window, cx| {
-            switcher.update(cx, |switcher, cx| switcher.open_forward(post, window, cx));
+            switcher.update(cx, |switcher, cx| {
+                switcher.set_elsewhere(elsewhere, cx);
+                switcher.open_forward(post, window, cx)
+            });
         });
     }
 
@@ -3025,6 +3107,44 @@ impl MainWindow {
             forward
                 .update_in(cx, |view, window, cx| {
                     view.open(post, to, name, note, window, cx)
+                })
+                .ok();
+        })
+        .detach();
+    }
+
+    /// Asks for a comment before forwarding `post` to `to` on the saved
+    /// server `server` (#1679).
+    pub(super) fn ask_forward_to_server(
+        &mut self,
+        post: SharedString,
+        server: SharedString,
+        to: SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (server_name, name) = self
+            .other_server_channels(cx)
+            .into_iter()
+            .find(|channels| channels.key == server)
+            .map(|channels| {
+                let name = channels
+                    .channels
+                    .iter()
+                    .find(|(_, row)| row.id == to)
+                    .map(|(_, row)| row.name.clone())
+                    .unwrap_or_else(|| "the channel".into());
+                (channels.name, name)
+            })
+            .unwrap_or_else(|| ("the other server".into(), "the channel".into()));
+        let forward = self.forward.clone();
+        cx.spawn_in(window, async move |_, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(200))
+                .await;
+            forward
+                .update_in(cx, |view, window, cx| {
+                    view.open_on_server(post, to, name, server, server_name, window, cx)
                 })
                 .ok();
         })

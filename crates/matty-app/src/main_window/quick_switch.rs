@@ -18,7 +18,7 @@ impl MainWindow {
         });
     }
 
-    fn elsewhere(&self, cx: &Context<Self>) -> Elsewhere {
+    pub(super) fn elsewhere(&self, cx: &Context<Self>) -> Elsewhere {
         // Back's history, latest first, each channel once.
         let mut recent: Vec<SharedString> = Vec::new();
         let visited = self.history.get(..=self.history_at).unwrap_or_default();
@@ -113,6 +113,17 @@ impl MainWindow {
             SwitcherEvent::Forward { post, channel } => {
                 self.ask_forward(post.clone(), channel.clone(), None, window, cx)
             }
+            SwitcherEvent::ForwardToServer {
+                post,
+                server,
+                channel,
+            } => self.ask_forward_to_server(
+                post.clone(),
+                server.clone(),
+                channel.clone(),
+                window,
+                cx,
+            ),
             SwitcherEvent::MoveThread { post, channel } => {
                 self.ask_move_thread(post.clone(), channel.clone(), window, cx)
             }

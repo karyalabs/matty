@@ -49,6 +49,13 @@ pub enum SwitcherEvent {
         post: SharedString,
         channel: SharedString,
     },
+    /// The user picked a channel on another saved server, by its key on
+    /// the rail, to forward `post` to as a quote (#1679).
+    ForwardToServer {
+        post: SharedString,
+        server: SharedString,
+        channel: SharedString,
+    },
     /// The user picked where to move `post`'s thread.
     MoveThread {
         post: SharedString,
@@ -171,7 +178,7 @@ pub struct Switcher {
     /// What the rows are drawn from, gathered once for a sidebar, the
     /// other teams and servers, and whether it lists other servers'
     /// channels and whether it is forwarding (#793).
-    places: Option<((bool, bool), places::Places)>,
+    places: Option<((u8, bool), places::Places)>,
     /// The rows' own names last applied to `model` (#1591).
     aliases: std::collections::HashMap<String, SharedString>,
     /// The color tags last applied to `model` (#1598).
@@ -244,6 +251,17 @@ impl Switcher {
     fn event_for(&mut self, value: &SharedString) -> Option<SwitcherEvent> {
         match self.forwarding.take() {
             Some(Pick::Forward(post)) => {
+                if let Some((index, channel)) = value
+                    .strip_prefix(SERVER_PREFIX)
+                    .and_then(|rest| rest.split_once(':'))
+                {
+                    let server = self.elsewhere.servers.get(index.parse::<usize>().ok()?)?;
+                    return Some(SwitcherEvent::ForwardToServer {
+                        post,
+                        server: server.key.clone(),
+                        channel: channel.into(),
+                    });
+                }
                 return Some(SwitcherEvent::Forward {
                     post,
                     channel: value.clone(),
@@ -341,14 +359,24 @@ impl Switcher {
         self.stale = false;
         let query = self.query.trim().to_string();
         let wanted = query.to_lowercase();
-        // Forwarding picks among the shown team's conversations alone.
+        // Picking a place looks among the shown team's conversations
+        // alone, but a forward may also go to another server (#1679).
         let none = Elsewhere::default();
-        let elsewhere = if self.forwarding.is_some() {
-            &none
-        } else {
-            &self.elsewhere
+        let servers_only = Elsewhere {
+            servers: self.elsewhere.servers.clone(),
+            ..Elsewhere::default()
         };
-        let key = (self.forwarding.is_some(), self.all_servers);
+        let elsewhere = match &self.forwarding {
+            None => &self.elsewhere,
+            Some(Pick::Forward(_)) => &servers_only,
+            Some(_) => &none,
+        };
+        let pick = match &self.forwarding {
+            None => 0,
+            Some(Pick::Forward(_)) => 1,
+            Some(_) => 2,
+        };
+        let key = (pick, self.all_servers);
         if self.places.as_ref().is_none_or(|(built, _)| *built != key) {
             let places = places::Places::new(
                 &self.model,
