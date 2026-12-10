@@ -11807,16 +11807,24 @@ fn people_suggestions<'a>(
             .split(|c: char| c.is_whitespace() || matches!(c, '.' | '-' | '_'))
             .any(|word| word.starts_with(query))
     };
-    let (by_username, by_name): (Vec<_>, Vec<_>) = profiles
+    let by_name_or_username = |profile: &&UserProfile| {
+        profile.username.to_lowercase().starts_with(query)
+            || starts_a_word(&profile.display_name)
+            || profile.full_name.as_deref().is_some_and(starts_a_word)
+    };
+    // A job title finds people too (#1745), after every name match.
+    let (named, titled): (Vec<_>, Vec<_>) = profiles
         .filter(|profile| {
-            profile.username.to_lowercase().starts_with(query)
-                || starts_a_word(&profile.display_name)
-                || profile.full_name.as_deref().is_some_and(starts_a_word)
+            by_name_or_username(profile) || profile.position.as_deref().is_some_and(starts_a_word)
         })
+        .partition(by_name_or_username);
+    let (by_username, by_name): (Vec<_>, Vec<_>) = named
+        .into_iter()
         .partition(|profile| profile.username.to_lowercase().starts_with(query));
     by_username
         .into_iter()
         .chain(by_name)
+        .chain(titled)
         .take(limit)
         .map(|profile| {
             let suggestion = ComposerSuggestion::new(
@@ -11828,6 +11836,22 @@ fn people_suggestions<'a>(
             } else {
                 // Names show as usernames: the full name says who it is.
                 profile.full_name.clone()
+            };
+            // Their job title after who they are (#1745), cut short so
+            // the rest fits.
+            let who = match (who, profile.position.as_deref().map(str::trim)) {
+                (who, Some(title)) if !title.is_empty() => {
+                    let title: String = if title.chars().count() > 32 {
+                        format!("{}…", title.chars().take(31).collect::<String>())
+                    } else {
+                        title.to_string()
+                    };
+                    Some(match who {
+                        Some(who) => SharedString::from(format!("{who} · {title}")),
+                        None => SharedString::from(title),
+                    })
+                }
+                (who, _) => who,
             };
             let away = clock.and_then(|clock| availability(profile, clock));
             match (who, away) {
@@ -12453,6 +12477,34 @@ mod tests {
         let found = people_suggestions(std::iter::once(&named), "love", 8, None);
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].description, Some("Ada Lovelace".into()));
+
+        // A job title shows, and finds people after the name matches
+        // (#1745).
+        let designer = UserProfile {
+            username: "grace".into(),
+            display_name: "grace".into(),
+            position: Some("Product designer".into()),
+            ..named.clone()
+        };
+        let products = UserProfile {
+            username: "product.bot".into(),
+            display_name: "product.bot".into(),
+            position: None,
+            full_name: None,
+            ..named.clone()
+        };
+        let found = people_suggestions([&designer, &products].into_iter(), "prod", 8, None);
+        assert_eq!(
+            found
+                .iter()
+                .map(|found| found.value.to_string())
+                .collect::<Vec<_>>(),
+            ["@product.bot", "@grace"]
+        );
+        assert_eq!(
+            found[1].description,
+            Some("Ada Lovelace · Product designer".into())
+        );
 
         // It says when the person will not see a ping (#1516).
         // 23:40 in Kolkata is 18:10 UTC.
