@@ -732,6 +732,8 @@ pub struct Settings {
     pub undo_delete: u8,
     /// Asks before the same message goes twice in a row (#1537).
     pub duplicate_check: bool,
+    /// Asks before a reply wakes a thread quiet for a month (#1810).
+    pub quiet_thread_check: bool,
     /// Pasted links lose their tracking parameters (#1505).
     pub clean_links: bool,
     /// Pasted code goes in as a fenced code block (#1544).
@@ -1027,6 +1029,7 @@ impl Default for Settings {
             attachment_check: true,
             undo_delete: 0,
             duplicate_check: true,
+            quiet_thread_check: true,
             clean_links: true,
             paste_code_blocks: true,
             link_rules: Vec::new(),

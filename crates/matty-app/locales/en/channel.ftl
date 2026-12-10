@@ -374,6 +374,14 @@ chan-wide-description-zones = { $zones ->
        *[other] @all, @channel and @here notify all { $count } members, in { $zones } time zones.
     }
 chan-wide-send = Send
+chan-wide-ooo = { $count ->
+        [one] 1 of them is out of office.
+       *[other] { $count } of them are out of office.
+    }
+chan-wide-ooo-at-least = { $count ->
+        [one] At least 1 of them is out of office.
+       *[other] At least { $count } of them are out of office.
+    }
 # Before a mention of user groups with more than five people between them.
 chan-groups-title = { $count ->
         [one] Notify everyone in { $mention }?

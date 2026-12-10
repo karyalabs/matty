@@ -11,6 +11,7 @@ threads-filter-mentions = Mentions
 threads-filter-mentions-label = Threads that mention me
 threads-filter-no-bots-label = Leave out threads bots started, unless they mention me
 threads-mark-all-read = Mark all as read
+threads-mark-here-read = Mark threads in { $channel } as read
 threads-options = Thread options
 threads-open-in-channel = Open in channel
 threads-open-in-window = Open in new window

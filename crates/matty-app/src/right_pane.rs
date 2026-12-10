@@ -1111,6 +1111,10 @@ pub struct RightPaneView {
     secret_check: DialogHandle,
     /// "Send to this channel?" (#1669), holding `held_reply`.
     send_guard: DialogHandle,
+    /// "Reply to a quiet thread?" (#1810), holding `held_reply`, and
+    /// how many days the thread has been quiet.
+    quiet_thread: DialogHandle,
+    quiet_days: i64,
     /// Renames a tray file (#1497).
     file_rename: Entity<crate::file_rename::FileRename>,
     reply_editor: Entity<crate::saved_replies::ReplyEditor>,
@@ -2119,6 +2123,8 @@ impl RightPaneView {
             duplicate: DialogHandle::new(false),
             secret_check: DialogHandle::new(false),
             send_guard: DialogHandle::new(false),
+            quiet_thread: DialogHandle::new(false),
+            quiet_days: 0,
             held_reply: None,
             file_rename,
             reply_editor,
@@ -2537,9 +2543,39 @@ impl RightPaneView {
         self.reply_checked(text, window, cx);
     }
 
-    /// Sends a reply past the attachment check: the duplicate check
-    /// (#1537), then the reply.
+    /// Sends a reply past the attachment check: the quiet thread check
+    /// (#1810), then the rest.
     fn reply_checked(&mut self, text: SharedString, window: &mut Window, cx: &mut Context<Self>) {
+        let quiet = match &self.content {
+            Some(RightPaneContent::Thread(thread)) if !thread.replies.is_empty() => {
+                let last = std::iter::once(&thread.root)
+                    .chain(thread.replies.iter())
+                    .map(|post| post.created_ms)
+                    .max()
+                    .unwrap_or_default();
+                quiet_days(last, jiff::Timestamp::now().as_millisecond())
+            }
+            _ => None,
+        };
+        if let Some(days) = quiet
+            && SettingsStore::global(cx).read(cx).get().quiet_thread_check
+        {
+            self.quiet_days = days;
+            self.held_reply = Some(text);
+            self.quiet_thread.open(window, cx);
+            return;
+        }
+        self.reply_past_quiet(text, window, cx);
+    }
+
+    /// Sends a reply past the quiet thread check: the duplicate check
+    /// (#1537), then the reply.
+    fn reply_past_quiet(
+        &mut self,
+        text: SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let repeats = match &self.content {
             Some(RightPaneContent::Thread(thread)) => crate::channel::repeats_recent(
                 std::iter::once(&thread.root).chain(thread.replies.iter()),
@@ -9865,6 +9901,37 @@ impl RightPaneView {
         })
     }
 
+    /// "Reply to a quiet thread?" (#1810).
+    fn quiet_thread_dialog(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let view = cx.entity().downgrade();
+        let days = self.quiet_days;
+        let texts = crate::channel::CheckTexts {
+            title: t!("pane-quiet-title"),
+            description: if days >= 60 {
+                t!("pane-quiet-months", count = days / 30)
+            } else {
+                t!("pane-quiet-days", count = days)
+            },
+            back: t!("chan-no-file-back"),
+            send: t!("pane-quiet-send"),
+        };
+        crate::channel::check_dialog("pane.quiet", &self.quiet_thread, texts, window, cx).on_ok(
+            move |_, window, cx| {
+                view.update(cx, |this, cx| {
+                    if let Some(text) = this.held_reply.take() {
+                        this.reply_past_quiet(text, window, cx);
+                    }
+                })
+                .ok();
+                true
+            },
+        )
+    }
+
     /// "Send to this channel?" before a reply (#1669).
     fn guard_dialog(
         &self,
@@ -9994,6 +10061,14 @@ fn around(presence: crate::sidebar::Presence) -> bool {
 }
 
 /// Whether `text` holds every word of `query` (lowercased).
+/// How long a thread whose last post was at `last_ms` has been quiet,
+/// in days, once that is a month or more (#1810).
+fn quiet_days(last_ms: i64, now_ms: i64) -> Option<i64> {
+    const MONTH_DAYS: i64 = 30;
+    let days = (now_ms - last_ms) / 86_400_000;
+    (last_ms > 0 && days >= MONTH_DAYS).then_some(days)
+}
+
 fn listed_matches(text: &str, query: &str) -> bool {
     query.split_whitespace().all(|word| text.contains(word))
 }
@@ -10042,6 +10117,7 @@ impl Render for RightPaneView {
             ))
             .child(self.no_attachment_dialog(window, cx))
             .child(self.duplicate_dialog(window, cx))
+            .child(self.quiet_thread_dialog(window, cx))
             .child(self.secret_dialog(window, cx))
             .child(self.guard_dialog(window, cx))
             .child({
@@ -11965,6 +12041,16 @@ mod tests {
         assert_eq!(with("@channel the demo moved"), MentionType::Group);
         assert_eq!(with("thanks @developers"), MentionType::Group);
         assert_eq!(with("the deploy is done, `@ada`"), MentionType::Keyword);
+    }
+
+    #[test]
+    fn a_thread_is_quiet_after_a_month() {
+        let day = 86_400_000;
+        let now = 1_000 * day;
+        assert_eq!(quiet_days(now - 29 * day, now), None);
+        assert_eq!(quiet_days(now - 30 * day, now), Some(30));
+        assert_eq!(quiet_days(now - 240 * day - 5, now), Some(240));
+        assert_eq!(quiet_days(0, now), None);
     }
 
     #[test]

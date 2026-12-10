@@ -2606,6 +2606,19 @@ impl MainWindow {
                     )),
             )
             .row(
+                Row::new(
+                    "preferences.quiet-thread-check",
+                    t!("prefs-quiet-thread-check"),
+                )
+                .description(t!("prefs-quiet-thread-check-detail"))
+                .control(self.local_switch(
+                    "preferences.quiet-thread-check.switch",
+                    t!("prefs-quiet-thread-check"),
+                    settings.quiet_thread_check,
+                    |s, v| s.quiet_thread_check = v,
+                )),
+            )
+            .row(
                 Row::new("preferences.clean-links", t!("prefs-clean-links"))
                     .description(t!("prefs-clean-links-detail"))
                     .control(self.local_switch(
