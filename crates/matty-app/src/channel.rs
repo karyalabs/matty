@@ -2391,8 +2391,6 @@ pub(crate) fn save_picked_file(
     }
 }
 
-/// Asks where to save `code` and writes it there, saying how it went.
-#[cfg(not(target_family = "wasm"))]
 /// The code of a message's code blocks without their fences or
 /// language tags (#1856), blocks apart by a blank line, and how many.
 pub(crate) fn code_text(body: &str) -> Option<(String, usize)> {
@@ -2409,6 +2407,8 @@ pub(crate) fn code_text(body: &str) -> Option<(String, usize)> {
     Some((code, count))
 }
 
+/// Asks where to save `code` and writes it there, saying how it went.
+#[cfg(not(target_family = "wasm"))]
 fn save_code_file(
     language: Option<&str>,
     code: String,
