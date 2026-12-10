@@ -485,6 +485,13 @@ async fn channel_changes() {
             .any(|c| matches!(c, ChangeSet::RemovedFromChannel { .. }))
     };
     assert!(!removed(&seen), "leaving yourself is no news");
+    assert!(
+        seen.iter().any(|c| matches!(
+            c,
+            ChangeSet::LeftChannel { channel_id } if channel_id == "c1"
+        )),
+        "but a window showing it moves on"
+    );
 
     // Removed by someone else: the app hears the channel's name and who.
     let (seen, _, _dir) = run(vec![event(WsEvent::UserRemoved {

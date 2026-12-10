@@ -431,6 +431,8 @@ pub struct Update {
     >,
     /// Someone else removed you from a channel: its id, its name and theirs.
     pub removed_from: Option<(SharedString, SharedString, SharedString)>,
+    /// A channel the user left from another device or session.
+    pub left_channel: Option<SharedString>,
     /// How a password change went: `Ok`, or the server's reason.
     pub password_changed: Option<Result<(), SharedString>>,
     /// How deactivating the account went: `Ok` (sign out now), or the
@@ -4475,6 +4477,9 @@ impl Live {
                 offset,
                 page,
             } => update.gifs = Some((query.clone(), *offset, page.clone())),
+            ChangeSet::LeftChannel { channel_id } => {
+                update.left_channel = Some(channel_id.clone().into());
+            }
             ChangeSet::RemovedFromChannel {
                 channel_id,
                 name,

@@ -253,6 +253,11 @@ pub(crate) fn apply(
                         name: channel.display_name,
                         remover_id,
                     });
+                } else if sidebar::channel(conn, &channel_id)?.is_some() {
+                    // Left elsewhere: a window showing it moves on.
+                    dirty.direct.push(ChangeSet::LeftChannel {
+                        channel_id: channel_id.clone(),
+                    });
                 }
                 touch_channel(conn, &channel_id, dirty)?;
                 sidebar::delete_channel(conn, &channel_id)?;
