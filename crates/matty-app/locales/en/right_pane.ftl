@@ -267,6 +267,9 @@ pane-leave-cancel = Cancel
 # Your private note on a channel (#1526).
 pane-note-add = Add a private note
 pane-mine-title = Only for me
+pane-mine-reset = Reset
+pane-mine-reset-title = Reset your choices here?
+pane-mine-reset-detail = { $count } choices for this channel go back to normal. Your private note stays.
 pane-mine-account = Follows your account
 pane-mine-computer = On this computer
 pane-mine-alias = Your name for it: { $name }

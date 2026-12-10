@@ -2362,6 +2362,45 @@ pub fn table_text(body: &str) -> Option<String> {
     )))
 }
 
+/// A post's first table as CSV, and whether it has more (#1818).
+pub fn table_csv(body: &str) -> Option<(String, bool)> {
+    let tsv = table_text(body)?;
+    let mut tables = tsv.split("\n\n");
+    let first = tables.next()?;
+    let more = tables.next().is_some();
+    let cell = |cell: &str| {
+        if cell.contains([',', '"', '\n', '\r']) {
+            format!("\"{}\"", cell.replace('"', "\"\""))
+        } else {
+            cell.to_string()
+        }
+    };
+    let mut csv = String::new();
+    for line in first.lines() {
+        let row: Vec<String> = line.split('\t').map(cell).collect();
+        csv.push_str(&row.join(","));
+        csv.push_str("\r\n");
+    }
+    Some((csv, more))
+}
+
+/// Asks where to save a post's first table and writes it there (#1818).
+#[cfg(not(target_family = "wasm"))]
+fn save_table_file(csv: String, more: bool, cx: &mut gpui_kit::Context<ChannelView>) {
+    let saved = save_as("table.csv", csv, cx); // i18n-ignore
+    cx.spawn(async move |this, cx| {
+        let text = match saved.await {
+            None => return,
+            Some(Ok(file)) if more => t!("chan-save-table-first", file = file),
+            Some(Ok(file)) => t!("chan-save-code-done", file = file),
+            Some(Err(())) => t!("chan-save-table-failed"),
+        };
+        this.update(cx, |_, cx| cx.emit(ChannelEvent::Notice(text)))
+            .ok();
+    })
+    .detach();
+}
+
 /// The column width for "Centered" channel display, as the web app's
 /// `channel_display_mode`, or `None` for full width.
 fn centered_width(cx: &App) -> Option<Pixels> {
@@ -7621,6 +7660,14 @@ impl ChannelView {
                 }),
             ));
         }
+        #[cfg(not(target_family = "wasm"))]
+        if let Some((csv, more)) = table_csv(&post.body) {
+            copy_items.push(act(
+                "save-table",
+                t!("chan-save-table"),
+                Box::new(move |_, _, cx| save_table_file(csv.clone(), more, cx)),
+            ));
+        }
         if post.status == PostStatus::Ephemeral {
             let dismiss_view = view.clone();
             let dismiss_id = id.clone();
@@ -12513,6 +12560,18 @@ pub(crate) fn put_back_into(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_table_saves_as_csv_with_awkward_cells_quoted() {
+        let body = "| City | Note |\n| --- | --- |\n| Paris, FR | say \"hi\" |\n| Oslo | cold |\n\nand\n\n| A |\n| - |\n| 1 |";
+        let (csv, more) = super::table_csv(body).expect("a table");
+        assert_eq!(
+            csv,
+            "City,Note\r\n\"Paris, FR\",\"say \"\"hi\"\"\"\r\nOslo,cold\r\n"
+        );
+        assert!(more);
+        assert_eq!(super::table_csv("no table here"), None);
+    }
+
     #[test]
     fn counts_a_checklists_ticked_tasks() {
         let body = "Release:\n- [x] Bump\n- [ ] Tag\n  * [X] nested\n1. [ ] numbered\n```\n- [x] code\n```\n- [link](x)\n- [ ]not a task";
