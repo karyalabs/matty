@@ -6927,6 +6927,7 @@ impl ChannelView {
         let unfurl = self.link.sent(&body);
         self._link_task = None;
         let file_ids_empty = file_ids.is_empty();
+        crate::settings::note_mentions(&body, cx);
         cx.emit(ChannelEvent::Send {
             text: body.clone(),
             files: file_ids,
@@ -12988,17 +12989,27 @@ pub(crate) fn composer_suggestions<'a>(
 }
 
 /// Now and the user's clock, for the availability a person suggestion
-/// shows (#1516).
+/// shows (#1516), and who the user mentioned lately, newest first, which
+/// the people come in (#1892).
 pub(crate) struct SuggestClock {
     now: jiff::Zoned,
     format: ClockFormat,
+    mentioned: Vec<String>,
 }
 
 impl SuggestClock {
     pub(crate) fn now(cx: &App) -> Self {
+        let mentioned = SettingsStore::try_global(cx)
+            .and_then(|store| {
+                let settings = store.read(cx).get();
+                let account = settings.account.as_ref()?.data_key();
+                Some(settings.mentioned_lately(&account))
+            })
+            .unwrap_or_default();
         Self {
             now: crate::clock::now(),
             format: ClockFormat::current(cx),
+            mentioned,
         }
     }
 }
@@ -13056,9 +13067,25 @@ fn people_suggestions<'a>(
             by_name_or_username(profile) || profile.position.as_deref().is_some_and(starts_a_word)
         })
         .partition(by_name_or_username);
-    let (by_username, by_name): (Vec<_>, Vec<_>) = named
+    let (mut by_username, mut by_name): (Vec<_>, Vec<_>) = named
         .into_iter()
         .partition(|profile| profile.username.to_lowercase().starts_with(query));
+    // Within each kind of match, who the user mentioned lately comes first
+    // (#1892); an exact username still leads.
+    if let Some(clock) = clock.filter(|clock| !clock.mentioned.is_empty()) {
+        let rank = |profile: &&UserProfile| {
+            let username = profile.username.to_lowercase();
+            let exact = username != query;
+            let lately = clock
+                .mentioned
+                .iter()
+                .position(|name| *name == username)
+                .unwrap_or(usize::MAX);
+            (exact, lately)
+        };
+        by_username.sort_by_key(rank);
+        by_name.sort_by_key(rank);
+    }
     by_username
         .into_iter()
         .chain(by_name)
@@ -13761,6 +13788,7 @@ mod tests {
         let clock = SuggestClock {
             now: "2026-12-09T18:10:00[UTC]".parse().unwrap(),
             format: ClockFormat::TwentyFourHour,
+            mentioned: Vec::new(),
         };
         let ada = |presence, zone: Option<&str>| UserProfile {
             presence,
@@ -15728,5 +15756,40 @@ mod floating_day_tests {
         assert_eq!(day_above(&rows, 3, false).as_deref(), Some("Monday"));
         assert_eq!(day_above(&rows, 5, false).as_deref(), Some("Yesterday"));
         assert_eq!(day_above(&rows, 99, false).as_deref(), Some("Yesterday"));
+    }
+    #[test]
+    fn people_mentioned_lately_come_first_among_equal_matches() {
+        let person = |username: &str| crate::profile::UserProfile {
+            attributes: None,
+            user_id: username.to_string().into(),
+            username: username.to_string().into(),
+            display_name: username.to_string().into(),
+            position: None,
+            presence: crate::sidebar::Presence::Offline,
+            status: None,
+            time_zone: None,
+            tag: None,
+            email: None,
+            last_active: None,
+            full_name: None,
+            role: None,
+            own: false,
+        };
+        let (ada, alan, al) = (person("ada"), person("alan"), person("al"));
+        let clock = super::SuggestClock {
+            now: "2026-12-09T18:10:00[UTC]".parse().unwrap(),
+            format: crate::settings::ClockFormat::TwentyFourHour,
+            mentioned: vec!["alan".into(), "al".into()],
+        };
+        let order = |query: &str| {
+            super::people_suggestions([&ada, &alan, &al].into_iter(), query, 8, Some(&clock))
+                .into_iter()
+                .map(|found| found.value.to_string())
+                .collect::<Vec<_>>()
+        };
+        // Alan was mentioned last, so leads; ada was never mentioned.
+        assert_eq!(order("a"), ["@alan", "@al", "@ada"]);
+        // An exact username still comes first.
+        assert_eq!(order("al"), ["@al", "@alan"]);
     }
 }

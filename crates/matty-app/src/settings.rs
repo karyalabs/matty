@@ -933,6 +933,9 @@ pub struct Settings {
     pub opens_on: std::collections::BTreeMap<String, String>,
     /// The last searches, newest first, at most [`RECENT_SEARCHES`] (#129).
     pub recent_searches: Vec<String>,
+    /// Who the user mentioned lately, as (account, username), newest last,
+    /// at most [`RECENT_MENTIONS`] (#1892).
+    pub recent_mentions: Vec<(String, String)>,
     /// The palette's last picks, newest first, by their stable value (a
     /// keymap row's English label or a menu id), at most
     /// [`crate::palette::RECENT`] (#1714).
@@ -1149,6 +1152,7 @@ impl Default for Settings {
             recent_servers: Vec::new(),
             opens_on: Default::default(),
             recent_searches: Vec::new(),
+            recent_mentions: Vec::new(),
             recent_commands: Vec::new(),
             pinned_searches: Vec::new(),
             search_names: Vec::new(),
@@ -1549,6 +1553,7 @@ impl Settings {
         self.recent_servers = from.recent_servers.clone();
         self.opens_on = from.opens_on.clone();
         self.recent_searches = from.recent_searches.clone();
+        self.recent_mentions = from.recent_mentions.clone();
         self.paused_servers = from.paused_servers.clone();
         self.pinned_searches = from.pinned_searches.clone();
         self.search_names = from.search_names.clone();
@@ -2076,6 +2081,59 @@ pub fn flush_on_page_hide() {
     }
     // The page keeps the listener for its life.
     flush.forget();
+}
+
+/// How many mentions [`Settings::recent_mentions`] keeps, over all
+/// accounts.
+pub const RECENT_MENTIONS: usize = 60;
+
+impl Settings {
+    /// Notes the people `text` mentions on `account` as the newest (#1892).
+    pub fn note_mentions(&mut self, account: &str, text: &str) {
+        for name in crate::priority::mentioned_usernames(text) {
+            if matches!(name.as_str(), "here" | "channel" | "all") {
+                continue;
+            }
+            self.recent_mentions
+                .retain(|(owner, other)| !(owner == account && *other == name));
+            self.recent_mentions.push((account.to_string(), name));
+        }
+        let over = self.recent_mentions.len().saturating_sub(RECENT_MENTIONS);
+        self.recent_mentions.drain(..over);
+    }
+
+    /// Who the user mentioned lately on `account`, newest first.
+    pub fn mentioned_lately(&self, account: &str) -> Vec<String> {
+        self.recent_mentions
+            .iter()
+            .rev()
+            .filter(|(owner, _)| owner == account)
+            .map(|(_, name)| name.clone())
+            .collect()
+    }
+}
+
+/// Notes who a message the user sends mentions (#1892).
+pub fn note_mentions(text: &str, cx: &mut gpui_kit::App) {
+    if !text.contains('@') {
+        return;
+    }
+    let Some(store) = SettingsStore::try_global(cx) else {
+        return;
+    };
+    let Some(account) = store
+        .read(cx)
+        .get()
+        .account
+        .as_ref()
+        .map(|account| account.data_key())
+    else {
+        return;
+    };
+    let text = text.to_string();
+    store.update(cx, |store, cx| {
+        store.update(cx, |settings| settings.note_mentions(&account, &text))
+    });
 }
 
 #[cfg(test)]

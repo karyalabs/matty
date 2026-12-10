@@ -2980,6 +2980,7 @@ impl RightPaneView {
         self.draft_len = 0;
         let unfurl = self.link.sent(&body);
         self._link_task = None;
+        crate::settings::note_mentions(&body, cx);
         cx.emit(RightPaneEvent::Reply {
             root,
             text: body,
