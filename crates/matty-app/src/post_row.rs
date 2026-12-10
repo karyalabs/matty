@@ -1180,6 +1180,28 @@ fn previewed_site(url: &str, post: &Post, cx: &App) -> Option<String> {
         .then_some(host)
 }
 
+/// The files of `ids` not yet saved nor on their way, marked to download
+/// without opening: Download all, for a message or a thread (#1823).
+pub fn quiet_downloads(ids: &[SharedString], cx: &mut App) -> Vec<SharedString> {
+    let waiting: Vec<SharedString> = ids
+        .iter()
+        .filter(|id| {
+            !matches!(
+                crate::attachments::Downloads::get(cx, id),
+                Some(
+                    crate::attachments::FileDownload::Downloading { .. }
+                        | crate::attachments::FileDownload::Saved(_)
+                )
+            )
+        })
+        .cloned()
+        .collect();
+    for file in &waiting {
+        crate::attachments::QuietDownloads::mark(cx, file.clone());
+    }
+    waiting
+}
+
 /// The first entries of a file's right-click menu: Download, Copy image
 /// for a shown image, as the desktop app's image menu has, and Copy public
 /// link where the server allows them.
@@ -1213,22 +1235,7 @@ pub(crate) fn file_items<H: PostHost>(
                 t!("chan-download-all", count = files.len()),
             )
             .on_click(move |_, _, cx| {
-                let waiting: Vec<SharedString> = ids
-                    .iter()
-                    .filter(|id| {
-                        !matches!(
-                            crate::attachments::Downloads::get(cx, id),
-                            Some(
-                                crate::attachments::FileDownload::Downloading { .. }
-                                    | crate::attachments::FileDownload::Saved(_)
-                            )
-                        )
-                    })
-                    .cloned()
-                    .collect();
-                for file in &waiting {
-                    crate::attachments::QuietDownloads::mark(cx, file.clone());
-                }
+                let waiting = quiet_downloads(&ids, cx);
                 with(&view, cx, |this, cx| {
                     for file in waiting {
                         this.open_post_file(file, cx);

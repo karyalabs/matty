@@ -340,6 +340,7 @@ pane-mentions-to-do-empty-detail = Every mention here is marked handled.
 pane-mentions-done-empty = Nothing handled yet
 pane-mentions-done-empty-detail = Mark a mention as handled and it moves here.
 pane-thread-files = Files in this thread
+pane-thread-files-download = Download all
 pane-thread-files-count = { $count ->
     [one] 1 file in this thread
    *[other] { $count } files in this thread
