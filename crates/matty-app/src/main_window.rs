@@ -1215,6 +1215,11 @@ impl MainWindow {
                         this.threads_in(&id, cx);
                     }
                 }
+                ChannelEvent::SavedHere => {
+                    if let Some(id) = this.selected_channel.clone() {
+                        this.show_saved_in(&id, cx);
+                    }
+                }
                 ChannelEvent::SearchDay(day) => {
                     if let Some(id) = this.selected_channel.clone() {
                         this.search_day(&id, day, window, cx);
@@ -6897,7 +6902,23 @@ impl MainWindow {
         }
     }
 
+    /// Saved messages with only `channel`'s shown (#1730).
+    pub(super) fn show_saved_in(&mut self, channel: &SharedString, cx: &mut Context<Self>) {
+        let name = self
+            .live
+            .as_ref()
+            .and_then(|live| live.row_on_any_team(channel).0)
+            .map(|row| row.name.clone())
+            .unwrap_or_default();
+        self.show_saved(cx);
+        let channel = channel.clone();
+        self.right_pane
+            .update(cx, |pane, cx| pane.set_saved_in(Some((channel, name)), cx));
+    }
+
     fn show_saved(&mut self, cx: &mut Context<Self>) {
+        self.right_pane
+            .update(cx, |pane, cx| pane.set_saved_in(None, cx));
         let posts = if crate::preview::enabled() {
             crate::preview::saved()
         } else {

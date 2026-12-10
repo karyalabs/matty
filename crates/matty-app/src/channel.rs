@@ -2334,6 +2334,8 @@ pub enum ChannelEvent {
     /// "Threads here" (#1696): the Threads view with only this
     /// channel's threads.
     ThreadsHere,
+    /// "Saved here" (#1730): Saved messages with only this channel's.
+    SavedHere,
     /// "New channel like this" (#1688): the Create channel dialog with
     /// this channel's purpose, header, visibility and category.
     CreateLike,
@@ -7887,6 +7889,11 @@ impl ChannelView {
                 "channel.menu.threads-here",
                 t!("chan-threads-here"),
                 ChannelEvent::ThreadsHere,
+            ));
+            items.push(emit(
+                "channel.menu.saved-here",
+                t!("chan-saved-here"),
+                ChannelEvent::SavedHere,
             ));
         }
         // As in Mattermost, right after the first block.

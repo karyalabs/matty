@@ -985,6 +985,8 @@ pub struct RightPaneView {
     /// Text for the reply box of the thread under the root once it shows
     /// with its draft (#1727).
     reply_with: Option<(SharedString, String)>,
+    /// Saved messages show only this channel's, by id and name (#1730).
+    saved_in: Option<(SharedString, SharedString)>,
     /// What `from:` and `in:` can suggest, and what they suggest now.
     hints: SearchHints,
     /// The search shows its Files tab, not its Messages one (#207).
@@ -1996,6 +1998,7 @@ impl RightPaneView {
             loading: false,
             focus_reply: false,
             reply_with: None,
+            saved_in: None,
             hints: SearchHints::default(),
             search_files_tab: false,
             search_channel: None,
@@ -3272,6 +3275,54 @@ impl RightPaneView {
     pub fn reply_with(&mut self, root: SharedString, text: String, cx: &mut Context<Self>) {
         self.reply_with = Some((root, text));
         cx.notify();
+    }
+
+    /// Shows only `channel`'s saved messages, or all of them (#1730).
+    pub fn set_saved_in(
+        &mut self,
+        channel: Option<(SharedString, SharedString)>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.saved_in != channel {
+            self.saved_in = channel;
+            cx.notify();
+        }
+    }
+
+    /// "Only #channel ✕" above Saved messages (#1730).
+    fn saved_in_chip(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let (_, name) = self.saved_in.as_ref()?;
+        let theme = UiTheme::read(cx).clone();
+        let shown = match name.as_ref() {
+            name if name.contains(' ') => name.to_string(),
+            name => format!("#{name}"),
+        };
+        Some(
+            div()
+                .px(theme.space(4.))
+                .pb(theme.space(1.))
+                .flex()
+                .items_center()
+                .gap(theme.space(1.))
+                .child(
+                    div()
+                        .type_style(style::META, &theme)
+                        .text_color(theme.colors.muted_foreground)
+                        .child(t!("pane-saved-only", channel = shown.clone())),
+                )
+                .child(
+                    Button::new("right-pane.saved-in.clear")
+                        .variant(ButtonVariant::Ghost)
+                        .size(ButtonSize::IconSm)
+                        .aria_label(t!("pane-saved-only-clear", channel = shown))
+                        .child(
+                            lucide(LucideIcon::X)
+                                .size(scaled(&theme, metrics::ICON_SMALL))
+                                .text_color(theme.colors.muted_foreground),
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.set_saved_in(None, cx))),
+                ),
+        )
     }
 
     pub fn focus_reply(&mut self, cx: &mut Context<Self>) {
@@ -9210,14 +9261,17 @@ impl Render for RightPaneView {
                 .child(self.chromed_header(window, t!("pane-edit-history"), None, cx))
                 .child(self.edit_history(&versions, cx)),
             Some(RightPaneContent::Saved(posts)) => {
+                let channel = self.saved_in.as_ref().map(|(id, _)| id.clone());
                 let (done, to_do): (Vec<ListedPost>, Vec<ListedPost>) = posts
                     .iter()
+                    .filter(|item| channel.as_ref().is_none_or(|id| item.channel_id == *id))
                     .cloned()
                     .partition(|item| crate::saved_done::done(&item.post.id, cx));
                 let done_tab = self.saved_done_tab;
                 let counts = (to_do.len(), done.len());
                 let tab = if done_tab { done } else { to_do };
                 root.child(self.chromed_header(window, t!("pane-saved"), None, cx))
+                    .children(self.saved_in_chip(cx))
                     .when(!posts.is_empty(), |root| {
                         root.child(self.saved_tabs(done_tab, counts, cx))
                             .child(self.list_filter_row(cx))

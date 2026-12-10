@@ -153,6 +153,7 @@ impl MainWindow {
             Ask::SearchMineIn(channel) => self.search_mine(Some(&channel), window, cx),
             Ask::SearchMentionsIn(channel) => self.search_mentions(&channel, window, cx),
             Ask::ThreadsIn(channel) => self.threads_in(&channel, cx),
+            Ask::SavedIn(channel) => self.show_saved_in(&channel, cx),
             Ask::SearchDay(channel, day) => self.search_day(&channel, &day, window, cx),
             Ask::Files(channel) => {
                 self.open_channel(channel, window, cx);
