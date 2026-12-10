@@ -6,8 +6,8 @@ use std::rc::Rc;
 
 use gpui_icons::LucideIcon;
 use gpui_kit::{
-    AppContext as _, Context, Entity, EventEmitter, IntoElement, Render, SharedString, Styled as _,
-    Subscription, Window,
+    AppContext as _, Context, Entity, EventEmitter, IntoElement, ParentElement as _, Render,
+    SharedString, Styled as _, Subscription, Window, prelude::FluentBuilder as _,
 };
 
 use super::{Burn, ChannelView, Post, PostStatus};
@@ -57,6 +57,39 @@ pub fn links(posts: &[Post], cx: &gpui_kit::App) -> Vec<Link> {
     found
 }
 
+/// Whether `link` is among what the dialog shows for `query`: the
+/// command list's own match (substring, or the letters in order) on the
+/// address or who posted it.
+fn shown_for(link: &Link, query: &str) -> bool {
+    let query = query.to_lowercase();
+    if query.is_empty() {
+        return true;
+    }
+    [&link.url, &link.author].into_iter().any(|text| {
+        let text = text.to_lowercase();
+        let mut chars = text.chars();
+        text.contains(&query) || query.chars().all(|wanted| chars.any(|c| c == wanted))
+    })
+}
+
+/// The links shown for `query` as a Markdown list, newest first, as the
+/// dialog lists them (#1789). `clean` drops tracking parameters, as
+/// pasting a link does when Preferences say so.
+pub fn link_list(links: &[Link], query: &str, clean: bool) -> String {
+    links
+        .iter()
+        .filter(|link| shown_for(link, query))
+        .map(|link| {
+            let url = clean
+                .then(|| super::format_bar::clean_link(&link.url))
+                .flatten()
+                .unwrap_or_else(|| link.url.to_string());
+            format!("- {url}")
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 pub enum LinksEvent {
     Open(SharedString),
     Jump(SharedString),
@@ -66,6 +99,8 @@ pub struct LinksDialog {
     handle: DialogHandle,
     command: Entity<CommandState>,
     links: Rc<Vec<Link>>,
+    /// Copy all was pressed for the query shown (#1789).
+    copied: Option<SharedString>,
     focus_field: bool,
     _subscription: Subscription,
 }
@@ -101,6 +136,7 @@ impl LinksDialog {
             handle,
             command,
             links: Rc::default(),
+            copied: None,
             focus_field: false,
             _subscription: subscription,
         }
@@ -127,6 +163,7 @@ impl LinksDialog {
             })
             .collect();
         self.links = Rc::new(links);
+        self.copied = None;
         let (links, view, handle) = (self.links.clone(), cx.weak_entity(), self.handle.clone());
         self.command.update(cx, |state, cx| {
             state.set_placeholder(placeholder, window, cx);
@@ -175,9 +212,46 @@ impl LinksDialog {
 impl Render for LinksDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = UiTheme::read(cx).clone();
+        let query = self.command.read(cx).query(cx);
+        let shown = self
+            .links
+            .iter()
+            .filter(|link| shown_for(link, &query))
+            .count();
+        let copied = self.copied.as_ref() == Some(&query);
         let popup = command_dialog_popup("links.popup", &self.command, cx)
             .max_w(style::scaled(&theme, style::metrics::SWITCHER_MAX_WIDTH))
-            .type_style(style::UI, &theme);
+            .type_style(style::UI, &theme)
+            .when(shown > 0, |popup| {
+                popup.child(
+                    gpui_kit::div()
+                        .flex()
+                        .justify_end()
+                        .px(theme.space(2.))
+                        .py(theme.space(1.5))
+                        .border_t(style::hairline())
+                        .border_color(theme.colors.border)
+                        .child(
+                            Button::new("links.copy-all")
+                                .variant(ButtonVariant::Ghost)
+                                .size(ButtonSize::Sm)
+                                .label(if copied {
+                                    t!("chan-links-copied", count = shown)
+                                } else {
+                                    t!("chan-links-copy-all", count = shown)
+                                })
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    let query = this.command.read(cx).query(cx);
+                                    let clean = super::format_bar::cleans_links(cx);
+                                    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
+                                        link_list(&this.links, &query, clean),
+                                    ));
+                                    this.copied = Some(query);
+                                    cx.notify();
+                                })),
+                        ),
+                )
+            });
         let element = dialog("links", &self.handle, popup, window, cx);
         if std::mem::take(&mut self.focus_field) && self.handle.is_open() {
             let field = gpui_kit::Focusable::focus_handle(self.command.read(cx), cx);
@@ -202,5 +276,40 @@ impl ChannelView {
         self.links_dialog.update(cx, |dialog, cx| {
             dialog.open(found, t!("chan-links-placeholder"), window, cx)
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Link, link_list};
+
+    fn link(url: &str, author: &str) -> Link {
+        Link {
+            url: url.into(),
+            post: "p".into(),
+            author: author.into(),
+            when: "Today 09:00".into(),
+        }
+    }
+
+    #[test]
+    fn copies_what_the_query_shows() {
+        let links = [
+            link("https://example.com/plan?utm_source=chat", "ada"),
+            link("https://docs.example.org/guide", "grace"),
+        ];
+        assert_eq!(
+            link_list(&links, "", true),
+            "- https://example.com/plan\n- https://docs.example.org/guide"
+        );
+        assert_eq!(
+            link_list(&links, "", false),
+            "- https://example.com/plan?utm_source=chat\n- https://docs.example.org/guide"
+        );
+        assert_eq!(
+            link_list(&links, "GRACE", true),
+            "- https://docs.example.org/guide"
+        );
+        assert_eq!(link_list(&links, "nothing", true), "");
     }
 }

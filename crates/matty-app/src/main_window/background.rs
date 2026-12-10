@@ -250,6 +250,7 @@ impl MainWindow {
             keywords_ignored: self.settings.read(cx).get().keywords_ignored.clone(),
             ..matty_notify::AppState::default()
         };
+        let app = super::sounds::with_local_sounds(app, cx);
         // Only quiet hours, which the summary watches for its end; this
         // server's own Do not disturb isn't.
         if self.settings.read(cx).get().quiet_hours.holds_now()

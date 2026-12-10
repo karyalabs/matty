@@ -27,7 +27,46 @@ pub(super) fn options() -> Vec<(&'static str, SharedString)> {
         .collect()
 }
 
+/// "Same as usual" then the sounds, for the direct message and marked
+/// people sounds (#1791); the empty value plays the usual one.
+pub(super) fn local_options() -> Vec<(&'static str, SharedString)> {
+    std::iter::once(("", crate::t!("prefs-sound-usual")))
+        .chain(options())
+        .collect()
+}
+
+/// Fills the notification rules' direct message and marked people sounds
+/// from this computer's settings (#1791).
+pub(super) fn with_local_sounds(
+    app: matty_notify::AppState,
+    cx: &gpui_kit::App,
+) -> matty_notify::AppState {
+    let settings = crate::settings::SettingsStore::global(cx).read(cx).get();
+    let sound = |name: &Option<String>| name.as_deref().map(|name| Sound::from_prop(Some(name)));
+    matty_notify::AppState {
+        direct_sound: sound(&settings.direct_sound),
+        vip_sound: sound(&settings.vip_sound),
+        vips: crate::vip::people(cx),
+        ..app
+    }
+}
+
 impl MainWindow {
+    /// Saves and plays a direct message or marked people sound (#1791).
+    pub(super) fn choose_local_sound(
+        &mut self,
+        value: &str,
+        set: fn(&mut crate::settings::Settings, Option<String>),
+        cx: &mut Context<Self>,
+    ) {
+        let value = (!value.is_empty()).then(|| value.to_owned());
+        if let Some(value) = &value {
+            matty_notify::play_sound(Sound::from_prop(Some(value)));
+        }
+        self.settings
+            .update(cx, |store, cx| store.update(cx, |s| set(s, value)));
+    }
+
     /// Saves and plays the sound picked in Settings.
     pub(super) fn choose_sound(&mut self, value: &str, cx: &mut Context<Self>) {
         // The server's own value coming back is not a choice.

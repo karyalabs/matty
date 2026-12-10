@@ -688,6 +688,10 @@ pub struct Settings {
     /// Status changes go to every signed-in server, not only the shown
     /// one (#1785). On this computer.
     pub status_everywhere: bool,
+    /// The sound for direct messages and for marked people, by Mattermost
+    /// sound name (#1791); `None` plays the usual one. On this computer.
+    pub direct_sound: Option<String>,
+    pub vip_sound: Option<String>,
     /// Checks for updates on its own every few hours, as the desktop
     /// app's "Automatically check for updates". Off, only Check now does.
     pub check_updates_automatically: bool,
@@ -982,6 +986,8 @@ impl Default for Settings {
             update_channel: UpdateChannel::for_this_build(),
             last_version: None,
             status_everywhere: false,
+            direct_sound: None,
+            vip_sound: None,
             check_updates_automatically: true,
             log_level: LogLevel::Info,
             load_remote_images: RemoteImages::Always,
@@ -1377,6 +1383,8 @@ impl Settings {
         self.opens_at = from.opens_at.clone();
         self.last_version = from.last_version.clone();
         self.status_everywhere = from.status_everywhere;
+        self.direct_sound = from.direct_sound.clone();
+        self.vip_sound = from.vip_sound.clone();
         self.quiet_people = from.quiet_people.clone();
         self.due_told_on = from.due_told_on.clone();
         self.notes_on_composer = from.notes_on_composer.clone();

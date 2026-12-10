@@ -1044,6 +1044,10 @@ pub struct RightPaneView {
     search_with: SearchWith,
     /// Which kinds of file the Files lists show (#1006).
     file_kind: Entity<crate::ui::select::SelectState>,
+    /// Files lists show only this person's files (#1790), chosen from a
+    /// file's caption; cleared when the list is another channel's or
+    /// another search's.
+    file_author: Option<SharedString>,
     /// When the mentions Recent mentions shows were posted.
     mention_date: Entity<crate::ui::select::SelectState>,
     /// Why the mentions Recent mentions shows mention the user.
@@ -2073,6 +2077,7 @@ impl RightPaneView {
             search_channel: None,
             search_with: SearchWith::default(),
             file_kind,
+            file_author: None,
             mention_date,
             mention_type,
             mention_no_bots: false,
@@ -3620,6 +3625,21 @@ impl RightPaneView {
                 .iter()
                 .map(|item| (item.post.id.clone(), listed_text(item)))
                 .collect();
+        }
+        let same_files = match (&self.content, &content) {
+            (
+                Some(RightPaneContent::ChannelFiles { channel_name, .. }),
+                Some(RightPaneContent::ChannelFiles {
+                    channel_name: next, ..
+                }),
+            ) => channel_name == next,
+            (Some(RightPaneContent::Search(search)), Some(RightPaneContent::Search(next))) => {
+                search.query == next.query
+            }
+            _ => false,
+        };
+        if !same_files {
+            self.file_author = None;
         }
         self.content = content;
         self.selection = None;
@@ -6824,15 +6844,40 @@ impl RightPaneView {
             .value()
             .and_then(|id| FileKind::of_id(id))
             .unwrap_or(FileKind::All);
+        let author = self.file_author.clone();
         let shown: Vec<&FoundFile> = files
             .iter()
             .filter(|found| kind.matches(&found.file.name))
+            .filter(|found| author.as_ref().is_none_or(|author| found.author == *author))
             .collect();
         let filter = div()
             .px(theme.space(4.))
             .pb(theme.space(1.))
             .flex()
-            .justify_end()
+            .items_center()
+            .gap(theme.space(2.))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .children(author.map(|author| {
+                        Button::new("right-pane.files.author")
+                            .variant(ButtonVariant::Secondary)
+                            .size(ButtonSize::Sm)
+                            .aria_label(t!("pane-files-from-clear", name = author.to_string()))
+                            .child(t!("pane-files-from", name = author.to_string()))
+                            .child(
+                                lucide(LucideIcon::X)
+                                    .size(px(12.))
+                                    .text_color(theme.colors.foreground),
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.file_author = None;
+                                cx.notify();
+                            }))
+                    })),
+            )
             .child(div().w(theme.space(44.)).child(
                 crate::ui::select::Select::new(&self.file_kind).aria_label(t!("pane-file-kind")),
             ));
@@ -6861,6 +6906,7 @@ impl RightPaneView {
                 let (jump_view, image_view, file_view) = (view.clone(), view.clone(), view.clone());
                 let image_files = vec![found.file.clone()];
                 let caption: SharedString = format!("{} · {}", found.author, found.day).into();
+                let (author_view, author) = (view.clone(), found.author.clone());
                 div()
                     .pb(theme.space(2.))
                     .mb(theme.space(2.))
@@ -6877,14 +6923,51 @@ impl RightPaneView {
                             .child(
                                 div()
                                     .min_w_0()
-                                    .truncate()
+                                    .flex()
+                                    .items_center()
+                                    .gap(theme.space(1.))
                                     .type_style(style::META, &theme)
                                     .text_color(theme.colors.muted_foreground)
-                                    .child(if with_channel {
-                                        format!("{channel} · {} · {}", found.author, found.day)
-                                    } else {
-                                        format!("{} · {}", found.author, found.day)
-                                    }),
+                                    .when(with_channel, |line| {
+                                        line.child(
+                                            div().flex_shrink_0().child(format!("{channel} ·")),
+                                        )
+                                    })
+                                    // Their name narrows the list to their
+                                    // files (#1790).
+                                    .child(
+                                        Button::new(gpui_kit::ElementId::Name(
+                                            format!(
+                                                "right-pane.search.files.{}.author",
+                                                found.file.id
+                                            )
+                                            .into(),
+                                        ))
+                                        .variant(ButtonVariant::Link)
+                                        .size(ButtonSize::Xs)
+                                        .label(found.author.clone())
+                                        .aria_label(t!(
+                                            "pane-files-only-from",
+                                            name = found.author.to_string()
+                                        ))
+                                        .on_click(
+                                            move |_, _, cx| {
+                                                let author = author.clone();
+                                                author_view
+                                                    .update(cx, |this, cx| {
+                                                        this.file_author = Some(author);
+                                                        cx.notify();
+                                                    })
+                                                    .ok();
+                                            },
+                                        ),
+                                    )
+                                    .child(
+                                        div()
+                                            .min_w_0()
+                                            .truncate()
+                                            .child(format!("· {}", found.day)),
+                                    ),
                             )
                             .child(
                                 Button::new(gpui_kit::ElementId::Name(
