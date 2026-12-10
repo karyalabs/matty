@@ -27,6 +27,10 @@ notice-saved-due = { $count ->
    *[other] { $count } saved messages are due today
 }
 notice-saved-due-show = Show
+notice-search-category-cut = { $count ->
+    [one] Searching the first 20 channels; 1 more is left out.
+   *[other] Searching the first 20 channels; { $count } more are left out.
+}
 notice-channel-list-copied = { $count ->
     [one] 1 channel copied as a list
    *[other] { $count } channels copied as a list

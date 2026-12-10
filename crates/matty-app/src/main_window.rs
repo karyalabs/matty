@@ -1854,6 +1854,9 @@ impl MainWindow {
                     SidebarEvent::CopyChannelList(rows) => {
                         return this.copy_channel_list(rows, cx);
                     }
+                    SidebarEvent::SearchCategory(ids) => {
+                        return this.search_category(ids, window, cx);
+                    }
                     SidebarEvent::CopyId(id) => {
                         cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(id.to_string()));
                         return this.toasts.update(cx, |toasts, cx| {
@@ -6892,6 +6895,45 @@ impl MainWindow {
             .update(cx, |pane, cx| pane.type_search(scope.into(), window, cx));
     }
 
+    /// "Search in this category" (#1759): the search field with an `in:`
+    /// for each of the category's channels, waiting for the words. Group
+    /// messages have no name for `in:` and stay out; past
+    /// [`CATEGORY_SEARCH_MAX`] channels the rest stay out too, and a notice
+    /// says so.
+    fn search_category(
+        &mut self,
+        ids: &[SharedString],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(live) = self.live.as_ref() else {
+            return;
+        };
+        let scopes: Vec<String> = ids
+            .iter()
+            .filter_map(|id| live.row(id))
+            .filter_map(|row| search_scope(row.kind, row.handle?))
+            .collect();
+        if scopes.is_empty() {
+            return;
+        }
+        let left_out = scopes.len().saturating_sub(CATEGORY_SEARCH_MAX);
+        let scope: String = scopes.into_iter().take(CATEGORY_SEARCH_MAX).collect();
+        self.search("".into(), window, cx);
+        self.right_pane
+            .update(cx, |pane, cx| pane.type_search(scope.into(), window, cx));
+        if left_out > 0 {
+            self.toasts.update(cx, |toasts, cx| {
+                toasts.push(
+                    "search-category",
+                    Notice::new(crate::t!("notice-search-category-cut", count = left_out))
+                        .timeout(std::time::Duration::from_secs(5)),
+                    cx,
+                );
+            });
+        }
+    }
+
     /// Everything said in `channel` on `day` (#1657), run at once. A
     /// group message has no name for `in:`, so it searches that day
     /// everywhere.
@@ -11003,6 +11045,9 @@ pub(crate) fn mentions_query(live: &Live, channel: &SharedString) -> Option<Stri
     let scope = search_scope(row.kind, row.handle?)?;
     Some(format!("\"@{}\" {scope}", me.username).trim().to_string()) // i18n-ignore
 }
+
+/// The most channels "Search in this category" names (#1759).
+const CATEGORY_SEARCH_MAX: usize = 20;
 
 fn search_scope(kind: crate::sidebar::ChannelKind, handle: SharedString) -> Option<String> {
     use crate::sidebar::ChannelKind;

@@ -14,6 +14,7 @@ sidebar-mark-unread = Mark as unread
 sidebar-mark-category-read = Mark category as read
 sidebar-mute-category = Mute category
 sidebar-copy-channel-list = Copy channel list
+sidebar-search-category = Search in this category
 sidebar-unmute-category = Unmute category
 sidebar-favorite-remove = Remove from favorites
 sidebar-favorite-add = Add to favorites

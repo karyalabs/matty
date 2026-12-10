@@ -847,6 +847,8 @@ pub enum SidebarEvent {
     /// "Copy channel list" on a category (#1743): its public channels,
     /// by id and real name.
     CopyChannelList(Vec<(SharedString, SharedString)>),
+    /// "Search in this category" (#1759): the category's channels, by id.
+    SearchCategory(Vec<SharedString>),
     /// "Copy channel ID" from a row's menu, for webhooks, commands and
     /// the API (#1550).
     CopyId(SharedString),
@@ -1612,6 +1614,15 @@ impl SidebarView {
                 .disabled(public.is_empty()),
             );
         }
+        let ids: Vec<SharedString> = category.rows.iter().map(|row| row.id.clone()).collect();
+        items.push(
+            emit(
+                "sidebar.category.search",
+                t!("sidebar-search-category"),
+                SidebarEvent::SearchCategory(ids.clone()),
+            )
+            .disabled(ids.is_empty()),
+        );
         // As in the web app, the direct messages category can't be muted.
         if category.kind != CategoryKind::Direct {
             items.push(emit(
