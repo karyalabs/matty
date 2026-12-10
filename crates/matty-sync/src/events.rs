@@ -180,6 +180,10 @@ pub(crate) fn apply(
                 };
                 sidebar::set_read_state(conn, &channel_id, me, &state)?;
                 touch_channel(conn, &channel_id, dirty)?;
+                dirty.direct.push(ChangeSet::MarkedUnread {
+                    channel_id,
+                    last_viewed_at: unread.last_viewed_at,
+                });
             }
         }
         WsEvent::ChannelViewed { channel_id } => {

@@ -182,6 +182,14 @@ pub enum ChangeSet {
     /// People whose posts are on screen, each once per subscriber as they
     /// become known: from the cache at once, from the server when missing.
     Users(Arc<[User]>),
+    /// The user marked a channel unread, here or on another device: it is
+    /// unread after `last_viewed_at`.
+    MarkedUnread {
+        /// The channel.
+        channel_id: String,
+        /// When the user now last viewed it.
+        last_viewed_at: i64,
+    },
     /// You left a channel from another device or session; it is gone from
     /// the sidebar.
     LeftChannel {

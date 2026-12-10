@@ -4482,6 +4482,17 @@ impl Live {
                 offset,
                 page,
             } => update.gifs = Some((query.clone(), *offset, page.clone())),
+            // Marked unread, here or on another device: the open channel's
+            // "New messages" line moves to where it now starts.
+            ChangeSet::MarkedUnread {
+                channel_id,
+                last_viewed_at,
+            } if self.is_open(channel_id) && *last_viewed_at > 0 => {
+                self.unread_since = Some(*last_viewed_at);
+                if self.posts.is_some() {
+                    update.channel = self.channel_update();
+                }
+            }
             ChangeSet::LeftChannel { channel_id } => {
                 update.left_channel = Some(channel_id.clone().into());
             }
@@ -8546,6 +8557,41 @@ mod tests {
         assert_eq!(names, ["ada", "me", "zed"]);
         // The user can message themselves, named as the web app names them.
         assert_eq!(people[1].display_name.as_ref(), "me (you)");
+    }
+
+    /// Marked unread while open, here or on another device: the line moves
+    /// to the first message after the new mark.
+    #[test]
+    fn marking_the_open_channel_unread_draws_the_line() {
+        let mut live = live();
+        live.open(ChannelRow::new("c1", "town", ChannelKind::Public));
+        let post = |id: &str, at: i64| matty_api::models::Post {
+            id: id.into(),
+            channel_id: "c1".into(),
+            user_id: "bob".into(),
+            message: id.into(),
+            create_at: at,
+            ..Default::default()
+        };
+        let Some(ChannelUpdate::Replace(model)) = live
+            .apply(&ChangeSet::Posts {
+                channel_id: "c1".into(),
+                posts: Arc::from(vec![post("p1", 10), post("p2", 20), post("p3", 30)]),
+            })
+            .channel
+        else {
+            panic!("the channel shows");
+        };
+        assert_eq!(model.first_unread, None, "read when it opened");
+        let marked = |channel: &str| ChangeSet::MarkedUnread {
+            channel_id: channel.into(),
+            last_viewed_at: 19,
+        };
+        assert_eq!(live.apply(&marked("c2")).channel, None, "another channel");
+        let Some(ChannelUpdate::Replace(model)) = live.apply(&marked("c1")).channel else {
+            panic!("the line comes with a whole model");
+        };
+        assert_eq!(model.first_unread, Some(1));
     }
 
     /// The "New messages" line goes above the first message someone else
