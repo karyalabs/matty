@@ -940,6 +940,8 @@ pub struct RightPaneView {
     /// "View source": the dialog, and the text it shows.
     source: DialogHandle,
     source_body: Option<SharedString>,
+    /// The source dialog shows the tables and code wide (#1664).
+    source_wide: bool,
     /// The connection is down, so pending replies wait for it (#195).
     away: bool,
     /// The banner says the user is offline: actions that need the server
@@ -1833,6 +1835,7 @@ impl RightPaneView {
             link_check: Default::default(),
             source: DialogHandle::new(false),
             source_body: None,
+            source_wide: false,
             away: crate::preview::connection() != crate::main_window::ConnectionState::Online,
             offline: crate::preview::connection() == crate::main_window::ConnectionState::Offline,
             editing: None,
@@ -4249,6 +4252,7 @@ impl RightPaneView {
                 Rc::new(move |window, cx| {
                     view.update(cx, |this, cx| {
                         this.source_body = Some(body.clone());
+                        this.source_wide = false;
                         this.source.open(window, cx);
                         cx.notify();
                     })
@@ -4256,6 +4260,24 @@ impl RightPaneView {
                 })
             }),
         ];
+        let wide = matty_markdown::wide_blocks(&post.body);
+        if !wide.is_empty() {
+            let wide: SharedString = wide.join("\n\n").into();
+            let view = view.clone();
+            copy_items.push(rec(
+                "view-wide",
+                t!("chan-view-wide"),
+                Rc::new(move |window, cx| {
+                    view.update(cx, |this, cx| {
+                        this.source_body = Some(wide.clone());
+                        this.source_wide = true;
+                        this.source.open(window, cx);
+                        cx.notify();
+                    })
+                    .ok();
+                }),
+            ));
+        }
         // A post the server has not taken yet has a local placeholder id.
         if post.status == crate::channel::PostStatus::Sent {
             let id = post.id.clone();
@@ -8337,6 +8359,7 @@ impl Render for RightPaneView {
                 "right-pane.source",
                 &self.source,
                 self.source_body.as_ref(),
+                self.source_wide,
                 window,
                 cx,
             ))

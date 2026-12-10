@@ -17,26 +17,48 @@ pub fn fenced(body: &str) -> String {
 }
 
 /// The dialog, mounted every frame by its view; `body` is the message's
-/// text while it is open.
+/// text while it is open. `wide`, it is a message's tables and code
+/// blocks (#1664), shown rendered across most of the window instead.
 pub fn source_dialog(
     id: &'static str,
     handle: &DialogHandle,
     body: Option<&SharedString>,
+    wide: bool,
     window: &mut Window,
     cx: &mut App,
 ) -> impl IntoElement + use<> {
     let element_id = |part: &str| gpui_kit::ElementId::Name(format!("{id}.{part}").into());
-    let source: SharedString = fenced(body.map_or("", |body| body.as_ref())).into();
+    let body = body.map_or("", |body| body.as_ref());
+    let source: SharedString = if wide {
+        body.to_string().into()
+    } else {
+        fenced(body).into()
+    };
+    let title = if wide {
+        t!("wide-title")
+    } else {
+        t!("source-title")
+    };
+    let window_width = f32::from(window.viewport_size().width);
+    let width = if wide {
+        (window_width * 0.92).max(320.)
+    } else {
+        600.
+    };
     // Wider than a form: source lines are long.
-    let popup = dialog_popup(element_id("popup"), t!("source-title"), cx)
-        .w(gpui_kit::px(600.))
-        .max_w(gpui_kit::relative(0.9))
-        .child(dialog_title(element_id("title"), cx).child(t!("source-title")))
+    let popup = dialog_popup(element_id("popup"), title.clone(), cx)
+        .w(gpui_kit::px(width))
+        .max_w(gpui_kit::relative(if wide { 0.96 } else { 0.9 }))
+        .child(dialog_title(element_id("title"), cx).child(title))
         .child(dialog_close(element_id("close"), cx))
         .child(
             div()
                 .id(element_id("body"))
-                .max_h(gpui_kit::px(480.))
+                .max_h(gpui_kit::px(if wide {
+                    (f32::from(window.viewport_size().height) * 0.7).max(320.)
+                } else {
+                    480.
+                }))
                 .overflow_y_scroll()
                 .child(crate::links::message_body(
                     element_id("markdown"),
@@ -46,7 +68,7 @@ pub fn source_dialog(
                     None,
                     &Default::default(),
                     None,
-                    480.,
+                    if wide { width - 48. } else { 480. },
                     cx,
                 )),
         );

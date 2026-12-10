@@ -2594,6 +2594,8 @@ pub struct ChannelView {
     /// "View source": the dialog, and the text it shows.
     source: DialogHandle,
     source_body: Option<SharedString>,
+    /// The source dialog shows the tables and code wide (#1664).
+    source_wide: bool,
     /// The post the delete dialog asks about.
     deleting: Option<SharedString>,
     /// The current user's display name, for optimistic rows.
@@ -3346,6 +3348,7 @@ impl ChannelView {
             delete: DialogHandle::new(false),
             source: DialogHandle::new(false),
             source_body: None,
+            source_wide: false,
             deleting: None,
             me: me.into(),
             draft_len: 0,
@@ -6489,6 +6492,7 @@ impl ChannelView {
                 t!("chan-view-source"),
                 Box::new(move |this, window, cx| {
                     this.source_body = Some(source_body.clone());
+                    this.source_wide = false;
                     this.source.open(window, cx);
                     cx.notify();
                 }),
@@ -6499,6 +6503,20 @@ impl ChannelView {
                 "search-day",
                 t!("chan-search-day"),
                 Box::new(move |_, _, cx| cx.emit(ChannelEvent::SearchDay(day.clone()))),
+            ));
+        }
+        let wide = matty_markdown::wide_blocks(&post.body);
+        if !wide.is_empty() {
+            let wide: SharedString = wide.join("\n\n").into();
+            copy_items.push(act(
+                "view-wide",
+                t!("chan-view-wide"),
+                Box::new(move |this, window, cx| {
+                    this.source_body = Some(wide.clone());
+                    this.source_wide = true;
+                    this.source.open(window, cx);
+                    cx.notify();
+                }),
             ));
         }
         // A post the server has not taken yet has a local placeholder id.
@@ -9993,6 +10011,7 @@ impl Render for ChannelView {
                 "channel.source",
                 &self.source,
                 self.source_body.as_ref(),
+                self.source_wide,
                 window,
                 cx,
             ))
