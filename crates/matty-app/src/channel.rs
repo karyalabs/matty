@@ -2393,6 +2393,22 @@ pub(crate) fn save_picked_file(
 
 /// Asks where to save `code` and writes it there, saying how it went.
 #[cfg(not(target_family = "wasm"))]
+/// The code of a message's code blocks without their fences or
+/// language tags (#1856), blocks apart by a blank line, and how many.
+pub(crate) fn code_text(body: &str) -> Option<(String, usize)> {
+    let blocks = matty_markdown::code_blocks(body);
+    if blocks.is_empty() {
+        return None;
+    }
+    let count = blocks.len();
+    let code = blocks
+        .into_iter()
+        .map(|(_, code)| code.trim_end_matches('\n').to_owned())
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    Some((code, count))
+}
+
 fn save_code_file(
     language: Option<&str>,
     code: String,
@@ -7837,6 +7853,15 @@ impl ChannelView {
                 t!("chan-copy-id"),
                 Box::new(move |_, _, cx| {
                     cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(id.to_string()))
+                }),
+            ));
+        }
+        if let Some((code, count)) = code_text(&post.body) {
+            copy_items.push(act(
+                "copy-code",
+                t!("chan-copy-code", count = count),
+                Box::new(move |_, _, cx| {
+                    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(code.clone()))
                 }),
             ));
         }
@@ -13703,6 +13728,16 @@ mod tests {
             image_sizes: vec![],
             priority: None,
         }
+    }
+
+    #[test]
+    fn copy_code_takes_every_block_without_fences() {
+        assert_eq!(code_text("no code here"), None);
+        let body = "Run this:\n\n```sh\ncargo test\n```\n\nthen\n\n```\nls -la\n```";
+        assert_eq!(
+            code_text(body),
+            Some(("cargo test\n\nls -la".to_owned(), 2))
+        );
     }
 
     #[test]

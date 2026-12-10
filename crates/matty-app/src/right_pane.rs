@@ -5049,6 +5049,15 @@ impl RightPaneView {
                 }),
             ));
         }
+        if let Some((code, count)) = crate::channel::code_text(&post.body) {
+            copy_items.push(rec(
+                "copy-code",
+                t!("chan-copy-code", count = count),
+                Rc::new(move |_, cx| {
+                    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(code.clone()))
+                }),
+            ));
+        }
         if let Some(tsv) = crate::channel::table_text(&post.body) {
             copy_items.push(rec(
                 "copy-table",
