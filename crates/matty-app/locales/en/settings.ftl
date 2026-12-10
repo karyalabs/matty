@@ -102,6 +102,9 @@ prefs-sidebar-fill = Sidebar
 prefs-sidebar = Sidebar
 prefs-sidebar-times = Show when each channel was last active
 prefs-sidebar-times-detail = A short time at the end of each row, such as 5m, 3h or Mon. It hides while the row shows a mention count.
+# How many messages are unread, on each unread row (#1879).
+prefs-sidebar-unread-counts = Show unread message counts
+prefs-sidebar-unread-counts-detail = An unread row ends with how many messages are new, in place of the dot. Mentions still show their badge.
 prefs-sidebar-fill-detail = Dark and Accent keep a dark sidebar beside a light window.
 prefs-sidebar-fill-soft = Soft
 prefs-sidebar-fill-tinted = Tinted

@@ -699,6 +699,9 @@ pub struct Settings {
     /// Sidebar rows end with when the channel last had a message (#1699),
     /// as mail lists do.
     pub sidebar_times: bool,
+    /// Unread rows end with how many messages are new, in place of the
+    /// dot (#1879).
+    pub sidebar_unread_counts: bool,
     /// Search results leave out messages from muted channels.
     pub search_hide_muted: bool,
     /// Bots and webhooks notify only when they name the user or write to
@@ -1057,6 +1060,7 @@ impl Default for Settings {
             tint_own: false,
             show_positions: false,
             sidebar_times: false,
+            sidebar_unread_counts: false,
             search_hide_muted: false,
             quiet_bots: false,
             paused_servers: std::collections::BTreeMap::new(),
