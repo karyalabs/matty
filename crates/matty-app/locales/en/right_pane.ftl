@@ -68,6 +68,8 @@ pane-local-time = { $time } · { $count ->
     [one] 1 person
    *[other] { $count } people
 }
+pane-work-hours = All at work { $start }–{ $end } your time
+pane-work-hours-none = No hour finds everyone at work
 pane-local-times-partial = Time zones known for { $known } of { $count } members.
 pane-dismiss = Dismiss message
 pane-forward = Forward…
