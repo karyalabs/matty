@@ -589,6 +589,21 @@ impl LinkRule {
     }
 }
 
+/// A status the user kept to set in one click (#1834): its emoji, text,
+/// how long it lasts by the server's name for it, and whether it pauses
+/// notifications.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StatusPreset {
+    pub emoji: String,
+    pub text: String,
+    pub duration: String,
+    pub pauses: bool,
+}
+
+/// How many status presets are kept.
+pub const STATUS_PRESETS_MAX: usize = 6;
+
 /// Which buttons a message's hover toolbar holds besides reactions and
 /// More (#1663). Each is still in the message menu either way.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -813,6 +828,8 @@ pub struct Settings {
     pub spelling_language: Option<String>,
     /// Words added with "Add to Dictionary": never underlined.
     pub dictionary: Vec<String>,
+    /// The statuses kept as presets in the status dialog (#1834).
+    pub status_presets: Vec<StatusPreset>,
     pub display: MessageDisplay,
     /// How people's names read in messages, threads and profiles.
     pub name_format: NameFormat,
@@ -1078,6 +1095,7 @@ impl Default for Settings {
             check_spelling: true,
             spelling_language: None,
             dictionary: Vec::new(),
+            status_presets: Vec::new(),
             display: MessageDisplay::Standard,
             name_format: NameFormat::NicknameFullName,
             reduce_motion: false,
