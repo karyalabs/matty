@@ -993,6 +993,9 @@ pub struct RightPaneView {
     reply_with: Option<(SharedString, String)>,
     /// Saved messages show only this channel's, by id and name (#1730).
     saved_in: Option<(SharedString, SharedString)>,
+    /// The thread under this root shows only this person's replies, by
+    /// root, user id and name (#1735).
+    thread_only: Option<(SharedString, SharedString, SharedString)>,
     /// What `from:` and `in:` can suggest, and what they suggest now.
     hints: SearchHints,
     /// The search shows its Files tab, not its Messages one (#207).
@@ -2005,6 +2008,7 @@ impl RightPaneView {
             focus_reply: false,
             reply_with: None,
             saved_in: None,
+            thread_only: None,
             hints: SearchHints::default(),
             search_files_tab: false,
             search_channel: None,
@@ -4688,6 +4692,21 @@ impl RightPaneView {
                     }),
                 ));
             }
+            if !post.root_id.is_empty() && !post.author_id.is_empty() {
+                let (only_view, person) =
+                    (view.clone(), (post.author_id.clone(), post.author.clone()));
+                items.push(rec(
+                    "only-their-replies",
+                    t!("pane-thread-only-show"),
+                    Rc::new(move |_, cx| {
+                        only_view
+                            .update(cx, |this, cx| {
+                                this.set_thread_only(Some(person.clone()), cx)
+                            })
+                            .ok();
+                    }),
+                ));
+            }
             {
                 let (view, id) = (view.clone(), id.clone());
                 items.push(rec(
@@ -5646,6 +5665,102 @@ impl RightPaneView {
         )
     }
 
+    /// Narrows the open thread to one person's replies, by user id and
+    /// name, or shows every reply again (#1735). The rows stay, so
+    /// selection and find keep their places; the others draw nothing.
+    fn set_thread_only(
+        &mut self,
+        person: Option<(SharedString, SharedString)>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(RightPaneContent::Thread(thread)) = &self.content else {
+            return;
+        };
+        let only = person.map(|(id, name)| (thread.root.id.clone(), id, name));
+        if self.thread_only == only {
+            return;
+        }
+        self.thread_only = only;
+        if let Some(row) = self.selection
+            && row >= THREAD_HEAD
+            && !self
+                .row_post(row)
+                .is_some_and(|post| self.shows_reply(post))
+        {
+            self.selection = None;
+        }
+        self.list.update(cx, |list, cx| list.remeasure(cx));
+        cx.notify();
+    }
+
+    /// The person the open thread is narrowed to, by user id and name.
+    fn thread_person(&self) -> Option<(&SharedString, &SharedString)> {
+        let Some(RightPaneContent::Thread(thread)) = &self.content else {
+            return None;
+        };
+        self.thread_only
+            .as_ref()
+            .filter(|(root, _, _)| *root == thread.root.id)
+            .map(|(_, id, name)| (id, name))
+    }
+
+    fn shows_reply(&self, reply: &Post) -> bool {
+        self.thread_person()
+            .is_none_or(|(id, _)| *id == reply.author_id)
+    }
+
+    /// "Only Grace's replies ✕" over a narrowed thread (#1735), and a
+    /// word when older replies aren't loaded, so the list may be partial.
+    fn thread_only_chip(
+        &self,
+        thread: &ThreadModel,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
+        let (_, name) = self.thread_person()?;
+        let theme = UiTheme::read(cx).clone();
+        let count = thread
+            .replies
+            .iter()
+            .filter(|reply| self.shows_reply(reply))
+            .count();
+        Some(
+            div()
+                .px(theme.space(4.))
+                .pb(theme.space(1.))
+                .flex()
+                .items_center()
+                .gap(theme.space(1.))
+                .child(
+                    div()
+                        .type_style(style::META, &theme)
+                        .text_color(theme.colors.muted_foreground)
+                        .child(t!(
+                            "pane-thread-only",
+                            name = name.to_string(),
+                            count = count
+                        ))
+                        .when(thread.older, |line| {
+                            line.child(SharedString::from(format!(
+                                " · {}",
+                                t!("pane-thread-only-partial")
+                            )))
+                        }),
+                )
+                .child(
+                    Button::new("right-pane.thread-only.clear")
+                        .variant(ButtonVariant::Ghost)
+                        .size(ButtonSize::IconSm)
+                        .aria_label(t!("pane-thread-only-clear"))
+                        .child(
+                            lucide(LucideIcon::X)
+                                .size(scaled(&theme, metrics::ICON_SMALL))
+                                .text_color(theme.colors.muted_foreground),
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.set_thread_only(None, cx))),
+                ),
+        )
+    }
+
     /// Shows the thread's files in place of its conversation, or the
     /// conversation again (#1723).
     fn show_thread_files(&mut self, root: Option<SharedString>, cx: &mut Context<Self>) {
@@ -5729,6 +5844,9 @@ impl RightPaneView {
         });
         let menus = self.action_menus.clone();
         let image_width = self.inline_image_width(cx);
+        let only = self.thread_person().map(|(id, _)| id.clone());
+        let only_rows = only.clone();
+        let selectable_model = model.clone();
         let transcript =
             MessageList::new(
                 "right-pane.thread",
@@ -5752,6 +5870,11 @@ impl RightPaneView {
                         })
                         .unwrap_or_else(|_| div().into_any_element()),
                     index => match model.replies.get(index - THREAD_HEAD) {
+                        Some(reply)
+                            if only_rows.as_ref().is_some_and(|id| *id != reply.author_id) =>
+                        {
+                            div().into_any_element()
+                        }
                         Some(reply) => {
                             let editor = editing
                                 .as_ref()
@@ -5787,7 +5910,16 @@ impl RightPaneView {
             .pt(theme.space(2.))
             .track_focus(&self.thread_focus)
             .selected(self.selection)
-            .selectable(|index, _| index == 0 || index >= THREAD_HEAD)
+            .selectable(move |index, _| {
+                index == 0
+                    || (index >= THREAD_HEAD
+                        && selectable_model
+                            .replies
+                            .get(index - THREAD_HEAD)
+                            .is_some_and(|reply| {
+                                only.as_ref().is_none_or(|id| *id == reply.author_id)
+                            }))
+            })
             .on_select({
                 let view = cx.entity().downgrade();
                 move |&index, window, cx| {
@@ -9274,6 +9406,7 @@ impl Render for RightPaneView {
             }
             Some(RightPaneContent::Thread(thread)) => root
                 .child(self.chromed_header(window, t!("pane-thread"), Some(thread.place()), cx))
+                .children(self.thread_only_chip(&thread, cx))
                 .child(div().flex_1().min_h_0().child(self.thread(&thread, cx))),
             Some(RightPaneContent::ChannelInfo(channel)) => root
                 .child(self.chromed_header(window, t!("pane-channel-info"), None, cx))
