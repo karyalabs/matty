@@ -13,15 +13,18 @@ use std::rc::Rc;
 
 use gpui_icons::{LucideIcon, lucide};
 use gpui_kit::{
-    AnyElement, App, Global, IntoElement as _, ParentElement as _, SharedString, Styled as _,
-    Window,
+    AnyElement, App, AppContext as _, Context, Entity, Focusable as _, Global, IntoElement,
+    ParentElement as _, Render, SharedString, Styled as _, Window, div,
+    prelude::FluentBuilder as _,
 };
 use matty_api::models::Preference;
 
-use crate::style::{self, metrics, scaled};
+use crate::style::{self, TypeStyleExt as _, metrics, scaled};
 use crate::t;
 use crate::ui::{
     button::{Button, ButtonSize, ButtonVariant},
+    dialog::{DialogHandle, dialog_description, dialog_title},
+    input::{Input, InputState, Textarea, TextareaState},
     menu::MenuItem,
     theme::UiTheme,
 };
@@ -42,12 +45,80 @@ pub struct Reply {
     /// When it was saved (ms since the epoch), the preference's name.
     pub slot: i64,
     pub text: SharedString,
+    /// The name the user gave it (#1721), shown in the menu instead of
+    /// the first line.
+    pub name: Option<SharedString>,
+}
+
+/// How a named reply is kept in its preference's value; a reply with no
+/// name is kept as its bare text, as before names existed.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Stored {
+    name: String,
+    text: String,
+}
+
+/// The preference value for a reply named `name` (blank: no name).
+pub fn encode(name: &str, text: &str) -> String {
+    let name = name.trim();
+    if name.is_empty() {
+        return text.to_string();
+    }
+    serde_json::to_string(&Stored {
+        name: name.to_string(),
+        text: text.to_string(),
+    })
+    .unwrap_or_else(|_| text.to_string())
+}
+
+/// The name and text kept in a preference value.
+fn decode(value: &str) -> (Option<SharedString>, SharedString) {
+    match value
+        .starts_with('{')
+        .then(|| serde_json::from_str::<Stored>(value).ok())
+        .flatten()
+    {
+        Some(stored) => {
+            let name = stored.name.trim().to_string();
+            ((!name.is_empty()).then(|| name.into()), stored.text.into())
+        }
+        None => (None, value.to_string().into()),
+    }
+}
+
+/// Why a reply named `name` with `text` cannot be kept in `slot` (a new
+/// one when `None`), or `None` when it can.
+pub fn problem(
+    slot: Option<i64>,
+    name: &str,
+    text: &str,
+    replies: &[Reply],
+) -> Option<SharedString> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Some(t!("saved-replies-empty"));
+    }
+    if encode(name, text).chars().count() > MAX_CHARS {
+        return Some(t!("saved-replies-too-long", max = MAX_CHARS));
+    }
+    replies
+        .iter()
+        .any(|reply| Some(reply.slot) != slot && reply.text.trim() == text)
+        .then(|| t!("saved-replies-already"))
 }
 
 impl Reply {
-    /// The reply's first line with words in it, without Markdown's
-    /// marks, cut to fit a menu.
+    /// The reply's name, or its first line with words in it, without
+    /// Markdown's marks; either cut to fit a menu.
     pub fn title(&self) -> SharedString {
+        if let Some(name) = &self.name {
+            let mut title: String = name.chars().take(48).collect();
+            if name.chars().count() > 48 {
+                title = title.trim_end().to_string();
+                title.push('…');
+            }
+            return title.into();
+        }
         let plain = |line: &str| -> String {
             line.trim_start_matches(['#', '>', ' '])
                 .chars()
@@ -101,9 +172,11 @@ pub fn from_preferences(preferences: &[Preference]) -> Vec<Reply> {
         .iter()
         .filter(|p| p.category == CATEGORY && !p.value.trim().is_empty())
         .filter_map(|p| {
+            let (name, text) = decode(&p.value);
             Some(Reply {
                 slot: p.name.parse().ok()?,
-                text: p.value.clone().into(),
+                text,
+                name,
             })
         })
         .collect();
@@ -111,13 +184,13 @@ pub fn from_preferences(preferences: &[Preference]) -> Vec<Reply> {
     replies
 }
 
-/// The preference that writes `text` to `slot`.
-pub fn preference(slot: i64, text: &str) -> Preference {
+/// The preference that writes `value` (see [`encode`]) to `slot`.
+pub fn preference(slot: i64, value: &str) -> Preference {
     Preference {
         user_id: String::new(),
         category: CATEGORY.to_string(),
         name: slot.to_string(),
-        value: text.to_string(),
+        value: value.to_string(),
     }
 }
 
@@ -175,9 +248,40 @@ pub fn add(text: &str, cx: &mut App) {
     replies.push(Reply {
         slot,
         text: text.to_string().into(),
+        name: None,
     });
     replies.sort_by_key(|reply| reply.slot);
     write(&mut list, replies, preference(slot, text), false, cx);
+}
+
+/// Changes the reply in `slot` to `name` and `text`, keeping its slot so
+/// its pins stay (#1721). Does nothing when [`problem`] has a reason.
+pub fn change(slot: i64, name: &str, text: &str, cx: &mut App) {
+    let Some(mut list) = cx.try_global::<SavedReplies>().cloned() else {
+        return;
+    };
+    if problem(Some(slot), name, text, &list.replies).is_some() {
+        return;
+    }
+    let text = text.trim();
+    let name = name.trim();
+    let mut replies = (*list.replies).clone();
+    let Some(reply) = replies.iter_mut().find(|reply| reply.slot == slot) else {
+        return;
+    };
+    let named = (!name.is_empty()).then(|| SharedString::from(name.to_string()));
+    if reply.text.as_ref() == text && reply.name == named {
+        return;
+    }
+    reply.text = text.to_string().into();
+    reply.name = named;
+    write(
+        &mut list,
+        replies,
+        preference(slot, &encode(name, text)),
+        false,
+        cx,
+    );
 }
 
 /// Deletes the reply in `slot`.
@@ -327,11 +431,13 @@ fn today_text(cx: &App) -> String {
 /// The saved replies menu for a composer holding `draft` in `place`:
 /// the replies pinned to the channel, then the rest, which `insert`
 /// puts at the cursor; saving the draft as a reply; pinning one to the
-/// channel; and deleting one.
+/// channel; editing one, which `edit` opens in [`ReplyEditor`]; and
+/// deleting one.
 pub fn menu_items(
     draft: &str,
     place: &Place,
     insert: impl Fn(SharedString, &mut Window, &mut App) + Clone + 'static,
+    edit: impl Fn(i64, &mut Window, &mut App) + Clone + 'static,
     cx: &App,
 ) -> Vec<MenuItem> {
     let replies = replies(cx);
@@ -413,6 +519,24 @@ pub fn menu_items(
     if !replies.is_empty() {
         items.push(
             MenuItem::submenu(
+                "saved-replies.edit",
+                t!("saved-replies-edit"),
+                replies
+                    .iter()
+                    .map(|reply| {
+                        let (slot, edit) = (reply.slot, edit.clone());
+                        MenuItem::new(
+                            gpui_kit::ElementId::Name(format!("saved-replies.edit.{slot}").into()),
+                            reply.title(),
+                        )
+                        .on_click(move |_, window, cx| edit(slot, window, cx))
+                    })
+                    .collect::<Vec<_>>(),
+            )
+            .icon(LucideIcon::Pencil),
+        );
+        items.push(
+            MenuItem::submenu(
                 "saved-replies.delete",
                 t!("saved-replies-delete"),
                 replies
@@ -436,6 +560,130 @@ pub fn menu_items(
     items
 }
 
+/// The dialog that names and changes a saved reply (#1721); its host
+/// wraps it in `dialog`, as with the file rename dialog.
+pub struct ReplyEditor {
+    name: Entity<InputState>,
+    text: Entity<TextareaState>,
+    handle: DialogHandle,
+    slot: Option<i64>,
+    focus_text: bool,
+}
+
+impl ReplyEditor {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let name =
+            cx.new(|cx| InputState::new(window, cx).placeholder(t!("saved-replies-name-hint")));
+        let text = cx.new(|cx| TextareaState::new(window, cx).rows(6));
+        cx.observe(&name, |_, _, cx| cx.notify()).detach();
+        cx.observe(&text, |_, _, cx| cx.notify()).detach();
+        Self {
+            name,
+            text,
+            handle: DialogHandle::new(false),
+            slot: None,
+            focus_text: false,
+        }
+    }
+
+    /// The dialog's open state, for the host's `dialog` wrapper.
+    pub fn handle(&self) -> &DialogHandle {
+        &self.handle
+    }
+
+    /// Opens the dialog on the reply in `slot`.
+    pub fn open(&mut self, slot: i64, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(reply) = replies(cx).iter().find(|reply| reply.slot == slot).cloned() else {
+            return;
+        };
+        let name = reply.name.clone().unwrap_or_default();
+        self.name
+            .update(cx, |input, cx| input.set_value(name, window, cx));
+        self.text.update(cx, |input, cx| {
+            input.set_value(reply.text.clone(), window, cx)
+        });
+        self.slot = Some(slot);
+        self.handle.open(window, cx);
+        self.focus_text = true;
+        cx.notify();
+    }
+
+    fn typed(&self, cx: &App) -> (String, String) {
+        (
+            self.name.read(cx).value().to_string(),
+            self.text.read(cx).value().to_string(),
+        )
+    }
+
+    fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(slot) = self.slot else {
+            return;
+        };
+        let (name, text) = self.typed(cx);
+        if problem(Some(slot), &name, &text, &replies(cx)).is_some() {
+            return;
+        }
+        self.handle.close(window, cx);
+        change(slot, &name, &text, cx);
+    }
+}
+
+impl Render for ReplyEditor {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = UiTheme::read(cx).clone();
+        if self.focus_text {
+            self.focus_text = false;
+            let focus = self.text.read(cx).focus_handle(cx);
+            window.on_next_frame(move |window, cx| window.focus(&focus, cx));
+        }
+        let (name, text) = self.typed(cx);
+        let problem = problem(self.slot, &name, &text, &replies(cx));
+        div()
+            .flex()
+            .flex_col()
+            .gap(theme.space(2.))
+            .child(
+                dialog_title("saved-replies.editor.title", cx)
+                    .child(t!("saved-replies-edit-title")),
+            )
+            .child(
+                dialog_description("saved-replies.editor.description", cx)
+                    .child(t!("saved-replies-placeholders")),
+            )
+            .child(Input::new(&self.name).aria_label(t!("saved-replies-name")))
+            .child(Textarea::new(&self.text).aria_label(t!("saved-replies-text")))
+            .when_some(problem.clone(), |this, problem| {
+                this.child(
+                    div()
+                        .type_style(style::META, &theme)
+                        .text_color(theme.colors.destructive)
+                        .child(problem),
+                )
+            })
+            .child(
+                div()
+                    .flex()
+                    .justify_end()
+                    .gap(theme.space(2.))
+                    .pt(theme.space(2.))
+                    .child(
+                        Button::new("saved-replies.editor.cancel")
+                            .variant(ButtonVariant::Outline)
+                            .label(t!("saved-replies-edit-cancel"))
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.handle.close(window, cx)),
+                            ),
+                    )
+                    .child(
+                        Button::new("saved-replies.editor.save")
+                            .label(t!("saved-replies-edit-save"))
+                            .disabled(problem.is_some())
+                            .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
+                    ),
+            )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -444,6 +692,7 @@ mod tests {
         Reply {
             slot,
             text: text.to_string().into(),
+            name: None,
         }
     }
 
@@ -500,6 +749,27 @@ mod tests {
         let (first, rest) = ordered(&replies, &[3, 1, 9]);
         assert_eq!(first.iter().map(|r| r.slot).collect::<Vec<_>>(), vec![3, 1]);
         assert_eq!(rest.iter().map(|r| r.slot).collect::<Vec<_>>(), vec![2]);
+    }
+
+    #[test]
+    fn a_named_reply_keeps_its_name_and_a_plain_one_stays_plain() {
+        assert_eq!(encode("  ", "Hi"), "Hi");
+        let value = encode(" Standup ", "Yesterday:\nToday:");
+        let replies = from_preferences(&[preference(4, &value), preference(5, "{not json")]);
+        assert_eq!(replies[0].name.as_deref(), Some("Standup"));
+        assert_eq!(replies[0].text, "Yesterday:\nToday:");
+        assert_eq!(replies[0].title(), "Standup");
+        assert_eq!(replies[1].name, None);
+        assert_eq!(replies[1].text, "{not json");
+    }
+
+    #[test]
+    fn an_edit_may_keep_its_own_text_but_not_take_another_reply_s() {
+        let replies = vec![reply(1, "a"), reply(2, "b")];
+        assert_eq!(problem(Some(1), "", "a", &replies), None);
+        assert!(problem(Some(1), "", "b", &replies).is_some());
+        assert!(problem(Some(1), "", "  ", &replies).is_some());
+        assert!(problem(Some(1), "", &"x".repeat(MAX_CHARS + 1), &replies).is_some());
     }
 
     #[test]

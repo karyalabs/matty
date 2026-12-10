@@ -1027,6 +1027,7 @@ impl ChannelView {
                 view.update(cx, |this, cx| {
                     let draft = this.composer.read(cx).value(cx);
                     let composer = this.composer.downgrade();
+                    let editor = this.reply_editor.downgrade();
                     let place = this
                         .model
                         .as_ref()
@@ -1048,6 +1049,11 @@ impl ChannelView {
                                     composer.insert(&text, window, cx);
                                     composer.focus(window, cx);
                                 })
+                                .ok();
+                        },
+                        move |slot, window, cx| {
+                            editor
+                                .update(cx, |editor, cx| editor.open(slot, window, cx))
                                 .ok();
                         },
                         cx,

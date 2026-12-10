@@ -2600,6 +2600,7 @@ pub struct ChannelView {
     held_schedule: Option<i64>,
     /// Renames a tray file (#1497).
     file_rename: Entity<crate::file_rename::FileRename>,
+    reply_editor: Entity<crate::saved_replies::ReplyEditor>,
     held_send: Option<SharedString>,
     /// "Send and remind me if no reply" (#1601): when the reminder comes
     /// due (ms), for the next send; taken by `send`, kept through its
@@ -3361,6 +3362,7 @@ impl ChannelView {
             ),
         ];
         let file_rename = cx.new(|cx| crate::file_rename::FileRename::new(window, cx));
+        let reply_editor = cx.new(|cx| crate::saved_replies::ReplyEditor::new(window, cx));
         cx.subscribe(
             &file_rename,
             |this, _, renamed: &crate::file_rename::FileRenamed, cx| {
@@ -3408,6 +3410,7 @@ impl ChannelView {
             send_guard: DialogHandle::new(false),
             held_schedule: None,
             file_rename,
+            reply_editor,
             held_send: None,
             remind_next: None,
             remind_send: None,
@@ -10615,6 +10618,16 @@ impl Render for ChannelView {
                 let popup = dialog_popup("file-rename.popup", t!("file-rename-title"), cx)
                     .child(self.file_rename.clone());
                 crate::ui::dialog::dialog("file-rename", &handle, popup, window, cx)
+            })
+            .child({
+                let handle = self.reply_editor.read(cx).handle().clone();
+                let popup = dialog_popup(
+                    "saved-replies.editor.popup",
+                    t!("saved-replies-edit-title"),
+                    cx,
+                )
+                .child(self.reply_editor.clone());
+                crate::ui::dialog::dialog("saved-replies.editor", &handle, popup, window, cx)
             })
             .child(self.persistent_dialog(window, cx))
             .child(self.archive_dialog(window, cx))

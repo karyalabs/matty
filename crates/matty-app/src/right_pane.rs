@@ -1031,6 +1031,7 @@ pub struct RightPaneView {
     send_guard: DialogHandle,
     /// Renames a tray file (#1497).
     file_rename: Entity<crate::file_rename::FileRename>,
+    reply_editor: Entity<crate::saved_replies::ReplyEditor>,
     /// Find in thread (#1498).
     find: Option<crate::find_bar::FindBar>,
     /// The reply a notification opened the thread at, tinted for a few
@@ -1928,6 +1929,7 @@ impl RightPaneView {
             ),
         ];
         let file_rename = cx.new(|cx| crate::file_rename::FileRename::new(window, cx));
+        let reply_editor = cx.new(|cx| crate::saved_replies::ReplyEditor::new(window, cx));
         cx.subscribe(
             &file_rename,
             |this, _, renamed: &crate::file_rename::FileRenamed, cx| {
@@ -2013,6 +2015,7 @@ impl RightPaneView {
             send_guard: DialogHandle::new(false),
             held_reply: None,
             file_rename,
+            reply_editor,
             find: None,
             permalink: None,
             popped_out: false,
@@ -8961,6 +8964,16 @@ impl Render for RightPaneView {
                 let popup = dialog_popup("pane.file-rename.popup", t!("file-rename-title"), cx)
                     .child(self.file_rename.clone());
                 crate::ui::dialog::dialog("pane.file-rename", &handle, popup, window, cx)
+            })
+            .child({
+                let handle = self.reply_editor.read(cx).handle().clone();
+                let popup = dialog_popup(
+                    "saved-replies.editor.popup",
+                    t!("saved-replies-edit-title"),
+                    cx,
+                )
+                .child(self.reply_editor.clone());
+                crate::ui::dialog::dialog("saved-replies.editor", &handle, popup, window, cx)
             })
             .child(self.discard_dialog(window, cx))
             .child(self.schedule_dialog.clone())
