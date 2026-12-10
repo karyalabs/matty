@@ -13,6 +13,8 @@ priority-persistent = Persistent notifications
 priority-you = You
 # The avatars of who acknowledged.
 priority-acked-by = Acknowledged by
+priority-waiting-on = Waiting on { $names }
+priority-waiting-on-more = Waiting on { $names } and { $count } more
 priority-acknowledge = Acknowledge
 priority-acknowledged = Acknowledged
 priority-acknowledge-tip = Let the author know you saw this

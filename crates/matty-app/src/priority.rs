@@ -9,7 +9,7 @@ use std::rc::Rc;
 use gpui_icons::{LucideIcon, lucide};
 use gpui_kit::{
     AnyElement, App, Global, IntoElement, ParentElement as _, SharedString, Styled as _, Window,
-    div,
+    div, prelude::FluentBuilder as _,
 };
 use matty_api::models::{PostMetadata, PostPriority};
 
@@ -417,6 +417,9 @@ pub struct Shown {
     pub acks: Vec<Ack>,
     /// When the viewer acknowledged (ms), if they did.
     pub mine: Option<i64>,
+    /// On the viewer's own post: the people it mentions by name who have
+    /// not acknowledged yet (#1756).
+    pub waiting: Vec<SharedString>,
 }
 
 impl Shown {
@@ -449,6 +452,7 @@ impl Shown {
                     },
                 })
                 .collect(),
+            waiting: Vec::new(),
         })
     }
 
@@ -479,6 +483,38 @@ pub fn label(shown: Option<&Shown>, cx: &App) -> Option<AnyElement> {
             .text_size(theme.text(10.))
             .into_any_element(),
     )
+}
+
+/// The usernames `text` mentions with `@name`, lowercase, in order, once
+/// each (#1756). A trailing dot ends a sentence, not the name.
+pub fn mentioned_usernames(text: &str) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    let mut rest = text;
+    while let Some(at) = rest.find('@') {
+        let before = rest[..at].chars().next_back();
+        rest = &rest[at + 1..];
+        if before.is_some_and(|c| c.is_alphanumeric() || c == '_') {
+            continue;
+        }
+        let end = rest
+            .find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-')))
+            .unwrap_or(rest.len());
+        let name = rest[..end].trim_end_matches('.').to_lowercase();
+        if !name.is_empty() && !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    names
+}
+
+/// What "Waiting on" says (#1756): up to three names, then how many more.
+fn waiting_text(names: &[SharedString]) -> SharedString {
+    let shown: Vec<&str> = names.iter().take(3).map(|name| name.as_ref()).collect();
+    let list = shown.join(", ");
+    match names.len().saturating_sub(3) {
+        0 => t!("priority-waiting-on", names = list),
+        more => t!("priority-waiting-on-more", names = list, count = more),
+    }
 }
 
 /// What happens when the viewer presses Acknowledge (`true`) or takes it
@@ -582,6 +618,16 @@ pub fn ack_bar(
                 button,
             ))
             .children(people)
+            .when(!shown.waiting.is_empty(), |bar| {
+                bar.child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .type_style(style::META, &theme)
+                        .text_color(theme.colors.muted_foreground)
+                        .child(waiting_text(&shown.waiting)),
+                )
+            })
             .into_any_element(),
     )
 }
@@ -725,6 +771,14 @@ pub fn choice_tag(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mentions_are_read_by_username() {
+        assert_eq!(
+            mentioned_usernames("@Ana and @raj.k, see a@b.c and @ana. Thanks @team-x."),
+            ["ana", "raj.k", "team-x"]
+        );
+    }
     use matty_api::models::PostAcknowledgement;
 
     #[test]

@@ -475,8 +475,46 @@ fn display_post(
                 || "Someone".into(),
                 |user| display_name_as(user, viewer.names),
             )
+        })
+        .map(|mut shown| {
+            if shown.requested_ack && post.user_id == viewer.user_id {
+                shown.waiting = not_acknowledged(post, &shown, users, viewer);
+            }
+            shown
         }),
     }
+}
+
+/// Who the viewer's own post mentions by name and has not acknowledged it
+/// (#1756): people loaded here, not the viewer, bots or deactivated
+/// people. Group and channel-wide mentions name no one.
+fn not_acknowledged(
+    post: &ApiPost,
+    shown: &crate::priority::Shown,
+    users: &HashMap<String, User>,
+    viewer: &Viewer<'_>,
+) -> Vec<SharedString> {
+    let names = crate::priority::mentioned_usernames(&post.message);
+    if names.is_empty() {
+        return Vec::new();
+    }
+    let mut waiting: Vec<(usize, SharedString)> = users
+        .values()
+        .filter(|user| {
+            user.id != viewer.user_id
+                && !user.is_bot
+                && user.delete_at == 0
+                && !shown.acks.iter().any(|ack| ack.user_id == user.id.as_str())
+        })
+        .filter_map(|user| {
+            let at = names
+                .iter()
+                .position(|name| *name == user.username.to_lowercase())?;
+            Some((at, display_name_as(user, viewer.names).into()))
+        })
+        .collect();
+    waiting.sort_by_key(|(at, _)| *at);
+    waiting.into_iter().map(|(_, name)| name).collect()
 }
 
 /// Post types drawn as ordinary messages: a normal post, a webhook's
