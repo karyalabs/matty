@@ -1471,6 +1471,7 @@ impl MainWindow {
                         });
                     }
                 }
+                ChannelEvent::OpenNextUnread(id) => this.triage_to(id.clone(), window, cx),
                 ChannelEvent::SuggestPeople(term) => {
                     // The mistyped mention check (#1853) needs the whole
                     // member list: ask for it once as a mention is typed.
@@ -2387,8 +2388,14 @@ impl MainWindow {
             },
         )
         .detach();
-        cx.observe(&this.sidebar, |this, _, cx| this.update_badge(cx))
-            .detach();
+        cx.observe(&this.sidebar, |this, _, cx| {
+            this.update_badge(cx);
+            // The end of the open channel offers the next unread (#1857).
+            let next = this.sidebar.read(cx).shown().next_unread();
+            this.channel
+                .update(cx, |view, cx| view.set_next_unread(next, cx));
+        })
+        .detach();
         cx.observe(&this.teams_model, |this, _, cx| this.update_badge(cx))
             .detach();
         #[cfg(target_os = "windows")]

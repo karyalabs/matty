@@ -2808,6 +2808,8 @@ pub enum ChannelEvent {
     MoveMine(SharedString),
     /// "Remind me about this channel" (#1835): the channel's id and name.
     RemindAbout(SharedString, SharedString),
+    /// "Next unread" at the end of the channel (#1857): the channel to open.
+    OpenNextUnread(SharedString),
     /// The user wants to report `post` to the team's content reviewers.
     Flag(crate::flag::FlagTarget),
     /// The user pressed an interactive message's button or picked from its
@@ -3076,6 +3078,9 @@ pub struct ChannelView {
     /// `held_send` and the handle typed and meant in `mistyped`.
     mistyped_check: DialogHandle,
     mistyped: Option<(String, String)>,
+    /// The unread channel offered at the end of this one (#1857): its
+    /// id, name and mentions.
+    next_unread: Option<(SharedString, SharedString, usize)>,
     /// Asks before a link whose text names another site opens (#1644).
     link_check: crate::link_check::LinkCheck,
     /// Asks before a message that looks like it holds a secret goes
@@ -3925,6 +3930,7 @@ impl ChannelView {
             duplicate: DialogHandle::new(false),
             mistyped_check: DialogHandle::new(false),
             mistyped: None,
+            next_unread: None,
             link_check: Default::default(),
             secret_check: DialogHandle::new(false),
             send_guard: DialogHandle::new(false),
@@ -4769,7 +4775,35 @@ impl ChannelView {
     fn newer_row(&mut self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
         if self.history.at_end {
-            return div().into_any_element();
+            // Read to the end: the next unread channel, one click on
+            // (#1857).
+            let Some((id, name, mentions)) = self.next_unread.clone() else {
+                return div().into_any_element();
+            };
+            let label = if mentions > 0 {
+                t!(
+                    "chan-next-unread-mentions",
+                    channel = name.to_string(),
+                    count = mentions
+                )
+            } else {
+                t!("chan-next-unread", channel = name.to_string())
+            };
+            return div()
+                .flex()
+                .justify_center()
+                .px(scaled(&theme, metrics::GUTTER))
+                .pt(theme.space(2.))
+                .child(
+                    Button::new("channel.next-unread")
+                        .variant(ButtonVariant::Ghost)
+                        .size(ButtonSize::Sm)
+                        .label(label)
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            cx.emit(ChannelEvent::OpenNextUnread(id.clone()));
+                        })),
+                )
+                .into_any_element();
         }
         let row = div()
             .flex()
@@ -5392,6 +5426,24 @@ impl ChannelView {
     }
 
     /// The channel's admins, once its full member list loaded (#208).
+    /// The unread channel to offer at the end of this one (#1857); the
+    /// window passes it as the sidebar changes.
+    pub fn set_next_unread(
+        &mut self,
+        next: Option<(SharedString, SharedString, usize)>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.next_unread != next {
+            self.next_unread = next;
+            let last = self.rows.len();
+            if last > 0 {
+                self.list
+                    .update(cx, |list, cx| list.remeasure_items(last - 1..last, cx));
+            }
+            cx.notify();
+        }
+    }
+
     pub fn set_admins(&mut self, admins: Vec<SharedString>, cx: &mut Context<Self>) {
         // Compare before `make_mut`, which copies a shared model (#790).
         // Admins come with the full member list alone, which the

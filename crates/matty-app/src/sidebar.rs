@@ -539,6 +539,20 @@ impl SidebarModel {
         .map(|row| row.id.clone())
     }
 
+    /// The unread channel the end of the open channel points to (#1857):
+    /// the next one after it in sidebar order, else the first from the
+    /// top, as triage wraps round, with its name and mentions. Never the
+    /// open channel.
+    pub fn next_unread(&self) -> Option<(SharedString, SharedString, usize)> {
+        let row = match self.unread_ahead(Step::Next) {
+            Some(id) => self.rows().find(|row| row.id == id)?,
+            None => self
+                .rows()
+                .find(|row| row.unread && !row.muted && self.selected.as_ref() != Some(&row.id))?,
+        };
+        Some((row.id.clone(), row.name.clone(), row.mentions))
+    }
+
     /// What the Unreads filter shows (PLAN §4.4): rows with unread posts
     /// (muted ones only for a mention) and the open channel, in their
     /// categories; categories left empty drop out. Rows that ask for the
@@ -4144,6 +4158,17 @@ mod tests {
         fresh.selected = None;
         assert_eq!(fresh.unread_ahead(Step::Next).as_deref(), Some("b"));
         assert_eq!(fresh.unread_ahead(Step::Previous).as_deref(), Some("e"));
+    }
+
+    #[test]
+    fn the_end_of_a_channel_points_on_then_back() {
+        let id = |model: SidebarModel| model.next_unread().map(|(id, _, _)| id);
+        assert_eq!(id(model("a")).as_deref(), Some("b"));
+        // Past the last unread, round to the first from the top.
+        assert_eq!(id(model("e")).as_deref(), Some("b"));
+        let mut read = model("a");
+        read.mark_all_read();
+        assert_eq!(id(read), None);
     }
 
     /// #124: the Threads entry shows its mentions as channel rows do,

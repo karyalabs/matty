@@ -111,7 +111,12 @@ impl MainWindow {
         }
     }
 
-    fn triage_to(&mut self, id: SharedString, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn triage_to(
+        &mut self,
+        id: SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.open_channel(id.clone(), window, cx);
         self.triaging = Some(id);
     }
