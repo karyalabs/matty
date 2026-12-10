@@ -1444,9 +1444,11 @@ impl PostHost for RightPaneView {
         // Remembered with the channel's choice for the same post; the pane
         // remeasures on the settings change.
         let store = SettingsStore::global(cx);
-        if store.read(cx).get().previews_collapsed(&post) != collapsed {
+        if store.read(cx).get().previews_collapsed(&post, None) != collapsed {
             store.update(cx, |store, cx| {
-                store.update(cx, |settings| settings.choose_previews(&post, collapsed))
+                store.update(cx, |settings| {
+                    settings.choose_previews(&post, None, collapsed)
+                })
             });
         }
     }
@@ -5234,7 +5236,7 @@ impl RightPaneView {
         let collapsed = SettingsStore::global(cx)
             .read(cx)
             .get()
-            .previews_collapsed(&id);
+            .previews_collapsed(&id, None);
         let picking = in_thread
             && view
                 .upgrade()

@@ -766,6 +766,10 @@ pub struct Settings {
     /// Channels whose bot and integration posts the user hid, by channel
     /// id (#1678).
     pub integrations_hidden: Vec<String>,
+    /// Channels whose link previews start collapsed, whatever
+    /// [`collapse_previews`](Self::collapse_previews) says, by channel id
+    /// (#1718).
+    pub previews_collapsed_in: Vec<String>,
     /// Saved replies pinned to a channel, first in its picker: channel id
     /// to the replies' slots, in the order pinned (#1681).
     pub reply_pins: std::collections::BTreeMap<String, Vec<i64>>,
@@ -897,6 +901,7 @@ impl Default for Settings {
             keywords_ignored: Vec::new(),
             integrations_hidden: Vec::new(),
             notify_spaced: Vec::new(),
+            previews_collapsed_in: Vec::new(),
             reply_pins: std::collections::BTreeMap::new(),
             waiting_dismissed: Vec::new(),
             emoji_usage: Vec::new(),
@@ -1214,12 +1219,23 @@ impl Settings {
         self
     }
 
-    /// Whether `post_id`'s link previews show collapsed.
-    pub fn previews_collapsed(&self, post_id: &str) -> bool {
+    /// Whether `post_id`'s link previews show collapsed, in `channel_id`
+    /// when it is known: the post's own choice, else the channel's, else
+    /// the account's default.
+    pub fn previews_collapsed(&self, post_id: &str, channel_id: Option<&str>) -> bool {
         self.preview_choices
             .iter()
             .find(|choice| choice.post_id == post_id)
-            .map_or(self.collapse_previews, |choice| choice.collapsed)
+            .map_or(self.previews_collapsed_by_default(channel_id), |choice| {
+                choice.collapsed
+            })
+    }
+
+    /// Whether previews in `channel_id` start collapsed (#1718).
+    pub fn previews_collapsed_by_default(&self, channel_id: Option<&str>) -> bool {
+        self.collapse_previews
+            || channel_id
+                .is_some_and(|id| self.previews_collapsed_in.iter().any(|other| other == id))
     }
 
     /// Whether links to `url`'s site show no preview: its host, or one it
@@ -1253,10 +1269,10 @@ impl Settings {
 
     /// Remembers that the user collapsed or expanded `post_id`'s previews.
     /// A choice that matches the default is forgotten.
-    pub fn choose_previews(&mut self, post_id: &str, collapsed: bool) {
+    pub fn choose_previews(&mut self, post_id: &str, channel_id: Option<&str>, collapsed: bool) {
         self.preview_choices
             .retain(|choice| choice.post_id != post_id);
-        if collapsed != self.collapse_previews {
+        if collapsed != self.previews_collapsed_by_default(channel_id) {
             self.preview_choices.push(PreviewChoice {
                 post_id: post_id.to_string(),
                 collapsed,
@@ -1989,29 +2005,43 @@ mod tests {
     }
 
     #[test]
+    fn a_channel_can_collapse_its_previews_alone() {
+        let mut settings = Settings::default();
+        settings.previews_collapsed_in.push("busy".into());
+        assert!(settings.previews_collapsed("p1", Some("busy")));
+        assert!(!settings.previews_collapsed("p1", Some("quiet")));
+        // Opening one post there is remembered against the channel's
+        // default, and wins over it.
+        settings.choose_previews("p1", Some("busy"), false);
+        assert!(!settings.previews_collapsed("p1", Some("busy")));
+        settings.choose_previews("p2", Some("busy"), true);
+        assert_eq!(settings.preview_choices.len(), 1);
+    }
+
+    #[test]
     fn a_post_remembers_its_previews_against_the_default() {
         let mut settings = Settings::default();
-        assert!(!settings.previews_collapsed("p1"));
-        settings.choose_previews("p1", true);
-        assert!(settings.previews_collapsed("p1"));
-        assert!(!settings.previews_collapsed("p2"));
+        assert!(!settings.previews_collapsed("p1", None));
+        settings.choose_previews("p1", None, true);
+        assert!(settings.previews_collapsed("p1", None));
+        assert!(!settings.previews_collapsed("p2", None));
         // Collapsing everything by default keeps p1's choice and leaves
         // the rest closed; opening p2 is remembered.
         settings.collapse_previews = true;
-        settings.choose_previews("p2", false);
-        assert!(!settings.previews_collapsed("p2"));
-        assert!(settings.previews_collapsed("p3"));
+        settings.choose_previews("p2", None, false);
+        assert!(!settings.previews_collapsed("p2", None));
+        assert!(settings.previews_collapsed("p3", None));
         // A choice that matches the default is forgotten.
-        settings.choose_previews("p1", true);
+        settings.choose_previews("p1", None, true);
         assert_eq!(settings.preview_choices.len(), 1);
         // The oldest choices go first.
         settings.collapse_previews = false;
         for n in 0..PREVIEW_CHOICES + 5 {
-            settings.choose_previews(&format!("q{n}"), true);
+            settings.choose_previews(&format!("q{n}"), None, true);
         }
         assert_eq!(settings.preview_choices.len(), PREVIEW_CHOICES);
-        assert!(!settings.previews_collapsed("q0"));
-        assert!(settings.previews_collapsed(&format!("q{}", PREVIEW_CHOICES + 4)));
+        assert!(!settings.previews_collapsed("q0", None));
+        assert!(settings.previews_collapsed(&format!("q{}", PREVIEW_CHOICES + 4), None));
         // They survive a restart.
         let json = serde_json::to_string(&settings).unwrap();
         let back: Settings = serde_json::from_str(&json).unwrap();

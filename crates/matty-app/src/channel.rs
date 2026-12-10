@@ -5658,6 +5658,40 @@ impl ChannelView {
         })
     }
 
+    /// Whether this channel's previews start collapsed (#1718).
+    fn previews_collapsed_here(&self, cx: &App) -> bool {
+        self.model.as_ref().is_some_and(|model| {
+            SettingsStore::try_global(cx).is_some_and(|store| {
+                store
+                    .read(cx)
+                    .get()
+                    .previews_collapsed_in
+                    .iter()
+                    .any(|id| *id == *model.id)
+            })
+        })
+    }
+
+    /// "Collapse previews here" (#1718): this channel's link previews
+    /// start collapsed, or follow the account's default again. The
+    /// settings change remeasures every row.
+    fn toggle_previews_here(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.model.as_ref().map(|model| model.id.to_string()) else {
+            return;
+        };
+        let collapse = !self.previews_collapsed_here(cx);
+        SettingsStore::global(cx).update(cx, |store, cx| {
+            store.update(cx, |settings| {
+                settings.previews_collapsed_in.retain(|other| *other != id);
+                if collapse {
+                    settings.previews_collapsed_in.push(id.clone());
+                }
+            })
+        });
+        self.rebuild_header_menu(cx);
+        cx.notify();
+    }
+
     /// How many loaded posts hiding bot and integration posts leaves out.
     fn integration_posts(&self) -> usize {
         self.model.as_ref().map_or(0, |model| {
@@ -6309,11 +6343,19 @@ impl ChannelView {
     fn collapse_preview(&mut self, id: SharedString, collapsed: bool, cx: &mut Context<Self>) {
         // Remembered across restarts, against the account's default (#187).
         let store = SettingsStore::global(cx);
-        if store.read(cx).get().previews_collapsed(&id) == collapsed {
+        let channel = self.model.as_ref().map(|model| model.id.to_string());
+        if store
+            .read(cx)
+            .get()
+            .previews_collapsed(&id, channel.as_deref())
+            == collapsed
+        {
             return;
         }
         store.update(cx, |store, cx| {
-            store.update(cx, |settings| settings.choose_previews(&id, collapsed))
+            store.update(cx, |settings| {
+                settings.choose_previews(&id, channel.as_deref(), collapsed)
+            })
         });
         let posts = self.model.as_ref().map(|model| &model.posts);
         let row = self.rows.iter().position(|row| {
@@ -7629,6 +7671,15 @@ impl ChannelView {
                     t!("chan-menu-guard-on")
                 },
                 on_view(Self::toggle_guard),
+            ),
+            listed(
+                "channel.menu.collapse-previews",
+                if self.previews_collapsed_here(cx) {
+                    t!("chan-menu-previews-expand")
+                } else {
+                    t!("chan-menu-previews-collapse")
+                },
+                on_view(Self::toggle_previews_here),
             ),
             listed(
                 "channel.menu.integrations",
@@ -9668,10 +9719,11 @@ impl ChannelView {
                                 });
                             let highlight = this.row_highlight(index, post);
                             let away = this.away;
-                            let previews_collapsed = SettingsStore::global(cx)
-                                .read(cx)
-                                .get()
-                                .previews_collapsed(&post.id);
+                            let previews_collapsed =
+                                SettingsStore::global(cx).read(cx).get().previews_collapsed(
+                                    &post.id,
+                                    this.model.as_ref().map(|model| model.id.as_ref()),
+                                );
                             let row = Self::post_row(
                                 post,
                                 profile,
