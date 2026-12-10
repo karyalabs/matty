@@ -345,3 +345,10 @@ pane-back-thread = Back to thread
 pane-saved-only = Only { $channel }
 pane-saved-only-clear = Show saved messages from every channel, not only { $channel }
 pane-continue-in-channel = Continue in the channel
+
+## Before a reply to a long-quiet thread (#1810)
+
+pane-quiet-title = Reply to a quiet thread?
+pane-quiet-days = Nobody has replied here for { $count } days. Your reply notifies everyone following the thread.
+pane-quiet-months = Nobody has replied here for { $count } months. Your reply notifies everyone following the thread.
+pane-quiet-send = Reply anyway
