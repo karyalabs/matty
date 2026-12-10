@@ -301,6 +301,13 @@ pane-filter-placeholder = Filter messages
 pane-filter-empty = No messages match
 pane-filter-empty-detail = Try other words, or clear the filter.
 pane-copy-thread = Copy thread
+pane-save-thread = Save thread as a file…
+pane-save-thread-done = Saved { $file }.
+pane-save-thread-partial = { $count ->
+    [one] Saved { $file }, without 1 earlier reply that was not loaded.
+   *[other] Saved { $file }, without { $count } earlier replies that were not loaded.
+}
+pane-save-thread-failed = Could not save the thread. Try another folder.
 pane-mention-thread = Mention everyone in this thread
 pane-save-mention-list = Save these people as a mention list…
 pane-save-mention-list-short = Mention list

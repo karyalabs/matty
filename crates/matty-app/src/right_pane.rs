@@ -436,10 +436,14 @@ struct SearchWith {
     no_bots: bool,
 }
 
+/// Whether `post` came from a bot or an integration, and not the user.
+fn by_bot(post: &crate::channel::Post) -> bool {
+    !post.mine && (post.webhook.is_some() || post.tag == Some(crate::profile::AuthorTag::Bot))
+}
+
 impl SearchWith {
     fn keeps(self, post: &crate::channel::Post) -> bool {
-        let bot = post.webhook.is_some() || post.tag == Some(crate::profile::AuthorTag::Bot);
-        (!self.no_bots || !bot || post.mine)
+        (!self.no_bots || !by_bot(post))
             && (!self.files || !post.files.is_empty())
             && (!self.links
                 || !matty_markdown::web_links(&matty_markdown::parse(&post.body)).is_empty())
@@ -1041,6 +1045,8 @@ pub struct RightPaneView {
     mention_date: Entity<crate::ui::select::SelectState>,
     /// Why the mentions Recent mentions shows mention the user.
     mention_type: Entity<crate::ui::select::SelectState>,
+    /// Recent mentions leave out bots and integrations (#1778).
+    mention_no_bots: bool,
     suggestions: Vec<Suggestion>,
     /// The suggestion the arrow keys point at, which Enter picks.
     suggestion_at: Option<usize>,
@@ -2066,6 +2072,7 @@ impl RightPaneView {
             file_kind,
             mention_date,
             mention_type,
+            mention_no_bots: false,
             suggestions: Vec::new(),
             suggestion_at: None,
             lightbox: cx.new(|_| LightboxState::new([])),
@@ -4490,6 +4497,39 @@ impl RightPaneView {
         cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text));
     }
 
+    /// Saves the whole thread as a Markdown file (#1780).
+    #[cfg(not(target_family = "wasm"))]
+    fn save_thread(&self, cx: &mut Context<Self>) {
+        let Some(RightPaneContent::Thread(thread)) = &self.content else {
+            return;
+        };
+        let loaded = thread
+            .replies
+            .iter()
+            .filter(|reply| reply.status == PostStatus::Sent)
+            .count();
+        let unloaded = if thread.older {
+            thread.reply_count.saturating_sub(loaded)
+        } else {
+            0
+        };
+        let text = crate::channel::thread_text(&thread.root, &thread.replies, unloaded, true, cx);
+        let saved = crate::channel::save_as("thread.md", text, cx); // i18n-ignore
+        cx.spawn(async move |this, cx| {
+            let notice = match saved.await {
+                None => return,
+                Some(Ok(file)) if unloaded > 0 => {
+                    t!("pane-save-thread-partial", file = file, count = unloaded)
+                }
+                Some(Ok(file)) => t!("pane-save-thread-done", file = file),
+                Some(Err(())) => t!("pane-save-thread-failed"),
+            };
+            this.update(cx, |_, cx| cx.emit(RightPaneEvent::Notice(notice)))
+                .ok();
+        })
+        .detach();
+    }
+
     /// The right-click menu of a thread row: a reaction submenu and copy;
     /// on a reply the server does not have yet, copy, Retry if it failed,
     /// and the channel's Edit and Discard… while it waits to send (#195).
@@ -4928,6 +4968,27 @@ impl RightPaneView {
                 ),
                 MenuItem::separator(),
             ]);
+            // Save thread as a file (#1780), after Copy thread.
+            #[cfg(not(target_family = "wasm"))]
+            {
+                let save_view = view.clone();
+                keep(
+                    "save-thread",
+                    t!("pane-save-thread"),
+                    Rc::new(move |_, cx| {
+                        save_view.update(cx, |this, cx| this.save_thread(cx)).ok();
+                    }),
+                );
+                let view = view.clone();
+                items.insert(
+                    items.len().saturating_sub(1),
+                    MenuItem::new("thread.context.save-thread", t!("pane-save-thread")).on_click(
+                        move |_, _, cx| {
+                            view.update(cx, |this, cx| this.save_thread(cx)).ok();
+                        },
+                    ),
+                );
+            }
             // A "Waiting on" line put away comes back from here (#1624).
             if !reply
                 && waiting_dismissed(&post.id, cx)
@@ -7172,14 +7233,43 @@ impl RightPaneView {
             .iter()
             .filter(|item| since.is_none_or(|since| item.post.created_ms >= since))
             .filter(|item| kind == MentionType::All || MentionType::of(&item.post) == kind)
+            .filter(|item| !self.mention_no_bots || !by_bot(&item.post))
             .cloned()
             .collect();
-        (shown, date != MentionDate::Any || kind != MentionType::All)
+        (
+            shown,
+            date != MentionDate::Any || kind != MentionType::All || self.mention_no_bots,
+        )
     }
 
     /// The date and mention type filters above Recent mentions.
-    fn mention_filters(&self, cx: &App) -> impl IntoElement + use<> {
-        let theme = UiTheme::read(cx);
+    fn mention_filters(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let theme = UiTheme::read(cx).clone();
+        let view = cx.entity().downgrade();
+        let label = t!("pane-search-no-bots");
+        let no_bots = crate::ui::toggle::Toggle::new("right-pane.mentions.no-bots")
+            .variant(crate::ui::toggle::ToggleVariant::Outline)
+            .pressed(self.mention_no_bots)
+            .aria_label(label.clone())
+            .on_change(move |_, _, cx| {
+                view.update(cx, |this, cx| {
+                    this.mention_no_bots = !this.mention_no_bots;
+                    cx.notify();
+                })
+                .ok();
+            })
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(theme.space(1.5))
+                    .child(
+                        lucide(LucideIcon::BotOff)
+                            .size(px(14.))
+                            .text_color(theme.colors.muted_foreground),
+                    )
+                    .child(label),
+            );
         div()
             .px(theme.space(4.))
             .py(theme.space(1.))
@@ -7197,6 +7287,7 @@ impl RightPaneView {
                         .aria_label(t!("pane-mentions-type")),
                 ),
             )
+            .child(no_bots)
     }
 
     /// The filter field over Saved or Pinned messages (#1511).

@@ -3874,6 +3874,32 @@ impl MainWindow {
                 run,
             });
         }
+        // This week and last, for a weekly report (#1777).
+        for (id, weeks_back, label) in [
+            (
+                "app.wrote-this-week",
+                0,
+                crate::t!("palette-wrote-this-week"),
+            ),
+            (
+                "app.wrote-last-week",
+                1,
+                crate::t!("palette-wrote-last-week"),
+            ),
+        ] {
+            let main = cx.weak_entity();
+            let run: crate::channel::CommandRun = std::rc::Rc::new(move |window, cx| {
+                main.update(cx, |this, cx| {
+                    this.search_wrote_week(weeks_back, window, cx)
+                })
+                .ok();
+            });
+            commands.push(crate::channel::ChannelCommand {
+                id: id.into(),
+                label,
+                run,
+            });
+        }
         // A hand-over note of what is waiting on the user (#1747).
         {
             let main = cx.weak_entity();
@@ -7030,6 +7056,19 @@ impl MainWindow {
             .checked_sub(jiff::Span::new().days(days_back))
             .unwrap_or_else(|_| crate::clock::now().date());
         self.search(format!("{query} on:{day}").into(), window, cx); // i18n-ignore
+    }
+
+    /// What the user wrote this week, or `weeks_back` weeks ago, with weeks
+    /// starting as Preferences say (#1777).
+    fn search_wrote_week(&mut self, weeks_back: i64, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(query) = self.live.as_ref().and_then(|live| mine_query(live, None)) else {
+            return;
+        };
+        let first_day = crate::settings::WeekStart::current(cx).first_day();
+        let Some(range) = week_range(crate::clock::now().date(), first_day, weeks_back) else {
+            return;
+        };
+        self.search(format!("{query} {range}").into(), window, cx);
     }
 
     /// What the user wrote, newest first: in `channel` when given, else
@@ -11182,8 +11221,49 @@ fn thread_excerpt(body: &str) -> SharedString {
     excerpt.into()
 }
 
+/// The search terms for the week `weeks_back` weeks before the one
+/// holding `today`, weeks starting `first_day` days after Sunday (#1777).
+/// Search's `after:` and `before:` leave their own day out.
+fn week_range(today: jiff::civil::Date, first_day: u8, weeks_back: i64) -> Option<String> {
+    let since_start =
+        (today.weekday().to_sunday_zero_offset() as i64 - first_day as i64).rem_euclid(7);
+    let start = today
+        .checked_sub(jiff::Span::new().days(since_start + 7 * weeks_back))
+        .ok()?;
+    let after = start.checked_sub(jiff::Span::new().days(1)).ok()?;
+    if weeks_back == 0 {
+        return Some(format!("after:{after}")); // i18n-ignore
+    }
+    let before = start.checked_add(jiff::Span::new().days(7)).ok()?;
+    Some(format!("after:{after} before:{before}")) // i18n-ignore
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn weeks_start_where_preferences_say() {
+        // A Wednesday.
+        let today = jiff::civil::date(2026, 12, 9);
+        assert_eq!(
+            super::week_range(today, 1, 0).as_deref(),
+            Some("after:2026-12-06")
+        );
+        assert_eq!(
+            super::week_range(today, 0, 0).as_deref(),
+            Some("after:2026-12-05")
+        );
+        assert_eq!(
+            super::week_range(today, 1, 1).as_deref(),
+            Some("after:2026-11-29 before:2026-12-07")
+        );
+        // On the first day itself, the week is just today.
+        let monday = jiff::civil::date(2026, 12, 7);
+        assert_eq!(
+            super::week_range(monday, 1, 0).as_deref(),
+            Some("after:2026-12-06")
+        );
+    }
+
     use std::path::Path;
 
     use super::{ConnectionState, Seen, banner_text, opens_safely, remember_thread};
