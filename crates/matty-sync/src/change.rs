@@ -182,6 +182,17 @@ pub enum ChangeSet {
     /// People whose posts are on screen, each once per subscriber as they
     /// become known: from the cache at once, from the server when missing.
     Users(Arc<[User]>),
+    /// Someone reacted to a post, or took a reaction back, in any
+    /// channel: a listing or search results showing it follow.
+    ReactionChanged {
+        /// The reaction.
+        reaction: Arc<matty_api::models::Reaction>,
+        /// Added, or taken back.
+        added: bool,
+    },
+    /// A post was edited or deleted (`delete_at` set), in any channel: a
+    /// listing or search results showing it follow.
+    PostChanged(Arc<Post>),
     /// The user marked a channel unread, here or on another device: it is
     /// unread after `last_viewed_at`.
     MarkedUnread {
