@@ -685,6 +685,9 @@ pub struct Settings {
     /// The Matty version that last ran here, so an update can say what is
     /// new once (#1775). `None` before the first launch that kept it.
     pub last_version: Option<String>,
+    /// Status changes go to every signed-in server, not only the shown
+    /// one (#1785). On this computer.
+    pub status_everywhere: bool,
     /// Checks for updates on its own every few hours, as the desktop
     /// app's "Automatically check for updates". Off, only Check now does.
     pub check_updates_automatically: bool,
@@ -978,6 +981,7 @@ impl Default for Settings {
             download_folder: None,
             update_channel: UpdateChannel::for_this_build(),
             last_version: None,
+            status_everywhere: false,
             check_updates_automatically: true,
             log_level: LogLevel::Info,
             load_remote_images: RemoteImages::Always,
@@ -1372,6 +1376,7 @@ impl Settings {
         self.channel_keywords = from.channel_keywords.clone();
         self.opens_at = from.opens_at.clone();
         self.last_version = from.last_version.clone();
+        self.status_everywhere = from.status_everywhere;
         self.quiet_people = from.quiet_people.clone();
         self.due_told_on = from.due_told_on.clone();
         self.notes_on_composer = from.notes_on_composer.clone();

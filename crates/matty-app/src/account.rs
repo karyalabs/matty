@@ -871,6 +871,28 @@ impl AccountView {
                         .aria_label(t!("status-clears-at")),
                 )
             })
+            // With more than one server signed in (#1785).
+            .children(
+                crate::settings::SettingsStore::try_global(cx)
+                    .filter(|store| store.read(cx).get().servers.len() > 1)
+                    .map(|store| {
+                        let everywhere = store.read(cx).get().status_everywhere;
+                        div().pt(theme.space(2.)).child(
+                            crate::ui::field::Field::from_control(
+                                "account.status.everywhere",
+                                crate::ui::checkbox::Checkbox::new("account.status.everywhere.box")
+                                    .checked(everywhere)
+                                    .on_change(move |&next, _, cx| {
+                                        store.update(cx, |store, cx| {
+                                            store.update(cx, |s| s.status_everywhere = next)
+                                        });
+                                    }),
+                            )
+                            .label(t!("status-everywhere"))
+                            .description(t!("status-everywhere-detail")),
+                        )
+                    }),
+            )
             .child(
                 div()
                     .flex()

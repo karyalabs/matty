@@ -985,19 +985,26 @@ impl MainWindow {
             |this, _, event: &AccountEvent, window, cx| match event {
                 // The menu already shows the change.
                 AccountEvent::SetPresence(presence, dnd_end) => {
+                    let command = || matty_sync::Command::SetStatus {
+                        status: crate::live::status(*presence).into(),
+                        dnd_end_time: *dnd_end,
+                    };
                     if let Some(live) = &this.live {
-                        live.send(matty_sync::Command::SetStatus {
-                            status: crate::live::status(*presence).into(),
-                            dnd_end_time: *dnd_end,
-                        });
+                        live.send(command());
+                    }
+                    if this.settings.read(cx).get().status_everywhere {
+                        this.tell_other_servers(command, cx);
                     }
                 }
-                // Custom status text has no sync command yet (#136).
                 AccountEvent::SetStatus(status) => {
+                    let command = || matty_sync::Command::SetCustomStatus {
+                        status: status.clone(),
+                    };
                     if let Some(live) = &this.live {
-                        live.send(matty_sync::Command::SetCustomStatus {
-                            status: status.clone(),
-                        });
+                        live.send(command());
+                    }
+                    if this.settings.read(cx).get().status_everywhere {
+                        this.tell_other_servers(command, cx);
                     }
                 }
                 AccountEvent::EditProfile => this.edit_profile(window, cx),
