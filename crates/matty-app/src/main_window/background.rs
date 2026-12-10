@@ -34,7 +34,7 @@ struct Running {
 }
 
 impl Watches {
-    fn get(&self, data_key: &str) -> Option<&ServerWatch> {
+    pub(super) fn get(&self, data_key: &str) -> Option<&ServerWatch> {
         self.running
             .iter()
             .map(|running| &running.watch)

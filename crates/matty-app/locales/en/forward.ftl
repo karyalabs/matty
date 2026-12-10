@@ -37,3 +37,4 @@ flag-send = Submit
 flag-sent = Message sent to Content Reviewers.
 flag-offline = Couldn't report the message. Try again once you're connected.
 flag-unavailable = Reporting messages isn't available in this channel.
+forward-other-server = Goes to { $server } as a quote with a link back. Files stay here.

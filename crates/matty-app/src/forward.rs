@@ -20,6 +20,9 @@ pub struct ForwardEvent {
     pub post: SharedString,
     pub to: SharedString,
     pub comment: String,
+    /// Another saved server's key, when the forward goes there as a
+    /// quote (#1679).
+    pub server: Option<SharedString>,
 }
 
 /// Where a forward goes, while the dialog asks for a comment.
@@ -30,6 +33,7 @@ struct Target {
     /// Why the forward stays where the message is, for one from a private
     /// channel or conversation.
     note: Option<SharedString>,
+    server: Option<SharedString>,
 }
 
 /// The forward dialog's body; the window wraps it in `dialog`.
@@ -87,6 +91,7 @@ impl ForwardView {
             to,
             name,
             note,
+            server: None,
         });
         self.comment
             .update(cx, |comment, cx| comment.set_value("", window, cx));
@@ -95,13 +100,48 @@ impl ForwardView {
         cx.notify();
     }
 
+    /// Opens the dialog for forwarding `post` to `to` on the saved server
+    /// `server`, where it goes as a quote: a link to it would open
+    /// nothing there.
+    #[allow(clippy::too_many_arguments)]
+    pub fn open_on_server(
+        &mut self,
+        post: SharedString,
+        to: SharedString,
+        name: SharedString,
+        server: SharedString,
+        server_name: SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open(
+            post,
+            to,
+            name,
+            Some(t!("forward-other-server", server = server_name.to_string())),
+            window,
+            cx,
+        );
+        if let Some(target) = self.target.as_mut() {
+            target.server = Some(server);
+        }
+    }
+
     fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(Target { post, to, .. }) = self.target.take() else {
+        let Some(Target {
+            post, to, server, ..
+        }) = self.target.take()
+        else {
             return;
         };
         let comment = self.comment.read(cx).value().trim().to_owned();
         self.handle.close(window, cx);
-        cx.emit(ForwardEvent { post, to, comment });
+        cx.emit(ForwardEvent {
+            post,
+            to,
+            comment,
+            server,
+        });
     }
 }
 
