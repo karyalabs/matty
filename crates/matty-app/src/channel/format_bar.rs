@@ -1014,8 +1014,81 @@ pub(crate) fn heading_lines(
     (range, text, after)
 }
 
+/// How "Change case" rewrites selected text (#1838).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Case {
+    Lower,
+    Upper,
+    Sentence,
+}
+
+/// `text` in `case`, leaving alone what changing would break: code spans,
+/// link addresses, bare web addresses, @mentions, ~channels and :emoji:.
+/// Sentence case starts the text and each sentence with a capital.
+pub(crate) fn change_case(text: &str, case: Case) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.char_indices().peekable();
+    // Sentence case: the next letter starts a sentence.
+    let mut starts = true;
+    let kept_word = |c: char| c.is_alphanumeric() || matches!(c, '.' | '_' | '-');
+    while let Some((at, c)) = chars.next() {
+        let rest = &text[at..];
+        let previous = text[..at].chars().next_back();
+        let word_start = previous.is_none_or(|p| !kept_word(p));
+        let kept_len = if c == '`' {
+            rest[1..].find('`').map_or(rest.len(), |end| end + 2)
+        } else if rest.starts_with("](") {
+            rest.find(')').map_or(rest.len(), |end| end + 1)
+        } else if rest.starts_with("https://") || rest.starts_with("http://") {
+            rest.find(char::is_whitespace).unwrap_or(rest.len())
+        } else if matches!(c, '@' | '~') && word_start {
+            1 + rest[1..]
+                .find(|c: char| !kept_word(c))
+                .unwrap_or(rest.len() - 1)
+        } else if c == ':' {
+            rest[1..]
+                .find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '+' | '-')))
+                .filter(|end| *end > 0 && rest[1 + end..].starts_with(':'))
+                .map_or(0, |end| end + 2)
+        } else {
+            0
+        };
+        if kept_len > 0 {
+            out.push_str(&rest[..kept_len]);
+            while chars.peek().is_some_and(|(next, _)| *next < at + kept_len) {
+                chars.next();
+            }
+            if c != '`' && c != ']' {
+                starts = false;
+            }
+            continue;
+        }
+        match case {
+            Case::Lower => out.extend(c.to_lowercase()),
+            Case::Upper => out.extend(c.to_uppercase()),
+            Case::Sentence => {
+                if c.is_alphabetic() {
+                    if starts {
+                        out.extend(c.to_uppercase());
+                    } else {
+                        out.extend(c.to_lowercase());
+                    }
+                    starts = false;
+                } else {
+                    out.push(c);
+                    if matches!(c, '.' | '!' | '?' | '\n') {
+                        starts = true;
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
 /// The text style menu's items: normal text and headings 1 to 6, each
-/// setting the lines under `composer`'s selection.
+/// setting the lines under `composer`'s selection, then the case changes,
+/// which do nothing without a selection (the menu is built once).
 pub(crate) fn heading_menu(composer: &Entity<ComposerState>, cx: &mut App) -> Entity<MenuState> {
     let items = (0..=6usize).map(|level| {
         let composer = composer.clone();
@@ -1041,7 +1114,45 @@ pub(crate) fn heading_menu(composer: &Entity<ComposerState>, cx: &mut App) -> En
             })
         })
     });
-    cx.new(|cx| MenuState::new(items.collect::<Vec<_>>(), cx))
+    let mut items: Vec<MenuItem> = items.collect();
+    // Change case (#1838): the selection, kept selected.
+    items.push(MenuItem::separator());
+    for (id, label, case) in [
+        (
+            "composer.format.case.lower",
+            t!("format-case-lower"),
+            Case::Lower,
+        ),
+        (
+            "composer.format.case.upper",
+            t!("format-case-upper"),
+            Case::Upper,
+        ),
+        (
+            "composer.format.case.sentence",
+            t!("format-case-sentence"),
+            Case::Sentence,
+        ),
+    ] {
+        let composer = composer.clone();
+        items.push(MenuItem::new(id, label).on_click(move |_, window, cx| {
+            composer.update(cx, |composer, cx| {
+                let value = composer.value(cx);
+                let range = composer.selection(cx);
+                if let Some(selected) = value.get(range.clone()).filter(|text| !text.is_empty()) {
+                    let text = change_case(selected, case);
+                    let end = range.start + text.len();
+                    composer.input().update(cx, |input, cx| {
+                        input.set_selected_range(range.clone(), cx);
+                        input.replace(text, window, cx);
+                        input.set_selected_range(range.start..end, cx);
+                    });
+                }
+                composer.focus(window, cx);
+            })
+        }));
+    }
+    cx.new(|cx| MenuState::new(items, cx))
 }
 
 /// Marks or unmarks the lines the composer's selection touches.
@@ -2007,6 +2118,26 @@ mod tests {
         // Tidy is idempotent.
         let (_, again, _) = tidy_table(&tidied, after).unwrap();
         assert_eq!(again, text);
+    }
+
+    #[test]
+    fn change_case_leaves_code_links_and_mentions_alone() {
+        let text = "PLEASE ask @Ada.Lovelace in ~Town-Square about `Cargo Test`. SEE [The Notes](https://example.com/Notes) :Thumbsup: OK";
+        assert_eq!(
+            change_case(text, Case::Lower),
+            "please ask @Ada.Lovelace in ~Town-Square about `Cargo Test`. see [the notes](https://example.com/Notes) :Thumbsup: ok"
+        );
+        assert_eq!(
+            change_case(text, Case::Upper),
+            "PLEASE ASK @Ada.Lovelace IN ~Town-Square ABOUT `Cargo Test`. SEE [THE NOTES](https://example.com/Notes) :Thumbsup: OK"
+        );
+        assert_eq!(
+            change_case(
+                "HELLO THERE. WHAT IS UP?\nfine, see https://Example.com/X",
+                Case::Sentence
+            ),
+            "Hello there. What is up?\nFine, see https://Example.com/X"
+        );
     }
 
     #[test]
