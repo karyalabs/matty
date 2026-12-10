@@ -18,13 +18,14 @@ pub enum Provider {
 }
 
 impl Provider {
+    /// The service's own name, which is never translated.
     pub fn name(self) -> &'static str {
         match self {
-            Provider::Zoom => "Zoom",
-            Provider::Meet => "Google Meet",
-            Provider::Teams => "Teams",
-            Provider::Webex => "Webex",
-            Provider::Jitsi => "Jitsi",
+            Provider::Zoom => "Zoom",        // i18n-ignore: a product name
+            Provider::Meet => "Google Meet", // i18n-ignore: a product name
+            Provider::Teams => "Teams",      // i18n-ignore: a product name
+            Provider::Webex => "Webex",      // i18n-ignore: a product name
+            Provider::Jitsi => "Jitsi",      // i18n-ignore: a product name
         }
     }
 
