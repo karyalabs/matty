@@ -132,6 +132,7 @@ pub mod web_storage;
 pub mod webhooks;
 pub mod welcome;
 mod when;
+pub mod why_notified;
 
 use gpui_icons::LucideAssetSource;
 use gpui_kit::{

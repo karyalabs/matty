@@ -9343,6 +9343,11 @@ impl MainWindow {
         if crate::hidden_users::hidden(&arrival.event.author_id, cx)
             || crate::hidden_users::muted(&arrival.event.message, cx)
         {
+            crate::why_notified::record(
+                &arrival.event.post_id,
+                crate::why_notified::Reason::Hidden,
+                cx,
+            );
             return;
         }
         let app = self.on_screen(window, cx);
@@ -9398,6 +9403,23 @@ impl MainWindow {
         {
             self.paused.hold(held);
         }
+        // What decided, for the post's "Why did this notify me?" (#1875):
+        // with the levels raised for a VIP or a waited-on channel, the
+        // raise is the reason.
+        let post_id = arrival.event.post_id.clone();
+        let reason = match arrival.why(app.clone()) {
+            matty_notify::Why::AllActivity | matty_notify::Why::FollowedThread if next => {
+                crate::why_notified::Reason::NextMessage
+            }
+            matty_notify::Why::AllActivity | matty_notify::Why::FollowedThread if vip => {
+                crate::why_notified::Reason::Vip
+            }
+            why => crate::why_notified::Reason::Rules(why),
+        };
+        let quieted = |reason, cx: &mut Context<Self>| {
+            crate::why_notified::record(&post_id, reason, cx);
+        };
+        quieted(reason, cx);
         if let Some(mut notification) = arrival.decide(app) {
             // A team the user muted for themself (#1855): only mentions.
             if !notification.mention
@@ -9410,6 +9432,7 @@ impl MainWindow {
                     .muted_teams
                     .contains(&arrival.team_id)
             {
+                quieted(crate::why_notified::Reason::MutedTeam, cx);
                 return;
             }
             if self.long_idle {
@@ -9443,6 +9466,7 @@ impl MainWindow {
                     .muted_threads
                     .contains(&notification.root_id);
             if muted_thread {
+                quieted(crate::why_notified::Reason::MutedThread, cx);
                 self.remember_notification(&notification);
                 return;
             }
@@ -9456,6 +9480,7 @@ impl MainWindow {
                 )
                 && crate::profile::quiet(&arrival.event.author_id, cx);
             if quiet {
+                quieted(crate::why_notified::Reason::QuietPerson, cx);
                 self.remember_notification(&notification);
                 return;
             }
@@ -9463,6 +9488,7 @@ impl MainWindow {
                 let now = jiff::Timestamp::now().as_millisecond();
                 let last = self.last_notified.get(&notification.channel_id).copied();
                 if recent_notifications::too_soon(last, now) {
+                    quieted(crate::why_notified::Reason::Spaced, cx);
                     self.remember_notification(&notification);
                     return;
                 }
@@ -9478,6 +9504,7 @@ impl MainWindow {
                     &notification,
                     &server,
                 ));
+                quieted(crate::why_notified::Reason::Sharing, cx);
                 self.remember_notification(&notification);
                 return;
             }

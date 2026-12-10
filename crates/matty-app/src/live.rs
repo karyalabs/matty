@@ -689,6 +689,17 @@ impl Arrival {
         };
         matty_notify::decide(&self.event, &self.user, &self.channel, &app)
     }
+
+    /// Why it notifies or not, given what the window shows (#1875).
+    pub fn why(&self, app: matty_notify::AppState) -> matty_notify::Why {
+        let app = matty_notify::AppState {
+            me: self.me.clone(),
+            collapsed_threads: self.collapsed_threads,
+            dnd: app.dnd || self.out_of_office,
+            ..app
+        };
+        matty_notify::why(&self.event, &self.user, &self.channel, &app).0
+    }
 }
 
 /// A system message saying someone added the user to the channel: the

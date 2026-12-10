@@ -249,27 +249,77 @@ fn channel_keyword(message: &str, channel_id: &str, app: &AppState) -> bool {
         .any(|word| crate::mention::has_word(&message, word))
 }
 
-/// Whether `event` notifies, and how: the official web app's rules
-/// (`shouldSkipNotification` in its `notification_actions`), over the
-/// server's `mentions` and `followers` and the user's own mention keys.
-pub fn decide(
-    event: &Event,
-    user: &UserPrefs,
-    channel: &ChannelPrefs,
-    app: &AppState,
-) -> Option<Notification> {
-    if (event.author_id == app.me && !event.from_webhook)
-        || event.system
-        || (event.silent && !event.forced)
-    {
-        return None;
+/// Why a post notified or stayed quiet (#1875), in the order [`decide`]
+/// weighs it: the first reason that holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Why {
+    /// The user wrote it.
+    Own,
+    /// A system message.
+    System,
+    /// The author sent it without a notification.
+    Silent,
+    /// The channel is muted.
+    Muted,
+    /// The user's status is Do not disturb or Out of office.
+    DoNotDisturb,
+    /// The user had the channel or thread on screen.
+    OnScreen,
+    /// A bot or webhook that didn't name the user, with bots quieted.
+    QuietBot,
+    /// The channel, or the user, notifies about nothing.
+    LevelNone,
+    /// A reply in a thread the user doesn't follow, or with thread
+    /// notifications off, and no mention.
+    ThreadQuiet,
+    /// Notifications are for mentions only, and this named no one the
+    /// user answers to.
+    NotMentioned,
+    /// The author made it notify through mute and Do not disturb.
+    Forced,
+    /// A direct message.
+    Direct,
+    /// It named the user, a keyword of theirs, or `@channel`.
+    Mentioned,
+    /// A reply in a thread the user follows.
+    FollowedThread,
+    /// The channel notifies about every message.
+    AllActivity,
+}
+
+impl Why {
+    /// Whether this reason shows a notification.
+    pub fn notifies(self) -> bool {
+        matches!(
+            self,
+            Why::Forced | Why::Direct | Why::Mentioned | Why::FollowedThread | Why::AllActivity
+        )
+    }
+}
+
+/// Why `event` notifies or not, and whether it counts as a mention:
+/// the official web app's rules (`shouldSkipNotification` in its
+/// `notification_actions`), over the server's `mentions` and `followers`
+/// and the user's own mention keys.
+pub fn why(event: &Event, user: &UserPrefs, channel: &ChannelPrefs, app: &AppState) -> (Why, bool) {
+    if event.author_id == app.me && !event.from_webhook {
+        return (Why::Own, false);
+    }
+    if event.system {
+        return (Why::System, false);
+    }
+    if event.silent && !event.forced {
+        return (Why::Silent, false);
     }
     // A person, or a channel (#1767), the user lets through.
     let held_by_dnd = app.dnd
         && !app.dnd_allowed.contains(&event.author_id)
         && !app.dnd_allowed.contains(&event.channel_id);
-    if !event.forced && (channel.muted || held_by_dnd) {
-        return None;
+    if !event.forced && channel.muted {
+        return (Why::Muted, false);
+    }
+    if !event.forced && held_by_dnd {
+        return (Why::DoNotDisturb, false);
     }
     let reply = !event.root_id.is_empty();
     if app.focused && !event.forced {
@@ -277,7 +327,7 @@ pub fn decide(
             && (!reply || !app.collapsed_threads);
         let in_thread = reply && app.visible_thread.as_deref() == Some(event.root_id.as_str());
         if in_channel || in_thread {
-            return None;
+            return (Why::OnScreen, false);
         }
     }
     let direct = event.channel_kind == ChannelKind::Direct;
@@ -299,7 +349,7 @@ pub fn decide(
         && !direct
         && !user.keys.mentioned(&event.message)
     {
-        return None;
+        return (Why::QuietBot, mention);
     }
     // A group message follows the user's "mention" level as every message,
     // as a direct message would; set on the channel itself, "mention"
@@ -310,21 +360,45 @@ pub fn decide(
         None if group && user.desktop == Level::Mention => Level::All,
         None => user.desktop,
     };
-    let notifies = if event.forced {
-        true
+    let why = if event.forced {
+        Why::Forced
     } else if level == Level::None {
-        false
+        Why::LevelNone
+    } else if direct {
+        Why::Direct
+    } else if mentioned {
+        Why::Mentioned
     } else if reply && app.collapsed_threads {
         // Replies stay in their thread: they notify on a mention, or in a
         // followed thread when thread notifications are all.
         let threads = channel.desktop_threads.unwrap_or(user.desktop_threads);
-        mention || (event.followed_thread && threads == Level::All)
+        if event.followed_thread && threads == Level::All {
+            Why::FollowedThread
+        } else {
+            Why::ThreadQuiet
+        }
+    } else if level == Level::All {
+        Why::AllActivity
     } else {
-        mention || level == Level::All
+        Why::NotMentioned
     };
-    if !notifies {
+    (why, mention)
+}
+
+/// Whether `event` notifies, and how: see [`why`].
+pub fn decide(
+    event: &Event,
+    user: &UserPrefs,
+    channel: &ChannelPrefs,
+    app: &AppState,
+) -> Option<Notification> {
+    let (why, mention) = why(event, user, channel, app);
+    if !why.notifies() {
         return None;
     }
+    let reply = !event.root_id.is_empty();
+    let direct = event.channel_kind == ChannelKind::Direct;
+    let group = event.channel_kind == ChannelKind::Group;
     // As the official apps lay it out: "Team: channel" over
     // "@author: message", and a direct message under the author's name.
     let place = if direct {
@@ -446,6 +520,80 @@ mod tests {
             show_preview: true,
             ..AppState::default()
         }
+    }
+
+    #[test]
+    fn why_names_the_first_reason_that_holds() {
+        let quiet = ChannelPrefs::default();
+        let reason = |event: Event, user: UserPrefs, channel: &ChannelPrefs, app: AppState| {
+            why(&event, &user, channel, &app).0
+        };
+        assert_eq!(
+            reason(event("hi @arya"), user(Level::Mention), &quiet, app()),
+            Why::Mentioned
+        );
+        assert_eq!(
+            reason(event("lunch?"), user(Level::Mention), &quiet, app()),
+            Why::NotMentioned
+        );
+        assert_eq!(
+            reason(event("lunch?"), user(Level::All), &quiet, app()),
+            Why::AllActivity
+        );
+        let muted = ChannelPrefs {
+            muted: true,
+            ..ChannelPrefs::default()
+        };
+        assert_eq!(
+            reason(event("hi @arya"), user(Level::Mention), &muted, app()),
+            Why::Muted
+        );
+        let busy = AppState { dnd: true, ..app() };
+        assert_eq!(
+            reason(event("hi @arya"), user(Level::Mention), &quiet, busy),
+            Why::DoNotDisturb
+        );
+        let looking = AppState {
+            focused: true,
+            visible_channel: Some("town".into()),
+            ..app()
+        };
+        assert_eq!(
+            reason(event("hi @arya"), user(Level::Mention), &quiet, looking),
+            Why::OnScreen
+        );
+        let direct = Event {
+            channel_kind: ChannelKind::Direct,
+            ..event("lunch?")
+        };
+        assert_eq!(
+            reason(direct, user(Level::Mention), &quiet, app()),
+            Why::Direct
+        );
+        let threads = AppState {
+            collapsed_threads: true,
+            ..app()
+        };
+        let reply = Event {
+            root_id: "root".into(),
+            ..event("agreed")
+        };
+        assert_eq!(
+            reason(reply.clone(), user(Level::All), &quiet, threads.clone()),
+            Why::ThreadQuiet
+        );
+        let followed = Event {
+            followed_thread: true,
+            ..reply
+        };
+        assert_eq!(
+            reason(followed, user(Level::All), &quiet, threads),
+            Why::FollowedThread
+        );
+        assert_eq!(
+            reason(event("hi @arya"), user(Level::None), &quiet, app()),
+            Why::LevelNone
+        );
     }
 
     /// One row of the table: a description, the setup, and whether it

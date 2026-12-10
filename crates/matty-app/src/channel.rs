@@ -8025,6 +8025,17 @@ impl ChannelView {
                 }),
             ));
         }
+        // Only a post that arrived this session has a reason (#1875).
+        if let Some(reason) = (!post.mine)
+            .then(|| crate::why_notified::reason(&post.id, cx))
+            .flatten()
+        {
+            items.push(act(
+                "why-notified",
+                reason.question(),
+                Box::new(move |_, _, cx| cx.emit(ChannelEvent::Notice(reason.answer()))),
+            ));
+        }
         if let Some((mentions, partial)) = reactor_mentions(&post.reactions) {
             items.push(act(
                 "mention-reactors",

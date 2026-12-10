@@ -19,7 +19,8 @@ pub use backend::{Badge, Clicked, Notifier};
 pub use mention::{KeywordList, MentionKeys};
 pub use persistent::Persistent;
 pub use policy::{
-    AppState, ChannelKind, ChannelPrefs, Event, Level, Notification, UserPrefs, decide, dnd_active,
+    AppState, ChannelKind, ChannelPrefs, Event, Level, Notification, UserPrefs, Why, decide,
+    dnd_active, why,
 };
 pub use sound::{Sound, play as play_sound};
 
