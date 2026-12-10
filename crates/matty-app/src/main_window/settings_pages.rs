@@ -2814,7 +2814,7 @@ impl MainWindow {
         let rules = self.settings.read(cx).get().link_rules.clone();
         let labels: Vec<String> = rules.iter().map(crate::settings::LinkRule::label).collect();
         let store = self.settings.clone();
-        Group::new("preferences.link-rules", label.clone())
+        let group = Group::new("preferences.link-rules", label.clone())
             .note(t!("prefs-this-computer"))
             .row(
                 Row::new("preferences.link-rules", label.clone())
@@ -2834,7 +2834,35 @@ impl MainWindow {
                         },
                         &theme,
                     )),
-            )
+            );
+        let text = rules
+            .iter()
+            .map(crate::settings::LinkRule::text)
+            .collect::<Vec<_>>()
+            .join("\n");
+        let copy = (!rules.is_empty()).then(|| {
+            Button::new("preferences.link-rules.copy")
+                .variant(ButtonVariant::Outline)
+                .size(ButtonSize::Sm)
+                .label(t!("prefs-link-rules-copy"))
+                .on_click(move |_, _, cx| {
+                    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text.clone()));
+                    super::style_library::say(t!("prefs-link-rules-copied"), false, cx);
+                })
+        });
+        group.row(
+            Row::new("preferences.link-rules.share", t!("prefs-link-rules-share"))
+                .description(t!("prefs-link-rules-share-detail"))
+                .control(
+                    div().flex().gap(theme.space(2.)).children(copy).child(
+                        Button::new("preferences.link-rules.paste")
+                            .variant(ButtonVariant::Outline)
+                            .size(ButtonSize::Sm)
+                            .label(t!("prefs-link-rules-paste"))
+                            .on_click(cx.listener(|this, _, _, cx| this.paste_link_rules(cx))),
+                    ),
+                ),
+        )
     }
 
     /// Category rules (#1682): each a tag, and a field to add one.
@@ -2907,26 +2935,55 @@ impl MainWindow {
         if typed.trim().is_empty() {
             return;
         }
-        let Some(rule) = crate::settings::LinkRule::parse(&typed) else {
-            self.push_error(t!("prefs-link-rules-invalid").to_string(), cx);
+        if self.add_link_rules(&typed, cx) {
+            self.link_rules
+                .update(cx, |input, cx| input.set_value("", window, cx));
+        }
+        cx.notify();
+    }
+
+    /// "Paste rules" (#1729): the rules on the clipboard, lines and all,
+    /// which the one-line field would run together.
+    fn paste_link_rules(&mut self, cx: &mut Context<Self>) {
+        let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
             return;
         };
+        if self.add_link_rules(&text, cx) {
+            super::style_library::say(t!("prefs-link-rules-pasted"), false, cx);
+        }
+        cx.notify();
+    }
+
+    /// Adds the rules in `typed`, or says what is wrong with them; true
+    /// when they went in. Several at once (#1729) go in together, or none
+    /// do.
+    fn add_link_rules(&mut self, typed: &str, cx: &mut Context<Self>) -> bool {
+        let Some(added) = crate::settings::LinkRule::parse_many(typed) else {
+            self.push_error(t!("prefs-link-rules-invalid").to_string(), cx);
+            return false;
+        };
         let rules = &self.settings.read(cx).get().link_rules;
-        let replaces = rules.iter().any(|kept| kept.prefix == rule.prefix);
-        if !replaces && rules.len() >= crate::settings::LINK_RULES_MAX {
+        let kept = rules
+            .iter()
+            .filter(|kept| !added.iter().any(|rule| rule.prefix == kept.prefix))
+            .count();
+        let mut prefixes: Vec<&str> = added.iter().map(|rule| rule.prefix.as_str()).collect();
+        prefixes.sort_unstable();
+        prefixes.dedup();
+        if kept + prefixes.len() > crate::settings::LINK_RULES_MAX {
             self.push_error(t!("prefs-link-rules-full").to_string(), cx);
-            return;
+            return false;
         }
         self.settings.update(cx, |store, cx| {
             store.update(cx, |s| {
-                // A prefix already set takes the new address.
-                s.link_rules.retain(|kept| kept.prefix != rule.prefix);
-                s.link_rules.push(rule);
+                for rule in added {
+                    // A prefix already set takes the new address.
+                    s.link_rules.retain(|kept| kept.prefix != rule.prefix);
+                    s.link_rules.push(rule);
+                }
             })
         });
-        self.link_rules
-            .update(cx, |input, cx| input.set_value("", window, cx));
-        cx.notify();
+        true
     }
 
     /// Which installed dictionary checks spelling, as the desktop app's

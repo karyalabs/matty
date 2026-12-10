@@ -464,6 +464,25 @@ impl LinkRule {
         })
     }
 
+    /// Rules typed or pasted together (#1729): prefix and address pairs,
+    /// one after another, on lines or not. `None` unless every pair is a
+    /// rule.
+    pub fn parse_many(typed: &str) -> Option<Vec<Self>> {
+        let words: Vec<&str> = typed.split_whitespace().collect();
+        if words.is_empty() || !words.len().is_multiple_of(2) {
+            return None;
+        }
+        words
+            .chunks(2)
+            .map(|pair| Self::parse(&pair.join(" ")))
+            .collect()
+    }
+
+    /// The rule as it is typed, to copy and paste elsewhere (#1729).
+    pub fn text(&self) -> String {
+        format!("{} {}", self.prefix, self.url)
+    }
+
     /// What the settings show for the rule.
     pub fn label(&self) -> String {
         format!("{}123 → {}", self.prefix, self.url.replace("{id}", "123"))
@@ -1665,6 +1684,24 @@ pub fn flush_on_page_hide() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn link_rules_paste_together_and_copy_back_as_typed() {
+        let text = "PROJ- https://t.example/browse/PROJ-{id}\nOPS# https://o.example/{id}";
+        let rules = LinkRule::parse_many(text).expect("two rules");
+        assert_eq!(rules.len(), 2);
+        assert_eq!(
+            rules
+                .iter()
+                .map(LinkRule::text)
+                .collect::<Vec<_>>()
+                .join("\n"),
+            text
+        );
+        assert!(LinkRule::parse_many("PROJ- https://t.example/{id} OPS#").is_none());
+        assert!(LinkRule::parse_many("PROJ- https://t.example/{id} 9X https://x/{id}").is_none());
+        assert!(LinkRule::parse_many("  ").is_none());
+    }
 
     #[test]
     fn mention_lists_read_a_name_then_usernames() {
