@@ -54,6 +54,9 @@ use crate::ui::{
 /// Channel info loads the member list as it opens up to this many members.
 const MEMBERS_AT_OPEN: usize = 200;
 
+/// How long a spaced channel stays quiet after it notifies (#1711).
+pub const NOTIFY_SPACING_MINUTES: i64 = 30;
+
 /// The log detail choices: the setting, the picker's value and its label.
 const LOG_LEVELS: [(LogLevel, &str, &str); 5] = [
     (LogLevel::Error, "error", "Errors only"),
@@ -374,6 +377,9 @@ pub struct MainWindow {
     pending_like: Option<(SharedString, crate::directory::Like)>,
     /// Notifications shown this session, newest first (#1635).
     recent_notified: std::collections::VecDeque<recent_notifications::Recent>,
+    /// When each spaced channel last notified (Unix ms), in memory only
+    /// (#1711).
+    last_notified: std::collections::HashMap<String, i64>,
     /// Mentions notified this session, for the reminder about those still
     /// unanswered (#1691).
     unanswered: Vec<recent_notifications::Unanswered>,
@@ -2143,6 +2149,7 @@ impl MainWindow {
             recent_threads: Vec::new(),
             pending_like: None,
             recent_notified: Default::default(),
+            last_notified: Default::default(),
             unanswered: Vec::new(),
             mention_timer: None,
             recent_dialog: None,
@@ -8562,7 +8569,8 @@ impl MainWindow {
         // Every message from a VIP notifies, unless the channel is muted
         // (#1496).
         let vip_arrival;
-        let arrival = if crate::vip::is_vip(&arrival.event.author_id, cx) {
+        let vip = crate::vip::is_vip(&arrival.event.author_id, cx);
+        let arrival = if vip {
             let mut raised = arrival.clone();
             raised.user.desktop = matty_notify::Level::All;
             raised.user.desktop_threads = matty_notify::Level::All;
@@ -8586,6 +8594,27 @@ impl MainWindow {
             self.paused.hold(held);
         }
         if let Some(mut notification) = arrival.decide(app) {
+            // A busy channel the user spaced out stays quiet for a while
+            // after it notifies; a mention or a VIP still comes through,
+            // and Recent notifications still lists what arrived (#1711).
+            let spaced = !notification.mention
+                && !vip
+                && self
+                    .settings
+                    .read(cx)
+                    .get()
+                    .notify_spaced
+                    .contains(&notification.channel_id);
+            if spaced {
+                let now = jiff::Timestamp::now().as_millisecond();
+                let last = self.last_notified.get(&notification.channel_id).copied();
+                if recent_notifications::too_soon(last, now) {
+                    self.remember_notification(&notification);
+                    return;
+                }
+                self.last_notified
+                    .insert(notification.channel_id.clone(), now);
+            }
             notification.image = crate::avatars::notification_file(&arrival.event.author_id, cx);
             self.notifier.show(&notification);
             self.remember_notification(&notification);

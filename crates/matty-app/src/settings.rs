@@ -755,6 +755,10 @@ pub struct Settings {
     /// Channels where the user's keywords don't notify, by channel id
     /// (#1672).
     pub keywords_ignored: Vec<String>,
+    /// Channels that notify at most once every
+    /// [`crate::main_window::NOTIFY_SPACING_MINUTES`], by channel id
+    /// (#1711).
+    pub notify_spaced: Vec<String>,
     /// Channels whose bot and integration posts the user hid, by channel
     /// id (#1678).
     pub integrations_hidden: Vec<String>,
@@ -887,6 +891,7 @@ impl Default for Settings {
             guarded_channels: Vec::new(),
             keywords_ignored: Vec::new(),
             integrations_hidden: Vec::new(),
+            notify_spaced: Vec::new(),
             reply_pins: std::collections::BTreeMap::new(),
             waiting_dismissed: Vec::new(),
             emoji_usage: Vec::new(),
@@ -1019,6 +1024,15 @@ impl Settings {
             pins.retain(|pinned| *pinned != slot);
         }
         self.reply_pins.retain(|_, pins| !pins.is_empty());
+    }
+
+    /// `channel_id` notifies at most once in a while, or for every message
+    /// again.
+    pub fn space_notifications(&mut self, channel_id: &str, on: bool) {
+        self.notify_spaced.retain(|id| id != channel_id);
+        if on {
+            self.notify_spaced.push(channel_id.to_owned());
+        }
     }
 
     /// Keywords stop notifying in `channel_id`, or notify there again.
