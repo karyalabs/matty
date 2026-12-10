@@ -252,6 +252,25 @@ pub fn local_times(people: &[UserProfile], at: jiff::Timestamp) -> Vec<LocalTime
     by_offset.into_iter().map(|(_, time)| time).collect()
 }
 
+/// `zone`'s clock at `at` when it differs from `viewer`'s (#1713):
+/// minutes since midnight there, and whether it is night there; `None`
+/// for the viewer's own offset or an unknown zone.
+pub fn clock_elsewhere(
+    zone: &str,
+    viewer: &jiff::tz::TimeZone,
+    at: jiff::Timestamp,
+) -> Option<(u16, bool)> {
+    let zone = jiff::tz::TimeZone::get(zone).ok()?;
+    if zone.to_offset(at) == viewer.to_offset(at) {
+        return None;
+    }
+    let there = at.to_zoned(zone);
+    Some((
+        there.hour() as u16 * 60 + there.minute() as u16,
+        crate::channel::late_hour(there.hour()),
+    ))
+}
+
 /// The zone this device is set to, by its IANA name.
 pub fn device_zone() -> Option<String> {
     jiff::tz::TimeZone::system().iana_name().map(str::to_owned)
@@ -1321,6 +1340,24 @@ pub fn profile_pane(
 mod tests {
     use super::*;
     use std::collections::HashMap;
+
+    #[test]
+    fn a_members_clock_shows_only_where_it_differs() {
+        let at: jiff::Timestamp = "2026-12-10T04:00:00Z".parse().unwrap_or_default();
+        let utc = jiff::tz::TimeZone::UTC;
+        assert_eq!(clock_elsewhere("Etc/UTC", &utc, at), None);
+        // 09:30 in Kolkata, a working hour.
+        assert_eq!(
+            clock_elsewhere("Asia/Kolkata", &utc, at),
+            Some((9 * 60 + 30, false))
+        );
+        // 20:00 the evening before in Los Angeles.
+        assert_eq!(
+            clock_elsewhere("America/Los_Angeles", &utc, at).map(|(minutes, _)| minutes),
+            Some(20 * 60)
+        );
+        assert_eq!(clock_elsewhere("Nowhere/Atlantis", &utc, at), None);
+    }
 
     #[test]
     fn local_times_group_people_by_clock() {

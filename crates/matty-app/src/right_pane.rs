@@ -8453,6 +8453,40 @@ impl RightPaneView {
                             .text_size(theme.text(10.)),
                     )
                 })
+                // Their clock, where it differs from the user's, so whom to
+                // ask is clear without opening each card (#1713).
+                .when_some(
+                    (!managing)
+                        .then(|| row_profile.time_zone.clone())
+                        .flatten()
+                        .filter(|_| row_profile.tag != Some(crate::profile::AuthorTag::Bot))
+                        .and_then(|zone| {
+                            crate::profile::clock_elsewhere(
+                                &zone,
+                                &crate::clock::zone(),
+                                jiff::Timestamp::now(),
+                            )
+                        }),
+                    |row, (minutes, late)| {
+                        let time = crate::settings::ClockFormat::current(cx).format(minutes);
+                        row.child(div().flex_1()).child(
+                            div()
+                                .flex_shrink_0()
+                                .flex()
+                                .items_center()
+                                .gap(theme.space(1.))
+                                .type_style(style::META, &theme)
+                                .text_color(theme.colors.muted_foreground)
+                                .when(late, |time| {
+                                    time.child(
+                                        lucide(LucideIcon::Moon)
+                                            .size(scaled(&theme, metrics::ICON_SMALL)),
+                                    )
+                                })
+                                .child(t!("pane-member-local-time", time = time)),
+                        )
+                    },
+                )
                 .into_any_element()
         })
         .content(move |_, _, cx| {
