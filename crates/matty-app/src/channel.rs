@@ -1758,14 +1758,33 @@ fn hides_as_integration(post: &Post) -> bool {
         && matches!(post.kind, PostKind::Regular)
 }
 
-/// Takes bot and integration posts out of `rows`, and the day dividers
-/// left with nothing under them before the next day. The last day's
-/// divider stays, so a later post that day still falls under it.
-fn drop_integration_rows(rows: &mut Vec<Row>, posts: &[Post]) {
+/// What the user hid in one channel: bot and integration posts (#1678)
+/// and join and leave messages (#1722).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Hidden {
+    integrations: bool,
+    activity: bool,
+}
+
+impl Hidden {
+    fn any(self) -> bool {
+        self.integrations || self.activity
+    }
+
+    fn hides(self, post: &Post) -> bool {
+        (self.integrations && hides_as_integration(post))
+            || (self.activity && matches!(post.kind, PostKind::System { activity: true }))
+    }
+}
+
+/// Takes what `hidden` names out of `rows`, and the day dividers left
+/// with nothing under them before the next day. The last day's divider
+/// stays, so a later post that day still falls under it.
+fn drop_hidden_rows(rows: &mut Vec<Row>, posts: &[Post], hidden: Hidden) {
     rows.retain(|row| match row {
-        Row::Post(index) => posts
-            .get(*index)
-            .is_none_or(|post| !hides_as_integration(post)),
+        Row::Post(index) | Row::System(index) => {
+            posts.get(*index).is_none_or(|post| !hidden.hides(post))
+        }
         _ => true,
     });
     let mut kept = Vec::with_capacity(rows.len());
@@ -3529,8 +3548,9 @@ impl ChannelView {
                 .and_then(|model| self.read_positions.get(&model.id).cloned());
         }
         self.rows = Rc::new(model.as_ref().map(ChannelModel::rows).unwrap_or_default());
-        if let Some(model) = model.as_ref().filter(|_| self.integrations_hidden(cx)) {
-            drop_integration_rows(Rc::make_mut(&mut self.rows), &model.posts);
+        let hidden = self.hidden(cx);
+        if let Some(model) = model.as_ref().filter(|_| hidden.any()) {
+            drop_hidden_rows(Rc::make_mut(&mut self.rows), &model.posts, hidden);
         }
         if switched {
             crate::apps::forget(cx.entity_id(), cx);
@@ -3934,7 +3954,7 @@ impl ChannelView {
         if posts.is_empty() {
             return;
         }
-        let hide = self.integrations_hidden(cx);
+        let hide = self.hidden(cx);
         let Some(model) = self.model.as_mut().map(Rc::make_mut) else {
             return;
         };
@@ -3949,11 +3969,11 @@ impl ChannelView {
         crate::perf::channel_shown(Some(&model.id), model.loading, model.posts.len());
         let before = self.rows.len();
         model.extend_rows(Rc::make_mut(&mut self.rows), from);
-        if hide {
-            drop_integration_rows(Rc::make_mut(&mut self.rows), &model.posts);
+        if hide.any() {
+            drop_hidden_rows(Rc::make_mut(&mut self.rows), &model.posts, hide);
         }
         #[cfg(test)]
-        debug_assert!(hide || *self.rows == model.rows());
+        debug_assert!(hide.any() || *self.rows == model.rows());
         let added = self.rows.len().saturating_sub(before);
         self.history.loading_newer = false;
         self.refresh_mention_hops();
@@ -4007,7 +4027,7 @@ impl ChannelView {
     /// gpuicn's list anchors the scroll on the row that was at the top.
     pub fn prepend_posts(&mut self, posts: Vec<Post>, cx: &mut Context<Self>) {
         self.history.loading = false;
-        let hide = self.integrations_hidden(cx);
+        let hide = self.hidden(cx);
         let Some(model) = self.model.as_mut().map(Rc::make_mut) else {
             return;
         };
@@ -4019,8 +4039,8 @@ impl ChannelView {
             return;
         }
         self.rows = Rc::new(model.rows());
-        if hide {
-            drop_integration_rows(Rc::make_mut(&mut self.rows), &model.posts);
+        if hide.any() {
+            drop_hidden_rows(Rc::make_mut(&mut self.rows), &model.posts, hide);
         }
         let added = self.rows.len().saturating_sub(before);
         self.selection = self.selection.map(|row| row + added);
@@ -4558,7 +4578,7 @@ impl ChannelView {
         if ids.is_empty() {
             return;
         }
-        let hide = self.integrations_hidden(cx);
+        let hide = self.hidden(cx);
         let Some(model) = self.model.as_mut().map(Rc::make_mut) else {
             return;
         };
@@ -4590,8 +4610,8 @@ impl ChannelView {
             }
         }
         self.rows = Rc::new(model.rows());
-        if hide {
-            drop_integration_rows(Rc::make_mut(&mut self.rows), &model.posts);
+        if hide.any() {
+            drop_hidden_rows(Rc::make_mut(&mut self.rows), &model.posts, hide);
         }
         let (range, count) = changed_rows(&before, &model.row_keys(&self.rows));
         let rows = self.rows.len();
@@ -4659,7 +4679,7 @@ impl ChannelView {
     }
 
     fn remove_run(&mut self, run: std::ops::Range<usize>, cx: &mut Context<Self>) {
-        let hide = self.integrations_hidden(cx);
+        let hide = self.hidden(cx);
         let Some(model) = self.model.as_mut().map(Rc::make_mut) else {
             return;
         };
@@ -4674,8 +4694,8 @@ impl ChannelView {
             (first < model.posts.len()).then_some(first)
         });
         self.rows = Rc::new(model.rows());
-        if hide {
-            drop_integration_rows(Rc::make_mut(&mut self.rows), &model.posts);
+        if hide.any() {
+            drop_hidden_rows(Rc::make_mut(&mut self.rows), &model.posts, hide);
         }
         let (range, count) = changed_rows(&before, &model.row_keys(&self.rows));
         let rows = self.rows.len();
@@ -5706,28 +5726,65 @@ impl ChannelView {
         })
     }
 
+    /// What the user hid in this channel (#1678, #1722).
+    fn hidden(&self, cx: &App) -> Hidden {
+        Hidden {
+            integrations: self.integrations_hidden(cx),
+            activity: self.activity_hidden(cx),
+        }
+    }
+
+    /// Whether the user hid join and leave messages here (#1722).
+    fn activity_hidden(&self, cx: &App) -> bool {
+        self.model.as_ref().is_some_and(|model| {
+            SettingsStore::try_global(cx).is_some_and(|store| {
+                store
+                    .read(cx)
+                    .get()
+                    .activity_hidden
+                    .iter()
+                    .any(|id| *id == *model.id)
+            })
+        })
+    }
+
     /// "Hide bot and integration posts here" (#1678): takes them out of
     /// the transcript, or puts them back, keeping the rows around.
     fn toggle_integrations(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        let Some(id) = self.model.as_ref().map(|model| model.id.to_string()) else {
-            return;
-        };
-        let hide = !self.integrations_hidden(cx);
-        SettingsStore::global(cx).update(cx, |store, cx| {
-            store.update(cx, |settings| {
-                settings.integrations_hidden.retain(|other| *other != id);
-                if hide {
-                    settings.integrations_hidden.push(id.clone());
-                }
-            })
-        });
+        self.toggle_hidden(|settings| &mut settings.integrations_hidden, cx);
+    }
+
+    /// "Hide join and leave messages here" (#1722), as with integrations.
+    fn toggle_activity(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        self.toggle_hidden(|settings| &mut settings.activity_hidden, cx);
+    }
+
+    /// Adds this channel to the list `list` picks out of the settings, or
+    /// takes it out, then rebuilds the rows with what is hidden now.
+    fn toggle_hidden(
+        &mut self,
+        list: impl Fn(&mut crate::settings::Settings) -> &mut Vec<String>,
+        cx: &mut Context<Self>,
+    ) {
         let Some(model) = self.model.clone() else {
             return;
         };
+        let id = model.id.to_string();
+        SettingsStore::global(cx).update(cx, |store, cx| {
+            store.update(cx, |settings| {
+                let list = list(settings);
+                let hide = !list.contains(&id);
+                list.retain(|other| *other != id);
+                if hide {
+                    list.push(id.clone());
+                }
+            })
+        });
         let before = model.row_keys(&self.rows);
         let mut rows = model.rows();
-        if hide {
-            drop_integration_rows(&mut rows, &model.posts);
+        let hidden = self.hidden(cx);
+        if hidden.any() {
+            drop_hidden_rows(&mut rows, &model.posts, hidden);
         }
         self.rows = Rc::new(rows);
         let (range, count) = changed_rows(&before, &model.row_keys(&self.rows));
@@ -7696,8 +7753,20 @@ impl ChannelView {
                 },
                 on_view(Self::toggle_integrations),
             ),
-            MenuItem::separator(),
         ]);
+        // Only while the account shows them at all (#1722).
+        if SettingsStore::try_global(cx).is_some_and(|store| store.read(cx).get().join_leave) {
+            items.push(listed(
+                "channel.menu.activity",
+                if self.activity_hidden(cx) {
+                    t!("chan-menu-activity-show")
+                } else {
+                    t!("chan-menu-activity-hide")
+                },
+                on_view(Self::toggle_activity),
+            ));
+        }
+        items.extend([MenuItem::separator()]);
         // Anyone in a conversation may set its header.
         if !is_channel || rights.edit {
             items.push(edit(
@@ -12150,7 +12219,14 @@ mod tests {
             Row::Post(4),
             Row::Newer,
         ];
-        drop_integration_rows(&mut rows, &posts);
+        drop_hidden_rows(
+            &mut rows,
+            &posts,
+            Hidden {
+                integrations: true,
+                activity: false,
+            },
+        );
         assert_eq!(
             rows,
             vec![
@@ -12161,6 +12237,37 @@ mod tests {
                 Row::Day("Today".into()),
                 Row::Newer,
             ]
+        );
+    }
+
+    #[test]
+    fn hiding_join_and_leave_keeps_other_system_lines() {
+        let system = |id: &str, activity: bool| Post {
+            kind: PostKind::System { activity },
+            ..post(id, "Today")
+        };
+        let posts = vec![
+            system("joined", true),
+            system("header", false),
+            post("p1", "Today"),
+        ];
+        let mut rows = vec![
+            Row::Day("Today".into()),
+            Row::System(0),
+            Row::System(1),
+            Row::Post(2),
+        ];
+        drop_hidden_rows(
+            &mut rows,
+            &posts,
+            Hidden {
+                integrations: false,
+                activity: true,
+            },
+        );
+        assert_eq!(
+            rows,
+            vec![Row::Day("Today".into()), Row::System(1), Row::Post(2)]
         );
     }
 

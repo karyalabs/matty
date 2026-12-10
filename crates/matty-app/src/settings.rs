@@ -769,6 +769,9 @@ pub struct Settings {
     /// Channels whose bot and integration posts the user hid, by channel
     /// id (#1678).
     pub integrations_hidden: Vec<String>,
+    /// Channels whose join and leave messages the user hid, by channel
+    /// id (#1722).
+    pub activity_hidden: Vec<String>,
     /// Channels whose link previews start collapsed, whatever
     /// [`collapse_previews`](Self::collapse_previews) says, by channel id
     /// (#1718).
@@ -903,6 +906,7 @@ impl Default for Settings {
             guarded_channels: Vec::new(),
             keywords_ignored: Vec::new(),
             integrations_hidden: Vec::new(),
+            activity_hidden: Vec::new(),
             notify_spaced: Vec::new(),
             muted_threads: Vec::new(),
             previews_collapsed_in: Vec::new(),
@@ -1161,6 +1165,7 @@ impl Settings {
         self.guarded_channels = from.guarded_channels.clone();
         self.keywords_ignored = from.keywords_ignored.clone();
         self.integrations_hidden = from.integrations_hidden.clone();
+        self.activity_hidden = from.activity_hidden.clone();
         self.reply_pins = from.reply_pins.clone();
         self.server_styles = from.server_styles.clone();
         self.category_ruled = from.category_ruled.clone();
