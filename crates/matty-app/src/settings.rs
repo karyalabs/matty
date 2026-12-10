@@ -793,6 +793,9 @@ pub struct Settings {
     /// Screen sharing mode holds notifications back, summed up when it
     /// ends (#1813).
     pub sharing_quiet: bool,
+    /// Screen sharing mode hides direct and group messages in the
+    /// sidebar (#1822).
+    pub sharing_hides_direct: bool,
     /// Notifications quote the message; off, they say only who wrote
     /// and where, for sharing a screen (#1600).
     pub notification_text: bool,
@@ -1069,6 +1072,7 @@ impl Default for Settings {
             paused_summary: true,
             away_summary: true,
             sharing_quiet: true,
+            sharing_hides_direct: true,
             notification_text: true,
             send_typing: true,
             check_spelling: true,
