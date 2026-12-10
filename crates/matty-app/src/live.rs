@@ -385,6 +385,8 @@ pub struct ReactionNotice {
 /// What a change set means for the window.
 #[derive(Debug, Default, PartialEq)]
 pub struct Update {
+    /// The open channel's new name, after someone renamed it.
+    pub renamed: Option<SharedString>,
     /// The shown team's categories, to replace the sidebar's.
     pub categories: Option<Vec<Category>>,
     /// The shown team's display name, for the sidebar header.
@@ -429,6 +431,8 @@ pub struct Update {
     >,
     /// Someone else removed you from a channel: its id, its name and theirs.
     pub removed_from: Option<(SharedString, SharedString, SharedString)>,
+    /// A channel the user left from another device or session.
+    pub left_channel: Option<SharedString>,
     /// How a password change went: `Ok`, or the server's reason.
     pub password_changed: Option<Result<(), SharedString>>,
     /// How deactivating the account went: `Ok` (sign out now), or the
@@ -2881,6 +2885,9 @@ impl Live {
             return update;
         }
         self.names = names;
+        // A direct message's header takes the new format with its row.
+        update.categories = self.shown_categories();
+        self.follow_open_name(&mut update);
         if self.posts.is_some() {
             update.channel = self.channel_update();
             update.profiles = Some(self.profiles());
@@ -2890,7 +2897,6 @@ impl Live {
             update.threads = Some(self.threads_model());
         }
         update.search = self.search_model();
-        update.categories = self.shown_categories();
         update
     }
 
@@ -3065,7 +3071,12 @@ impl Live {
         };
         if gone {
             root_shown.author = "System".into();
-            root_shown.body = crate::t!("pane-root-gone");
+            // Deleted while the thread was open, rather than by a policy.
+            root_shown.body = if root.delete_at != 0 {
+                crate::t!("pane-root-deleted")
+            } else {
+                crate::t!("pane-root-gone")
+            };
         }
         let mut model = crate::right_pane::ThreadModel {
             channel_name: self.channel_name(&channel_id).unwrap_or_default(),
@@ -3800,6 +3811,29 @@ impl Live {
     }
 
     pub fn apply(&mut self, change: &ChangeSet) -> Update {
+        let mut update = self.apply_change(change);
+        self.follow_open_name(&mut update);
+        update
+    }
+
+    /// The open channel's sidebar row took a new name (a direct message's
+    /// person renamed themselves, say): its header follows.
+    fn follow_open_name(&mut self, update: &mut Update) {
+        let (Some(categories), Some(open)) = (&update.categories, self.open.as_mut()) else {
+            return;
+        };
+        if let Some(row) = categories
+            .iter()
+            .flat_map(|category| category.rows.iter())
+            .find(|row| row.id == open.id)
+            && row.name != open.name
+        {
+            open.name = row.name.clone();
+            update.renamed = Some(row.name.clone());
+        }
+    }
+
+    fn apply_change(&mut self, change: &ChangeSet) -> Update {
         let mut update = Update::default();
         if self.keep_early(change) {
             return update;
@@ -4448,6 +4482,9 @@ impl Live {
                 offset,
                 page,
             } => update.gifs = Some((query.clone(), *offset, page.clone())),
+            ChangeSet::LeftChannel { channel_id } => {
+                update.left_channel = Some(channel_id.clone().into());
+            }
             ChangeSet::RemovedFromChannel {
                 channel_id,
                 name,
@@ -4689,6 +4726,15 @@ impl Live {
                     }
                     _ => false,
                 };
+                // Renamed while open: the header, the window title and the
+                // composer's placeholder follow, as the sidebar does.
+                if matches!(channel.kind.as_str(), "O" | "P")
+                    && let Some(open) = self.open.as_mut()
+                    && open.name.as_ref() != channel.display_name
+                {
+                    open.name = channel.display_name.clone().into();
+                    update.renamed = Some(open.name.clone());
+                }
                 if archive_changed || kind_changed {
                     // A posts patch would leave the composer and header as
                     // they were.
@@ -4994,6 +5040,18 @@ impl Live {
                 {
                     *shown = Some(posts.clone());
                     self.thread_pages = (*older, *failed);
+                    // Someone whose reply just landed has stopped typing,
+                    // as in the channel.
+                    let newest = posts
+                        .iter()
+                        .max_by_key(|post| post.create_at)
+                        .map(|post| post.user_id.as_str());
+                    let typing = self.thread_typing.len();
+                    self.thread_typing
+                        .retain(|(id, _)| Some(id.as_str()) != newest);
+                    if self.thread_typing.len() != typing {
+                        update.thread_typing = Some(self.thread_typing_names());
+                    }
                     update.thread = self.thread_model();
                 }
             }
@@ -6743,6 +6801,37 @@ mod tests {
         assert_eq!(live.channel_name("dm").as_deref(), Some("ada"));
     }
 
+    #[test]
+    fn an_open_dm_takes_its_persons_new_name() {
+        let mut live = live();
+        live.apply(&ChangeSet::Unreads {
+            teams: Arc::from(vec![team("t1")]),
+        });
+        let dm = |nickname: &str| {
+            let mut dm = channel("dm", "D", 0, 0);
+            dm.dm_user = Some(User {
+                id: "dm-user".into(),
+                username: "ada".into(),
+                nickname: nickname.into(),
+                ..User::default()
+            });
+            ChangeSet::Sidebar {
+                team_id: "t1".into(),
+                sections: Arc::from(vec![section("c", vec![dm])]),
+            }
+        };
+        let update = live.apply(&dm("Countess"));
+        let row = update.categories.unwrap()[0].rows[0].clone();
+        live.open(row);
+        assert_eq!(live.apply(&dm("Countess")).renamed, None);
+        assert_eq!(
+            live.apply(&dm("Enchantress")).renamed,
+            Some("Enchantress".into())
+        );
+        let update = live.set_names(crate::settings::NameFormat::Username);
+        assert_eq!(update.renamed, Some("ada".into()));
+    }
+
     /// #1052: a profile carries when someone was last active only while
     /// they are not online, are not a bot and share it.
     #[test]
@@ -8226,6 +8315,27 @@ mod tests {
     }
 
     #[test]
+    fn a_rename_reaches_the_open_channel() {
+        let mut live = live();
+        opened(&mut live);
+        let renamed = |name: &str| ChangeSet::Channel {
+            channel: Arc::new(Channel {
+                id: "c1".into(),
+                kind: "O".into(),
+                display_name: name.into(),
+                ..Channel::default()
+            }),
+            member: None,
+        };
+        assert_eq!(live.apply(&renamed("town")).renamed, None);
+        assert_eq!(
+            live.apply(&renamed("Town Hall")).renamed,
+            Some("Town Hall".into())
+        );
+        assert_eq!(live.apply(&renamed("Town Hall")).renamed, None);
+    }
+
+    #[test]
     fn the_header_and_counts_follow_the_first_snapshot() {
         let mut live = live();
         opened(&mut live);
@@ -8333,6 +8443,29 @@ mod tests {
             live.expire_typing(Instant::now() + TYPING_FOR).1,
             Some(Vec::new())
         );
+        // Their reply landing ends it at once.
+        live.apply(&reply("ada", "r1"));
+        let landed = live.apply(&ChangeSet::Thread {
+            root_id: "r1".into(),
+            posts: Arc::from(vec![
+                matty_api::models::Post {
+                    id: "r1".into(),
+                    user_id: "bob".into(),
+                    create_at: 1,
+                    ..Default::default()
+                },
+                matty_api::models::Post {
+                    id: "r2".into(),
+                    root_id: "r1".into(),
+                    user_id: "ada".into(),
+                    create_at: 2,
+                    ..Default::default()
+                },
+            ]),
+            older: false,
+            failed: false,
+        });
+        assert_eq!(landed.thread_typing, Some(Vec::new()));
         live.apply(&reply("ada", "r1"));
         live.close_thread();
         assert!(!live.is_typing());

@@ -333,6 +333,23 @@ async fn edits_and_deletes_change_the_window() {
 }
 
 #[tokio::test]
+async fn a_deleted_root_takes_its_replies() {
+    let (_, store, _dir) = run(vec![
+        open("c1"),
+        posted(post("root", "c1", "", "u2", 50), &[]),
+        posted(post("answer", "c1", "root", "u2", 60), &[]),
+        event(WsEvent::PostDeleted(Box::new(Post {
+            delete_at: 70,
+            ..post("root", "c1", "", "u2", 50)
+        }))),
+    ])
+    .await;
+    let answer = posts::post(store.conn(), "answer").unwrap().unwrap();
+    assert_ne!(answer.delete_at, 0, "the server deleted it with its root");
+    assert!(posts::thread(store.conn(), "root").unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn reactions_follow_their_post() {
     let thumbs = Reaction {
         user_id: "u2".into(),
@@ -485,6 +502,13 @@ async fn channel_changes() {
             .any(|c| matches!(c, ChangeSet::RemovedFromChannel { .. }))
     };
     assert!(!removed(&seen), "leaving yourself is no news");
+    assert!(
+        seen.iter().any(|c| matches!(
+            c,
+            ChangeSet::LeftChannel { channel_id } if channel_id == "c1"
+        )),
+        "but a window showing it moves on"
+    );
 
     // Removed by someone else: the app hears the channel's name and who.
     let (seen, _, _dir) = run(vec![event(WsEvent::UserRemoved {

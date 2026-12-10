@@ -1273,6 +1273,19 @@ pub(crate) fn has_my_reaction(post: &Post, emoji: &str) -> bool {
         .any(|reaction| reaction.emoji == emoji && reaction.mine)
 }
 
+/// "Message #name", or "Message name" in a direct or group message.
+fn composer_placeholder(model: Option<&ChannelModel>) -> SharedString {
+    match model {
+        Some(channel) => match channel.kind {
+            ChannelKind::Direct { .. } | ChannelKind::Group { .. } => {
+                t!("chan-placeholder-direct", name = channel.name.to_string())
+            }
+            _ => t!("chan-placeholder-channel", name = channel.name.to_string()),
+        },
+        None => t!("chan-placeholder-none"),
+    }
+}
+
 /// A sidebar category as the channel name menu's Move to sees it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MoveTarget {
@@ -4336,15 +4349,7 @@ impl ChannelView {
         if crate::preview::enabled() {
             self.schedule_preview_arrivals(model.as_ref(), cx);
         }
-        let placeholder: SharedString = match &model {
-            Some(channel) => match channel.kind {
-                ChannelKind::Direct { .. } | ChannelKind::Group { .. } => {
-                    t!("chan-placeholder-direct", name = channel.name.to_string())
-                }
-                _ => t!("chan-placeholder-channel", name = channel.name.to_string()),
-            },
-            None => t!("chan-placeholder-none"),
-        };
+        let placeholder = composer_placeholder(model.as_ref());
         self.composer.update(cx, |composer, cx| {
             composer.set_placeholder(placeholder, window, cx);
         });
@@ -5558,6 +5563,20 @@ impl ChannelView {
 
     /// Sync loaded the channel's header, purpose and counts; the scroll
     /// stays where it is.
+    /// Someone renamed the open channel: the header and the composer's
+    /// placeholder take the new name, and the scroll stays.
+    pub fn rename(&mut self, name: SharedString, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(model) = self.model.as_mut().map(Rc::make_mut) else {
+            return;
+        };
+        model.name = name;
+        let placeholder = composer_placeholder(Some(model));
+        self.composer.update(cx, |composer, cx| {
+            composer.set_placeholder(placeholder, window, cx);
+        });
+        cx.notify();
+    }
+
     pub fn set_details(&mut self, details: crate::live::Details, cx: &mut Context<Self>) {
         if let Some(model) = self.model.as_mut().map(Rc::make_mut) {
             model.header = details.header;

@@ -182,6 +182,12 @@ pub enum ChangeSet {
     /// People whose posts are on screen, each once per subscriber as they
     /// become known: from the cache at once, from the server when missing.
     Users(Arc<[User]>),
+    /// You left a channel from another device or session; it is gone from
+    /// the sidebar.
+    LeftChannel {
+        /// The channel.
+        channel_id: String,
+    },
     /// Someone else removed you from a channel, now gone from the sidebar.
     RemovedFromChannel {
         /// The channel.

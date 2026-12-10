@@ -4792,6 +4792,13 @@ impl MainWindow {
         if let Some(apps) = update.authorized_apps.take() {
             self.security.update(cx, |view, cx| view.set_apps(apps, cx));
         }
+        // Left on another device: as in the web app, the channel you were
+        // in closes, with no notice, since you did it yourself.
+        if let Some(id) = update.left_channel.take()
+            && self.selected_channel.as_ref() == Some(&id)
+        {
+            self.drop_channel(id, window, cx);
+        }
         if let Some((id, channel, remover)) = update.removed_from.take() {
             // As in the web app, the channel you were in closes.
             if self.selected_channel.as_ref() == Some(&id) {
@@ -5100,6 +5107,10 @@ impl MainWindow {
             self.channel.update(cx, |view, cx| {
                 view.set_history(at_start, at_end, failed, cx)
             });
+        }
+        if let Some(name) = update.renamed {
+            self.channel
+                .update(cx, |view, cx| view.rename(name, window, cx));
         }
         if let Some(details) = update.details {
             self.channel.update(cx, |view, cx| {

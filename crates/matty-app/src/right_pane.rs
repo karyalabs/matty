@@ -6558,6 +6558,14 @@ impl RightPaneView {
                         cx,
                     )
                     .into_any_element(),
+                    // A closed thread with nothing in it, as after its root
+                    // was deleted, has no count or Follow to offer.
+                    1 if model.closed.is_some()
+                        && model.replies.is_empty()
+                        && model.reply_count == 0 =>
+                    {
+                        div().into_any_element()
+                    }
                     1 => Self::replies_divider(&view, &model, cx).into_any_element(),
                     2 => view
                         .update(cx, |this, cx| {
