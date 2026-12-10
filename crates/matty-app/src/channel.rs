@@ -73,6 +73,38 @@ pub struct PostReaction {
     /// Display names of the other people who reacted, for the tooltip;
     /// may be shorter than `count` while sync is still loading them.
     pub users: Vec<SharedString>,
+    /// The same people's usernames, for "Mention who reacted" (#1757);
+    /// bots and deactivated people are left out.
+    pub usernames: Vec<SharedString>,
+}
+
+/// "Mention who reacted" (#1757): the @usernames of everyone else who
+/// reacted, once each, and whether some are missing (names still
+/// loading, or bots and deactivated people). `None` when there is no one.
+pub(crate) fn reactor_mentions(reactions: &[PostReaction]) -> Option<(String, bool)> {
+    let mut names: Vec<&str> = Vec::new();
+    let mut others = 0;
+    for reaction in reactions {
+        others += reaction.count - usize::from(reaction.mine);
+        for name in &reaction.usernames {
+            if !names.contains(&name.as_ref()) {
+                names.push(name);
+            }
+        }
+    }
+    if names.is_empty() {
+        return None;
+    }
+    let known: usize = reactions
+        .iter()
+        .map(|reaction| reaction.usernames.len())
+        .sum();
+    let mentions = names
+        .iter()
+        .map(|name| format!("@{name}")) // i18n-ignore
+        .collect::<Vec<_>>()
+        .join(" ");
+    Some((mentions, known < others))
 }
 
 impl PostReaction {
@@ -6690,6 +6722,7 @@ impl ChannelView {
                         count: 1,
                         mine: true,
                         users: vec![],
+                        usernames: vec![],
                     });
                 }
             },
@@ -7365,6 +7398,18 @@ impl ChannelView {
                 "reply-privately",
                 t!("chan-reply-privately"),
                 Box::new(move |this, window, cx| this.reply_privately(&id, window, cx)),
+            ));
+        }
+        if let Some((mentions, partial)) = reactor_mentions(&post.reactions) {
+            items.push(act(
+                "mention-reactors",
+                t!("chan-mention-reactors"),
+                Box::new(move |this, window, cx| {
+                    this.insert_text(format!("{mentions} "), window, cx);
+                    if partial {
+                        cx.emit(ChannelEvent::Notice(t!("chan-mention-reactors-partial")));
+                    }
+                }),
             ));
         }
         let follow_label = match (&post.replies, post.follow_message) {
@@ -12638,6 +12683,32 @@ mod tests {
     }
 
     #[test]
+    fn reactors_are_mentioned_once_each() {
+        let reaction = |count, mine, usernames: &[&str]| PostReaction {
+            emoji: "👍".into(),
+            count,
+            mine,
+            users: vec![],
+            usernames: usernames
+                .iter()
+                .map(|u| SharedString::from(u.to_string()))
+                .collect(),
+        };
+        assert_eq!(
+            reactor_mentions(&[
+                reaction(3, true, &["ana", "raj"]),
+                reaction(1, false, &["ana"])
+            ]),
+            Some(("@ana @raj".to_string(), false))
+        );
+        assert_eq!(
+            reactor_mentions(&[reaction(3, false, &["ana"])]),
+            Some(("@ana".to_string(), true))
+        );
+        assert_eq!(reactor_mentions(&[reaction(1, true, &[])]), None);
+    }
+
+    #[test]
     fn reaction_summaries_read_like_a_sentence() {
         let reaction = |count, mine, users: &[&str]| PostReaction {
             emoji: "👍".into(),
@@ -12647,6 +12718,7 @@ mod tests {
                 .iter()
                 .map(|u| SharedString::from(u.to_string()))
                 .collect(),
+            usernames: vec![],
         };
         assert_eq!(reaction(1, true, &[]).summary(), "You reacted with :+1:");
         assert_eq!(

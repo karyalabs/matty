@@ -3202,6 +3202,7 @@ impl RightPaneView {
                         count: 1,
                         mine: true,
                         users: vec![],
+                        usernames: vec![],
                     });
                 }
             },

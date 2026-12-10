@@ -939,6 +939,11 @@ fn reactions(
             .then(|| users.get(&reaction.user_id))
             .flatten()
             .map(|user| SharedString::from(display_name_as(user, names)));
+        let username = (reaction.user_id != me)
+            .then(|| users.get(&reaction.user_id))
+            .flatten()
+            .filter(|user| !user.is_bot && user.delete_at == 0)
+            .map(|user| SharedString::from(user.username.clone()));
         match chips
             .iter_mut()
             .find(|(name, _)| *name == reaction.emoji_name)
@@ -947,6 +952,7 @@ fn reactions(
                 chip.count += 1;
                 chip.mine |= reaction.user_id == me;
                 chip.users.extend(name);
+                chip.usernames.extend(username);
             }
             None => chips.push((
                 reaction.emoji_name.clone(),
@@ -955,6 +961,7 @@ fn reactions(
                     count: 1,
                     mine: reaction.user_id == me,
                     users: name.into_iter().collect(),
+                    usernames: username.into_iter().collect(),
                 },
             )),
         }

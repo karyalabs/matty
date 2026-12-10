@@ -1025,6 +1025,7 @@ pub fn channel(id: &str) -> Option<ChannelModel> {
         count,
         mine,
         users: users.iter().map(|user| user.to_string().into()).collect(),
+        usernames: vec![],
     };
     let posts = vec![
         post(
