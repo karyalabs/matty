@@ -313,8 +313,8 @@ pub(crate) fn post_message<H: PostHost>(
         }),
         |row, name| row.author_element(name),
     )
-    .timestamp(time.clone())
-    .gutter_time(time.clone())
+    .timestamp(crate::channel::shown_time(post, &time, cx))
+    .gutter_time(crate::channel::shown_time(post, &time, cx))
     .copy_prefix(copy_prefix(post, cx))
     .when(
         matches!(post.status, PostStatus::Sent | PostStatus::Ephemeral) && !post.date.is_empty(),

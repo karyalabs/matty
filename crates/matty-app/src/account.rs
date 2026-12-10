@@ -142,6 +142,11 @@ pub struct AccountView {
     /// Set when the status dialog opens: the next frame moves the cursor
     /// into the field, after the dialog has taken focus for itself.
     focus_status_input: bool,
+    /// The dialog's "Pause notifications" tick (#1802).
+    status_pauses: bool,
+    /// Do not disturb was turned on with the status, so clearing the
+    /// status turns it off again.
+    paused_by_status: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -216,6 +221,8 @@ impl AccountView {
             custom_end,
             status_end,
             focus_status_input: false,
+            status_pauses: false,
+            paused_by_status: false,
             _subscriptions: subscriptions,
         };
         this.refresh_items(cx);
@@ -328,6 +335,13 @@ impl AccountView {
             .and_then(|status| StatusLine::from_server(status, jiff::Timestamp::now()));
         self.refresh_items(cx);
         cx.emit(AccountEvent::SetStatus(status));
+        // A status that paused notifications lets them back when it goes.
+        if self.account.status.is_none()
+            && std::mem::take(&mut self.paused_by_status)
+            && self.account.presence == Presence::Dnd
+        {
+            self.set_presence(Presence::Online, None, cx);
+        }
         cx.notify();
     }
 
@@ -359,6 +373,7 @@ impl AccountView {
             ClockFormat::current(cx),
             cx,
         );
+        self.status_pauses = self.paused_by_status && self.account.presence == Presence::Dnd;
         self.status.open(window, cx);
         self.focus_status_input = true;
         cx.notify();
@@ -411,8 +426,19 @@ impl AccountView {
         let status = (!text.is_empty())
             .then(|| custom_status::to_server(&self.status_emoji, &text, duration, picked, &now));
         // An emptied field clears the status, as Clear does.
+        let pauses = self.status_pauses && status.is_some();
         if status.is_some() || self.account.status.is_some() {
             self.set_status(status, cx);
+        }
+        // Do not disturb for as long as the status lasts (#1802).
+        if pauses {
+            let until = self.account.status.as_ref().and_then(|status| status.until);
+            self.paused_by_status = true;
+            self.set_presence(Presence::Dnd, until, cx);
+        } else if std::mem::take(&mut self.paused_by_status)
+            && self.account.presence == Presence::Dnd
+        {
+            self.set_presence(Presence::Online, None, cx);
         }
         self.status.close(window, cx);
     }
@@ -871,6 +897,21 @@ impl AccountView {
                         .aria_label(t!("status-clears-at")),
                 )
             })
+            .child(
+                div().pt(theme.space(2.)).child(
+                    crate::ui::field::Field::from_control(
+                        "account.status.pause",
+                        crate::ui::checkbox::Checkbox::new("account.status.pause.box")
+                            .checked(self.status_pauses)
+                            .on_change(cx.listener(|this, &next: &bool, _, cx| {
+                                this.status_pauses = next;
+                                cx.notify();
+                            })),
+                    )
+                    .label(t!("status-pause"))
+                    .description(t!("status-pause-detail")),
+                ),
+            )
             // With more than one server signed in (#1785).
             .children(
                 crate::settings::SettingsStore::try_global(cx)

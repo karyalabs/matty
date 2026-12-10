@@ -9459,6 +9459,35 @@ impl RightPaneView {
                             ))
                     }),
                 ))
+                // The hours everyone here is at work (#1803).
+                .children(
+                    crate::profile::shared_work_hours(
+                        &channel.profiles,
+                        jiff::Timestamp::now(),
+                        crate::clock::now().time_zone(),
+                    )
+                    .map(|hours| {
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(theme.space(1.))
+                            .type_style(style::META, theme)
+                            .text_color(muted)
+                            .child(
+                                lucide(LucideIcon::Briefcase)
+                                    .size(scaled(theme, metrics::ICON_TINY))
+                                    .text_color(muted),
+                            )
+                            .child(match hours {
+                                Some((start, end)) => t!(
+                                    "pane-work-hours",
+                                    start = clock.format(start),
+                                    end = clock.format(end)
+                                ),
+                                None => t!("pane-work-hours-none"),
+                            })
+                    }),
+                )
                 .when(partial, |block| {
                     block.child(
                         div()

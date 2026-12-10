@@ -293,6 +293,77 @@ pub fn local_times(people: &[UserProfile], at: jiff::Timestamp) -> Vec<LocalTime
     by_offset.into_iter().map(|(_, time)| time).collect()
 }
 
+/// The hours everyone in `people` is at work (#1803), taking work as
+/// 09:00 to 17:00 on their own clock: the longest stretch, as start and
+/// end minutes on `viewer`'s clock. `None` when they share one clock or
+/// fewer; `Some(None)` when no hour suits them all.
+pub fn shared_work_hours(
+    people: &[UserProfile],
+    at: jiff::Timestamp,
+    viewer: &jiff::tz::TimeZone,
+) -> Option<Option<(u16, u16)>> {
+    let mut offsets: Vec<i32> = Vec::new();
+    for person in people {
+        if person.tag == Some(AuthorTag::Bot) {
+            continue;
+        }
+        let Some(zone) = person
+            .time_zone
+            .as_deref()
+            .and_then(|zone| jiff::tz::TimeZone::get(zone).ok())
+        else {
+            continue;
+        };
+        let offset = zone.to_offset(at).seconds() / 60;
+        if !offsets.contains(&offset) {
+            offsets.push(offset);
+        }
+    }
+    if offsets.len() < 2 {
+        return None;
+    }
+    Some(work_overlap(&offsets, viewer.to_offset(at).seconds() / 60))
+}
+
+/// [`shared_work_hours`] on offsets in minutes, by quarter hours around
+/// the UTC day, so a stretch may run past midnight.
+fn work_overlap(offsets: &[i32], viewer: i32) -> Option<(u16, u16)> {
+    const STEP: i32 = 15;
+    const DAY: i32 = 24 * 60;
+    let at_work = |utc: i32| {
+        offsets.iter().all(|offset| {
+            let local = (utc + offset).rem_euclid(DAY);
+            (9 * 60..17 * 60).contains(&local)
+        })
+    };
+    let slots: Vec<bool> = (0..DAY / STEP).map(|slot| at_work(slot * STEP)).collect();
+    if slots.iter().all(|&on| on) || !slots.iter().any(|&on| on) {
+        return None;
+    }
+    // Start counting after a slot that is off, so a stretch over UTC
+    // midnight stays whole.
+    let count = slots.len();
+    let first_off = slots.iter().position(|&on| !on)?;
+    let (mut best, mut run_start, mut run) = ((0, 0), 0, 0);
+    for step in 1..=count {
+        let slot = (first_off + step) % count;
+        if slots[slot] {
+            if run == 0 {
+                run_start = slot;
+            }
+            run += 1;
+            if run > best.1 {
+                best = (run_start, run);
+            }
+        } else {
+            run = 0;
+        }
+    }
+    let clock = |utc: i32| (utc + viewer).rem_euclid(DAY) as u16;
+    let start = best.0 as i32 * STEP;
+    Some((clock(start), clock(start + best.1 * STEP)))
+}
+
 /// `zone`'s clock at `at` when it differs from `viewer`'s (#1713):
 /// minutes since midnight there, and whether it is night there; `None`
 /// for the viewer's own offset or an unknown zone.
@@ -1532,6 +1603,19 @@ mod tests {
             Some(20 * 60)
         );
         assert_eq!(clock_elsewhere("Nowhere/Atlantis", &utc, at), None);
+    }
+
+    #[test]
+    fn work_hours_overlap_on_the_viewers_clock() {
+        // Berlin (+60) and Kolkata (+330): 09:00 to 12:30 in Berlin.
+        assert_eq!(work_overlap(&[60, 330], 60), Some((9 * 60, 12 * 60 + 30)));
+        // The same on a UTC clock.
+        assert_eq!(work_overlap(&[60, 330], 0), Some((8 * 60, 11 * 60 + 30)));
+        // New York (-300) and Tokyo (+540) never share a working hour.
+        assert_eq!(work_overlap(&[-300, 540], 0), None);
+        // Los Angeles (-480) and Sydney (+660): 14:00 to 17:00 in LA,
+        // across UTC midnight.
+        assert_eq!(work_overlap(&[-480, 660], -480), Some((14 * 60, 17 * 60)));
     }
 
     #[test]

@@ -158,5 +158,7 @@ reset-status-keep = Stay as “{ $status }”
 reset-status-confirm = Set status to “{ $status }”
 account-help-welcome = Welcome to Matty
 account-help-guide = Matty guide
+status-pause = Pause notifications until it clears
+status-pause-detail = Turns on Do not disturb for as long as the status lasts, and off again when you clear it.
 status-everywhere = Use on all my servers
 status-everywhere-detail = Sets this status and availability on every server you're signed in to.
