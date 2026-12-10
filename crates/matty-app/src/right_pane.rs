@@ -5924,17 +5924,65 @@ impl RightPaneView {
         body.when(
             !model.results.is_empty() && model.files.is_empty(),
             |body| {
+                // The results as shown, each a titled link, for a stand-up
+                // note or a report (#1716).
+                let links: Vec<(SharedString, String)> = shown
+                    .iter()
+                    .map(|item| {
+                        let channel = model
+                            .channel_names
+                            .get(&item.channel_id)
+                            .unwrap_or(&item.channel_name);
+                        let text: String = plain_text(&item.post.body)
+                            .split_whitespace()
+                            .collect::<Vec<_>>()
+                            .join(" ");
+                        // The link's title keeps 80 characters: who and
+                        // where first, then as much of the text as fits.
+                        (
+                            item.post.id.clone(),
+                            t!(
+                                "pane-search-copy-line",
+                                author = item.post.author.to_string(),
+                                channel = channel.to_string(),
+                                text = text
+                            )
+                            .to_string(),
+                        )
+                    })
+                    .collect();
                 body.child(
                     div()
                         .px(theme.space(4.))
                         .pt(theme.space(2.))
-                        .type_style(style::META, &theme)
-                        .text_color(theme.colors.muted_foreground)
-                        .child(t!(
-                            "pane-search-count",
-                            count = model.results.len(),
-                            query = model.query.to_string(),
-                        )),
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(theme.space(2.))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .type_style(style::META, &theme)
+                                .text_color(theme.colors.muted_foreground)
+                                .child(t!(
+                                    "pane-search-count",
+                                    count = model.results.len(),
+                                    query = model.query.to_string(),
+                                )),
+                        )
+                        .when(!links.is_empty(), |row| {
+                            row.child(
+                                Button::new("right-pane.search.copy")
+                                    .variant(ButtonVariant::Ghost)
+                                    .size(ButtonSize::Xs)
+                                    .flex_shrink_0()
+                                    .label(t!("pane-search-copy"))
+                                    .aria_label(t!("pane-search-copy-detail", count = links.len()))
+                                    .on_click(cx.listener(move |_, _, _, cx| {
+                                        cx.emit(RightPaneEvent::CopyTitledLinks(links.clone()))
+                                    })),
+                            )
+                        }),
                 )
             },
         )
