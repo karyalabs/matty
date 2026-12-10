@@ -11909,8 +11909,13 @@ impl Render for ChannelView {
                 {
                     view.child(Self::archived_note(&channel, cx))
                 } else {
+                    let schedule = (!self.burn
+                        && self.can_send()
+                        && self.draft_len > 0
+                        && crate::priority::Features::read(cx).scheduled)
+                        .then(|| cx.entity().downgrade());
                     view.children(
-                        dm_notes(&channel, cx).map(|notes| {
+                        dm_notes(&channel, schedule, cx).map(|notes| {
                             centered_row(centered_width(cx), notes.into_any_element())
                         }),
                     )
@@ -12306,7 +12311,14 @@ pub(crate) fn late_hour(hour: i8) -> bool {
 /// other person is on Do Not Disturb, and the time where they are when it
 /// is late there (#1286). `None` when neither applies, for a bot, and in
 /// a note to self.
-fn dm_notes(channel: &ChannelModel, cx: &App) -> Option<gpui_kit::Div> {
+///
+/// With `schedule`, the late line offers to send at the next 09:00 where
+/// they are (#1866).
+fn dm_notes(
+    channel: &ChannelModel,
+    schedule: Option<gpui_kit::WeakEntity<ChannelView>>,
+    cx: &App,
+) -> Option<gpui_kit::Div> {
     let person = channel.person.as_deref()?;
     if person.own || person.tag == Some(crate::profile::AuthorTag::Bot) {
         return None;
@@ -12324,6 +12336,13 @@ fn dm_notes(channel: &ChannelModel, cx: &App) -> Option<gpui_kit::Div> {
     if !dnd && !away && late.is_none() {
         return None;
     }
+    let morning = schedule.filter(|_| late.is_some()).and_then(|view| {
+        let zone = person.time_zone.as_deref()?;
+        let at = crate::scheduled::their_morning(zone, jiff::Timestamp::now())?;
+        let clock = crate::settings::ClockFormat::current(cx);
+        let time = crate::scheduled::time_in(zone, at, clock)?;
+        Some((view, at, time))
+    });
     let muted = theme.colors.muted_foreground;
     let line = || {
         div()
@@ -12374,7 +12393,23 @@ fn dm_notes(channel: &ChannelModel, cx: &App) -> Option<gpui_kit::Div> {
                             "chan-dm-late",
                             name = person.display_name.to_string(),
                             time = time
-                        )),
+                        ))
+                        .when_some(morning, |line, (view, at, time)| {
+                            line.child(
+                                Button::new("composer.schedule-their-morning")
+                                    .variant(ButtonVariant::Link)
+                                    .size(ButtonSize::Xs)
+                                    .child(t!(
+                                        "chan-dm-late-schedule",
+                                        time = time,
+                                        user = person.display_name.to_string()
+                                    ))
+                                    .on_click(move |_, window, cx| {
+                                        view.update(cx, |this, cx| this.schedule(at, window, cx))
+                                            .ok();
+                                    }),
+                            )
+                        }),
                 )
             }),
     )

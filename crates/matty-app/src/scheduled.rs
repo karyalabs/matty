@@ -158,12 +158,32 @@ pub fn presets(now: &Zoned, clock: ClockFormat) -> Vec<Preset> {
 }
 
 /// The clock time `at_ms` reads in the IANA `zone`.
-fn time_in(zone: &str, at_ms: i64, clock: ClockFormat) -> Option<String> {
+pub(crate) fn time_in(zone: &str, at_ms: i64, clock: ClockFormat) -> Option<String> {
     let zone = jiff::tz::TimeZone::get(zone).ok()?;
     let at = jiff::Timestamp::from_millisecond(at_ms)
         .ok()?
         .to_zoned(zone);
     Some(clock.format(at.hour() as u16 * 60 + at.minute() as u16))
+}
+
+/// The next working morning at 09:00 where `zone` is (#1866), as a
+/// timestamp: today's when it is not 09:00 there yet, else a later day's,
+/// skipping Saturday and Sunday.
+pub fn their_morning(zone: &str, now: jiff::Timestamp) -> Option<i64> {
+    let zone = jiff::tz::TimeZone::get(zone).ok()?;
+    let local = now.to_zoned(zone.clone());
+    let mut date = local.date();
+    if local.hour() >= 9 {
+        date = date.tomorrow().ok()?;
+    }
+    while matches!(
+        date.weekday(),
+        jiff::civil::Weekday::Saturday | jiff::civil::Weekday::Sunday
+    ) {
+        date = date.tomorrow().ok()?;
+    }
+    let at = date.at(9, 0, 0, 0).to_zoned(zone).ok()?;
+    Some(at.timestamp().as_millisecond())
 }
 
 /// A scheduled time's parts for the strings that show it: `today`,
@@ -1031,6 +1051,30 @@ impl Render for ScheduledView {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn their_morning_is_the_next_working_nine_oclock_there() {
+        let at = |text: &str| text.parse::<jiff::Timestamp>().unwrap();
+        // Thursday 23:40 in Berlin: Friday 09:00 there.
+        assert_eq!(
+            super::their_morning("Europe/Berlin", at("2026-12-10T22:40:00Z")),
+            Some(at("2026-12-11T08:00:00Z").as_millisecond())
+        );
+        // Friday 02:00 there: the same morning.
+        assert_eq!(
+            super::their_morning("Europe/Berlin", at("2026-12-11T01:00:00Z")),
+            Some(at("2026-12-11T08:00:00Z").as_millisecond())
+        );
+        // Friday 23:00 there: Monday.
+        assert_eq!(
+            super::their_morning("Europe/Berlin", at("2026-12-11T22:00:00Z")),
+            Some(at("2026-12-14T08:00:00Z").as_millisecond())
+        );
+        assert_eq!(
+            super::their_morning("Nowhere/Atlantis", at("2026-12-11T22:00:00Z")),
+            None
+        );
+    }
+
     use super::*;
 
     fn zoned(text: &str) -> Zoned {
