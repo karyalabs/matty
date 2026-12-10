@@ -54,6 +54,7 @@ impl RightPaneView {
         crate::scheduled::composer_button(
             "right-pane.schedule",
             self.draft_len > 0 && self.tray.gate(true) == SendGate::Now,
+            false,
             move |at, window, cx| {
                 let pick = view.clone();
                 let items = crate::scheduled::menu_items(

@@ -658,6 +658,16 @@ chan-held-for-online = { $count ->
    *[other] { $count } messages will send when { $name } is online.
 }
 chan-held-send-now = Send now
+# Held on this computer until a time, where the server can't schedule (#1890).
+chan-send-later-local = Waits on this computer and sends while Matty runs
+chan-held-until = { $count ->
+    [one] Your message waits on this computer to send: { $time }.
+   *[other] { $count } messages wait on this computer to send, the first: { $time }.
+}
+chan-held-time-sent = { $count ->
+    [one] Sent the message you set to go later
+   *[other] Sent { $count } messages you set to go later
+}
 chan-held-cancel = Cancel
 chan-held-sent = { $count ->
     [one] Sent your message to { $name }, who just came online

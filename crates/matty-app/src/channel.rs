@@ -2711,6 +2711,9 @@ pub enum ChannelEvent {
     /// Hold this message until the direct message's other person comes
     /// online (#1641).
     HoldForOnline(SharedString),
+    /// Hold the message on this computer until `at` (ms), for a server
+    /// that can't schedule (#1890).
+    HoldUntil { text: SharedString, at: i64 },
     /// Keep the composer's text as a draft of its own and clear the
     /// composer for something else (#1886).
     SetDraftAside(SharedString),

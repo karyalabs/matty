@@ -1220,6 +1220,7 @@ impl MainWindow {
                 }
                 ChannelEvent::OpenPinned => this.show_pinned(cx),
                 ChannelEvent::HoldForOnline(text) => this.hold_for_online(text, cx),
+                ChannelEvent::HoldUntil { text, at } => this.hold_until(text, *at, cx),
                 ChannelEvent::SetDraftAside(text) => this.set_draft_aside(text, cx),
                 ChannelEvent::SendHeldNow => {
                     if let Some(channel) = this.selected_channel.clone() {
@@ -9876,6 +9877,20 @@ impl MainWindow {
             .filter(|nudge| Some(&nudge.account) == account.as_ref())
             .map(|nudge| nudge.due_ms)
             .min();
+        // Messages held for a time (#1890) share the timer.
+        let held = self
+            .settings
+            .read(cx)
+            .get()
+            .held_for_online
+            .iter()
+            .filter(|held| Some(&held.account) == account.as_ref())
+            .filter_map(|held| held.due_ms)
+            .min();
+        let next = match (next, held) {
+            (Some(next), Some(held)) => Some(next.min(held)),
+            (next, held) => next.or(held),
+        };
         let Some(next) = next else {
             self.nudge_timer = None;
             return;
@@ -9887,6 +9902,7 @@ impl MainWindow {
                 .await;
             this.update(cx, |this, cx| {
                 this.fire_nudges(cx);
+                this.send_due_held(cx);
                 this.time_nudges(cx);
             })
             .ok();
@@ -9986,6 +10002,18 @@ impl MainWindow {
 
     /// Says which of the user's messages still have no reply, once they
     /// come due (#1525). While notifications wait, so do these.
+    /// Sends the messages held for a time that has come (#1890).
+    fn send_due_held(&mut self, cx: &mut Context<Self>) {
+        let now = crate::channel::now_ms();
+        let Some(account) = self.nudge_account(cx) else {
+            return;
+        };
+        self.send_held(
+            |held| held.account == account && held.due_ms.is_some_and(|due| due <= now),
+            cx,
+        );
+    }
+
     fn fire_nudges(&mut self, cx: &mut Context<Self>) {
         let now = crate::channel::now_ms();
         let Some(account) = self.nudge_account(cx) else {
@@ -10352,6 +10380,7 @@ impl MainWindow {
             user_id: user_id.clone(),
             message: text.to_string(),
             held_ms: jiff::Timestamp::now().as_millisecond(),
+            due_ms: None,
         };
         let online = self.live.as_ref().is_some_and(|live| {
             live.presence_of(&user_id) == Some(crate::sidebar::Presence::Online)
@@ -10368,6 +10397,30 @@ impl MainWindow {
         if let Some(live) = &self.live {
             live.send(matty_sync::Command::WatchUsers { ids: vec![user_id] });
         }
+    }
+
+    /// Holds `text` for the open channel until `at` (#1890), on a server
+    /// that can't schedule.
+    fn hold_until(&mut self, text: &SharedString, at: i64, cx: &mut Context<Self>) {
+        let (Some(channel), Some(account)) =
+            (self.selected_channel.clone(), self.nudge_account(cx))
+        else {
+            return;
+        };
+        let held = crate::send_online::HeldMessage {
+            account,
+            channel_id: channel.to_string(),
+            user_id: String::new(),
+            message: text.to_string(),
+            held_ms: jiff::Timestamp::now().as_millisecond(),
+            due_ms: Some(at),
+        };
+        SettingsStore::global(cx).update(cx, |store, cx| {
+            store.update(cx, |settings| {
+                crate::send_online::add(&mut settings.held_for_online, held)
+            })
+        });
+        self.time_nudges(cx);
     }
 
     /// Sends the held messages `go` picks (#1641), and says so when they
@@ -10411,7 +10464,11 @@ impl MainWindow {
             .and_then(|live| live.profile_by_id(&first.user_id))
             .map(|profile| profile.display_name.to_string())
             .unwrap_or_default();
-        let text = crate::t!("chan-held-sent", count = taken.len(), name = name);
+        let text = if first.due_ms.is_some() {
+            crate::t!("chan-held-time-sent", count = taken.len())
+        } else {
+            crate::t!("chan-held-sent", count = taken.len(), name = name)
+        };
         self.toasts.update(cx, |toasts, cx| {
             toasts.push(
                 "held-sent",
