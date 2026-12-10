@@ -9590,12 +9590,96 @@ impl MainWindow {
                 cx.background_executor()
                     .timer(std::time::Duration::from_secs(wait))
                     .await;
+                // Not in the first minutes: sign-in may still reset a
+                // status the user left on (#1893).
+                let settled = wait == 300;
                 wait = 300;
-                if this.update(cx, |this, cx| this.tell_due(cx)).is_err() {
+                if this
+                    .update(cx, |this, cx| {
+                        this.tell_due(cx);
+                        if settled {
+                            this.remind_dnd(cx);
+                        }
+                    })
+                    .is_err()
+                {
                     break;
                 }
             }
         }));
+    }
+
+    /// Do not disturb with no end, on since before today (#1893): one
+    /// notice a day from 08:00, with Turn off. In the app, since desktop
+    /// notifications are what it holds.
+    fn remind_dnd(&mut self, cx: &mut Context<Self>) {
+        let Some(data_key) = self.nudge_account(cx) else {
+            return;
+        };
+        let account = self.account.read(cx).account().clone();
+        let endless =
+            account.presence == crate::sidebar::Presence::Dnd && account.dnd_end.is_none();
+        let since = self
+            .settings
+            .read(cx)
+            .get()
+            .dnd_since
+            .clone()
+            .filter(|(owner, _)| *owner == data_key)
+            .map(|(_, since)| since);
+        let now = crate::clock::now();
+        let (since, stored) = match (endless, since) {
+            (false, None) => return,
+            (false, Some(_)) => {
+                self.settings.update(cx, |store, cx| {
+                    store.update(cx, |settings| settings.dnd_since = None)
+                });
+                return;
+            }
+            (true, None) => (now.timestamp().as_millisecond(), false),
+            (true, Some(since)) => (since, true),
+        };
+        if !stored {
+            self.settings.update(cx, |store, cx| {
+                store.update(cx, |settings| settings.dnd_since = Some((data_key, since)))
+            });
+            return;
+        }
+        let today = now.date();
+        let told = today.to_string();
+        let Ok(since_day) = jiff::Timestamp::from_millisecond(since)
+            .map(|at| at.to_zoned(now.time_zone().clone()).date())
+        else {
+            return;
+        };
+        let settings = self.settings.read(cx).get();
+        if since_day >= today
+            || now.hour() < 8
+            || settings.dnd_told_on == told
+            || settings.quiet_hours.holds_now()
+        {
+            return;
+        }
+        let days = (today - since_day).get_days().max(1);
+        self.settings.update(cx, |store, cx| {
+            store.update(cx, |settings| settings.dnd_told_on = told)
+        });
+        let account_view = self.account.downgrade();
+        self.toasts.update(cx, |toasts, cx| {
+            toasts.push(
+                "dnd-still-on",
+                Notice::new(crate::t!("notice-dnd-still-on", days = days))
+                    .action(crate::t!("notice-dnd-turn-off"), move |_, cx| {
+                        account_view
+                            .update(cx, |view, cx| {
+                                view.set_presence(crate::sidebar::Presence::Online, None, cx)
+                            })
+                            .ok();
+                    })
+                    .timeout(std::time::Duration::from_secs(60)),
+                cx,
+            );
+        });
     }
 
     /// Once a day on this computer, one notification for the saved

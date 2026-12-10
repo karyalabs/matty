@@ -165,3 +165,9 @@ status-pause = Pause notifications until it clears
 status-pause-detail = Turns on Do not disturb for as long as the status lasts, and off again when you clear it.
 status-everywhere = Use on all my servers
 status-everywhere-detail = Sets this status and availability on every server you're signed in to.
+# Do not disturb with no end, still on from an earlier day (#1893).
+notice-dnd-still-on = { $days ->
+    [one] Do not disturb has been on since yesterday. Others don't know you're back.
+   *[other] Do not disturb has been on for { $days } days. Others don't know you're back.
+}
+notice-dnd-turn-off = Turn off

@@ -1000,6 +1000,10 @@ pub struct Settings {
     /// The day (`YYYY-MM-DD`) this computer last said which saved
     /// messages were due (#1744), so it says so once a day.
     pub due_told_on: String,
+    /// Since when Do not disturb with no end has been on, as (account,
+    /// ms), and the day it was last pointed out (#1893).
+    pub dnd_since: Option<(String, i64)>,
+    pub dnd_told_on: String,
     /// Channels whose private note shows above the message box, by
     /// channel id (#1732).
     pub notes_on_composer: Vec<String>,
@@ -1172,6 +1176,8 @@ impl Default for Settings {
             display_here: Vec::new(),
             quiet_people: Vec::new(),
             due_told_on: String::new(),
+            dnd_since: None,
+            dnd_told_on: String::new(),
             notes_on_composer: Vec::new(),
             notify_spaced: Vec::new(),
             muted_threads: Vec::new(),
@@ -1575,6 +1581,8 @@ impl Settings {
         self.vip_sound = from.vip_sound.clone();
         self.quiet_people = from.quiet_people.clone();
         self.due_told_on = from.due_told_on.clone();
+        self.dnd_since = from.dnd_since.clone();
+        self.dnd_told_on = from.dnd_told_on.clone();
         self.notes_on_composer = from.notes_on_composer.clone();
         self.reply_pins = from.reply_pins.clone();
         self.server_styles = from.server_styles.clone();
