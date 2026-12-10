@@ -157,6 +157,30 @@ pub fn ai_mark(tooltip: SharedString, cx: &App) -> gpui_kit::AnyElement {
         .into_any_element()
 }
 
+/// The mark beside a person's name when the user keeps a private note
+/// about them (#1717): hovered, it shows the note. `None` without a
+/// note, and while sharing the screen, which [`crate::user_notes::note`]
+/// already hides.
+pub fn note_mark(user_id: &str, cx: &App) -> Option<gpui_kit::AnyElement> {
+    use crate::ui::tooltip::AnchoredTooltip as _;
+    let note = crate::user_notes::note(user_id, cx).filter(|note| !note.trim().is_empty())?;
+    let theme = UiTheme::read(cx);
+    let tip = t!("profile-note-mark", note = note);
+    Some(
+        div()
+            .id("author.note")
+            .flex_shrink_0()
+            .flex()
+            .child(
+                lucide(LucideIcon::StickyNote)
+                    .size(scaled(theme, metrics::ICON_SMALL))
+                    .text_color(theme.colors.muted_foreground),
+            )
+            .anchored_tooltip(move |_, cx| crate::ui::tooltip::text_tooltip(tip.clone(), cx))
+            .into_any_element(),
+    )
+}
+
 fn tag_chip(label: SharedString, cx: &App) -> gpui_kit::Div {
     let theme = UiTheme::read(cx);
     div()

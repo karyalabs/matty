@@ -8471,6 +8471,7 @@ impl RightPaneView {
                         .text_color(theme.colors.foreground)
                         .child(row_profile.display_name.clone()),
                 )
+                .children(crate::profile::note_mark(&row_profile.user_id, cx))
                 .child(
                     div()
                         .min_w_0()

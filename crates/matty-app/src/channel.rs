@@ -8824,9 +8824,15 @@ impl ChannelView {
             .filter(|position| !position.trim().is_empty())
             .filter(|_| tag != Some(crate::profile::AuthorTag::Bot))
             .filter(|_| SettingsStore::global(cx).read(cx).get().show_positions);
+        let note = crate::profile::note_mark(&profile.user_id, cx);
         let popover = Self::profile_popover(id, "author", name, trigger, profile, card, cx);
         let status = post_row::author_status("post", post, cx);
-        if tag.is_none() && status.is_none() && post.ai_generated.is_none() && position.is_none() {
+        if tag.is_none()
+            && status.is_none()
+            && post.ai_generated.is_none()
+            && position.is_none()
+            && note.is_none()
+        {
             return Some(popover);
         }
         let theme = UiTheme::read(cx).clone();
@@ -8845,6 +8851,7 @@ impl ChannelView {
                 .items_center()
                 .gap(UiTheme::read(cx).space(1.5))
                 .child(popover)
+                .children(note)
                 .children(position)
                 .children(status)
                 .children(tag.map(|tag| crate::profile::author_tag(tag, cx)))

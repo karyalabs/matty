@@ -69,6 +69,7 @@ online-watch-body = You asked to hear when they're back.
 # A private note the user keeps about someone, on their profile card.
 profile-note-add = Add a note
 profile-note-edit = Edit note
+profile-note-mark = Your note: { $note }
 note-title = Note about { $name }
 self-note-title = Note to self
 self-note-description = Posts to your own direct message, where you can find it later.
