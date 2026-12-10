@@ -36,6 +36,8 @@ pane-replies = { $count ->
        *[other] { $count } replies
     }
 pane-following = Following
+pane-thread-mute = Mute replies (mentions still notify)
+pane-thread-unmute = Unmute replies
 pane-waiting-on = Waiting on { $names }
 pane-ask-again = Ask again
 pane-ask-again-label = Ask { $names } again

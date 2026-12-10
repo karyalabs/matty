@@ -763,6 +763,9 @@ pub struct Settings {
     /// [`crate::main_window::NOTIFY_SPACING_MINUTES`], by channel id
     /// (#1711).
     pub notify_spaced: Vec<String>,
+    /// Followed threads whose replies don't notify, by root post id,
+    /// newest last, at most [`MUTED_THREADS`] (#1720).
+    pub muted_threads: Vec<String>,
     /// Channels whose bot and integration posts the user hid, by channel
     /// id (#1678).
     pub integrations_hidden: Vec<String>,
@@ -901,6 +904,7 @@ impl Default for Settings {
             keywords_ignored: Vec::new(),
             integrations_hidden: Vec::new(),
             notify_spaced: Vec::new(),
+            muted_threads: Vec::new(),
             previews_collapsed_in: Vec::new(),
             reply_pins: std::collections::BTreeMap::new(),
             waiting_dismissed: Vec::new(),
@@ -1034,6 +1038,17 @@ impl Settings {
             pins.retain(|pinned| *pinned != slot);
         }
         self.reply_pins.retain(|_, pins| !pins.is_empty());
+    }
+
+    /// Mutes or unmutes the thread under `root_id`; the oldest mutes go
+    /// first past [`MUTED_THREADS`].
+    pub fn mute_thread(&mut self, root_id: &str, muted: bool) {
+        self.muted_threads.retain(|id| id != root_id);
+        if muted {
+            self.muted_threads.push(root_id.to_owned());
+            let extra = self.muted_threads.len().saturating_sub(MUTED_THREADS);
+            self.muted_threads.drain(..extra);
+        }
     }
 
     /// `channel_id` notifies at most once in a while, or for every message
@@ -1282,6 +1297,9 @@ impl Settings {
         self.preview_choices.drain(..extra);
     }
 }
+
+/// How many muted threads are kept (#1720); the oldest go first.
+pub const MUTED_THREADS: usize = 200;
 
 /// How many posts' preview choices are kept; the oldest go first.
 pub const PREVIEW_CHOICES: usize = 500;
@@ -2002,6 +2020,18 @@ mod tests {
         let (defaults, _) = load(&dir.path().join("missing.json"));
         assert_eq!(defaults.download_folder, None);
         assert_eq!(defaults.log_level, LogLevel::Info);
+    }
+
+    #[test]
+    fn muted_threads_keep_the_newest() {
+        let mut settings = Settings::default();
+        for n in 0..MUTED_THREADS + 3 {
+            settings.mute_thread(&format!("t{n}"), true);
+        }
+        assert_eq!(settings.muted_threads.len(), MUTED_THREADS);
+        assert_eq!(settings.muted_threads[0], "t3");
+        settings.mute_thread("t3", false);
+        assert!(!settings.muted_threads.contains(&"t3".to_string()));
     }
 
     #[test]

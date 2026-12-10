@@ -8637,6 +8637,20 @@ impl MainWindow {
                     .get()
                     .notify_spaced
                     .contains(&notification.channel_id);
+            // A muted thread's replies stay quiet; a mention still comes
+            // through (#1720).
+            let muted_thread = !notification.mention
+                && !notification.root_id.is_empty()
+                && self
+                    .settings
+                    .read(cx)
+                    .get()
+                    .muted_threads
+                    .contains(&notification.root_id);
+            if muted_thread {
+                self.remember_notification(&notification);
+                return;
+            }
             if spaced {
                 let now = jiff::Timestamp::now().as_millisecond();
                 let last = self.last_notified.get(&notification.channel_id).copied();

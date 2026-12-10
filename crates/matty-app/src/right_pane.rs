@@ -3161,6 +3161,16 @@ impl RightPaneView {
         ) {
             return;
         }
+        // An unfollowed thread doesn't notify anyway: its mute goes (#1720).
+        if following
+            && let Some(RightPaneContent::Thread(thread)) = self.content.as_ref()
+            && let Some(store) = SettingsStore::try_global(cx)
+        {
+            let root = thread.root.id.to_string();
+            store.update(cx, |store, cx| {
+                store.update(cx, |settings| settings.mute_thread(&root, false))
+            });
+        }
         let Some(thread) = self.thread_mut() else {
             return;
         };
@@ -5443,6 +5453,50 @@ impl RightPaneView {
                         .child(label),
                 )
                 .child(div().flex_1().h(style::hairline()).bg(theme.colors.border))
+                .when(thread.following, |row| {
+                    use crate::ui::tooltip::AnchoredTooltip as _;
+                    let root = thread.root.id.to_string();
+                    let muted = SettingsStore::try_global(cx)
+                        .is_some_and(|store| store.read(cx).get().muted_threads.contains(&root));
+                    let label = if muted {
+                        t!("pane-thread-unmute")
+                    } else {
+                        t!("pane-thread-mute")
+                    };
+                    let tip = label.clone();
+                    row.child(
+                        Button::new("right-pane.thread-mute")
+                            .variant(if muted {
+                                ButtonVariant::Secondary
+                            } else {
+                                ButtonVariant::Ghost
+                            })
+                            .size(ButtonSize::IconSm)
+                            .aria_label(label)
+                            .child(
+                                lucide(if muted {
+                                    LucideIcon::BellOff
+                                } else {
+                                    LucideIcon::Bell
+                                })
+                                .size(scaled(&theme, metrics::ICON_SMALL))
+                                .text_color(theme.colors.muted_foreground),
+                            )
+                            .on_click(move |_, _, cx| {
+                                if let Some(store) = SettingsStore::try_global(cx) {
+                                    let root = root.clone();
+                                    store.update(cx, |store, cx| {
+                                        store.update(cx, |settings| {
+                                            settings.mute_thread(&root, !muted)
+                                        })
+                                    });
+                                }
+                            })
+                            .anchored_tooltip(move |_, cx| {
+                                crate::ui::tooltip::text_tooltip(tip.clone(), cx)
+                            }),
+                    )
+                })
                 .child(
                     Button::new("right-pane.follow")
                         .variant(if thread.following {
