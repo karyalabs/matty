@@ -7834,26 +7834,70 @@ impl RightPaneView {
                             .child(note)
                     }))
                     .child(
-                        div().flex().child(
-                            Button::new("info.note")
-                                .variant(ButtonVariant::Link)
-                                .size(ButtonSize::Sm)
-                                .h_auto()
-                                .px_0()
-                                .aria_label(label.clone())
-                                .child(label)
-                                .on_click(move |_, window, cx| {
-                                    crate::user_notes::edit(
-                                        key.clone().into(),
-                                        name.clone(),
-                                        window,
-                                        cx,
-                                    )
-                                }),
-                        ),
+                        div()
+                            .flex()
+                            .gap(theme.space(3.))
+                            .child(
+                                Button::new("info.note")
+                                    .variant(ButtonVariant::Link)
+                                    .size(ButtonSize::Sm)
+                                    .h_auto()
+                                    .px_0()
+                                    .aria_label(label.clone())
+                                    .child(label)
+                                    .on_click(move |_, window, cx| {
+                                        crate::user_notes::edit(
+                                            key.clone().into(),
+                                            name.clone(),
+                                            window,
+                                            cx,
+                                        )
+                                    }),
+                            )
+                            .when(has_note, |row| {
+                                row.child(Self::note_on_composer_button(&channel.id, cx))
+                            }),
                     ),
             )
             .into_any_element()
+    }
+
+    /// "Show above the message box" for the channel's note (#1732), or
+    /// "Hide from the message box" once it shows there.
+    fn note_on_composer_button(channel_id: &str, cx: &App) -> Button {
+        let shown = crate::settings::SettingsStore::try_global(cx).is_some_and(|store| {
+            store
+                .read(cx)
+                .get()
+                .notes_on_composer
+                .iter()
+                .any(|id| id == channel_id)
+        });
+        let label = if shown {
+            t!("pane-note-composer-hide")
+        } else {
+            t!("pane-note-composer-show")
+        };
+        let id = channel_id.to_string();
+        Button::new("info.note-composer")
+            .variant(ButtonVariant::Link)
+            .size(ButtonSize::Sm)
+            .h_auto()
+            .px_0()
+            .aria_label(label.clone())
+            .child(label)
+            .on_click(move |_, _, cx| {
+                crate::settings::SettingsStore::global(cx).update(cx, |store, cx| {
+                    store.update(cx, |settings| {
+                        let list = &mut settings.notes_on_composer;
+                        let show = !list.contains(&id);
+                        list.retain(|other| *other != id);
+                        if show {
+                            list.push(id.clone());
+                        }
+                    });
+                });
+            })
     }
 
     fn channel_info(

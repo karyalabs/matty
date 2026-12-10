@@ -245,6 +245,8 @@ pane-leave-cancel = Cancel
 # Your private note on a channel (#1526).
 pane-note-add = Add a private note
 pane-note-edit = Edit note
+pane-note-composer-show = Show above the message box
+pane-note-composer-hide = Hide from the message box
 
 ## Edit history (#963)
 

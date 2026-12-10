@@ -1405,6 +1405,67 @@ impl ChannelView {
         )
     }
 
+    /// The first line of the user's private note on this channel, when
+    /// they asked for it above the message box (#1732), so the reminder
+    /// is there while writing. The whole note shows on hover, and a click
+    /// edits it. Screen sharing hides it with the other notes.
+    pub(super) fn note_hint(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        use crate::style::{TypeStyleExt as _, metrics, scaled};
+        use crate::ui::tooltip::AnchoredTooltip as _;
+        use gpui_icons::{LucideIcon, lucide};
+        use gpui_kit::{
+            InteractiveElement as _, IntoElement as _, ParentElement as _,
+            StatefulInteractiveElement as _, Styled as _,
+        };
+        let model = self.model.as_ref()?;
+        let on = crate::settings::SettingsStore::try_global(cx).is_some_and(|store| {
+            store
+                .read(cx)
+                .get()
+                .notes_on_composer
+                .iter()
+                .any(|id| *id == *model.id)
+        });
+        if !on {
+            return None;
+        }
+        let key = crate::user_notes::channel_key(&model.id);
+        let note = crate::user_notes::note(&key, cx)?;
+        let first = note
+            .lines()
+            .find(|line| !line.trim().is_empty())?
+            .trim()
+            .to_string();
+        let name = model.name.clone();
+        let theme = crate::ui::theme::UiTheme::read(cx).clone();
+        Some(
+            gpui_kit::div()
+                .id("composer.note")
+                .pb(theme.space(1.5))
+                .flex()
+                .items_center()
+                .gap(theme.space(1.5))
+                .min_w_0()
+                .cursor_pointer()
+                .type_style(crate::style::META, &theme)
+                .text_color(theme.colors.muted_foreground)
+                .child(
+                    lucide(LucideIcon::StickyNote)
+                        .size(scaled(&theme, metrics::ICON_TINY))
+                        .flex_shrink_0()
+                        .text_color(theme.colors.muted_foreground),
+                )
+                .child(gpui_kit::div().min_w_0().truncate().child(first))
+                .anchored_tooltip(move |_, cx| {
+                    crate::ui::tooltip::text_tooltip(note.clone().into(), cx)
+                })
+                .on_click(move |_, window, cx| {
+                    crate::user_notes::edit(key.clone().into(), name.clone(), window, cx)
+                })
+                .into_any_element(),
+        )
+    }
+
     pub(super) fn scheduled_hint(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let channel_id = self.model.as_ref()?.id.clone();
         let view = cx.entity().downgrade();
