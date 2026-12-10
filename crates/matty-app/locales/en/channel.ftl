@@ -499,6 +499,10 @@ hidden-post-show = Show
 hidden-post-message = Message you hid
 chan-hide-message = Hide message
 chan-send-as-file = Send as a file
+chan-draft-count = { $words ->
+    [one] 1 word
+   *[other] { $words } words
+} · { $characters } characters
 chan-no-file-title = Send without a file?
 chan-no-file-description = Your message mentions an attachment, but nothing is attached.
 chan-no-file-back = Go back

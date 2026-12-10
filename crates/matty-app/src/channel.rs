@@ -962,6 +962,18 @@ const EDIT_UPLOAD_PREFIX: &str = "edit-upload";
 
 pub const DEFAULT_MAX_POST_SIZE: usize = 16383;
 
+/// Characters from which the composer counts a draft's words (#1781).
+const LONG_DRAFT: usize = 500;
+
+/// The words in `text`, once it is long enough to show them (`chars`
+/// characters); 0 before, which saves counting every keystroke.
+fn draft_words(text: &str, chars: usize) -> usize {
+    if chars < LONG_DRAFT {
+        return 0;
+    }
+    text.split_whitespace().count()
+}
+
 /// How a post draws (#104).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum PostKind {
@@ -2990,6 +3002,8 @@ pub struct ChannelView {
     me: SharedString,
     /// Characters in the composer, for the Send button and the counter.
     draft_len: usize,
+    /// Words in the composer, counted once the draft is long (#1781).
+    draft_words: usize,
     /// The message shows as it will post, above the composer (#219).
     previewing: bool,
     /// Which channel's draft the composer holds, and what was saved of it.
@@ -3598,6 +3612,7 @@ impl ChannelView {
                         let text = composer.read(cx).value(cx);
                         let chrome = this.composer_chrome();
                         this.draft_len = text.chars().count();
+                        this.draft_words = draft_words(&text, this.draft_len);
                         this.sent.edited(&text);
                         this.draft_changed(&text, cx);
                         let slash_changed = this.slash.edited(&text);
@@ -3763,6 +3778,7 @@ impl ChannelView {
             deleting: None,
             me: me.into(),
             draft_len: 0,
+            draft_words: 0,
             previewing: false,
             draft: Default::default(),
             _draft_task: None,
@@ -5301,7 +5317,9 @@ impl ChannelView {
             composer.insert(format!("{lead}{quote}"), window, cx);
             composer.focus(window, cx);
         });
-        self.draft_len = self.composer.read(cx).value(cx).chars().count();
+        let text = self.composer.read(cx).value(cx);
+        self.draft_len = text.chars().count();
+        self.draft_words = draft_words(&text, self.draft_len);
     }
 
     /// Quote: the post's Markdown, or the part of it selected, quoted, at
@@ -5333,10 +5351,12 @@ impl ChannelView {
     /// What this view draws around the composer that depends on the
     /// draft: whether it is empty (the key context), whether it can be
     /// sent, the length counter while it shows, and the link it previews.
-    fn composer_chrome(&self) -> (bool, bool, Option<usize>, Option<SharedString>) {
+    fn composer_chrome(&self) -> (bool, bool, Option<(usize, usize)>, Option<SharedString>) {
         let max = self.max_post_size();
-        let counter =
-            (self.draft_len > max || self.draft_len + max / 10 >= max).then_some(self.draft_len);
+        let counter = (self.draft_len > max
+            || self.draft_len + max / 10 >= max
+            || self.draft_len >= LONG_DRAFT)
+            .then_some((self.draft_len, self.draft_words));
         (
             self.draft_len == 0,
             self.can_send(),
@@ -10737,8 +10757,10 @@ impl ChannelView {
         let format_bar = SettingsStore::global(cx).read(cx).get().format_bar;
         let max = self.max_post_size();
         let over = self.draft_len > max;
-        // The counter appears in the last tenth and stays while over.
-        let counter = (over || self.draft_len + max / 10 >= max).then(|| {
+        // The counter appears in the last tenth and stays while over. A
+        // long draft shows its words and characters before that (#1781).
+        let near = over || self.draft_len + max / 10 >= max;
+        let counter = (near || self.draft_len >= LONG_DRAFT).then(|| {
             div()
                 .type_style(style::META, &theme)
                 .text_color(if over {
@@ -10746,7 +10768,15 @@ impl ChannelView {
                 } else {
                     theme.colors.muted_foreground
                 })
-                .child(format!("{} / {}", self.draft_len, max))
+                .child(if near {
+                    format!("{} / {}", self.draft_len, max).into()
+                } else {
+                    t!(
+                        "chan-draft-count",
+                        words = self.draft_words,
+                        characters = self.draft_len
+                    )
+                })
         });
         // Too long to send: offer it as a text file instead, as Discord
         // and Slack do (#1491).
