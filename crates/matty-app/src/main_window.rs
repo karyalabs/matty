@@ -562,8 +562,13 @@ impl MainWindow {
                 this.update_badge(cx);
                 let names = store.read(cx).get().name_format;
                 let ask_images = store.read(cx).get().load_remote_images == RemoteImages::Ask;
+                let words = store.read(cx).get().channel_keywords.clone();
                 if let Some(live) = this.live.as_mut() {
                     let update = live.set_names(names);
+                    this.apply_update(update, window, cx);
+                }
+                if let Some(live) = this.live.as_mut() {
+                    let update = live.set_channel_words(&words);
                     this.apply_update(update, window, cx);
                 }
                 if let Some(live) = this.live.as_mut() {
@@ -2512,6 +2517,7 @@ impl MainWindow {
         let mut live = live;
         // Nothing is on screen yet, so the update has nothing to show.
         let _ = live.set_names(self.settings.read(cx).get().name_format);
+        let _ = live.set_channel_words(&self.settings.read(cx).get().channel_keywords);
         let _ = live.set_ask_remote_images(
             self.settings.read(cx).get().load_remote_images == RemoteImages::Ask,
         );
