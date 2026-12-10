@@ -669,3 +669,7 @@ prefs-mention-lists-pasted = { $count ->
 }
 prefs-image-sites = Always load pictures from
 prefs-image-sites-detail = Pictures from these sites load without a click, on this computer. Right-click a link to add its site.
+# Where "Open an issue" on a message goes (#1876).
+prefs-issue-link = New issue link
+prefs-issue-link-detail = Your tracker's new-issue address. {"{"}title{"}"}, {"{"}text{"}"} and {"{"}link{"}"} are filled in with the message's first line, its text and its link. With it set, a message's menu has "Open an issue".
+prefs-issue-link-invalid = Not saved: type a link that starts with https:// and has {"{"}title{"}"}, {"{"}text{"}"} or {"{"}link{"}"}.

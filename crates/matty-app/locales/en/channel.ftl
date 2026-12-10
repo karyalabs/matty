@@ -720,3 +720,4 @@ why-muted-thread = You muted this thread; only mentions notify.
 why-quiet-person = You quieted this person in channels; only mentions from them notify.
 why-spaced = This channel notified a moment before, and you spaced out its notifications.
 why-sharing = You were sharing your screen, so nothing popped up.
+chan-open-issue = Open an issue
