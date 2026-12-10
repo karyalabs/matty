@@ -3316,6 +3316,9 @@ pub struct ChannelView {
     me: SharedString,
     /// Characters in the composer, for the Send button and the counter.
     draft_len: usize,
+    /// The channel and when the user began writing in its empty box, for
+    /// "3 new messages since you started writing" (#1894).
+    writing_since: Option<(SharedString, i64)>,
     /// Words in the composer, counted once the draft is long (#1781).
     draft_words: usize,
     /// The message shows as it will post, above the composer (#219).
@@ -3937,8 +3940,17 @@ impl ChannelView {
                         this.sent.edited(&text);
                         this.draft_changed(&text, cx);
                         let slash_changed = this.slash.edited(&text);
+                        if this.draft_len == 0 && this.writing_since.take().is_some() {
+                            cx.notify();
+                        }
                         // A restored draft is not the user typing.
                         if !this.draft.is_saved(&text) {
+                            if this.draft_len > 0
+                                && this.writing_since.is_none()
+                                && let Some(model) = this.model.as_ref()
+                            {
+                                this.writing_since = Some((model.id.clone(), now_ms()));
+                            }
                             this.schedule_draft_save(cx);
                             if this.draft_len > 0 {
                                 cx.emit(ChannelEvent::Typing { root: None });
@@ -4107,6 +4119,7 @@ impl ChannelView {
             deleting_picked: Vec::new(),
             me: me.into(),
             draft_len: 0,
+            writing_since: None,
             draft_words: 0,
             previewing: false,
             draft: Default::default(),
@@ -11767,6 +11780,7 @@ impl ChannelView {
             .children(self.scheduled_hint(cx))
             .children(self.held_hint(cx))
             .children(self.old_draft_hint(cx))
+            .children(self.written_meanwhile_hint(cx))
             .children(self.note_hint(cx))
             .children(self.reach_hint(cx))
             .children(self.time_hint(cx))

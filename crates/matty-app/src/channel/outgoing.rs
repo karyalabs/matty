@@ -3,7 +3,7 @@
 
 use gpui_kit::{AnyElement, AppContext as _, Context, Entity, SharedString, Window};
 
-use super::{ChannelEvent, ChannelView, Post, PostStatus};
+use super::{ChannelEvent, ChannelView, Post, PostKind, PostStatus, now_ms};
 use crate::attachments::{PostFile, SendGate};
 use crate::priority::{Choice, Features};
 use crate::scheduled::{ScheduleDialog, ScheduleDialogEvent};
@@ -1726,6 +1726,67 @@ impl ChannelView {
         )
     }
 
+    /// "3 new messages since you started writing · Show" (#1894): what
+    /// others posted here while the box held text, so an answer doesn't
+    /// land out of date.
+    pub(super) fn written_meanwhile_hint(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        use crate::style::{TypeStyleExt as _, metrics, scaled};
+        use gpui_icons::{LucideIcon, lucide};
+        use gpui_kit::{
+            InteractiveElement as _, IntoElement as _, ParentElement as _,
+            StatefulInteractiveElement as _, Styled as _,
+        };
+        if self.draft_len == 0 {
+            return None;
+        }
+        let model = self.model.as_ref()?;
+        let (channel, since) = self.writing_since.as_ref()?;
+        if *channel != model.id {
+            return None;
+        }
+        let count = written_meanwhile(&model.posts, *since);
+        if count == 0 {
+            return None;
+        }
+        let theme = crate::ui::theme::UiTheme::read(cx).clone();
+        Some(
+            gpui_kit::div()
+                .pb(theme.space(1.5))
+                .flex()
+                .items_center()
+                .gap(theme.space(1.5))
+                .type_style(crate::style::META, &theme)
+                .text_color(theme.colors.muted_foreground)
+                .child(
+                    lucide(LucideIcon::MessagesSquare)
+                        .size(scaled(&theme, metrics::ICON_TINY))
+                        .text_color(theme.colors.muted_foreground),
+                )
+                .child(crate::t!("chan-written-meanwhile", count = count))
+                .child(
+                    gpui_kit::div()
+                        .id("composer.written-meanwhile.show")
+                        .text_color(theme.colors.link())
+                        .cursor_pointer()
+                        .hover(|link| link.underline())
+                        .child(crate::t!("chan-written-meanwhile-show"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if this.history.at_end {
+                                this.list.update(cx, |list, cx| list.scroll_to_end(cx));
+                            } else {
+                                this.jump_latest(cx);
+                            }
+                            // Seen: count from here on.
+                            if let Some((_, since)) = this.writing_since.as_mut() {
+                                *since = now_ms();
+                            }
+                            cx.notify();
+                        })),
+                )
+                .into_any_element(),
+        )
+    }
+
     /// The first line of the user's private note on this channel, when
     /// they asked for it above the message box (#1732), so the reminder
     /// is there while writing. The whole note shows on hover, and a click
@@ -1921,6 +1982,19 @@ impl ChannelView {
         });
         cx.notify();
     }
+}
+
+/// How many messages others posted in `posts` after `since` (ms) (#1894).
+pub(super) fn written_meanwhile(posts: &[Post], since: i64) -> usize {
+    posts
+        .iter()
+        .filter(|post| {
+            !post.mine
+                && post.kind == PostKind::Regular
+                && post.status == PostStatus::Sent
+                && post.created_ms > since
+        })
+        .count()
 }
 
 /// The first time of day `text` names, as minutes after midnight, and

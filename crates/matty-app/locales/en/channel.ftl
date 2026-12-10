@@ -664,6 +664,12 @@ chan-held-for-online = { $count ->
    *[other] { $count } messages will send when { $name } is online.
 }
 chan-held-send-now = Send now
+# Others posted while the user was writing (#1894).
+chan-written-meanwhile = { $count ->
+    [one] 1 new message since you started writing.
+   *[other] { $count } new messages since you started writing.
+}
+chan-written-meanwhile-show = Show
 # Held on this computer until a time, where the server can't schedule (#1890).
 chan-send-later-local = Waits on this computer and sends while Matty runs
 chan-held-until = { $count ->
