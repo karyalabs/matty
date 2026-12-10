@@ -2245,6 +2245,9 @@ pub enum ChannelEvent {
     /// "My messages here": what the user wrote in this channel, newest
     /// first.
     SearchMineHere,
+    /// "Threads here" (#1696): the Threads view with only this
+    /// channel's threads.
+    ThreadsHere,
     /// "New channel like this" (#1688): the Create channel dialog with
     /// this channel's purpose, header, visibility and category.
     CreateLike,
@@ -7577,6 +7580,11 @@ impl ChannelView {
                 "channel.menu.search-mine-here",
                 t!("chan-search-mine-here"),
                 ChannelEvent::SearchMineHere,
+            ));
+            items.push(emit(
+                "channel.menu.threads-here",
+                t!("chan-threads-here"),
+                ChannelEvent::ThreadsHere,
             ));
         }
         // As in Mattermost, right after the first block.

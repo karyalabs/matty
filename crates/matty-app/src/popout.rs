@@ -156,6 +156,8 @@ pub enum Ask {
     SearchIn(SharedString),
     /// "My messages here" for this channel.
     SearchMineIn(SharedString),
+    /// "Threads here" for this channel (#1696).
+    ThreadsIn(SharedString),
     /// "Search this day": the channel and the day.
     SearchDay(SharedString, SharedString),
     Files(SharedString),
@@ -1588,6 +1590,7 @@ impl PopOutView {
             ChannelEvent::OpenInfo => Some(Ask::Info(channel.clone())),
             ChannelEvent::SearchHere => Some(Ask::SearchIn(channel.clone())),
             ChannelEvent::SearchMineHere => Some(Ask::SearchMineIn(channel.clone())),
+            ChannelEvent::ThreadsHere => Some(Ask::ThreadsIn(channel.clone())),
             ChannelEvent::SearchDay(day) => Some(Ask::SearchDay(channel.clone(), day.clone())),
             ChannelEvent::OpenDirect { user_id, .. } => Some(Ask::OpenDirect(user_id.clone())),
             ChannelEvent::ReplyPrivately {

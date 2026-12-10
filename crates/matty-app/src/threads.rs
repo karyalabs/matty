@@ -165,6 +165,9 @@ pub struct ThreadsView {
     show_snoozed: bool,
     /// Redraws the list when the next snoozed thread comes back.
     snooze_wake: Option<(i64, gpui_kit::Task<()>)>,
+    /// "Threads here" (#1696): only this channel's threads, by id, with
+    /// its name for the line that says so.
+    channel: Option<(SharedString, SharedString)>,
 }
 
 /// Answers whether the user saved the post with this id.
@@ -212,6 +215,7 @@ impl ThreadsView {
             unfollowed: Vec::new(),
             show_snoozed: false,
             snooze_wake: None,
+            channel: None,
         };
         cx.observe_global::<crate::thread_snooze::ThreadSnooze>(|_, cx| cx.notify())
             .detach();
@@ -389,9 +393,24 @@ impl ThreadsView {
         self.my_id = id;
     }
 
-    /// Whether `row` passes the Mine and Mentions switches.
+    /// Shows only `channel`'s threads (#1696), or every channel's again
+    /// with `None`.
+    pub fn set_channel(
+        &mut self,
+        channel: Option<(SharedString, SharedString)>,
+        cx: &mut Context<Self>,
+    ) {
+        self.channel = channel;
+        cx.notify();
+    }
+
+    /// Whether `row` passes the Mine and Mentions switches and the channel
+    /// "Threads here" chose.
     fn narrows_to(&self, row: &ThreadRow) -> bool {
-        (!self.mine || row.thread.root.author_id == self.my_id)
+        self.channel
+            .as_ref()
+            .is_none_or(|(id, _)| row.thread.channel_id == *id)
+            && (!self.mine || row.thread.root.author_id == self.my_id)
             && (!self.mentions || row.summary.unread_mentions > 0 || row.thread.root.mentions_me)
     }
 
@@ -471,12 +490,31 @@ impl ThreadsView {
                     ),
             );
         }
-        div()
-            .flex_shrink_0()
-            .px(scaled(&theme, metrics::GUTTER))
-            .py(theme.space(2.))
-            .border_b(style::hairline())
-            .border_color(theme.colors.border)
+        // "Threads here" (#1696): which channel, and a way back to all.
+        let channel = self.channel.as_ref().map(|(_, name)| {
+            div()
+                .flex()
+                .items_center()
+                .gap(theme.space(1.))
+                .min_w_0()
+                .text_size(theme.text(12.))
+                .text_color(theme.colors.muted_foreground)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .child(t!("threads-channel-only", channel = name.to_string())),
+                )
+                .child(
+                    Button::new("threads.channel.all")
+                        .variant(ButtonVariant::Link)
+                        .size(ButtonSize::Sm)
+                        .label(t!("threads-channel-all"))
+                        .on_click(cx.listener(|this, _, _, cx| this.set_channel(None, cx))),
+                )
+        });
+        let fields = div()
             .flex()
             .items_center()
             .gap(theme.space(1.))
@@ -496,7 +534,18 @@ impl ThreadsView {
                 self.mentions,
                 |this, on| this.mentions = on,
                 cx,
-            ))
+            ));
+        div()
+            .flex_shrink_0()
+            .px(scaled(&theme, metrics::GUTTER))
+            .py(theme.space(2.))
+            .border_b(style::hairline())
+            .border_color(theme.colors.border)
+            .flex()
+            .flex_col()
+            .gap(theme.space(1.))
+            .child(fields)
+            .children(channel)
     }
 
     /// Under a filtered list: the filter sees only the threads loaded so
@@ -1473,7 +1522,7 @@ impl Render for ThreadsView {
         let theme = UiTheme::read(cx).clone();
         let query = self.query(cx);
         let filtering = !query.is_empty();
-        let narrowed = self.mine || self.mentions;
+        let narrowed = self.mine || self.mentions || self.channel.is_some();
         let now_ms = jiff::Timestamp::now().as_millisecond();
         self.wake_for_snoozes(now_ms, cx);
         let mut snoozed = 0;
