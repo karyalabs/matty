@@ -504,6 +504,8 @@ pub struct MainWindow {
     /// "Remind me in a while" (#1700).
     memo: Entity<crate::memos::MemoDialog>,
     memo_timer: Option<gpui_kit::Task<()>>,
+    /// Looks each few minutes for saved messages due today (#1744).
+    due_timer: Option<gpui_kit::Task<()>>,
     /// "Quarantine for Review": a reason and a comment for the content
     /// reviewers.
     flag: Entity<crate::flag::FlagView>,
@@ -2141,6 +2143,7 @@ impl MainWindow {
             nudge_timer: None,
             memo,
             memo_timer: None,
+            due_timer: None,
             connection_lost_ms: 0,
             right_pane,
             account,
@@ -8873,6 +8876,74 @@ impl MainWindow {
         )));
         self.time_nudges(cx);
         self.time_memos(cx);
+        self.time_due(cx);
+    }
+
+    /// Checks for saved messages due today now and every five minutes
+    /// while signed in (#1744).
+    fn time_due(&mut self, cx: &mut Context<Self>) {
+        self.tell_due(cx);
+        self.due_timer = Some(cx.spawn(async move |this, cx| {
+            // Soon after sign-in, once the dates have come; then a few
+            // minutes apart.
+            let mut wait = 15;
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_secs(wait))
+                    .await;
+                wait = 300;
+                if this.update(cx, |this, cx| this.tell_due(cx)).is_err() {
+                    break;
+                }
+            }
+        }));
+    }
+
+    /// Once a day on this computer, one notification for the saved
+    /// messages still to do whose do-by date is today (#1744). Held,
+    /// not dropped, while notifications are held.
+    fn tell_due(&mut self, cx: &mut Context<Self>) {
+        if self.live.is_none() || !crate::saved_done::loaded(cx) {
+            return;
+        }
+        let today = crate::clock::now().date();
+        let told = today.to_string();
+        if self.settings.read(cx).get().due_told_on == told || self.holding_notifications(cx) {
+            return;
+        }
+        let due: Vec<String> = crate::user_notes::due_on(today, cx)
+            .into_iter()
+            .filter(|post| !crate::saved_done::done(post, cx))
+            .collect();
+        if due.is_empty() {
+            return;
+        }
+        self.settings.update(cx, |store, cx| {
+            store.update(cx, |settings| settings.due_told_on = told)
+        });
+        let title = crate::t!("notice-saved-due", count = due.len());
+        self.notifier.show(&matty_notify::Notification {
+            title: title.to_string(),
+            body: String::new(),
+            image: None,
+            channel_id: String::new(),
+            post_id: String::new(),
+            root_id: String::new(),
+            mention: false,
+            sound: None,
+        });
+        let view = cx.weak_entity();
+        self.toasts.update(cx, |toasts, cx| {
+            toasts.push(
+                "saved-due",
+                Notice::new(title)
+                    .action(crate::t!("notice-saved-due-show"), move |_, cx| {
+                        view.update(cx, |this, cx| this.show_saved(cx)).ok();
+                    })
+                    .timeout(std::time::Duration::from_secs(30)),
+                cx,
+            );
+        });
     }
 
     /// Looks for reminders that come due (#1700), at least every 20

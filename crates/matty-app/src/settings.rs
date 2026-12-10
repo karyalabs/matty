@@ -806,6 +806,9 @@ pub struct Settings {
     /// People whose channel messages don't notify on this computer, by
     /// user id (#1740); their direct messages and mentions still do.
     pub quiet_people: Vec<String>,
+    /// The day (`YYYY-MM-DD`) this computer last said which saved
+    /// messages were due (#1744), so it says so once a day.
+    pub due_told_on: String,
     /// Channels whose private note shows above the message box, by
     /// channel id (#1732).
     pub notes_on_composer: Vec<String>,
@@ -946,6 +949,7 @@ impl Default for Settings {
             integrations_hidden: Vec::new(),
             activity_hidden: Vec::new(),
             quiet_people: Vec::new(),
+            due_told_on: String::new(),
             notes_on_composer: Vec::new(),
             notify_spaced: Vec::new(),
             muted_threads: Vec::new(),
@@ -1207,6 +1211,7 @@ impl Settings {
         self.integrations_hidden = from.integrations_hidden.clone();
         self.activity_hidden = from.activity_hidden.clone();
         self.quiet_people = from.quiet_people.clone();
+        self.due_told_on = from.due_told_on.clone();
         self.notes_on_composer = from.notes_on_composer.clone();
         self.reply_pins = from.reply_pins.clone();
         self.server_styles = from.server_styles.clone();

@@ -22,6 +22,11 @@ notice-link-copied = Link copied
 notice-links-copied = Links copied
 notice-checklist-copied = Checklist copied
 notice-id-copied = Channel ID copied
+notice-saved-due = { $count ->
+    [one] 1 saved message is due today
+   *[other] { $count } saved messages are due today
+}
+notice-saved-due-show = Show
 notice-channel-list-copied = { $count ->
     [one] 1 channel copied as a list
    *[other] { $count } channels copied as a list
