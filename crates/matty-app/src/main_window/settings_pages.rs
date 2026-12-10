@@ -2729,6 +2729,69 @@ impl MainWindow {
             )
     }
 
+    /// Category rules (#1682): each a tag, and a field to add one.
+    fn category_rules_group(&self, cx: &mut Context<Self>) -> Group {
+        let theme = UiTheme::read(cx).clone();
+        let label = t!("prefs-category-rules");
+        let rules = self.settings.read(cx).get().category_rules.clone();
+        let labels: Vec<String> = rules
+            .iter()
+            .map(crate::settings::CategoryRule::label)
+            .collect();
+        let store = self.settings.clone();
+        Group::new("preferences.category-rules", label.clone())
+            .note(t!("prefs-this-computer"))
+            .row(
+                Row::new("preferences.category-rules", label.clone())
+                    .description(t!("prefs-category-rules-detail"))
+                    .stacked()
+                    .control(keyword_editor(
+                        "preferences.category-rules",
+                        label,
+                        &self.category_rules,
+                        labels,
+                        move |removed, cx| {
+                            store.update(cx, |store, cx| {
+                                store.update(cx, |s| {
+                                    s.category_rules.retain(|rule| rule.label() != removed)
+                                })
+                            });
+                        },
+                        &theme,
+                    )),
+            )
+    }
+
+    /// Adds the category rule the field holds (#1682), or says what is
+    /// wrong with it. It files the channels already in Channels at once.
+    pub(super) fn add_category_rule(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let typed = self.category_rules.read(cx).value().to_string();
+        if typed.trim().is_empty() {
+            return;
+        }
+        let Some(rule) = crate::settings::CategoryRule::parse(&typed) else {
+            self.push_error(t!("prefs-category-rules-invalid").to_string(), cx);
+            return;
+        };
+        let rules = &self.settings.read(cx).get().category_rules;
+        let replaces = rules.iter().any(|kept| kept.prefix == rule.prefix);
+        if !replaces && rules.len() >= crate::settings::CATEGORY_RULES_MAX {
+            self.push_error(t!("prefs-category-rules-full").to_string(), cx);
+            return;
+        }
+        self.settings.update(cx, |store, cx| {
+            store.update(cx, |s| {
+                s.category_rules.retain(|kept| kept.prefix != rule.prefix);
+                s.category_rules.push(rule);
+            })
+        });
+        self.category_rules
+            .update(cx, |input, cx| input.set_value("", window, cx));
+        let categories = self.sidebar.read(cx).model().categories.clone();
+        self.file_by_rules(&categories, cx);
+        cx.notify();
+    }
+
     /// Adds the link rule the field holds (#1507), or says what is wrong
     /// with it.
     pub(super) fn add_link_rule(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -4609,6 +4672,7 @@ impl MainWindow {
             groups.push(self.aliases_group(cx));
             groups.push(self.color_tags_group(cx));
         }
+        groups.push(self.category_rules_group(cx));
         groups
     }
 

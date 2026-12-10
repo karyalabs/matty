@@ -295,6 +295,7 @@ pub struct MainWindow {
     muted_words: Entity<InputState>,
     /// The field that adds an issue-key link rule (#1507).
     link_rules: Entity<InputState>,
+    category_rules: Entity<InputState>,
     /// The automatic reply's message (#969).
     auto_reply: Entity<InputState>,
     /// The server takes `highlight_keys`: it is licensed (#192).
@@ -1986,6 +1987,19 @@ impl MainWindow {
             },
         )
         .detach();
+        let category_rules = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(crate::t!("prefs-category-rules-placeholder"))
+        });
+        cx.subscribe_in(
+            &category_rules,
+            window,
+            |this, _, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    this.add_category_rule(window, cx);
+                }
+            },
+        )
+        .detach();
         let auto_reply = cx.new(|cx| {
             InputState::new(window, cx).placeholder(crate::t!("prefs-auto-reply-default"))
         });
@@ -2034,6 +2048,7 @@ impl MainWindow {
             highlight_keywords,
             muted_words,
             link_rules,
+            category_rules,
             auto_reply,
             highlight_keys: crate::preview::enabled(),
             ui_font,
@@ -2918,6 +2933,45 @@ impl MainWindow {
                     .timeout(std::time::Duration::from_secs(4)),
                 cx,
             );
+        });
+    }
+
+    /// Files the sidebar's new channels into categories by the user's
+    /// rules (#1682), remembering each one filed.
+    pub(super) fn file_by_rules(
+        &mut self,
+        categories: &[crate::sidebar::Category],
+        cx: &mut Context<Self>,
+    ) {
+        let Some(live) = &self.live else {
+            return;
+        };
+        let settings = self.settings.read(cx).get();
+        let moves = crate::sidebar::ruled_moves(
+            categories,
+            &settings.category_rules,
+            &settings.category_ruled,
+        );
+        if moves.is_empty() {
+            return;
+        }
+        let mut filed = Vec::new();
+        for (category_id, channel_ids) in moves {
+            filed.extend(channel_ids.iter().map(ToString::to_string));
+            live.send(matty_sync::Command::MoveToCategory {
+                channel_ids: channel_ids.iter().map(ToString::to_string).collect(),
+                category_id: category_id.to_string(),
+            });
+        }
+        self.settings.update(cx, |store, cx| {
+            store.update(cx, |s| {
+                s.category_ruled.extend(filed);
+                let over = s
+                    .category_ruled
+                    .len()
+                    .saturating_sub(crate::settings::CATEGORY_RULED_MAX);
+                s.category_ruled.drain(..over);
+            })
         });
     }
 
@@ -4253,6 +4307,7 @@ impl MainWindow {
             // An unchanged sidebar leaves the switcher and the `~` lists as
             // they are: presence and unread events repeat a lot (#787).
             if changed {
+                self.file_by_rules(&model.categories, cx);
                 let targets = model
                     .categories
                     .iter()
@@ -4326,6 +4381,12 @@ impl MainWindow {
                     .flat_map(|model| &model.posts)
                     .filter(|post| post.id.starts_with("pending-"))
                     .map(|post| post.id.clone())
+                    .collect();
+                let deleted = view.deleted_by_others(&removed);
+                view.mark_deleted(&deleted, cx);
+                let removed: Vec<SharedString> = removed
+                    .into_iter()
+                    .filter(|id| !deleted.contains(id))
                     .collect();
                 view.remove_posts(&[local, removed].concat(), cx);
                 for post in updated {

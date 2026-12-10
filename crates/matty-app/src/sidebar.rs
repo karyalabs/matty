@@ -3465,9 +3465,87 @@ fn shown_rows<'a>(
         .collect()
 }
 
+/// Where the category rules file channels (#1682): each target
+/// category's id with the channels to move there. Only channels still in
+/// the default Channels category move, and never one filed before (in
+/// `done`), so a channel the user put back stays put. A rule whose
+/// category this team lacks does nothing; the first matching rule wins.
+pub fn ruled_moves(
+    categories: &[Category],
+    rules: &[crate::settings::CategoryRule],
+    done: &[String],
+) -> Vec<(SharedString, Vec<SharedString>)> {
+    let mut moves: Vec<(SharedString, Vec<SharedString>)> = Vec::new();
+    if rules.is_empty() {
+        return moves;
+    }
+    let rows = categories
+        .iter()
+        .filter(|category| category.kind == CategoryKind::Channels)
+        .flat_map(|category| category.rows.iter())
+        .filter(|row| matches!(row.kind, ChannelKind::Public | ChannelKind::Private))
+        .filter(|row| !done.iter().any(|id| id == row.id.as_ref()));
+    for row in rows {
+        let names: Vec<String> = [Some(&row.name), row.real_name.as_ref(), row.handle.as_ref()]
+            .into_iter()
+            .flatten()
+            .map(|name| name.to_lowercase())
+            .collect();
+        let Some(rule) = rules
+            .iter()
+            .find(|rule| names.iter().any(|name| name.starts_with(&rule.prefix)))
+        else {
+            continue;
+        };
+        let Some(target) = categories.iter().find(|category| {
+            category.kind == CategoryKind::Custom
+                && category.name.to_lowercase() == rule.category.to_lowercase()
+        }) else {
+            continue;
+        };
+        match moves.iter_mut().find(|(id, _)| *id == target.id) {
+            Some((_, ids)) => ids.push(row.id.clone()),
+            None => moves.push((target.id.clone(), vec![row.id.clone()])),
+        }
+    }
+    moves
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rules_file_new_channels_by_name_once() {
+        let rule = |prefix: &str, category: &str| crate::settings::CategoryRule {
+            prefix: prefix.into(),
+            category: category.into(),
+        };
+        let mut projects = Category::new("p", "Projects", vec![]);
+        projects.kind = CategoryKind::Custom;
+        let categories = vec![
+            Category::new(
+                "c",
+                "Channels",
+                vec![
+                    ChannelRow::new("a", "proj-alpha", ChannelKind::Public),
+                    ChannelRow::new("b", "Proj-Beta", ChannelKind::Private),
+                    ChannelRow::new("c", "town-square", ChannelKind::Public),
+                    ChannelRow::new("d", "ops-pager", ChannelKind::Public),
+                ],
+            ),
+            projects,
+        ];
+        let rules = [rule("proj-", "projects"), rule("ops-", "Ops")];
+        assert_eq!(
+            ruled_moves(&categories, &rules, &[]),
+            vec![("p".into(), vec!["a".into(), "b".into()])]
+        );
+        assert_eq!(
+            ruled_moves(&categories, &rules, &["a".to_string()]),
+            vec![("p".into(), vec!["b".into()])]
+        );
+    }
 
     #[test]
     fn a_collapsed_category_can_hide_its_unread_rows_too() {

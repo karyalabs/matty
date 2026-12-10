@@ -192,6 +192,53 @@ pub fn remove(slot: i64, cx: &mut App) {
         .cloned()
         .collect();
     write(&mut list, replies, preference(slot, ""), true, cx);
+    if let Some(store) = crate::settings::SettingsStore::try_global(cx) {
+        store.update(cx, |store, cx| {
+            store.update(cx, |settings| settings.drop_reply_pins(slot))
+        });
+    }
+}
+
+/// The slots of the replies pinned to `channel` that still exist, in the
+/// order pinned (#1681).
+fn pinned(channel: &str, replies: &[Reply], cx: &App) -> Vec<i64> {
+    crate::settings::SettingsStore::try_global(cx)
+        .map(|store| {
+            store
+                .read(cx)
+                .get()
+                .reply_pins(channel)
+                .iter()
+                .copied()
+                .filter(|slot| replies.iter().any(|reply| reply.slot == *slot))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The replies for a channel's picker: those pinned to it first, in the
+/// order pinned, then the rest in their own order (#1681).
+pub fn ordered(replies: &[Reply], pins: &[i64]) -> (Vec<Reply>, Vec<Reply>) {
+    let first = pins
+        .iter()
+        .filter_map(|slot| replies.iter().find(|reply| reply.slot == *slot))
+        .cloned()
+        .collect();
+    let rest = replies
+        .iter()
+        .filter(|reply| !pins.contains(&reply.slot))
+        .cloned()
+        .collect();
+    (first, rest)
+}
+
+fn pin(channel: &str, slot: i64, on: bool, cx: &mut App) {
+    if let Some(store) = crate::settings::SettingsStore::try_global(cx) {
+        let channel = channel.to_owned();
+        store.update(cx, |store, cx| {
+            store.update(cx, |settings| settings.pin_reply(&channel, slot, on))
+        });
+    }
 }
 
 fn write(
@@ -241,32 +288,48 @@ pub fn composer_button(
     )
 }
 
-/// The saved replies menu for a composer holding `draft`: each reply,
-/// which `insert` puts at the cursor; saving the draft as a reply; and
-/// deleting one.
+/// The saved replies menu for a composer holding `draft` in `channel`:
+/// the replies pinned to the channel, then the rest, which `insert`
+/// puts at the cursor; saving the draft as a reply; pinning one to the
+/// channel; and deleting one.
 pub fn menu_items(
     draft: &str,
+    channel: &str,
     insert: impl Fn(SharedString, &mut Window, &mut App) + Clone + 'static,
     cx: &App,
 ) -> Vec<MenuItem> {
     let replies = replies(cx);
-    let mut items = vec![MenuItem::label(
-        "saved-replies.heading",
-        t!("saved-replies"),
-    )];
+    let pins = pinned(channel, &replies, cx);
+    let (first, rest) = ordered(&replies, &pins);
+    let mut items = Vec::new();
+    let entry = |reply: &Reply| {
+        let (insert, text) = (insert.clone(), reply.text.clone());
+        MenuItem::new(
+            gpui_kit::ElementId::Name(format!("saved-replies.{}", reply.slot).into()),
+            reply.title(),
+        )
+        .on_click(move |_, window, cx| insert(text.clone(), window, cx))
+    };
+    if !first.is_empty() {
+        items.push(MenuItem::label(
+            "saved-replies.pinned-heading",
+            t!("saved-replies-pinned"),
+        ));
+        items.extend(first.iter().map(entry));
+        if !rest.is_empty() {
+            items.push(MenuItem::separator());
+        }
+    }
+    if first.is_empty() || !rest.is_empty() {
+        items.push(MenuItem::label(
+            "saved-replies.heading",
+            t!("saved-replies"),
+        ));
+    }
     if replies.is_empty() {
         items.push(MenuItem::new("saved-replies.none", t!("saved-replies-none")).disabled(true));
     }
-    for reply in replies.iter() {
-        let (insert, text) = (insert.clone(), reply.text.clone());
-        items.push(
-            MenuItem::new(
-                gpui_kit::ElementId::Name(format!("saved-replies.{}", reply.slot).into()),
-                reply.title(),
-            )
-            .on_click(move |_, window, cx| insert(text.clone(), window, cx)),
-        );
-    }
+    items.extend(rest.iter().map(entry));
     items.push(MenuItem::separator());
     let draft = draft.to_string();
     let trimmed = draft.trim();
@@ -285,6 +348,29 @@ pub fn menu_items(
         save = save.description(why_not);
     }
     items.push(save.on_click(move |_, _, cx| add(&draft, cx)));
+    if !replies.is_empty() && !channel.is_empty() {
+        items.push(
+            MenuItem::submenu(
+                "saved-replies.pin",
+                t!("saved-replies-pin"),
+                replies
+                    .iter()
+                    .map(|reply| {
+                        let slot = reply.slot;
+                        let on = pins.contains(&slot);
+                        let channel = channel.to_owned();
+                        MenuItem::new(
+                            gpui_kit::ElementId::Name(format!("saved-replies.pin.{slot}").into()),
+                            reply.title(),
+                        )
+                        .checked(on)
+                        .on_click(move |_, _, cx| pin(&channel, slot, !on, cx))
+                    })
+                    .collect::<Vec<_>>(),
+            )
+            .icon(LucideIcon::Pin),
+        );
+    }
     if !replies.is_empty() {
         items.push(
             MenuItem::submenu(
@@ -347,6 +433,14 @@ mod tests {
         assert_eq!(new_slot(&[], 500), 500);
         assert_eq!(new_slot(&[reply(100, "a")], 500), 500);
         assert_eq!(new_slot(&[reply(100, "a"), reply(900, "b")], 500), 901);
+    }
+
+    #[test]
+    fn pinned_replies_come_first_in_the_order_pinned() {
+        let replies = vec![reply(1, "a"), reply(2, "b"), reply(3, "c")];
+        let (first, rest) = ordered(&replies, &[3, 1, 9]);
+        assert_eq!(first.iter().map(|r| r.slot).collect::<Vec<_>>(), vec![3, 1]);
+        assert_eq!(rest.iter().map(|r| r.slot).collect::<Vec<_>>(), vec![2]);
     }
 
     #[test]

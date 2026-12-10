@@ -529,3 +529,4 @@ chan-held-sent = { $count ->
     [one] Sent your message to { $name }, who just came online
    *[other] Sent { $count } messages to { $name }, who just came online
 }
+chan-post-deleted = A message from { $name } was deleted.

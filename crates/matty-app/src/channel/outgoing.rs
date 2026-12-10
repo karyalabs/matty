@@ -1027,8 +1027,14 @@ impl ChannelView {
                 view.update(cx, |this, cx| {
                     let draft = this.composer.read(cx).value(cx);
                     let composer = this.composer.downgrade();
+                    let channel = this
+                        .model
+                        .as_ref()
+                        .map(|model| model.id.to_string())
+                        .unwrap_or_default();
                     let items = crate::saved_replies::menu_items(
                         &draft,
+                        &channel,
                         move |text, window, cx| {
                             composer
                                 .update(cx, |composer, cx| {
