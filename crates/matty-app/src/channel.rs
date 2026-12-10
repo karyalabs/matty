@@ -2332,6 +2332,30 @@ pub(crate) fn save_as(
     }
 }
 
+/// Asks where to save the picked `posts` as Markdown, written as Save
+/// thread writes a thread (#1831), and resolves to what to tell the user;
+/// `None` when cancelled.
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn save_picked_file(
+    posts: &[Post],
+    cx: &mut gpui_kit::App,
+) -> impl std::future::Future<Output = Option<SharedString>> + 'static {
+    let saved = posts.split_first().map(|(first, rest)| {
+        save_as(
+            "messages.md", // i18n-ignore
+            thread_text(first, rest, 0, true, cx),
+            cx,
+        )
+    });
+    let count = posts.len();
+    async move {
+        Some(match saved?.await? {
+            Ok(file) => t!("chan-save-picked-done", file = file, count = count),
+            Err(()) => t!("chan-save-picked-failed"),
+        })
+    }
+}
+
 /// Asks where to save `code` and writes it there, saying how it went.
 #[cfg(not(target_family = "wasm"))]
 fn save_code_file(
@@ -7252,6 +7276,31 @@ impl ChannelView {
         cx.emit(ChannelEvent::Notice(notice));
     }
 
+    /// Saves the picked messages as a Markdown file (#1831).
+    fn save_picked_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(not(target_family = "wasm"))]
+        {
+            let (Some(picked), Some(model)) = (self.picking.as_ref(), self.model.as_ref()) else {
+                return;
+            };
+            let posts: Vec<Post> = model
+                .posts
+                .iter()
+                .filter(|post| picked.contains(&post.id))
+                .cloned()
+                .collect();
+            let saved = save_picked_file(&posts, cx);
+            cx.spawn(async move |this, cx| {
+                if let Some(notice) = saved.await {
+                    this.update(cx, |_, cx| cx.emit(ChannelEvent::Notice(notice)))
+                        .ok();
+                }
+            })
+            .detach();
+        }
+        self.stop_picking(window, cx);
+    }
+
     fn copy_picked(&mut self, markdown: bool, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.picked_text(markdown, cx);
         cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text));
@@ -7307,6 +7356,20 @@ impl ChannelView {
                         .label(t!("chan-save"))
                         .on_click(cx.listener(|this, _, window, cx| this.save_picked(window, cx))),
                 )
+                .when(cfg!(not(target_family = "wasm")), |bar| {
+                    bar.child(
+                        Button::new("channel.picking.save-file")
+                            .variant(ButtonVariant::Outline)
+                            .size(ButtonSize::Sm)
+                            .disabled(count == 0)
+                            .label(t!("chan-save-picked-file"))
+                            .on_click(
+                                cx.listener(|this, _, window, cx| {
+                                    this.save_picked_file(window, cx)
+                                }),
+                            ),
+                    )
+                })
                 .child(
                     Button::new("channel.picking.copy-links")
                         .variant(ButtonVariant::Outline)

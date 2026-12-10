@@ -21,6 +21,7 @@ use crate::ui::{
     input::{Input, InputEvent, InputState, Textarea, TextareaState},
     input_group::{InputGroup, InputGroupAddon, InputGroupText},
     radio_group::{RadioGroup, RadioItem},
+    select::{Select, SelectEvent, SelectItem, SelectState},
     tag::Tag,
     theme::UiTheme,
 };
@@ -45,6 +46,52 @@ pub struct DirectoryChannel {
     pub last_viewed_at: Option<i64>,
     /// Muted, for a channel the user is in.
     pub muted: bool,
+    /// When it was made, and its newest message, in Unix milliseconds,
+    /// for sorting (#1832); 0 when unknown.
+    pub created_at: i64,
+    pub last_post_at: i64,
+}
+
+/// How Browse channels orders its list (#1832), for this dialog only.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum BrowseSort {
+    #[default]
+    Name,
+    Members,
+    Newest,
+    Active,
+}
+
+impl BrowseSort {
+    const ALL: [Self; 4] = [Self::Name, Self::Members, Self::Newest, Self::Active];
+
+    fn id(self) -> &'static str {
+        match self {
+            Self::Name => "name",
+            Self::Members => "members",
+            Self::Newest => "newest",
+            Self::Active => "active",
+        }
+    }
+
+    fn label(self) -> SharedString {
+        match self {
+            Self::Name => t!("browse-sort-name"),
+            Self::Members => t!("browse-sort-members"),
+            Self::Newest => t!("browse-sort-newest"),
+            Self::Active => t!("browse-sort-active"),
+        }
+    }
+
+    /// Puts `channels` in this order; ties keep their order by name.
+    fn sort(self, channels: &mut [&DirectoryChannel]) {
+        match self {
+            Self::Name => {}
+            Self::Members => channels.sort_by_key(|channel| std::cmp::Reverse(channel.members)),
+            Self::Newest => channels.sort_by_key(|channel| std::cmp::Reverse(channel.created_at)),
+            Self::Active => channels.sort_by_key(|channel| std::cmp::Reverse(channel.last_post_at)),
+        }
+    }
 }
 
 /// How long a channel goes unopened before "Not opened lately" lists it.
@@ -187,7 +234,10 @@ pub struct BrowseView {
     confirm_leave: bool,
     handle: DialogHandle,
     focus_search: bool,
+    sort: BrowseSort,
+    sort_select: Entity<SelectState>,
     _subscription: gpui_kit::Subscription,
+    _sort_subscription: gpui_kit::Subscription,
 }
 
 impl EventEmitter<DirectoryEvent> for BrowseView {}
@@ -201,6 +251,23 @@ impl BrowseView {
         let search =
             cx.new(|cx| InputState::new(window, cx).placeholder(t!("directory-search-channels")));
         let subscription = cx.subscribe(&search, |_, _, _: &InputEvent, cx| cx.notify());
+        let sort_select = cx.new(|cx| {
+            let items = BrowseSort::ALL
+                .iter()
+                .map(|sort| SelectItem::new(sort.id(), sort.label()));
+            let mut state = SelectState::new(items, window, cx);
+            state.set_value(Some(BrowseSort::Name.id().into()), window, cx);
+            state
+        });
+        let sort_subscription = cx.subscribe(&sort_select, |this, _, event: &SelectEvent, cx| {
+            if let SelectEvent::Change(Some(value)) = event {
+                this.sort = BrowseSort::ALL
+                    .into_iter()
+                    .find(|sort| sort.id() == value.as_ref())
+                    .unwrap_or_default();
+                cx.notify();
+            }
+        });
         Self {
             channels: Vec::new(),
             team_name: team_name.into(),
@@ -212,7 +279,10 @@ impl BrowseView {
             confirm_leave: false,
             handle: DialogHandle::new(false),
             focus_search: false,
+            sort: BrowseSort::default(),
+            sort_select,
             _subscription: subscription,
+            _sort_subscription: sort_subscription,
         }
     }
 
@@ -620,6 +690,8 @@ impl Render for BrowseView {
         // Longest unopened first; never opened before all.
         if picking {
             matching.sort_by_key(|channel| channel.last_viewed_at);
+        } else {
+            self.sort.sort(&mut matching);
         }
         let rows: Vec<_> = matching
             .iter()
@@ -763,7 +835,22 @@ impl Render for BrowseView {
                         }),
                     ),
             )
-            .child(Input::new(&self.search).aria_label(t!("directory-search-channels")))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(theme.space(2.))
+                    .child(div().flex_1().min_w_0().child(
+                        Input::new(&self.search).aria_label(t!("directory-search-channels")),
+                    ))
+                    .when(!picking, |row| {
+                        row.child(
+                            div().w(scaled(&theme, 150.)).child(
+                                Select::new(&self.sort_select).aria_label(t!("browse-sort")),
+                            ),
+                        )
+                    }),
+            )
             .child(
                 div()
                     .flex()
@@ -3070,6 +3157,42 @@ impl Render for JoinTeamView {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn browse_sorts_by_members_newest_and_activity() {
+        use super::{BrowseSort, DirectoryChannel};
+        let channel =
+            |name: &str, members: usize, created_at: i64, last_post_at: i64| DirectoryChannel {
+                id: name.to_string().into(),
+                name: name.to_string().into(),
+                purpose: None,
+                members,
+                joined: false,
+                handle: name.to_string().into(),
+                archived: false,
+                private: false,
+                last_viewed_at: None,
+                muted: false,
+                created_at,
+                last_post_at,
+            };
+        let all = [
+            channel("art", 3, 10, 300),
+            channel("books", 9, 30, 100),
+            channel("cycling", 5, 20, 200),
+        ];
+        let order = |sort: BrowseSort| {
+            let mut rows: Vec<&DirectoryChannel> = all.iter().collect();
+            sort.sort(&mut rows);
+            rows.iter()
+                .map(|row| row.name.to_string())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(order(BrowseSort::Name), ["art", "books", "cycling"]);
+        assert_eq!(order(BrowseSort::Members), ["books", "cycling", "art"]);
+        assert_eq!(order(BrowseSort::Newest), ["books", "cycling", "art"]);
+        assert_eq!(order(BrowseSort::Active), ["art", "cycling", "books"]);
+    }
+
+    #[test]
     fn not_opened_lately_lists_old_channels_and_spares_the_rest() {
         use super::{BrowseKind, DirectoryChannel, STALE_AFTER_MS, stale};
         let now = 1_800_000_000_000;
@@ -3084,6 +3207,8 @@ mod tests {
             private: false,
             last_viewed_at: seen,
             muted: false,
+            created_at: 0,
+            last_post_at: 0,
         };
         let old = now - STALE_AFTER_MS;
         assert!(stale(&channel("book-swap", Some(old)), now));

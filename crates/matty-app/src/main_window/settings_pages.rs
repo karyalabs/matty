@@ -2912,6 +2912,10 @@ impl MainWindow {
             Some(row) => writing.row(row),
             None => writing,
         };
+        let writing = match self.dictionary_row(&settings, cx) {
+            Some(row) => writing.row(row),
+            None => writing,
+        };
         let images = selects.get(
             "preferences.remote-images",
             &[
@@ -3460,6 +3464,44 @@ impl MainWindow {
             })
         });
         true
+    }
+
+    /// The words "Add to Dictionary" kept (#1830), each with a way to take
+    /// it out again; none on the web, with checking off, or before any.
+    fn dictionary_row(&self, settings: &Settings, cx: &mut Context<Self>) -> Option<Row> {
+        if cfg!(target_arch = "wasm32")
+            || !settings.check_spelling
+            || settings.dictionary.is_empty()
+        {
+            return None;
+        }
+        let theme = UiTheme::read(cx).clone();
+        let mut words = settings.dictionary.clone();
+        words.sort_by_key(|word| word.to_lowercase());
+        let tags = words.into_iter().map(|word| {
+            let store = self.settings.clone();
+            let tag_id: SharedString = format!("preferences.dictionary.{word}").into();
+            Tag::new(tag_id, SharedString::from(word.clone())).on_remove(move |_, _, cx| {
+                let word = word.clone();
+                store.update(cx, |store, cx| {
+                    store.update(cx, |s| s.dictionary.retain(|kept| *kept != word))
+                });
+            })
+        });
+        Some(
+            Row::new("preferences.dictionary", t!("prefs-dictionary"))
+                .description(t!("prefs-dictionary-detail"))
+                .stacked()
+                .control(
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(theme.space(1.5))
+                        .children(tags),
+                ),
+        )
     }
 
     /// Which installed dictionary checks spelling, as the desktop app's

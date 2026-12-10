@@ -3883,6 +3883,8 @@ impl Live {
                         handle: channel.name.clone().into(),
                         archived: channel.delete_at != 0,
                         private: channel.kind == "P",
+                        created_at: channel.create_at,
+                        last_post_at: channel.last_post_at,
                     })
                     .collect();
                 rows.sort_by_key(|row| row.name.to_lowercase());

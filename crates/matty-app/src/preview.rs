@@ -1834,6 +1834,8 @@ pub fn directory() -> Vec<DirectoryChannel> {
         private: false,
         last_viewed_at: None,
         muted: false,
+        created_at: 0,
+        last_post_at: 0,
     };
     vec![
         entry(
