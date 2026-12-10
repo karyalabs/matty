@@ -94,6 +94,9 @@ pub struct ChannelRow {
     pub name: SharedString,
     pub kind: ChannelKind,
     pub unread: bool,
+    /// How many messages are unread, shown in place of the dot when the
+    /// user asks for it (#1879).
+    pub unread_count: usize,
     pub mentions: usize,
     /// One of the mentions is in an urgent message: the count turns red,
     /// as the official client's does.
@@ -282,6 +285,7 @@ impl ChannelRow {
             name: name.into(),
             kind,
             unread: false,
+            unread_count: 0,
             mentions: 0,
             urgent: false,
             muted: false,
@@ -728,6 +732,7 @@ impl SidebarModel {
             .filter(|row| ids.contains(&row.id))
         {
             row.unread = false;
+            row.unread_count = 0;
         }
     }
 
@@ -739,6 +744,7 @@ impl SidebarModel {
             .flat_map(|category| category.rows.iter_mut())
         {
             row.unread = false;
+            row.unread_count = 0;
             row.mentions = 0;
         }
         self.unread_threads = 0;
@@ -1270,6 +1276,7 @@ impl SidebarView {
     pub fn mark_read(&mut self, id: &str, cx: &mut Context<Self>) {
         if let Some(row) = self.model.row_mut(id) {
             row.unread = false;
+            row.unread_count = 0;
             row.mentions = 0;
             cx.notify();
         }
@@ -2032,6 +2039,7 @@ impl SidebarView {
                 .find(|row| &row.id == id)
         }) {
             row.unread = false;
+            row.unread_count = 0;
             row.mentions = 0;
         }
         self.model.selected = id;
@@ -2994,14 +3002,28 @@ impl SidebarView {
             });
         } else if row.unread && !row.muted {
             trailing.extend(self.row_time(row, &theme, &palette, cx));
-            trailing.push(
+            let counted = row.unread_count > 0
+                && crate::settings::SettingsStore::global(cx)
+                    .read(cx)
+                    .get()
+                    .sidebar_unread_counts;
+            trailing.push(if counted {
+                // Plain text, apart from the mention badge's pill (#1879).
+                div()
+                    .text_size(theme.text(11.))
+                    .line_height(theme.text(11.))
+                    .text_color(theme.colors.sidebar_foreground)
+                    .mr(theme.space(1.))
+                    .child(unread_count_label(row.unread_count))
+                    .into_any_element()
+            } else {
                 div()
                     .size(theme.space(1.5))
                     .rounded_full()
                     .bg(theme.colors.sidebar_foreground)
                     .mr(theme.space(1.))
-                    .into_any_element(),
-            );
+                    .into_any_element()
+            });
         }
         if row.mentions == 0 && !(row.unread && !row.muted) {
             trailing.extend(self.row_time(row, &theme, &palette, cx));
@@ -3833,9 +3855,25 @@ pub fn ruled_moves(
     moves
 }
 
+/// An unread count as a row shows it: "99+" past 99 (#1879).
+fn unread_count_label(count: usize) -> SharedString {
+    if count > 99 {
+        "99+".into()
+    } else {
+        count.to_string().into()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unread_counts_cap_at_ninety_nine() {
+        assert_eq!(unread_count_label(7), "7");
+        assert_eq!(unread_count_label(99), "99");
+        assert_eq!(unread_count_label(250), "99+");
+    }
 
     #[test]
     fn read_except_mentions_keeps_mentions_people_muted_and_hidden() {

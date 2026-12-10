@@ -5515,6 +5515,7 @@ impl Live {
                         if channel.unreads.messages > 0 {
                             row = row.unread();
                         }
+                        row.unread_count = usize::try_from(channel.unreads.messages).unwrap_or(0);
                         let mentions = usize::try_from(channel.unreads.mentions).unwrap_or(0);
                         row = row.mentions(mentions);
                         row.urgent = mentions > 0 && channel.unreads.urgent_mentions > 0;

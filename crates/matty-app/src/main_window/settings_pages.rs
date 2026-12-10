@@ -5473,6 +5473,19 @@ impl MainWindow {
                         settings.sidebar_times,
                         |s, v| s.sidebar_times = v,
                     )),
+            )
+            .row(
+                Row::new(
+                    "preferences.sidebar-unread-counts",
+                    t!("prefs-sidebar-unread-counts"),
+                )
+                .description(t!("prefs-sidebar-unread-counts-detail"))
+                .control(self.local_switch(
+                    "preferences.sidebar-unread-counts.switch",
+                    t!("prefs-sidebar-unread-counts"),
+                    settings.sidebar_unread_counts,
+                    |s, v| s.sidebar_unread_counts = v,
+                )),
             );
         let mut groups = vec![light_dark, style, customise, text, motion, sidebar];
         if crate::user_notes::editable(cx) {
