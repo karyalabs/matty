@@ -1681,6 +1681,38 @@ enum RowKey {
     Other(Row),
 }
 
+/// A name for `url` among the user's own links (#1685): its
+/// preview's title, its label in `post`, or the address without its
+/// scheme.
+fn my_link_label(url: &str, post: &Post) -> String {
+    let titled = post.embeds.iter().find_map(|embed| match embed {
+        crate::embeds::Embed::Link(card) if card.url.as_ref() == url && !card.title.is_empty() => {
+            Some(card.title.to_string())
+        }
+        _ => None,
+    });
+    let labelled = || {
+        matty_markdown::link_labels(&matty_markdown::parse(&post.body))
+            .into_iter()
+            .find(|(address, label)| address == url && !label.trim().is_empty() && label != url)
+            .map(|(_, label)| label)
+    };
+    titled.or_else(labelled).unwrap_or_else(|| {
+        url.trim_start_matches("https://")
+            .trim_start_matches("http://")
+            .trim_end_matches('/')
+            .to_string()
+    })
+}
+
+/// The host of `url`, under its name in the menu.
+fn link_host(url: &str) -> String {
+    url::Url::parse(url)
+        .ok()
+        .and_then(|url| url.host_str().map(str::to_string))
+        .unwrap_or_default()
+}
+
 /// Of `removed`, the posts in `posts` someone else deleted (#1683): see
 /// [`ChannelView::deleted_by_others`].
 fn deleted_among(posts: &[Post], removed: &[SharedString]) -> Vec<SharedString> {
@@ -2822,6 +2854,9 @@ impl PostHost for ChannelView {
         self.select_post(&id, window, cx);
         let delete_others = self.post_rights();
         let mut items = post_row::link_items(&cx.entity().downgrade(), &url, &post, cx);
+        if let Some(item) = self.add_my_link_item(&url, &post, cx) {
+            items.insert(items.len().saturating_sub(1), item);
+        }
         items.extend(Self::context_items_for(&post, self.away, delete_others, cx));
         self.open_menu(items, at, window, cx);
     }
@@ -2987,9 +3022,13 @@ impl ChannelView {
             cx.notify();
         })
         .detach();
-        // A color tag given or taken away shows beside the composer (#1667).
-        cx.observe_global::<crate::user_notes::UserNotes>(|_, cx| cx.notify())
-            .detach();
+        // A color tag given or taken away shows beside the composer (#1667);
+        // the name's menu lists the user's own links (#1685).
+        cx.observe_global::<crate::user_notes::UserNotes>(|this, cx| {
+            this.rebuild_header_menu(cx);
+            cx.notify();
+        })
+        .detach();
         cx.subscribe(
             &SettingsStore::global(cx),
             |this, store, _: &SettingsChanged, cx| {
@@ -7286,6 +7325,88 @@ impl ChannelView {
         ))
     }
 
+    /// "Add to my links here" on a web link's menu (#1685), named for
+    /// its preview's title, its label in the message, or itself.
+    fn add_my_link_item(&self, url: &SharedString, post: &Post, cx: &App) -> Option<MenuItem> {
+        if !(url.starts_with("https://") || url.starts_with("http://"))
+            || !crate::user_notes::editable(cx)
+        {
+            return None;
+        }
+        let channel = self.model.as_ref()?.id.to_string();
+        if crate::user_notes::my_links(&channel, cx)
+            .iter()
+            .any(|(_, kept)| kept == url.as_ref())
+        {
+            return None;
+        }
+        let label = my_link_label(url, post);
+        let url = url.to_string();
+        Some(
+            MenuItem::new("channel.link.my-links", t!("chan-my-links-add"))
+                .on_click(move |_, _, cx| crate::user_notes::add_link(&channel, &label, &url, cx)),
+        )
+    }
+
+    /// The user's own links for this channel (#1685): each opens; a
+    /// submenu takes one off.
+    fn my_links_menu(&self, view: &gpui_kit::WeakEntity<Self>, cx: &App) -> Option<MenuItem> {
+        let channel = self.model.as_ref()?.id.to_string();
+        let links = crate::user_notes::my_links(&channel, cx);
+        if links.is_empty() {
+            return None;
+        }
+        let mut items: Vec<MenuItem> = links
+            .iter()
+            .enumerate()
+            .map(|(at, (label, url))| {
+                let url = SharedString::from(url.clone());
+                let weak = view.clone();
+                MenuItem::new(
+                    gpui_kit::ElementId::Name(format!("channel.menu.my-links.{at}").into()),
+                    SharedString::from(label.clone()),
+                )
+                .icon(LucideIcon::Link)
+                .description(SharedString::from(link_host(&url)))
+                .on_click(move |_, _, cx| {
+                    let url = url.clone();
+                    weak.update(cx, |_, cx| cx.emit(ChannelEvent::OpenLink(url)))
+                        .ok();
+                })
+            })
+            .collect();
+        items.push(MenuItem::separator());
+        items.push(
+            MenuItem::submenu(
+                "channel.menu.my-links.remove",
+                t!("chan-my-links-remove"),
+                links
+                    .iter()
+                    .enumerate()
+                    .map(|(at, (label, url))| {
+                        let (channel, url) = (channel.clone(), url.clone());
+                        MenuItem::new(
+                            gpui_kit::ElementId::Name(
+                                format!("channel.menu.my-links.remove.{at}").into(),
+                            ),
+                            SharedString::from(label.clone()),
+                        )
+                        .destructive()
+                        .on_click(move |_, _, cx| {
+                            crate::user_notes::remove_link(&channel, &url, cx)
+                        })
+                    })
+                    .collect::<Vec<_>>(),
+            )
+            .icon(LucideIcon::Trash2),
+        );
+        Some(MenuItem::submenu(
+            "channel.menu.my-links",
+            t!("chan-my-links"),
+            items,
+        ))
+    }
+
     fn refresh_header_menu(&mut self, model: Option<&ChannelModel>, cx: &mut Context<Self>) {
         let view = cx.weak_entity();
         // Each item the palette can also run is kept with its handler;
@@ -7415,6 +7536,7 @@ impl ChannelView {
                 on_view(Self::open_links),
             ),
         ];
+        items.extend(self.my_links_menu(&view, cx));
         // While there is a New messages line (#1637).
         if model.is_some_and(|model| model.first_unread.is_some()) {
             items.push(listed(

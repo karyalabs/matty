@@ -530,3 +530,6 @@ chan-held-sent = { $count ->
    *[other] Sent { $count } messages to { $name }, who just came online
 }
 chan-post-deleted = A message from { $name } was deleted.
+chan-my-links = My links
+chan-my-links-add = Add to my links for this channel
+chan-my-links-remove = Remove a link
