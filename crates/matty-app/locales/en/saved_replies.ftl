@@ -17,3 +17,4 @@ saved-replies-text = Reply
 saved-replies-empty = A reply needs some text
 saved-replies-edit-save = Save
 saved-replies-edit-cancel = Cancel
+saved-replies-reply-with = Reply with a saved reply

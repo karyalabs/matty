@@ -560,6 +560,47 @@ pub fn menu_items(
     items
 }
 
+/// "Reply with saved reply" for a message's menu (#1727): the replies,
+/// pinned to `place`'s channel first, each filled in for `place` and
+/// handed to `pick`. `None` without replies.
+pub fn reply_with_menu(
+    place: &Place,
+    pick: impl Fn(SharedString, &mut Window, &mut App) + Clone + 'static,
+    cx: &App,
+) -> Option<MenuItem> {
+    let replies = replies(cx);
+    if replies.is_empty() || !editable(cx) {
+        return None;
+    }
+    let pins = pinned(&place.channel, &replies, cx);
+    let (first, rest) = ordered(&replies, &pins);
+    let items: Vec<MenuItem> = first
+        .iter()
+        .chain(&rest)
+        .map(|reply| {
+            let (pick, text, place) = (pick.clone(), reply.text.clone(), place.clone());
+            MenuItem::new(
+                gpui_kit::ElementId::Name(
+                    format!("saved-replies.reply-with.{}", reply.slot).into(),
+                ),
+                reply.title(),
+            )
+            .on_click(move |_, window, cx| {
+                let text = fill(&text, &place, &today_text(cx));
+                pick(text.into(), window, cx)
+            })
+        })
+        .collect();
+    Some(
+        MenuItem::submenu(
+            "saved-replies.reply-with",
+            t!("saved-replies-reply-with"),
+            items,
+        )
+        .icon(LucideIcon::MessageSquareText),
+    )
+}
+
 /// The dialog that names and changes a saved reply (#1721); its host
 /// wraps it in `dialog`, as with the file rename dialog.
 pub struct ReplyEditor {

@@ -982,6 +982,9 @@ pub struct RightPaneView {
     /// The reply box takes the caret once the thread is on screen: a thread
     /// opened to reply arrives from sync after the pane opens.
     focus_reply: bool,
+    /// Text for the reply box of the thread under the root once it shows
+    /// with its draft (#1727).
+    reply_with: Option<(SharedString, String)>,
     /// What `from:` and `in:` can suggest, and what they suggest now.
     hints: SearchHints,
     /// The search shows its Files tab, not its Messages one (#207).
@@ -1992,6 +1995,7 @@ impl RightPaneView {
             thread_files: None,
             loading: false,
             focus_reply: false,
+            reply_with: None,
             hints: SearchHints::default(),
             search_files_tab: false,
             search_channel: None,
@@ -3263,6 +3267,13 @@ impl RightPaneView {
     /// thread is on screen. Whoever opens a thread to reply (a click on its
     /// replies, Reply, Shift+Up) types next, and the keys went to the
     /// channel's composer or nowhere.
+    /// Adds `text` to the reply box of the thread under `root` once that
+    /// thread shows, after its draft is back (#1727).
+    pub fn reply_with(&mut self, root: SharedString, text: String, cx: &mut Context<Self>) {
+        self.reply_with = Some((root, text));
+        cx.notify();
+    }
+
     pub fn focus_reply(&mut self, cx: &mut Context<Self>) {
         self.focus_reply = true;
         cx.notify();
@@ -3426,6 +3437,13 @@ impl RightPaneView {
             self.editing = None;
             self.permalink = None;
             self._permalink_task = None;
+        }
+        // A saved reply waits for its thread, not past another one.
+        if let (Some(RightPaneContent::Thread(thread)), Some((root, _))) =
+            (&content, &self.reply_with)
+            && thread.root.id != *root
+        {
+            self.reply_with = None;
         }
         // A jump waits through an empty pane, not past another thread.
         if let (Some(RightPaneContent::Thread(thread)), Some((root, _))) =
@@ -9005,6 +9023,15 @@ impl Render for RightPaneView {
         if std::mem::take(&mut self.clear_list_filter) {
             self.list_filter
                 .update(cx, |filter, cx| filter.set_value("", window, cx));
+        }
+        let ready = match (&self.content, &self.reply_with) {
+            (Some(RightPaneContent::Thread(thread)), Some((root, _))) => {
+                thread.root.id == *root && self.draft.key() == self.draft_key().as_ref()
+            }
+            _ => false,
+        };
+        if ready && let Some((_, text)) = self.reply_with.take() {
+            self.append_to_reply(&text, window, cx);
         }
         if self.focus_reply && matches!(self.content, Some(RightPaneContent::Thread(_))) {
             self.focus_reply = false;

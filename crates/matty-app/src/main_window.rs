@@ -1152,6 +1152,13 @@ impl MainWindow {
                     this.right_pane.update(cx, |pane, cx| pane.focus_reply(cx));
                 }
                 ChannelEvent::OpenThreadWindow(root) => this.pop_out_thread(root.clone(), None, cx),
+                ChannelEvent::ReplyWith { root, text } => {
+                    this.open_thread(root.clone(), cx);
+                    this.right_pane.update(cx, |pane, cx| {
+                        pane.reply_with(root.clone(), text.to_string(), cx);
+                        pane.focus_reply(cx);
+                    });
+                }
                 ChannelEvent::Notice(text) => {
                     let text = text.clone();
                     this.toasts.update(cx, |toasts, cx| {

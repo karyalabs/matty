@@ -1576,7 +1576,9 @@ impl PopOutView {
             ChannelEvent::OpenThread(root) if self.host == Host::Split => {
                 return cx.emit(PaneEvent::OpenThread(root.clone()));
             }
-            ChannelEvent::OpenThread(root) | ChannelEvent::OpenThreadWindow(root) => {
+            ChannelEvent::OpenThread(root)
+            | ChannelEvent::OpenThreadWindow(root)
+            | ChannelEvent::ReplyWith { root, .. } => {
                 return self.pop_out_thread(root.clone(), cx);
             }
             ChannelEvent::SwapPanes => return cx.emit(PaneEvent::Swap),

@@ -2251,6 +2251,12 @@ pub enum ChannelEvent {
     ViewImages(Vec<SharedString>),
     /// The user asked to reply to this post in a thread.
     OpenThread(SharedString),
+    /// "Reply with a saved reply" (#1727): the thread under `root`, with
+    /// `text` added to its reply box.
+    ReplyWith {
+        root: SharedString,
+        text: SharedString,
+    },
     /// "Open thread in new window" on a post: the thread under this root
     /// gets a window of its own (#222).
     OpenThreadWindow(SharedString),
@@ -6931,6 +6937,30 @@ impl ChannelView {
             PostMenu::More => Self::more_items_for(&post, self.away, delete_others, cx),
             PostMenu::Context => Self::context_items_for(&post, self.away, delete_others, cx),
         };
+        // Right after "Reply in thread" (#1727).
+        if matches!(menu, PostMenu::Context)
+            && post.status == PostStatus::Sent
+            && let Some(model) = self.model.as_ref()
+        {
+            let place = crate::saved_replies::Place {
+                channel: model.id.to_string(),
+                channel_name: model.name.to_string(),
+                person: (!post.mine).then(|| post.author.to_string()),
+            };
+            let root = post.thread_root();
+            let view = cx.entity().downgrade();
+            if let Some(item) = crate::saved_replies::reply_with_menu(
+                &place,
+                move |text, _, cx| {
+                    let root = root.clone();
+                    view.update(cx, |_, cx| cx.emit(ChannelEvent::ReplyWith { root, text }))
+                        .ok();
+                },
+                cx,
+            ) {
+                items.insert(1.min(items.len()), item);
+            }
+        }
         if let Some((query, shown)) = selection_search(&self.menu_selection) {
             items.insert(
                 0,
