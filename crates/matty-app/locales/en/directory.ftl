@@ -67,6 +67,15 @@ add-members-everyone-here = Everyone on the team is already here
 add-members-description-synced = #{ $channel } follows its linked groups, so only their members can join.
 add-members-everyone-in-groups = Everyone in the linked groups is already here
 add-members-invite-to-team = Invite them to the team
+add-members-list-select = { $count ->
+    [0] Nobody listed can be added
+    [one] Select the 1 person listed
+   *[other] Select the { $count } people listed
+}
+add-members-list-missing = { $count ->
+    [one] Not found: { $names }
+   *[other] Not found ({ $count }): { $names }
+}
 invite-title = Invite people to { $team }
 invite-description = They join { $team } and can find its public channels.
 invite-everyone-here = Everyone on the server is already on this team
