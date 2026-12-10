@@ -743,6 +743,10 @@ pub struct Settings {
     pub opens_on: std::collections::BTreeMap<String, String>,
     /// The last searches, newest first, at most [`RECENT_SEARCHES`] (#129).
     pub recent_searches: Vec<String>,
+    /// The palette's last picks, newest first, by their stable value (a
+    /// keymap row's English label or a menu id), at most
+    /// [`crate::palette::RECENT`] (#1714).
+    pub recent_commands: Vec<String>,
     /// Searches pinned above the recent ones, at most [`PINNED_SEARCHES`]
     /// (#1590); they never rotate out, and a full list takes no more.
     pub pinned_searches: Vec<String>,
@@ -886,6 +890,7 @@ impl Default for Settings {
             recent_servers: Vec::new(),
             opens_on: Default::default(),
             recent_searches: Vec::new(),
+            recent_commands: Vec::new(),
             pinned_searches: Vec::new(),
             hidden_posts: Vec::new(),
             guarded_channels: Vec::new(),
