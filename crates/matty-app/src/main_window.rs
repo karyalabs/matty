@@ -296,6 +296,8 @@ pub struct MainWindow {
     /// The field that adds an issue-key link rule (#1507).
     link_rules: Entity<InputState>,
     category_rules: Entity<InputState>,
+    /// Settings > Messages > Mention lists' field (#1693).
+    mention_lists: Entity<InputState>,
     /// The automatic reply's message (#969).
     auto_reply: Entity<InputState>,
     /// The server takes `highlight_keys`: it is licensed (#192).
@@ -2008,6 +2010,19 @@ impl MainWindow {
             },
         )
         .detach();
+        let mention_lists = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(crate::t!("prefs-mention-lists-placeholder"))
+        });
+        cx.subscribe_in(
+            &mention_lists,
+            window,
+            |this, _, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    this.add_mention_list(window, cx);
+                }
+            },
+        )
+        .detach();
         let auto_reply = cx.new(|cx| {
             InputState::new(window, cx).placeholder(crate::t!("prefs-auto-reply-default"))
         });
@@ -2057,6 +2072,7 @@ impl MainWindow {
             muted_words,
             link_rules,
             category_rules,
+            mention_lists,
             auto_reply,
             highlight_keys: crate::preview::enabled(),
             ui_font,

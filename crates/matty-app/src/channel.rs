@@ -6116,13 +6116,26 @@ impl ChannelView {
     /// channel's profiles, `~` channels from the sidebar, `:` emoji from the
     /// catalog once two characters narrow it.
     fn suggestions(&self, trigger: char, query: &str, cx: &App) -> Vec<ComposerSuggestion> {
-        self.suggestions_with(
+        let user_groups = crate::user_groups::UserGroups::read(cx);
+        let found = self.suggestions_with(
             trigger,
             query,
-            crate::user_groups::UserGroups::read(cx),
+            user_groups,
             &crate::emoji::frequent(cx),
             &OtherChannels::read(cx),
             Some(&SuggestClock::now(cx)),
+        );
+        if trigger != '@' {
+            return found;
+        }
+        with_mention_lists(
+            found,
+            query,
+            &crate::settings::SettingsStore::global(cx)
+                .read(cx)
+                .get()
+                .mention_lists,
+            user_groups,
         )
     }
 
@@ -10935,6 +10948,38 @@ fn group_mentions(query: &str, limit: usize) -> Vec<ComposerSuggestion> {
                 .icon(LucideIcon::Users)
         })
         .collect()
+}
+
+/// Adds the user's own mention lists (#1693) whose name starts with
+/// `query` to `found`. A person or group of the same name wins, since the
+/// server would mention them.
+pub(crate) fn with_mention_lists(
+    mut found: Vec<ComposerSuggestion>,
+    query: &str,
+    lists: &[crate::settings::MentionList],
+    user_groups: &[matty_api::models::Group],
+) -> Vec<ComposerSuggestion> {
+    let query = query.to_lowercase();
+    let lists: Vec<ComposerSuggestion> = lists
+        .iter()
+        .filter(|list| list.name.starts_with(&query))
+        .filter(|list| {
+            let handle = format!("@{}", list.name); // i18n-ignore
+            !found.iter().any(|shown| shown.value.as_ref() == handle)
+                && !user_groups
+                    .iter()
+                    .any(|group| group.name.eq_ignore_ascii_case(&list.name))
+        })
+        .take(3)
+        .map(|list| {
+            ComposerSuggestion::new(list.mentions(), format!("@{}", list.name)) // i18n-ignore
+                .description(t!("chan-suggest-list-people", count = list.people.len()))
+                .icon(LucideIcon::Users)
+                .section(t!("chan-suggest-lists"))
+        })
+        .collect();
+    found.extend(lists);
+    found
 }
 
 /// The `@` name a composer last asked the server about, and the answer.

@@ -362,6 +362,67 @@ impl CategoryRule {
     }
 }
 
+/// A list of people of the user's own (#1693): typing `@name` offers
+/// it, and choosing it writes each person's `@username`, so the server
+/// notifies them as usual. Nothing is made on the server.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MentionList {
+    pub name: String,
+    pub people: Vec<String>,
+}
+
+/// How many mention lists a computer keeps.
+pub const MENTION_LISTS_MAX: usize = 20;
+
+/// How many people one mention list holds.
+pub const MENTION_LIST_PEOPLE_MAX: usize = 50;
+
+impl MentionList {
+    /// A list from what the settings field holds: its name, then the
+    /// people's usernames, as `oncall @ada @ken.thompson` (the `@` and
+    /// commas are optional).
+    pub fn parse(typed: &str) -> Option<Self> {
+        let handle = |word: &str| {
+            let word = word.trim().trim_start_matches('@').to_lowercase();
+            (!word.is_empty()
+                && word.chars().count() <= 64
+                && word
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-')))
+            .then_some(word)
+        };
+        let typed = typed.trim();
+        let (name, rest) = typed.split_once(|c: char| c.is_whitespace() || c == ':')?;
+        let name = handle(name).filter(|name| name.chars().count() <= 22)?;
+        let mut people: Vec<String> = Vec::new();
+        for word in rest.split(|c: char| c.is_whitespace() || c == ',') {
+            if word.trim().is_empty() {
+                continue;
+            }
+            let person = handle(word)?;
+            if !people.contains(&person) {
+                people.push(person);
+            }
+        }
+        (!people.is_empty() && people.len() <= MENTION_LIST_PEOPLE_MAX)
+            .then_some(Self { name, people })
+    }
+
+    /// What the settings show for the list.
+    pub fn label(&self) -> String {
+        format!("@{}: {}", self.name, self.mentions()) // i18n-ignore
+    }
+
+    /// What choosing the list writes: each person's mention.
+    pub fn mentions(&self) -> String {
+        self.people
+            .iter()
+            .map(|person| format!("@{person}")) // i18n-ignore
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+}
+
 /// How many link rules a computer keeps.
 pub const LINK_RULES_MAX: usize = 20;
 
@@ -543,6 +604,11 @@ pub struct Settings {
     pub link_rules: Vec<LinkRule>,
     /// Rules that file new channels into categories by name (#1682).
     pub category_rules: Vec<CategoryRule>,
+    /// The user's own lists of people to mention at once (#1693).
+    pub mention_lists: Vec<MentionList>,
+    /// A built-in style for one saved server, by its data key, over the
+    /// style chosen for every server (#1694).
+    pub server_styles: std::collections::BTreeMap<String, String>,
     /// Channels the rules have filed, oldest first, so a channel the user
     /// moves back is left where they put it (#1682).
     pub category_ruled: Vec<String>,
@@ -764,6 +830,8 @@ impl Default for Settings {
             paste_code_blocks: true,
             link_rules: Vec::new(),
             category_rules: Vec::new(),
+            mention_lists: Vec::new(),
+            server_styles: std::collections::BTreeMap::new(),
             category_ruled: Vec::new(),
             preview_muted_sites: Vec::new(),
             nudges: Vec::new(),
@@ -1044,6 +1112,7 @@ impl Settings {
         self.keywords_ignored = from.keywords_ignored.clone();
         self.integrations_hidden = from.integrations_hidden.clone();
         self.reply_pins = from.reply_pins.clone();
+        self.server_styles = from.server_styles.clone();
         self.category_ruled = from.category_ruled.clone();
         self.waiting_dismissed = from.waiting_dismissed.clone();
         self.preview_choices = from.preview_choices.clone();
@@ -1527,6 +1596,17 @@ pub fn flush_on_page_hide() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mention_lists_read_a_name_then_usernames() {
+        let list = MentionList::parse("@OnCall: @ada, ken.thompson ada").expect("a list");
+        assert_eq!(list.name, "oncall");
+        assert_eq!(list.people, vec!["ada", "ken.thompson"]);
+        assert_eq!(list.mentions(), "@ada @ken.thompson");
+        assert_eq!(list.label(), "@oncall: @ada @ken.thompson");
+        assert!(MentionList::parse("oncall").is_none());
+        assert!(MentionList::parse("oncall ada bad/name").is_none());
+    }
 
     #[test]
     fn a_server_stays_paused_until_its_time() {
