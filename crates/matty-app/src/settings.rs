@@ -324,6 +324,44 @@ pub struct LinkRule {
     pub url: String,
 }
 
+/// Channels whose name starts with `prefix` go to the custom category
+/// named `category` as they appear in the sidebar's Channels (#1682).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CategoryRule {
+    pub prefix: String,
+    pub category: String,
+}
+
+/// How many category rules a computer keeps.
+pub const CATEGORY_RULES_MAX: usize = 20;
+
+/// How many channels the rules remember having filed.
+pub const CATEGORY_RULED_MAX: usize = 1000;
+
+impl CategoryRule {
+    /// A rule from what the settings field holds: the start of the
+    /// channel names, a space, and the category's name, as
+    /// `proj- Projects`.
+    pub fn parse(typed: &str) -> Option<Self> {
+        let typed = typed.trim();
+        let (prefix, category) = typed.split_once(char::is_whitespace)?;
+        let category = category.trim();
+        (!prefix.is_empty()
+            && prefix.chars().count() <= 64
+            && !category.is_empty()
+            && category.chars().count() <= 22)
+            .then(|| Self {
+                prefix: prefix.to_lowercase(),
+                category: category.to_string(),
+            })
+    }
+
+    /// What the settings show for the rule.
+    pub fn label(&self) -> String {
+        format!("{}… → {}", self.prefix, self.category) // i18n-ignore
+    }
+}
+
 /// How many link rules a computer keeps.
 pub const LINK_RULES_MAX: usize = 20;
 
@@ -503,6 +541,11 @@ pub struct Settings {
     pub paste_code_blocks: bool,
     /// Issue keys such as `PROJ-123` that show as links (#1507).
     pub link_rules: Vec<LinkRule>,
+    /// Rules that file new channels into categories by name (#1682).
+    pub category_rules: Vec<CategoryRule>,
+    /// Channels the rules have filed, oldest first, so a channel the user
+    /// moves back is left where they put it (#1682).
+    pub category_ruled: Vec<String>,
     /// Sites whose links show no preview card or image, lowercase hosts
     /// (#1522).
     pub preview_muted_sites: Vec<String>,
@@ -717,6 +760,8 @@ impl Default for Settings {
             clean_links: true,
             paste_code_blocks: true,
             link_rules: Vec::new(),
+            category_rules: Vec::new(),
+            category_ruled: Vec::new(),
             preview_muted_sites: Vec::new(),
             nudges: Vec::new(),
             held_for_online: Vec::new(),
@@ -995,6 +1040,7 @@ impl Settings {
         self.keywords_ignored = from.keywords_ignored.clone();
         self.integrations_hidden = from.integrations_hidden.clone();
         self.reply_pins = from.reply_pins.clone();
+        self.category_ruled = from.category_ruled.clone();
         self.waiting_dismissed = from.waiting_dismissed.clone();
         self.preview_choices = from.preview_choices.clone();
         self.emoji_usage = from.emoji_usage.clone();
