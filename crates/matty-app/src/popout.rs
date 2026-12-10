@@ -154,6 +154,12 @@ pub enum Ask {
         channel: SharedString,
         quote: crate::channel::QuoteCopy,
     },
+    /// "Save these people as a mention list…" (#1751).
+    SaveMentionList {
+        name: String,
+        ids: Vec<SharedString>,
+        partial: bool,
+    },
     ViewProfile(Box<UserProfile>),
     Pinned(SharedString),
     Info(SharedString),
@@ -2100,6 +2106,11 @@ impl PopOutView {
             RightPaneEvent::ContinueInChannel { channel, quote } => Some(Ask::ContinueInChannel {
                 channel: channel.clone(),
                 quote: quote.clone(),
+            }),
+            RightPaneEvent::SaveMentionList { name, ids, partial } => Some(Ask::SaveMentionList {
+                name: name.clone(),
+                ids: ids.clone(),
+                partial: *partial,
             }),
             _ => None,
         };

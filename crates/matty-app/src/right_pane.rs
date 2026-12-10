@@ -642,6 +642,13 @@ pub enum RightPaneEvent {
         ids: Vec<SharedString>,
         partial: bool,
     },
+    /// "Save as mention list…" (#1751): these people, under a suggested
+    /// name, go into Settings' mention list field to be checked and added.
+    SaveMentionList {
+        name: String,
+        ids: Vec<SharedString>,
+        partial: bool,
+    },
     /// Offline, the user asked for this action (as sync names it), which
     /// needs the server; nothing changed, and the window says so (#163).
     Offline(&'static str),
@@ -1595,6 +1602,18 @@ impl RightPaneView {
             return;
         };
         cx.emit(RightPaneEvent::MentionPeople {
+            ids: thread_people(thread),
+            partial: thread.older,
+        });
+    }
+
+    /// Offers who wrote in the open thread as a mention list (#1751).
+    fn save_thread_people(&mut self, cx: &mut Context<Self>) {
+        let Some(RightPaneContent::Thread(thread)) = self.content.as_ref() else {
+            return;
+        };
+        cx.emit(RightPaneEvent::SaveMentionList {
+            name: "thread".to_string(), // i18n-ignore
             ids: thread_people(thread),
             partial: thread.older,
         });
@@ -4923,6 +4942,19 @@ impl RightPaneView {
                         t!("pane-mention-thread"),
                         Rc::new(move |_, cx| {
                             view.update(cx, |this, cx| this.mention_everyone(cx)).ok();
+                        }),
+                    ),
+                );
+            }
+            {
+                let view = view.clone();
+                items.insert(
+                    items.len() - 1,
+                    rec(
+                        "thread-mention-list",
+                        t!("pane-save-mention-list"),
+                        Rc::new(move |_, cx| {
+                            view.update(cx, |this, cx| this.save_thread_people(cx)).ok();
                         }),
                     ),
                 );
@@ -8618,6 +8650,9 @@ impl RightPaneView {
                     .child(
                         div()
                             .flex()
+                            .flex_wrap()
+                            .justify_end()
+                            .min_w_0()
                             .items_center()
                             .gap(theme.space(1.))
                             // Only a whole list is copied: with some still
@@ -8663,6 +8698,36 @@ impl RightPaneView {
                                         })),
                                 )
                             })
+                            .when(
+                                channel.members_loaded && channel.profiles.len() > 1,
+                                |row| {
+                                    let name = list_name(&channel.name);
+                                    row.child(
+                                        Button::new("info.members.mention-list")
+                                            .variant(ButtonVariant::Ghost)
+                                            .size(ButtonSize::Xs)
+                                            .label(t!("pane-save-mention-list-short"))
+                                            .aria_label(t!("pane-save-mention-list"))
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                let Some(RightPaneContent::ChannelInfo(channel)) =
+                                                    &this.content
+                                                else {
+                                                    return;
+                                                };
+                                                let ids = channel
+                                                    .profiles
+                                                    .iter()
+                                                    .map(|profile| profile.user_id.clone())
+                                                    .collect();
+                                                cx.emit(RightPaneEvent::SaveMentionList {
+                                                    name: name.clone(),
+                                                    ids,
+                                                    partial: false,
+                                                });
+                                            })),
+                                    )
+                                },
+                            )
                             .when_some(
                                 channel
                                     .members_loaded
@@ -9961,6 +10026,26 @@ fn without_muted(
 /// The members' e-mail addresses, for a meeting invite (#1712): people
 /// only, without the user, and how many of them the server kept the
 /// address of.
+/// A mention list name from a channel's name (#1751): lowercase
+/// letters, digits and dashes, as Settings takes them.
+fn list_name(channel: &str) -> String {
+    let mut name = String::new();
+    for c in channel.chars().flat_map(char::to_lowercase) {
+        if c.is_ascii_alphanumeric() {
+            name.push(c);
+        } else if !name.is_empty() && !name.ends_with('-') {
+            name.push('-');
+        }
+    }
+    let name: String = name.trim_end_matches('-').chars().take(22).collect();
+    let name = name.trim_end_matches('-');
+    if name.is_empty() {
+        "people".to_string() // i18n-ignore
+    } else {
+        name.to_string()
+    }
+}
+
 fn email_list(profiles: &[crate::profile::UserProfile]) -> (Vec<String>, usize) {
     let people = profiles
         .iter()

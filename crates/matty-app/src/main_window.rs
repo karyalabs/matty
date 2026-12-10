@@ -6393,6 +6393,9 @@ impl MainWindow {
                     });
                 }
             }
+            RightPaneEvent::SaveMentionList { name, ids, partial } => {
+                self.offer_mention_list(name, ids, *partial, window, cx);
+            }
             RightPaneEvent::SearchScope { all, query } => {
                 if let Some(live) = self.live.as_mut() {
                     live.set_search_all_teams(*all);
@@ -8987,6 +8990,52 @@ impl MainWindow {
         }));
     }
 
+    /// Puts `ids` into Settings' mention list field under `name`
+    /// (#1751), for the user to rename and add: Settings checks the name
+    /// as for a list typed there.
+    pub(super) fn offer_mention_list(
+        &mut self,
+        name: &str,
+        ids: &[SharedString],
+        partial: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(live) = self.live.as_ref() else {
+            return;
+        };
+        let (people, cut) = list_people(live, ids);
+        let notice = if people.is_empty() {
+            Some(crate::t!("notice-mention-nobody"))
+        } else {
+            let typed = format!(
+                "{name} {}",
+                people
+                    .iter()
+                    .map(|person| format!("@{person}")) // i18n-ignore
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            );
+            self.mention_lists
+                .update(cx, |input, cx| input.set_value(typed, window, cx));
+            self.open_settings_search(crate::t!("prefs-mention-lists"), window, cx);
+            if cut {
+                Some(crate::t!("notice-mention-list-cut"))
+            } else {
+                partial.then(|| crate::t!("notice-mention-list-loaded"))
+            }
+        };
+        if let Some(text) = notice {
+            self.toasts.update(cx, |toasts, cx| {
+                toasts.push(
+                    "channel-notice",
+                    Notice::new(text).timeout(std::time::Duration::from_secs(4)),
+                    cx,
+                );
+            });
+        }
+    }
+
     /// Shows the reminders whose time came (#1700). While notifications
     /// wait, so do these, rather than being lost.
     fn fire_memos(&mut self, cx: &mut Context<Self>) {
@@ -10865,6 +10914,28 @@ pub(crate) fn thread_mentions(live: &Live, ids: &[SharedString]) -> Option<(Stri
         .collect();
     let cut = names.len() > MAX;
     (!names.is_empty()).then(|| (names[..names.len().min(MAX)].join(" "), cut))
+}
+
+/// The usernames of `ids` for a mention list (#1751), without the user,
+/// bots and deactivated people, at most a list's worth, and whether
+/// some were left out for room.
+pub(crate) fn list_people(live: &Live, ids: &[SharedString]) -> (Vec<String>, bool) {
+    let me = live.me_user().map(|me| me.id.clone()).unwrap_or_default();
+    let mut names: Vec<String> = Vec::new();
+    for user in ids
+        .iter()
+        .filter(|id| id.as_ref() != me)
+        .filter_map(|id| live.user(id))
+        .filter(|user| !user.is_bot && user.delete_at == 0)
+    {
+        let name = user.username.to_lowercase();
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    let cut = names.len() > crate::settings::MENTION_LIST_PEOPLE_MAX;
+    names.truncate(crate::settings::MENTION_LIST_PEOPLE_MAX);
+    (names, cut)
 }
 
 /// The e-mail addresses of `ids` for a thread's "Copy e-mail addresses"

@@ -281,6 +281,8 @@ pane-filter-empty = No messages match
 pane-filter-empty-detail = Try other words, or clear the filter.
 pane-copy-thread = Copy thread
 pane-mention-thread = Mention everyone in this thread
+pane-save-mention-list = Save these people as a mention list…
+pane-save-mention-list-short = Mention list
 pane-thread-emails = Copy e-mail addresses of people here
 pane-copy-thread-unloaded = { $count ->
     [one] (1 earlier reply not loaded)
