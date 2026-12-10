@@ -152,6 +152,10 @@ pane-recent-clear = Clear
 pane-pinned-searches = Pinned searches
 pane-search-pin = Pin this search
 pane-search-unpin = Unpin
+# Naming a pinned search (#1884).
+pane-search-name = Name this search
+pane-search-name-label = Name for this search
+pane-search-name-placeholder = A name, such as Failed deploys
 pane-recent-again = Search again for { $query }
 pane-today = Today
 pane-yesterday = Yesterday

@@ -1354,6 +1354,8 @@ pub struct RightPaneView {
     /// its dates to.
     between: Entity<crate::search_between::SearchBetween>,
     between_query: SharedString,
+    /// The pinned search being named, and its field (#1884).
+    naming: Option<(String, Entity<InputState>, gpui_kit::Subscription)>,
     /// "View source": the dialog, and the text it shows.
     source: DialogHandle,
     source_body: Option<SharedString>,
@@ -2399,6 +2401,7 @@ impl RightPaneView {
             link_check: Default::default(),
             between,
             between_query: SharedString::default(),
+            naming: None,
             source: DialogHandle::new(false),
             source_body: None,
             source_wide: false,
@@ -9006,6 +9009,36 @@ impl RightPaneView {
 
     /// The pinned searches, then the last ones, newest first, each one
     /// click from running again and one more from (un)pinning (#1590).
+    /// Opens a field in place of a pinned search's row to name it (#1884).
+    fn start_naming(&mut self, query: String, window: &mut Window, cx: &mut Context<Self>) {
+        let name = SettingsStore::global(cx)
+            .read(cx)
+            .get()
+            .search_name(&query)
+            .unwrap_or_default()
+            .to_owned();
+        let input = cx.new(|cx| {
+            let mut input =
+                InputState::new(window, cx).placeholder(t!("pane-search-name-placeholder"));
+            input.set_value(name, window, cx);
+            input
+        });
+        let subscription = cx.subscribe(&input, |this, input, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                let name = input.read(cx).value().to_string();
+                if let Some((query, _, _)) = this.naming.take() {
+                    SettingsStore::global(cx).update(cx, |store, cx| {
+                        store.update(cx, |settings| settings.name_search(&query, &name))
+                    });
+                }
+                cx.notify();
+            }
+        });
+        input.update(cx, |input, cx| input.focus(window, cx));
+        self.naming = Some((query, input, subscription));
+        cx.notify();
+    }
+
     fn recent_searches(
         &self,
         recent: &[String],
@@ -9022,16 +9055,45 @@ impl RightPaneView {
                 .child(label)
         };
         let full = pinned.len() >= crate::settings::PINNED_SEARCHES;
-        let row =
-            |list: &str, index: usize, query: &String, is_pinned: bool, cx: &mut Context<Self>| {
-                let run: SharedString = query.clone().into();
-                let toggle = query.clone();
-                div()
-                    .w_full()
-                    .flex()
-                    .items_center()
-                    .gap(theme.space(1.))
-                    .child(
+        let names: Vec<Option<String>> = {
+            let settings = SettingsStore::global(cx).read(cx).get();
+            pinned
+                .iter()
+                .map(|query| settings.search_name(query).map(str::to_owned))
+                .collect()
+        };
+        let naming = self
+            .naming
+            .as_ref()
+            .map(|(query, input, _)| (query.clone(), input.clone()));
+        let row = |list: &str,
+                   index: usize,
+                   query: &String,
+                   is_pinned: bool,
+                   name: Option<String>,
+                   cx: &mut Context<Self>| {
+            let run: SharedString = query.clone().into();
+            let toggle = query.clone();
+            let rename = query.clone();
+            let editing = naming
+                .as_ref()
+                .filter(|(named, _)| is_pinned && named == query)
+                .map(|(_, input)| input.clone());
+            div()
+                .w_full()
+                .flex()
+                .items_center()
+                .gap(theme.space(1.))
+                .when_some(editing.clone(), |this, input| {
+                    this.child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(Input::new(&input).aria_label(t!("pane-search-name-label"))),
+                    )
+                })
+                .when(editing.is_none(), |this| {
+                    this.child(
                         Button::new(gpui_kit::ElementId::Name(
                             format!("right-pane.{list}.{index}").into(),
                         ))
@@ -9055,63 +9117,97 @@ impl RightPaneView {
                                     .size(theme.space(4.))
                                     .text_color(muted),
                                 )
-                                .child(div().truncate().child(query.clone())),
+                                .map(|label| match &name {
+                                    // The name, then the query it runs (#1884).
+                                    Some(name) => label
+                                        .child(div().flex_shrink_0().child(name.clone()))
+                                        .child(
+                                            div()
+                                                .min_w_0()
+                                                .truncate()
+                                                .text_color(muted)
+                                                .child(query.clone()),
+                                        ),
+                                    None => label.child(div().truncate().child(query.clone())),
+                                }),
                         )
                         .on_click(cx.listener(move |_, _, _, cx| {
                             cx.emit(RightPaneEvent::Search(run.clone()))
                         })),
                     )
-                    // A full pinned list takes no more (#1590).
-                    .when(is_pinned || !full, |this| {
-                        this.child({
-                            let tip = if is_pinned {
-                                t!("pane-search-unpin")
-                            } else {
-                                t!("pane-search-pin")
-                            };
-                            Button::new(gpui_kit::ElementId::Name(
-                                format!("right-pane.{list}.{index}.pin").into(),
-                            ))
-                            .variant(ButtonVariant::Ghost)
-                            .size(ButtonSize::IconSm)
-                            .aria_label(if is_pinned {
-                                t!("pane-search-unpin")
-                            } else {
-                                t!("pane-search-pin")
-                            })
-                            .child(
-                                lucide(if is_pinned {
-                                    LucideIcon::PinOff
-                                } else {
-                                    LucideIcon::Pin
-                                })
+                })
+                .when(is_pinned && editing.is_none(), |this| {
+                    this.child(
+                        Button::new(gpui_kit::ElementId::Name(
+                            format!("right-pane.{list}.{index}.name").into(),
+                        ))
+                        .variant(ButtonVariant::Ghost)
+                        .size(ButtonSize::IconSm)
+                        .aria_label(t!("pane-search-name"))
+                        .child(
+                            lucide(LucideIcon::Pencil)
                                 .size(theme.space(3.5))
                                 .text_color(muted),
-                            )
-                            .on_click(cx.listener(move |_, _, _, cx| {
-                                let toggle = toggle.clone();
-                                SettingsStore::global(cx).update(cx, |store, cx| {
-                                    store.update(cx, |settings| {
-                                        settings.pin_search(&toggle, !is_pinned)
-                                    })
-                                });
-                                cx.notify();
-                            }))
-                            .anchored_tooltip(move |_, cx| {
-                                crate::ui::tooltip::text_tooltip(tip.clone(), cx)
+                        )
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.start_naming(rename.clone(), window, cx)
+                        }))
+                        .anchored_tooltip(|_, cx| {
+                            crate::ui::tooltip::text_tooltip(t!("pane-search-name"), cx)
+                        }),
+                    )
+                })
+                // A full pinned list takes no more (#1590).
+                .when(is_pinned || !full, |this| {
+                    this.child({
+                        let tip = if is_pinned {
+                            t!("pane-search-unpin")
+                        } else {
+                            t!("pane-search-pin")
+                        };
+                        Button::new(gpui_kit::ElementId::Name(
+                            format!("right-pane.{list}.{index}.pin").into(),
+                        ))
+                        .variant(ButtonVariant::Ghost)
+                        .size(ButtonSize::IconSm)
+                        .aria_label(if is_pinned {
+                            t!("pane-search-unpin")
+                        } else {
+                            t!("pane-search-pin")
+                        })
+                        .child(
+                            lucide(if is_pinned {
+                                LucideIcon::PinOff
+                            } else {
+                                LucideIcon::Pin
                             })
+                            .size(theme.space(3.5))
+                            .text_color(muted),
+                        )
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            let toggle = toggle.clone();
+                            SettingsStore::global(cx).update(cx, |store, cx| {
+                                store
+                                    .update(cx, |settings| settings.pin_search(&toggle, !is_pinned))
+                            });
+                            cx.notify();
+                        }))
+                        .anchored_tooltip(move |_, cx| {
+                            crate::ui::tooltip::text_tooltip(tip.clone(), cx)
                         })
                     })
-            };
+                })
+        };
         let pinned_rows: Vec<_> = pinned
             .iter()
+            .zip(names)
             .enumerate()
-            .map(|(index, query)| row("pinned-searches", index, query, true, cx))
+            .map(|(index, (query, name))| row("pinned-searches", index, query, true, name, cx))
             .collect();
         let recent_rows: Vec<_> = recent
             .iter()
             .enumerate()
-            .map(|(index, query)| row("recent-searches", index, query, false, cx))
+            .map(|(index, query)| row("recent-searches", index, query, false, None, cx))
             .collect();
         div()
             .id("right-pane.recent-searches")
