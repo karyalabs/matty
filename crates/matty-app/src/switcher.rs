@@ -61,6 +61,11 @@ pub enum SwitcherEvent {
         post: SharedString,
         channel: SharedString,
     },
+    /// The user picked where their own message `post` goes (#1794).
+    MoveMine {
+        post: SharedString,
+        channel: SharedString,
+    },
     /// The user picked where to move the draft now in `from` (#1588).
     MoveDraft {
         from: SharedString,
@@ -234,6 +239,11 @@ enum Pick {
     },
     /// Where to move the draft now in this channel.
     MoveDraft(SharedString),
+    /// Where the user's own message goes, anywhere but where it is.
+    MoveMine {
+        post: SharedString,
+        from: SharedString,
+    },
     /// Where the message being sent in this channel also goes (#1737).
     AlsoSend(SharedString),
 }
@@ -353,6 +363,12 @@ impl Switcher {
             }
             Some(Pick::MoveThread { post, .. }) => {
                 return Some(SwitcherEvent::MoveThread {
+                    post,
+                    channel: value.clone(),
+                });
+            }
+            Some(Pick::MoveMine { post, .. }) => {
+                return Some(SwitcherEvent::MoveMine {
                     post,
                     channel: value.clone(),
                 });
@@ -510,9 +526,9 @@ impl Switcher {
         let colors = places.colors();
         match &self.forwarding {
             Some(Pick::AddTo(_)) => only_channels(&self.model, &mut items),
-            Some(Pick::MoveThread { from, .. } | Pick::MoveDraft(from)) => {
-                items.retain(|item| item.value != *from)
-            }
+            Some(
+                Pick::MoveThread { from, .. } | Pick::MoveDraft(from) | Pick::MoveMine { from, .. },
+            ) => items.retain(|item| item.value != *from),
             // Channels that ask before a send stay out: the copy goes
             // without asking (#1737).
             Some(Pick::AlsoSend(from)) => {
@@ -751,6 +767,23 @@ impl Switcher {
         self.refresh(cx);
         self.command.update(cx, |state, cx| {
             state.set_placeholder(t!("switcher-move-placeholder"), window, cx)
+        });
+        self.open(window, cx);
+    }
+
+    /// Opens the switcher to pick where the user's message `post`, now in
+    /// `from`, goes (#1794).
+    pub fn open_move_mine(
+        &mut self,
+        post: SharedString,
+        from: SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.forwarding = Some(Pick::MoveMine { post, from });
+        self.refresh(cx);
+        self.command.update(cx, |state, cx| {
+            state.set_placeholder(t!("switcher-move-mine-placeholder"), window, cx)
         });
         self.open(window, cx);
     }

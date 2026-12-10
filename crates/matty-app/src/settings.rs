@@ -757,6 +757,9 @@ pub struct Settings {
     /// One notification sums up what Do not disturb or quiet hours held
     /// back, when they end (#1509).
     pub paused_summary: bool,
+    /// One notification sums up what arrived while the computer sat idle
+    /// half an hour or more, when the user is back (#1795).
+    pub away_summary: bool,
     /// Notifications quote the message; off, they say only who wrote
     /// and where, for sharing a screen (#1600).
     pub notification_text: bool,
@@ -1016,6 +1019,7 @@ impl Default for Settings {
             mention_reminder_hours: 0,
             secret_check: true,
             paused_summary: true,
+            away_summary: true,
             notification_text: true,
             send_typing: true,
             check_spelling: true,

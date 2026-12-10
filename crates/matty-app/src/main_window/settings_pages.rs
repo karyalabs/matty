@@ -1655,8 +1655,17 @@ impl MainWindow {
                 self.settings.read(cx).get().paused_summary,
                 |s, v| s.paused_summary = v,
             ));
+        let away = t!("prefs-away-summary");
+        let away = Row::new("preferences.away-summary", away.clone())
+            .description(t!("prefs-away-summary-detail"))
+            .control(self.local_switch(
+                "preferences.away-summary.switch",
+                away,
+                self.settings.read(cx).get().away_summary,
+                |s, v| s.away_summary = v,
+            ));
         if !quiet.on {
-            return group.row(summary);
+            return group.row(summary).row(away);
         }
         let clock = self.settings.read(cx).get().clock;
         let hours: Vec<(&'static str, SharedString)> = crate::quiet_hours::HOURS
@@ -1727,6 +1736,7 @@ impl MainWindow {
                     )),
             )
             .row(summary)
+            .row(away)
     }
 
     /// A switch for a local setting.

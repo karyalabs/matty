@@ -454,6 +454,11 @@ pub struct MainWindow {
     /// What Do not disturb or quiet hours held back, summed up when they
     /// end (#1509), and the timer that looks for the end.
     paused: crate::paused_summary::Tally,
+    /// What notified while the computer sat idle (#1795), summed up when
+    /// the user is back.
+    away: crate::paused_summary::Tally,
+    /// The computer has been idle at least [`crate::idle::SUMMARY_AFTER`].
+    long_idle: bool,
     _paused_task: gpui_kit::Task<()>,
     /// Every saved server's sync, the shown one's included (#206).
     watches: background::Watches,
@@ -544,6 +549,9 @@ pub struct MainWindow {
     /// has not turned on yet (#1284).
     mfa_setup: bool,
     moving: std::rc::Rc<std::cell::RefCell<Option<MoveThread>>>,
+    /// The user's own messages being moved (#1794): the copy's pending
+    /// id, the original, and where it went.
+    moving_mine: Vec<(String, SharedString, SharedString)>,
     link_join_offer: Option<crate::links::JoinOffer>,
     /// A permalink's post to show once its channel, just joined, opens.
     link_jump: Option<(SharedString, SharedString)>,
@@ -1797,6 +1805,7 @@ impl MainWindow {
                 ChannelEvent::Forward(post) => this.start_forward(post.clone(), window, cx),
                 ChannelEvent::ForwardMany(posts) => this.start_forward_many(posts, window, cx),
                 ChannelEvent::MoveThread(post) => this.start_move_thread(post.clone(), window, cx),
+                ChannelEvent::MoveMine(post) => this.start_move_mine(post.clone(), window, cx),
                 ChannelEvent::Flag(target) => this.start_flag(target.clone(), window, cx),
                 ChannelEvent::Burn(request) => this.burn_request(request, window, cx),
             },
@@ -2285,6 +2294,8 @@ impl MainWindow {
             _live_task: None,
             _idle_task: Self::watch_idle(cx),
             paused: crate::paused_summary::Tally::default(),
+            away: crate::paused_summary::Tally::default(),
+            long_idle: false,
             _paused_task: Self::watch_paused(cx),
             watches: Default::default(),
             forget: None,
@@ -2324,6 +2335,7 @@ impl MainWindow {
             terms: None,
             mfa_setup: false,
             moving: Default::default(),
+            moving_mine: Vec::new(),
             link_join_offer: None,
             link_jump: None,
             login_server: None,
@@ -2456,33 +2468,72 @@ impl MainWindow {
         // covers its own.
         let paused = self.live.is_some() && self.holding_notifications(cx)
             || self.settings.read(cx).get().quiet_hours.holds_now();
-        let sidebar = self.sidebar.read(cx);
-        let threads_unread = sidebar.model().unread_threads > 0;
-        let server = self
-            .settings
-            .read(cx)
-            .get()
-            .account
-            .as_ref()
-            .map(|account| account.data_key())
-            .unwrap_or_default();
-        let summary = self.paused.look(paused, &server, |held| {
-            if held.server != server {
-                // Another server's unread state isn't loaded; keep it.
-                true
-            } else if held.in_thread {
-                threads_unread
-            } else {
-                // A channel of another team has no row; keep it.
-                !sidebar.has_row(&held.channel_id) || sidebar.is_unread(&held.channel_id)
-            }
-        });
+        let server = self.shown_server(cx);
+        let mut tally = std::mem::take(&mut self.paused);
+        let summary = tally.look(paused, &server, |held| self.still_unread(held, &server, cx));
+        self.paused = tally;
         let Some(summary) = summary else {
             return;
         };
         if !self.settings.read(cx).get().paused_summary {
             return;
         }
+        self.show_summary(summary, crate::t!("paused-summary-title"), &server);
+    }
+
+    /// The shown server's data key, or empty.
+    fn shown_server(&self, cx: &gpui_kit::App) -> String {
+        self.settings
+            .read(cx)
+            .get()
+            .account
+            .as_ref()
+            .map(|account| account.data_key())
+            .unwrap_or_default()
+    }
+
+    /// Whether a held message may still be unread: another server's, or a
+    /// channel with no row here, can't be told and stays in.
+    fn still_unread(
+        &self,
+        held: &crate::paused_summary::Held,
+        server: &str,
+        cx: &gpui_kit::App,
+    ) -> bool {
+        let sidebar = self.sidebar.read(cx);
+        if held.server != server {
+            true
+        } else if held.in_thread {
+            sidebar.model().unread_threads > 0
+        } else {
+            !sidebar.has_row(&held.channel_id) || sidebar.is_unread(&held.channel_id)
+        }
+    }
+
+    /// Notes whether the computer has sat idle long, and when the user is
+    /// back from it, sums up what notified meanwhile and is still unread
+    /// (#1795).
+    fn look_away(&mut self, long_idle: bool, cx: &mut Context<Self>) {
+        self.long_idle = long_idle;
+        let server = self.shown_server(cx);
+        let mut tally = std::mem::take(&mut self.away);
+        let summary = tally.look(long_idle, &server, |held| {
+            self.still_unread(held, &server, cx)
+        });
+        self.away = tally;
+        if let Some(summary) = summary
+            && self.settings.read(cx).get().away_summary
+        {
+            self.show_summary(summary, crate::t!("away-summary-title"), &server);
+        }
+    }
+
+    fn show_summary(
+        &self,
+        summary: crate::paused_summary::Summary,
+        title: SharedString,
+        server: &str,
+    ) {
         // Clicking opens the first held message on the shown server; one
         // from another server only gets the words.
         let body = summary.body().to_string();
@@ -2493,7 +2544,7 @@ impl MainWindow {
             Default::default()
         };
         self.notifier.show(&matty_notify::Notification {
-            title: crate::t!("paused-summary-title").to_string(),
+            title: title.to_string(),
             body,
             image: None,
             channel_id,
@@ -2517,6 +2568,13 @@ impl MainWindow {
                 let Some(idle) = cx.background_spawn(crate::idle::system_idle()).await else {
                     continue;
                 };
+                let long_idle = idle >= crate::idle::SUMMARY_AFTER;
+                if this
+                    .update(cx, |this, cx| this.look_away(long_idle, cx))
+                    .is_err()
+                {
+                    break;
+                }
                 let Some(active) = reported.next(idle, web_time::Instant::now()) else {
                     continue;
                 };
@@ -3513,6 +3571,98 @@ impl MainWindow {
 
     /// Moves `post`'s thread: the switcher picks where, among the shown
     /// team's channels and conversations other than its own.
+    /// Opens the switcher to pick where the user's own message goes
+    /// (#1794).
+    pub(super) fn start_move_mine(
+        &mut self,
+        post: SharedString,
+        window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) {
+        let Some(from) = self
+            .live
+            .as_ref()
+            .and_then(|live| live.post_channel(&post))
+            .map(SharedString::from)
+        else {
+            return;
+        };
+        let switcher = self.switcher.clone();
+        window.on_next_frame(move |window, cx| {
+            switcher.update(cx, |switcher, cx| {
+                switcher.open_move_mine(post, from, window, cx)
+            });
+        });
+    }
+
+    /// Posts the user's message `post` in `channel`; the original goes
+    /// once the server has the copy, so a failed send loses nothing
+    /// (#1794).
+    pub(super) fn move_mine(
+        &mut self,
+        post: SharedString,
+        channel: SharedString,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(live) = &self.live else {
+            return;
+        };
+        if self.connection == ConnectionState::Offline || live.is_offline() {
+            self.push_error(crate::t!("switcher-send-offline").to_string(), cx);
+            return;
+        }
+        let Some((message, _)) = live.post_content(&post) else {
+            return;
+        };
+        let pending = crate::nudges::pending_id(live.my_id());
+        live.send(matty_sync::Command::SendPost {
+            pending_post_id: pending.clone(),
+            channel_id: channel.to_string(),
+            root_id: String::new(),
+            message,
+            file_ids: Vec::new(),
+            local_files: Vec::new(),
+            props: crate::embeds::send_props(true),
+            kind: String::new(),
+            priority: None,
+        });
+        self.moving_mine.push((pending, post, channel));
+    }
+
+    /// Deletes a moved message's original once its copy is sent (#1794),
+    /// and says where it went.
+    fn moved_mine(&mut self, pending: &str, cx: &mut Context<Self>) {
+        let Some(at) = self
+            .moving_mine
+            .iter()
+            .position(|(waiting, _, _)| waiting == pending)
+        else {
+            return;
+        };
+        let (_, original, channel) = self.moving_mine.remove(at);
+        if let Some(live) = &self.live {
+            live.send(matty_sync::Command::DeletePost {
+                post_id: original.to_string(),
+            });
+        }
+        let view = cx.weak_entity();
+        self.toasts.update(cx, |toasts, cx| {
+            toasts.push(
+                "moved-mine",
+                Notice::new(crate::t!("chan-moved-mine"))
+                    .action(crate::t!("switcher-sent-open"), move |window, cx| {
+                        let channel = channel.clone();
+                        view.update(cx, |this, cx| {
+                            this.open_in_focused_pane(channel, window, cx)
+                        })
+                        .ok();
+                    })
+                    .timeout(std::time::Duration::from_secs(8)),
+                cx,
+            );
+        });
+    }
+
     fn start_move_thread(
         &mut self,
         post: SharedString,
@@ -4331,6 +4481,12 @@ impl MainWindow {
             });
         }
         if let matty_sync::ChangeSet::Sent {
+            pending_post_id, ..
+        } = change
+        {
+            self.moved_mine(pending_post_id, cx);
+        }
+        if let matty_sync::ChangeSet::Sent {
             pending_post_id,
             post_id,
         } = change
@@ -5050,6 +5206,7 @@ impl MainWindow {
             cx.set_global(MuteExpiries::default());
             cx.set_global(crate::dnd_allow::DndAllowed::default());
             self.paused = crate::paused_summary::Tally::default();
+            self.away = crate::paused_summary::Tally::default();
             cx.set_global(crate::vip::Vips::default());
             cx.set_global(crate::saved_replies::SavedReplies::default());
             cx.set_global(crate::online_watch::OnlineWatch::default());
@@ -5454,6 +5611,7 @@ impl MainWindow {
         }
         self.notifier.withdraw(&id);
         self.paused.read(&id);
+        self.away.read(&id);
         if let Some(live) = &self.live
             && previous.as_ref() != Some(&id)
         {
@@ -8933,6 +9091,7 @@ impl MainWindow {
     fn view_channels(&mut self, ids: &[gpui_kit::SharedString]) {
         for id in ids {
             self.paused.read(id);
+            self.away.read(id);
         }
         let Some(live) = &self.live else {
             return;
@@ -9047,6 +9206,14 @@ impl MainWindow {
             self.paused.hold(held);
         }
         if let Some(mut notification) = arrival.decide(app) {
+            if self.long_idle {
+                let server = self.shown_server(cx);
+                self.away.hold(crate::paused_summary::shown(
+                    arrival,
+                    &notification,
+                    &server,
+                ));
+            }
             // A busy channel the user spaced out stays quiet for a while
             // after it notifies; a mention or a VIP still comes through,
             // and Recent notifications still lists what arrived (#1711).

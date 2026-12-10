@@ -151,6 +151,28 @@ impl Summary {
     }
 }
 
+/// A notification `arrival` just showed on `server`, for the summary
+/// after the user was away (#1795).
+pub(crate) fn shown(
+    arrival: &crate::live::Arrival,
+    notification: &matty_notify::Notification,
+    server: &str,
+) -> Held {
+    use matty_notify::ChannelKind;
+    Held {
+        direct: matches!(
+            arrival.event.channel_kind,
+            ChannelKind::Direct | ChannelKind::Group
+        ),
+        mention: notification.mention,
+        server: server.to_owned(),
+        in_thread: arrival.collapsed_threads && !notification.root_id.is_empty(),
+        channel_id: notification.channel_id.clone(),
+        post_id: notification.post_id.clone(),
+        root_id: notification.root_id.clone(),
+    }
+}
+
 /// What pausing kept `arrival` from saying on `server`: something only
 /// when notifications are paused, it does not get through anyway (as a
 /// person on the Do not disturb list does), and it would notify otherwise.

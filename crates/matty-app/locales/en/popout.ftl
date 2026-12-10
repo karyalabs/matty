@@ -84,6 +84,7 @@ notice-reminder-at = { $day ->
 }
 # The notification when Do not disturb or quiet hours end (#1509).
 paused-summary-title = While notifications were paused
+away-summary-title = While you were away
 paused-summary-mentions = { $count ->
     [one] 1 mention
    *[other] { $count } mentions

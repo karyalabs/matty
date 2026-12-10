@@ -177,6 +177,7 @@ impl MainWindow {
                 self.start_forward_many(&posts, window, cx);
             }
             Ask::MoveThread(post) => self.start_move_thread(post, window, cx),
+            Ask::MoveMine(post) => self.start_move_mine(post, window, cx),
             Ask::Burn(request) => self.burn_request(&request, window, cx),
             Ask::Leave(channel) => self.leave_channel(channel, window, cx),
             Ask::Archive(channel) => self.archive_channel(channel, window, cx),
