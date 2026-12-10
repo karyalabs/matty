@@ -10,7 +10,7 @@ use gpui_icons::{LucideIcon, lucide};
 use gpui_kit::{
     App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
     ParentElement as _, RenderOnce, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Window, div,
+    Window, div, prelude::FluentBuilder as _,
 };
 
 use super::{ChannelView, unwrap_selection};
@@ -1014,8 +1014,81 @@ pub(crate) fn heading_lines(
     (range, text, after)
 }
 
+/// How "Change case" rewrites selected text (#1838).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Case {
+    Lower,
+    Upper,
+    Sentence,
+}
+
+/// `text` in `case`, leaving alone what changing would break: code spans,
+/// link addresses, bare web addresses, @mentions, ~channels and :emoji:.
+/// Sentence case starts the text and each sentence with a capital.
+pub(crate) fn change_case(text: &str, case: Case) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.char_indices().peekable();
+    // Sentence case: the next letter starts a sentence.
+    let mut starts = true;
+    let kept_word = |c: char| c.is_alphanumeric() || matches!(c, '.' | '_' | '-');
+    while let Some((at, c)) = chars.next() {
+        let rest = &text[at..];
+        let previous = text[..at].chars().next_back();
+        let word_start = previous.is_none_or(|p| !kept_word(p));
+        let kept_len = if c == '`' {
+            rest[1..].find('`').map_or(rest.len(), |end| end + 2)
+        } else if rest.starts_with("](") {
+            rest.find(')').map_or(rest.len(), |end| end + 1)
+        } else if rest.starts_with("https://") || rest.starts_with("http://") {
+            rest.find(char::is_whitespace).unwrap_or(rest.len())
+        } else if matches!(c, '@' | '~') && word_start {
+            1 + rest[1..]
+                .find(|c: char| !kept_word(c))
+                .unwrap_or(rest.len() - 1)
+        } else if c == ':' {
+            rest[1..]
+                .find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '+' | '-')))
+                .filter(|end| *end > 0 && rest[1 + end..].starts_with(':'))
+                .map_or(0, |end| end + 2)
+        } else {
+            0
+        };
+        if kept_len > 0 {
+            out.push_str(&rest[..kept_len]);
+            while chars.peek().is_some_and(|(next, _)| *next < at + kept_len) {
+                chars.next();
+            }
+            if c != '`' && c != ']' {
+                starts = false;
+            }
+            continue;
+        }
+        match case {
+            Case::Lower => out.extend(c.to_lowercase()),
+            Case::Upper => out.extend(c.to_uppercase()),
+            Case::Sentence => {
+                if c.is_alphabetic() {
+                    if starts {
+                        out.extend(c.to_uppercase());
+                    } else {
+                        out.extend(c.to_lowercase());
+                    }
+                    starts = false;
+                } else {
+                    out.push(c);
+                    if matches!(c, '.' | '!' | '?' | '\n') {
+                        starts = true;
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
 /// The text style menu's items: normal text and headings 1 to 6, each
-/// setting the lines under `composer`'s selection.
+/// setting the lines under `composer`'s selection, then the case changes,
+/// which do nothing without a selection (the menu is built once).
 pub(crate) fn heading_menu(composer: &Entity<ComposerState>, cx: &mut App) -> Entity<MenuState> {
     let items = (0..=6usize).map(|level| {
         let composer = composer.clone();
@@ -1041,7 +1114,45 @@ pub(crate) fn heading_menu(composer: &Entity<ComposerState>, cx: &mut App) -> En
             })
         })
     });
-    cx.new(|cx| MenuState::new(items.collect::<Vec<_>>(), cx))
+    let mut items: Vec<MenuItem> = items.collect();
+    // Change case (#1838): the selection, kept selected.
+    items.push(MenuItem::separator());
+    for (id, label, case) in [
+        (
+            "composer.format.case.lower",
+            t!("format-case-lower"),
+            Case::Lower,
+        ),
+        (
+            "composer.format.case.upper",
+            t!("format-case-upper"),
+            Case::Upper,
+        ),
+        (
+            "composer.format.case.sentence",
+            t!("format-case-sentence"),
+            Case::Sentence,
+        ),
+    ] {
+        let composer = composer.clone();
+        items.push(MenuItem::new(id, label).on_click(move |_, window, cx| {
+            composer.update(cx, |composer, cx| {
+                let value = composer.value(cx);
+                let range = composer.selection(cx);
+                if let Some(selected) = value.get(range.clone()).filter(|text| !text.is_empty()) {
+                    let text = change_case(selected, case);
+                    let end = range.start + text.len();
+                    composer.input().update(cx, |input, cx| {
+                        input.set_selected_range(range.clone(), cx);
+                        input.replace(text, window, cx);
+                        input.set_selected_range(range.start..end, cx);
+                    });
+                }
+                composer.focus(window, cx);
+            })
+        }));
+    }
+    cx.new(|cx| MenuState::new(items, cx))
 }
 
 /// Marks or unmarks the lines the composer's selection touches.
@@ -1192,6 +1303,109 @@ fn table_around(value: &str, caret: usize) -> Option<(Vec<(usize, &str)>, usize)
         return None;
     }
     Some((rows[first..=last].to_vec(), here - first))
+}
+
+/// A table grown by a row under the caret's, or a column after the
+/// caret's (#1837), tidied as [`tidy_table`] does, with the caret in the new
+/// cell. A row added on the header goes under the delimiter row. Returns
+/// the table's span in `value`, its new text, and the caret. `None`
+/// outside a table or inside code.
+pub(crate) fn grow_table(
+    value: &str,
+    caret: usize,
+    column: bool,
+) -> Option<(Range<usize>, String, usize)> {
+    let (rows, here) = table_around(value, caret)?;
+    let span = rows[0].0..rows[rows.len() - 1].0 + rows[rows.len() - 1].1.len();
+    let has_delimiter = rows.get(1).is_some_and(|(_, line)| is_delimiter(line));
+    let mut lines: Vec<String> = rows.iter().map(|(_, line)| line.to_string()).collect();
+    // Where the new cell's space is in the edited table, from its start.
+    let new_caret = if column {
+        let (start, line) = rows[here];
+        let cells = table_cells(line, 0);
+        let index = cells
+            .iter()
+            .position(|cell| start + cell.start <= caret && caret <= start + cell.end)
+            .unwrap_or(cells.len().saturating_sub(1));
+        let mut caret_at = 0;
+        let mut offset = 0;
+        for (row, (_, line)) in rows.iter().enumerate() {
+            let cells = table_cells(line, 0);
+            let delimiter = has_delimiter && row == 1;
+            let cell = if delimiter { " --- |" } else { "  |" };
+            // After the caret's column, or at the end of a shorter row.
+            let at = cells
+                .get(index)
+                .or(cells.last())
+                .map_or(line.len(), |cell| cell.end + 1);
+            let mut edited = line.to_string();
+            edited.insert_str(at.min(edited.len()), cell);
+            if row == here {
+                caret_at = offset + at + 1;
+            }
+            offset += edited.len() + 1;
+            lines[row] = edited;
+        }
+        caret_at
+    } else {
+        let columns = rows
+            .iter()
+            .map(|(_, line)| table_cells(line, 0).len())
+            .max()
+            .unwrap_or(1)
+            .max(1);
+        let under = if has_delimiter && here <= 1 { 1 } else { here };
+        lines.insert(under + 1, format!("|{}", "  |".repeat(columns)));
+        lines[..=under]
+            .iter()
+            .map(|line| line.len() + 1)
+            .sum::<usize>()
+            + 2
+    };
+    let edited = format!(
+        "{}{}{}",
+        &value[..span.start],
+        lines.join("\n"),
+        &value[span.end..]
+    );
+    let (tidy_span, text, caret) = tidy_table(&edited, span.start + new_caret)?;
+    debug_assert_eq!(tidy_span.start, span.start);
+    Some((span, text, caret))
+}
+
+/// Grows the table around the composer's caret by a row or a column
+/// (#1837); see [`grow_table`].
+fn grow_composer_table(
+    column: bool,
+    composer: &mut ComposerState,
+    window: &mut Window,
+    cx: &mut Context<ComposerState>,
+) {
+    let value = composer.value(cx);
+    let at = composer.selection(cx).end;
+    if let Some((range, text, caret)) = grow_table(&value, at, column) {
+        composer.input().update(cx, |input, cx| {
+            input.set_selected_range(range, cx);
+            input.replace(text, window, cx);
+            input.set_selected_range(caret..caret, cx);
+        });
+    }
+}
+
+fn add_table_row(
+    composer: &mut ComposerState,
+    window: &mut Window,
+    cx: &mut Context<ComposerState>,
+) {
+    grow_composer_table(false, composer, window, cx);
+}
+
+fn add_table_column(
+    composer: &mut ComposerState,
+    window: &mut Window,
+    cx: &mut Context<ComposerState>,
+) {
+    grow_composer_table(true, composer, window, cx);
 }
 
 /// Whether table row `line` is the delimiter row (`| --- | :-: |`).
@@ -1759,6 +1973,26 @@ pub(crate) fn format_row(
                 insert_table,
                 &theme,
             ))
+            .when(in_table, |row| {
+                row.child(format_button(
+                    "composer.format.table-row",
+                    t!("format-table-row"),
+                    "",
+                    LucideIcon::BetweenHorizontalEnd,
+                    composer,
+                    add_table_row,
+                    &theme,
+                ))
+                .child(format_button(
+                    "composer.format.table-column",
+                    t!("format-table-column-add"),
+                    "",
+                    LucideIcon::BetweenVerticalEnd,
+                    composer,
+                    add_table_column,
+                    &theme,
+                ))
+            })
             .child(format_button(
                 "composer.format.tasks",
                 t!("format-tasks"),
@@ -1884,6 +2118,56 @@ mod tests {
         // Tidy is idempotent.
         let (_, again, _) = tidy_table(&tidied, after).unwrap();
         assert_eq!(again, text);
+    }
+
+    #[test]
+    fn change_case_leaves_code_links_and_mentions_alone() {
+        let text = "PLEASE ask @Ada.Lovelace in ~Town-Square about `Cargo Test`. SEE [The Notes](https://example.com/Notes) :Thumbsup: OK";
+        assert_eq!(
+            change_case(text, Case::Lower),
+            "please ask @Ada.Lovelace in ~Town-Square about `Cargo Test`. see [the notes](https://example.com/Notes) :Thumbsup: ok"
+        );
+        assert_eq!(
+            change_case(text, Case::Upper),
+            "PLEASE ASK @Ada.Lovelace IN ~Town-Square ABOUT `Cargo Test`. SEE [THE NOTES](https://example.com/Notes) :Thumbsup: OK"
+        );
+        assert_eq!(
+            change_case(
+                "HELLO THERE. WHAT IS UP?\nfine, see https://Example.com/X",
+                Case::Sentence
+            ),
+            "Hello there. What is up?\nFine, see https://Example.com/X"
+        );
+    }
+
+    #[test]
+    fn a_table_grows_a_row_or_a_column_with_the_caret_in_the_new_cell() {
+        let value = "Plan:\n\n| Name | Role |\n| --- | --- |\n| Ada | engineer |\n\nThanks";
+        let apply = |value: &str, (range, text, caret): (Range<usize>, String, usize)| {
+            let grown = format!("{}{}{}", &value[..range.start], text, &value[range.end..]);
+            (grown, caret)
+        };
+        // A row under the caret's; on the header it goes under the delimiter.
+        let on_header = value.find("Name").unwrap();
+        let (grown, caret) = apply(value, grow_table(value, on_header, false).unwrap());
+        assert_eq!(
+            grown,
+            "Plan:\n\n| Name | Role     |\n| ---- | -------- |\n|      |          |\n\
+             | Ada  | engineer |\n\nThanks"
+        );
+        let row = grown.find("|      |").unwrap();
+        assert_eq!(caret, row + 2);
+        // A column after the caret's, the delimiter row included.
+        let in_name = value.find("Ada").unwrap();
+        let (grown, caret) = apply(value, grow_table(value, in_name, true).unwrap());
+        assert_eq!(
+            grown,
+            "Plan:\n\n| Name |     | Role     |\n| ---- | --- | -------- |\n\
+             | Ada  |     | engineer |\n\nThanks"
+        );
+        let ada = grown.find("| Ada  |").unwrap();
+        assert_eq!(caret, ada + "| Ada  | ".len());
+        assert!(grow_table("no table here", 3, true).is_none());
     }
 
     #[test]
