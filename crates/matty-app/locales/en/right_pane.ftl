@@ -327,6 +327,11 @@ pane-copy-thread-unloaded = { $count ->
 }
 pane-mentions-to-do = To answer ({ $count })
 pane-mentions-done = Handled ({ $count })
+pane-mentions-later-tab = Later ({ $count })
+pane-mentions-later = Later
+pane-mentions-later-label = Answer { $author }'s mention later
+pane-mentions-wake = Bring back
+pane-mentions-wake-label = Bring { $author }'s mention back now
 pane-mentions-handle-all = Mark all handled
 pane-mentions-handled-all = { $count ->
     [one] 1 mention marked handled

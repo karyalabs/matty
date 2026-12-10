@@ -385,7 +385,10 @@ impl MainWindow {
         let now = crate::channel::now_ms();
         // Handled ones need no reminder, now or later.
         for mention in &mut self.unanswered {
-            if crate::saved_done::mention_done(&mention.post_id, cx) {
+            // A snoozed mention comes back on its own (#1825).
+            if crate::saved_done::mention_done(&mention.post_id, cx)
+                || crate::thread_snooze::mention_until(&mention.post_id, now, cx).is_some()
+            {
                 mention.reminded = true;
             }
         }
