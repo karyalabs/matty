@@ -1822,7 +1822,6 @@ impl MainWindow {
             window,
             cx,
         );
-        let weekends = t!("prefs-quiet-hours-weekends");
         let show_dnd = t!("prefs-quiet-hours-show-dnd");
         group
             .row(
@@ -1845,14 +1844,12 @@ impl MainWindow {
                 ),
             )
             .row(
-                Row::new("preferences.quiet-hours.weekends", weekends.clone())
-                    .description(t!("prefs-quiet-hours-weekends-detail"))
-                    .control(self.local_switch(
-                        "preferences.quiet-hours.weekends.switch",
-                        weekends,
-                        quiet.weekends,
-                        |s, v| s.quiet_hours.weekends = v,
-                    )),
+                Row::new(
+                    "preferences.quiet-hours.days-off",
+                    t!("prefs-quiet-hours-days-off"),
+                )
+                .description(t!("prefs-quiet-hours-days-off-detail"))
+                .control(self.days_off(quiet, cx)),
             )
             .row(
                 Row::new("preferences.quiet-hours.show-dnd", show_dnd.clone())
@@ -1868,6 +1865,78 @@ impl MainWindow {
             .row(away)
             .row(sharing)
             .row(hide_direct)
+    }
+
+    /// The week as toggles, from the day it starts, each pressed when that
+    /// day is quiet all day (#1828).
+    fn days_off(&self, quiet: crate::quiet_hours::QuietHours, cx: &App) -> impl IntoElement {
+        use jiff::civil::Weekday;
+        let theme = UiTheme::read(cx).clone();
+        let first = crate::settings::WeekStart::current(cx).first_day();
+        let mut day = match first {
+            0 => Weekday::Sunday,
+            6 => Weekday::Saturday,
+            _ => Weekday::Monday,
+        };
+        let mut row = div().flex().flex_wrap().gap(theme.space(1.));
+        for _ in 0..7 {
+            let (id, short, long) = match day {
+                Weekday::Monday => (
+                    "preferences.quiet-hours.off.monday",
+                    t!("prefs-day-short-monday"),
+                    t!("pane-weekday-monday"),
+                ),
+                Weekday::Tuesday => (
+                    "preferences.quiet-hours.off.tuesday",
+                    t!("prefs-day-short-tuesday"),
+                    t!("pane-weekday-tuesday"),
+                ),
+                Weekday::Wednesday => (
+                    "preferences.quiet-hours.off.wednesday",
+                    t!("prefs-day-short-wednesday"),
+                    t!("pane-weekday-wednesday"),
+                ),
+                Weekday::Thursday => (
+                    "preferences.quiet-hours.off.thursday",
+                    t!("prefs-day-short-thursday"),
+                    t!("pane-weekday-thursday"),
+                ),
+                Weekday::Friday => (
+                    "preferences.quiet-hours.off.friday",
+                    t!("prefs-day-short-friday"),
+                    t!("pane-weekday-friday"),
+                ),
+                Weekday::Saturday => (
+                    "preferences.quiet-hours.off.saturday",
+                    t!("prefs-day-short-saturday"),
+                    t!("pane-weekday-saturday"),
+                ),
+                Weekday::Sunday => (
+                    "preferences.quiet-hours.off.sunday",
+                    t!("prefs-day-short-sunday"),
+                    t!("pane-weekday-sunday"),
+                ),
+            };
+            let store = self.settings.clone();
+            let this_day = day;
+            row = row.child(
+                crate::ui::toggle::Toggle::new(id)
+                    .variant(crate::ui::toggle::ToggleVariant::Outline)
+                    .size(crate::ui::toggle::ToggleSize::Sm)
+                    .pressed(quiet.is_off(day))
+                    .aria_label(long)
+                    .on_change(move |&pressed, _, cx| {
+                        store.update(cx, |store, cx| {
+                            store.update(cx, |s| {
+                                s.quiet_hours = s.quiet_hours.with_day_off(this_day, pressed)
+                            })
+                        })
+                    })
+                    .child(short),
+            );
+            day = day.next();
+        }
+        row
     }
 
     /// A switch for a local setting.
@@ -2906,8 +2975,103 @@ impl MainWindow {
             writing,
             self.meeting_link_group(cx),
             self.mention_lists_group(cx),
+            self.own_choices_group(cx),
             privacy,
         ]
+    }
+
+    /// The channels with choices of the user's own (#1827), each with what
+    /// they are, Open and Reset.
+    fn own_choices_group(&self, cx: &mut Context<Self>) -> Group {
+        let label = t!("prefs-own-choices");
+        let mut group = Group::new("preferences.own-choices", label.clone());
+        let ids = crate::right_pane::channels_with_own_choices(cx);
+        if ids.is_empty() {
+            return group.row(
+                Row::new("preferences.own-choices", label)
+                    .description(t!("prefs-own-choices-none")),
+            );
+        }
+        let mut rows: Vec<(
+            SharedString,
+            String,
+            Vec<crate::right_pane::OwnChoice>,
+            bool,
+        )> = ids
+            .into_iter()
+            .map(|id| {
+                let (row, loaded) = self
+                    .live
+                    .as_ref()
+                    .map_or((None, false), |live| live.row_on_any_team(&id));
+                let here = row.is_some();
+                let name = match row {
+                    Some(row) => row.name.clone(),
+                    None if loaded => t!("prefs-own-choices-gone"),
+                    None => id.clone().into(),
+                };
+                let choices = crate::right_pane::own_choices(&id, cx);
+                (name, id, choices, here)
+            })
+            .collect();
+        rows.sort_by_key(|row| row.0.to_lowercase());
+        let view = cx.entity().downgrade();
+        for (name, id, choices, here) in rows {
+            let summary: Vec<String> = choices
+                .iter()
+                .map(|choice| choice.label.to_string())
+                .collect();
+            let undos: Vec<_> = choices.into_iter().map(|choice| choice.undo).collect();
+            let row_id: SharedString = format!("preferences.own-choices.{id}").into();
+            let open_view = view.clone();
+            let reset_view = view.clone();
+            let channel: SharedString = id.clone().into();
+            group = group.row(
+                Row::new(row_id.clone(), name)
+                    .description(summary.join(" · "))
+                    .control(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(gpui_kit::px(6.))
+                            .when(here, |buttons| {
+                                buttons.child(
+                                    Button::new(gpui_kit::ElementId::Name(
+                                        format!("{row_id}.open").into(),
+                                    ))
+                                    .variant(ButtonVariant::Outline)
+                                    .size(ButtonSize::Sm)
+                                    .label(t!("prefs-own-choices-open"))
+                                    .on_click(
+                                        move |_, window, cx| {
+                                            let channel = channel.clone();
+                                            open_view
+                                                .update(cx, |this, cx| {
+                                                    this.open_in_focused_pane(channel, window, cx)
+                                                })
+                                                .ok();
+                                        },
+                                    ),
+                                )
+                            })
+                            .child(
+                                Button::new(gpui_kit::ElementId::Name(
+                                    format!("{row_id}.reset").into(),
+                                ))
+                                .variant(ButtonVariant::Ghost)
+                                .size(ButtonSize::Sm)
+                                .label(t!("prefs-own-choices-reset"))
+                                .on_click(move |_, _, cx| {
+                                    for undo in &undos {
+                                        undo(cx);
+                                    }
+                                    reset_view.update(cx, |_, cx| cx.notify()).ok();
+                                }),
+                            ),
+                    ),
+            );
+        }
+        group
     }
 
     /// "My meeting link" (#1739): the room "Insert my meeting link" puts

@@ -941,6 +941,185 @@ enum LightboxItem {
 /// Undoes one of the user's own choices for a channel (#1820).
 type ResetMine = Rc<dyn Fn(&mut App)>;
 
+/// One of the user's own choices for a channel (#1820): the switch's
+/// name, what it says, whether it follows the account (else it is this
+/// computer's), and what undoes it.
+pub(crate) struct OwnChoice {
+    pub name: &'static str,
+    pub label: SharedString,
+    pub account: bool,
+    pub undo: ResetMine,
+}
+
+/// The choices the user made for `channel_id` alone, as Channel info's
+/// "Only for me" lists them and Settings gathers them (#1827).
+/// The channels the user made choices of their own for (#1827), each
+/// once.
+pub(crate) fn channels_with_own_choices(cx: &App) -> Vec<String> {
+    let mut ids: Vec<String> = Vec::new();
+    ids.extend(crate::user_notes::aliases(cx).into_keys());
+    ids.extend(crate::user_notes::tags(cx).into_keys());
+    ids.extend(crate::user_notes::hidden(cx));
+    if let Some(store) = SettingsStore::try_global(cx) {
+        let settings = store.read(cx).get();
+        for list in [
+            &settings.guarded_channels,
+            &settings.notify_spaced,
+            &settings.keywords_ignored,
+            &settings.integrations_hidden,
+            &settings.activity_hidden,
+            &settings.changes_hidden,
+            &settings.previews_collapsed_in,
+            &settings.notes_on_composer,
+        ] {
+            ids.extend(list.iter().cloned());
+        }
+        ids.extend(settings.reply_pins.keys().cloned());
+    }
+    ids.sort();
+    ids.dedup();
+    ids.retain(|id| !own_choices(id, cx).is_empty());
+    ids
+}
+
+pub(crate) fn own_choices(channel_id: &str, cx: &App) -> Vec<OwnChoice> {
+    enum Undo {
+        Note(String),
+        Local(fn(&mut crate::settings::Settings, &str)),
+    }
+    let id = channel_id.to_string();
+    let mut rows: Vec<(&'static str, SharedString, Undo)> = Vec::new();
+    if let Some(alias) = crate::user_notes::alias(&id, cx) {
+        rows.push((
+            "alias",
+            t!("pane-mine-alias", name = alias.to_string()),
+            Undo::Note(crate::user_notes::alias_key(&id)),
+        ));
+    }
+    if let Some(tag) = crate::user_notes::tags(cx)
+        .get(&id)
+        .and_then(|tag| crate::sidebar::ColorTag::from_name(tag))
+    {
+        rows.push((
+            "tag",
+            t!("pane-mine-tag", color = tag.label().to_string()),
+            Undo::Note(crate::user_notes::tag_key(&id)),
+        ));
+    }
+    if crate::user_notes::hidden(cx).contains(&id) {
+        rows.push((
+            "hidden",
+            t!("pane-mine-hidden"),
+            Undo::Note(crate::user_notes::hidden_key(&id)),
+        ));
+    }
+    if let Some(store) = SettingsStore::try_global(cx) {
+        let settings = store.read(cx).get();
+        let has = |list: &[String]| list.iter().any(|kept| kept == &id);
+        type Lists = [(
+            &'static str,
+            SharedString,
+            bool,
+            fn(&mut crate::settings::Settings, &str),
+        ); 9];
+        let lists: Lists = [
+            (
+                "guard",
+                t!("pane-mine-guard"),
+                settings.guards(&id),
+                // Back to the default, which may still ask where
+                // guests can read (#1812).
+                |s, id| {
+                    s.guarded_channels.retain(|kept| kept != id);
+                    s.unguarded_channels.retain(|kept| kept != id);
+                },
+            ),
+            (
+                "spaced",
+                t!(
+                    "pane-mine-spaced",
+                    minutes = crate::main_window::NOTIFY_SPACING_MINUTES
+                ),
+                has(&settings.notify_spaced),
+                |s, id| s.notify_spaced.retain(|kept| kept != id),
+            ),
+            (
+                "keywords",
+                t!("pane-mine-keywords"),
+                has(&settings.keywords_ignored),
+                |s, id| s.keywords_ignored.retain(|kept| kept != id),
+            ),
+            (
+                "integrations",
+                t!("pane-mine-integrations"),
+                has(&settings.integrations_hidden),
+                |s, id| s.integrations_hidden.retain(|kept| kept != id),
+            ),
+            (
+                "activity",
+                t!("pane-mine-activity"),
+                has(&settings.activity_hidden),
+                |s, id| s.activity_hidden.retain(|kept| kept != id),
+            ),
+            (
+                "changes",
+                t!("pane-mine-changes"),
+                has(&settings.changes_hidden),
+                |s, id| s.changes_hidden.retain(|kept| kept != id),
+            ),
+            (
+                "previews",
+                t!("pane-mine-previews"),
+                has(&settings.previews_collapsed_in),
+                |s, id| s.previews_collapsed_in.retain(|kept| kept != id),
+            ),
+            (
+                "note",
+                t!("pane-mine-note"),
+                has(&settings.notes_on_composer),
+                |s, id| s.notes_on_composer.retain(|kept| kept != id),
+            ),
+            (
+                "replies",
+                t!("pane-mine-replies", count = settings.reply_pins(&id).len()),
+                !settings.reply_pins(&id).is_empty(),
+                |s, id| {
+                    s.reply_pins.remove(id);
+                },
+            ),
+        ];
+        for (name, label, on, undo) in lists {
+            if on {
+                rows.push((name, label, Undo::Local(undo)));
+            }
+        }
+    }
+    rows.into_iter()
+        .map(|(name, label, undo)| match undo {
+            Undo::Note(key) => OwnChoice {
+                name,
+                label,
+                account: true,
+                undo: Rc::new(move |cx: &mut App| crate::user_notes::set(&key, "", cx)),
+            },
+            Undo::Local(undo) => {
+                let id = id.clone();
+                OwnChoice {
+                    name,
+                    label,
+                    account: false,
+                    undo: Rc::new(move |cx: &mut App| {
+                        if let Some(store) = SettingsStore::try_global(cx) {
+                            let id = id.clone();
+                            store.update(cx, |store, cx| store.update(cx, |s| undo(s, &id)));
+                        }
+                    }),
+                }
+            }
+        })
+        .collect()
+}
+
 pub struct RightPaneView {
     /// Its part in the window's chrome (`crate::chrome`).
     chrome: crate::chrome::PaneChrome,
@@ -8594,141 +8773,23 @@ impl RightPaneView {
         if crate::user_notes::sharing(cx) {
             return None;
         }
-        enum Undo {
-            Note(String),
-            Local(fn(&mut crate::settings::Settings, &str)),
-        }
-        let id = channel.id.to_string();
-        let mut rows: Vec<(&'static str, SharedString, Undo)> = Vec::new();
-        if let Some(alias) = crate::user_notes::alias(&id, cx) {
-            rows.push((
-                "alias",
-                t!("pane-mine-alias", name = alias.to_string()),
-                Undo::Note(crate::user_notes::alias_key(&id)),
-            ));
-        }
-        if let Some(tag) = crate::user_notes::tags(cx)
-            .get(&id)
-            .and_then(|tag| crate::sidebar::ColorTag::from_name(tag))
-        {
-            rows.push((
-                "tag",
-                t!("pane-mine-tag", color = tag.label().to_string()),
-                Undo::Note(crate::user_notes::tag_key(&id)),
-            ));
-        }
-        if crate::user_notes::hidden(cx).contains(&id) {
-            rows.push((
-                "hidden",
-                t!("pane-mine-hidden"),
-                Undo::Note(crate::user_notes::hidden_key(&id)),
-            ));
-        }
-        if let Some(store) = SettingsStore::try_global(cx) {
-            let settings = store.read(cx).get();
-            let has = |list: &[String]| list.iter().any(|kept| kept == &id);
-            type Lists = [(
-                &'static str,
-                SharedString,
-                bool,
-                fn(&mut crate::settings::Settings, &str),
-            ); 9];
-            let lists: Lists = [
-                (
-                    "guard",
-                    t!("pane-mine-guard"),
-                    settings.guards(&id),
-                    // Back to the default, which may still ask where
-                    // guests can read (#1812).
-                    |s, id| {
-                        s.guarded_channels.retain(|kept| kept != id);
-                        s.unguarded_channels.retain(|kept| kept != id);
-                    },
-                ),
-                (
-                    "spaced",
-                    t!(
-                        "pane-mine-spaced",
-                        minutes = crate::main_window::NOTIFY_SPACING_MINUTES
-                    ),
-                    has(&settings.notify_spaced),
-                    |s, id| s.notify_spaced.retain(|kept| kept != id),
-                ),
-                (
-                    "keywords",
-                    t!("pane-mine-keywords"),
-                    has(&settings.keywords_ignored),
-                    |s, id| s.keywords_ignored.retain(|kept| kept != id),
-                ),
-                (
-                    "integrations",
-                    t!("pane-mine-integrations"),
-                    has(&settings.integrations_hidden),
-                    |s, id| s.integrations_hidden.retain(|kept| kept != id),
-                ),
-                (
-                    "activity",
-                    t!("pane-mine-activity"),
-                    has(&settings.activity_hidden),
-                    |s, id| s.activity_hidden.retain(|kept| kept != id),
-                ),
-                (
-                    "changes",
-                    t!("pane-mine-changes"),
-                    has(&settings.changes_hidden),
-                    |s, id| s.changes_hidden.retain(|kept| kept != id),
-                ),
-                (
-                    "previews",
-                    t!("pane-mine-previews"),
-                    has(&settings.previews_collapsed_in),
-                    |s, id| s.previews_collapsed_in.retain(|kept| kept != id),
-                ),
-                (
-                    "note",
-                    t!("pane-mine-note"),
-                    has(&settings.notes_on_composer),
-                    |s, id| s.notes_on_composer.retain(|kept| kept != id),
-                ),
-                (
-                    "replies",
-                    t!("pane-mine-replies", count = settings.reply_pins(&id).len()),
-                    !settings.reply_pins(&id).is_empty(),
-                    |s, id| {
-                        s.reply_pins.remove(id);
-                    },
-                ),
-            ];
-            for (name, label, on, undo) in lists {
-                if on {
-                    rows.push((name, label, Undo::Local(undo)));
-                }
-            }
-        }
+        let rows = own_choices(&channel.id, cx);
         if rows.is_empty() {
             return None;
         }
-        type OnChange = ResetMine;
-        let mut undos: Vec<OnChange> = Vec::new();
+        let mut undos: Vec<ResetMine> = Vec::new();
         let mut items = Vec::new();
-        for (name, label, undo) in rows {
-            let (place, on_change): (SharedString, OnChange) = match undo {
-                Undo::Note(key) => (
-                    t!("pane-mine-account"),
-                    Rc::new(move |cx: &mut App| crate::user_notes::set(&key, "", cx)),
-                ),
-                Undo::Local(undo) => {
-                    let id = id.clone();
-                    (
-                        t!("pane-mine-computer"),
-                        Rc::new(move |cx: &mut App| {
-                            if let Some(store) = SettingsStore::try_global(cx) {
-                                let id = id.clone();
-                                store.update(cx, |store, cx| store.update(cx, |s| undo(s, &id)));
-                            }
-                        }),
-                    )
-                }
+        for OwnChoice {
+            name,
+            label,
+            account,
+            undo: on_change,
+        } in rows
+        {
+            let place = if account {
+                t!("pane-mine-account")
+            } else {
+                t!("pane-mine-computer")
             };
             undos.push(on_change.clone());
             items.push(
