@@ -8,3 +8,4 @@ saved-replies-too-long = Longer than { $max } characters
 saved-replies-already = Already saved
 saved-replies-pinned = For this channel
 saved-replies-pin = Pin to this channel
+saved-replies-placeholders = { "{name}" }, { "{channel}" } and { "{date}" } fill in when used

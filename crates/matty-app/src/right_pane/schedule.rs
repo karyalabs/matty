@@ -94,13 +94,17 @@ impl RightPaneView {
                 view.update(cx, |this, cx| {
                     let draft = this.composer.read(cx).value(cx);
                     let composer = this.composer.downgrade();
-                    let channel = match this.content.as_ref() {
-                        Some(RightPaneContent::Thread(thread)) => thread.channel_id.to_string(),
-                        _ => String::new(),
+                    let place = match this.content.as_ref() {
+                        Some(RightPaneContent::Thread(thread)) => crate::saved_replies::Place {
+                            channel: thread.channel_id.to_string(),
+                            channel_name: thread.channel_name.to_string(),
+                            person: (!thread.root.mine).then(|| thread.root.author.to_string()),
+                        },
+                        _ => Default::default(),
                     };
                     let items = crate::saved_replies::menu_items(
                         &draft,
-                        &channel,
+                        &place,
                         move |text, window, cx| {
                             composer
                                 .update(cx, |composer, cx| {

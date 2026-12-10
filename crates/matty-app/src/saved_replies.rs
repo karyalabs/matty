@@ -288,27 +288,67 @@ pub fn composer_button(
     )
 }
 
-/// The saved replies menu for a composer holding `draft` in `channel`:
+/// Where a reply goes, for its placeholders (#1708): the channel's id
+/// and name, and the person it is written to, if there is one (the other
+/// side of a direct message, or a thread's author).
+#[derive(Clone, Debug, Default)]
+pub struct Place {
+    pub channel: String,
+    pub channel_name: String,
+    pub person: Option<String>,
+}
+
+/// `text` with `{name}`, `{channel}` and `{date}` filled in from `place`
+/// and `date`. A placeholder with nothing to fill it, and any other
+/// braces, stay as typed.
+pub fn fill(text: &str, place: &Place, date: &str) -> String {
+    let mut text = text.replace("{date}", date);
+    if !place.channel_name.is_empty() {
+        text = text.replace("{channel}", &place.channel_name);
+    }
+    if let Some(person) = place.person.as_deref().filter(|person| !person.is_empty()) {
+        text = text.replace("{name}", person);
+    }
+    text
+}
+
+/// Today's date as the user's language writes it.
+fn today_text(cx: &App) -> String {
+    let now = crate::clock::now();
+    let day = crate::ui::calendar::CalendarDate::new(
+        now.year() as i32,
+        now.month() as u8,
+        now.day() as u8,
+    )
+    .unwrap_or_else(crate::ui::calendar::CalendarDate::today_utc);
+    crate::ui::theme::locale::text(cx, day.long_text()).to_string()
+}
+
+/// The saved replies menu for a composer holding `draft` in `place`:
 /// the replies pinned to the channel, then the rest, which `insert`
 /// puts at the cursor; saving the draft as a reply; pinning one to the
 /// channel; and deleting one.
 pub fn menu_items(
     draft: &str,
-    channel: &str,
+    place: &Place,
     insert: impl Fn(SharedString, &mut Window, &mut App) + Clone + 'static,
     cx: &App,
 ) -> Vec<MenuItem> {
     let replies = replies(cx);
+    let channel = place.channel.as_str();
     let pins = pinned(channel, &replies, cx);
     let (first, rest) = ordered(&replies, &pins);
     let mut items = Vec::new();
     let entry = |reply: &Reply| {
-        let (insert, text) = (insert.clone(), reply.text.clone());
+        let (insert, text, place) = (insert.clone(), reply.text.clone(), place.clone());
         MenuItem::new(
             gpui_kit::ElementId::Name(format!("saved-replies.{}", reply.slot).into()),
             reply.title(),
         )
-        .on_click(move |_, window, cx| insert(text.clone(), window, cx))
+        .on_click(move |_, window, cx| {
+            let text = fill(&text, &place, &today_text(cx));
+            insert(text.into(), window, cx)
+        })
     };
     if !first.is_empty() {
         items.push(MenuItem::label(
@@ -344,9 +384,8 @@ pub fn menu_items(
     let mut save = MenuItem::new("saved-replies.save", t!("saved-replies-save"))
         .icon(LucideIcon::Plus)
         .disabled(!can_save(&draft, cx));
-    if let Some(why_not) = why_not {
-        save = save.description(why_not);
-    }
+    // The placeholders are only worth a mention while saving is possible.
+    save = save.description(why_not.unwrap_or_else(|| t!("saved-replies-placeholders")));
     items.push(save.on_click(move |_, _, cx| add(&draft, cx)));
     if !replies.is_empty() && !channel.is_empty() {
         items.push(
@@ -406,6 +445,26 @@ mod tests {
             slot,
             text: text.to_string().into(),
         }
+    }
+
+    #[test]
+    fn placeholders_fill_only_what_is_known() {
+        let dm = Place {
+            channel: "c1".into(),
+            channel_name: "Town Square".into(),
+            person: Some("Grace Hopper".into()),
+        };
+        assert_eq!(
+            fill(
+                "Hi {name}, re {channel} on {date}: {\"a\": 1} {nme}",
+                &dm,
+                "Dec 10"
+            ),
+            "Hi Grace Hopper, re Town Square on Dec 10: {\"a\": 1} {nme}"
+        );
+        // No addressee: {name} stays for the user to fill.
+        let channel = Place { person: None, ..dm };
+        assert_eq!(fill("Hi {name}", &channel, "Dec 10"), "Hi {name}");
     }
 
     #[test]
