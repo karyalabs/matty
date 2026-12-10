@@ -493,6 +493,35 @@ pub fn menu_items(
     // The placeholders are only worth a mention while saving is possible.
     save = save.description(why_not.unwrap_or_else(|| t!("saved-replies-placeholders")));
     items.push(save.on_click(move |_, _, cx| add(&draft, cx)));
+    // The user's own links for this channel (#1728), as titled links.
+    let links = if channel.is_empty() {
+        Vec::new()
+    } else {
+        crate::user_notes::my_links(channel, cx)
+    };
+    if !links.is_empty() {
+        items.push(
+            MenuItem::submenu(
+                "saved-replies.my-links",
+                t!("saved-replies-my-links"),
+                links
+                    .into_iter()
+                    .enumerate()
+                    .map(|(at, (label, url))| {
+                        let insert = insert.clone();
+                        let link = crate::channel::titled_link(&label, &url);
+                        MenuItem::new(
+                            gpui_kit::ElementId::Name(format!("saved-replies.my-link.{at}").into()),
+                            label,
+                        )
+                        .description(url)
+                        .on_click(move |_, window, cx| insert(link.clone().into(), window, cx))
+                    })
+                    .collect::<Vec<_>>(),
+            )
+            .icon(LucideIcon::Link),
+        );
+    }
     if !replies.is_empty() && !channel.is_empty() {
         items.push(
             MenuItem::submenu(
