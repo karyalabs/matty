@@ -2467,7 +2467,8 @@ impl MainWindow {
         // Quiet hours pause every server; the shown one's Do not disturb
         // covers its own.
         let paused = self.live.is_some() && self.holding_notifications(cx)
-            || self.settings.read(cx).get().quiet_hours.holds_now();
+            || self.settings.read(cx).get().quiet_hours.holds_now()
+            || self.sharing_holds(cx);
         let server = self.shown_server(cx);
         let mut tally = std::mem::take(&mut self.paused);
         let summary = tally.look(paused, &server, |held| self.still_unread(held, &server, cx));
@@ -8308,7 +8309,14 @@ impl MainWindow {
     pub(super) fn toggle_screen_sharing(&mut self, cx: &mut Context<Self>) {
         let on = !crate::user_notes::sharing(cx);
         crate::user_notes::set_sharing(on, cx);
+        // Starts holding notifications, or sums up what it held (#1813).
+        self.look_paused(cx);
         cx.notify();
+    }
+
+    /// Whether screen sharing mode is holding notifications (#1813).
+    fn sharing_holds(&self, cx: &gpui_kit::App) -> bool {
+        crate::user_notes::sharing(cx) && self.settings.read(cx).get().sharing_quiet
     }
 
     /// The strip that says screen sharing mode is on, with Stop (#1686).
@@ -8337,12 +8345,11 @@ impl MainWindow {
                         .size(scaled(&theme, metrics::ICON_SMALL))
                         .text_color(theme.colors.muted_foreground),
                 )
-                .child(
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .child(crate::t!("sharing-banner")),
-                )
+                .child(div().min_w_0().truncate().child(if self.sharing_holds(cx) {
+                    crate::t!("sharing-banner-held")
+                } else {
+                    crate::t!("sharing-banner")
+                }))
                 .child(
                     Button::new("sharing-banner.stop")
                         .variant(ButtonVariant::Outline)
@@ -9318,6 +9325,18 @@ impl MainWindow {
                 }
                 self.last_notified
                     .insert(notification.channel_id.clone(), now);
+            }
+            // Nothing pops up over a shared screen (#1813); the summary
+            // counts it when sharing ends.
+            if self.sharing_holds(cx) {
+                let server = self.shown_server(cx);
+                self.paused.hold(crate::paused_summary::shown(
+                    arrival,
+                    &notification,
+                    &server,
+                ));
+                self.remember_notification(&notification);
+                return;
             }
             notification.image = crate::avatars::notification_file(&arrival.event.author_id, cx);
             self.notifier.show(&notification);

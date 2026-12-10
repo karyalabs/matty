@@ -781,6 +781,9 @@ pub struct Settings {
     /// One notification sums up what arrived while the computer sat idle
     /// half an hour or more, when the user is back (#1795).
     pub away_summary: bool,
+    /// Screen sharing mode holds notifications back, summed up when it
+    /// ends (#1813).
+    pub sharing_quiet: bool,
     /// Notifications quote the message; off, they say only who wrote
     /// and where, for sharing a screen (#1600).
     pub notification_text: bool,
@@ -1053,6 +1056,7 @@ impl Default for Settings {
             secret_check: true,
             paused_summary: true,
             away_summary: true,
+            sharing_quiet: true,
             notification_text: true,
             send_typing: true,
             check_spelling: true,
