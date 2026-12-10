@@ -90,6 +90,16 @@ impl MentionKeys {
                 .any(|group| has_word(message, &format!("@{group}")))
     }
 
+    /// Whether `message` names the user (`@username`, their first name
+    /// or one of their groups), leaving out their keywords.
+    pub fn named(&self, message: &str) -> bool {
+        Self {
+            keywords: Vec::new(),
+            ..self.clone()
+        }
+        .mentioned(message)
+    }
+
     /// Whether `message` uses `@channel`, `@all` or `@here` and the user
     /// takes those.
     pub fn channel_mentioned(&self, message: &str) -> bool {

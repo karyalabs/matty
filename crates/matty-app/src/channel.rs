@@ -7522,9 +7522,14 @@ impl ChannelView {
         let Some(model) = self.model.as_ref() else {
             return;
         };
-        let (name, muted, prefs) = (model.name.clone(), model.muted, model.notifications);
+        let (name, id, muted, prefs) = (
+            model.name.clone(),
+            model.id.clone(),
+            model.muted,
+            model.notifications,
+        );
         self.notifications
-            .update(cx, |view, cx| view.open(name, muted, prefs, window, cx));
+            .update(cx, |view, cx| view.open(name, id, muted, prefs, window, cx));
     }
 
     fn notifications_dialog(

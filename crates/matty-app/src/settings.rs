@@ -632,6 +632,9 @@ pub struct Settings {
     /// Channels where a message waits for "Send here?" before it goes,
     /// by channel id (#1669).
     pub guarded_channels: Vec<String>,
+    /// Channels where the user's keywords don't notify, by channel id
+    /// (#1672).
+    pub keywords_ignored: Vec<String>,
     /// Threads whose "Waiting on" line the user put away, by root id,
     /// oldest first, at most [`WAITING_DISMISSED`] (#1619). An edit that
     /// names new people does not bring the line back: the user said the
@@ -748,6 +751,7 @@ impl Default for Settings {
             pinned_searches: Vec::new(),
             hidden_posts: Vec::new(),
             guarded_channels: Vec::new(),
+            keywords_ignored: Vec::new(),
             waiting_dismissed: Vec::new(),
             emoji_usage: Vec::new(),
             skin_tone: None,
@@ -853,6 +857,14 @@ impl Settings {
         }
     }
 
+    /// Keywords stop notifying in `channel_id`, or notify there again.
+    pub fn ignore_keywords(&mut self, channel_id: &str, ignore: bool) {
+        self.keywords_ignored.retain(|id| id != channel_id);
+        if ignore {
+            self.keywords_ignored.push(channel_id.to_owned());
+        }
+    }
+
     /// Puts `query` first among the recent searches, once, ignoring case.
     pub fn remember_search(&mut self, query: &str) {
         let query = query.trim();
@@ -944,6 +956,7 @@ impl Settings {
         self.pinned_searches = from.pinned_searches.clone();
         self.hidden_posts = from.hidden_posts.clone();
         self.guarded_channels = from.guarded_channels.clone();
+        self.keywords_ignored = from.keywords_ignored.clone();
         self.waiting_dismissed = from.waiting_dismissed.clone();
         self.preview_choices = from.preview_choices.clone();
         self.emoji_usage = from.emoji_usage.clone();

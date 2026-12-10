@@ -184,6 +184,9 @@ pub struct AppState {
     /// Bots and webhooks notify only when they name the user or write to
     /// them directly.
     pub quiet_bots: bool,
+    /// Channels where the user's keywords don't notify (#1672); naming
+    /// them still does.
+    pub keywords_ignored: Vec<String>,
 }
 
 /// A notification to show, laid out as the official Mattermost apps do:
@@ -247,9 +250,15 @@ pub fn decide(
         }
     }
     let direct = event.channel_kind == ChannelKind::Direct;
-    let mentioned = event.server_mentioned
-        || user.keys.mentioned(&event.message)
-        || (!channel.ignore_channel_mentions && user.keys.channel_mentioned(&event.message));
+    // The server counts keywords in its mentions, so where they are
+    // ignored only Matty's own reading of the message says who is named.
+    let keywords_ignored = app.keywords_ignored.contains(&event.channel_id);
+    let mentioned = if keywords_ignored {
+        user.keys.named(&event.message)
+    } else {
+        event.server_mentioned || user.keys.mentioned(&event.message)
+    } || (!channel.ignore_channel_mentions
+        && user.keys.channel_mentioned(&event.message));
     let mention = direct || mentioned;
     // A bot's @channel or "all" level is noise; naming the user is not.
     if app.quiet_bots
@@ -780,6 +789,35 @@ mod tests {
                     ..event("build finished @channel")
                 },
                 ..case("bot channel mention, quiet off", true)
+            },
+            // Keywords ignored in one channel: naming the user still
+            // notifies, and so does the keyword elsewhere.
+            Case {
+                event: Event {
+                    server_mentioned: true,
+                    ..event("deploy is done")
+                },
+                app: AppState {
+                    keywords_ignored: vec!["town".into()],
+                    ..app()
+                },
+                ..case("keyword in a channel that ignores keywords", false)
+            },
+            Case {
+                event: event("deploy is done, @arya"),
+                app: AppState {
+                    keywords_ignored: vec!["town".into()],
+                    ..app()
+                },
+                ..case("named in a channel that ignores keywords", true)
+            },
+            Case {
+                event: event("deploy is done"),
+                app: AppState {
+                    keywords_ignored: vec!["other".into()],
+                    ..app()
+                },
+                ..case("keyword where another channel ignores them", true)
             },
             // Webhooks, silent and forced posts.
             Case {
