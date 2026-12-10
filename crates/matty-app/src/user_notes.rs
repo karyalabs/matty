@@ -75,6 +75,9 @@ pub fn alias(channel_id: &str, cx: &App) -> Option<SharedString> {
 
 /// Every row's own name, by channel id.
 pub fn aliases(cx: &App) -> HashMap<String, SharedString> {
+    if sharing(cx) {
+        return HashMap::new();
+    }
     cx.try_global::<UserNotes>()
         .map_or_else(HashMap::new, |notes| {
             notes
@@ -322,7 +325,41 @@ pub fn load(preferences: &[Preference], cx: &mut App) {
 
 /// The note about `user_id`, if there is one.
 pub fn note(user_id: &str, cx: &App) -> Option<String> {
+    // While sharing the screen, notes and own names stay out of sight.
+    if sharing(cx) && private(user_id) {
+        return None;
+    }
     cx.try_global::<UserNotes>()?.notes.get(user_id).cloned()
+}
+
+/// Whether the note under `key` is the user's own, kept from view while
+/// sharing the screen. Links and other plain lists stay.
+fn private(key: &str) -> bool {
+    matches!(
+        split(key).0,
+        Kind::Person | Kind::Channel | Kind::Saved | Kind::Alias
+    )
+}
+
+/// Screen sharing mode (#1686): on while the window shows nothing the
+/// user keeps to themselves. Held in memory only, so a restart ends it.
+#[derive(Clone, Copy, Default)]
+pub struct ScreenSharing(pub bool);
+
+impl Global for ScreenSharing {}
+
+/// Whether screen sharing mode is on.
+pub fn sharing(cx: &App) -> bool {
+    cx.try_global::<ScreenSharing>().is_some_and(|mode| mode.0)
+}
+
+/// Turns screen sharing mode on or off, and has every view that shows
+/// notes or own names draw again.
+pub fn set_sharing(on: bool, cx: &mut App) {
+    cx.set_global(ScreenSharing(on));
+    if let Some(notes) = cx.try_global::<UserNotes>().cloned() {
+        cx.set_global(notes);
+    }
 }
 
 /// Whether notes can change here: a window is signed in.
@@ -582,5 +619,14 @@ mod tests {
             from_preferences(&[on_saved])[&saved_key("p1")],
             "Reply after the review"
         );
+    }
+
+    #[test]
+    fn sharing_hides_notes_and_own_names_only() {
+        assert!(private("ada"));
+        assert!(private(&channel_key("c1")));
+        assert!(private(&saved_key("p1")));
+        assert!(private(&alias_key("c1")));
+        assert!(!private(&links_key("c1")));
     }
 }
