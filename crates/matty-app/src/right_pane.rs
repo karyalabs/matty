@@ -1045,6 +1045,98 @@ impl RightPaneView {
     }
 }
 
+impl RightPaneView {
+    /// The hover toolbar with the buttons picked in Settings (#1663, #1674), as
+    /// in the channel; Reply is left out, the thread being open.
+    fn hover_actions(
+        view: &gpui_kit::WeakEntity<Self>,
+        post: &Post,
+        cx: &mut App,
+    ) -> gpui_kit::AnyElement {
+        let id = post.id.clone();
+        let buttons = SettingsStore::try_global(cx)
+            .map(|store| store.read(cx).get().hover_buttons)
+            .unwrap_or_default();
+        let emit = |part: &str, icon: LucideIcon, label: SharedString, event: RightPaneEvent| {
+            post_row::extra_action(
+                view,
+                &id,
+                part,
+                icon,
+                label,
+                move |_, _, cx| cx.emit(event.clone()),
+                cx,
+            )
+        };
+        let mut extra = Vec::new();
+        if post.status == PostStatus::Sent {
+            if buttons.forward {
+                extra.push(emit(
+                    "forward",
+                    LucideIcon::Forward,
+                    t!("chan-forward"),
+                    RightPaneEvent::Forward(id.clone()),
+                ));
+            }
+            if buttons.copy_link {
+                extra.push(emit(
+                    "copy-link",
+                    LucideIcon::Link,
+                    t!("chan-copy-link"),
+                    RightPaneEvent::CopyLink(id.clone()),
+                ));
+            }
+            if buttons.mark_unread {
+                extra.push(emit(
+                    "unread",
+                    LucideIcon::MailOpen,
+                    t!("chan-mark-unread"),
+                    RightPaneEvent::MarkUnread(id.clone()),
+                ));
+            }
+            if buttons.pin {
+                extra.push(emit(
+                    "pin",
+                    if post.pinned {
+                        LucideIcon::PinOff
+                    } else {
+                        LucideIcon::Pin
+                    },
+                    if post.pinned {
+                        t!("chan-unpin")
+                    } else {
+                        t!("chan-pin")
+                    },
+                    RightPaneEvent::SetPinned {
+                        post: id.clone(),
+                        pinned: !post.pinned,
+                    },
+                ));
+            }
+            if buttons.save {
+                extra.push(emit(
+                    "save",
+                    if post.saved {
+                        LucideIcon::BookmarkCheck
+                    } else {
+                        LucideIcon::Bookmark
+                    },
+                    if post.saved {
+                        t!("chan-unsave")
+                    } else {
+                        t!("chan-save")
+                    },
+                    RightPaneEvent::SetSaved {
+                        post: id.clone(),
+                        saved: !post.saved,
+                    },
+                ));
+            }
+        }
+        post_row::hover_actions(view, post, extra, cx)
+    }
+}
+
 impl PostHost for RightPaneView {
     const PREFIX: &'static str = "thread";
 
@@ -5104,7 +5196,7 @@ impl RightPaneView {
         // No toolbar while picking messages: a click picks (#1617).
         .when(in_thread && !picking, |row| {
             let (view, post) = (view.clone(), post.clone());
-            row.actions_with(move |_, cx| post_row::hover_actions(&view, &post, Vec::new(), cx))
+            row.actions_with(move |_, cx| Self::hover_actions(&view, &post, cx))
         })
         // Alt+click marks the message unread, as in the channel (#1004);
         // while picking messages, a click picks (#1617).

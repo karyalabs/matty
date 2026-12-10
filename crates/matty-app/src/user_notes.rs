@@ -115,6 +115,34 @@ pub fn tags(cx: &App) -> HashMap<String, String> {
         })
 }
 
+/// The preference category that holds the channels hidden from the
+/// sidebar (#1676), by channel id.
+pub const HIDDEN_CATEGORY: &str = "matty_hidden_channels";
+
+/// How a hidden row is keyed among the notes.
+const HIDDEN_PREFIX: &str = "hidden:";
+
+/// The key that hides the channel `channel_id` from the sidebar: set it
+/// to [`HIDDEN`] to hide, to "" to show.
+pub fn hidden_key(channel_id: &str) -> String {
+    format!("{HIDDEN_PREFIX}{channel_id}")
+}
+
+/// The value a hidden row's key holds.
+pub const HIDDEN: &str = "1";
+
+/// The channels hidden from the sidebar, by id.
+pub fn hidden(cx: &App) -> std::collections::HashSet<String> {
+    cx.try_global::<UserNotes>()
+        .map_or_else(Default::default, |notes| {
+            notes
+                .notes
+                .keys()
+                .filter_map(|key| key.strip_prefix(HIDDEN_PREFIX).map(str::to_string))
+                .collect()
+        })
+}
+
 /// What a note is about, from its key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
@@ -123,24 +151,26 @@ enum Kind {
     Saved,
     Alias,
     Tag,
+    Hidden,
 }
 
 impl Kind {
     fn max(self) -> usize {
         match self {
             Kind::Alias => ALIAS_MAX,
-            Kind::Tag => 16,
+            Kind::Tag | Kind::Hidden => 16,
             _ => NOTE_MAX,
         }
     }
 }
 
 /// Each kind's key prefix and preference category.
-const KINDS: [(Kind, &str, &str); 5] = [
+const KINDS: [(Kind, &str, &str); 6] = [
     (Kind::Channel, CHANNEL_PREFIX, CHANNEL_CATEGORY),
     (Kind::Saved, SAVED_PREFIX, SAVED_CATEGORY),
     (Kind::Alias, ALIAS_PREFIX, ALIAS_CATEGORY),
     (Kind::Tag, TAG_PREFIX, TAG_CATEGORY),
+    (Kind::Hidden, HIDDEN_PREFIX, HIDDEN_CATEGORY),
     (Kind::Person, "", CATEGORY),
 ];
 
@@ -333,7 +363,7 @@ impl NoteEditor {
             Kind::Channel => t!("note-placeholder-channel"),
             Kind::Saved => t!("note-placeholder-saved"),
             Kind::Alias => SharedString::from(name.to_string()),
-            Kind::Person | Kind::Tag => t!("note-placeholder"),
+            Kind::Person | Kind::Tag | Kind::Hidden => t!("note-placeholder"),
         };
         self.person = Some((user_id, name));
         self.input.update(cx, |input, cx| {
@@ -385,7 +415,7 @@ impl Render for NoteEditor {
                 Kind::Channel => t!("note-title-channel", name = name),
                 Kind::Saved => t!("note-title-saved", name = name),
                 Kind::Alias => t!("note-title-alias", name = name),
-                Kind::Person | Kind::Tag => t!("note-title", name = name),
+                Kind::Person | Kind::Tag | Kind::Hidden => t!("note-title", name = name),
             }))
             .child(
                 dialog_description("note.description", cx).child(if kind == Kind::Alias {

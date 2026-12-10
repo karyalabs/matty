@@ -24,6 +24,7 @@ use crate::ui::{
     menu::{Menu, MenuItem, MenuState},
     spinner::Spinner,
     theme::UiTheme,
+    toggle::{Toggle, ToggleSize},
     toggle_group::{ToggleGroup, ToggleGroupItem},
 };
 
@@ -132,6 +133,13 @@ pub struct ThreadsView {
     model: ThreadsModel,
     selected: Option<SharedString>,
     unread_only: bool,
+    /// Only threads the user started (#1675).
+    mine: bool,
+    /// Only threads that mention the user: in the root, or among the
+    /// unread replies (#1675).
+    mentions: bool,
+    /// The signed-in user's id, for `mine`.
+    my_id: SharedString,
     /// The open thread, drawn by the same view as the right pane.
     detail: Entity<RightPaneView>,
     /// Where the list is scrolled, to ask for more threads near its end.
@@ -190,6 +198,9 @@ impl ThreadsView {
             model: ThreadsModel::default(),
             selected: None,
             unread_only: false,
+            mine: false,
+            mentions: false,
+            my_id: SharedString::default(),
             detail,
             scroll: gpui_kit::ScrollHandle::new(),
             loading_more: false,
@@ -373,6 +384,49 @@ impl ThreadsView {
         self.filter.read(cx).value().trim().to_lowercase()
     }
 
+    /// Who is signed in, for Mine.
+    pub fn set_my_id(&mut self, id: SharedString) {
+        self.my_id = id;
+    }
+
+    /// Whether `row` passes the Mine and Mentions switches.
+    fn narrows_to(&self, row: &ThreadRow) -> bool {
+        (!self.mine || row.thread.root.author_id == self.my_id)
+            && (!self.mentions || row.summary.unread_mentions > 0 || row.thread.root.mentions_me)
+    }
+
+    /// One of the switches beside the filter field.
+    fn narrow_toggle(
+        &self,
+        id: &'static str,
+        text: SharedString,
+        label: SharedString,
+        on: bool,
+        set: fn(&mut Self, bool),
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        use crate::ui::tooltip::AnchoredTooltip as _;
+        let theme = UiTheme::read(cx).clone();
+        let tip = label.clone();
+        let view = cx.entity().downgrade();
+        Toggle::new(id)
+            .size(ToggleSize::Sm)
+            .h(scaled(&theme, 30.))
+            .px(theme.space(2.5))
+            .aria_label(label)
+            .pressed(on)
+            .when(on, |toggle| toggle.bg(theme.colors.accent))
+            .on_change(move |&pressed, _, cx| {
+                view.update(cx, |this, cx| {
+                    set(this, pressed);
+                    cx.notify();
+                })
+                .ok();
+            })
+            .child(text)
+            .anchored_tooltip(move |_, cx| crate::ui::tooltip::text_tooltip(tip.clone(), cx))
+    }
+
     /// The filter field under the header, with a button that clears it.
     fn filter_row(&self, filtering: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
@@ -423,7 +477,26 @@ impl ThreadsView {
             .py(theme.space(2.))
             .border_b(style::hairline())
             .border_color(theme.colors.border)
-            .child(field)
+            .flex()
+            .items_center()
+            .gap(theme.space(1.))
+            .child(div().flex_1().min_w_0().child(field))
+            .child(self.narrow_toggle(
+                "threads.filter.mine",
+                t!("threads-filter-mine"),
+                t!("threads-filter-mine-label"),
+                self.mine,
+                |this, on| this.mine = on,
+                cx,
+            ))
+            .child(self.narrow_toggle(
+                "threads.filter.mentions",
+                t!("threads-filter-mentions"),
+                t!("threads-filter-mentions-label"),
+                self.mentions,
+                |this, on| this.mentions = on,
+                cx,
+            ))
     }
 
     /// Under a filtered list: the filter sees only the threads loaded so
@@ -1220,7 +1293,14 @@ impl ThreadsView {
     }
 
     fn empty(&self, cx: &App) -> impl IntoElement + use<> {
-        let (title, description) = if self.unread_only {
+        let (title, description) = if self.mentions {
+            (
+                t!("threads-empty-mentions"),
+                t!("threads-empty-mentions-hint"),
+            )
+        } else if self.mine {
+            (t!("threads-empty-mine"), t!("threads-empty-mine-hint"))
+        } else if self.unread_only {
             (t!("threads-empty-unread"), t!("threads-empty-unread-hint"))
         } else {
             (t!("threads-empty"), t!("threads-empty-hint"))
@@ -1393,6 +1473,7 @@ impl Render for ThreadsView {
         let theme = UiTheme::read(cx).clone();
         let query = self.query(cx);
         let filtering = !query.is_empty();
+        let narrowed = self.mine || self.mentions;
         let now_ms = jiff::Timestamp::now().as_millisecond();
         self.wake_for_snoozes(now_ms, cx);
         let mut snoozed = 0;
@@ -1402,6 +1483,7 @@ impl Render for ThreadsView {
             .iter()
             .zip(&self.haystacks)
             .filter(|(row, _)| !self.unread_only || row.summary.unread())
+            .filter(|(row, _)| self.narrows_to(row))
             .filter(|(_, haystack)| matches_filter(haystack, &query))
             // A filter finds snoozed threads too, as it is a search.
             .filter(|(row, _)| {
@@ -1431,40 +1513,42 @@ impl Render for ThreadsView {
                 crate::chrome::frame("threads.header", self.chrome, header, window, cx)
             })
             .child(self.filter_row(filtering, cx))
-            .child(if rows.is_empty() && !filtering && snoozed == 0 {
-                self.empty(cx).into_any_element()
-            } else if filtering {
-                div()
-                    .id("threads.list")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.scroll)
-                    .py(theme.space(2.))
-                    .flex()
-                    .flex_col()
-                    .gap(theme.space(0.5))
-                    .children(rows.iter().map(|row| self.row(row, cx)))
-                    .children(self.filtered_end(rows.len(), cx))
-                    .into_any_element()
-            } else {
-                div()
-                    .id("threads.list")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.scroll)
-                    .py(theme.space(2.))
-                    .flex()
-                    .flex_col()
-                    .gap(theme.space(0.5))
-                    .children(snoozed_row)
-                    .children(self.quiet_row(cx))
-                    .children(rows.iter().map(|row| self.row(row, cx)))
-                    .children(self.more_row(cx))
-                    .children(self.end_row(cx))
-                    .into_any_element()
-            });
+            .child(
+                if rows.is_empty() && !filtering && snoozed == 0 && !(narrowed && self.model.more) {
+                    self.empty(cx).into_any_element()
+                } else if filtering || narrowed {
+                    div()
+                        .id("threads.list")
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .track_scroll(&self.scroll)
+                        .py(theme.space(2.))
+                        .flex()
+                        .flex_col()
+                        .gap(theme.space(0.5))
+                        .children(rows.iter().map(|row| self.row(row, cx)))
+                        .children(self.filtered_end(rows.len(), cx))
+                        .into_any_element()
+                } else {
+                    div()
+                        .id("threads.list")
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .track_scroll(&self.scroll)
+                        .py(theme.space(2.))
+                        .flex()
+                        .flex_col()
+                        .gap(theme.space(0.5))
+                        .children(snoozed_row)
+                        .children(self.quiet_row(cx))
+                        .children(rows.iter().map(|row| self.row(row, cx)))
+                        .children(self.more_row(cx))
+                        .children(self.end_row(cx))
+                        .into_any_element()
+                },
+            );
         div()
             .size_full()
             .min_w_0()

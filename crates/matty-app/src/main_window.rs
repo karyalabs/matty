@@ -4391,8 +4391,15 @@ impl MainWindow {
         }
         if let Some(model) = update.threads {
             let (unread, mentions) = (model.unread(), model.mentions());
-            self.threads
-                .update(cx, |view, cx| view.set_model(model, cx));
+            let my_id: SharedString = self
+                .live
+                .as_ref()
+                .map(|live| live.my_id().to_string().into())
+                .unwrap_or_default();
+            self.threads.update(cx, |view, cx| {
+                view.set_my_id(my_id);
+                view.set_model(model, cx)
+            });
             self.sidebar.update(cx, |sidebar, cx| {
                 let mut model = sidebar.model().clone();
                 model.unread_threads = unread;

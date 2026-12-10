@@ -6904,7 +6904,7 @@ fn cached_link(db: &Db, query: &crate::LinkQuery) -> Result<Option<crate::LinkAn
 /// `STATUS_INTERVAL`.
 const STATUS_POLL: std::time::Duration = std::time::Duration::from_secs(60);
 
-const ACCOUNT_CATEGORIES: [&str; 21] = [
+const ACCOUNT_CATEGORIES: [&str; 22] = [
     "display_settings",
     "notifications",
     "advanced_settings",
@@ -6926,6 +6926,7 @@ const ACCOUNT_CATEGORIES: [&str; 21] = [
     "matty_mention_done",
     "matty_thread_snooze",
     "matty_thread_pin",
+    "matty_hidden_channels",
 ];
 
 /// The user's display and advanced settings and themes, for
