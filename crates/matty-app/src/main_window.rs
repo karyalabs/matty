@@ -5101,6 +5101,10 @@ impl MainWindow {
                 view.set_history(at_start, at_end, failed, cx)
             });
         }
+        if let Some(name) = update.renamed {
+            self.channel
+                .update(cx, |view, cx| view.rename(name, window, cx));
+        }
         if let Some(details) = update.details {
             self.channel.update(cx, |view, cx| {
                 view.set_details(details, cx);
