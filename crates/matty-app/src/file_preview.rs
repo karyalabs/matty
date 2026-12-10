@@ -206,6 +206,69 @@ pub(crate) fn table(text: &str, delimiter: char) -> Option<Table> {
     })
 }
 
+/// `text` laid out with two-space indents when it is valid JSON (#1797);
+/// `None` otherwise, or when it is laid out that way already. Keys keep
+/// their order and numbers their spelling: only the space between tokens
+/// changes.
+fn pretty_json(text: &str) -> Option<String> {
+    serde_json::from_str::<serde::de::IgnoredAny>(text).ok()?;
+    let mut out = String::with_capacity(text.len() * 2);
+    let mut depth = 0usize;
+    let mut in_string = false;
+    let mut escaped = false;
+    let newline = |out: &mut String, depth: usize| {
+        out.push('\n');
+        out.push_str(&"  ".repeat(depth));
+    };
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if in_string {
+            out.push(c);
+            match (escaped, c) {
+                (true, _) => escaped = false,
+                (false, '\\') => escaped = true,
+                (false, '"') => in_string = false,
+                _ => {}
+            }
+            continue;
+        }
+        match c {
+            '"' => {
+                in_string = true;
+                out.push(c);
+            }
+            '{' | '[' => {
+                // An empty object or array stays on one line.
+                while chars.peek().is_some_and(|next| next.is_whitespace()) {
+                    chars.next();
+                }
+                if chars.peek().is_some_and(|next| matches!(next, '}' | ']')) {
+                    out.push(c);
+                } else {
+                    out.push(c);
+                    depth += 1;
+                    newline(&mut out, depth);
+                }
+            }
+            '}' | ']' => {
+                if !matches!(out.chars().last(), Some('{' | '[')) {
+                    depth = depth.saturating_sub(1);
+                    newline(&mut out, depth);
+                }
+                out.push(c);
+            }
+            ',' => {
+                out.push(c);
+                newline(&mut out, depth);
+            }
+            ':' => out.push_str(": "),
+            c if c.is_whitespace() => {}
+            c => out.push(c),
+        }
+    }
+    (out.trim() != text.trim()).then_some(out)
+}
+
 /// The Markdown that shows `text` as one fenced block, with a fence longer
 /// than any run of backticks in it, and whether it was cut short.
 fn fenced(text: &str, language: &str) -> (String, bool) {
@@ -226,6 +289,9 @@ pub struct FilePreviewView {
     rendered: Option<SharedString>,
     /// `rendered` is a spreadsheet's table (#1508), not Markdown.
     table: bool,
+    /// `rendered` is the JSON laid out (#1797), a code block with its
+    /// own copy button.
+    json: bool,
     /// The table left rows out after this many.
     rows_cut: Option<usize>,
     /// The table left columns out.
@@ -257,6 +323,7 @@ impl FilePreviewView {
             source: SharedString::default(),
             rendered: None,
             table: false,
+            json: false,
             rows_cut: None,
             columns_cut: false,
             table_width: None,
@@ -304,9 +371,15 @@ impl FilePreviewView {
                 .map(|chars| (*chars).max(1) as f32 * 8.5 + 30.)
                 .sum::<f32>())
         });
-        self.rendered = match table {
-            Some(table) => Some(table.markdown.into()),
-            None => (language == "markdown").then(|| {
+        // A preview cut short isn't whole JSON, so it stays as sent.
+        let pretty = (language == "json" && !cut)
+            .then(|| pretty_json(text))
+            .flatten();
+        self.json = pretty.is_some();
+        self.rendered = match (table, pretty) {
+            (Some(table), _) => Some(table.markdown.into()),
+            (None, Some(pretty)) => Some(fenced(&pretty, "json").0.into()),
+            (None, None) => (language == "markdown").then(|| {
                 let lines: Vec<&str> = text.lines().take(MAX_LINES).collect();
                 lines.join("\n").into()
             }),
@@ -346,6 +419,8 @@ impl Render for FilePreviewView {
             ToggleGroup::new("file-preview.view")
                 .aria_label(if self.table {
                     t!("file-preview-table-view")
+                } else if self.json {
+                    t!("file-preview-json-view")
                 } else {
                     t!("file-preview-view")
                 })
@@ -356,12 +431,20 @@ impl Render for FilePreviewView {
                     "preview"
                 })])
                 .item(
-                    ToggleGroupItem::new("file-preview.view.code", "code")
-                        .child(t!("file-preview-code")),
+                    ToggleGroupItem::new("file-preview.view.code", "code").child(if self.json {
+                        t!("file-preview-json-as-sent")
+                    } else {
+                        t!("file-preview-code")
+                    }),
                 )
                 .item(
-                    ToggleGroupItem::new("file-preview.view.preview", "preview")
-                        .child(t!("file-preview-rendered")),
+                    ToggleGroupItem::new("file-preview.view.preview", "preview").child(
+                        if self.json {
+                            t!("file-preview-json-formatted")
+                        } else {
+                            t!("file-preview-rendered")
+                        },
+                    ),
                 )
                 .on_change(move |next, _, cx| {
                     let Some(value) = next.first() else {
@@ -435,7 +518,7 @@ impl Render for FilePreviewView {
                     .child(div().flex_1())
                     // Plain text and code show a code block, which has
                     // its own copy button.
-                    .when(self.rendered.is_some() && !self.code, |row| {
+                    .when(self.rendered.is_some() && !self.code && !self.json, |row| {
                         row.child(
                             Button::new("file-preview.copy")
                                 .variant(ButtonVariant::Outline)
@@ -476,6 +559,19 @@ impl Render for FilePreviewView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn json_is_laid_out_keeping_its_order_and_strings() {
+        assert_eq!(
+            pretty_json(r#"{"b":1,"a":[1.50,{}],"s":"x, {y}: \"z\"","e":[]}"#).as_deref(),
+            Some(
+                "{\n  \"b\": 1,\n  \"a\": [\n    1.50,\n    {}\n  ],\n  \"s\": \"x, {y}: \\\"z\\\"\",\n  \"e\": []\n}"
+            )
+        );
+        assert_eq!(pretty_json("{\"a\": 1"), None, "not JSON");
+        assert_eq!(pretty_json("{\n  \"a\": 1\n}"), None, "already laid out");
+        assert_eq!(pretty_json("3"), None);
+    }
 
     #[test]
     fn code_files_have_a_language_and_others_none() {

@@ -156,7 +156,7 @@ pane-weekday-sunday = Sunday
 pane-files-empty = No files yet
 pane-files-empty-detail = Files shared in this channel show up here.
 pane-file-kind = File type
-pane-file-kind-none = No files of this type.
+pane-file-kind-none = No files match.
 pane-files-from = From { $name }
 pane-files-from-clear = Show files from anyone, not only { $name }
 pane-files-only-from = Only files from { $name }
@@ -301,7 +301,7 @@ pane-show-changes = Show changes
 pane-hide-changes = Hide changes
 pane-changes-too-long = This version is too long to compare.
 # Filtering Saved and Pinned messages (#1511).
-pane-filter-placeholder = Filter messages
+pane-filter-placeholder = Type to filter
 pane-filter-empty = No messages match
 pane-filter-empty-detail = Try other words, or clear the filter.
 pane-copy-thread = Copy thread

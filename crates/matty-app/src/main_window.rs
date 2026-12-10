@@ -6137,13 +6137,69 @@ impl MainWindow {
 
     fn leave_channel(&mut self, id: SharedString, window: &mut Window, cx: &mut Context<Self>) {
         // A note on a channel left behind would only linger (#1526).
-        crate::user_notes::set(&crate::user_notes::channel_key(&id), "", cx);
+        let note_key = crate::user_notes::channel_key(&id);
+        let note = crate::user_notes::note(&note_key, cx);
+        crate::user_notes::set(&note_key, "", cx);
         if let Some(live) = &self.live {
             live.send(matty_sync::Command::LeaveChannel {
                 channel_id: id.to_string(),
             });
         }
+        self.offer_rejoin(&id, note, cx);
         self.drop_channel(id, window, cx);
+    }
+
+    /// "Left #name" with Undo, for a public channel (#1798): rejoining
+    /// puts it back in the category it was in, with its note. A private
+    /// channel needs an invitation, so it gets nothing.
+    fn offer_rejoin(&mut self, id: &SharedString, note: Option<String>, cx: &mut Context<Self>) {
+        let model = self.sidebar.read(cx).model();
+        let Some((category, row)) = model.categories.iter().find_map(|category| {
+            category
+                .rows
+                .iter()
+                .find(|row| row.id == *id)
+                .map(|row| (category, row))
+        }) else {
+            return;
+        };
+        if !matches!(row.kind, crate::sidebar::ChannelKind::Public) {
+            return;
+        }
+        // The default Channels category is where a join lands anyway.
+        let category_id = (category.kind != crate::sidebar::CategoryKind::Channels)
+            .then(|| category.id.to_string());
+        let name = row.real_name.clone().unwrap_or(row.name.clone());
+        let (id, view) = (id.clone(), cx.weak_entity());
+        self.toasts.update(cx, |toasts, cx| {
+            toasts.push(
+                "left-channel",
+                Notice::new(crate::t!("notice-channel-left", name = name.to_string()))
+                    .action(crate::t!("notice-undo"), move |window, cx| {
+                        let (id, category_id, note) =
+                            (id.clone(), category_id.clone(), note.clone());
+                        view.update(cx, |this, cx| {
+                            if let Some(note) = &note {
+                                crate::user_notes::set(
+                                    &crate::user_notes::channel_key(&id),
+                                    note,
+                                    cx,
+                                );
+                            }
+                            this.join_channel(id.clone(), window, cx);
+                            if let (Some(live), Some(category_id)) = (&this.live, category_id) {
+                                live.send(matty_sync::Command::MoveToCategory {
+                                    channel_ids: vec![id.to_string()],
+                                    category_id,
+                                });
+                            }
+                        })
+                        .ok();
+                    })
+                    .timeout(std::time::Duration::from_secs(8)),
+                cx,
+            );
+        });
     }
 
     /// Archives the channel (#208); like leaving, it goes from the sidebar
