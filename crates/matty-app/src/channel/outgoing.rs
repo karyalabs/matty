@@ -2487,7 +2487,8 @@ mod tests {
             });
         });
         type_and(&view, cx, "hello", |view, window, cx| {
-            assert!(view.schedule_button(cx).is_none());
+            // Scheduling then waits on this computer instead (#1890).
+            assert!(view.schedule_button(cx).is_some());
             let text = view.composer.read(cx).value(cx);
             view.send(text, window, cx);
         });
