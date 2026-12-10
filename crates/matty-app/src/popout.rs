@@ -2000,6 +2000,21 @@ impl PopOutView {
                     );
                 });
             }
+            RightPaneEvent::MentionsHandled(ids) => {
+                let ids = ids.clone();
+                let count = ids.len();
+                return self.toasts.update(cx, |toasts, cx| {
+                    toasts.push(
+                        "mentions-handled",
+                        Notice::new(crate::t!("pane-mentions-handled-all", count = count))
+                            .action(crate::t!("pane-undo"), move |_, cx| {
+                                crate::saved_done::set_mentions(&ids, false, cx)
+                            })
+                            .timeout(std::time::Duration::from_secs(8)),
+                        cx,
+                    );
+                });
+            }
             RightPaneEvent::Notice(text) => {
                 let text = text.clone();
                 return self.toasts.update(cx, |toasts, cx| {

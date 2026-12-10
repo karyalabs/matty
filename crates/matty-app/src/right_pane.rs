@@ -607,6 +607,9 @@ pub enum RightPaneEvent {
     OpenScheduled,
     /// A short notice for the window to show, such as "nothing to jump to".
     Notice(SharedString),
+    /// "Mark all handled" marked these mentions, for the window's Undo
+    /// (#1715).
+    MentionsHandled(Vec<String>),
     /// "Mention everyone in this thread": the user ids of who wrote in
     /// it, first post first, for the window to name by username; `partial`
     /// when older replies are not loaded.
@@ -7147,7 +7150,45 @@ impl RightPaneView {
             .px(theme.space(4.))
             .pt(theme.space(2.))
             .pb(theme.space(1.))
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(theme.space(2.))
             .child(tabs)
+            .when(!done_tab && to_do > 1, |row| {
+                let view = cx.entity().downgrade();
+                row.child(
+                    Button::new("right-pane.mentions.handle-all")
+                        .variant(ButtonVariant::Ghost)
+                        .size(ButtonSize::Sm)
+                        .label(t!("pane-mentions-handle-all"))
+                        .on_click(move |_, _, cx| {
+                            view.update(cx, |pane, cx| pane.handle_all_mentions(cx))
+                                .ok();
+                        }),
+                )
+            })
+    }
+
+    /// Marks every mention on To answer handled, those the filters show
+    /// and that are loaded, and asks the window to offer Undo (#1715).
+    fn handle_all_mentions(&mut self, cx: &mut Context<Self>) {
+        let Some(RightPaneContent::Mentions(posts)) = &self.content else {
+            return;
+        };
+        let to_do: Vec<ListedPost> = posts
+            .iter()
+            .filter(|item| !crate::saved_done::mention_done(&item.post.id, cx))
+            .cloned()
+            .collect();
+        let (shown, _) = self.filtered_mentions(&to_do, cx);
+        let ids: Vec<String> = shown.iter().map(|item| item.post.id.to_string()).collect();
+        if ids.is_empty() {
+            return;
+        }
+        crate::saved_done::set_mentions(&ids, true, cx);
+        cx.emit(RightPaneEvent::MentionsHandled(ids));
+        cx.notify();
     }
 
     /// Today, This week and This month: each runs the search again with

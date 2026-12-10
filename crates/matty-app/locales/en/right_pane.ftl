@@ -263,6 +263,11 @@ pane-copy-thread-unloaded = { $count ->
 }
 pane-mentions-to-do = To answer ({ $count })
 pane-mentions-done = Handled ({ $count })
+pane-mentions-handle-all = Mark all handled
+pane-mentions-handled-all = { $count ->
+    [one] 1 mention marked handled
+   *[other] { $count } mentions marked handled
+}
 pane-mentions-mark-done = Handled
 pane-mentions-mark-done-label = Mark { $author }'s mention as handled
 pane-mentions-undo-done-label = Move { $author }'s mention back to To answer
