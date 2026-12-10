@@ -2156,6 +2156,81 @@ fn local_day_in(created_ms: i64, zone: &jiff::tz::TimeZone) -> Option<SharedStri
     Some(at.to_zoned(zone.clone()).date().to_string().into())
 }
 
+/// A file name for a code block in `language` (#1755): the usual
+/// extension for common languages, else `.txt`.
+#[cfg(not(target_family = "wasm"))]
+fn code_file_name(language: Option<&str>) -> String {
+    let extension = match language.unwrap_or("") {
+        "rust" | "rs" => "rs",
+        "python" | "py" => "py",
+        "javascript" | "js" => "js",
+        "typescript" | "ts" => "ts",
+        "json" => "json",
+        "yaml" | "yml" => "yaml",
+        "toml" => "toml",
+        "sh" | "bash" | "shell" | "zsh" => "sh",
+        "go" => "go",
+        "java" => "java",
+        "c" => "c",
+        "cpp" | "c++" => "cpp",
+        "html" => "html",
+        "css" => "css",
+        "sql" => "sql",
+        "xml" => "xml",
+        "diff" | "patch" => "diff",
+        "markdown" | "md" => "md",
+        _ => "txt",
+    };
+    format!("snippet.{extension}") // i18n-ignore
+}
+
+/// Asks where to save `code` and writes it there, saying how it went.
+#[cfg(not(target_family = "wasm"))]
+fn save_code_file(
+    language: Option<&str>,
+    code: String,
+    more: bool,
+    cx: &mut gpui_kit::Context<ChannelView>,
+) {
+    let folder = crate::settings::SettingsStore::try_global(cx)
+        .and_then(|store| store.read(cx).get().download_folder.clone())
+        .or_else(dirs::home_dir)
+        .unwrap_or_default();
+    let answer = cx.prompt_for_new_path(&folder, Some(&code_file_name(language)));
+    cx.spawn(async move |this, cx| {
+        let path = match answer.await {
+            Ok(Ok(Some(path))) => path,
+            // Cancelled.
+            Ok(Ok(None)) => return,
+            Ok(Err(error)) => {
+                tracing::warn!(%error, "could not ask where to save the code");
+                this.update(cx, |_, cx| {
+                    cx.emit(ChannelEvent::Notice(t!("chan-save-code-failed")))
+                })
+                .ok();
+                return;
+            }
+            Err(_) => return,
+        };
+        let written = std::fs::write(&path, code);
+        let file = path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let text = match written {
+            Ok(()) if more => t!("chan-save-code-first", file = file),
+            Ok(()) => t!("chan-save-code-done", file = file),
+            Err(error) => {
+                tracing::warn!(%error, "could not save the code");
+                t!("chan-save-code-failed")
+            }
+        };
+        this.update(cx, |_, cx| cx.emit(ChannelEvent::Notice(text)))
+            .ok();
+    })
+    .detach();
+}
+
 /// A post's tables as tab-separated rows for a spreadsheet, or `None` when
 /// it has none: "Copy table".
 pub fn table_text(body: &str) -> Option<String> {
@@ -7188,6 +7263,18 @@ impl ChannelView {
                     this.source_wide = true;
                     this.source.open(window, cx);
                     cx.notify();
+                }),
+            ));
+        }
+        // Not on the web, which has no save dialog (#1755).
+        #[cfg(not(target_family = "wasm"))]
+        if let Some((language, code)) = matty_markdown::code_blocks(&post.body).into_iter().next() {
+            let more = matty_markdown::code_blocks(&post.body).len() > 1;
+            copy_items.push(act(
+                "save-code",
+                t!("chan-save-code"),
+                Box::new(move |_, _, cx| {
+                    save_code_file(language.as_deref(), code.clone(), more, cx)
                 }),
             ));
         }

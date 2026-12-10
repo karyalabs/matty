@@ -44,6 +44,40 @@ pub fn wide_blocks(text: &str) -> Vec<String> {
     blocks
 }
 
+/// The code blocks of a message (#1755): each one's language, the first
+/// word of a fence's info string when it has one, and its contents
+/// without the fences.
+pub fn code_blocks(text: &str) -> Vec<(Option<String>, String)> {
+    let mut blocks = Vec::new();
+    let mut open: Option<(Option<String>, String)> = None;
+    for event in Parser::new_ext(text, options()) {
+        match event {
+            Event::Start(Tag::CodeBlock(kind)) => {
+                let language = match kind {
+                    pulldown_cmark::CodeBlockKind::Fenced(info) => info
+                        .split_whitespace()
+                        .next()
+                        .map(|word| word.to_lowercase()),
+                    pulldown_cmark::CodeBlockKind::Indented => None,
+                };
+                open = Some((language, String::new()));
+            }
+            Event::Text(code) => {
+                if let Some((_, body)) = open.as_mut() {
+                    body.push_str(&code);
+                }
+            }
+            Event::End(TagEnd::CodeBlock) => {
+                if let Some(block) = open.take() {
+                    blocks.push(block);
+                }
+            }
+            _ => {}
+        }
+    }
+    blocks
+}
+
 /// Issue keys as links (#1507): for each `(prefix, url)` rule, `PROJ-123`
 /// (the prefix, then digits, as a whole word) becomes `[PROJ-123](url)`
 /// with `{id}` in `url` the digits and `{key}` the whole key. Text in
@@ -485,6 +519,18 @@ mod key_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn code_blocks_come_without_their_fences() {
+        let text = "See:\n```Rust title\nfn main() {}\n```\n- item\n\n  ~~~\n  a\n  ~~~\n";
+        assert_eq!(
+            code_blocks(text),
+            [
+                (Some("rust".to_string()), "fn main() {}\n".to_string()),
+                (None, "a\n".to_string()),
+            ]
+        );
+    }
 
     #[test]
     fn marked_words_are_whole_words_outside_code_and_links() {
