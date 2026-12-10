@@ -2430,6 +2430,8 @@ pub enum ChannelEvent {
         files: Vec<SharedString>,
         at: i64,
         priority: Option<matty_api::models::PostPriority>,
+        /// Weeks running, a week apart, from `at` (#1784); 1 once.
+        weeks: u8,
     },
     /// "See all" on the composer's scheduled line: the Scheduled tab.
     OpenScheduled,
@@ -2900,6 +2902,8 @@ pub struct ChannelView {
     /// was to be scheduled for in `held_schedule`.
     send_guard: DialogHandle,
     held_schedule: Option<i64>,
+    /// The weeks running the message being scheduled posts (#1784).
+    schedule_weeks: u8,
     /// Renames a tray file (#1497).
     file_rename: Entity<crate::file_rename::FileRename>,
     /// The first posts of the folded runs the user opened (#1724).
@@ -3729,6 +3733,7 @@ impl ChannelView {
             secret_check: DialogHandle::new(false),
             send_guard: DialogHandle::new(false),
             held_schedule: None,
+            schedule_weeks: 1,
             file_rename,
             unfolded: HashSet::new(),
             reply_editor,

@@ -1324,15 +1324,22 @@ impl MainWindow {
                     files,
                     at,
                     priority,
+                    weeks,
                 } => {
                     if let Some(channel) = this.selected_channel.clone() {
-                        this.schedule_message(
-                            channel.to_string(),
-                            String::new(),
-                            (text, files, *at),
-                            priority.clone(),
-                            cx,
-                        );
+                        // The last first, so the toast names the first
+                        // time; files go with the first only, as one file
+                        // belongs to one post.
+                        for time in crate::scheduled::weekly(*at, *weeks).into_iter().rev() {
+                            let files: &[SharedString] = if time == *at { files } else { &[] };
+                            this.schedule_message(
+                                channel.to_string(),
+                                String::new(),
+                                (text, files, time),
+                                priority.clone(),
+                                cx,
+                            );
+                        }
                     }
                 }
                 ChannelEvent::OpenScheduled => this.show_scheduled(cx),

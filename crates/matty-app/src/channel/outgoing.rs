@@ -13,13 +13,13 @@ pub(super) fn schedule_dialog(
     window: &mut Window,
     cx: &mut Context<ChannelView>,
 ) -> (Entity<ScheduleDialog>, gpui_kit::Subscription) {
-    let dialog = cx.new(|cx| ScheduleDialog::new(window, cx));
+    let dialog = cx.new(|cx| ScheduleDialog::new(window, cx).with_repeat(window, cx));
     let subscription = cx.subscribe_in(
         &dialog,
         window,
         |this: &mut ChannelView, _, event: &ScheduleDialogEvent, window, cx| {
-            let ScheduleDialogEvent::Confirm { at, .. } = event;
-            this.schedule(*at, window, cx);
+            let ScheduleDialogEvent::Confirm { at, weeks, .. } = event;
+            this.schedule_weekly(*at, *weeks, window, cx);
         },
     );
     (dialog, subscription)
@@ -1514,6 +1514,19 @@ impl ChannelView {
     /// send does. Blank text, text over the limit, or files still
     /// uploading stay in the composer.
     pub(super) fn schedule(&mut self, at: i64, window: &mut Window, cx: &mut Context<Self>) {
+        self.schedule_weekly(at, 1, window, cx);
+    }
+
+    /// Schedules the composer's message for `at` and the same time in
+    /// each of the next weeks, `weeks` in all (#1784).
+    pub(super) fn schedule_weekly(
+        &mut self,
+        at: i64,
+        weeks: u8,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.schedule_weeks = weeks;
         if self.guarded(cx) {
             self.held_send = None;
             self.held_schedule = Some(at);
@@ -1584,6 +1597,7 @@ impl ChannelView {
             files,
             at,
             priority,
+            weeks: std::mem::replace(&mut self.schedule_weeks, 1),
         });
         cx.notify();
     }
