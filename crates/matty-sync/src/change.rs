@@ -720,6 +720,8 @@ pub struct Arrived {
     pub sender_name: String,
     /// The team's display name; empty for direct and group messages.
     pub team_display_name: String,
+    /// The team's id; empty for direct and group messages.
+    pub team_id: String,
     /// The server listed the user among those the post mentions.
     pub mentioned: bool,
     /// The server listed the user among the thread's followers.

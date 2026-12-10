@@ -9328,6 +9328,19 @@ impl MainWindow {
             self.paused.hold(held);
         }
         if let Some(mut notification) = arrival.decide(app) {
+            // A team the user muted for themself (#1855): only mentions.
+            if !notification.mention
+                && !next
+                && !arrival.team_id.is_empty()
+                && self
+                    .settings
+                    .read(cx)
+                    .get()
+                    .muted_teams
+                    .contains(&arrival.team_id)
+            {
+                return;
+            }
             if self.long_idle {
                 let server = self.shown_server(cx);
                 self.away.hold(crate::paused_summary::shown(

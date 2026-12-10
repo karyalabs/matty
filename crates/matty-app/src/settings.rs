@@ -944,6 +944,9 @@ pub struct Settings {
     /// Channels that stay unread when opened, until marked read, by
     /// channel id (#1852).
     pub keep_unread: Vec<String>,
+    /// Teams muted for the user, by id (#1855): no unread mark, and only
+    /// mentions notify.
+    pub muted_teams: Vec<String>,
     /// Channels where the user's keywords don't notify, by channel id
     /// (#1672).
     pub keywords_ignored: Vec<String>,
@@ -1137,6 +1140,7 @@ impl Default for Settings {
             guard_outside: false,
             unguarded_channels: Vec::new(),
             keep_unread: Vec::new(),
+            muted_teams: Vec::new(),
             keywords_ignored: Vec::new(),
             integrations_hidden: Vec::new(),
             activity_hidden: Vec::new(),
