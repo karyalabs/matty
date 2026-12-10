@@ -152,6 +152,82 @@ pub fn post_markers(post: &Post, theme: &UiTheme) -> Vec<gpui_kit::AnyElement> {
     markers
 }
 
+/// How many of the tasks in a message's checklist are ticked, and how
+/// many there are (#1733), or `None` when it has none. Tasks in code
+/// blocks don't count; nested ones do.
+pub fn task_progress(body: &str) -> Option<(usize, usize)> {
+    if !body.contains("[ ]") && !body.contains("[x]") && !body.contains("[X]") {
+        return None;
+    }
+    let (mut done, mut total, mut fence) = (0, 0, None::<&str>);
+    for line in body.lines() {
+        let line = line.trim_start();
+        if let Some(open) = fence {
+            if line.starts_with(open) {
+                fence = None;
+            }
+            continue;
+        }
+        if line.starts_with("```") || line.starts_with("~~~") {
+            fence = Some(&line[..3]);
+            continue;
+        }
+        let item = line
+            .strip_prefix("- ")
+            .or_else(|| line.strip_prefix("* "))
+            .or_else(|| line.strip_prefix("+ "))
+            .or_else(|| {
+                let rest = line.trim_start_matches(|c: char| c.is_ascii_digit());
+                (rest.len() < line.len())
+                    .then(|| rest.strip_prefix(". ").or_else(|| rest.strip_prefix(") ")))
+                    .flatten()
+            });
+        let Some(item) = item.map(str::trim_start) else {
+            continue;
+        };
+        let ticked = if item.starts_with("[ ]") {
+            false
+        } else if item.starts_with("[x]") || item.starts_with("[X]") {
+            true
+        } else {
+            continue;
+        };
+        if !item[3..].is_empty() && !item[3..].starts_with(' ') {
+            continue;
+        }
+        total += 1;
+        done += usize::from(ticked);
+    }
+    (total > 0).then_some((done, total))
+}
+
+/// "3 of 5 done" in a message's header, for its checklist (#1733).
+pub fn task_marker(done: usize, total: usize, theme: &UiTheme) -> gpui_kit::AnyElement {
+    let muted = theme.colors.muted_foreground;
+    let color = if done == total {
+        theme.colors.success
+    } else {
+        muted
+    };
+    div()
+        .flex()
+        .items_center()
+        .gap(theme.space(1.))
+        .type_style(style::META, theme)
+        .text_color(color)
+        .child(
+            lucide(LucideIcon::ListChecks)
+                .size(scaled(theme, metrics::ICON_TINY))
+                .text_color(color),
+        )
+        .child(t!(
+            "chan-tasks-done",
+            done = done.to_string(),
+            total = total.to_string()
+        ))
+        .into_any_element()
+}
+
 /// Mattermost's "✎ Edited" marker, muted. On the user's own post it is a
 /// button that opens the edit history, as in the webapp.
 pub fn edited_marker(
@@ -11824,6 +11900,12 @@ pub(crate) fn put_back_into(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn counts_a_checklists_ticked_tasks() {
+        let body = "Release:\n- [x] Bump\n- [ ] Tag\n  * [X] nested\n1. [ ] numbered\n```\n- [x] code\n```\n- [link](x)\n- [ ]not a task";
+        assert_eq!(task_progress(body), Some((2, 4)));
+        assert_eq!(task_progress("no tasks [ ] here"), None);
+    }
 
     #[test]
     fn checklist_ticks_done_and_keeps_notes() {

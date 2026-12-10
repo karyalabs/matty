@@ -249,6 +249,9 @@ pub(crate) fn post_message<H: PostHost>(
         .mine
         .then(|| crate::nudges::due(&post.id, cx))
         .flatten();
+    let tasks = matches!(post.kind, PostKind::Regular)
+        .then(|| crate::channel::task_progress(&post.body))
+        .flatten();
     let row = Message::new(gpui_kit::ElementId::Name(
         format!("{}.{id}", H::PREFIX).into(),
     ))
@@ -291,8 +294,8 @@ pub(crate) fn post_message<H: PostHost>(
         },
     )
     // A queued post (#195), or one waiting for a reply, keeps its header so its
-    // clock shows.
-    .continuation(parts.continuation && !queued(post, away) && waiting.is_none())
+    // clock shows, as does a checklist for its count (#1733).
+    .continuation(parts.continuation && !queued(post, away) && waiting.is_none() && tasks.is_none())
     .density(message_density(cx))
     .highlight(parts.highlight)
     // A faint tint on the user's own messages (#1645), under any other
@@ -352,6 +355,9 @@ pub(crate) fn post_message<H: PostHost>(
     }
     if let Some(label) = crate::priority::label(post.priority.as_ref(), cx) {
         row = row.header_child(label);
+    }
+    if let Some((done, total)) = tasks {
+        row = row.header_child(crate::channel::task_marker(done, total, &theme));
     }
     for marker in post_markers(post, &theme) {
         row = row.header_child(marker);

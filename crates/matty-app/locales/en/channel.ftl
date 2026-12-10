@@ -20,6 +20,7 @@ chan-reaction-click-remove = (click to remove)
 
 chan-only-you = Only visible to you
 chan-pinned = Pinned
+chan-tasks-done = { $done } of { $total } done
 chan-saved = Saved
 chan-edited = Edited
 chan-pending-offline = Will send when back online
