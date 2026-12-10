@@ -3518,6 +3518,52 @@ impl MainWindow {
                 run,
             });
         }
+        // The other lists of things waiting on the user (#1662).
+        type Open = fn(&mut MainWindow, &mut Context<MainWindow>);
+        let plate: [(usize, &str, SharedString, Open); 3] = [
+            (
+                self.sidebar.read(cx).model().drafts,
+                "app.plate-drafts",
+                crate::t!(
+                    "palette-plate-drafts",
+                    count = self.sidebar.read(cx).model().drafts
+                ),
+                Self::show_drafts,
+            ),
+            (
+                crate::scheduled::Scheduled::read(cx).len(),
+                "app.plate-scheduled",
+                crate::t!(
+                    "palette-plate-scheduled",
+                    count = crate::scheduled::Scheduled::read(cx).len()
+                ),
+                Self::show_scheduled,
+            ),
+            (
+                crate::thread_snooze::snoozed(jiff::Timestamp::now().as_millisecond(), cx),
+                "app.plate-snoozed",
+                crate::t!(
+                    "palette-plate-snoozed",
+                    count =
+                        crate::thread_snooze::snoozed(jiff::Timestamp::now().as_millisecond(), cx)
+                ),
+                Self::show_threads,
+            ),
+        ];
+        for (count, id, label, open) in plate {
+            if count == 0 {
+                continue;
+            }
+            let main = cx.weak_entity();
+            let run: crate::channel::CommandRun = std::rc::Rc::new(move |_, cx| {
+                main.update(cx, open).ok();
+            });
+            commands.push(crate::channel::ChannelCommand {
+                id: id.into(),
+                label,
+                run,
+            });
+        }
         (!commands.is_empty()).then(|| (crate::t!("palette-group-matty"), commands))
     }
 
@@ -6209,6 +6255,7 @@ impl MainWindow {
             all_teams: self.live.as_ref().and_then(|live| live.search_scope()),
             query,
             muted: Default::default(),
+            channel_names: Default::default(),
         };
         self.threads_open = false;
         self.drafts_open = false;
@@ -8420,9 +8467,15 @@ impl MainWindow {
     /// hours (#1486).
     pub(crate) fn holding_notifications(&self, cx: &gpui_kit::App) -> bool {
         let account = self.account.read(cx).account();
+        let now = jiff::Timestamp::now();
+        let settings = self.settings.read(cx).get();
         account.presence == crate::sidebar::Presence::Dnd
-            && matty_notify::dnd_active(account.dnd_end, jiff::Timestamp::now().as_second())
-            || self.settings.read(cx).get().quiet_hours.holds_now()
+            && matty_notify::dnd_active(account.dnd_end, now.as_second())
+            || settings.quiet_hours.holds_now()
+            // This server paused on this computer (#1661).
+            || settings.account.as_ref().is_some_and(|account| {
+                settings.server_paused(&account.data_key(), now.as_millisecond())
+            })
     }
 
     /// "Ada reacted 🎉 to your message" (#1495), unless the user turned

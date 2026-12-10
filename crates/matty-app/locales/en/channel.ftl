@@ -124,7 +124,9 @@ chan-unpin = Unpin from channel
 chan-copy-link = Copy link
 chan-copy-titled-link = Copy link with text
 chan-view-source = View source
+chan-view-wide = Open tables and code wide
 chan-search-day = Search messages from this day
+chan-copy-id = Copy message ID
 chan-copy-image = Copy image
 chan-copy-public-link = Copy public link
 chan-public-link-failed = Couldn't get a public link: { $error }
@@ -503,6 +505,7 @@ chan-suggest-night = { $time } their time
 focus-mode-on = Focus mode. { $keys } brings everything back.
 focus-mode-on-plain = Focus mode. Press it again to bring everything back.
 source-title = Message source
+wide-title = Tables and code
 chan-send-when-online = Send when { $name } is online
 chan-held-for-online = { $count ->
     [one] Your message will send when { $name } is online.

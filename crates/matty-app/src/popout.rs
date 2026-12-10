@@ -545,6 +545,7 @@ fn searching(query: &SharedString, live: Option<&Live>) -> crate::right_pane::Se
         all_teams: live.and_then(Live::search_scope),
         query: query.clone(),
         muted: Default::default(),
+        channel_names: Default::default(),
     }
 }
 

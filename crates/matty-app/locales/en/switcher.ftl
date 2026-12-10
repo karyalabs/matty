@@ -40,5 +40,17 @@ palette-waiting = { $count ->
     [one] 1 message waiting for a reply
    *[other] { $count } messages waiting for a reply
 }
+palette-plate-drafts = { $count ->
+    [one] 1 draft not sent
+   *[other] { $count } drafts not sent
+}
+palette-plate-scheduled = { $count ->
+    [one] 1 scheduled message
+   *[other] { $count } scheduled messages
+}
+palette-plate-snoozed = { $count ->
+    [one] 1 snoozed thread
+   *[other] { $count } snoozed threads
+}
 palette-group-conversation = This conversation
 palette-group-message = Selected message

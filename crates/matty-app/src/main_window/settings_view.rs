@@ -89,7 +89,9 @@ pub(super) struct PageSelect {
 }
 
 /// A saved server's place when its menu was built: index, count, shown.
-pub(super) type MenuPlace = (usize, usize, bool);
+/// A server's place, whether it is shown, and whether its notifications
+/// are paused (#1661).
+pub(super) type MenuPlace = (usize, usize, bool, bool);
 
 /// What the pages keep while Settings is open: the selects drawn, by id,
 /// and the confirmations Advanced opens.

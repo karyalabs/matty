@@ -3239,6 +3239,7 @@ impl Live {
                 })
                 .collect(),
             muted: Default::default(),
+            channel_names: Default::default(),
         };
         self.fill_listed(&mut model.results);
         model.muted = model
@@ -3249,6 +3250,14 @@ impl Live {
                 self.row_on_any_team(channel_id)
                     .0
                     .is_some_and(|row| row.muted)
+            })
+            .collect();
+        model.channel_names = model
+            .results
+            .iter()
+            .filter_map(|item| {
+                let name = self.channel_name(&item.channel_id)?;
+                Some((item.channel_id.clone(), name))
             })
             .collect();
         Some(model)

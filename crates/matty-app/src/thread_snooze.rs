@@ -171,6 +171,17 @@ pub fn set_pin(root: &str, pin: Option<i64>, cx: &mut App) {
     }
 }
 
+/// How many threads are away at `now_ms` (#1662).
+pub fn snoozed(now_ms: i64, cx: &App) -> usize {
+    cx.try_global::<ThreadSnooze>().map_or(0, |snoozes| {
+        snoozes
+            .until
+            .values()
+            .filter(|until| **until > now_ms)
+            .count()
+    })
+}
+
 /// Snoozes that ended, which nothing needs any more.
 pub fn ended(now_ms: i64, cx: &App) -> Vec<String> {
     cx.try_global::<ThreadSnooze>()

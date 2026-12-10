@@ -14,6 +14,36 @@ use crate::autolink::link_spans;
 use crate::entities::find;
 use crate::parse::options;
 
+/// The tables and code blocks of a message, each as written in the
+/// source, for a view wide enough to read them (#1664). Ones inside a
+/// list or quote count too.
+pub fn wide_blocks(text: &str) -> Vec<String> {
+    let mut blocks = Vec::new();
+    let mut open: Option<usize> = None;
+    let mut depth = 0usize;
+    for (event, range) in Parser::new_ext(text, options()).into_offset_iter() {
+        match event {
+            Event::Start(Tag::Table(_) | Tag::CodeBlock(_)) => {
+                if depth == 0 {
+                    open = Some(range.start);
+                }
+                depth += 1;
+            }
+            Event::End(TagEnd::Table | TagEnd::CodeBlock) => {
+                depth = depth.saturating_sub(1);
+                if depth == 0
+                    && let Some(start) = open.take()
+                    && let Some(block) = text.get(start..range.end)
+                {
+                    blocks.push(block.trim_end().to_string());
+                }
+            }
+            _ => {}
+        }
+    }
+    blocks
+}
+
 /// Issue keys as links (#1507): for each `(prefix, url)` rule, `PROJ-123`
 /// (the prefix, then digits, as a whole word) becomes `[PROJ-123](url)`
 /// with `{id}` in `url` the digits and `{key}` the whole key. Text in
@@ -401,6 +431,24 @@ fn text_runs(text: &str) -> Vec<Range<usize>> {
     }
     finish(current.take(), &mut runs);
     runs
+}
+
+#[cfg(test)]
+mod wide_tests {
+    use super::wide_blocks;
+
+    #[test]
+    fn tables_and_code_blocks_come_out_as_written() {
+        let text = "Numbers:\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\nthen\n\n```rust\nfn main() {}\n```\n\n`inline` stays";
+        assert_eq!(
+            wide_blocks(text),
+            [
+                "| a | b |\n|---|---|\n| 1 | 2 |",
+                "```rust\nfn main() {}\n```"
+            ]
+        );
+        assert!(wide_blocks("just `code` and words").is_empty());
+    }
 }
 
 #[cfg(test)]
