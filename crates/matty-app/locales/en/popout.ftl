@@ -22,6 +22,10 @@ notice-link-copied = Link copied
 notice-links-copied = Links copied
 notice-checklist-copied = Checklist copied
 notice-id-copied = Channel ID copied
+notice-channel-list-copied = { $count ->
+    [one] 1 channel copied as a list
+   *[other] { $count } channels copied as a list
+}
 notice-no-own-message = You haven't posted in this channel
 notice-no-own-message-loaded = None of your messages are loaded here yet. Scroll up to load older ones.
 notice-no-new-messages = No new messages line in this channel

@@ -844,6 +844,9 @@ pub enum SidebarEvent {
     Select(SharedString),
     /// "Copy link" from a row's menu (#754).
     CopyLink(SharedString),
+    /// "Copy channel list" on a category (#1743): its public channels,
+    /// by id and real name.
+    CopyChannelList(Vec<(SharedString, SharedString)>),
     /// "Copy channel ID" from a row's menu, for webhooks, commands and
     /// the API (#1550).
     CopyId(SharedString),
@@ -1584,6 +1587,29 @@ impl SidebarView {
                     SidebarEvent::CloseRead(read.clone()),
                 )
                 .disabled(read.is_empty()),
+            );
+        }
+        // Its public channels as links to share (#1743); private ones
+        // stay out, so their names don't reach people outside them.
+        if category.kind != CategoryKind::Direct {
+            let public: Vec<(SharedString, SharedString)> = category
+                .rows
+                .iter()
+                .filter(|row| row.kind == ChannelKind::Public)
+                .map(|row| {
+                    (
+                        row.id.clone(),
+                        row.real_name.clone().unwrap_or_else(|| row.name.clone()),
+                    )
+                })
+                .collect();
+            items.push(
+                emit(
+                    "sidebar.category.copy-list",
+                    t!("sidebar-copy-channel-list"),
+                    SidebarEvent::CopyChannelList(public.clone()),
+                )
+                .disabled(public.is_empty()),
             );
         }
         // As in the web app, the direct messages category can't be muted.

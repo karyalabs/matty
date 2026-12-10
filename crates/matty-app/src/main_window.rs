@@ -1848,6 +1848,9 @@ impl MainWindow {
                     SidebarEvent::Leave(id) => return this.leave_channel(id.clone(), window, cx),
                     SidebarEvent::PopOut(id) => return this.pop_out_channel(id.clone(), cx),
                     SidebarEvent::CopyLink(id) => return this.copy_channel_link(id, cx),
+                    SidebarEvent::CopyChannelList(rows) => {
+                        return this.copy_channel_list(rows, cx);
+                    }
                     SidebarEvent::CopyId(id) => {
                         cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(id.to_string()));
                         return this.toasts.update(cx, |toasts, cx| {
@@ -4015,6 +4018,29 @@ impl MainWindow {
                     .then(|| format!("{PREVIEW_SERVER}/matty/channels/{channel_id}"))
             });
         self.copy_to_clipboard(link, cx);
+    }
+
+    /// A category's public channels as a Markdown list of links (#1743),
+    /// to post for a new colleague. Offline, the names alone.
+    fn copy_channel_list(&mut self, rows: &[(SharedString, SharedString)], cx: &mut Context<Self>) {
+        let lines: Vec<String> = rows
+            .iter()
+            .map(
+                |(id, name)| match self.live.as_ref().and_then(|live| live.channel_link(id)) {
+                    Some(link) => format!("- {}", crate::channel::titled_link(name, &link)),
+                    None => format!("- {name}"),
+                },
+            )
+            .collect();
+        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(lines.join("\n")));
+        self.toasts.update(cx, |toasts, cx| {
+            toasts.push(
+                "copy-channel-list",
+                Notice::new(crate::t!("notice-channel-list-copied", count = lines.len()))
+                    .timeout(std::time::Duration::from_secs(4)),
+                cx,
+            );
+        });
     }
 
     /// Asks the server for a file's public link; it's copied when it comes.
