@@ -55,6 +55,7 @@ create-channel-visibility = Visibility
 create-channel-public = Public: anyone in the team can find and join it
 create-channel-private = Private: only people you add can see it
 create-channel-create = Create
+create-channel-like = Purpose, header, visibility and sidebar category come from { $channel }. Members are not copied.
 
 add-members-title = Add members
 add-members-already-in = Already in channel

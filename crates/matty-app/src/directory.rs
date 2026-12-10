@@ -161,6 +161,8 @@ pub enum DirectoryEvent {
         url: SharedString,
         purpose: Option<SharedString>,
         private: bool,
+        /// The channel it was started from, if any (#1688).
+        like: Option<Like>,
     },
     /// "Create channel" in Browse channels: the create dialog instead.
     OpenCreate,
@@ -1247,8 +1249,24 @@ pub fn channel_handle(name: &str) -> String {
     handle.trim_end_matches(['-', '_']).to_owned()
 }
 
+/// What "New channel like this" (#1688) carries over that the dialog
+/// has no field for: the header, and the sidebar category to file the
+/// new channel in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Like {
+    /// The channel's name, for the line that says where things come from.
+    pub name: SharedString,
+    pub header: Option<SharedString>,
+    pub purpose: Option<SharedString>,
+    pub private: bool,
+    /// A custom or favorites category; the default Channels needs no move.
+    pub category: Option<SharedString>,
+}
+
 /// The "Create channel" dialog: name, purpose, public or private.
 pub struct CreateChannelView {
+    /// Started from another channel (#1688).
+    like: Option<Like>,
     name: Entity<InputState>,
     /// The end of the address, once the user chose Edit: it stops
     /// following the name, as in Mattermost.
@@ -1280,6 +1298,7 @@ impl CreateChannelView {
             cx.subscribe(&purpose, |_, _, _: &InputEvent, cx| cx.notify()),
         ];
         Self {
+            like: None,
             name,
             url,
             editing_url: false,
@@ -1309,6 +1328,7 @@ impl CreateChannelView {
     ) {
         self.prefix = prefix;
         self.rights = rights;
+        self.like = None;
         self.editing_url = false;
         self.name
             .update(cx, |field, cx| field.set_value(name, window, cx));
@@ -1318,6 +1338,29 @@ impl CreateChannelView {
         self.private = !rights.create_public && rights.create_private;
         self.handle.open(window, cx);
         self.focus_name = true;
+        cx.notify();
+    }
+
+    /// The dialog filled in from another channel (#1688): its purpose
+    /// and visibility where the team allows that kind, with the rest kept
+    /// for when the channel exists.
+    pub fn open_like(
+        &mut self,
+        prefix: Option<SharedString>,
+        rights: crate::teams::TeamRights,
+        like: Like,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open(prefix, rights, "", window, cx);
+        if let Some(purpose) = like.purpose.clone() {
+            self.purpose
+                .update(cx, |field, cx| field.set_value(purpose, window, cx));
+        }
+        if (like.private && rights.create_private) || (!like.private && rights.create_public) {
+            self.private = like.private;
+        }
+        self.like = Some(like);
         cx.notify();
     }
 
@@ -1437,6 +1480,7 @@ impl CreateChannelView {
             url,
             purpose,
             private: self.private,
+            like: self.like.take(),
         });
     }
 }
@@ -1464,10 +1508,14 @@ impl Render for CreateChannelView {
                     .child(
                         dialog_title("create-channel.title", cx).child(t!("create-channel-title")),
                     )
-                    .child(
-                        dialog_description("create-channel.description", cx)
-                            .child(t!("create-channel-description")),
-                    ),
+                    .child(dialog_description("create-channel.description", cx).child(
+                        match &self.like {
+                            Some(like) => {
+                                t!("create-channel-like", channel = like.name.to_string())
+                            }
+                            None => t!("create-channel-description"),
+                        },
+                    )),
             )
             .child(
                 Field::new("create-channel.name", &self.name)

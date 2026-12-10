@@ -36,6 +36,12 @@ palette-group-channel = This channel
 palette-group-matty = Matty
 palette-recent-notifications = Recent notifications
 recent-notifications-placeholder = Find a notification…
+recent-notifications-actions = Actions
+recent-notifications-mark-read = { $count ->
+    [one] Mark this channel as read
+   *[other] Mark these { $count } channels as read
+}
+recent-notifications-clear = Clear the list
 palette-waiting = { $count ->
     [one] 1 message waiting for a reply
    *[other] { $count } messages waiting for a reply

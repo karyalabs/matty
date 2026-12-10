@@ -3470,6 +3470,24 @@ fn shown_rows<'a>(
 /// the default Channels category move, and never one filed before (in
 /// `done`), so a channel the user put back stays put. A rule whose
 /// category this team lacks does nothing; the first matching rule wins.
+/// The category a user filed `channel_id` in by hand, a custom one or
+/// Favorites, for a new channel made like it (#1688); `None` while it sits
+/// in the default Channels.
+pub fn filed_in(categories: &[Category], channel_id: &str) -> Option<SharedString> {
+    categories
+        .iter()
+        .find(|category| {
+            matches!(
+                category.kind,
+                CategoryKind::Custom | CategoryKind::Favorites
+            ) && category
+                .rows
+                .iter()
+                .any(|row| row.id.as_ref() == channel_id)
+        })
+        .map(|category| category.id.clone())
+}
+
 pub fn ruled_moves(
     categories: &[Category],
     rules: &[crate::settings::CategoryRule],
@@ -3514,6 +3532,26 @@ pub fn ruled_moves(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_channel_made_like_another_follows_only_a_hand_filed_category() {
+        let mut projects = Category::new(
+            "p",
+            "Projects",
+            vec![ChannelRow::new("a", "proj-alpha", ChannelKind::Public)],
+        );
+        projects.kind = CategoryKind::Custom;
+        let categories = vec![
+            Category::new(
+                "c",
+                "Channels",
+                vec![ChannelRow::new("b", "town-square", ChannelKind::Public)],
+            ),
+            projects,
+        ];
+        assert_eq!(filed_in(&categories, "a"), Some("p".into()));
+        assert_eq!(filed_in(&categories, "b"), None);
+    }
 
     #[test]
     fn rules_file_new_channels_by_name_once() {

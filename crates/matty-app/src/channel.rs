@@ -2245,6 +2245,9 @@ pub enum ChannelEvent {
     /// "My messages here": what the user wrote in this channel, newest
     /// first.
     SearchMineHere,
+    /// "New channel like this" (#1688): the Create channel dialog with
+    /// this channel's purpose, header, visibility and category.
+    CreateLike,
     /// "Search this day" on a message: everything said in this channel on
     /// the message's day (`yyyy-mm-dd`, the user's own zone).
     SearchDay(SharedString),
@@ -7668,6 +7671,11 @@ impl ChannelView {
                     ChannelEvent::ManageMembers,
                 ));
             }
+            items.push(emit(
+                "channel.menu.create-like",
+                t!("chan-menu-create-like"),
+                ChannelEvent::CreateLike,
+            ));
             let dialog = |handle: &DialogHandle| {
                 let handle = handle.clone();
                 Rc::new(move |window: &mut Window, cx: &mut App| handle.open(window, cx))

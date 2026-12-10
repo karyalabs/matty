@@ -53,6 +53,32 @@ pub fn remember(recent: &mut VecDeque<Recent>, notification: &matty_notify::Noti
     recent.truncate(KEPT);
 }
 
+/// The two rows under the list (#1689), by value; a post id never
+/// starts with a space.
+const MARK_READ: &str = " mark-read";
+const CLEAR: &str = " clear";
+
+/// What the dialog asks of the window besides opening a message.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RecentEvent {
+    Open(matty_notify::Clicked),
+    /// Mark these channels read (#1689).
+    MarkRead(Vec<String>),
+    /// Empty the list (#1689).
+    Clear,
+}
+
+/// The channels of `recent`, each once, in the order they came.
+pub fn channels(recent: &[Recent]) -> Vec<String> {
+    let mut channels: Vec<String> = Vec::new();
+    for seen in recent {
+        if !channels.contains(&seen.channel_id) {
+            channels.push(seen.channel_id.clone());
+        }
+    }
+    channels
+}
+
 pub struct RecentDialog {
     handle: DialogHandle,
     command: Entity<CommandState>,
@@ -61,7 +87,7 @@ pub struct RecentDialog {
     _subscription: Subscription,
 }
 
-impl EventEmitter<matty_notify::Clicked> for RecentDialog {}
+impl EventEmitter<RecentEvent> for RecentDialog {}
 
 impl RecentDialog {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -79,14 +105,20 @@ impl RecentDialog {
                 CommandEvent::Confirm(post) => {
                     close.close(window, cx);
                     this.reset(window, cx);
+                    if post.as_ref() == MARK_READ {
+                        return cx.emit(RecentEvent::MarkRead(channels(&this.recent)));
+                    }
+                    if post.as_ref() == CLEAR {
+                        return cx.emit(RecentEvent::Clear);
+                    }
                     if let Some(recent) =
                         this.recent.iter().find(|recent| *recent.post_id == **post)
                     {
-                        cx.emit(matty_notify::Clicked {
+                        cx.emit(RecentEvent::Open(matty_notify::Clicked {
                             channel_id: recent.channel_id.clone(),
                             post_id: recent.post_id.clone(),
                             root_id: recent.root_id.clone(),
-                        });
+                        }));
                     }
                 }
                 CommandEvent::Cancel => {
@@ -115,7 +147,7 @@ impl RecentDialog {
         cx: &mut Context<Self>,
     ) {
         let now = crate::clock::now();
-        let items: Vec<CommandItem> = recent
+        let mut items: Vec<CommandItem> = recent
             .iter()
             .map(|recent| {
                 let ago = crate::threads::ago(recent.at, &now).unwrap_or_default();
@@ -129,6 +161,27 @@ impl RecentDialog {
                     .icon(LucideIcon::Bell)
             })
             .collect();
+        // Acting on the list as a small inbox (#1689). Marking read is
+        // per channel, so the row says so.
+        if !recent.is_empty() {
+            let group = t!("recent-notifications-actions");
+            items.push(
+                CommandItem::new(
+                    MARK_READ,
+                    t!(
+                        "recent-notifications-mark-read",
+                        count = channels(&recent).len()
+                    ),
+                )
+                .icon(LucideIcon::CheckCheck)
+                .group(group.clone()),
+            );
+            items.push(
+                CommandItem::new(CLEAR, t!("recent-notifications-clear"))
+                    .icon(LucideIcon::Trash2)
+                    .group(group),
+            );
+        }
         self.recent = recent;
         self.command
             .update(cx, |state, cx| state.set_items(items, cx));
@@ -172,8 +225,12 @@ impl MainWindow {
                 let subscription = cx.subscribe_in(
                     &dialog,
                     window,
-                    |this: &mut Self, _, clicked: &matty_notify::Clicked, window, cx| {
-                        this.open_notification(clicked.clone(), window, cx)
+                    |this: &mut Self, _, event: &RecentEvent, window, cx| match event {
+                        RecentEvent::Open(clicked) => {
+                            this.open_notification(clicked.clone(), window, cx)
+                        }
+                        RecentEvent::MarkRead(channels) => this.read_recent(channels, cx),
+                        RecentEvent::Clear => this.recent_notified.clear(),
                     },
                 );
                 self.recent_dialog = Some((dialog.clone(), subscription));
@@ -184,6 +241,33 @@ impl MainWindow {
         let show_text = self.settings.read(cx).get().notification_text;
         dialog.update(cx, |dialog, cx| dialog.open(recent, show_text, window, cx));
         cx.notify();
+    }
+
+    /// Marks the listed channels read (#1689), each on this server only:
+    /// one that is no longer a sidebar row, or belongs to another server,
+    /// is left alone. They leave the list too.
+    fn read_recent(&mut self, channels: &[String], cx: &mut Context<Self>) {
+        let Some(live) = &self.live else {
+            return;
+        };
+        let mine: Vec<String> = channels
+            .iter()
+            .filter(|id| live.row_on_any_team(id).0.is_some())
+            .cloned()
+            .collect();
+        for id in &mine {
+            live.send(matty_sync::Command::ViewChannel {
+                channel_id: id.clone(),
+                prev_channel_id: String::new(),
+            });
+            self.notifier.withdraw(id);
+        }
+        for id in &mine {
+            self.sidebar
+                .update(cx, |sidebar, cx| sidebar.mark_read(id, cx));
+        }
+        self.recent_notified
+            .retain(|recent| !mine.contains(&recent.channel_id));
     }
 }
 
@@ -199,6 +283,18 @@ mod tests {
             post_id: post.into(),
             ..matty_notify::Notification::default()
         }
+    }
+
+    #[test]
+    fn each_channel_is_marked_read_once() {
+        let mut recent = VecDeque::new();
+        for (post, channel) in [("1", "a"), ("2", "b"), ("3", "a")] {
+            let mut shown = shown(post);
+            shown.channel_id = channel.into();
+            remember(&mut recent, &shown, 0);
+        }
+        let recent: Vec<Recent> = recent.into_iter().collect();
+        assert_eq!(channels(&recent), vec!["a".to_string(), "b".to_string()]);
     }
 
     #[test]

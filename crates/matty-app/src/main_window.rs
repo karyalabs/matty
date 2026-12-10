@@ -367,6 +367,9 @@ pub struct MainWindow {
     /// Threads opened in the right pane, newest first, as (channel, root),
     /// for Reopen closed thread (#1632).
     recent_threads: Vec<crate::switcher::RecentThread>,
+    /// A channel made with "New channel like this" (#1688), by its URL
+    /// handle, waiting for its sidebar row to get the header and category.
+    pending_like: Option<(SharedString, crate::directory::Like)>,
     /// Notifications shown this session, newest first (#1635).
     recent_notified: std::collections::VecDeque<recent_notifications::Recent>,
     recent_dialog: Option<(
@@ -1179,6 +1182,7 @@ impl MainWindow {
                         this.search_mine(Some(&id), window, cx);
                     }
                 }
+                ChannelEvent::CreateLike => this.create_like(window, cx),
                 ChannelEvent::SearchDay(day) => {
                     if let Some(id) = this.selected_channel.clone() {
                         this.search_day(&id, day, window, cx);
@@ -2097,6 +2101,7 @@ impl MainWindow {
             team_places: Default::default(),
             right_pane_open: false,
             recent_threads: Vec::new(),
+            pending_like: None,
             recent_notified: Default::default(),
             recent_dialog: None,
             right_pane_expanded: false,
@@ -4325,6 +4330,7 @@ impl MainWindow {
             // they are: presence and unread events repeat a lot (#787).
             if changed {
                 self.file_by_rules(&model.categories, cx);
+                self.finish_like(&model.categories);
                 let targets = model
                     .categories
                     .iter()
@@ -5194,14 +5200,20 @@ impl MainWindow {
                 name,
                 purpose,
                 private,
-            } => self.create_channel(
-                name.clone(),
-                url.clone(),
-                purpose.clone(),
-                *private,
-                window,
-                cx,
-            ),
+                like,
+            } => {
+                if let Some(like) = like.clone() {
+                    self.pending_like = Some((url.clone(), like));
+                }
+                self.create_channel(
+                    name.clone(),
+                    url.clone(),
+                    purpose.clone(),
+                    *private,
+                    window,
+                    cx,
+                )
+            }
             DirectoryEvent::FindPeople(term) => {
                 if let Some(live) = &self.live {
                     let within_team = crate::priority::Features::read(cx).dms_within_team;
@@ -5650,6 +5662,73 @@ impl MainWindow {
             .and_then(|current| rail.teams().iter().find(|team| &team.id == current))
             .map(|team| team.rights)
             .unwrap_or_default()
+    }
+
+    /// "New channel like this" (#1688): the create dialog filled in from
+    /// the open channel. Members are never copied: adding them would post
+    /// join messages everyone sees.
+    fn create_like(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let rights = self.team_rights(cx);
+        if !rights.create() {
+            return;
+        }
+        let Some(model) = self.channel.read(cx).model().cloned() else {
+            return;
+        };
+        let category =
+            crate::sidebar::filed_in(&self.sidebar.read(cx).model().categories, &model.id);
+        let like = crate::directory::Like {
+            name: model.name.clone(),
+            header: model.header.clone(),
+            purpose: model.purpose.clone(),
+            private: model.kind == crate::sidebar::ChannelKind::Private,
+            category,
+        };
+        let prefix = self
+            .live
+            .as_ref()
+            .and_then(|live| live.channels_prefix())
+            .map(SharedString::from);
+        self.create_channel.update(cx, |view, cx| {
+            view.open_like(prefix, rights, like, window, cx)
+        });
+    }
+
+    /// Once the channel made like another has its sidebar row, it gets
+    /// that channel's header and category (#1688).
+    fn finish_like(&mut self, categories: &[crate::sidebar::Category]) {
+        let Some((handle, _)) = &self.pending_like else {
+            return;
+        };
+        let Some(id) = categories
+            .iter()
+            .flat_map(|category| &category.rows)
+            .find(|row| row.handle.as_ref() == Some(handle))
+            .map(|row| row.id.to_string())
+        else {
+            return;
+        };
+        let Some((_, like)) = self.pending_like.take() else {
+            return;
+        };
+        let Some(live) = &self.live else {
+            return;
+        };
+        if let Some(header) = like.header {
+            live.send(matty_sync::Command::PatchChannel {
+                channel_id: id.clone(),
+                patch: matty_api::ChannelPatch {
+                    header: Some(header.to_string()),
+                    ..Default::default()
+                },
+            });
+        }
+        if let Some(category_id) = like.category {
+            live.send(matty_sync::Command::MoveToCategory {
+                channel_ids: vec![id],
+                category_id: category_id.to_string(),
+            });
+        }
     }
 
     fn open_create_channel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
