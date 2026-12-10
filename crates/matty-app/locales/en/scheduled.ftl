@@ -88,6 +88,8 @@ memo-in-hours = { $count ->
        *[other] { $count } hours
     }
 memo-set = Remind me
+memo-channel-text = Come back to { $name }
+memo-open-channel = Open channel
 memo-at-time = At a time…
 memo-at-past = Pick a time still ahead.
 memo-repeat-once = Once

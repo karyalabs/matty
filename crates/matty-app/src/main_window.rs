@@ -1809,6 +1809,11 @@ impl MainWindow {
                 ChannelEvent::ForwardMany(posts) => this.start_forward_many(posts, window, cx),
                 ChannelEvent::MoveThread(post) => this.start_move_thread(post.clone(), window, cx),
                 ChannelEvent::MoveMine(post) => this.start_move_mine(post.clone(), window, cx),
+                ChannelEvent::RemindAbout(id, name) => {
+                    let (id, name) = (id.clone(), name.clone());
+                    this.memo
+                        .update(cx, |memo, cx| memo.open_for_channel(id, name, window, cx));
+                }
                 ChannelEvent::Flag(target) => this.start_flag(target.clone(), window, cx),
                 ChannelEvent::Burn(request) => this.burn_request(request, window, cx),
             },
@@ -9574,7 +9579,8 @@ impl MainWindow {
                     String::new()
                 },
                 image: None,
-                channel_id: String::new(),
+                // One about a channel opens it when clicked (#1835).
+                channel_id: memo.channel_id.clone().unwrap_or_default(),
                 post_id: String::new(),
                 root_id: String::new(),
                 mention: false,
@@ -9583,16 +9589,40 @@ impl MainWindow {
             self.notifier.show(&notification);
             let view = cx.weak_entity();
             let text = memo.text.clone();
+            let channel = memo.channel_id.clone();
+            // One about a channel opens it from here too (#1835).
+            let open = channel.clone();
+            let opener = cx.weak_entity();
             self.toasts.update(cx, |toasts, cx| {
                 toasts.push(
                     format!("memo-due.{now}.{index}"),
                     Notice::new(title)
                         .description(memo.text)
                         .action(crate::t!("memo-snooze"), move |_, cx| {
-                            let text = text.clone();
-                            view.update(cx, |this, cx| this.snooze_memo(text, cx)).ok();
+                            let (text, channel) = (text.clone(), channel.clone());
+                            view.update(cx, |this, cx| this.snooze_memo(text, channel, cx))
+                                .ok();
                         })
-                        .cancel(crate::t!("memo-dismiss"))
+                        .cancel(if open.is_some() {
+                            crate::t!("memo-open-channel")
+                        } else {
+                            crate::t!("memo-dismiss")
+                        })
+                        .on_dismiss(move |why, cx| {
+                            if why != crate::ui::toast::NoticeDismissal::Cancel {
+                                return;
+                            }
+                            let Some(channel) = open.clone() else {
+                                return;
+                            };
+                            opener
+                                .update(cx, |this, cx| {
+                                    this.in_main_window(cx, move |this, window, cx| {
+                                        this.open_channel(channel.into(), window, cx)
+                                    })
+                                })
+                                .ok();
+                        })
                         .timeout(std::time::Duration::from_secs(60)),
                     cx,
                 );
@@ -9604,11 +9634,12 @@ impl MainWindow {
     /// counted from when the button is pressed, since a hovered toast
     /// waits. A repeating one keeps its own schedule: only this time
     /// comes back.
-    fn snooze_memo(&mut self, text: String, cx: &mut Context<Self>) {
+    fn snooze_memo(&mut self, text: String, channel_id: Option<String>, cx: &mut Context<Self>) {
         let memo = crate::memos::Memo {
             text,
             due_ms: crate::channel::now_ms() + 10 * 60_000,
             repeat: None,
+            channel_id,
         };
         self.settings.update(cx, |store, cx| {
             store.update(cx, |s| crate::memos::add(&mut s.memos, memo))

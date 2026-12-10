@@ -2755,6 +2755,8 @@ pub enum ChannelEvent {
     /// The user wants their own message moved to another channel where the
     /// server can't move threads (#1794): posted there, then deleted here.
     MoveMine(SharedString),
+    /// "Remind me about this channel" (#1835): the channel's id and name.
+    RemindAbout(SharedString, SharedString),
     /// The user wants to report `post` to the team's content reviewers.
     Flag(crate::flag::FlagTarget),
     /// The user pressed an interactive message's button or picked from its
@@ -6423,6 +6425,15 @@ impl ChannelView {
 
     /// "Tell me about the next message here" (#1768): on or off for this
     /// channel, until that message comes.
+    fn remind_about(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(model) = self.model.as_ref() {
+            cx.emit(ChannelEvent::RemindAbout(
+                model.id.clone(),
+                model.name.clone(),
+            ));
+        }
+    }
+
     fn toggle_next_message(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         let Some(id) = self.model.as_ref().map(|model| model.id.clone()) else {
             return;
@@ -8596,6 +8607,11 @@ impl ChannelView {
                     t!("chan-menu-next-message")
                 },
                 on_view(Self::toggle_next_message),
+            ),
+            listed(
+                "channel.menu.remind",
+                t!("chan-menu-remind"),
+                on_view(Self::remind_about),
             ),
             listed(
                 "channel.menu.guard",
