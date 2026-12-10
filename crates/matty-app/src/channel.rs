@@ -3040,6 +3040,9 @@ pub struct ChannelView {
     shown_posts: bool,
     /// Find in channel's bar, while open.
     find: Option<crate::find_bar::FindBar>,
+    /// The person whose messages are highlighted in this channel, for
+    /// this visit only (#1871): their id and name.
+    spotlight: Option<(SharedString, SharedString)>,
     /// Redraws revealed burn-on-read posts' countdowns.
     burn_ticker: crate::burn::Ticker,
     /// The messages, drawn as a view of their own so that typing, which
@@ -3914,6 +3917,7 @@ impl ChannelView {
             transcript_bounds: Rc::default(),
             shown_posts: false,
             find: None,
+            spotlight: None,
             heading_menu: format_bar::heading_menu(&composer, cx),
             composer,
             menu,
@@ -4053,6 +4057,7 @@ impl ChannelView {
         let switched = model.as_ref().map(|m| &m.id) != self.model.as_ref().map(|m| &m.id);
         if switched {
             self.find = None;
+            self.spotlight = None;
             self.picking = None;
             self.jumped_from = None;
             self.shown_posts = false;
@@ -8003,6 +8008,23 @@ impl ChannelView {
                 Box::new(move |this, window, cx| this.reply_privately(&id, window, cx)),
             ));
         }
+        if !post.mine && post.webhook.is_none() && !post.author_id.is_empty() {
+            let (author_id, name) = (post.author_id.clone(), post.author.clone());
+            items.push(act(
+                "spotlight",
+                t!("chan-spotlight", name = name.to_string()),
+                // Picked again for the same person, it stops.
+                Box::new(move |this, _, cx| {
+                    let on = this
+                        .spotlight
+                        .as_ref()
+                        .is_some_and(|(id, _)| *id == author_id);
+                    this.spotlight = (!on).then(|| (author_id.clone(), name.clone()));
+                    this.list.update(cx, |list, cx| list.remeasure(cx));
+                    cx.notify();
+                }),
+            ));
+        }
         if let Some((mentions, partial)) = reactor_mentions(&post.reactions) {
             items.push(act(
                 "mention-reactors",
@@ -10385,15 +10407,16 @@ impl ChannelView {
         profile: Option<&UserProfile>,
         editor: Option<&crate::post_row::EditBox>,
         highlight: MessageHighlight,
-        (away, previews_collapsed, profile_card, no_reactions, image_width, picking, density): (
-            bool,
-            bool,
-            usize,
-            bool,
-            f32,
-            bool,
-            MessageDensity,
-        ),
+        (
+            away,
+            previews_collapsed,
+            profile_card,
+            no_reactions,
+            image_width,
+            picking,
+            density,
+            spotlight,
+        ): (bool, bool, usize, bool, f32, bool, MessageDensity, bool),
         menus: &crate::interactive::Menus,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
@@ -10426,6 +10449,11 @@ impl ChannelView {
             cx,
         )
         .density(density)
+        // The person picked with "Highlight their messages" (#1871), under
+        // any other highlight and apart from the own-message tint.
+        .when(spotlight && highlight == MessageHighlight::None, |row| {
+            row.bg(theme.colors.warning.opacity(0.12))
+        })
         .when(
             post.mine && post.author_status.is_none() && post.webhook.is_none(),
             |row| {
@@ -11075,6 +11103,9 @@ impl ChannelView {
                                     this.inline_image_width(),
                                     this.picking.is_some(),
                                     density_in(&channel.id, cx),
+                                    this.spotlight
+                                        .as_ref()
+                                        .is_some_and(|(id, _)| *id == post.author_id),
                                 ),
                                 &this.action_menus,
                                 cx,
@@ -11263,6 +11294,48 @@ impl ChannelView {
     /// Selection wins over permalink: the reader's own choice comes first,
     /// then the row they asked for. A post that mentions the reader gets no
     /// row treatment, as in Mattermost; its mention chip is highlighted.
+    /// Above the transcript while one person's messages are highlighted
+    /// (#1871): who, and Stop.
+    fn spotlight_bar(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let (_, name) = self.spotlight.as_ref()?;
+        let theme = UiTheme::read(cx).clone();
+        Some(
+            div()
+                .flex_shrink_0()
+                .px(theme.space(4.))
+                .py(theme.space(1.))
+                .flex()
+                .items_center()
+                .gap(theme.space(2.))
+                .bg(theme.colors.warning.opacity(0.12))
+                .type_style(style::META, &theme)
+                .text_color(theme.colors.foreground)
+                .child(
+                    lucide(LucideIcon::Highlighter)
+                        .size(scaled(&theme, metrics::ICON_SMALL))
+                        .text_color(theme.colors.muted_foreground),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .child(t!("chan-spotlight-on", name = name.to_string())),
+                )
+                .child(
+                    Button::new("channel.spotlight.stop")
+                        .variant(ButtonVariant::Link)
+                        .size(ButtonSize::Xs)
+                        .label(t!("chan-spotlight-stop-short"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.spotlight = None;
+                            this.list.update(cx, |list, cx| list.remeasure(cx));
+                            cx.notify();
+                        })),
+                ),
+        )
+    }
+
     fn row_highlight(&self, row: usize, post: &Post) -> MessageHighlight {
         if self
             .picking
@@ -11899,6 +11972,7 @@ impl Render for ChannelView {
                 view.child(self.bookmarks.clone())
             })
             .children(self.find_bar(cx))
+            .children(self.spotlight_bar(cx))
             .child(div().flex_1().min_h_0().child(body))
             .map(|view| {
                 if channel.archived

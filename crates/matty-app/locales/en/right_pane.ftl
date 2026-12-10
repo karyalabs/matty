@@ -377,3 +377,11 @@ pane-quiet-title = Reply to a quiet thread?
 pane-quiet-days = Nobody has replied here for { $count } days. Your reply notifies everyone following the thread.
 pane-quiet-months = Nobody has replied here for { $count } months. Your reply notifies everyone following the thread.
 pane-quiet-send = Reply anyway
+
+## Search between two dates (#1872)
+search-between = Between…
+search-between-title = Search between two dates
+search-between-first = Pick the first day.
+search-between-last = From { $from }. Now pick the last day.
+search-between-back = Change the first day
+search-between-cancel = Cancel

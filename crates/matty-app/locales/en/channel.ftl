@@ -113,6 +113,9 @@ chan-save-picked-done = Saved { $count ->
 } as { $file }.
 chan-save-picked-failed = Could not save the messages. Try another folder.
 chan-copy-quote = Copy as quote
+chan-spotlight = Highlight { $name }’s messages
+chan-spotlight-on = Highlighting { $name }’s messages in this channel
+chan-spotlight-stop-short = Stop
 chan-reach = Notifies { $names }
 chan-reach-more = Notifies { $names } and { $count } more
 chan-reach-everyone = Notifies everyone in the channel ({ $count })
