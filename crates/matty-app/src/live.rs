@@ -335,6 +335,35 @@ pub struct Details {
     pub apps: crate::apps::ChannelApps,
 }
 
+/// `posts` with `changed` in place of the post it edits, or without it
+/// once deleted; `None` when `posts` doesn't hold it. The listing's Follow
+/// state, which edits don't carry, stays.
+fn patched_posts(
+    posts: &[matty_api::models::Post],
+    changed: &matty_api::models::Post,
+) -> Option<Arc<[matty_api::models::Post]>> {
+    if !posts.iter().any(|post| post.id == changed.id) {
+        return None;
+    }
+    Some(
+        posts
+            .iter()
+            .filter_map(|post| {
+                if post.id != changed.id {
+                    Some(post.clone())
+                } else if changed.delete_at != 0 {
+                    None
+                } else {
+                    Some(matty_api::models::Post {
+                        is_following: post.is_following,
+                        ..changed.clone()
+                    })
+                }
+            })
+            .collect(),
+    )
+}
+
 /// How a batch of invites went, for the notice after Invite people.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct InviteReport {
@@ -4482,6 +4511,52 @@ impl Live {
                 offset,
                 page,
             } => update.gifs = Some((query.clone(), *offset, page.clone())),
+            ChangeSet::ReactionChanged { reaction, added } => {
+                let react = |post: &matty_api::models::Post| {
+                    let mut post = post.clone();
+                    let reactions = &mut post.metadata.reactions;
+                    let same = |other: &matty_api::models::Reaction| {
+                        other.user_id == reaction.user_id && other.emoji_name == reaction.emoji_name
+                    };
+                    reactions.retain(|other| !same(other));
+                    if *added {
+                        reactions.push((**reaction).clone());
+                    }
+                    post
+                };
+                let listed = self
+                    .listing
+                    .as_ref()
+                    .and_then(|(_, posts)| posts.as_deref())
+                    .and_then(|posts| posts.iter().find(|post| post.id == reaction.post_id))
+                    .or_else(|| {
+                        self.search
+                            .as_ref()
+                            .and_then(|(_, posts)| posts.as_deref())
+                            .and_then(|posts| posts.iter().find(|post| post.id == reaction.post_id))
+                    })
+                    .map(react);
+                if let Some(post) = listed {
+                    return self.apply_change(&ChangeSet::PostChanged(Arc::new(post)));
+                }
+            }
+            // Edited or deleted in any channel: a listing or search results
+            // showing it follow, not only the open channel's pins.
+            ChangeSet::PostChanged(post) => {
+                if let Some((listing, Some(listed))) = self.listing.as_mut()
+                    && !matches!(listing, matty_sync::Listing::EditHistory { .. })
+                    && let Some(patched) = patched_posts(listed, post)
+                {
+                    *listed = patched;
+                    update.listing = self.listing_content();
+                }
+                if let Some((_, Some(found))) = self.search.as_mut()
+                    && let Some(patched) = patched_posts(found, post)
+                {
+                    *found = patched;
+                    update.search = self.search_model();
+                }
+            }
             // Marked unread, here or on another device: the open channel's
             // "New messages" line moves to where it now starts.
             ChangeSet::MarkedUnread {
@@ -8682,6 +8757,65 @@ mod tests {
         };
         let ids: Vec<&str> = posts.iter().map(|item| item.post.id.as_ref()).collect();
         assert_eq!(ids, ["b1", "b2", "a1"]);
+    }
+
+    #[test]
+    fn a_listed_post_follows_its_edit_and_delete_from_any_channel() {
+        let mut live = live();
+        live.apply(&ChangeSet::Unreads {
+            teams: Arc::from(vec![team("t1")]),
+        });
+        let post = |id: &str, message: &str| matty_api::models::Post {
+            id: id.into(),
+            channel_id: "elsewhere".into(),
+            user_id: "bob".into(),
+            message: message.into(),
+            ..Default::default()
+        };
+        live.show_mentions();
+        let Some((listing, _)) = live.listing.clone() else {
+            panic!("the mentions listing is asked for");
+        };
+        live.apply(&ChangeSet::Listing {
+            listing,
+            posts: Arc::from(vec![post("p1", "@ada budget"), post("p2", "@ada lunch")]),
+        });
+        let bodies = |update: Update| match update.listing {
+            Some(crate::right_pane::RightPaneContent::Mentions(posts)) => posts
+                .iter()
+                .map(|listed| listed.post.body.to_string())
+                .collect::<Vec<_>>(),
+            other => panic!("expected the mentions listing, got {other:?}"),
+        };
+        let edited = live.apply(&ChangeSet::PostChanged(Arc::new(post(
+            "p1",
+            "@ada budget for Q3",
+        ))));
+        assert_eq!(bodies(edited), ["@ada budget for Q3", "@ada lunch"]);
+        let thumbs = |added: bool| ChangeSet::ReactionChanged {
+            reaction: Arc::new(matty_api::models::Reaction {
+                user_id: "bob".into(),
+                post_id: "p1".into(),
+                emoji_name: "+1".into(),
+                create_at: 5,
+            }),
+            added,
+        };
+        let reactions = |update: Update| match update.listing {
+            Some(crate::right_pane::RightPaneContent::Mentions(posts)) => {
+                posts[0].post.reactions.len()
+            }
+            other => panic!("expected the mentions listing, got {other:?}"),
+        };
+        assert_eq!(reactions(live.apply(&thumbs(true))), 1);
+        assert_eq!(reactions(live.apply(&thumbs(false))), 0);
+        let deleted = live.apply(&ChangeSet::PostChanged(Arc::new(matty_api::models::Post {
+            delete_at: 9,
+            ..post("p2", "")
+        })));
+        assert_eq!(bodies(deleted), ["@ada budget for Q3"]);
+        let unlisted = live.apply(&ChangeSet::PostChanged(Arc::new(post("p9", "other"))));
+        assert_eq!(unlisted.listing, None);
     }
 
     #[test]

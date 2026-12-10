@@ -99,6 +99,9 @@ pub(crate) fn apply(
             dirty.direct.push(ChangeSet::Ephemeral(Arc::from(post)));
         }
         WsEvent::PostEdited(post) => {
+            dirty
+                .direct
+                .push(ChangeSet::PostChanged(Arc::new((*post).clone())));
             let Some(stored) = posts::post(conn, &post.id)? else {
                 // The edit outran `posted`: count it now, so the late
                 // `posted` is a no-op and nothing counts twice.
@@ -119,6 +122,10 @@ pub(crate) fn apply(
             if matty_store::outbox::release_delete(conn, &post.id)? {
                 crate::engine::publish_held_deletes(conn, dirty)?;
             }
+            dirty.direct.push(ChangeSet::PostChanged(Arc::new(Post {
+                delete_at: post.delete_at.max(1),
+                ..(*post).clone()
+            })));
             let Some(stored) = posts::post(conn, &post.id)? else {
                 return Ok(());
             };
@@ -144,6 +151,10 @@ pub(crate) fn apply(
             dirty.direct.push(ChangeSet::OpenDialog(Arc::from(dialog)));
         }
         WsEvent::ReactionAdded(reaction) => {
+            dirty.direct.push(ChangeSet::ReactionChanged {
+                reaction: Arc::new(reaction.clone()),
+                added: true,
+            });
             if let Some(post) = posts::post(conn, &reaction.post_id)? {
                 // A repeat of a reaction already cached doesn't notify again.
                 let added = posts::add_reaction(conn, &reaction)?;
@@ -163,6 +174,10 @@ pub(crate) fn apply(
             }
         }
         WsEvent::ReactionRemoved(reaction) => {
+            dirty.direct.push(ChangeSet::ReactionChanged {
+                reaction: Arc::new(reaction.clone()),
+                added: false,
+            });
             if let Some(post) = posts::post(conn, &reaction.post_id)? {
                 posts::remove_reaction(conn, &reaction)?;
                 touch_posts(&post, dirty);
