@@ -60,3 +60,11 @@ palette-plate-snoozed = { $count ->
 }
 palette-group-conversation = This conversation
 palette-group-message = Selected message
+# "ada: running late" in the switcher sends it there without going there.
+switcher-group-send = Send
+switcher-send-to = Send to { $name }: { $text }
+switcher-send-stay = Enter sends it and you stay here
+switcher-sent = Sent to { $name }
+switcher-sent-open = Open
+switcher-send-offline = Couldn't send: you're offline.
+switcher-send-too-long = Couldn't send: the message is longer than this server allows.

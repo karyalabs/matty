@@ -5,8 +5,9 @@
 
 use gpui_kit::{Context, SharedString, Window};
 
-use super::MainWindow;
+use super::{ConnectionState, MainWindow};
 use crate::switcher::{Elsewhere, SwitcherEvent, TeamChannels};
+use crate::ui::toast::Notice;
 
 impl MainWindow {
     /// Cmd/Ctrl+K: the switcher, with what it lists beyond the shown team.
@@ -82,6 +83,56 @@ impl MainWindow {
         }
     }
 
+    /// "Send to …" from the quick switcher (#1702): posts `text` in
+    /// `channel` and leaves the user where they were, with a notice that
+    /// opens it.
+    fn send_from_switcher(
+        &mut self,
+        channel: SharedString,
+        name: SharedString,
+        text: String,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(live) = &self.live else {
+            return;
+        };
+        if self.connection == ConnectionState::Offline || live.is_offline() {
+            self.push_error(crate::t!("switcher-send-offline").to_string(), cx);
+            return;
+        }
+        if text.chars().count() > live.max_post_size() {
+            self.push_error(crate::t!("switcher-send-too-long").to_string(), cx);
+            return;
+        }
+        live.send(matty_sync::Command::SendPost {
+            pending_post_id: String::new(),
+            channel_id: channel.to_string(),
+            root_id: String::new(),
+            message: text,
+            file_ids: Vec::new(),
+            local_files: Vec::new(),
+            props: crate::embeds::send_props(true),
+            kind: String::new(),
+            priority: None,
+        });
+        let view = cx.weak_entity();
+        self.toasts.update(cx, |toasts, cx| {
+            toasts.push(
+                "switcher-sent",
+                Notice::new(crate::t!("switcher-sent", name = name.to_string()))
+                    .action(crate::t!("switcher-sent-open"), move |window, cx| {
+                        let channel = channel.clone();
+                        view.update(cx, |this, cx| {
+                            this.open_in_focused_pane(channel, window, cx)
+                        })
+                        .ok();
+                    })
+                    .timeout(std::time::Duration::from_secs(8)),
+                cx,
+            );
+        });
+    }
+
     pub(super) fn on_switcher_event(
         &mut self,
         event: &SwitcherEvent,
@@ -110,6 +161,11 @@ impl MainWindow {
                 self.focus_composer_in_pane(window, cx);
             }
             SwitcherEvent::Search(query) => self.search(query.clone(), window, cx),
+            SwitcherEvent::SendTo {
+                channel,
+                name,
+                text,
+            } => self.send_from_switcher(channel.clone(), name.clone(), text.to_string(), cx),
             SwitcherEvent::Forward { post, channel } => {
                 self.ask_forward(post.clone(), channel.clone(), None, window, cx)
             }
