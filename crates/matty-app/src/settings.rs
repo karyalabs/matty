@@ -772,6 +772,9 @@ pub struct Settings {
     /// Hours after which a mention not yet handled is brought up again
     /// once (#1691); 0 never does.
     pub mention_reminder_hours: u32,
+    /// The unanswered reminder covers direct and group messages too,
+    /// until the user writes back there (#1815).
+    pub direct_reminder: bool,
     /// Asks before a message that looks like it holds a key or token
     /// goes (#1504).
     pub secret_check: bool,
@@ -1053,6 +1056,7 @@ impl Default for Settings {
             held_for_online: Vec::new(),
             nudge_default: "tomorrow".into(),
             mention_reminder_hours: 0,
+            direct_reminder: false,
             secret_check: true,
             paused_summary: true,
             away_summary: true,

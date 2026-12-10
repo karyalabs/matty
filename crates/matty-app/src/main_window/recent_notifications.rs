@@ -96,6 +96,8 @@ pub struct Unanswered {
     pub at: i64,
     /// Brought up once already: never again.
     pub reminded: bool,
+    /// A direct or group message (#1815), answered by writing back.
+    pub direct: bool,
 }
 
 /// How many mentions the reminder keeps track of.
@@ -304,20 +306,29 @@ impl MainWindow {
         notification: &matty_notify::Notification,
         cx: &mut Context<Self>,
     ) {
-        if !notification.mention || self.settings.read(cx).get().mention_reminder_hours == 0 {
+        let settings = self.settings.read(cx).get();
+        if settings.mention_reminder_hours == 0 {
             return;
         }
-        let in_channel = self
+        let with_direct = settings.direct_reminder;
+        let kind = self
             .live
             .as_ref()
             .and_then(|live| live.row_on_any_team(&notification.channel_id).0)
-            .is_some_and(|row| {
-                matches!(
-                    row.kind,
-                    crate::sidebar::ChannelKind::Public | crate::sidebar::ChannelKind::Private
-                )
-            });
-        if !in_channel
+            .map(|row| row.kind);
+        let direct = matches!(
+            kind,
+            Some(
+                crate::sidebar::ChannelKind::Direct { .. }
+                    | crate::sidebar::ChannelKind::Group { .. }
+            )
+        );
+        let in_channel = notification.mention
+            && matches!(
+                kind,
+                Some(crate::sidebar::ChannelKind::Public | crate::sidebar::ChannelKind::Private)
+            );
+        if !(in_channel || direct && with_direct)
             || self
                 .unanswered
                 .iter()
@@ -332,6 +343,7 @@ impl MainWindow {
             body: notification.body.clone(),
             at: crate::channel::now_ms(),
             reminded: false,
+            direct,
         });
         let over = self.unanswered.len().saturating_sub(UNANSWERED_KEPT);
         self.unanswered.drain(..over);
@@ -392,8 +404,14 @@ impl MainWindow {
         } else {
             String::new()
         };
+        let any_direct = due.iter().any(|index| self.unanswered[*index].direct);
+        let title = if any_direct {
+            t!("reply-reminder-title", count = due.len())
+        } else {
+            t!("mention-reminder-title", count = due.len())
+        };
         let notification = matty_notify::Notification {
-            title: t!("mention-reminder-title", count = due.len()).to_string(),
+            title: title.to_string(),
             body,
             image: None,
             channel_id: oldest.channel_id,
@@ -404,6 +422,16 @@ impl MainWindow {
         };
         self.notifier.show(&notification);
         self.remember_notification(&notification);
+    }
+
+    /// The user wrote in a direct or group message: what came in there
+    /// before is answered (#1815).
+    pub(super) fn answer_direct(&mut self, channel_id: &str) {
+        for message in &mut self.unanswered {
+            if message.direct && message.channel_id == channel_id {
+                message.reminded = true;
+            }
+        }
     }
 
     /// Marks the listed channels read (#1689), each on this server only:
@@ -465,6 +493,7 @@ mod tests {
             body: String::new(),
             at,
             reminded,
+            direct: false,
         };
         let hour = 3_600_000;
         let unanswered = vec![

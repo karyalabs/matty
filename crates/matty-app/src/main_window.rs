@@ -9730,6 +9730,9 @@ impl MainWindow {
         let event = &arrival.event;
         // The user's own posts (a webhook's under their name) and system
         // lines such as joins answer nothing.
+        if event.author_id == arrival.me && !event.system {
+            self.answer_direct(&event.channel_id);
+        }
         if event.author_id == arrival.me || event.system {
             return;
         }
