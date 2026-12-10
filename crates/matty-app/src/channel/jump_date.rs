@@ -21,16 +21,17 @@ use crate::ui::{
 /// How many days from the one picked a jump looks through for messages.
 pub const DAYS: i64 = 7;
 
-/// The day picked.
-pub struct JumpDateEvent(pub CalendarDate);
+/// The day picked; none for the channel's first message (#1842).
+pub struct JumpDateEvent(pub Option<CalendarDate>);
 
 /// Where the dialog stands after a pick.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Status {
     Picking,
-    Looking(CalendarDate),
-    /// No messages from this day to [`DAYS`] later.
-    Nothing(CalendarDate),
+    /// Waiting on the day picked, or on the first message.
+    Looking(Option<CalendarDate>),
+    /// No messages from this day to [`DAYS`] later, or none at all.
+    Nothing(Option<CalendarDate>),
 }
 
 pub struct JumpDateDialog {
@@ -90,7 +91,7 @@ impl JumpDateDialog {
         cx.notify();
     }
 
-    fn pick(&mut self, day: CalendarDate, cx: &mut Context<Self>) {
+    fn pick(&mut self, day: Option<CalendarDate>, cx: &mut Context<Self>) {
         if self.looking() {
             return;
         }
@@ -127,7 +128,7 @@ impl Render for JumpDateDialog {
         let status: Option<(SharedString, bool)> = match self.status {
             Status::Picking => None,
             Status::Looking(_) => Some((t!("chan-jump-date-looking"), false)),
-            Status::Nothing(day) => Some((
+            Status::Nothing(Some(day)) => Some((
                 t!(
                     "chan-jump-date-none",
                     from = day.short_label(),
@@ -135,6 +136,7 @@ impl Render for JumpDateDialog {
                 ),
                 true,
             )),
+            Status::Nothing(None) => Some((t!("chan-jump-date-empty"), true)),
         };
         let view = cx.weak_entity();
         let popup = dialog_popup("jump-date.popup", t!("chan-jump-date-title"), cx)
@@ -146,7 +148,7 @@ impl Render for JumpDateDialog {
             .child(div().pt(theme.space(2.)).flex().justify_center().child(
                 Calendar::new(&self.calendar).on_select(move |day, _, cx| {
                     let day = *day;
-                    view.update(cx, |this, cx| this.pick(day, cx)).ok();
+                    view.update(cx, |this, cx| this.pick(Some(day), cx)).ok();
                 }),
             ))
             .when_some(status, |popup, (text, nothing)| {
@@ -162,15 +164,26 @@ impl Render for JumpDateDialog {
                 )
             })
             .child(
-                div().flex().justify_end().pt(theme.space(2.)).child(
-                    Button::new("jump-date.cancel")
-                        .variant(ButtonVariant::Outline)
-                        .label(t!("chan-jump-date-cancel"))
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.status = Status::Picking;
-                            this.handle.close(window, cx);
-                        })),
-                ),
+                div()
+                    .flex()
+                    .justify_between()
+                    .gap(theme.space(2.))
+                    .pt(theme.space(2.))
+                    .child(
+                        Button::new("jump-date.first")
+                            .variant(ButtonVariant::Ghost)
+                            .label(t!("chan-jump-date-first"))
+                            .on_click(cx.listener(|this, _, _, cx| this.pick(None, cx))),
+                    )
+                    .child(
+                        Button::new("jump-date.cancel")
+                            .variant(ButtonVariant::Outline)
+                            .label(t!("chan-jump-date-cancel"))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.status = Status::Picking;
+                                this.handle.close(window, cx);
+                            })),
+                    ),
             );
         dialog("jump-date", &self.handle, popup, window, cx)
     }
@@ -184,10 +197,10 @@ impl ChannelView {
     }
 
     /// Asks the server for the first message from `day` on.
-    pub(super) fn ask_date(&mut self, day: CalendarDate, cx: &mut Context<Self>) {
+    pub(super) fn ask_date(&mut self, day: Option<CalendarDate>, cx: &mut Context<Self>) {
         let now = crate::clock::now();
         cx.emit(ChannelEvent::JumpToDate {
-            days: days_from(day, now.time_zone()),
+            days: day.map_or_else(Vec::new, |day| days_from(day, now.time_zone())),
             time_zone_offset: now.offset().seconds(),
         });
     }

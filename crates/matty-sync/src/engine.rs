@@ -1296,7 +1296,8 @@ pub enum Command {
         /// The channel to search.
         channel_id: String,
         /// The day picked, then the days after it to try: each as
-        /// `YYYY-MM-DD` and its start in ms where the user is.
+        /// `YYYY-MM-DD` and its start in ms where the user is; none asks
+        /// for the channel's first message ever (#1842).
         days: Vec<(String, i64)>,
         /// The user's offset from UTC in seconds, for the days' bounds.
         time_zone_offset: i32,

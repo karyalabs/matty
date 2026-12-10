@@ -144,6 +144,8 @@ build() {
     cp "$crate/assets/IBMPlexSans-LICENSE.txt" "$app/"
     find "$app" -maxdepth 1 -type f -exec cp {} "$demo/" \;
 
+    # The download's size against the limit, in every build's log.
+    echo "wasm: $(wc -c < "$app"/matty-web_bg*.wasm) bytes of $((25 * 1024 * 1024)) allowed"
     local largest
     largest="$(find "$dist" -type f -size +25M)"
     if [[ -n "$largest" ]]; then

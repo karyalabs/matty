@@ -7221,6 +7221,7 @@ impl MainWindow {
             query,
             muted: Default::default(),
             channel_names: Default::default(),
+            channel_handles: Default::default(),
         };
         self.threads_open = false;
         self.drafts_open = false;

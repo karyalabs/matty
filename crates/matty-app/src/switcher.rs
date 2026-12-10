@@ -181,8 +181,11 @@ fn send_target<'a>(
 /// by its name or its URL handle (#1658). A link or something too long
 /// for a channel name gets none.
 fn create_item(query: &str, model: &SidebarModel) -> Option<CommandItem> {
-    let name = query.trim();
+    // "~" and "#" only say a channel is meant (#1840).
+    let name = query.trim().trim_start_matches(['~', '#']).trim_start();
+    // "@" looks for people only (#1840): no channel to make.
     if name.is_empty()
+        || name.starts_with('@')
         || name.chars().count() > crate::directory::CHANNEL_NAME_MAX
         || crate::links::looks_like_link(name)
     {

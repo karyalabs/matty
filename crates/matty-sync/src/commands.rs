@@ -85,6 +85,69 @@ async fn first_post_on(
     }
     Ok(None)
 }
+
+/// The first message in `channel_id` ever, for "Go to the first message"
+/// (#1842). The channel's posts come newest first by page, so the last page
+/// with any holds the oldest: found by doubling the page, then halving the
+/// gap. Joins and other notices before the first message are stepped over.
+async fn first_post_ever(
+    client: &Client,
+    channel_id: &str,
+    collapsed_threads: bool,
+) -> Result<Option<String>, ApiError> {
+    let shown = |post: &matty_api::models::Post| {
+        !post.kind.starts_with("system_") && (!collapsed_threads || post.root_id.is_empty())
+    };
+    let page = |page: u32| {
+        PostsQuery {
+            page,
+            ..PostsQuery::latest(DATE_JUMP_PAGE)
+        }
+        .collapsed_threads(collapsed_threads)
+    };
+    let mut last = client.channel_posts(channel_id, &page(0)).await?;
+    // `full` has posts; `empty`, when known, has none.
+    let (mut full, mut empty) = (0u32, None::<u32>);
+    while (last.order.len() as u32) == DATE_JUMP_PAGE {
+        let probe = match empty {
+            None => (full * 2).max(1),
+            Some(empty) if empty - full > 1 => full + (empty - full) / 2,
+            Some(_) => break,
+        };
+        let list = client.channel_posts(channel_id, &page(probe)).await?;
+        if list.order.is_empty() {
+            empty = Some(probe);
+        } else {
+            full = probe;
+            last = list;
+        }
+    }
+    let Some(mut oldest) = last.ordered().min_by_key(|post| post.create_at).cloned() else {
+        return Ok(None);
+    };
+    for _ in 0..DATE_JUMP_PAGES {
+        if shown(&oldest) {
+            return Ok(Some(oldest.id));
+        }
+        let newer = client
+            .channel_posts(
+                channel_id,
+                &PostsQuery::after(oldest.id.clone(), DATE_JUMP_PAGE)
+                    .collapsed_threads(collapsed_threads),
+            )
+            .await?;
+        let mut posts: Vec<_> = newer.ordered().cloned().collect();
+        posts.sort_by_key(|post| post.create_at);
+        match posts.iter().find(|post| shown(post)) {
+            Some(post) => return Ok(Some(post.id.clone())),
+            None => match posts.pop() {
+                Some(post) => oldest = post,
+                None => return Ok(None),
+            },
+        }
+    }
+    Ok(None)
+}
 /// The unread digest's channels at most, and each one's first unread
 /// posts at most (#223).
 pub(crate) const DIGEST_CHANNELS: usize = 30;
@@ -1462,15 +1525,20 @@ pub(crate) async fn run(
                 time_zone_offset,
                 collapsed_threads,
             } => {
-                let post_id = first_post_on(
-                    &client,
-                    &team_id,
-                    &channel_id,
-                    &days,
-                    time_zone_offset,
-                    collapsed_threads,
-                )
-                .await?;
+                // No days asks for the channel's first message (#1842).
+                let post_id = if days.is_empty() {
+                    first_post_ever(&client, &channel_id, collapsed_threads).await?
+                } else {
+                    first_post_on(
+                        &client,
+                        &team_id,
+                        &channel_id,
+                        &days,
+                        time_zone_offset,
+                        collapsed_threads,
+                    )
+                    .await?
+                };
                 Some(Loaded::DateJump {
                     channel_id,
                     date: days

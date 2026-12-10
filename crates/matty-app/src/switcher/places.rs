@@ -269,9 +269,37 @@ impl Places {
         query: &str,
     ) -> (Vec<CommandItem>, Vec<(SharedString, usize)>) {
         let typed = query.trim();
+        // "@" keeps to people and "~" or "#" to channels, as Mattermost
+        // writes them (#1840). "ada: running late" sends either way (#1702).
+        let only = match typed.chars().next() {
+            Some('@') => Some(Only::People),
+            Some('~' | '#') => Some(Only::Channels),
+            _ => None,
+        };
+        let typed = if only.is_some() {
+            typed[1..].trim_start()
+        } else {
+            typed
+        };
         let query = typed.to_lowercase();
         let all_servers = self.all_servers;
-        let places = &self.places;
+        let kept: Vec<&Place> = self
+            .places
+            .iter()
+            .filter(|place| match only {
+                None => true,
+                Some(Only::People) => {
+                    matches!(
+                        place.row.kind,
+                        ChannelKind::Direct { .. } | ChannelKind::Group { .. }
+                    )
+                }
+                Some(Only::Channels) => {
+                    matches!(place.row.kind, ChannelKind::Public | ChannelKind::Private)
+                }
+            })
+            .collect();
+        let places = &kept;
         let recent: Vec<&SharedString> = recent
             .iter()
             .filter(|id| selected != Some(*id))
@@ -327,7 +355,7 @@ impl Places {
         let mut items = Vec::new();
         let mut trailing = Vec::new();
         for (rank, index) in ranked {
-            let place = &places[index];
+            let place = places[index];
             let group: SharedString = match rank.first {
                 Bucket::Server => place.home.clone(),
                 _ if !query.is_empty() => t!("switcher-group-matches"),
@@ -361,7 +389,7 @@ impl Places {
                     .disabled(true),
             );
         }
-        for (id, name) in &self.teams {
+        for (id, name) in self.teams.iter().filter(|_| only.is_none()) {
             let item = CommandItem::new(format!("{TEAM_PREFIX}{id}"), name.clone())
                 .group(t!("switcher-group-teams"))
                 .icon(LucideIcon::Building2)
@@ -388,6 +416,13 @@ impl Places {
         }
         (items, trailing)
     }
+}
+
+/// What a leading "@" or "~" keeps the switcher to (#1840).
+#[derive(Clone, Copy)]
+enum Only {
+    People,
+    Channels,
 }
 
 /// The rows for `query`, gathering the places first: [`Places`] for one
@@ -938,6 +973,23 @@ mod tests {
             dm.and_then(|item| item.description.clone()),
             Some("Accounts payable".into())
         );
+    }
+
+    #[test]
+    fn at_keeps_to_people_and_tilde_to_channels() {
+        let model = shown();
+        let values = |query: &str| -> Vec<String> {
+            let (items, _) = super::items(&model, &Elsewhere::default(), query, false);
+            items.iter().map(|item| item.value.to_string()).collect()
+        };
+        assert_eq!(values("@"), ["dm"]);
+        assert_eq!(values("@ad"), ["dm"]);
+        assert!(values("@gen").is_empty());
+        let channels = values("~");
+        assert!(channels.contains(&"general".to_string()) && !channels.contains(&"dm".to_string()));
+        assert_eq!(values("~rand"), ["random"]);
+        assert_eq!(values("#rand"), ["random"]);
+        assert!(values("~ada").is_empty());
     }
 
     #[test]

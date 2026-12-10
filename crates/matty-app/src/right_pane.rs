@@ -107,11 +107,25 @@ impl ThreadModel {
     }
 }
 
+/// A listed post's place with the user's own name for its channel in
+/// place of the channel's name (#1845).
+fn own_place(item: &ListedPost, cx: &App) -> String {
+    let place = item.channel_name.to_string();
+    if item.plain_name.is_empty() {
+        return place;
+    }
+    let own = crate::user_notes::own_name(&item.channel_id, item.plain_name.clone(), cx);
+    place.replacen(item.plain_name.as_ref(), own.as_ref(), 1)
+}
+
 /// A post listed outside its channel: saved, pinned or a mention.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ListedPost {
     pub channel_id: SharedString,
     pub channel_name: SharedString,
+    /// The channel's sidebar name inside `channel_name`, so the user's
+    /// own name for it can stand in (#1845); empty when unknown.
+    pub plain_name: SharedString,
     pub post: Post,
 }
 
@@ -341,6 +355,9 @@ pub struct SearchModel {
     /// The results' channels by their plain sidebar names, for the
     /// channel buttons (#1665).
     pub channel_names: std::collections::HashMap<SharedString, SharedString>,
+    /// The URL handles of the results' public and private channels, for
+    /// leaving one out with `-in:` (#1841).
+    pub channel_handles: std::collections::HashMap<SharedString, SharedString>,
 }
 
 /// What search's `in:` and `from:` suggest: channels as (handle, shown
@@ -6759,7 +6776,7 @@ impl RightPaneView {
         let mut channels = result_channels(&shown);
         for (id, name, _) in &mut channels {
             if let Some(plain) = model.channel_names.get(id) {
-                *name = plain.clone();
+                *name = crate::user_notes::own_name(id, plain.clone(), cx);
             }
         }
         let total = shown.len();
@@ -6883,7 +6900,15 @@ impl RightPaneView {
             )
         })
         .when(channels.len() > 1, |body| {
-            body.child(self.channel_chips(&channels, total, narrowed.as_ref(), cx))
+            let handle = narrowed.as_ref().and_then(|id| {
+                let handle = model.channel_handles.get(id)?.clone();
+                let name = channels
+                    .iter()
+                    .find(|(channel, _, _)| channel == id)
+                    .map(|(_, name, _)| name.clone())?;
+                Some((handle, name))
+            });
+            body.child(self.channel_chips(&channels, total, narrowed.as_ref(), handle, cx))
         })
         .when(!model.results.is_empty(), |body| {
             body.child(self.with_chips(hidden_by_with, model.more, cx))
@@ -6916,6 +6941,7 @@ impl RightPaneView {
         channels: &[(SharedString, SharedString, usize)],
         total: usize,
         narrowed: Option<&SharedString>,
+        handle: Option<(SharedString, SharedString)>,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
@@ -6963,7 +6989,33 @@ impl RightPaneView {
                 cx,
             ));
         }
+        // The picked channel can be left out instead (#1841): the search
+        // runs again with `-in:` it.
+        if let Some((handle, name)) = handle {
+            row = row.child(
+                Button::new("right-pane.search.channel.leave-out")
+                    .variant(ButtonVariant::Outline)
+                    .size(ButtonSize::Sm)
+                    .label(t!("pane-search-leave-out", channel = name.to_string()))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.search_without(format!("-in:{handle}"), window, cx);
+                    })),
+            );
+        }
         row
+    }
+
+    /// Searches again with `term` added, such as `-in:random` (#1841).
+    fn search_without(&mut self, term: String, window: &mut Window, cx: &mut Context<Self>) {
+        let query = self.search.read(cx).value().trim().to_string();
+        if query.split_whitespace().any(|word| word == term) {
+            return;
+        }
+        let query = format!("{query} {term}");
+        self.search
+            .update(cx, |input, cx| input.set_value(query, window, cx));
+        self.search_channel = None;
+        self.submit_search(cx);
     }
 
     /// "With files" and "With links" (#1750): narrow the loaded results,
@@ -7791,7 +7843,8 @@ impl RightPaneView {
             .py(theme.space(2.))
             .children(items.iter().map(|item| {
                 let listing_menus = crate::interactive::Menus::default();
-                let channel = item.channel_name.to_string();
+                let channel = own_place(item, cx);
+                let tag_dot = crate::user_notes::tag_dot(&item.channel_id, cx);
                 let (jump_channel, jump_post) = (item.channel_id.clone(), item.post.id.clone());
                 let jump_view = view.clone();
                 let saved = id == "right-pane.saved";
@@ -7843,6 +7896,7 @@ impl RightPaneView {
                             .items_center()
                             .justify_between()
                             .gap(theme.space(2.))
+                            .children(tag_dot)
                             .child(
                                 div()
                                     .flex_1()
@@ -11217,6 +11271,7 @@ mod tests {
         let item = |body: &str, burn| ListedPost {
             channel_id: "c".into(),
             channel_name: "Town Square".into(),
+            plain_name: SharedString::default(),
             post: Post {
                 author: "ada.lovelace".into(),
                 body: body.to_string().into(),
@@ -11513,6 +11568,7 @@ mod tests {
                     Some(RightPaneContent::Saved(vec![ListedPost {
                         channel_id: "c-town".into(),
                         channel_name: "town".into(),
+                        plain_name: SharedString::default(),
                         post: post("s1"),
                     }])),
                     cx,
@@ -12382,6 +12438,7 @@ mod tests {
         let listed = |id: &str, root: &str| ListedPost {
             channel_id: "town".into(),
             channel_name: "town".into(),
+            plain_name: SharedString::default(),
             post: Post {
                 root_id: root.to_string().into(),
                 ..post(id)
@@ -12403,6 +12460,7 @@ mod tests {
         let listed = |channel: &str| ListedPost {
             channel_id: channel.to_string().into(),
             channel_name: channel.to_string().into(),
+            plain_name: SharedString::default(),
             post: post("p"),
         };
         let results = vec![listed("alerts"), listed("town"), listed("alerts")];
@@ -12419,6 +12477,7 @@ mod tests {
         let listed = |channel: &str| ListedPost {
             channel_id: channel.to_string().into(),
             channel_name: format!("#{channel}").into(),
+            plain_name: SharedString::default(),
             post: post("p"),
         };
         let results = vec![

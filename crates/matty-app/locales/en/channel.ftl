@@ -228,6 +228,7 @@ chan-created-public = Public channel created on { $date }.
 chan-created-private = Private channel created on { $date }.
 chan-intro-notifications = Notification preferences
 chan-new-messages = New messages
+chan-new-messages-since = New messages · { $count } since { $time }
 chan-download = Download
 # In a file's menu on a message with several files: downloads them all.
 chan-download-all = Download all { $count } files
@@ -508,6 +509,8 @@ chan-jump-date-description = Pick a day to read the channel from its first messa
 chan-jump-date-looking = Looking for messages…
 chan-jump-date-none = No messages from { $from } to { $to }.
 chan-jump-date-cancel = Cancel
+chan-jump-date-first = Go to the first message
+chan-jump-date-empty = This channel has no messages yet.
 
 undo-send-sending = Sending…
 undo-send-undo = Undo
