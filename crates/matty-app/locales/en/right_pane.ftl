@@ -293,6 +293,9 @@ pane-thread-only-show = Show only their replies
 pane-thread-only = Only { $name }'s replies ({ $count })
 pane-thread-only-partial = older replies not loaded
 pane-thread-only-clear = Show every reply
+pane-thread-people = Replies from
+pane-thread-person = { $name } { $count }
+pane-thread-people-more = and { $count } more
 pane-note-composer-show = Show above the message box
 pane-note-composer-hide = Hide from the message box
 
