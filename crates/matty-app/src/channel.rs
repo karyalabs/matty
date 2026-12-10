@@ -2876,6 +2876,9 @@ pub struct ChannelView {
     chrome: crate::chrome::PaneChrome,
     /// Redraws now and then while times show as "5 min" (#1805).
     relative_tick: Option<gpui_kit::Task<()>>,
+    /// The "Check where others can read" setting the menu was built
+    /// with (#1812).
+    guard_outside: bool,
     /// The text selected when a post's menu opened, for its Quote: the
     /// click on the menu item clears the window's selection first.
     menu_selection: String,
@@ -3422,6 +3425,13 @@ impl ChannelView {
                 crate::channel::follow_send_key(&this.composer, send_on, cx);
                 // Display density changes every row's height.
                 this.list.update(cx, |list, cx| list.remeasure(cx));
+                // "Check where others can read" (#1812) turns the menu's
+                // "Ask before I send here" around.
+                let outside = store.read(cx).get().guard_outside;
+                if this.guard_outside != outside {
+                    this.guard_outside = outside;
+                    this.rebuild_header_menu(cx);
+                }
                 cx.notify();
             },
         )
@@ -3758,6 +3768,7 @@ impl ChannelView {
         let mut this = Self {
             chrome: Default::default(),
             relative_tick: None,
+            guard_outside: false,
             menu_selection: String::new(),
             burn_ticker: Default::default(),
             model: None,
@@ -5168,9 +5179,11 @@ impl ChannelView {
             model.members = details.members;
             model.pinned = details.pinned;
             model.files = details.files;
+            // "Ask before I send here" follows guests (#1812).
+            let guests_changed = (model.guests > 0) != (details.guests > 0);
             model.guests = details.guests;
             model.timezones = details.timezones;
-            let menu_changed = model.rights != details.rights;
+            let menu_changed = model.rights != details.rights || guests_changed;
             model.rights = details.rights;
             model.delete_others = details.delete_others;
             crate::apps::remember(cx.entity_id(), &details.apps, cx);
@@ -6082,9 +6095,12 @@ impl ChannelView {
 
     /// Whether the user asked to confirm each message here (#1669).
     pub(super) fn guarded(&self, cx: &App) -> bool {
-        self.model
-            .as_ref()
-            .is_some_and(|model| SettingsStore::global(cx).read(cx).get().guards(&model.id))
+        self.model.as_ref().is_some_and(|model| {
+            SettingsStore::global(cx)
+                .read(cx)
+                .get()
+                .guards_in(&model.id, model.guests > 0 || model.shared)
+        })
     }
 
     /// Sends past "Send to this channel?": the secret check, then the

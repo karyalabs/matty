@@ -1664,8 +1664,17 @@ impl MainWindow {
                 self.settings.read(cx).get().away_summary,
                 |s, v| s.away_summary = v,
             ));
+        let sharing = t!("prefs-sharing-quiet");
+        let sharing = Row::new("preferences.sharing-quiet", sharing.clone())
+            .description(t!("prefs-sharing-quiet-detail"))
+            .control(self.local_switch(
+                "preferences.sharing-quiet.switch",
+                sharing,
+                self.settings.read(cx).get().sharing_quiet,
+                |s, v| s.sharing_quiet = v,
+            ));
         if !quiet.on {
-            return group.row(summary).row(away);
+            return group.row(summary).row(away).row(sharing);
         }
         let clock = self.settings.read(cx).get().clock;
         let hours: Vec<(&'static str, SharedString)> = crate::quiet_hours::HOURS
@@ -1737,6 +1746,7 @@ impl MainWindow {
             )
             .row(summary)
             .row(away)
+            .row(sharing)
     }
 
     /// A switch for a local setting.
@@ -2646,6 +2656,16 @@ impl MainWindow {
                         t!("prefs-secret-check"),
                         settings.secret_check,
                         |s, v| s.secret_check = v,
+                    )),
+            )
+            .row(
+                Row::new("preferences.guard-outside", t!("prefs-guard-outside"))
+                    .description(t!("prefs-guard-outside-detail"))
+                    .control(self.local_switch(
+                        "preferences.guard-outside.switch",
+                        t!("prefs-guard-outside"),
+                        settings.guard_outside,
+                        |s, v| s.guard_outside = v,
                     )),
             )
             .row(

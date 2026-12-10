@@ -826,9 +826,23 @@ impl ChannelView {
             .as_ref()
             .map(|model| model.name.to_string())
             .unwrap_or_default();
+        // Asked by the rule for channels others read (#1812): say why.
+        let by_rule = self.model.as_ref().and_then(|model| {
+            let settings = crate::settings::SettingsStore::global(cx).read(cx).get();
+            (!settings.guards(&model.id)).then_some(model)
+        });
+        let description = match by_rule {
+            Some(model) if model.shared => t!("chan-guard-shared", channel = name.clone()),
+            Some(model) => t!(
+                "chan-guard-guests",
+                channel = name.clone(),
+                count = model.guests
+            ),
+            None => t!("chan-guard-description", channel = name.clone()),
+        };
         let texts = CheckTexts {
             title: t!("chan-guard-title", channel = name.clone()),
-            description: t!("chan-guard-description", channel = name),
+            description,
             back: t!("chan-no-file-back"),
             send: t!("chan-guard-send"),
         };
