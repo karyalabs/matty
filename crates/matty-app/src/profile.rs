@@ -523,6 +523,32 @@ pub struct FindMessages(pub Option<Find>);
 
 impl gpui_kit::Global for FindMessages {}
 
+/// When the user's direct message with each person last had a message,
+/// by their user id (#1860), from the sidebar; the profile card says it.
+#[derive(Default)]
+pub struct TalkedAt(pub std::collections::HashMap<SharedString, i64>);
+
+impl gpui_kit::Global for TalkedAt {}
+
+impl TalkedAt {
+    /// Keeps the direct messages' last activity from the sidebar's rows.
+    pub fn set(rows: std::collections::HashMap<SharedString, i64>, cx: &mut App) {
+        if cx.try_global::<Self>().is_none_or(|known| known.0 != rows) {
+            cx.set_global(Self(rows));
+        }
+    }
+
+    /// "Last message together: Mon", while not sharing the screen.
+    fn line(user_id: &str, cx: &App) -> Option<SharedString> {
+        if crate::user_notes::sharing(cx) {
+            return None;
+        }
+        let at = *cx.try_global::<Self>()?.0.get(user_id)?;
+        let when = crate::sidebar::short_ago(at, &crate::clock::now())?;
+        Some(t!("profile-talked", when = when.to_string()))
+    }
+}
+
 /// The search for `username`'s messages, in the channel with the URL name
 /// `channel` when there is one.
 pub fn find_query(username: &str, channel: Option<&str>) -> String {
@@ -959,6 +985,20 @@ fn details(profile: &UserProfile, on_set_status: Option<ProfileAction>, cx: &App
                             .text_color(theme.colors.muted_foreground)
                             .into_any_element(),
                         time.to_string(),
+                    )
+                }),
+        )
+        .children(
+            (!profile.own)
+                .then(|| TalkedAt::line(&profile.user_id, cx))
+                .flatten()
+                .map(|line| {
+                    detail(
+                        lucide(LucideIcon::MessagesSquare)
+                            .size(scaled(&theme, metrics::ICON_SMALL))
+                            .text_color(theme.colors.muted_foreground)
+                            .into_any_element(),
+                        line.to_string(),
                     )
                 }),
         )

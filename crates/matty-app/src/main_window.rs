@@ -2390,6 +2390,23 @@ impl MainWindow {
         .detach();
         cx.observe(&this.sidebar, |this, _, cx| {
             this.update_badge(cx);
+            // The profile card says when a direct message last moved
+            // (#1860).
+            let talked = this
+                .sidebar
+                .read(cx)
+                .model()
+                .categories
+                .iter()
+                .flat_map(|category| category.rows.iter())
+                .filter_map(|row| {
+                    let person = row.person.clone()?;
+                    (matches!(row.kind, crate::sidebar::ChannelKind::Direct { .. })
+                        && row.active_at > 0)
+                        .then_some((person, row.active_at))
+                })
+                .collect();
+            crate::profile::TalkedAt::set(talked, cx);
             // The end of the open channel offers the next unread (#1857).
             let next = this.sidebar.read(cx).shown().next_unread();
             this.channel
