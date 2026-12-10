@@ -522,7 +522,7 @@ prefs-reminders-default-detail = When the W key on your own message reminds you 
 prefs-mention-reminder = Unanswered mentions
 prefs-mention-reminder-detail = One more notification for channel mentions you haven't marked handled or replied to in their thread
 prefs-direct-reminder = Direct messages too
-prefs-direct-reminder-detail = The same reminder for direct and group messages you haven't written back to
+prefs-direct-reminder-detail = The same reminder for direct and group messages you haven't answered: writing back there, from any device, counts
 prefs-mention-reminder-off = Don't remind me
 prefs-mention-reminder-after = { $hours ->
     [one] After 1 hour
