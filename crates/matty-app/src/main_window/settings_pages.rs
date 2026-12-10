@@ -1148,10 +1148,42 @@ impl MainWindow {
     }
 
     /// Muted words (#1493): posts that hold one fold and don't notify.
-    fn muted_words_group(&self, cx: &mut Context<Self>) -> Group {
+    fn muted_words_group(
+        &self,
+        selects: &mut PageSelects,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Group {
         let theme = UiTheme::read(cx).clone();
         let label = t!("prefs-muted-words");
         let view = cx.entity().downgrade();
+        let settings = self.settings.read(cx).get();
+        let choices: Vec<(&'static str, SharedString)> = vec![
+            ("0", t!("prefs-muted-words-for-good")),
+            ("24", t!("prefs-muted-words-for-day")),
+            ("168", t!("prefs-muted-words-for-week")),
+        ];
+        let chosen = choices
+            .iter()
+            .map(|(key, _)| *key)
+            .find(|key| *key == settings.muted_word_hours.to_string())
+            .unwrap_or("0");
+        let ends = muted_word_ends_label(&settings.muted_word_ends, cx);
+        let lasting = selects.get(
+            "preferences.muted-words.for",
+            &choices,
+            chosen,
+            |value, this, cx| {
+                let hours = value.parse().unwrap_or(0);
+                this.settings.update(cx, |store, cx| {
+                    store.update(cx, |s| s.muted_word_hours = hours)
+                });
+            },
+            window,
+            cx,
+        );
+        let store = self.settings.clone();
+        let for_label = t!("prefs-muted-words-for");
         Group::new("preferences.muted-words", label.clone())
             .synced()
             .row(
@@ -1168,10 +1200,20 @@ impl MainWindow {
                             let mut words = crate::hidden_users::words(cx);
                             words.retain(|kept| *kept != word);
                             crate::hidden_users::set_words(words, cx);
+                            store.update(cx, |store, cx| {
+                                store.update(cx, |s| {
+                                    s.muted_word_ends.retain(|(kept, _)| *kept != word)
+                                })
+                            });
                             view.update(cx, |_, cx| cx.notify()).ok();
                         },
                         &theme,
                     )),
+            )
+            .row(
+                Row::new("preferences.muted-words.for", for_label.clone())
+                    .description(ends.unwrap_or_else(|| t!("prefs-muted-words-for-detail")))
+                    .control(select(&lasting, for_label, &theme)),
             )
     }
 
@@ -1620,16 +1662,61 @@ impl MainWindow {
         if typed.trim().is_empty() {
             return;
         }
-        let mut words = crate::hidden_users::words(cx);
+        let before = crate::hidden_users::words(cx);
+        let mut words = before.clone();
         words.extend(crate::hidden_users::parse_words(&typed.replace(',', "\n")));
         let words = crate::hidden_users::parse_words(&words.join("\n"));
+        let added: Vec<String> = words
+            .iter()
+            .filter(|word| !before.contains(word))
+            .cloned()
+            .collect();
         if crate::hidden_users::set_words(words, cx) {
+            let hours = self.settings.read(cx).get().muted_word_hours;
+            if hours > 0 && !added.is_empty() {
+                let end = crate::channel::now_ms() + i64::from(hours) * 3_600_000;
+                self.settings.update(cx, |store, cx| {
+                    store.update(cx, |s| {
+                        s.muted_word_ends.retain(|(word, _)| !added.contains(word));
+                        s.muted_word_ends
+                            .extend(added.iter().map(|word| (word.clone(), end)));
+                    })
+                });
+            }
             self.muted_words
                 .update(cx, |input, cx| input.set_value("", window, cx));
         } else {
             self.push_error(t!("prefs-muted-words-full").to_string(), cx);
         }
         cx.notify();
+    }
+
+    /// Takes muted words whose time is up off the list (#1819). A word
+    /// not on the list, as before the lists load, is left to a later look.
+    pub(super) fn expire_muted_words(&mut self, cx: &mut Context<Self>) {
+        let now = crate::channel::now_ms();
+        let ends = &self.settings.read(cx).get().muted_word_ends;
+        if !ends.iter().any(|(_, end)| *end <= now) {
+            return;
+        }
+        let mut words = crate::hidden_users::words(cx);
+        let due: Vec<String> = ends
+            .iter()
+            .filter(|(word, end)| *end <= now && words.contains(word))
+            .map(|(word, _)| word.clone())
+            .collect();
+        if due.is_empty() {
+            return;
+        }
+        words.retain(|word| !due.contains(word));
+        if crate::hidden_users::set_words(words, cx) {
+            self.settings.update(cx, |store, cx| {
+                store.update(cx, |s| {
+                    s.muted_word_ends.retain(|(word, _)| !due.contains(word))
+                })
+            });
+            cx.notify();
+        }
     }
 
     /// Quiet hours (#1486): this computer's notification schedule.
@@ -3758,7 +3845,7 @@ impl MainWindow {
         }
         let synced = crate::hidden_users::editable(cx);
         if synced {
-            groups.push(self.muted_words_group(cx));
+            groups.push(self.muted_words_group(selects, window, cx));
         }
         groups.extend(self.hidden_groups(synced, cx));
         groups.push(self.reply_reminders_group(selects, window, cx));
@@ -4709,6 +4796,33 @@ fn site_tags(
 
 /// A keyword list as removable tags, then the field that adds more, in
 /// one wrapping line (#192). Each tag's remove button calls `on_remove`.
+/// "release until Fri 11 Dec, 14:00": when the words muted for a while
+/// come off the list (#1819), or `None` when none will.
+fn muted_word_ends_label(ends: &[(String, i64)], cx: &App) -> Option<SharedString> {
+    let now = crate::clock::now();
+    let clock = crate::settings::ClockFormat::current(cx);
+    let words: Vec<String> = ends
+        .iter()
+        .filter_map(|(word, end)| {
+            let end = jiff::Timestamp::from_millisecond(*end)
+                .ok()?
+                .to_zoned(now.time_zone().clone());
+            let time = clock.format(end.hour() as u16 * 60 + end.minute() as u16);
+            let day = end.strftime("%a %-d %b").to_string();
+            Some(
+                t!(
+                    "prefs-muted-words-until",
+                    word = word.clone(),
+                    day = day,
+                    time = time
+                )
+                .to_string(),
+            )
+        })
+        .collect();
+    (!words.is_empty()).then(|| words.join("; ").into())
+}
+
 fn keyword_editor(
     id: &'static str,
     label: SharedString,

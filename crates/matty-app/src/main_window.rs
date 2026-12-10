@@ -2469,6 +2469,7 @@ impl MainWindow {
 
     fn look_paused(&mut self, cx: &mut Context<Self>) {
         self.show_quiet_dnd(cx);
+        self.expire_muted_words(cx);
         // Quiet hours pause every server; the shown one's Do not disturb
         // covers its own.
         let paused = self.live.is_some() && self.holding_notifications(cx)
