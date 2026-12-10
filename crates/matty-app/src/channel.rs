@@ -1681,6 +1681,25 @@ enum RowKey {
     Other(Row),
 }
 
+/// Of `removed`, the posts in `posts` someone else deleted (#1683): see
+/// [`ChannelView::deleted_by_others`].
+fn deleted_among(posts: &[Post], removed: &[SharedString]) -> Vec<SharedString> {
+    let mut kept_above = false;
+    let mut deleted = Vec::new();
+    for post in posts {
+        if !removed.contains(&post.id) {
+            kept_above = true;
+        } else if kept_above
+            && !post.mine
+            && post.status == PostStatus::Sent
+            && post.kind == PostKind::Regular
+        {
+            deleted.push(post.id.clone());
+        }
+    }
+    deleted
+}
+
 /// The rows of `before` that differ from `after`, and how many rows of
 /// `after` take their place: everything between the common head and tail.
 fn changed_rows(before: &[RowKey], after: &[RowKey]) -> (std::ops::Range<usize>, usize) {
@@ -4471,6 +4490,77 @@ impl ChannelView {
         if counting {
             self.watch_burns(cx);
         }
+    }
+
+    /// Of `removed`, the posts someone else deleted while they were on
+    /// screen (#1683): sent, not the user's, with a kept post above them.
+    /// Sync drops older posts only from the top of a long read, so a
+    /// removal under a kept post is a delete.
+    pub fn deleted_by_others(&self, removed: &[SharedString]) -> Vec<SharedString> {
+        self.model
+            .as_ref()
+            .map(|model| deleted_among(&model.posts, removed))
+            .unwrap_or_default()
+    }
+
+    /// Leaves a line where each of `ids` was, saying whose message was
+    /// deleted, until the channel is opened again (#1683). Nothing of
+    /// the message is kept.
+    pub fn mark_deleted(&mut self, ids: &[SharedString], cx: &mut Context<Self>) {
+        if ids.is_empty() {
+            return;
+        }
+        let hide = self.integrations_hidden(cx);
+        let Some(model) = self.model.as_mut().map(Rc::make_mut) else {
+            return;
+        };
+        let before = model.row_keys(&self.rows);
+        for at in 0..model.posts.len() {
+            if !ids.contains(&model.posts[at].id) {
+                continue;
+            }
+            let post = &mut model.posts[at];
+            let author = post.author.to_string();
+            post.kind = PostKind::System { activity: false };
+            post.body = t!("chan-post-deleted", name = author);
+            post.reactions.clear();
+            post.files.clear();
+            post.embeds.clear();
+            post.image_sizes.clear();
+            post.replies = None;
+            post.reply_to = None;
+            post.follow_message = None;
+            post.priority = None;
+            post.burn = None;
+            post.edited = false;
+            post.mentions_me = false;
+            post.own_mentions = Default::default();
+            post.saved = false;
+            post.pinned = false;
+            if let Some(next) = model.posts.get_mut(at + 1) {
+                next.continues = false;
+            }
+        }
+        self.rows = Rc::new(model.rows());
+        if hide {
+            drop_integration_rows(Rc::make_mut(&mut self.rows), &model.posts);
+        }
+        let (range, count) = changed_rows(&before, &model.row_keys(&self.rows));
+        let rows = self.rows.len();
+        self.list.update(cx, |list, cx| {
+            if !list.splice(range.clone(), count, cx) {
+                list.reset(rows, cx);
+            }
+        });
+        if self
+            .editing
+            .as_ref()
+            .is_some_and(|editing| ids.contains(&editing.post))
+        {
+            self.editing = None;
+        }
+        self.refresh_find();
+        cx.notify();
     }
 
     /// Removes a post the server deleted. Only its rows leave the list, so
@@ -11709,6 +11799,29 @@ mod tests {
             ..mine(text, PostStatus::Sent, now)
         };
         assert!(!repeats_recent(&[theirs], text, now));
+    }
+
+    #[test]
+    fn only_others_posts_under_a_kept_one_count_as_deleted() {
+        let mine = |id: &str| Post {
+            mine: true,
+            ..post(id, "Today")
+        };
+        let posts = vec![
+            post("old", "Today"),
+            post("kept", "Today"),
+            post("gone", "Today"),
+            mine("own"),
+            post("last", "Today"),
+        ];
+        let removed: Vec<SharedString> = ["old", "gone", "own", "last"]
+            .into_iter()
+            .map(SharedString::from)
+            .collect();
+        assert_eq!(
+            deleted_among(&posts, &removed),
+            vec![SharedString::from("gone"), SharedString::from("last")]
+        );
     }
 
     #[test]
