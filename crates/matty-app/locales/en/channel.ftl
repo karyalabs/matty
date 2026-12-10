@@ -401,6 +401,9 @@ file-preview-copied = Copied
 file-preview-view = Markdown view
 file-preview-code = Code
 file-preview-rendered = Preview
+file-preview-json-view = JSON view
+file-preview-json-as-sent = As sent
+file-preview-json-formatted = Formatted
 chan-add-mentioned = Would you like to [add them to the channel]({ $link })? They will have access to all message history.
 
 ## Burn-on-read messages (burn.rs)
