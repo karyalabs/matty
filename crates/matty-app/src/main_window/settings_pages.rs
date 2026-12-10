@@ -2906,8 +2906,103 @@ impl MainWindow {
             writing,
             self.meeting_link_group(cx),
             self.mention_lists_group(cx),
+            self.own_choices_group(cx),
             privacy,
         ]
+    }
+
+    /// The channels with choices of the user's own (#1827), each with what
+    /// they are, Open and Reset.
+    fn own_choices_group(&self, cx: &mut Context<Self>) -> Group {
+        let label = t!("prefs-own-choices");
+        let mut group = Group::new("preferences.own-choices", label.clone());
+        let ids = crate::right_pane::channels_with_own_choices(cx);
+        if ids.is_empty() {
+            return group.row(
+                Row::new("preferences.own-choices", label)
+                    .description(t!("prefs-own-choices-none")),
+            );
+        }
+        let mut rows: Vec<(
+            SharedString,
+            String,
+            Vec<crate::right_pane::OwnChoice>,
+            bool,
+        )> = ids
+            .into_iter()
+            .map(|id| {
+                let (row, loaded) = self
+                    .live
+                    .as_ref()
+                    .map_or((None, false), |live| live.row_on_any_team(&id));
+                let here = row.is_some();
+                let name = match row {
+                    Some(row) => row.name.clone(),
+                    None if loaded => t!("prefs-own-choices-gone"),
+                    None => id.clone().into(),
+                };
+                let choices = crate::right_pane::own_choices(&id, cx);
+                (name, id, choices, here)
+            })
+            .collect();
+        rows.sort_by_key(|row| row.0.to_lowercase());
+        let view = cx.entity().downgrade();
+        for (name, id, choices, here) in rows {
+            let summary: Vec<String> = choices
+                .iter()
+                .map(|choice| choice.label.to_string())
+                .collect();
+            let undos: Vec<_> = choices.into_iter().map(|choice| choice.undo).collect();
+            let row_id: SharedString = format!("preferences.own-choices.{id}").into();
+            let open_view = view.clone();
+            let reset_view = view.clone();
+            let channel: SharedString = id.clone().into();
+            group = group.row(
+                Row::new(row_id.clone(), name)
+                    .description(summary.join(" · "))
+                    .control(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(gpui_kit::px(6.))
+                            .when(here, |buttons| {
+                                buttons.child(
+                                    Button::new(gpui_kit::ElementId::Name(
+                                        format!("{row_id}.open").into(),
+                                    ))
+                                    .variant(ButtonVariant::Outline)
+                                    .size(ButtonSize::Sm)
+                                    .label(t!("prefs-own-choices-open"))
+                                    .on_click(
+                                        move |_, window, cx| {
+                                            let channel = channel.clone();
+                                            open_view
+                                                .update(cx, |this, cx| {
+                                                    this.open_in_focused_pane(channel, window, cx)
+                                                })
+                                                .ok();
+                                        },
+                                    ),
+                                )
+                            })
+                            .child(
+                                Button::new(gpui_kit::ElementId::Name(
+                                    format!("{row_id}.reset").into(),
+                                ))
+                                .variant(ButtonVariant::Ghost)
+                                .size(ButtonSize::Sm)
+                                .label(t!("prefs-own-choices-reset"))
+                                .on_click(move |_, _, cx| {
+                                    for undo in &undos {
+                                        undo(cx);
+                                    }
+                                    reset_view.update(cx, |_, cx| cx.notify()).ok();
+                                }),
+                            ),
+                    ),
+            );
+        }
+        group
     }
 
     /// "My meeting link" (#1739): the room "Insert my meeting link" puts
