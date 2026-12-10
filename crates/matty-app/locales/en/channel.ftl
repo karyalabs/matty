@@ -306,6 +306,11 @@ chan-suggest-members = Channel members
 chan-suggest-others = Other members
 chan-suggest-groups = Group mentions
 chan-suggest-special = Special mentions
+chan-suggest-lists = Your lists
+chan-suggest-list-people = { $count ->
+    [one] 1 person
+   *[other] { $count } people
+}
 chan-suggest-my-channels = My channels
 chan-suggest-other-channels = Other channels
 

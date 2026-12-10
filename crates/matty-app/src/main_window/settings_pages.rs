@@ -2671,8 +2671,71 @@ impl MainWindow {
             toolbar,
             self.link_rules_group(cx),
             writing,
+            self.mention_lists_group(cx),
             privacy,
         ]
+    }
+
+    /// The user's own mention lists (#1693), one per line, each with a
+    /// way to remove it.
+    fn mention_lists_group(&self, cx: &mut Context<Self>) -> Group {
+        let theme = UiTheme::read(cx).clone();
+        let label = t!("prefs-mention-lists");
+        let lists = self.settings.read(cx).get().mention_lists.clone();
+        let labels: Vec<String> = lists
+            .iter()
+            .map(crate::settings::MentionList::label)
+            .collect();
+        let store = self.settings.clone();
+        Group::new("preferences.mention-lists", label.clone())
+            .note(t!("prefs-this-computer"))
+            .row(
+                Row::new("preferences.mention-lists", label.clone())
+                    .description(t!("prefs-mention-lists-detail"))
+                    .stacked()
+                    .control(keyword_editor(
+                        "preferences.mention-lists",
+                        label,
+                        &self.mention_lists,
+                        labels,
+                        move |removed, cx| {
+                            store.update(cx, |store, cx| {
+                                store.update(cx, |s| {
+                                    s.mention_lists.retain(|list| list.label() != removed)
+                                })
+                            });
+                        },
+                        &theme,
+                    )),
+            )
+    }
+
+    /// Adds the mention list the field holds (#1693), or says what is
+    /// wrong with it. A list of the same name takes the new people.
+    pub(super) fn add_mention_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let typed = self.mention_lists.read(cx).value().to_string();
+        if typed.trim().is_empty() {
+            return;
+        }
+        let Some(list) = crate::settings::MentionList::parse(&typed) else {
+            self.push_error(t!("prefs-mention-lists-invalid").to_string(), cx);
+            return;
+        };
+        let lists = &self.settings.read(cx).get().mention_lists;
+        let replaces = lists.iter().any(|kept| kept.name == list.name);
+        if !replaces && lists.len() >= crate::settings::MENTION_LISTS_MAX {
+            self.push_error(t!("prefs-mention-lists-full").to_string(), cx);
+            return;
+        }
+        self.settings.update(cx, |store, cx| {
+            store.update(cx, |s| {
+                s.mention_lists.retain(|kept| kept.name != list.name);
+                s.mention_lists.push(list);
+            })
+        });
+        self.mention_lists
+            .update(cx, |input, cx| input.set_value("", window, cx));
+        cx.notify();
     }
 
     /// Which buttons a message's hover toolbar holds (#1663).

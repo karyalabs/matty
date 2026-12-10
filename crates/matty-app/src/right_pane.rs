@@ -5023,7 +5023,7 @@ impl RightPaneView {
     /// Suggestions for the reply composer's triggers, as in the channel's;
     /// the server's matches stand in for the thread's people.
     fn reply_suggestions(&self, trigger: char, query: &str, cx: &App) -> Vec<ComposerSuggestion> {
-        crate::channel::composer_suggestions(
+        let found = crate::channel::composer_suggestions(
             trigger,
             query,
             std::iter::empty(),
@@ -5034,6 +5034,18 @@ impl RightPaneView {
             crate::user_groups::UserGroups::read(cx),
             &crate::emoji::frequent(cx),
             Some(&crate::channel::SuggestClock::now(cx)),
+        );
+        if trigger != '@' {
+            return found;
+        }
+        crate::channel::with_mention_lists(
+            found,
+            query,
+            &crate::settings::SettingsStore::global(cx)
+                .read(cx)
+                .get()
+                .mention_lists,
+            crate::user_groups::UserGroups::read(cx),
         )
     }
 
