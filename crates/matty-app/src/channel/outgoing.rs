@@ -1292,6 +1292,63 @@ impl ChannelView {
         )
     }
 
+    /// "Draft from 3 days ago" over a draft untouched for a day or more
+    /// (#1668), with Discard, so last week's half sentence isn't sent
+    /// along with today's. The first edit makes the draft current and the
+    /// line goes.
+    pub(super) fn old_draft_hint(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        use crate::style::{TypeStyleExt as _, metrics, scaled};
+        use gpui_icons::{LucideIcon, lucide};
+        use gpui_kit::{
+            InteractiveElement as _, IntoElement as _, ParentElement as _,
+            StatefulInteractiveElement as _, Styled as _,
+        };
+        let key = self.draft.key()?;
+        let kept = crate::composer_draft::DraftBook::get(cx, key)?;
+        let text = self.composer.read(cx).value(cx);
+        if kept.text.trim().is_empty() || kept.text != text {
+            return None;
+        }
+        let now = crate::clock::now();
+        if now.timestamp().as_millisecond() - kept.update_at < OLD_DRAFT_MS {
+            return None;
+        }
+        let ago = crate::threads::ago(kept.update_at, &now)?;
+        let theme = crate::ui::theme::UiTheme::read(cx).clone();
+        Some(
+            gpui_kit::div()
+                .pb(theme.space(1.5))
+                .flex()
+                .items_center()
+                .gap(theme.space(1.5))
+                .type_style(crate::style::META, &theme)
+                .text_color(theme.colors.muted_foreground)
+                .child(
+                    lucide(LucideIcon::Clock)
+                        .size(scaled(&theme, metrics::ICON_TINY))
+                        .text_color(theme.colors.muted_foreground),
+                )
+                .child(crate::t!("chan-old-draft", ago = ago.to_string()))
+                .child(
+                    gpui_kit::div()
+                        .id("composer.old-draft.discard")
+                        .text_color(theme.colors.link())
+                        .cursor_pointer()
+                        .hover(|link| link.underline())
+                        .child(crate::t!("chan-old-draft-discard"))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.composer.update(cx, |composer, cx| {
+                                composer.set_value("", window, cx);
+                                composer.focus(window, cx);
+                            });
+                            this.draft_len = 0;
+                            cx.notify();
+                        })),
+                )
+                .into_any_element(),
+        )
+    }
+
     pub(super) fn scheduled_hint(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let channel_id = self.model.as_ref()?.id.clone();
         let view = cx.entity().downgrade();
@@ -1484,6 +1541,10 @@ pub(super) fn their_time(
     };
     Some((theirs.hour() as u16 * 60 + theirs.minute() as u16, days))
 }
+
+/// How long a draft sits untouched before the composer says how old it
+/// is (#1668).
+const OLD_DRAFT_MS: i64 = 24 * 60 * 60 * 1000;
 
 #[cfg(test)]
 mod tests {
