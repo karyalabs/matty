@@ -112,6 +112,8 @@ pub struct MemoDialog {
     /// The time picked when the wait is [`AT_TIME`] (#1771).
     when: Entity<crate::ui::date_time_picker::DateTimeState>,
     focus_input: bool,
+    /// The waiting reminder being changed (#1809): saving replaces it.
+    editing: Option<Memo>,
     _subscription: gpui_kit::Subscription,
     _when_subscription: gpui_kit::Subscription,
 }
@@ -140,6 +142,7 @@ impl MemoDialog {
             repeat: None,
             when,
             focus_input: false,
+            editing: None,
             _subscription: subscription,
             _when_subscription: when_subscription,
         }
@@ -153,6 +156,7 @@ impl MemoDialog {
     pub fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let clock = crate::settings::ClockFormat::current(cx);
         crate::when::reset(&self.when, None, &crate::clock::now(), clock, cx);
+        self.editing = None;
         self.handle.open(window, cx);
         self.focus_input = true;
         cx.notify();
@@ -171,8 +175,17 @@ impl MemoDialog {
             due_ms,
             repeat: self.repeat.take(),
         };
+        let replaced = self.editing.take();
+        if replaced.is_some() {
+            self.wait = WAITS[1];
+        }
         SettingsStore::global(cx).update(cx, |store, cx| {
-            store.update(cx, |settings| add(&mut settings.memos, memo))
+            store.update(cx, |settings| {
+                if let Some(old) = &replaced {
+                    settings.memos.retain(|kept| kept != old);
+                }
+                add(&mut settings.memos, memo)
+            })
         });
         self.input
             .update(cx, |input, cx| input.set_value("", window, cx));
@@ -188,6 +201,34 @@ impl MemoDialog {
         } else {
             Some(crate::channel::now_ms() + self.wait * 60_000)
         }
+    }
+
+    /// Puts a waiting reminder back in the fields to change (#1809):
+    /// its words, its time as a picked time, and how it repeats.
+    fn change(&mut self, memo: &Memo, window: &mut Window, cx: &mut Context<Self>) {
+        let now = crate::clock::now();
+        let at = jiff::Timestamp::from_millisecond(memo.due_ms)
+            .ok()
+            .map(|at| at.to_zoned(now.time_zone().clone()));
+        let clock = crate::settings::ClockFormat::current(cx);
+        crate::when::reset(&self.when, at.as_ref(), &now, clock, cx);
+        self.wait = AT_TIME;
+        self.repeat = memo.repeat;
+        self.input.update(cx, |input, cx| {
+            input.set_value(memo.text.clone(), window, cx)
+        });
+        self.editing = Some(memo.clone());
+        self.focus_input = true;
+        cx.notify();
+    }
+
+    fn stop_changing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.editing = None;
+        self.input
+            .update(cx, |input, cx| input.set_value("", window, cx));
+        self.wait = WAITS[1];
+        self.repeat = None;
+        cx.notify();
     }
 
     fn remove(&mut self, memo: &Memo, cx: &mut Context<Self>) {
@@ -213,6 +254,7 @@ impl Render for MemoDialog {
         let clock = settings.clock;
         let now = crate::clock::now();
         let waiting: Vec<Memo> = settings.memos.clone();
+        let editing = self.editing.clone();
         let waits = div()
             .flex()
             .flex_wrap()
@@ -319,6 +361,23 @@ impl Render for MemoDialog {
                                         .child(when),
                                 ),
                         )
+                        .child({
+                            let changing = editing.as_ref() == Some(&memo);
+                            let memo = memo.clone();
+                            Button::new(gpui_kit::ElementId::Name(
+                                format!("memo.change.{index}").into(),
+                            ))
+                            .variant(if changing {
+                                ButtonVariant::Secondary
+                            } else {
+                                ButtonVariant::Ghost
+                            })
+                            .size(ButtonSize::Sm)
+                            .label(t!("memo-change"))
+                            .on_click(cx.listener(
+                                move |this, _, window, cx| this.change(&memo, window, cx),
+                            ))
+                        })
                         .child(
                             Button::new(gpui_kit::ElementId::Name(
                                 format!("memo.remove.{index}").into(),
@@ -369,9 +428,23 @@ impl Render for MemoDialog {
                                 cx.listener(|this, _, window, cx| this.handle.close(window, cx)),
                             ),
                     )
+                    .when(editing.is_some(), |row| {
+                        row.child(
+                            Button::new("memo.stop-changing")
+                                .variant(ButtonVariant::Ghost)
+                                .label(t!("memo-change-cancel"))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.stop_changing(window, cx)
+                                })),
+                        )
+                    })
                     .child(
                         Button::new("memo.set")
-                            .label(t!("memo-set"))
+                            .label(if editing.is_some() {
+                                t!("memo-save")
+                            } else {
+                                t!("memo-set")
+                            })
                             .disabled(empty || past)
                             .on_click(cx.listener(|this, _, window, cx| this.set(window, cx))),
                     ),
