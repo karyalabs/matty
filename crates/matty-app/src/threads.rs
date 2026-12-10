@@ -800,11 +800,36 @@ impl ThreadsView {
     }
 
     fn mark_all_read(&mut self, cx: &mut Context<Self>) {
+        // "Threads here" marks that channel's threads only (#1807).
+        if let Some((channel, _)) = self.channel.clone() {
+            for row in &mut self.model.threads {
+                if row.thread.channel_id == channel && row.summary.unread() {
+                    row.summary.mark_read();
+                    cx.emit(ThreadsEvent::Read(row.id().clone()));
+                }
+            }
+            cx.notify();
+            return;
+        }
         for row in &mut self.model.threads {
             row.summary.mark_read();
         }
         cx.emit(ThreadsEvent::MarkAllRead);
         cx.notify();
+    }
+
+    /// Unread threads the header's button would mark: all of them, or
+    /// with "Threads here" on, that channel's.
+    fn markable(&self) -> usize {
+        match &self.channel {
+            Some((channel, _)) => self
+                .model
+                .threads
+                .iter()
+                .filter(|row| row.thread.channel_id == *channel && row.summary.unread())
+                .count(),
+            None => self.model.unread(),
+        }
     }
 
     /// Gives the view its part in the window's chrome.
@@ -817,7 +842,8 @@ impl ThreadsView {
 
     fn header(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
-        let unread = self.model.unread();
+        let unread = self.markable();
+        let here = self.channel.as_ref().map(|(_, name)| name.to_string());
         let filter: SharedString = if self.unread_only { "unread" } else { "all" }.into();
         let item = |id: &'static str, value: &'static str, text: SharedString| {
             ToggleGroupItem::new(id, value)
@@ -878,7 +904,10 @@ impl ThreadsView {
             .when(unread > 0, |this| {
                 // An icon, so the header fits beside a thread in longer
                 // languages (#568); the words are in its tooltip and name.
-                let label = t!("threads-mark-all-read");
+                let label = match here {
+                    Some(channel) => t!("threads-mark-here-read", channel = channel),
+                    None => t!("threads-mark-all-read"),
+                };
                 let button = style::tipped(
                     "threads.mark-all-read.tip",
                     label.clone(),
