@@ -862,6 +862,10 @@ pub struct SidebarView {
     /// A collapsed category hides its unread rows too (the setting, read
     /// each frame).
     collapse_unreads: bool,
+    /// Channels the user hid from the sidebar (#1676), drawn only while
+    /// open or mentioning them; the model keeps them, for badges and the
+    /// switcher.
+    hidden_rows: std::rc::Rc<std::collections::HashSet<String>>,
     /// The signed-in user, drawn in the footer.
     account: Option<Entity<crate::account::AccountView>>,
     /// The tree's scroll position, for the unread pills.
@@ -993,6 +997,11 @@ impl SidebarView {
             let mut model = this.model.clone();
             name_rows(&mut model, &crate::user_notes::aliases(cx));
             tag_rows(&mut model, &crate::user_notes::tags(cx));
+            let hidden = crate::user_notes::hidden(cx);
+            if *this.hidden_rows != hidden {
+                this.hidden_rows = std::rc::Rc::new(hidden);
+                cx.notify();
+            }
             if model != this.model {
                 this.model = model;
                 cx.notify();
@@ -1009,6 +1018,7 @@ impl SidebarView {
             unreads_only: false,
             middle_down: None,
             collapse_unreads: false,
+            hidden_rows: std::rc::Rc::new(crate::user_notes::hidden(cx)),
             account: None,
             scroll: gpui_kit::ScrollHandle::new(),
             painted: Default::default(),
@@ -1248,6 +1258,29 @@ impl SidebarView {
                 ),
             );
             items.push(Self::tag_menu(row, cx));
+            let key = crate::user_notes::hidden_key(&row.id);
+            let hidden = self.hidden_rows.contains(row.id.as_ref());
+            items.push(
+                MenuItem::new(
+                    "sidebar.row.hide",
+                    if hidden {
+                        t!("sidebar-show-row")
+                    } else {
+                        t!("sidebar-hide-row")
+                    },
+                )
+                .on_click(move |_, _, cx| {
+                    crate::user_notes::set(
+                        &key,
+                        if hidden {
+                            ""
+                        } else {
+                            crate::user_notes::HIDDEN
+                        },
+                        cx,
+                    )
+                }),
+            );
         }
         if !direct && row.handle.as_deref() != Some(DEFAULT_CHANNEL) {
             items.push(emit(
@@ -3075,6 +3108,7 @@ impl SidebarView {
             category,
             self.model.selected.as_ref(),
             self.collapse_unreads,
+            &self.hidden_rows,
         )
     }
 
@@ -3411,17 +3445,22 @@ impl Render for SidebarView {
 /// The rows a category shows: all of them when open, and only unread
 /// rows and the open channel when collapsed, as Mattermost does. With
 /// `collapse_unreads`, as Mattermost's "Collapse category with unread
-/// channels", a collapsed category shows only the open channel.
+/// channels", a collapsed category shows only the open channel. A row
+/// in `hidden` shows only while open or mentioning the user (#1676).
 fn shown_rows<'a>(
     category: &'a Category,
     selected: Option<&SharedString>,
     collapse_unreads: bool,
+    hidden: &std::collections::HashSet<String>,
 ) -> Vec<&'a ChannelRow> {
     category
         .rows
         .iter()
         .filter(|row| {
             !category.collapsed || (row.unread && !collapse_unreads) || selected == Some(&row.id)
+        })
+        .filter(|row| {
+            !hidden.contains(row.id.as_ref()) || row.mentions > 0 || selected == Some(&row.id)
         })
         .collect()
 }
@@ -3449,13 +3488,23 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         let open = SharedString::from("d");
+        let none = std::collections::HashSet::new();
         assert_eq!(
-            ids(shown_rows(&category, Some(&open), false)),
+            ids(shown_rows(&category, Some(&open), false, &none)),
             ["b", "c", "d"]
         );
-        assert_eq!(ids(shown_rows(&category, Some(&open), true)), ["d"]);
+        assert_eq!(ids(shown_rows(&category, Some(&open), true, &none)), ["d"]);
         category.collapsed = false;
-        assert_eq!(ids(shown_rows(&category, None, true)), ["a", "b", "c", "d"]);
+        assert_eq!(
+            ids(shown_rows(&category, None, true, &none)),
+            ["a", "b", "c", "d"]
+        );
+        // Hidden rows show while open or mentioning the user.
+        let hidden = ["a", "c", "d"].map(String::from).into_iter().collect();
+        assert_eq!(
+            ids(shown_rows(&category, Some(&open), true, &hidden)),
+            ["b", "c", "d"]
+        );
     }
 
     #[test]
