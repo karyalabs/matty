@@ -425,6 +425,58 @@ fn date_suggestions(prefix: &str, typed: &str, today: jiff::civil::Date) -> Vec<
         .collect()
 }
 
+/// A date preset under the search field (#1710).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DatePreset {
+    Today,
+    Week,
+    Month,
+}
+
+impl DatePreset {
+    const ALL: [Self; 3] = [Self::Today, Self::Week, Self::Month];
+
+    /// The term it adds, as the server reads it: `after:` leaves its own
+    /// day out, so a week that starts on Monday is after the Sunday.
+    fn term(self, today: jiff::civil::Date) -> Option<String> {
+        let day = |date: jiff::civil::Date| date.strftime("%Y-%m-%d").to_string();
+        Some(match self {
+            Self::Today => format!("on:{}", day(today)),
+            Self::Week => {
+                let back = i64::from(today.weekday().to_monday_one_offset());
+                format!(
+                    "after:{}",
+                    day(today.checked_sub(jiff::Span::new().days(back)).ok()?)
+                )
+            }
+            Self::Month => format!("after:{}", day(today.first_of_month().yesterday().ok()?)),
+        })
+    }
+
+    fn label(self) -> SharedString {
+        match self {
+            Self::Today => t!("pane-today"),
+            Self::Week => t!("pane-search-this-week"),
+            Self::Month => t!("pane-search-this-month"),
+        }
+    }
+}
+
+/// `query` with its date terms swapped for `term`, so a preset replaces
+/// the date it had rather than stacking a second one.
+fn with_date(query: &str, term: &str) -> String {
+    query
+        .split_whitespace()
+        .filter(|word| {
+            !DATE_MODIFIERS
+                .iter()
+                .any(|modifier| word.starts_with(modifier))
+        })
+        .chain(std::iter::once(term))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// The suggestions for `query`'s last word when it starts with `from:` or
 /// `in:` (#129), or a date modifier (#207).
 fn suggestions(query: &str, hints: &SearchHints) -> Vec<Suggestion> {
@@ -6766,6 +6818,11 @@ impl RightPaneView {
         let scope = model
             .all_teams
             .map(|all| self.search_scope(all, model.query.clone(), cx));
+        let presets = self
+            .hints
+            .today
+            .filter(|_| !model.query.trim().is_empty())
+            .map(|today| self.date_presets(&model.query, today, cx));
         // Searching for what you wrote means knowing `from:` and your own
         // username; one button does it.
         let mine = model.query.is_empty().then(|| {
@@ -6859,7 +6916,8 @@ impl RightPaneView {
                             .text_color(muted)
                             .child(t!("pane-search-hint")),
                     )
-                    .children(scope),
+                    .children(scope)
+                    .children(presets),
             )
             .children(mine)
             .child(body)
@@ -7090,6 +7148,40 @@ impl RightPaneView {
             .pt(theme.space(2.))
             .pb(theme.space(1.))
             .child(tabs)
+    }
+
+    /// Today, This week and This month: each runs the search again with
+    /// that date, the one in use marked (#1710).
+    fn date_presets(
+        &self,
+        query: &SharedString,
+        today: jiff::civil::Date,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let theme = UiTheme::read(cx);
+        div().flex().flex_wrap().gap(theme.space(1.5)).children(
+            DatePreset::ALL.into_iter().filter_map(|preset| {
+                let term = preset.term(today)?;
+                let on = query.split_whitespace().any(|word| word == term);
+                let run = with_date(query, &term);
+                Some(
+                    Button::new(gpui_kit::ElementId::Name(
+                        format!("right-pane.search.date.{preset:?}").into(),
+                    ))
+                    .variant(if on {
+                        ButtonVariant::Secondary
+                    } else {
+                        ButtonVariant::Outline
+                    })
+                    .size(ButtonSize::Sm)
+                    .label(preset.label())
+                    .aria_label(t!("pane-search-date", date = preset.label().to_string()))
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        cx.emit(RightPaneEvent::Search(run.clone().into()))
+                    })),
+                )
+            }),
+        )
     }
 
     /// This team or All teams, as the web app's search offers someone on
@@ -9196,6 +9288,35 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_date_preset_replaces_the_date_already_in_the_query() {
+        let today = jiff::civil::date(2026, 12, 10); // a Thursday
+        assert_eq!(
+            DatePreset::Today.term(today).as_deref(),
+            Some("on:2026-12-10")
+        );
+        assert_eq!(
+            DatePreset::Week.term(today).as_deref(),
+            Some("after:2026-12-06")
+        );
+        assert_eq!(
+            DatePreset::Month.term(today).as_deref(),
+            Some("after:2026-11-30")
+        );
+        let monday = jiff::civil::date(2026, 12, 7);
+        assert_eq!(
+            DatePreset::Week.term(monday).as_deref(),
+            Some("after:2026-12-06")
+        );
+        assert_eq!(
+            with_date(
+                "deploy before:2026-01-01 from:ada on:2025-05-05",
+                "on:2026-12-10"
+            ),
+            "deploy from:ada on:2026-12-10"
+        );
+    }
     use crate::channel::queued;
 
     #[test]
