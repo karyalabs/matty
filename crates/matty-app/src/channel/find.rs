@@ -58,6 +58,14 @@ impl FindHost for ChannelView {
         cx.notify();
     }
 
+    fn find_post(&self, id: &str) -> Option<&super::Post> {
+        self.model
+            .as_ref()?
+            .posts
+            .iter()
+            .find(|post| post.id.as_ref() == id)
+    }
+
     /// Closes the find bar and goes back to the composer.
     fn close_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.find.take().is_some() {

@@ -34,8 +34,16 @@ pub struct FindBar {
     pub(crate) current: usize,
     /// For this bar only: a new bar starts with both off, as a browser's.
     pub(crate) options: FindOptions,
+    /// Every match listed under the bar (#1671).
+    pub(crate) listing: bool,
     _subscription: Subscription,
 }
+
+/// At most this many matches are listed under the bar.
+const LISTED: usize = 200;
+
+/// How much of a message comes before its match in the list.
+const LEAD: usize = 32;
 
 /// How the bar's text matches a message.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -85,6 +93,39 @@ pub trait FindHost: Sized + 'static {
     fn show_find_match(&mut self, cx: &mut Context<Self>);
     /// Closes the bar and puts focus back.
     fn close_find(&mut self, window: &mut Window, cx: &mut Context<Self>);
+    /// The loaded post `id`, for the list of matches.
+    fn find_post(&self, id: &str) -> Option<&crate::channel::Post>;
+}
+
+/// A message's text around its first match, on one line: what comes
+/// before (cut to [`LEAD`] characters behind an ellipsis), the match and
+/// what follows. None when the text does not match.
+pub fn snippet(body: &str, query: &str, options: FindOptions) -> Option<(String, String, String)> {
+    let query = query.trim();
+    if query.is_empty() {
+        return None;
+    }
+    let source = if options.regex {
+        query.to_string()
+    } else {
+        regex::escape(query)
+    };
+    let pattern = pattern(&source, options).ok()?;
+    let line = body.split_whitespace().collect::<Vec<_>>().join(" ");
+    let found = pattern.find_iter(&line).find(|found| !found.is_empty())?;
+    let before = &line[..found.start()];
+    let count = before.chars().count();
+    let before = if count > LEAD {
+        let kept: String = before.chars().skip(count - LEAD).collect();
+        format!("…{}", kept.trim_start())
+    } else {
+        before.to_string()
+    };
+    Some((
+        before,
+        found.as_str().to_string(),
+        line[found.end()..].to_string(),
+    ))
 }
 
 /// The posts among `posts` whose text has `query`, newest first.
@@ -171,6 +212,7 @@ pub fn open<H: FindHost>(host: &mut H, window: &mut Window, cx: &mut Context<H>)
         query: String::new(),
         current: 0,
         options: FindOptions::default(),
+        listing: false,
         _subscription: subscription,
     }));
     cx.notify();
@@ -222,6 +264,25 @@ fn set_options<H: FindHost>(host: &mut H, options: FindOptions, cx: &mut Context
     find.options = options;
     refresh(host);
     host.show_find_match(cx);
+}
+
+/// Shows the match `at` in the list.
+fn pick<H: FindHost>(host: &mut H, at: usize, cx: &mut Context<H>) {
+    let Some(find) = host.find_mut() else {
+        return;
+    };
+    if at < find.matches.len() {
+        find.current = at;
+        host.show_find_match(cx);
+    }
+}
+
+/// Lists every match under the bar, or stops listing.
+fn toggle_listing<H: FindHost>(host: &mut H, cx: &mut Context<H>) {
+    if let Some(find) = host.find_mut() {
+        find.listing = !find.listing;
+        cx.notify();
+    }
 }
 
 /// The next older match, or with `older` false the next newer one, round
@@ -325,91 +386,210 @@ pub fn bar<H: FindHost>(
             })
     };
     let close = view.clone();
-    Some(
+    let listing = find.listing;
+    let list_toggle = {
+        use crate::ui::tooltip::AnchoredTooltip as _;
+        let view = view.clone();
+        let label = t!("chan-find-list");
+        let tip = label.clone();
+        let field = field.clone();
         div()
-            .flex()
-            .items_center()
-            .gap(theme.space(2.))
-            .px(theme.space(4.))
-            .py(theme.space(1.5))
+            .child(
+                Toggle::new(id("list"))
+                    .size(ToggleSize::Sm)
+                    .w(scaled(&theme, 28.))
+                    .h(scaled(&theme, 28.))
+                    .px_0()
+                    .aria_label(label)
+                    .pressed(listing)
+                    .when(listing, |toggle| toggle.bg(theme.colors.accent))
+                    .on_change(move |_, _, cx| {
+                        view.update(cx, |this, cx| toggle_listing(this, cx)).ok();
+                    })
+                    .child(
+                        lucide(LucideIcon::List)
+                            .size(scaled(&theme, metrics::ICON))
+                            .text_color(if listing {
+                                theme.colors.accent_foreground
+                            } else {
+                                theme.colors.muted_foreground
+                            }),
+                    )
+                    .anchored_tooltip(move |_, cx| {
+                        crate::ui::tooltip::text_tooltip(tip.clone(), cx)
+                    }),
+            )
+            .on_mouse_up(gpui_kit::MouseButton::Left, move |_, window, _| {
+                let field = field.clone();
+                window.on_next_frame(move |window, cx| window.focus(&field, cx));
+            })
+    };
+    let list = (listing && count > 0).then(|| {
+        let clock = crate::settings::ClockFormat::current(cx);
+        let query = query.trim().to_string();
+        let rows = find
+            .matches
+            .iter()
+            .take(LISTED)
+            .enumerate()
+            .filter_map(|(at, post_id)| {
+                let post = host.find_post(post_id)?;
+                let (before, hit, after) = snippet(&post.body, &query, options)
+                    .unwrap_or_else(|| (String::new(), String::new(), post.body.to_string()));
+                let view = view.clone();
+                let shown = at == find.current;
+                Some(
+                    div()
+                        .id(gpui_kit::ElementId::Name(
+                            format!("{prefix}.find.row.{post_id}").into(),
+                        ))
+                        .flex()
+                        .items_center()
+                        .gap(theme.space(2.))
+                        .px(theme.space(4.))
+                        .py(theme.space(1.))
+                        .cursor_pointer()
+                        .when(shown, |row| row.bg(theme.colors.accent))
+                        .hover(|row| row.bg(theme.colors.accent))
+                        .on_click(move |_, _, cx| {
+                            view.update(cx, |this, cx| pick(this, at, cx)).ok();
+                        })
+                        .child(
+                            div()
+                                .flex_none()
+                                .w(theme.space(28.))
+                                .truncate()
+                                .type_style(style::META, &theme)
+                                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                .child(post.author.clone()),
+                        )
+                        .child(
+                            div()
+                                .flex_none()
+                                .w(theme.space(44.))
+                                .truncate()
+                                .type_style(style::META, &theme)
+                                .text_color(theme.colors.muted_foreground)
+                                .child(format!("{} · {}", post.day, clock.format(post.time))),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_1()
+                                .min_w_0()
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .type_style(style::META, &theme)
+                                .child(div().flex_none().child(before))
+                                .child(
+                                    div()
+                                        .flex_none()
+                                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                        .bg(theme.colors.accent)
+                                        .rounded(theme.space(0.5))
+                                        .child(hit),
+                                )
+                                .child(div().flex_1().min_w_0().truncate().child(after)),
+                        ),
+                )
+            })
+            .collect::<Vec<_>>();
+        div()
+            .id(id("list"))
+            .occlude()
+            .bg(theme.colors.background)
+            .max_h(scaled(&theme, 200.))
+            .overflow_y_scroll()
+            .py(theme.space(1.))
             .border_b_1()
             .border_color(theme.colors.border)
-            .child(
-                div()
-                    .flex_1()
-                    .max_w(theme.space(80.))
-                    .child(Input::new(&find.input).aria_label(t!("chan-find-label"))),
-            )
-            .child(option_toggle(
-                "case",
-                t!("chan-find-match-case"),
-                LucideIcon::CaseSensitive,
-                options.match_case,
-                |options| FindOptions {
-                    match_case: !options.match_case,
-                    ..options
-                },
-            ))
-            .child(option_toggle(
-                "word",
-                t!("chan-find-whole-word"),
-                LucideIcon::WholeWord,
-                options.whole_word,
-                |options| FindOptions {
-                    whole_word: !options.whole_word,
-                    ..options
-                },
-            ))
-            .child(option_toggle(
-                "regex",
-                t!("chan-find-regex"),
-                LucideIcon::Regex,
-                options.regex,
-                |options| FindOptions {
-                    regex: !options.regex,
-                    ..options
-                },
-            ))
-            .child(
-                div()
-                    .id(id("status"))
-                    .role(gpui_kit::Role::Status)
-                    .aria_label(status.clone())
-                    .test_support()
-                    .min_w(theme.space(20.))
-                    .type_style(style::META, &theme)
-                    .text_color(theme.colors.muted_foreground)
-                    .child(status),
-            )
-            .child(step_button(
-                "older",
-                t!("chan-find-older"),
-                LucideIcon::ChevronUp,
-                true,
-            ))
-            .child(step_button(
-                "newer",
-                t!("chan-find-newer"),
-                LucideIcon::ChevronDown,
-                false,
-            ))
-            .child(
-                Button::new(id("close"))
-                    .variant(ButtonVariant::Ghost)
-                    .size(ButtonSize::IconSm)
-                    .aria_label(t!("chan-find-close"))
-                    .child(
-                        lucide(LucideIcon::X)
-                            .size(scaled(&theme, metrics::ICON))
-                            .text_color(theme.colors.muted_foreground),
-                    )
-                    .on_click(move |_, window, cx| {
-                        close
-                            .update(cx, |this, cx| this.close_find(window, cx))
-                            .ok();
-                    }),
-            ),
-    )
+            .children(rows)
+    });
+    let row = |bar: gpui_kit::Div| div().flex().flex_col().child(bar).children(list);
+    Some(row(div()
+        .flex()
+        .items_center()
+        .gap(theme.space(2.))
+        .px(theme.space(4.))
+        .py(theme.space(1.5))
+        .border_b_1()
+        .border_color(theme.colors.border)
+        .child(
+            div()
+                .flex_1()
+                .max_w(theme.space(80.))
+                .child(Input::new(&find.input).aria_label(t!("chan-find-label"))),
+        )
+        .child(option_toggle(
+            "case",
+            t!("chan-find-match-case"),
+            LucideIcon::CaseSensitive,
+            options.match_case,
+            |options| FindOptions {
+                match_case: !options.match_case,
+                ..options
+            },
+        ))
+        .child(option_toggle(
+            "word",
+            t!("chan-find-whole-word"),
+            LucideIcon::WholeWord,
+            options.whole_word,
+            |options| FindOptions {
+                whole_word: !options.whole_word,
+                ..options
+            },
+        ))
+        .child(option_toggle(
+            "regex",
+            t!("chan-find-regex"),
+            LucideIcon::Regex,
+            options.regex,
+            |options| FindOptions {
+                regex: !options.regex,
+                ..options
+            },
+        ))
+        .child(list_toggle)
+        .child(
+            div()
+                .id(id("status"))
+                .role(gpui_kit::Role::Status)
+                .aria_label(status.clone())
+                .test_support()
+                .min_w(theme.space(20.))
+                .type_style(style::META, &theme)
+                .text_color(theme.colors.muted_foreground)
+                .child(status),
+        )
+        .child(step_button(
+            "older",
+            t!("chan-find-older"),
+            LucideIcon::ChevronUp,
+            true,
+        ))
+        .child(step_button(
+            "newer",
+            t!("chan-find-newer"),
+            LucideIcon::ChevronDown,
+            false,
+        ))
+        .child(
+            Button::new(id("close"))
+                .variant(ButtonVariant::Ghost)
+                .size(ButtonSize::IconSm)
+                .aria_label(t!("chan-find-close"))
+                .child(
+                    lucide(LucideIcon::X)
+                        .size(scaled(&theme, metrics::ICON))
+                        .text_color(theme.colors.muted_foreground),
+                )
+                .on_click(move |_, window, cx| {
+                    close
+                        .update(cx, |this, cx| this.close_find(window, cx))
+                        .ok();
+                }),
+        )))
 }
 
 #[cfg(test)]
@@ -428,6 +608,26 @@ mod tests {
             matching(posts(), "standup", any),
             Vec::<SharedString>::new()
         );
+    }
+
+    #[test]
+    fn snippets_show_the_match_in_its_line() {
+        let options = FindOptions::default();
+        assert_eq!(
+            snippet("The staging\nserver is down", "SERVER", options),
+            Some(("The staging ".into(), "server".into(), " is down".into()))
+        );
+        let long = format!("{} needle after", "word ".repeat(20));
+        let (before, hit, after) = snippet(&long, "needle", options).unwrap_or_default();
+        assert!(before.starts_with('…'));
+        assert!(before.chars().count() <= LEAD + 1);
+        assert_eq!((hit.as_str(), after.as_str()), ("needle", " after"));
+        // A literal search escapes what a pattern would read.
+        assert_eq!(
+            snippet("costs $5 (approx)", "(approx)", options).map(|found| found.1),
+            Some("(approx)".into())
+        );
+        assert_eq!(snippet("nothing here", "absent", options), None);
     }
 
     #[test]

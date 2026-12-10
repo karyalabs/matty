@@ -407,6 +407,7 @@ chan-find-close = Close find
 chan-find-match-case = Match case
 chan-find-whole-word = Match whole word
 chan-find-regex = Use regular expression
+chan-find-list = List all matches
 chan-find-invalid = Not a valid pattern
 chan-find-too-long = Pattern too large
 chan-day-jump = { $day }: jump to a date
