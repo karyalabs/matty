@@ -218,6 +218,7 @@ mod background;
 pub(crate) use background::start_early;
 mod drafts;
 mod font_menus;
+mod open_items;
 mod other_servers;
 mod popouts;
 mod priority;
@@ -3858,6 +3859,18 @@ impl MainWindow {
             commands.push(crate::channel::ChannelCommand {
                 id: id.into(),
                 label,
+                run,
+            });
+        }
+        // A hand-over note of what is waiting on the user (#1747).
+        {
+            let main = cx.weak_entity();
+            let run: crate::channel::CommandRun = std::rc::Rc::new(move |_, cx| {
+                main.update(cx, |this, cx| this.copy_open_items(cx)).ok();
+            });
+            commands.push(crate::channel::ChannelCommand {
+                id: "app.copy-open-items".into(),
+                label: crate::t!("palette-copy-open-items"),
                 run,
             });
         }

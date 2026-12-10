@@ -264,6 +264,22 @@ pub fn due_on(on: jiff::civil::Date, cx: &App) -> Vec<String> {
     })
 }
 
+/// Every saved message's do-by date, by post id (#1747).
+pub fn due_dates(cx: &App) -> Vec<(String, jiff::civil::Date)> {
+    cx.try_global::<UserNotes>().map_or_else(Vec::new, |notes| {
+        notes
+            .notes
+            .iter()
+            .filter_map(|(key, value)| {
+                Some((
+                    key.strip_prefix(DUE_PREFIX)?.to_string(),
+                    value.parse().ok()?,
+                ))
+            })
+            .collect()
+    })
+}
+
 /// Sets the saved message `post_id`'s do-by date, or clears it.
 pub fn set_due(post_id: &str, date: Option<jiff::civil::Date>, cx: &mut App) {
     let value = date.map(|date| date.to_string()).unwrap_or_default();

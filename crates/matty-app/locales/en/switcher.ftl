@@ -39,6 +39,19 @@ palette-group-channel = This channel
 palette-group-matty = Matty
 palette-recent-notifications = Recent notifications
 palette-wrote-today = What I wrote today
+palette-copy-open-items = Copy my open items
+open-items-title = Open items, { $date }
+open-items-waiting = Waiting for a reply
+open-items-saved = Saved, to do by
+open-items-saved-message = Saved message
+open-items-scheduled = Scheduled
+open-items-drafts = Drafts in
+open-items-reminders = Reminders
+open-items-none = Nothing open.
+open-items-copied = { $count ->
+    [one] 1 open item copied
+   *[other] { $count } open items copied
+}
 palette-wrote-yesterday = What I wrote yesterday
 recent-notifications-placeholder = Find a notification…
 recent-notifications-actions = Actions
