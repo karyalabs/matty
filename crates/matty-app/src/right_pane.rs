@@ -8094,6 +8094,196 @@ impl RightPaneView {
             })
     }
 
+    /// "Only for me" (#1753): every personal choice in force for this
+    /// channel, each with a switch to undo it, and whether it follows the
+    /// account or stays on this computer. Nothing shows while sharing the
+    /// screen, or when nothing is set.
+    fn only_for_me(
+        channel: &ChannelModel,
+        theme: &UiTheme,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui_kit::AnyElement> {
+        if crate::user_notes::sharing(cx) {
+            return None;
+        }
+        enum Undo {
+            Note(String),
+            Local(fn(&mut crate::settings::Settings, &str)),
+        }
+        let id = channel.id.to_string();
+        let mut rows: Vec<(&'static str, SharedString, Undo)> = Vec::new();
+        if let Some(alias) = crate::user_notes::alias(&id, cx) {
+            rows.push((
+                "alias",
+                t!("pane-mine-alias", name = alias.to_string()),
+                Undo::Note(crate::user_notes::alias_key(&id)),
+            ));
+        }
+        if let Some(tag) = crate::user_notes::tags(cx)
+            .get(&id)
+            .and_then(|tag| crate::sidebar::ColorTag::from_name(tag))
+        {
+            rows.push((
+                "tag",
+                t!("pane-mine-tag", color = tag.label().to_string()),
+                Undo::Note(crate::user_notes::tag_key(&id)),
+            ));
+        }
+        if crate::user_notes::hidden(cx).contains(&id) {
+            rows.push((
+                "hidden",
+                t!("pane-mine-hidden"),
+                Undo::Note(crate::user_notes::hidden_key(&id)),
+            ));
+        }
+        if let Some(store) = SettingsStore::try_global(cx) {
+            let settings = store.read(cx).get();
+            let has = |list: &[String]| list.iter().any(|kept| kept == &id);
+            type Lists = [(
+                &'static str,
+                SharedString,
+                bool,
+                fn(&mut crate::settings::Settings, &str),
+            ); 8];
+            let lists: Lists = [
+                (
+                    "guard",
+                    t!("pane-mine-guard"),
+                    settings.guards(&id),
+                    |s, id| s.guard_channel(id, false),
+                ),
+                (
+                    "spaced",
+                    t!(
+                        "pane-mine-spaced",
+                        minutes = crate::main_window::NOTIFY_SPACING_MINUTES
+                    ),
+                    has(&settings.notify_spaced),
+                    |s, id| s.notify_spaced.retain(|kept| kept != id),
+                ),
+                (
+                    "keywords",
+                    t!("pane-mine-keywords"),
+                    has(&settings.keywords_ignored),
+                    |s, id| s.keywords_ignored.retain(|kept| kept != id),
+                ),
+                (
+                    "integrations",
+                    t!("pane-mine-integrations"),
+                    has(&settings.integrations_hidden),
+                    |s, id| s.integrations_hidden.retain(|kept| kept != id),
+                ),
+                (
+                    "activity",
+                    t!("pane-mine-activity"),
+                    has(&settings.activity_hidden),
+                    |s, id| s.activity_hidden.retain(|kept| kept != id),
+                ),
+                (
+                    "previews",
+                    t!("pane-mine-previews"),
+                    has(&settings.previews_collapsed_in),
+                    |s, id| s.previews_collapsed_in.retain(|kept| kept != id),
+                ),
+                (
+                    "note",
+                    t!("pane-mine-note"),
+                    has(&settings.notes_on_composer),
+                    |s, id| s.notes_on_composer.retain(|kept| kept != id),
+                ),
+                (
+                    "replies",
+                    t!("pane-mine-replies", count = settings.reply_pins(&id).len()),
+                    !settings.reply_pins(&id).is_empty(),
+                    |s, id| {
+                        s.reply_pins.remove(id);
+                    },
+                ),
+            ];
+            for (name, label, on, undo) in lists {
+                if on {
+                    rows.push((name, label, Undo::Local(undo)));
+                }
+            }
+        }
+        if rows.is_empty() {
+            return None;
+        }
+        let mut block = div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(theme.space(1.5))
+            .pt(theme.space(1.))
+            .child(
+                div()
+                    .type_style(style::LABEL, theme)
+                    .text_color(theme.colors.muted_foreground)
+                    .child(t!("pane-mine-title").to_uppercase()),
+            );
+        for (name, label, undo) in rows {
+            type OnChange = Rc<dyn Fn(&mut App)>;
+            let (place, on_change): (SharedString, OnChange) = match undo {
+                Undo::Note(key) => (
+                    t!("pane-mine-account"),
+                    Rc::new(move |cx: &mut App| crate::user_notes::set(&key, "", cx)),
+                ),
+                Undo::Local(undo) => {
+                    let id = id.clone();
+                    (
+                        t!("pane-mine-computer"),
+                        Rc::new(move |cx: &mut App| {
+                            if let Some(store) = SettingsStore::try_global(cx) {
+                                let id = id.clone();
+                                store.update(cx, |store, cx| store.update(cx, |s| undo(s, &id)));
+                            }
+                        }),
+                    )
+                }
+            };
+            block = block.child(
+                div()
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .gap(theme.space(2.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .child(
+                                div()
+                                    .type_style(style::UI, theme)
+                                    .text_color(theme.colors.foreground)
+                                    .child(label.clone()),
+                            )
+                            .child(
+                                div()
+                                    .type_style(style::META, theme)
+                                    .text_color(theme.colors.muted_foreground)
+                                    .child(place),
+                            ),
+                    )
+                    .child(
+                        crate::ui::switch::Switch::new(gpui_kit::ElementId::Name(
+                            format!("info.mine.{name}").into(),
+                        ))
+                        .checked(true)
+                        .aria_label(label)
+                        .on_change(move |&next, window, cx| {
+                            if !next {
+                                on_change(cx);
+                                window.refresh();
+                            }
+                        }),
+                    ),
+            );
+        }
+        Some(block.into_any_element())
+    }
+
     /// Channel info (PLAN §3 M1 navigation): what the channel is for, the
     /// actions on it, then its members with their presence.
     /// The user's private note on the channel (#1526), seen by no one
@@ -8560,6 +8750,7 @@ impl RightPaneView {
                 }))
             });
         let note = crate::user_notes::editable(cx).then(|| Self::channel_note(channel, &theme, cx));
+        let only_for_me = Self::only_for_me(channel, &theme, cx);
         // Leaving sits on its own line, away from the toggles.
         let actions = div()
             .flex()
@@ -8568,6 +8759,7 @@ impl RightPaneView {
             .items_start()
             .child(actions)
             .children(note)
+            .children(only_for_me)
             .when(kind_icon.is_some(), |actions| {
                 actions.child(
                     Button::new("info.leave")

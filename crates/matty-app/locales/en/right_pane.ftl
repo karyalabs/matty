@@ -257,6 +257,23 @@ pane-leave-description = You stop receiving its messages and it leaves your side
 pane-leave-cancel = Cancel
 # Your private note on a channel (#1526).
 pane-note-add = Add a private note
+pane-mine-title = Only for me
+pane-mine-account = Follows your account
+pane-mine-computer = On this computer
+pane-mine-alias = Your name for it: { $name }
+pane-mine-tag = Color tag: { $color }
+pane-mine-hidden = Hidden from the sidebar
+pane-mine-guard = Asks before you send here
+pane-mine-spaced = Notifies at most once every { $minutes } minutes
+pane-mine-keywords = Your keywords don't notify here
+pane-mine-integrations = Bot and integration posts hidden
+pane-mine-activity = Join and leave messages hidden
+pane-mine-previews = Link previews start collapsed
+pane-mine-note = Your note shows above the message box
+pane-mine-replies = { $count ->
+    [one] 1 saved reply pinned here
+   *[other] { $count } saved replies pinned here
+}
 pane-note-edit = Edit note
 pane-thread-only-show = Show only their replies
 pane-thread-only = Only { $name }'s replies ({ $count })
