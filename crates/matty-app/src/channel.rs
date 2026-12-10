@@ -1491,7 +1491,10 @@ enum Row {
     Newer,
     /// Bot and integration posts `first..=last` folded into one line
     /// (#1724); never selectable.
-    Fold { first: usize, last: usize },
+    Fold {
+        first: usize,
+        last: usize,
+    },
 }
 
 /// The fewest bot and integration posts in a row that fold (#1724); the
@@ -2319,6 +2322,9 @@ pub enum ChannelEvent {
     /// "My messages here": what the user wrote in this channel, newest
     /// first.
     SearchMineHere,
+    /// "Mentions of me here" (#1725): messages in this channel that
+    /// @-mention the user, newest first.
+    SearchMentionsHere,
     /// "Threads here" (#1696): the Threads view with only this
     /// channel's threads.
     ThreadsHere,
@@ -4108,7 +4114,12 @@ impl ChannelView {
             return;
         }
         self.rows = Rc::new(model.rows());
-        shape(Rc::make_mut(&mut self.rows), &model.posts, hide, &self.unfolded);
+        shape(
+            Rc::make_mut(&mut self.rows),
+            &model.posts,
+            hide,
+            &self.unfolded,
+        );
         let added = self.rows.len().saturating_sub(before);
         self.selection = self.selection.map(|row| row + added);
         self.list.update(cx, |list, cx| {
@@ -4677,7 +4688,12 @@ impl ChannelView {
             }
         }
         self.rows = Rc::new(model.rows());
-        shape(Rc::make_mut(&mut self.rows), &model.posts, hide, &self.unfolded);
+        shape(
+            Rc::make_mut(&mut self.rows),
+            &model.posts,
+            hide,
+            &self.unfolded,
+        );
         let (range, count) = changed_rows(&before, &model.row_keys(&self.rows));
         let rows = self.rows.len();
         self.list.update(cx, |list, cx| {
@@ -4759,7 +4775,12 @@ impl ChannelView {
             (first < model.posts.len()).then_some(first)
         });
         self.rows = Rc::new(model.rows());
-        shape(Rc::make_mut(&mut self.rows), &model.posts, hide, &self.unfolded);
+        shape(
+            Rc::make_mut(&mut self.rows),
+            &model.posts,
+            hide,
+            &self.unfolded,
+        );
         let (range, count) = changed_rows(&before, &model.row_keys(&self.rows));
         let rows = self.rows.len();
         self.refresh_mention_hops();
@@ -5792,7 +5813,12 @@ impl ChannelView {
     /// Shapes the freshly built rows for `model`: hidden rows out, runs of
     /// bot posts folded.
     fn shape_rows(&mut self, model: &ChannelModel, hidden: Hidden) {
-        shape(Rc::make_mut(&mut self.rows), &model.posts, hidden, &self.unfolded);
+        shape(
+            Rc::make_mut(&mut self.rows),
+            &model.posts,
+            hidden,
+            &self.unfolded,
+        );
     }
 
     /// Opens the folded run starting at post `first` (#1724).
@@ -7803,6 +7829,11 @@ impl ChannelView {
                 ChannelEvent::SearchMineHere,
             ));
             items.push(emit(
+                "channel.menu.search-mentions-here",
+                t!("chan-search-mentions-here"),
+                ChannelEvent::SearchMentionsHere,
+            ));
+            items.push(emit(
                 "channel.menu.threads-here",
                 t!("chan-threads-here"),
                 ChannelEvent::ThreadsHere,
@@ -9538,18 +9569,23 @@ impl ChannelView {
                 names.push(&post.author);
             }
         }
-        let first = names.first().map(|name| name.to_string()).unwrap_or_default();
+        let first = names
+            .first()
+            .map(|name| name.to_string())
+            .unwrap_or_default();
         let label = t!(
             "chan-fold",
             count = posts.len(),
             name = first,
             others = names.len().saturating_sub(1)
         );
-        let id = posts.first().map(|post| post.id.clone()).unwrap_or_default();
+        let id = posts
+            .first()
+            .map(|post| post.id.clone())
+            .unwrap_or_default();
         let slot = scaled(&theme, metrics::ROW_SLOT);
-        let open = cx.listener(move |this, _: &gpui_kit::ClickEvent, _, cx| {
-            this.unfold(id.clone(), cx)
-        });
+        let open =
+            cx.listener(move |this, _: &gpui_kit::ClickEvent, _, cx| this.unfold(id.clone(), cx));
         div()
             .px(scaled(&theme, metrics::GUTTER))
             .py(theme.space(1.))
@@ -9557,16 +9593,11 @@ impl ChannelView {
             .items_center()
             .gap(theme.space(2.))
             .child(
-                div()
-                    .flex_shrink_0()
-                    .w(slot)
-                    .flex()
-                    .justify_center()
-                    .child(
-                        lucide(LucideIcon::Bot)
-                            .size(scaled(&theme, metrics::ICON_SMALL))
-                            .text_color(theme.colors.muted_foreground),
-                    ),
+                div().flex_shrink_0().w(slot).flex().justify_center().child(
+                    lucide(LucideIcon::Bot)
+                        .size(scaled(&theme, metrics::ICON_SMALL))
+                        .text_color(theme.colors.muted_foreground),
+                ),
             )
             .child(
                 div()
@@ -12449,7 +12480,11 @@ mod tests {
             ]
         );
         let mut opened = rows.clone();
-        fold_rows(&mut opened, &posts, &HashSet::from([SharedString::from("b0")]));
+        fold_rows(
+            &mut opened,
+            &posts,
+            &HashSet::from([SharedString::from("b0")]),
+        );
         assert_eq!(opened, rows);
     }
 

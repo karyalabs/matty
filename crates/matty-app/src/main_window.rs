@@ -1197,6 +1197,11 @@ impl MainWindow {
                         this.search_mine(Some(&id), window, cx);
                     }
                 }
+                ChannelEvent::SearchMentionsHere => {
+                    if let Some(id) = this.selected_channel.clone() {
+                        this.search_mentions(&id, window, cx);
+                    }
+                }
                 ChannelEvent::CreateLike => this.create_like(window, cx),
                 ChannelEvent::ThreadsHere => {
                     if let Some(id) = this.selected_channel.clone() {
@@ -6794,6 +6799,23 @@ impl MainWindow {
         self.search(query.into(), window, cx);
     }
 
+    /// Messages in `channel` that @-mention the user (#1725).
+    pub(super) fn search_mentions(
+        &mut self,
+        channel: &SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(query) = self
+            .live
+            .as_ref()
+            .and_then(|live| mentions_query(live, channel))
+        else {
+            return;
+        };
+        self.search(query.into(), window, cx);
+    }
+
     /// Cmd+F: back to the search field, keeping a search that is open.
     fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let current = match self.right_pane.read(cx).content() {
@@ -10607,6 +10629,16 @@ pub(crate) fn mine_query(live: &Live, channel: Option<&SharedString>) -> Option<
         None => String::new(),
     };
     Some(format!("from:{} {scope}", me.username).trim().to_string()) // i18n-ignore
+}
+
+/// `"@username"` and `in:` the channel (#1725): the user's direct
+/// mentions there.
+pub(crate) fn mentions_query(live: &Live, channel: &SharedString) -> Option<String> {
+    let me = live.me_user()?;
+    // A pop-out's channel may be on another team.
+    let row = live.row_on_any_team(channel).0?;
+    let scope = search_scope(row.kind, row.handle?)?;
+    Some(format!("\"@{}\" {scope}", me.username).trim().to_string()) // i18n-ignore
 }
 
 fn search_scope(kind: crate::sidebar::ChannelKind, handle: SharedString) -> Option<String> {
