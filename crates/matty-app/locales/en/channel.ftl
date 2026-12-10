@@ -556,3 +556,6 @@ sharing-banner = Screen sharing mode: notification text, private notes and the n
 sharing-stop = Stop
 sharing-start-command = Start screen sharing mode
 sharing-stop-command = Stop screen sharing mode
+# A meeting link's button, and the palette command for the latest one.
+meeting-join = Join { $provider } meeting
+meeting-join-here = Join the { $provider } meeting posted here

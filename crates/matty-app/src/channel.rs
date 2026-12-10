@@ -7291,7 +7291,7 @@ impl ChannelView {
     }
 
     /// Under a heading naming what kind of place this is.
-    pub fn commands(&self) -> (SharedString, Vec<ChannelCommand>) {
+    pub fn commands(&mut self, cx: &mut Context<Self>) -> (SharedString, Vec<ChannelCommand>) {
         let channel = self
             .model
             .as_ref()
@@ -7301,7 +7301,32 @@ impl ChannelView {
         } else {
             t!("palette-group-conversation")
         };
-        (group, self.commands.clone())
+        let mut commands = self.commands.clone();
+        // The channel's latest meeting link, one command away (#1706).
+        let meeting = self.model.as_ref().and_then(|model| {
+            model
+                .posts
+                .iter()
+                .rev()
+                .filter(|post| post.status == PostStatus::Sent && post.burn.is_none())
+                .find_map(|post| crate::meetings::in_message(&post.body))
+        });
+        if let Some((provider, url)) = meeting {
+            let view = cx.weak_entity();
+            commands.insert(
+                0,
+                ChannelCommand {
+                    id: "channel.join-meeting".into(),
+                    label: t!("meeting-join-here", provider = provider.name()),
+                    run: Rc::new(move |_, cx| {
+                        let url = url.clone();
+                        view.update(cx, |_, cx| cx.emit(ChannelEvent::OpenLink(url)))
+                            .ok();
+                    }),
+                },
+            );
+        }
+        (group, commands)
     }
 
     /// Move to: the categories the channel may join, then a new one, as

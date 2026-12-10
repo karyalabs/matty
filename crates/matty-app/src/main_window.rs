@@ -10212,7 +10212,7 @@ impl Render for MainWindow {
                                 .update(cx, |channel, cx| channel.selected_commands(cx)),
                         );
                     }
-                    groups.push(this.channel.read(cx).commands());
+                    groups.push(this.channel.update(cx, |channel, cx| channel.commands(cx)));
                 }
                 groups.extend(this.app_commands(cx));
                 this.palette

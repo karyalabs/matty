@@ -412,6 +412,38 @@ pub(crate) fn post_message<H: PostHost>(
             with(&view, cx, |this, cx| this.pick_reaction(id.clone(), at, cx))
         });
     }
+    // A meeting link gets a Join button (#1706), opened the way a click
+    // on the link opens it.
+    if post.status == crate::channel::PostStatus::Sent
+        && post.burn.is_none()
+        && parts.editor.is_none()
+        && let Some((provider, url)) = crate::meetings::in_message(&post.body)
+    {
+        let join_view = view.clone();
+        row = row.child(
+            gpui_kit::div().pt(theme.space(1.)).child(
+                Button::new(element_id::<H>(&id, "join-meeting"))
+                    .variant(ButtonVariant::Outline)
+                    .size(ButtonSize::Sm)
+                    .child(
+                        gpui_kit::div()
+                            .flex()
+                            .items_center()
+                            .gap(theme.space(1.5))
+                            .child(
+                                gpui_icons::lucide(LucideIcon::Video)
+                                    .size(style::scaled(&theme, style::metrics::ICON_SMALL))
+                                    .text_color(theme.colors.foreground),
+                            )
+                            .child(provider.join_label()),
+                    )
+                    .on_click(move |_, _, cx| {
+                        let url = url.clone();
+                        with(&join_view, cx, |this, cx| this.open_post_link(url, cx))
+                    }),
+            ),
+        );
+    }
     if let Some((menus, collapsed)) = parts.embeds.filter(|_| !post.embeds.is_empty()) {
         let shown = crate::embeds::shown_embeds(&post.embeds, cx);
         if !shown.is_empty() {
