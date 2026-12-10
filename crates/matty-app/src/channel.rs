@@ -2664,6 +2664,9 @@ pub enum ChannelEvent {
     /// "Copy link with text": the permalink as a Markdown link named by
     /// the post's first line.
     CopyTitledLink { post: SharedString, text: String },
+    /// "Open an issue" (#1876): the window fills the user's new-issue
+    /// link from the post's text and permalink.
+    OpenIssue { post: SharedString, text: String },
     /// "Copy links" on the Select messages bar (#1627): one titled link
     /// per picked post, in channel order.
     CopyTitledLinks(Vec<(SharedString, String)>),
@@ -8023,6 +8026,32 @@ impl ChannelView {
                     this.list.update(cx, |list, cx| list.remeasure(cx));
                     cx.notify();
                 }),
+            ));
+        }
+        let issue_link = crate::settings::SettingsStore::try_global(cx)
+            .is_some_and(|store| crate::issue_link::usable(&store.read(cx).get().issue_link));
+        if issue_link && !post.body.trim().is_empty() {
+            let (id, text) = (id.clone(), plain_text(&post.body));
+            items.push(act(
+                "open-issue",
+                t!("chan-open-issue"),
+                Box::new(move |_, _, cx| {
+                    cx.emit(ChannelEvent::OpenIssue {
+                        post: id.clone(),
+                        text: text.clone(),
+                    })
+                }),
+            ));
+        }
+        // Only a post that arrived this session has a reason (#1875).
+        if let Some(reason) = (!post.mine)
+            .then(|| crate::why_notified::reason(&post.id, cx))
+            .flatten()
+        {
+            items.push(act(
+                "why-notified",
+                reason.question(),
+                Box::new(move |_, _, cx| cx.emit(ChannelEvent::Notice(reason.answer()))),
             ));
         }
         if let Some((mentions, partial)) = reactor_mentions(&post.reactions) {

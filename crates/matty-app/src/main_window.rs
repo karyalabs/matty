@@ -306,6 +306,7 @@ pub struct MainWindow {
     auto_reply: Entity<InputState>,
     /// Settings' "My meeting link" field (#1739).
     meeting_link: Entity<InputState>,
+    issue_link: Entity<InputState>,
     /// The server takes `highlight_keys`: it is licensed (#192).
     highlight_keys: bool,
     /// Preferences' interface and code font menus (#706).
@@ -1638,6 +1639,7 @@ impl MainWindow {
                     this.copy_titled_link(post, text, cx)
                 }
                 ChannelEvent::CopyTitledLinks(links) => this.copy_titled_links(links, cx),
+                ChannelEvent::OpenIssue { post, text } => this.open_issue(post, text, cx),
                 ChannelEvent::CopyQuote(quote) => this.copy_quote(quote, cx),
                 ChannelEvent::OpenLink(url) => this.open_message_link(url.clone(), window, cx),
                 ChannelEvent::Bookmark(ask) => {
@@ -2193,6 +2195,21 @@ impl MainWindow {
             },
         )
         .detach();
+        let issue_link = cx.new(|cx| {
+            let mut input = InputState::new(window, cx)
+                .placeholder("https://github.com/org/repo/issues/new?title={title}&body={text}"); // i18n-ignore
+            if let Some(store) = crate::settings::SettingsStore::try_global(cx) {
+                let link = store.read(cx).get().issue_link.clone();
+                input.set_value(link, window, cx);
+            }
+            input
+        });
+        cx.subscribe_in(&issue_link, window, |this, _, event: &InputEvent, _, cx| {
+            if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                this.save_issue_link(cx);
+            }
+        })
+        .detach();
         let (ui_font, code_font) = font_menus::menus(window, cx);
         let history: Vec<SharedString> = selected_channel.iter().cloned().collect();
         // A click on a notification opens its channel at its post (#139).
@@ -2239,6 +2256,7 @@ impl MainWindow {
             mention_lists,
             auto_reply,
             meeting_link,
+            issue_link,
             highlight_keys: crate::preview::enabled(),
             ui_font,
             code_font,
@@ -4030,6 +4048,15 @@ impl MainWindow {
     }
 
     /// Puts a post's permalink on the clipboard and says so (#133).
+    /// Opens the user's new-issue link filled in from a post (#1876).
+    fn open_issue(&mut self, post_id: &str, text: &str, cx: &mut Context<Self>) {
+        let template = self.settings.read(cx).get().issue_link.clone();
+        let link = self.permalink(post_id).unwrap_or_default();
+        if let Some(url) = crate::issue_link::new_issue_url(&template, text, &link) {
+            cx.open_url(&url);
+        }
+    }
+
     fn copy_link(&mut self, post_id: &str, cx: &mut Context<Self>) {
         let link = self.permalink(post_id);
         self.copy_to_clipboard(link, cx);
@@ -9343,6 +9370,11 @@ impl MainWindow {
         if crate::hidden_users::hidden(&arrival.event.author_id, cx)
             || crate::hidden_users::muted(&arrival.event.message, cx)
         {
+            crate::why_notified::record(
+                &arrival.event.post_id,
+                crate::why_notified::Reason::Hidden,
+                cx,
+            );
             return;
         }
         let app = self.on_screen(window, cx);
@@ -9398,6 +9430,23 @@ impl MainWindow {
         {
             self.paused.hold(held);
         }
+        // What decided, for the post's "Why did this notify me?" (#1875):
+        // with the levels raised for a VIP or a waited-on channel, the
+        // raise is the reason.
+        let post_id = arrival.event.post_id.clone();
+        let reason = match arrival.why(app.clone()) {
+            matty_notify::Why::AllActivity | matty_notify::Why::FollowedThread if next => {
+                crate::why_notified::Reason::NextMessage
+            }
+            matty_notify::Why::AllActivity | matty_notify::Why::FollowedThread if vip => {
+                crate::why_notified::Reason::Vip
+            }
+            why => crate::why_notified::Reason::Rules(why),
+        };
+        let quieted = |reason, cx: &mut Context<Self>| {
+            crate::why_notified::record(&post_id, reason, cx);
+        };
+        quieted(reason, cx);
         if let Some(mut notification) = arrival.decide(app) {
             // A team the user muted for themself (#1855): only mentions.
             if !notification.mention
@@ -9410,6 +9459,7 @@ impl MainWindow {
                     .muted_teams
                     .contains(&arrival.team_id)
             {
+                quieted(crate::why_notified::Reason::MutedTeam, cx);
                 return;
             }
             if self.long_idle {
@@ -9443,6 +9493,7 @@ impl MainWindow {
                     .muted_threads
                     .contains(&notification.root_id);
             if muted_thread {
+                quieted(crate::why_notified::Reason::MutedThread, cx);
                 self.remember_notification(&notification);
                 return;
             }
@@ -9456,6 +9507,7 @@ impl MainWindow {
                 )
                 && crate::profile::quiet(&arrival.event.author_id, cx);
             if quiet {
+                quieted(crate::why_notified::Reason::QuietPerson, cx);
                 self.remember_notification(&notification);
                 return;
             }
@@ -9463,6 +9515,7 @@ impl MainWindow {
                 let now = jiff::Timestamp::now().as_millisecond();
                 let last = self.last_notified.get(&notification.channel_id).copied();
                 if recent_notifications::too_soon(last, now) {
+                    quieted(crate::why_notified::Reason::Spaced, cx);
                     self.remember_notification(&notification);
                     return;
                 }
@@ -9478,6 +9531,7 @@ impl MainWindow {
                     &notification,
                     &server,
                 ));
+                quieted(crate::why_notified::Reason::Sharing, cx);
                 self.remember_notification(&notification);
                 return;
             }

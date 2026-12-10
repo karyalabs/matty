@@ -692,3 +692,32 @@ chan-menu-opens-at = Open this channel at
 chan-opens-at-default = As in Preferences
 chan-opens-at-left-off = Where I left off
 chan-opens-at-newest = The newest message
+
+## Why a message notified or didn't (#1875)
+
+why-notified = Why did this notify me?
+why-not-notified = Why didn’t this notify me?
+why-own = You wrote it, so it didn’t notify you.
+why-system = System messages don’t notify.
+why-silent = Its author sent it without a notification.
+why-muted = The channel is muted.
+why-dnd = Notifications were held: Do not disturb, Out of office, quiet hours or a paused server.
+why-on-screen = You had this channel or thread open, so it didn’t notify.
+why-quiet-bot = Bots and webhooks notify only when they name you, and this one didn’t.
+why-level-none = Desktop notifications are off, for this channel or for you.
+why-thread-quiet = Replies notify only when they mention you or are in a thread you follow with thread notifications on.
+why-not-mentioned = Notifications here are for mentions only, and this didn’t mention you.
+why-forced = Its author made it notify everyone, even through mute and Do not disturb.
+why-direct = It was a direct message.
+why-mentioned = It mentioned you, @channel or one of your keywords.
+why-followed-thread = It was a reply in a thread you follow.
+why-all-activity = This channel notifies for every message.
+why-hidden = You hid its author, or it holds a word you muted.
+why-vip = Its author is one of your VIPs, so every message from them notifies.
+why-next-message = You asked to be told about the next message in this channel.
+why-muted-team = You muted this team for yourself; only mentions notify.
+why-muted-thread = You muted this thread; only mentions notify.
+why-quiet-person = You quieted this person in channels; only mentions from them notify.
+why-spaced = This channel notified a moment before, and you spaced out its notifications.
+why-sharing = You were sharing your screen, so nothing popped up.
+chan-open-issue = Open an issue

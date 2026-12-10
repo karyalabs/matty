@@ -2988,6 +2988,7 @@ impl MainWindow {
             self.link_rules_group(cx),
             writing,
             self.meeting_link_group(cx),
+            self.issue_link_group(cx),
             self.mention_lists_group(cx),
             self.own_choices_group(cx),
             privacy,
@@ -3101,6 +3102,34 @@ impl MainWindow {
             row = row.description(t!("prefs-meeting-link-invalid"));
         }
         Group::new("preferences.meeting-link", label).row(row)
+    }
+
+    /// "New issue link" (#1876): where "Open an issue" on a message goes.
+    fn issue_link_group(&self, cx: &mut Context<Self>) -> Group {
+        let label = t!("prefs-issue-link");
+        let typed = self.issue_link.read(cx).value().trim().to_string();
+        let mut row = Row::new("preferences.issue-link", label.clone())
+            .description(t!("prefs-issue-link-detail"))
+            .stacked()
+            .control(Input::new(&self.issue_link).aria_label(label.clone()));
+        if !typed.is_empty() && !crate::issue_link::usable(&typed) {
+            row = row.description(t!("prefs-issue-link-invalid"));
+        }
+        Group::new("preferences.issue-link", label).row(row)
+    }
+
+    /// Keeps the new-issue link typed in Settings when it can make an
+    /// issue, or clears it when the field is empty (#1876).
+    pub(super) fn save_issue_link(&mut self, cx: &mut Context<Self>) {
+        let typed = self.issue_link.read(cx).value().trim().to_string();
+        if !typed.is_empty() && !crate::issue_link::usable(&typed) {
+            cx.notify();
+            return;
+        }
+        self.settings.update(cx, |store, cx| {
+            store.update(cx, |settings| settings.issue_link = typed)
+        });
+        cx.notify();
     }
 
     /// Keeps the meeting link typed in Settings when it is a web link, or

@@ -763,6 +763,9 @@ pub struct Settings {
     /// The user's own meeting room (Zoom, Meet, Teams…), for "Insert my
     /// meeting link" (#1739); empty when not set.
     pub meeting_link: String,
+    /// The tracker's new-issue address for "Open an issue" (#1876), with
+    /// `{title}`, `{text}` and `{link}`; empty when not set.
+    pub issue_link: String,
     /// Rules that file new channels into categories by name (#1682).
     pub category_rules: Vec<CategoryRule>,
     /// The user's own lists of people to mention at once (#1693).
@@ -1084,6 +1087,7 @@ impl Default for Settings {
             paste_code_blocks: true,
             link_rules: Vec::new(),
             meeting_link: String::new(),
+            issue_link: String::new(),
             category_rules: Vec::new(),
             mention_lists: Vec::new(),
             server_styles: std::collections::BTreeMap::new(),

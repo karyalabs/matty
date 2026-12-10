@@ -53,6 +53,7 @@ pub mod instance;
 pub mod integrations;
 pub mod interactive;
 pub mod interactive_dialog;
+pub mod issue_link;
 pub mod link_check;
 pub mod links;
 pub mod live;
@@ -132,6 +133,7 @@ pub mod web_storage;
 pub mod webhooks;
 pub mod welcome;
 mod when;
+pub mod why_notified;
 
 use gpui_icons::LucideAssetSource;
 use gpui_kit::{
