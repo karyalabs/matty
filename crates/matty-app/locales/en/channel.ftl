@@ -508,6 +508,8 @@ chan-jump-date-description = Pick a day to read the channel from its first messa
 chan-jump-date-looking = Looking for messages…
 chan-jump-date-none = No messages from { $from } to { $to }.
 chan-jump-date-cancel = Cancel
+chan-jump-date-first = Go to the first message
+chan-jump-date-empty = This channel has no messages yet.
 
 undo-send-sending = Sending…
 undo-send-undo = Undo
