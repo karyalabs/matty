@@ -364,6 +364,132 @@ impl MainWindow {
         self.drop_draft(draft, window, cx);
     }
 
+    /// The composer's "Set draft aside" (#1886): its text waits in Drafts.
+    pub(super) fn set_draft_aside(&mut self, text: &SharedString, cx: &mut Context<Self>) {
+        let (Some(channel), Some(account)) =
+            (self.selected_channel.clone(), self.nudge_account(cx))
+        else {
+            return;
+        };
+        self.put_aside(account, channel.to_string(), text.to_string(), cx);
+        self.toasts.update(cx, |toasts, cx| {
+            toasts.push(
+                "draft-aside",
+                Notice::new(crate::t!("drafts-aside-done"))
+                    .timeout(std::time::Duration::from_secs(4)),
+                cx,
+            );
+        });
+        self.refresh_drafts(cx);
+    }
+
+    fn put_aside(
+        &mut self,
+        account: String,
+        channel_id: String,
+        message: String,
+        cx: &mut Context<Self>,
+    ) {
+        // Two set aside in the same millisecond still get their own ids.
+        let latest = self
+            .settings
+            .read(cx)
+            .get()
+            .drafts_aside
+            .iter()
+            .map(|draft| draft.at)
+            .max();
+        let at = crate::clock::now()
+            .timestamp()
+            .as_millisecond()
+            .max(latest.map_or(0, |latest| latest + 1));
+        crate::settings::SettingsStore::global(cx).update(cx, |store, cx| {
+            store.update(cx, |settings| {
+                crate::drafts::set_aside(
+                    &mut settings.drafts_aside,
+                    crate::drafts::AsideDraft {
+                        account,
+                        channel_id,
+                        message,
+                        at,
+                    },
+                )
+            })
+        });
+    }
+
+    /// Open on a draft set aside (#1886): its channel opens with the text
+    /// back in the composer, and whatever the composer held by then is set
+    /// aside in its place.
+    pub(super) fn restore_aside(
+        &mut self,
+        draft: &Draft,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(at) = draft.aside else {
+            return;
+        };
+        let mut taken = None;
+        crate::settings::SettingsStore::global(cx).update(cx, |store, cx| {
+            store.update(cx, |settings| {
+                taken = crate::drafts::take_aside(&mut settings.drafts_aside, at)
+            })
+        });
+        let Some(taken) = taken else {
+            self.refresh_drafts(cx);
+            return;
+        };
+        self.open_channel(draft.channel_id.clone(), window, cx);
+        let key = DraftKey::channel(draft.channel_id.clone());
+        if let Some(current) = DraftBook::get(cx, &key)
+            && !current.text.trim().is_empty()
+        {
+            self.put_aside(
+                taken.account.clone(),
+                taken.channel_id.clone(),
+                current.text.to_string(),
+                cx,
+            );
+        }
+        DraftBook::put(
+            key.clone(),
+            Kept {
+                text: taken.message.clone().into(),
+                update_at: crate::clock::now().timestamp().as_millisecond(),
+                ..Kept::default()
+            },
+            cx,
+        );
+        self.channel
+            .update(cx, |view, cx| view.refresh_draft(window, cx));
+        self.save_draft(
+            &DraftSave {
+                key,
+                text: taken.message.into(),
+                files: Vec::new(),
+            },
+            cx,
+        );
+    }
+
+    /// Send or Delete on a draft set aside (#1886).
+    pub(super) fn drop_aside(&mut self, draft: &Draft, send: bool, cx: &mut Context<Self>) {
+        let Some(at) = draft.aside else {
+            return;
+        };
+        let mut taken = None;
+        crate::settings::SettingsStore::global(cx).update(cx, |store, cx| {
+            store.update(cx, |settings| {
+                taken = crate::drafts::take_aside(&mut settings.drafts_aside, at)
+            })
+        });
+        if send && let Some(taken) = taken {
+            self.send_text(&taken.channel_id, &taken.message);
+        }
+        self.refresh_drafts(cx);
+    }
+
     /// The sidebar's pencils and Drafts count, and the Drafts view's list,
     /// from the book.
     pub(super) fn refresh_drafts(&mut self, cx: &mut Context<Self>) {
@@ -403,9 +529,42 @@ impl MainWindow {
                     updated: crate::threads::ago(kept.update_at, &now)
                         .unwrap_or_else(|| format!("{day} {}", clock.format(minutes)).into()),
                     stale,
+                    aside: None,
                 })
             })
             .collect::<Vec<_>>();
+        let mut drafts = drafts;
+        // Then the ones set aside on this computer (#1886), newest first.
+        if let Some(account) = self.nudge_account(cx) {
+            let aside = self.settings.read(cx).get().drafts_aside.clone();
+            drafts.extend(
+                aside
+                    .into_iter()
+                    .rev()
+                    .filter(|aside| aside.account == account)
+                    .filter_map(|aside| {
+                        let row = live.row(&aside.channel_id)?;
+                        let direct = matches!(
+                            row.kind,
+                            crate::sidebar::ChannelKind::Direct { .. }
+                                | crate::sidebar::ChannelKind::Group { .. }
+                        );
+                        let (minutes, day, _) = crate::transcript::when(aside.at, &zone, today);
+                        Some(Draft {
+                            channel_id: aside.channel_id.into(),
+                            channel_name: row.name,
+                            direct,
+                            thread_root: None,
+                            body: aside.message.into(),
+                            updated: crate::threads::ago(aside.at, &now).unwrap_or_else(|| {
+                                format!("{day} {}", clock.format(minutes)).into()
+                            }),
+                            stale: false,
+                            aside: Some(aside.at),
+                        })
+                    }),
+            );
+        }
         // As in Mattermost, Drafts counts the team's own, which the list
         // shows: its channels and the direct messages every team has.
         self.set_draft_marks(drafted, drafts.len(), cx);

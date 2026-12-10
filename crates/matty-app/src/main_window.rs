@@ -1071,6 +1071,15 @@ impl MainWindow {
                     sidebar.set_model(model, cx);
                 });
                 match event {
+                    DraftsEvent::Open(draft) if draft.aside.is_some() => {
+                        this.restore_aside(draft, window, cx)
+                    }
+                    DraftsEvent::Delete(draft) | DraftsEvent::Send(draft)
+                        if draft.aside.is_some() =>
+                    {
+                        let send = matches!(event, DraftsEvent::Send(_));
+                        this.drop_aside(draft, send, cx)
+                    }
                     DraftsEvent::Open(draft) => {
                         this.open_channel(draft.channel_id.clone(), window, cx);
                         if let Some(root) = draft.thread_root.clone() {
@@ -1211,6 +1220,7 @@ impl MainWindow {
                 }
                 ChannelEvent::OpenPinned => this.show_pinned(cx),
                 ChannelEvent::HoldForOnline(text) => this.hold_for_online(text, cx),
+                ChannelEvent::SetDraftAside(text) => this.set_draft_aside(text, cx),
                 ChannelEvent::SendHeldNow => {
                     if let Some(channel) = this.selected_channel.clone() {
                         this.send_held(|held| held.channel_id == channel.as_ref(), cx);

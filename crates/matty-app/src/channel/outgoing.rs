@@ -1253,6 +1253,7 @@ impl ChannelView {
                     ));
                     items.extend(this.send_online_item(cx));
                     items.extend(this.also_send_item(cx));
+                    items.extend(this.set_aside_item(cx));
                     this.open_menu(items, at, window, cx)
                 })
                 .ok();
@@ -1503,6 +1504,43 @@ impl ChannelView {
                     .ok();
             }),
         )
+    }
+
+    /// "Set draft aside" (#1886) for the send menus: the text waits in
+    /// Drafts and the composer is free. Files stay with their composer.
+    pub(super) fn set_aside_item(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> Option<crate::ui::menu::MenuItem> {
+        if !self.tray.is_empty() || self.burn {
+            return None;
+        }
+        let view = cx.entity().downgrade();
+        Some(
+            crate::ui::menu::MenuItem::new("composer.set-aside", crate::t!("chan-set-draft-aside"))
+                .on_click(move |_, window, cx| {
+                    view.update(cx, |this, cx| this.set_draft_aside(window, cx))
+                        .ok();
+                }),
+        )
+    }
+
+    /// Moves the composer's text into a draft of its own (#1886) and
+    /// clears the composer, as a send does.
+    pub(super) fn set_draft_aside(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.composer.read(cx).value(cx);
+        if text.trim().is_empty() {
+            return;
+        }
+        self._draft_task = None;
+        if let Some(cleared) = self.draft.sent(cx) {
+            cx.emit(ChannelEvent::SaveDraft(cleared));
+        }
+        self.composer
+            .update(cx, |composer, cx| composer.set_value("", window, cx));
+        self.draft_len = 0;
+        cx.emit(ChannelEvent::SetDraftAside(text.to_string().into()));
+        cx.notify();
     }
 
     /// "Send here and to…" (#1737) for the send menus.

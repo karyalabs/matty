@@ -2711,6 +2711,9 @@ pub enum ChannelEvent {
     /// Hold this message until the direct message's other person comes
     /// online (#1641).
     HoldForOnline(SharedString),
+    /// Keep the composer's text as a draft of its own and clear the
+    /// composer for something else (#1886).
+    SetDraftAside(SharedString),
     /// Send the messages held here now (#1641).
     SendHeldNow,
     /// Drop the newest message held here (#1641), which the composer
@@ -11852,6 +11855,7 @@ impl ChannelView {
                                                 items.push(MenuItem::separator());
                                                 items.extend(this.also_send_item(cx));
                                                 items.extend(this.send_online_item(cx));
+                                                items.extend(this.set_aside_item(cx));
                                                 this.open_menu(items, event.position, window, cx);
                                             },
                                         ),
