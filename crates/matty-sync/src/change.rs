@@ -25,6 +25,14 @@ pub enum ChangeSet {
         /// The sidebar as it now stands.
         sections: Arc<[SidebarSection]>,
     },
+    /// A post in `channel_id` was pinned (`delta` 1) or unpinned or
+    /// deleted while pinned (-1), for the header's pinned count (#1904).
+    PinCount {
+        /// The channel.
+        channel_id: String,
+        /// How the count moves.
+        delta: i64,
+    },
     /// An open channel's posts changed.
     Posts {
         /// The channel.

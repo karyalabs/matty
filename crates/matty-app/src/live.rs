@@ -4346,6 +4346,15 @@ impl Live {
                 }
             }
             ChangeSet::Deleting(ids) => update.deleting = Some(ids.clone()),
+            ChangeSet::PinCount { channel_id, delta } => {
+                if self.is_open(channel_id)
+                    && let Some(stats) = self.stats.as_mut()
+                {
+                    let stats = Arc::make_mut(stats);
+                    stats.pinnedpost_count = (stats.pinnedpost_count + delta).max(0);
+                    update.details = self.shown_details();
+                }
+            }
             ChangeSet::Saved(ids) => {
                 let saved: std::collections::HashSet<String> = ids.iter().cloned().collect();
                 if saved != self.saved {

@@ -486,6 +486,10 @@ pub(crate) async fn fetch(
                     mine: mine.into_iter().map(|group| group.id).collect(),
                 });
             }
+            Fetch::Stats(channel_id) => {
+                let stats = client.channel_stats(channel_id).await?;
+                let _ = results.send(Loaded::Stats(stats));
+            }
         }
         Ok(())
     }

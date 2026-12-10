@@ -27,6 +27,18 @@ pub(crate) enum Fetch {
     Capabilities,
     /// The user groups `@name` mentions and those the user is in.
     Groups,
+    /// A channel's counts, after someone else joined or left it; only an
+    /// open channel's are asked for.
+    Stats(String),
+}
+
+/// Asks once for a channel's new counts after someone else joined or left
+/// it, so an open channel's header shows the new member count.
+fn stats_change(channel_id: String, fetches: &mut Vec<Fetch>) {
+    let fetch = Fetch::Stats(channel_id);
+    if !fetches.contains(&fetch) {
+        fetches.push(fetch);
+    }
 }
 
 /// Applies one event. `me` is the signed-in user's id, once known.
@@ -87,11 +99,16 @@ pub(crate) fn apply(
             dirty.direct.push(ChangeSet::Ephemeral(Arc::from(post)));
         }
         WsEvent::PostEdited(post) => {
-            let known = posts::post(conn, &post.id)?.is_some();
-            if !known {
+            let Some(stored) = posts::post(conn, &post.id)? else {
                 // The edit outran `posted`: count it now, so the late
                 // `posted` is a no-op and nothing counts twice.
                 return new_post(conn, &post, me, false, dirty, fetches);
+            };
+            if stored.is_pinned != post.is_pinned {
+                dirty.direct.push(ChangeSet::PinCount {
+                    channel_id: post.channel_id.clone(),
+                    delta: if post.is_pinned { 1 } else { -1 },
+                });
             }
             posts::insert_posts(conn, std::slice::from_ref(&*post))?;
             touch_posts(&post, dirty);
@@ -106,6 +123,12 @@ pub(crate) fn apply(
                 return Ok(());
             };
             posts::mark_deleted(conn, &post.id, post.delete_at)?;
+            if stored.is_pinned && stored.delete_at == 0 {
+                dirty.direct.push(ChangeSet::PinCount {
+                    channel_id: stored.channel_id.clone(),
+                    delta: -1,
+                });
+            }
             if !stored.root_id.is_empty() {
                 posts::add_replies(conn, &stored.root_id, -1)?;
             }
@@ -210,6 +233,8 @@ pub(crate) fn apply(
         } => {
             if me_is(&user_id) {
                 fetches.push(Fetch::Channel(channel_id));
+            } else {
+                stats_change(channel_id, fetches);
             }
         }
         WsEvent::UserRemoved {
@@ -231,6 +256,8 @@ pub(crate) fn apply(
                 }
                 touch_channel(conn, &channel_id, dirty)?;
                 sidebar::delete_channel(conn, &channel_id)?;
+            } else {
+                stats_change(channel_id, fetches);
             }
         }
         WsEvent::UserUpdated(user) => {
