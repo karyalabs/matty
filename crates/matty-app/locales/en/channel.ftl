@@ -68,6 +68,12 @@ chan-discard = Discard
 chan-delete-label = Delete message
 chan-delete-title = Delete this message?
 chan-delete = Delete
+# Deleting messages picked together (#1889).
+chan-delete-many-label = Delete messages
+chan-delete-many-title = Delete { $count } messages?
+chan-delete-many = Delete { $count }
+chan-delete-many-description = They are removed for everyone in { $place }. This cannot be undone.
+chan-delete-many-description-undo = They are removed for everyone in { $place } after { $seconds } seconds, unless you undo each.
 chan-delete-shared-title = Shared channel
 chan-delete-shared-message = This message came from a shared channel in another workspace. Deleting it here won't remove it from the channel in the other workspace.
 chan-delete-shared-reply = This reply came from a shared channel in another workspace. Deleting it here won't remove it from the channel in the other workspace.
