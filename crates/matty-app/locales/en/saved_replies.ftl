@@ -21,3 +21,10 @@ saved-replies-reply-with = Reply with a saved reply
 saved-replies-my-links = Insert one of my links
 saved-replies-meeting = Insert my meeting link
 saved-replies-meeting-title = Join my meeting
+saved-replies-copy = Copy all as text
+saved-replies-copy-hint = To post for a teammate; pins stay yours
+saved-replies-paste = { $count ->
+    [one] Add 1 copied reply
+   *[other] Add { $count } copied replies
+}
+saved-replies-paste-hint = From saved replies someone shared

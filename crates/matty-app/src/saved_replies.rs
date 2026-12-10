@@ -254,6 +254,112 @@ pub fn add(text: &str, cx: &mut App) {
     write(&mut list, replies, preference(slot, text), false, cx);
 }
 
+/// The replies as text to post for a teammate (#1760): each one's name,
+/// or its title, on a line, then its text in a code block whose fence is
+/// longer than any backtick run inside it.
+pub fn share_text(replies: &[Reply]) -> String {
+    replies
+        .iter()
+        .map(|reply| {
+            let longest = reply
+                .text
+                .split(|c| c != '`')
+                .map(str::len)
+                .max()
+                .unwrap_or(0);
+            let fence = "`".repeat((longest + 1).max(3));
+            let name = reply.name.clone().unwrap_or_else(|| reply.title());
+            format!("{name}\n{fence}\n{}\n{fence}", reply.text.trim_end())
+        })
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
+/// The replies in text from [`share_text`] (or any message with code
+/// blocks): each block's text, named by the line just above it.
+pub fn shared_replies(text: &str) -> Vec<(String, String)> {
+    let mut found = Vec::new();
+    let mut name = String::new();
+    let mut lines = text.lines();
+    while let Some(line) = lines.next() {
+        let trimmed = line.trim();
+        let ticks = trimmed.chars().take_while(|c| *c == '`').count();
+        if ticks < 3 {
+            if !trimmed.is_empty() {
+                name = trimmed.to_string();
+            }
+            continue;
+        }
+        let mut body = Vec::new();
+        for line in lines.by_ref() {
+            let inner = line.trim();
+            if inner.len() >= ticks && inner.chars().all(|c| c == '`') {
+                break;
+            }
+            body.push(line);
+        }
+        let body = body.join("\n");
+        if !body.trim().is_empty() {
+            found.push((std::mem::take(&mut name), body.trim().to_string()));
+        }
+        name.clear();
+    }
+    found
+}
+
+/// Which of `shared` can be added to `replies`: not saved already, not
+/// twice, and within the limit.
+pub fn new_shared(shared: Vec<(String, String)>, replies: &[Reply]) -> Vec<(String, String)> {
+    let mut seen: Vec<String> = replies.iter().map(|r| r.text.trim().to_string()).collect();
+    shared
+        .into_iter()
+        .filter(|(name, text)| {
+            let fresh = !seen.contains(text) && encode(name, text).chars().count() <= MAX_CHARS;
+            seen.push(text.clone());
+            fresh
+        })
+        .collect()
+}
+
+/// Adds each of `shared` (see [`new_shared`]) as a reply with its name.
+pub fn add_shared(shared: Vec<(String, String)>, cx: &mut App) {
+    if !editable(cx) {
+        return;
+    }
+    for (name, text) in shared {
+        let Some(mut list) = cx.try_global::<SavedReplies>().cloned() else {
+            return;
+        };
+        let mut replies = (*list.replies).clone();
+        if replies.iter().any(|reply| reply.text.trim() == text) {
+            continue;
+        }
+        let slot = new_slot(&replies, crate::clock::now().timestamp().as_millisecond());
+        // An unnamed reply travels under its title; it stays unnamed.
+        let title = Reply {
+            slot,
+            text: text.clone().into(),
+            name: None,
+        }
+        .title();
+        let name = name.trim();
+        let name = if name == title.as_ref() { "" } else { name };
+        replies.push(Reply {
+            slot,
+            text: text.clone().into(),
+            name: (!name.is_empty()).then(|| name.to_string().into()),
+        });
+        replies.sort_by_key(|reply| reply.slot);
+        write(
+            &mut list,
+            replies,
+            preference(slot, &encode(name, &text)),
+            false,
+            cx,
+        );
+    }
+}
+
 /// Changes the reply in `slot` to `name` and `text`, keeping its slot so
 /// its pins stay (#1721). Does nothing when [`problem`] has a reason.
 pub fn change(slot: i64, name: &str, text: &str, cx: &mut App) {
@@ -536,6 +642,36 @@ pub fn menu_items(
                 .on_click(move |_, window, cx| insert(link.clone().into(), window, cx)),
         );
     }
+    // Sharing with a teammate (#1760): copy all as text to post, or add
+    // the ones in text someone posted and the user copied.
+    let shared = cx
+        .read_from_clipboard()
+        .and_then(|item| item.text())
+        .map(|text| new_shared(shared_replies(&text), &replies))
+        .unwrap_or_default();
+    if !shared.is_empty() && editable(cx) {
+        let count = shared.len();
+        items.push(
+            MenuItem::new(
+                "saved-replies.paste",
+                t!("saved-replies-paste", count = count),
+            )
+            .icon(LucideIcon::ClipboardPaste)
+            .description(t!("saved-replies-paste-hint"))
+            .on_click(move |_, _, cx| add_shared(shared.clone(), cx)),
+        );
+    }
+    if !replies.is_empty() {
+        let text = share_text(&replies);
+        items.push(
+            MenuItem::new("saved-replies.copy", t!("saved-replies-copy"))
+                .icon(LucideIcon::Copy)
+                .description(t!("saved-replies-copy-hint"))
+                .on_click(move |_, _, cx| {
+                    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text.clone()))
+                }),
+        );
+    }
     if !replies.is_empty() && !channel.is_empty() {
         items.push(
             MenuItem::submenu(
@@ -778,6 +914,38 @@ mod tests {
             text: text.to_string().into(),
             name: None,
         }
+    }
+
+    #[test]
+    fn shared_replies_come_back_with_their_names() {
+        let mut named = reply(2, "Use ```cargo``` here\nthanks");
+        named.name = Some("Cargo tip".into());
+        let replies = vec![reply(1, "Thanks, on it!"), named];
+        let text = share_text(&replies);
+        assert!(text.contains("````\nUse ```cargo```"));
+        let back = shared_replies(&format!("Here are mine:\n\n{text}"));
+        assert_eq!(
+            back,
+            vec![
+                ("Thanks, on it!".to_string(), "Thanks, on it!".to_string()),
+                (
+                    "Cargo tip".to_string(),
+                    "Use ```cargo``` here\nthanks".to_string()
+                ),
+            ]
+        );
+        // Ones already saved, twice over or too long are left out.
+        let long = "x".repeat(MAX_CHARS + 1);
+        let fresh = new_shared(
+            vec![
+                (String::new(), "Thanks, on it!".to_string()),
+                (String::new(), "New".to_string()),
+                (String::new(), "New".to_string()),
+                (String::new(), long),
+            ],
+            &replies,
+        );
+        assert_eq!(fresh, vec![(String::new(), "New".to_string())]);
     }
 
     #[test]
