@@ -425,6 +425,21 @@ fn date_suggestions(prefix: &str, typed: &str, today: jiff::civil::Date) -> Vec<
         .collect()
 }
 
+/// Which kinds of loaded search results to keep (#1750).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct SearchWith {
+    files: bool,
+    links: bool,
+}
+
+impl SearchWith {
+    fn keeps(self, post: &crate::channel::Post) -> bool {
+        (!self.files || !post.files.is_empty())
+            && (!self.links
+                || !matty_markdown::web_links(&matty_markdown::parse(&post.body)).is_empty())
+    }
+}
+
 /// A date preset under the search field (#1710).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum DatePreset {
@@ -1002,6 +1017,8 @@ pub struct RightPaneView {
     search_files_tab: bool,
     /// The one channel search results are narrowed to (#1665).
     search_channel: Option<SharedString>,
+    /// Keep only loaded results with files, or with web links (#1750).
+    search_with: SearchWith,
     /// Which kinds of file the Files lists show (#1006).
     file_kind: Entity<crate::ui::select::SelectState>,
     /// When the mentions Recent mentions shows were posted.
@@ -2012,6 +2029,7 @@ impl RightPaneView {
             hints: SearchHints::default(),
             search_files_tab: false,
             search_channel: None,
+            search_with: SearchWith::default(),
             file_kind,
             mention_date,
             mention_type,
@@ -3371,6 +3389,7 @@ impl RightPaneView {
         if model.searching {
             self.search_files_tab = false;
             self.search_channel = None;
+            self.search_with = SearchWith::default();
         } else if model.results.is_empty() && !model.files.is_empty() {
             self.search_files_tab = true;
         }
@@ -6301,6 +6320,10 @@ impl RightPaneView {
         if let Some(channel) = &narrowed {
             shown.retain(|item| &item.channel_id == channel);
         }
+        let before_with = shown.len();
+        let with = self.search_with;
+        shown.retain(|item| with.keeps(&item.post));
+        let hidden_by_with = before_with - shown.len();
         let in_muted = model
             .results
             .iter()
@@ -6404,6 +6427,9 @@ impl RightPaneView {
         .when(channels.len() > 1, |body| {
             body.child(self.channel_chips(&channels, total, narrowed.as_ref(), cx))
         })
+        .when(!model.results.is_empty(), |body| {
+            body.child(self.with_chips(hidden_by_with, cx))
+        })
         .child(self.listing(
             "right-pane.search",
             &shown,
@@ -6480,6 +6506,75 @@ impl RightPaneView {
             ));
         }
         row
+    }
+
+    /// "With files" and "With links" (#1750): narrow the loaded results,
+    /// and say how many that hides.
+    fn with_chips(&self, hidden: usize, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let theme = UiTheme::read(cx).clone();
+        let with = self.search_with;
+        let view = cx.entity().downgrade();
+        let chip = |id: &'static str,
+                    label: SharedString,
+                    glyph: LucideIcon,
+                    on: bool,
+                    flip: fn(&mut SearchWith)| {
+            let view = view.clone();
+            crate::ui::toggle::Toggle::new(id)
+                .variant(crate::ui::toggle::ToggleVariant::Outline)
+                .size(crate::ui::toggle::ToggleSize::Sm)
+                .pressed(on)
+                .aria_label(label.clone())
+                .on_change(move |_, _, cx| {
+                    view.update(cx, |this, cx| {
+                        flip(&mut this.search_with);
+                        cx.notify();
+                    })
+                    .ok();
+                })
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(theme.space(1.5))
+                        .child(
+                            lucide(glyph)
+                                .size(px(14.))
+                                .text_color(theme.colors.muted_foreground),
+                        )
+                        .child(label),
+                )
+        };
+        div()
+            .px(theme.space(4.))
+            .pt(theme.space(1.))
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(theme.space(1.))
+            .child(chip(
+                "right-pane.search.with-files",
+                t!("pane-search-with-files"),
+                LucideIcon::Paperclip,
+                with.files,
+                |with| with.files = !with.files,
+            ))
+            .child(chip(
+                "right-pane.search.with-links",
+                t!("pane-search-with-links"),
+                LucideIcon::Link,
+                with.links,
+                |with| with.links = !with.links,
+            ))
+            .when(hidden > 0, |row| {
+                row.child(
+                    div()
+                        .pl(theme.space(1.))
+                        .type_style(style::META, &theme)
+                        .text_color(theme.colors.muted_foreground)
+                        .child(t!("pane-search-with-hidden", count = hidden)),
+                )
+            })
     }
 
     /// Messages and Files, with their counts, once a search found files

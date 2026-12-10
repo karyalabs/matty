@@ -107,6 +107,12 @@ pane-search-hide-muted = { $count ->
     [one] Hide 1 result from muted channels
    *[other] Hide { $count } results from muted channels
 }
+pane-search-with-files = With files
+pane-search-with-links = With links
+pane-search-with-hidden = { $count ->
+    [one] 1 loaded result hidden
+   *[other] { $count } loaded results hidden
+}
 pane-search-all-muted = Only muted channels matched
 pane-search-all-muted-detail = Untick the box above to see those results.
 pane-search-results = Search results
