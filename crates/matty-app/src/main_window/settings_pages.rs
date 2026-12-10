@@ -2315,6 +2315,16 @@ impl MainWindow {
                     )),
             )
             .row(
+                Row::new("preferences.show-positions", t!("prefs-show-positions"))
+                    .description(t!("prefs-show-positions-detail"))
+                    .control(self.local_switch(
+                        "preferences.show-positions.switch",
+                        t!("prefs-show-positions"),
+                        settings.show_positions,
+                        |s, v| s.show_positions = v,
+                    )),
+            )
+            .row(
                 Row::new("preferences.tint-own", t!("prefs-tint-own"))
                     .description(t!("prefs-tint-own-detail"))
                     .control(self.local_switch(

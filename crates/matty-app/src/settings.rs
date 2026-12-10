@@ -560,6 +560,8 @@ pub struct Settings {
     /// The user's own messages get a faint background (#1645), to find
     /// their side of a long exchange at a glance.
     pub tint_own: bool,
+    /// Each author's job title beside their name in a channel (#1705).
+    pub show_positions: bool,
     /// Sidebar rows end with when the channel last had a message (#1699),
     /// as mail lists do.
     pub sidebar_times: bool,
@@ -814,6 +816,7 @@ impl Default for Settings {
             unread_badge: true,
             show_typing: true,
             tint_own: false,
+            show_positions: false,
             sidebar_times: false,
             search_hide_muted: false,
             quiet_bots: false,

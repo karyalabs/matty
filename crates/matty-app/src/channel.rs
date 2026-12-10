@@ -8792,17 +8792,35 @@ impl ChannelView {
                 trigger.text_color(name_color(&post.author_id, dark))
             })
             .child(name.clone());
+        // Job titles beside names (#1705), when asked for: people only.
+        let position = profile
+            .position
+            .clone()
+            .filter(|position| !position.trim().is_empty())
+            .filter(|_| tag != Some(crate::profile::AuthorTag::Bot))
+            .filter(|_| SettingsStore::global(cx).read(cx).get().show_positions);
         let popover = Self::profile_popover(id, "author", name, trigger, profile, card, cx);
         let status = post_row::author_status("post", post, cx);
-        if tag.is_none() && status.is_none() && post.ai_generated.is_none() {
+        if tag.is_none() && status.is_none() && post.ai_generated.is_none() && position.is_none() {
             return Some(popover);
         }
+        let theme = UiTheme::read(cx).clone();
+        let position = position.map(|position| {
+            div()
+                .min_w_0()
+                .max_w(scaled(&theme, 220.))
+                .truncate()
+                .type_style(style::META, &theme)
+                .text_color(theme.colors.muted_foreground)
+                .child(position)
+        });
         Some(
             div()
                 .flex()
                 .items_center()
                 .gap(UiTheme::read(cx).space(1.5))
                 .child(popover)
+                .children(position)
                 .children(status)
                 .children(tag.map(|tag| crate::profile::author_tag(tag, cx)))
                 .children(
