@@ -803,13 +803,17 @@ pub fn upsert_threads(conn: &Connection, team_id: &str, threads: &[UserThread]) 
         if !thread.post.id.is_empty() {
             // The threads API sends its roots without metadata: a cached
             // root keeps its files, reactions and previews.
-            let root = match post(conn, &thread.post.id)? {
+            let mut root = match post(conn, &thread.post.id)? {
                 Some(cached) if thread.post.metadata == PostMetadata::default() => Post {
                     metadata: cached.metadata,
                     ..thread.post.clone()
                 },
                 _ => thread.post.clone(),
             };
+            // Its root comes with no reply count (`thread_updated` after the
+            // user's own reply, or a Threads page); the thread's own count
+            // keeps the channel's "N replies" footer.
+            root.reply_count = root.reply_count.max(thread.reply_count);
             insert_posts(conn, std::slice::from_ref(&root))?;
         }
     }
