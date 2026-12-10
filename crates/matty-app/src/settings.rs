@@ -747,6 +747,9 @@ pub struct Settings {
     pub undo_delete: u8,
     /// Asks before the same message goes twice in a row (#1537).
     pub duplicate_check: bool,
+    /// Asks "Did you mean @…?" before a mention that nearly names a
+    /// member goes (#1853).
+    pub mention_check: bool,
     /// Asks before a reply wakes a thread quiet for a month (#1810).
     pub quiet_thread_check: bool,
     /// Pasted links lose their tracking parameters (#1505).
@@ -938,6 +941,9 @@ pub struct Settings {
     pub guard_outside: bool,
     /// Channels where the user turned that question off (#1812).
     pub unguarded_channels: Vec<String>,
+    /// Channels that stay unread when opened, until marked read, by
+    /// channel id (#1852).
+    pub keep_unread: Vec<String>,
     /// Channels where the user's keywords don't notify, by channel id
     /// (#1672).
     pub keywords_ignored: Vec<String>,
@@ -1066,6 +1072,7 @@ impl Default for Settings {
             attachment_check: true,
             undo_delete: 0,
             duplicate_check: true,
+            mention_check: true,
             quiet_thread_check: true,
             clean_links: true,
             paste_code_blocks: true,
@@ -1129,6 +1136,7 @@ impl Default for Settings {
             guarded_channels: Vec::new(),
             guard_outside: false,
             unguarded_channels: Vec::new(),
+            keep_unread: Vec::new(),
             keywords_ignored: Vec::new(),
             integrations_hidden: Vec::new(),
             activity_hidden: Vec::new(),
@@ -1269,6 +1277,19 @@ impl Settings {
             self.guarded_channels.push(channel_id.to_owned());
         } else {
             self.unguarded_channels.push(channel_id.to_owned());
+        }
+    }
+
+    /// Whether opening `channel_id` leaves it unread (#1852).
+    pub fn keeps_unread(&self, channel_id: &str) -> bool {
+        self.keep_unread.iter().any(|id| id == channel_id)
+    }
+
+    /// Keeps `channel_id` unread when opened, or stops (#1852).
+    pub fn set_keep_unread(&mut self, channel_id: &str, keep: bool) {
+        self.keep_unread.retain(|id| id != channel_id);
+        if keep {
+            self.keep_unread.push(channel_id.to_owned());
         }
     }
 
@@ -2011,6 +2032,18 @@ pub fn flush_on_page_hide() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_channel_kept_unread_is_kept_once_and_can_be_let_go() {
+        let mut settings = Settings::default();
+        assert!(!settings.keeps_unread("c1"));
+        settings.set_keep_unread("c1", true);
+        settings.set_keep_unread("c1", true);
+        assert!(settings.keeps_unread("c1"));
+        assert_eq!(settings.keep_unread, vec!["c1".to_owned()]);
+        settings.set_keep_unread("c1", false);
+        assert!(!settings.keeps_unread("c1"));
+    }
 
     #[test]
     fn link_rules_paste_together_and_copy_back_as_typed() {

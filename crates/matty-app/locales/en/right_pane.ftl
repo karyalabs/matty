@@ -277,6 +277,7 @@ pane-mine-alias = Your name for it: { $name }
 pane-mine-tag = Color tag: { $color }
 pane-mine-hidden = Hidden from the sidebar
 pane-mine-guard = Asks before you send here
+pane-mine-keep-unread = Stays unread when you open it
 pane-mine-spaced = Notifies at most once every { $minutes } minutes
 pane-mine-keywords = Your keywords don't notify here
 pane-mine-integrations = Bot and integration posts hidden

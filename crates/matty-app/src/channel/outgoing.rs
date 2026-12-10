@@ -435,6 +435,144 @@ pub(crate) fn repeats_recent<'a>(
     })
 }
 
+/// The `@handle`s typed in `text`, outside code, with their byte ranges
+/// (without the `@`). A handle ends where Mattermost's does; a trailing
+/// dot is punctuation.
+fn typed_handles(text: &str) -> Vec<(std::ops::Range<usize>, &str)> {
+    let mut found = Vec::new();
+    let mut fence = false;
+    let mut offset = 0;
+    for line in text.split_inclusive('\n') {
+        let start = offset;
+        offset += line.len();
+        if line.trim_start().starts_with("```") || line.trim_start().starts_with("~~~") {
+            fence = !fence;
+            continue;
+        }
+        if fence {
+            continue;
+        }
+        let mut code = false;
+        let mut chars = line.char_indices().peekable();
+        let mut previous: Option<char> = None;
+        while let Some((at, character)) = chars.next() {
+            if character == '`' {
+                code = !code;
+            } else if character == '@'
+                && !code
+                && !previous.is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '.')
+            {
+                let from = at + 1;
+                let mut to = from;
+                while let Some(&(next_at, next)) = chars.peek() {
+                    if next.is_ascii_alphanumeric() || matches!(next, '.' | '_' | '-') {
+                        to = next_at + next.len_utf8();
+                        chars.next();
+                    } else {
+                        break;
+                    }
+                }
+                let handle = line[from..to].trim_end_matches('.');
+                if !handle.is_empty() {
+                    let from = start + from;
+                    found.push((from..from + handle.len(), &text[from..from + handle.len()]));
+                }
+                previous = None;
+                continue;
+            }
+            previous = Some(character);
+        }
+    }
+    found
+}
+
+/// Letters to change to turn `a` into `b`, up to `limit` (more is
+/// `limit + 1`).
+fn edit_distance(a: &str, b: &str, limit: usize) -> usize {
+    let a: Vec<char> = a.chars().collect();
+    let b: Vec<char> = b.chars().collect();
+    if a.len().abs_diff(b.len()) > limit {
+        return limit + 1;
+    }
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, left) in a.iter().enumerate() {
+        let mut diagonal = row[0];
+        row[0] = i + 1;
+        for (j, right) in b.iter().enumerate() {
+            let above = row[j + 1];
+            row[j + 1] = if left == right {
+                diagonal
+            } else {
+                1 + diagonal.min(above).min(row[j])
+            };
+            diagonal = above;
+        }
+    }
+    row[b.len()].min(limit + 1)
+}
+
+/// A mention in `text` that names nobody in `names` (the channel's
+/// members' usernames) or `others` (groups and other real handles), but is a slip away from one member
+/// (#1853): the handle as typed and the one meant. Only a near miss with
+/// one clear answer counts; `@here`, `@channel` and `@all` are never
+/// mistyped.
+pub(crate) fn mistyped_mention(
+    text: &str,
+    names: &[&str],
+    others: &[&str],
+) -> Option<(String, String)> {
+    const SPECIAL: [&str; 3] = ["here", "channel", "all"];
+    for (_, typed) in typed_handles(text) {
+        let lower = typed.to_lowercase();
+        if SPECIAL.contains(&lower.as_str())
+            || names
+                .iter()
+                .chain(others)
+                .any(|name| name.eq_ignore_ascii_case(&lower))
+        {
+            continue;
+        }
+        let limit = if lower.chars().count() <= 5 { 1 } else { 2 };
+        let mut best: Option<(usize, &str)> = None;
+        let mut tied = false;
+        for name in names {
+            let distance = edit_distance(&lower, &name.to_lowercase(), limit);
+            if distance > limit {
+                continue;
+            }
+            match best {
+                Some((closest, _)) if distance > closest => {}
+                Some((closest, _)) if distance == closest => tied = true,
+                _ => {
+                    best = Some((distance, name));
+                    tied = false;
+                }
+            }
+        }
+        if let Some((_, meant)) = best
+            && !tied
+        {
+            return Some((typed.to_owned(), meant.to_owned()));
+        }
+    }
+    None
+}
+
+/// `text` with each `@typed` mention changed to `@meant` (#1853).
+pub(crate) fn fix_mention(text: &str, typed: &str, meant: &str) -> String {
+    let mut fixed = String::with_capacity(text.len());
+    let mut kept = 0;
+    for (range, handle) in typed_handles(text) {
+        if handle == typed {
+            fixed.push_str(&text[kept..range.start]);
+            fixed.push_str(meant);
+            kept = range.end;
+        }
+    }
+    fixed.push_str(&text[kept..]);
+    fixed
+}
+
 /// The dialog for a question asked before a message goes; the caller
 /// says what OK does. `prefix` scopes its element ids.
 pub(crate) fn check_dialog(
@@ -809,6 +947,74 @@ impl ChannelView {
             .ok();
             true
         })
+    }
+
+    /// "Did you mean @…?" (#1853): Use @… sends the message with the
+    /// mention fixed, Send as written sends it as it is, Go back keeps
+    /// it in the composer.
+    pub(super) fn mistyped_dialog(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl gpui_kit::IntoElement + use<> {
+        use crate::t;
+        use crate::ui::{
+            alert_dialog::{alert_dialog, alert_dialog_action, alert_dialog_cancel},
+            button::{Button, ButtonVariant},
+            dialog::{dialog_description, dialog_popup, dialog_title},
+            theme::UiTheme,
+        };
+        use gpui_kit::{ParentElement as _, Styled as _, div};
+        let (typed, meant) = self.mistyped.clone().unwrap_or_default();
+        let theme = UiTheme::read(cx).clone();
+        let title = t!("chan-mistyped-title", name = meant.clone());
+        let view = cx.entity().downgrade();
+        let popup = dialog_popup("channel.mistyped.popup", title.clone(), cx)
+            .child(dialog_title("channel.mistyped.title", cx).child(title))
+            .child(
+                dialog_description("channel.mistyped.description", cx)
+                    .child(t!("chan-mistyped-description", typed = typed.clone())),
+            )
+            .child(
+                div()
+                    .flex()
+                    .justify_end()
+                    .gap(theme.space(2.))
+                    .pt(theme.space(2.))
+                    .child(
+                        alert_dialog_cancel("channel.mistyped.cancel")
+                            .label(t!("chan-no-file-back")),
+                    )
+                    .child(
+                        Button::new("channel.mistyped.as-written")
+                            .variant(ButtonVariant::Outline)
+                            .label(t!("chan-mistyped-as-written"))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.mistyped_check.close(window, cx);
+                                this.mistyped = None;
+                                if let Some(text) = this.held_send.take() {
+                                    this.send_past_mistyped(text, window, cx);
+                                }
+                            })),
+                    )
+                    .child(
+                        alert_dialog_action("channel.mistyped.fix")
+                            .label(t!("chan-mistyped-fix", name = meant)),
+                    ),
+            );
+        alert_dialog("channel.mistyped", &self.mistyped_check, popup, window, cx).on_ok(
+            move |_, window, cx| {
+                view.update(cx, |this, cx| {
+                    let fix = this.mistyped.take();
+                    if let (Some(text), Some((typed, meant))) = (this.held_send.take(), fix) {
+                        let fixed: SharedString = fix_mention(&text, &typed, &meant).into();
+                        this.send_past_mistyped(fixed, window, cx);
+                    }
+                })
+                .ok();
+                true
+            },
+        )
     }
 
     /// "Send to this channel?" (#1669): names the channel by its own
@@ -1932,6 +2138,37 @@ mod tests {
         );
     }
     use super::*;
+
+    #[test]
+    fn a_mention_a_letter_off_a_member_is_caught_and_fixed() {
+        let names = ["ada.lovelace", "grace.hopper", "bob", "rob"];
+        let groups = ["developers"];
+        let check = |text| mistyped_mention(text, &names, &groups);
+        assert_eq!(
+            check("thanks @ada.lovlace, looks good"),
+            Some(("ada.lovlace".into(), "ada.lovelace".into()))
+        );
+        assert_eq!(
+            check("@Grace.hoper."),
+            Some(("Grace.hoper".into(), "grace.hopper".into()))
+        );
+        // Right names, groups, specials, code and emails pass.
+        assert_eq!(check("@ada.lovelace @developers @here"), None);
+        assert_eq!(check("`@ada.lovlace` and mail ada@ada.lovlace"), None);
+        assert_eq!(check("```\n@ada.lovlace\n```"), None);
+        // Two members as close: no single answer.
+        assert_eq!(check("@cob"), None);
+        // Too far from anyone.
+        assert_eq!(check("@someone.else"), None);
+        assert_eq!(
+            fix_mention(
+                "@ada.lovlace and @ada.lovlace.",
+                "ada.lovlace",
+                "ada.lovelace"
+            ),
+            "@ada.lovelace and @ada.lovelace."
+        );
+    }
 
     #[test]
     fn a_mention_of_an_attachment_is_caught_outside_quotes_and_code() {
