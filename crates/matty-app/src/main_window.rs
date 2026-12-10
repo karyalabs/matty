@@ -3756,6 +3756,26 @@ impl MainWindow {
                 run,
             });
         }
+        // What I wrote today or yesterday (#1703), for a stand-up.
+        for (id, days_back, label) in [
+            ("app.wrote-today", 0, crate::t!("palette-wrote-today")),
+            (
+                "app.wrote-yesterday",
+                1,
+                crate::t!("palette-wrote-yesterday"),
+            ),
+        ] {
+            let main = cx.weak_entity();
+            let run: crate::channel::CommandRun = std::rc::Rc::new(move |window, cx| {
+                main.update(cx, |this, cx| this.search_wrote(days_back, window, cx))
+                    .ok();
+            });
+            commands.push(crate::channel::ChannelCommand {
+                id: id.into(),
+                label,
+                run,
+            });
+        }
         // Screen sharing mode (#1686).
         {
             let main = cx.weak_entity();
@@ -6689,6 +6709,19 @@ impl MainWindow {
             .and_then(|row| search_scope(row.kind, row.handle?))
             .unwrap_or_default();
         self.search(format!("{scope}on:{day}").into(), window, cx); // i18n-ignore
+    }
+
+    /// What the user wrote on one day (#1703): today, or `days_back`
+    /// days before, where the user is.
+    fn search_wrote(&mut self, days_back: i64, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(query) = self.live.as_ref().and_then(|live| mine_query(live, None)) else {
+            return;
+        };
+        let day = crate::clock::now()
+            .date()
+            .checked_sub(jiff::Span::new().days(days_back))
+            .unwrap_or_else(|_| crate::clock::now().date());
+        self.search(format!("{query} on:{day}").into(), window, cx); // i18n-ignore
     }
 
     /// What the user wrote, newest first: in `channel` when given, else
