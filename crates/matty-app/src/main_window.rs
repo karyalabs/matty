@@ -6890,6 +6890,11 @@ impl MainWindow {
                 }
             }
             RightPaneEvent::MarkUnread(post) => self.mark_unread(post, cx),
+            RightPaneEvent::ReadThread(root) => {
+                if let Some(live) = &self.live {
+                    live.read_thread(root);
+                }
+            }
             RightPaneEvent::Acknowledge { post, acknowledged } => {
                 self.acknowledge(post, *acknowledged, cx)
             }

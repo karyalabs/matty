@@ -792,6 +792,8 @@ pub enum RightPaneEvent {
     Forward(SharedString),
     /// Mark the channel unread from this reply on.
     MarkUnread(SharedString),
+    /// Mark the thread under this root read to its last reply (#1865).
+    ReadThread(SharedString),
     Remind {
         post: SharedString,
         at: crate::channel::RemindAt,
@@ -2653,6 +2655,18 @@ impl RightPaneView {
             },
             cx,
         )
+    }
+
+    /// "Mark as read up to here" on a reply (#1865): the thread turns
+    /// unread from the next reply on, or read when this is the last.
+    fn read_up_to(&mut self, post: &str, cx: &mut Context<Self>) {
+        let Some(RightPaneContent::Thread(thread)) = self.content.as_ref() else {
+            return;
+        };
+        match next_reply(thread, post) {
+            Some(next) => cx.emit(RightPaneEvent::MarkUnread(next)),
+            None => cx.emit(RightPaneEvent::ReadThread(thread.root.id.clone())),
+        }
     }
 
     fn thread_mut(&mut self) -> Option<&mut ThreadModel> {
@@ -5208,6 +5222,16 @@ impl RightPaneView {
                 t!("pane-mark-unread"),
                 RightPaneEvent::MarkUnread(id.clone()),
             )]);
+            {
+                let (view, id) = (view.clone(), id.clone());
+                items.push(rec(
+                    "read-to-here",
+                    t!("chan-mark-read-to-here"),
+                    Rc::new(move |_, cx| {
+                        view.update(cx, |this, cx| this.read_up_to(&id, cx)).ok();
+                    }),
+                ));
+            }
             if crate::channel::hideable(post) {
                 let id = id.clone();
                 items.push(
@@ -11299,6 +11323,26 @@ pub(crate) fn set_waiting_shown(root: &str, shown: bool, cx: &mut App) {
 
 /// Who wrote in `thread`, first post first: people, not integrations or
 /// system messages.
+/// The reply after `post` in `thread` that the server has, for "Mark as
+/// read up to here" (#1865); `None` after the last.
+fn next_reply(thread: &ThreadModel, post: &str) -> Option<SharedString> {
+    let sent = |reply: &&Post| reply.status == PostStatus::Sent;
+    if thread.root.id == post {
+        return thread
+            .replies
+            .iter()
+            .find(sent)
+            .map(|reply| reply.id.clone());
+    }
+    thread
+        .replies
+        .iter()
+        .skip_while(|reply| reply.id != post)
+        .skip(1)
+        .find(sent)
+        .map(|reply| reply.id.clone())
+}
+
 fn thread_people(thread: &ThreadModel) -> Vec<SharedString> {
     let mut ids: Vec<SharedString> = Vec::new();
     for post in std::iter::once(&thread.root).chain(&thread.replies) {
@@ -11710,6 +11754,15 @@ mod tests {
         model.replies[2].mentions_me = true;
         model.replies[2].mine = true;
         assert_eq!(answered_mentions(&model), vec!["root", "r1"]);
+    }
+
+    #[test]
+    fn read_up_to_here_in_a_thread_unreads_from_the_next_reply() {
+        let mut model = thread(0..4, false, false);
+        model.replies[2].status = PostStatus::Failed;
+        assert_eq!(next_reply(&model, "root").as_deref(), Some("r0"));
+        assert_eq!(next_reply(&model, "r1").as_deref(), Some("r3"));
+        assert_eq!(next_reply(&model, "r3"), None);
     }
 
     /// The thread with replies `r{from}` to `r{to - 1}` of 500 loaded.
