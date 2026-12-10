@@ -480,6 +480,9 @@ pub struct MainWindow {
     /// The open channel the user marked unread: it is not viewed again
     /// until they switch away and back (#146).
     kept_unread: Option<gpui_kit::SharedString>,
+    /// The channel whose member list was asked for as a mention was
+    /// typed (#1853), so it is asked once.
+    members_asked: Option<gpui_kit::SharedString>,
     /// The channel Alt+Shift+Up/Down last reached: while it is open,
     /// Escape reads it and moves on to the next unread (#223).
     triaging: Option<gpui_kit::SharedString>,
@@ -1469,6 +1472,20 @@ impl MainWindow {
                     }
                 }
                 ChannelEvent::SuggestPeople(term) => {
+                    // The mistyped mention check (#1853) needs the whole
+                    // member list: ask for it once as a mention is typed.
+                    if let (Some(live), Some(channel)) = (&this.live, &this.selected_channel)
+                        && !live.members_loaded()
+                        && this.members_asked.as_ref() != Some(channel)
+                        && this
+                            .channel
+                            .read(cx)
+                            .model()
+                            .is_some_and(|model| model.members <= MEMBERS_AT_OPEN)
+                    {
+                        this.members_asked = Some(channel.clone());
+                        live.load_members();
+                    }
                     if let (Some(live), Some(channel)) = (&this.live, &this.selected_channel) {
                         live.send(matty_sync::Command::SuggestPeople {
                             term: term.to_string(),
@@ -2313,6 +2330,7 @@ impl MainWindow {
             persistent: matty_notify::Persistent::default(),
             _persistent_task: None,
             kept_unread: None,
+            members_asked: None,
             triaging: None,
             triage_on_load: None,
             link_asked: None,

@@ -3055,6 +3055,11 @@ pub struct ChannelView {
     /// Asks before the same message goes twice in a row (#1537), holding
     /// it in `held_send`.
     duplicate: DialogHandle,
+    /// Asks "Did you mean @…?" before a mention that names nobody here
+    /// but nearly names a member goes (#1853), holding the message in
+    /// `held_send` and the handle typed and meant in `mistyped`.
+    mistyped_check: DialogHandle,
+    mistyped: Option<(String, String)>,
     /// Asks before a link whose text names another site opens (#1644).
     link_check: crate::link_check::LinkCheck,
     /// Asks before a message that looks like it holds a secret goes
@@ -3902,6 +3907,8 @@ impl ChannelView {
             channel_wide: DialogHandle::new(false),
             no_attachment: DialogHandle::new(false),
             duplicate: DialogHandle::new(false),
+            mistyped_check: DialogHandle::new(false),
+            mistyped: None,
             link_check: Default::default(),
             secret_check: DialogHandle::new(false),
             send_guard: DialogHandle::new(false),
@@ -5371,13 +5378,16 @@ impl ChannelView {
     /// The channel's admins, once its full member list loaded (#208).
     pub fn set_admins(&mut self, admins: Vec<SharedString>, cx: &mut Context<Self>) {
         // Compare before `make_mut`, which copies a shared model (#790).
+        // Admins come with the full member list alone, which the
+        // mistyped mention check needs (#1853).
         if self
             .model
             .as_ref()
-            .is_some_and(|model| model.admins != admins)
+            .is_some_and(|model| model.admins != admins || !model.members_loaded)
             && let Some(model) = self.model.as_mut().map(Rc::make_mut)
         {
             model.admins = admins;
+            model.members_loaded = true;
             cx.notify();
         }
     }
@@ -6574,9 +6584,52 @@ impl ChannelView {
         self.send_past_duplicate(text, window, cx);
     }
 
-    /// Sends past the duplicate check: the other questions, then the
-    /// message.
+    /// Sends past the duplicate check: the mistyped mention check
+    /// (#1853), the other questions, then the message.
     fn send_past_duplicate(
+        &mut self,
+        text: SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(fix) = self.mistyped_mention(&text, cx) {
+            self.held_send = Some(text);
+            self.mistyped = Some(fix);
+            self.mistyped_check.open(window, cx);
+            return;
+        }
+        self.send_past_mistyped(text, window, cx);
+    }
+
+    /// A mention in `text` that is a slip away from a member's name
+    /// (#1853). Only asked once the channel's whole member list is
+    /// known, so someone who simply hasn't posted isn't taken for a slip.
+    fn mistyped_mention(&self, text: &str, cx: &App) -> Option<(String, String)> {
+        let model = self.model.as_ref()?;
+        if !model.members_loaded
+            || !SettingsStore::global(cx).read(cx).get().mention_check
+            || !text.contains('@')
+        {
+            return None;
+        }
+        let names: Vec<&str> = model
+            .profiles
+            .iter()
+            .map(|profile| profile.username.as_str())
+            .collect();
+        // Groups, and people the server named for an `@` query, are real
+        // handles even when not members.
+        let others: Vec<&str> = crate::user_groups::UserGroups::read(cx)
+            .iter()
+            .map(|group| group.name.as_str())
+            .chain(self.known_people.keys().map(String::as_str))
+            .collect();
+        outgoing::mistyped_mention(text, &names, &others)
+    }
+
+    /// Sends past the mistyped mention check: the other questions, then
+    /// the message.
+    fn send_past_mistyped(
         &mut self,
         text: SharedString,
         window: &mut Window,
@@ -11820,6 +11873,7 @@ impl Render for ChannelView {
             .child(self.channel_wide_dialog(window, cx))
             .child(self.no_attachment_dialog(window, cx))
             .child(self.duplicate_dialog(window, cx))
+            .child(self.mistyped_dialog(window, cx))
             .child(self.link_check.dialog(
                 "channel.link-check",
                 cx.entity().downgrade(),

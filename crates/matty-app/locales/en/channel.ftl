@@ -550,6 +550,10 @@ chan-no-file-send = Send anyway
 chan-duplicate-title = Send this again?
 chan-duplicate-description = You sent the same message here moments ago. Everyone it notifies would get it twice.
 chan-duplicate-send = Send again
+chan-mistyped-title = Did you mean @{ $name }?
+chan-mistyped-description = Nobody in this channel is called @{ $typed }, so they wouldn't be notified.
+chan-mistyped-as-written = Send as written
+chan-mistyped-fix = Use @{ $name }
 hidden-post-word = Message with a muted word
 # A desktop notification for a reaction to the user's message (#1495).
 reacted-title = { $name } reacted { $emoji }

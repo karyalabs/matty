@@ -2806,6 +2806,16 @@ impl MainWindow {
                     )),
             )
             .row(
+                Row::new("preferences.mention-check", t!("prefs-mention-check"))
+                    .description(t!("prefs-mention-check-detail"))
+                    .control(self.local_switch(
+                        "preferences.mention-check.switch",
+                        t!("prefs-mention-check"),
+                        settings.mention_check,
+                        |s, v| s.mention_check = v,
+                    )),
+            )
+            .row(
                 Row::new(
                     "preferences.quiet-thread-check",
                     t!("prefs-quiet-thread-check"),
