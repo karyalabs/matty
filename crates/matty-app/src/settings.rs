@@ -835,6 +835,9 @@ pub struct Settings {
     /// account's `display_settings/colorize_usernames`.
     #[serde(default = "yes")]
     pub colorize_names: bool,
+    /// A message from the last hour shows "12 min" for its time (#1805);
+    /// on this computer.
+    pub relative_times: bool,
     /// Shift+Esc asks before it marks the whole team read; off once the
     /// user ticks "Don't ask me again".
     #[serde(default = "yes")]
@@ -1058,6 +1061,7 @@ impl Default for Settings {
             quick_reactions: true,
             avatar_status: true,
             colorize_names: true,
+            relative_times: false,
             ask_mark_all_read: true,
             welcome_seen: false,
             open_at_newest: false,
@@ -1456,6 +1460,7 @@ impl Settings {
         self.quick_reactions = from.quick_reactions;
         self.avatar_status = from.avatar_status;
         self.colorize_names = from.colorize_names;
+        self.relative_times = from.relative_times;
         self.open_at_newest = from.open_at_newest;
         self.click_to_reply = from.click_to_reply;
         self.centered = from.centered;

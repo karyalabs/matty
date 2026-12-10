@@ -595,6 +595,33 @@ fn copy_line(author: &str, time: &str) -> String {
 }
 
 /// A post's header time, or where it is on its way to the server.
+/// How long ago `created_ms` was, while under an hour (#1805):
+/// `Some(0)` for under a minute, else whole minutes.
+pub(crate) fn minutes_ago(created_ms: i64, now_ms: i64) -> Option<i64> {
+    let ago = now_ms - created_ms;
+    (created_ms > 0 && (0..60 * 60_000).contains(&ago)).then_some(ago / 60_000)
+}
+
+/// A sent post's time as the header shows it: "now" or "12 min" for a
+/// recent one when Preferences ask (#1805), else its clock time.
+pub(crate) fn shown_time(post: &Post, clock: &SharedString, cx: &App) -> SharedString {
+    let relative = post.status == PostStatus::Sent
+        && SettingsStore::try_global(cx).is_some_and(|store| store.read(cx).get().relative_times);
+    match relative
+        .then(|| {
+            minutes_ago(
+                post.created_ms,
+                crate::clock::now().timestamp().as_millisecond(),
+            )
+        })
+        .flatten()
+    {
+        Some(0) => t!("chan-time-now"),
+        Some(minutes) => t!("chan-time-minutes", minutes = minutes),
+        None => clock.clone(),
+    }
+}
+
 pub(crate) fn post_time(post: &Post, away: bool, cx: &App) -> SharedString {
     match post.status {
         PostStatus::Sent | PostStatus::Ephemeral => {
@@ -2847,6 +2874,8 @@ enum LightboxItem {
 pub struct ChannelView {
     /// Its part in the window's chrome (`crate::chrome`).
     chrome: crate::chrome::PaneChrome,
+    /// Redraws now and then while times show as "5 min" (#1805).
+    relative_tick: Option<gpui_kit::Task<()>>,
     /// The text selected when a post's menu opened, for its Quote: the
     /// click on the menu item clears the window's selection first.
     menu_selection: String,
@@ -3728,6 +3757,7 @@ impl ChannelView {
         .detach();
         let mut this = Self {
             chrome: Default::default(),
+            relative_tick: None,
             menu_selection: String::new(),
             burn_ticker: Default::default(),
             model: None,
@@ -6100,6 +6130,30 @@ impl ChannelView {
                     .any(|id| *id == *model.id)
             })
         })
+    }
+
+    /// While recent times show as "5 min" (#1805), redraws every
+    /// half minute so they count on.
+    fn watch_relative_times(&mut self, cx: &mut Context<Self>) {
+        let on =
+            SettingsStore::try_global(cx).is_some_and(|store| store.read(cx).get().relative_times);
+        if !on {
+            self.relative_tick = None;
+            return;
+        }
+        if self.relative_tick.is_some() {
+            return;
+        }
+        self.relative_tick = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_secs(30))
+                    .await;
+                if this.update(cx, |_, cx| cx.notify()).is_err() {
+                    break;
+                }
+            }
+        }));
     }
 
     /// How messages show in this channel (#1804).
@@ -11430,6 +11484,7 @@ fn empty_text(connected: bool) -> (SharedString, SharedString) {
 impl Render for ChannelView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.composer_cap = style::composer_cap(window);
+        self.watch_relative_times(cx);
         let theme = UiTheme::read(cx).clone();
         let root = div()
             .key_context(actions::CHANNEL_VIEW)
@@ -13303,6 +13358,16 @@ mod tests {
             },
         );
         assert_eq!(rows, vec![Row::Day("Today".into()), Row::System(0)]);
+    }
+
+    #[test]
+    fn recent_times_count_minutes_for_an_hour() {
+        let sent = 1_000_000_000_000;
+        assert_eq!(minutes_ago(sent, sent + 20_000), Some(0));
+        assert_eq!(minutes_ago(sent, sent + 12 * 60_000 + 5_000), Some(12));
+        assert_eq!(minutes_ago(sent, sent + 60 * 60_000), None);
+        assert_eq!(minutes_ago(sent, sent - 5_000), None);
+        assert_eq!(minutes_ago(0, sent), None);
     }
 
     #[test]

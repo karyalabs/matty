@@ -2293,6 +2293,16 @@ impl MainWindow {
             )
             .row(Row::new("preferences.clock", t!("prefs-clock")).control(clock))
             .row(
+                Row::new("preferences.relative-times", t!("prefs-relative-times"))
+                    .description(t!("prefs-relative-times-detail"))
+                    .control(self.local_switch(
+                        "preferences.relative-times.switch",
+                        t!("prefs-relative-times"),
+                        settings.relative_times,
+                        |s, v| s.relative_times = v,
+                    )),
+            )
+            .row(
                 Row::new("preferences.week-start", t!("prefs-week-start"))
                     .description(t!("prefs-week-start-detail"))
                     .control(week_start),
