@@ -97,7 +97,7 @@ impl JumpDateDialog {
 }
 
 /// Today where the user is.
-fn today() -> CalendarDate {
+pub(super) fn today() -> CalendarDate {
     let now = crate::clock::now();
     CalendarDate::new(now.year() as i32, now.month() as u8, now.day() as u8)
         .unwrap_or_else(CalendarDate::today_utc)
