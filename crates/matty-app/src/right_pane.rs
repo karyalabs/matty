@@ -3621,6 +3621,10 @@ impl RightPaneView {
         // Back keep it, another listing empties it.
         let listing_key = match &content {
             Some(RightPaneContent::Saved(_)) => Some(SharedString::from("saved")),
+            Some(RightPaneContent::Mentions(_)) => Some(SharedString::from("mentions")),
+            Some(RightPaneContent::ChannelFiles { channel_name, .. }) => {
+                Some(format!("files:{channel_name}").into())
+            }
             Some(RightPaneContent::Pinned { channel_name, .. }) => {
                 Some(format!("pinned:{channel_name}").into())
             }
@@ -3637,8 +3641,11 @@ impl RightPaneView {
             self.clear_list_filter = true;
             self.list_filter_for = Some(key);
         }
-        if let Some(RightPaneContent::Saved(posts) | RightPaneContent::Pinned { posts, .. }) =
-            &content
+        if let Some(
+            RightPaneContent::Saved(posts)
+            | RightPaneContent::Pinned { posts, .. }
+            | RightPaneContent::Mentions(posts),
+        ) = &content
         {
             self.listed_text = posts
                 .iter()
@@ -6851,7 +6858,14 @@ impl RightPaneView {
                 cx,
             )
             .into_any_element(),
-            Some(files) => self.found_files(files, false, cx).into_any_element(),
+            Some(files) => div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .child(self.list_filter_row(cx))
+                .child(self.found_files(files, false, cx))
+                .into_any_element(),
         }
     }
 
@@ -6874,9 +6888,19 @@ impl RightPaneView {
             .and_then(|id| FileKind::of_id(id))
             .unwrap_or(FileKind::All);
         let author = self.file_author.clone();
+        // Channel files narrow by typed words in the name (#1800); a
+        // search has its own words.
+        let typed = (!with_channel)
+            .then(|| self.list_filter.read(cx).value().trim().to_lowercase())
+            .filter(|typed| !typed.is_empty());
         let shown: Vec<&FoundFile> = files
             .iter()
             .filter(|found| kind.matches(&found.file.name))
+            .filter(|found| {
+                typed
+                    .as_ref()
+                    .is_none_or(|typed| listed_matches(&found.file.name.to_lowercase(), typed))
+            })
             .filter(|found| author.as_ref().is_none_or(|author| found.author == *author))
             .collect();
         let filter = div()
@@ -7354,10 +7378,12 @@ impl RightPaneView {
             .filter(|item| kind == MentionType::All || MentionType::of(&item.post) == kind)
             .filter(|item| !self.mention_no_bots || !by_bot(&item.post))
             .cloned()
-            .collect();
+            .collect::<Vec<_>>();
+        // Typed words narrow them too (#1800).
+        let (shown, typed) = self.filtered_listing(&shown, cx);
         (
             shown,
-            date != MentionDate::Any || kind != MentionType::All || self.mention_no_bots,
+            typed || date != MentionDate::Any || kind != MentionType::All || self.mention_no_bots,
         )
     }
 
@@ -7409,7 +7435,8 @@ impl RightPaneView {
             .child(no_bots)
     }
 
-    /// The filter field over Saved or Pinned messages (#1511).
+    /// The filter field over Saved, Pinned, Recent mentions (#1511) and
+    /// Channel files (#1800).
     fn list_filter_row(&self, cx: &App) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx);
         div()
@@ -10234,6 +10261,7 @@ impl Render for RightPaneView {
                     })
                     .when(!posts.is_empty(), |root| {
                         root.child(self.mention_filters(cx))
+                            .child(self.list_filter_row(cx))
                     })
                     .child(self.listing("right-pane.mentions", &shown, empty, None, cx))
             }
