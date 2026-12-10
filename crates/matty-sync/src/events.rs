@@ -27,6 +27,18 @@ pub(crate) enum Fetch {
     Capabilities,
     /// The user groups `@name` mentions and those the user is in.
     Groups,
+    /// A channel's counts, after someone else joined or left it; only an
+    /// open channel's are asked for.
+    Stats(String),
+}
+
+/// Asks once for a channel's new counts after someone else joined or left
+/// it, so an open channel's header shows the new member count.
+fn stats_change(channel_id: String, fetches: &mut Vec<Fetch>) {
+    let fetch = Fetch::Stats(channel_id);
+    if !fetches.contains(&fetch) {
+        fetches.push(fetch);
+    }
 }
 
 /// Applies one event. `me` is the signed-in user's id, once known.
@@ -221,6 +233,8 @@ pub(crate) fn apply(
         } => {
             if me_is(&user_id) {
                 fetches.push(Fetch::Channel(channel_id));
+            } else {
+                stats_change(channel_id, fetches);
             }
         }
         WsEvent::UserRemoved {
@@ -242,6 +256,8 @@ pub(crate) fn apply(
                 }
                 touch_channel(conn, &channel_id, dirty)?;
                 sidebar::delete_channel(conn, &channel_id)?;
+            } else {
+                stats_change(channel_id, fetches);
             }
         }
         WsEvent::UserUpdated(user) => {

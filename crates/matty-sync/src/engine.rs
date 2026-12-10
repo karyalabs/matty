@@ -4843,6 +4843,12 @@ impl Engine {
     /// Runs a fetch an event asked for, when connected. Without a session
     /// the next initial load covers it.
     fn fetch(&self, what: Fetch) {
+        // Another channel's counts load again when it opens.
+        if let Fetch::Stats(channel_id) = &what
+            && !self.open_channels.contains(channel_id)
+        {
+            return;
+        }
         if let Some(session) = &self.session {
             matty_api::rt::spawn(load::fetch(
                 session.client.clone(),
