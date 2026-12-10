@@ -475,6 +475,24 @@ pub(crate) fn editable_now(post: &Post, cx: &App) -> bool {
     )
 }
 
+/// Whether "Move to another channel…" can repost `post` and delete it
+/// here (#1794): the user's own sent message, alone, with nothing that
+/// can't come along: no replies, reactions, files or burn-on-read.
+pub(crate) fn movable_mine(post: &Post) -> bool {
+    post.mine
+        && post.status == PostStatus::Sent
+        && post.kind == PostKind::Regular
+        && post.root_id.is_empty()
+        && post
+            .replies
+            .as_ref()
+            .is_none_or(|replies| replies.count == 0)
+        && post.reactions.is_empty()
+        && post.files.is_empty()
+        && post.burn.is_none()
+        && post.priority.is_none()
+}
+
 pub(crate) fn deletable(post: &Post, away: bool, delete_others: bool) -> bool {
     if post.mine {
         return post.status == PostStatus::Sent || waiting_to_send(post, away);
@@ -2633,6 +2651,9 @@ pub enum ChannelEvent {
     /// The user wants to move `post`'s thread to another channel, as
     /// licensed servers allow.
     MoveThread(SharedString),
+    /// The user wants their own message moved to another channel where the
+    /// server can't move threads (#1794): posted there, then deleted here.
+    MoveMine(SharedString),
     /// The user wants to report `post` to the team's content reviewers.
     Flag(crate::flag::FlagTarget),
     /// The user pressed an interactive message's button or picked from its
@@ -7708,6 +7729,13 @@ impl ChannelView {
                 "move",
                 t!("chan-move-thread"),
                 Box::new(move |_, _, cx| cx.emit(ChannelEvent::MoveThread(id.clone()))),
+            ));
+        } else if movable_mine(post) {
+            let id = id.clone();
+            items.push(act(
+                "move-mine",
+                t!("chan-move-mine"),
+                Box::new(move |_, _, cx| cx.emit(ChannelEvent::MoveMine(id.clone()))),
             ));
         }
         items.extend([
@@ -13201,6 +13229,24 @@ mod tests {
             },
         );
         assert_eq!(rows, vec![Row::Day("Today".into()), Row::System(0)]);
+    }
+
+    #[test]
+    fn only_a_lone_message_of_mine_moves() {
+        let mine = Post {
+            mine: true,
+            ..post("p", "Today")
+        };
+        assert!(movable_mine(&mine));
+        assert!(!movable_mine(&post("p", "Today")));
+        assert!(!movable_mine(&Post {
+            root_id: "root".into(),
+            ..mine.clone()
+        }));
+        assert!(!movable_mine(&Post {
+            status: PostStatus::Pending,
+            ..mine.clone()
+        }));
     }
 
     fn post(id: &str, day: &str) -> Post {

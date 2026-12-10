@@ -255,6 +255,9 @@ impl MainWindow {
             SwitcherEvent::MoveThread { post, channel } => {
                 self.ask_move_thread(post.clone(), channel.clone(), window, cx)
             }
+            SwitcherEvent::MoveMine { post, channel } => {
+                self.move_mine(post.clone(), channel.clone(), cx)
+            }
             SwitcherEvent::MoveDraft { from, channel } => {
                 self.move_draft(from.clone(), channel.clone(), window, cx)
             }

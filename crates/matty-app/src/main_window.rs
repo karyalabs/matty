@@ -544,6 +544,9 @@ pub struct MainWindow {
     /// has not turned on yet (#1284).
     mfa_setup: bool,
     moving: std::rc::Rc<std::cell::RefCell<Option<MoveThread>>>,
+    /// The user's own messages being moved (#1794): the copy's pending
+    /// id, the original, and where it went.
+    moving_mine: Vec<(String, SharedString, SharedString)>,
     link_join_offer: Option<crate::links::JoinOffer>,
     /// A permalink's post to show once its channel, just joined, opens.
     link_jump: Option<(SharedString, SharedString)>,
@@ -1797,6 +1800,7 @@ impl MainWindow {
                 ChannelEvent::Forward(post) => this.start_forward(post.clone(), window, cx),
                 ChannelEvent::ForwardMany(posts) => this.start_forward_many(posts, window, cx),
                 ChannelEvent::MoveThread(post) => this.start_move_thread(post.clone(), window, cx),
+                ChannelEvent::MoveMine(post) => this.start_move_mine(post.clone(), window, cx),
                 ChannelEvent::Flag(target) => this.start_flag(target.clone(), window, cx),
                 ChannelEvent::Burn(request) => this.burn_request(request, window, cx),
             },
@@ -2324,6 +2328,7 @@ impl MainWindow {
             terms: None,
             mfa_setup: false,
             moving: Default::default(),
+            moving_mine: Vec::new(),
             link_join_offer: None,
             link_jump: None,
             login_server: None,
@@ -3513,6 +3518,98 @@ impl MainWindow {
 
     /// Moves `post`'s thread: the switcher picks where, among the shown
     /// team's channels and conversations other than its own.
+    /// Opens the switcher to pick where the user's own message goes
+    /// (#1794).
+    pub(super) fn start_move_mine(
+        &mut self,
+        post: SharedString,
+        window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) {
+        let Some(from) = self
+            .live
+            .as_ref()
+            .and_then(|live| live.post_channel(&post))
+            .map(SharedString::from)
+        else {
+            return;
+        };
+        let switcher = self.switcher.clone();
+        window.on_next_frame(move |window, cx| {
+            switcher.update(cx, |switcher, cx| {
+                switcher.open_move_mine(post, from, window, cx)
+            });
+        });
+    }
+
+    /// Posts the user's message `post` in `channel`; the original goes
+    /// once the server has the copy, so a failed send loses nothing
+    /// (#1794).
+    pub(super) fn move_mine(
+        &mut self,
+        post: SharedString,
+        channel: SharedString,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(live) = &self.live else {
+            return;
+        };
+        if self.connection == ConnectionState::Offline || live.is_offline() {
+            self.push_error(crate::t!("switcher-send-offline").to_string(), cx);
+            return;
+        }
+        let Some((message, _)) = live.post_content(&post) else {
+            return;
+        };
+        let pending = crate::nudges::pending_id(live.my_id());
+        live.send(matty_sync::Command::SendPost {
+            pending_post_id: pending.clone(),
+            channel_id: channel.to_string(),
+            root_id: String::new(),
+            message,
+            file_ids: Vec::new(),
+            local_files: Vec::new(),
+            props: crate::embeds::send_props(true),
+            kind: String::new(),
+            priority: None,
+        });
+        self.moving_mine.push((pending, post, channel));
+    }
+
+    /// Deletes a moved message's original once its copy is sent (#1794),
+    /// and says where it went.
+    fn moved_mine(&mut self, pending: &str, cx: &mut Context<Self>) {
+        let Some(at) = self
+            .moving_mine
+            .iter()
+            .position(|(waiting, _, _)| waiting == pending)
+        else {
+            return;
+        };
+        let (_, original, channel) = self.moving_mine.remove(at);
+        if let Some(live) = &self.live {
+            live.send(matty_sync::Command::DeletePost {
+                post_id: original.to_string(),
+            });
+        }
+        let view = cx.weak_entity();
+        self.toasts.update(cx, |toasts, cx| {
+            toasts.push(
+                "moved-mine",
+                Notice::new(crate::t!("chan-moved-mine"))
+                    .action(crate::t!("switcher-sent-open"), move |window, cx| {
+                        let channel = channel.clone();
+                        view.update(cx, |this, cx| {
+                            this.open_in_focused_pane(channel, window, cx)
+                        })
+                        .ok();
+                    })
+                    .timeout(std::time::Duration::from_secs(8)),
+                cx,
+            );
+        });
+    }
+
     fn start_move_thread(
         &mut self,
         post: SharedString,
@@ -4329,6 +4426,12 @@ impl MainWindow {
             self.interactive_dialog.update(cx, |dialog, cx| {
                 dialog.apply(change, here, sources, window, cx)
             });
+        }
+        if let matty_sync::ChangeSet::Sent {
+            pending_post_id, ..
+        } = change
+        {
+            self.moved_mine(pending_post_id, cx);
         }
         if let matty_sync::ChangeSet::Sent {
             pending_post_id,
