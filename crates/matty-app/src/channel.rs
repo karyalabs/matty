@@ -317,6 +317,16 @@ fn unread_mentions(model: Option<&ChannelModel>, rows: &[Row]) -> Vec<SharedStri
         .collect()
 }
 
+/// The user's messages that didn't send, oldest first (#1882).
+fn failed_posts(model: &ChannelModel) -> Vec<SharedString> {
+    model
+        .posts
+        .iter()
+        .filter(|post| post.mine && post.status == PostStatus::Failed)
+        .map(|post| post.id.clone())
+        .collect()
+}
+
 /// How many messages others wrote from the first unread on; system
 /// posts and the user's own don't count (#1843).
 fn unread_from(posts: &[Post], first: usize) -> usize {
@@ -330,7 +340,7 @@ fn unread_from(posts: &[Post], first: usize) -> usize {
 /// The "New messages" line's words: how many, and since when, as
 /// "New messages · 12 since 09:05" (#1843). With newer pages not loaded
 /// yet, the count says "12+".
-fn new_messages_label(channel: &ChannelModel, at_end: bool, cx: &App) -> SharedString {
+fn new_messages_label(channel: &ChannelModel, at_end: bool, names: bool, cx: &App) -> SharedString {
     let Some(first) = channel.first_unread else {
         return t!("chan-new-messages");
     };
@@ -341,15 +351,68 @@ fn new_messages_label(channel: &ChannelModel, at_end: bool, cx: &App) -> SharedS
     if count == 0 {
         return t!("chan-new-messages");
     }
-    t!(
-        "chan-new-messages-since",
-        count = if at_end {
-            count.to_string()
-        } else {
-            format!("{count}+")
-        },
-        time = ClockFormat::current(cx).format(post.time)
-    )
+    let count = if at_end {
+        count.to_string()
+    } else {
+        format!("{count}+")
+    };
+    let time = ClockFormat::current(cx).format(post.time);
+    // Who wrote them, most recent first (#1881).
+    let shown = if names { 2 } else { 0 };
+    let (names, others) = unread_authors(&channel.posts, first, shown, |author| {
+        crate::hidden_users::hidden(author, cx)
+    });
+    match names.as_slice() {
+        [first] => t!(
+            "chan-new-messages-from-one",
+            count = count,
+            time = time,
+            first = first.to_string()
+        ),
+        [first, second] if others == 0 => t!(
+            "chan-new-messages-from-two",
+            count = count,
+            time = time,
+            first = first.to_string(),
+            second = second.to_string()
+        ),
+        [first, second] => t!(
+            "chan-new-messages-from-more",
+            count = count,
+            time = time,
+            first = first.to_string(),
+            second = second.to_string(),
+            others = others
+        ),
+        _ => t!("chan-new-messages-since", count = count, time = time),
+    }
+}
+
+/// The people who wrote from the first unread on, most recent first: up
+/// to `shown` names and how many more (#1881). The user's own messages,
+/// system messages and the people they hid don't count.
+fn unread_authors(
+    posts: &[Post],
+    first: usize,
+    shown: usize,
+    hidden: impl Fn(&str) -> bool,
+) -> (Vec<SharedString>, usize) {
+    let mut authors: Vec<(&SharedString, &SharedString)> = Vec::new();
+    for post in posts.iter().skip(first).rev() {
+        if post.mine || matches!(post.kind, PostKind::System { .. }) || hidden(&post.author_id) {
+            continue;
+        }
+        if !authors.iter().any(|(id, _)| **id == post.author_id) {
+            authors.push((&post.author_id, &post.author));
+        }
+    }
+    let others = authors.len().saturating_sub(shown);
+    let names = authors
+        .into_iter()
+        .take(shown)
+        .map(|(_, name)| name.clone())
+        .collect();
+    (names, others)
 }
 
 /// The row that shows `post` in `rows`.
@@ -11023,7 +11086,9 @@ impl ChannelView {
         let profiles = self.profile_index.clone();
         let view = cx.entity();
         let centered = centered_width(cx);
-        let new_messages = new_messages_label(&channel, self.history.at_end, cx);
+        // A narrow column keeps the line to one row: no names (#1881).
+        let names = !matches!(self.list_width.get(), width if width > 0. && width < 640.);
+        let new_messages = new_messages_label(&channel, self.history.at_end, names, cx);
         MessageList::new("channel.transcript", &self.list, move |index, _, cx| {
             centered_row(
                 centered,
@@ -11325,6 +11390,57 @@ impl ChannelView {
     /// row treatment, as in Mattermost; its mention chip is highlighted.
     /// Above the transcript while one person's messages are highlighted
     /// (#1871): who, and Stop.
+    /// "3 messages not sent · Retry all" above the message box, when more
+    /// than one is waiting (#1882).
+    fn failed_bar(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let failed = failed_posts(self.model.as_ref()?);
+        if failed.len() < 2 {
+            return None;
+        }
+        let theme = UiTheme::read(cx).clone();
+        Some(
+            div()
+                .flex_shrink_0()
+                .px(theme.space(4.))
+                .py(theme.space(1.))
+                .flex()
+                .items_center()
+                .gap(theme.space(2.))
+                .bg(theme.colors.destructive.opacity(0.08))
+                .type_style(style::META, &theme)
+                .text_color(theme.colors.foreground)
+                .child(
+                    lucide(LucideIcon::CircleAlert)
+                        .size(scaled(&theme, metrics::ICON_SMALL))
+                        .text_color(theme.colors.destructive),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .child(t!("chan-not-sent-count", count = failed.len())),
+                )
+                .child(
+                    Button::new("channel.failed.retry-all")
+                        .variant(ButtonVariant::Link)
+                        .size(ButtonSize::Xs)
+                        .label(t!("chan-retry-all"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            // In the order written, so the channel keeps it.
+                            let failed = this
+                                .model
+                                .as_ref()
+                                .map(|model| failed_posts(model))
+                                .unwrap_or_default();
+                            for id in failed {
+                                this.retry(id, cx);
+                            }
+                        })),
+                ),
+        )
+    }
+
     fn spotlight_bar(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let (_, name) = self.spotlight.as_ref()?;
         let theme = UiTheme::read(cx).clone();
@@ -12003,6 +12119,7 @@ impl Render for ChannelView {
             .children(self.find_bar(cx))
             .children(self.spotlight_bar(cx))
             .child(div().flex_1().min_h_0().child(body))
+            .children(self.failed_bar(cx))
             .map(|view| {
                 if channel.archived
                     || channel.deactivated
@@ -13951,6 +14068,35 @@ mod tests {
         assert_eq!(unread_from(&posts, 1), 2);
         assert_eq!(unread_from(&posts, 4), 1);
         assert_eq!(unread_from(&posts, 9), 0);
+    }
+
+    #[test]
+    fn the_new_messages_line_names_who_wrote_most_recent_first() {
+        let by = |id: &str, author: &str| Post {
+            author_id: author.to_string().into(),
+            author: author.to_string().into(),
+            ..post(id, "Today")
+        };
+        let posts = vec![
+            by("old", "zed"),
+            by("a", "ana"),
+            by("b", "raj"),
+            Post {
+                mine: true,
+                ..by("c", "me")
+            },
+            by("d", "ana"),
+            by("e", "lee"),
+            by("f", "kim"),
+        ];
+        let none = |_: &str| false;
+        let (names, others) = unread_authors(&posts, 1, 2, none);
+        assert_eq!(names, vec!["kim", "lee"]);
+        assert_eq!(others, 2);
+        let (names, others) = unread_authors(&posts, 1, 2, |author| author == "kim");
+        assert_eq!(names, vec!["lee", "ana"]);
+        assert_eq!(others, 1);
+        assert_eq!(unread_authors(&posts, 6, 2, none), (vec!["kim".into()], 0));
     }
 
     #[test]

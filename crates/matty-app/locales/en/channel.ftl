@@ -220,6 +220,9 @@ chan-loading-older = Loading older messages
 chan-loading-older-text = Loading older messages…
 chan-older-failed = Couldn't load older messages.
 chan-retry = Retry
+# Above the message box when several messages didn't send (#1882).
+chan-not-sent-count = { $count } messages not sent
+chan-retry-all = Retry all
 chan-start-of = This is the start of { $name }.
 chan-start-of-public = This is the start of { $name }. Any team member can join and read this channel.
 chan-start-of-private = This is the start of { $name }. Only invited members can see this private channel.
@@ -241,6 +244,13 @@ chan-created-private = Private channel created on { $date }.
 chan-intro-notifications = Notification preferences
 chan-new-messages = New messages
 chan-new-messages-since = New messages · { $count } since { $time }
+# With who wrote them, most recent first (#1881).
+chan-new-messages-from-one = New messages · { $count } since { $time } from { $first }
+chan-new-messages-from-two = New messages · { $count } since { $time } from { $first } and { $second }
+chan-new-messages-from-more = New messages · { $count } since { $time } from { $first }, { $second } and { $others ->
+    [one] 1 other
+   *[other] { $others } others
+}
 chan-download = Download
 # In a file's menu on a message with several files: downloads them all.
 chan-download-all = Download all { $count } files

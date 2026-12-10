@@ -1391,6 +1391,18 @@ pub fn channel(id: &str) -> Option<ChannelModel> {
             "Also: who owns the Windows build this week?",
         )
     });
+    // A second one shows "Retry all" (#1882).
+    posts.push(Post {
+        mine: true,
+        status: PostStatus::Failed,
+        ..post(
+            "p9b",
+            "Arya",
+            "08:41",
+            "Today",
+            "And the release notes, once it's done.",
+        )
+    });
     // Two channels show the states PLAN §4.5 asks for: one still loading,
     // one with nothing posted yet.
     // #town-square runs sync's own transcript over server posts, so it
