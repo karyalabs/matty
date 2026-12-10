@@ -1849,6 +1849,19 @@ fn hides_as_integration(post: &Post) -> bool {
         && matches!(post.kind, PostKind::Regular)
 }
 
+/// Channels whose next message notifies whatever their settings
+/// (#1768), once; held in memory, so a restart lets them go.
+#[derive(Clone, Default)]
+pub(crate) struct NextMessage(pub std::collections::HashSet<SharedString>);
+
+impl gpui_kit::Global for NextMessage {}
+
+/// Whether the next message in `channel` will notify (#1768).
+pub(crate) fn watching_next(channel: &str, cx: &App) -> bool {
+    cx.try_global::<NextMessage>()
+        .is_some_and(|next| next.0.iter().any(|id| id.as_ref() == channel))
+}
+
 /// What the user hid in one channel: bot and integration posts (#1678)
 /// and join and leave messages (#1722).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -5039,7 +5052,7 @@ impl ChannelView {
     }
 
     /// The name's menu labels favorite and mute by the current state.
-    fn rebuild_header_menu(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn rebuild_header_menu(&mut self, cx: &mut Context<Self>) {
         let model = self.model.clone();
         self.refresh_header_menu(model.as_deref(), cx);
     }
@@ -6175,6 +6188,29 @@ impl ChannelView {
         });
         self.rebuild_header_menu(cx);
         cx.notify();
+    }
+
+    /// "Tell me about the next message here" (#1768): on or off for this
+    /// channel, until that message comes.
+    fn toggle_next_message(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.model.as_ref().map(|model| model.id.clone()) else {
+            return;
+        };
+        let mut watched = cx
+            .try_global::<NextMessage>()
+            .map(|next| next.0.clone())
+            .unwrap_or_default();
+        let on = !watched.remove(&id);
+        if on {
+            watched.insert(id);
+        }
+        cx.set_global(NextMessage(watched));
+        self.rebuild_header_menu(cx);
+        cx.emit(ChannelEvent::Notice(if on {
+            t!("chan-next-message-on")
+        } else {
+            t!("chan-next-message-off")
+        }));
     }
 
     /// "Ask before I send here" (#1669): turns the question on or off
@@ -8234,6 +8270,15 @@ impl ChannelView {
                 "channel.menu.notifications",
                 t!("chan-menu-notifications"),
                 on_view(Self::open_notifications),
+            ),
+            listed(
+                "channel.menu.next-message",
+                if model.is_some_and(|model| watching_next(&model.id, cx)) {
+                    t!("chan-menu-next-message-off")
+                } else {
+                    t!("chan-menu-next-message")
+                },
+                on_view(Self::toggle_next_message),
             ),
             listed(
                 "channel.menu.guard",

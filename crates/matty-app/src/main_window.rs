@@ -8885,17 +8885,42 @@ impl MainWindow {
             return;
         }
         let app = self.on_screen(window, cx);
+        // The next message in a channel the user waits on (#1768)
+        // notifies whatever the channel's settings, then the wait ends;
+        // their own messages and system notes don't count.
+        let next = !arrival.event.system
+            && arrival.event.author_id != arrival.me
+            && crate::channel::watching_next(&arrival.event.channel_id, cx);
+        if next {
+            let mut watched = cx
+                .try_global::<crate::channel::NextMessage>()
+                .map(|next| next.0.clone())
+                .unwrap_or_default();
+            watched.retain(|id| id.as_ref() != arrival.event.channel_id);
+            cx.set_global(crate::channel::NextMessage(watched));
+            if self
+                .selected_channel
+                .as_ref()
+                .is_some_and(|id| id.as_ref() == arrival.event.channel_id)
+            {
+                self.channel
+                    .update(cx, |channel, cx| channel.rebuild_header_menu(cx));
+            }
+        }
         // Every message from a VIP notifies, unless the channel is muted
         // (#1496).
         let vip_arrival;
         let vip = crate::vip::is_vip(&arrival.event.author_id, cx);
-        let arrival = if vip {
+        let arrival = if vip || next {
             let mut raised = arrival.clone();
             raised.user.desktop = matty_notify::Level::All;
             raised.user.desktop_threads = matty_notify::Level::All;
             raised.channel.desktop = Some(matty_notify::Level::All);
             raised.channel.desktop_threads = Some(matty_notify::Level::All);
             raised.event.followed_thread = true;
+            if next {
+                raised.channel.muted = false;
+            }
             vip_arrival = raised;
             &vip_arrival
         } else {
@@ -8918,6 +8943,7 @@ impl MainWindow {
             // and Recent notifications still lists what arrived (#1711).
             let spaced = !notification.mention
                 && !vip
+                && !next
                 && self
                     .settings
                     .read(cx)
@@ -8941,6 +8967,7 @@ impl MainWindow {
             // A person quieted in channels (#1740): their channel posts
             // stay quiet; a mention of the user still comes through.
             let quiet = !notification.mention
+                && !next
                 && matches!(
                     arrival.event.channel_kind,
                     matty_notify::ChannelKind::Public | matty_notify::ChannelKind::Private
