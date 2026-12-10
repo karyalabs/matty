@@ -72,6 +72,13 @@ pub fn is_vip(user_id: &str, cx: &App) -> bool {
         .is_some_and(|list| list.people.contains(user_id))
 }
 
+/// Everyone marked, by user id, for the notification sound (#1791).
+pub fn people(cx: &App) -> Vec<String> {
+    cx.try_global::<Vips>()
+        .map(|list| list.people.iter().cloned().collect())
+        .unwrap_or_default()
+}
+
 /// Whether the list can change here: a window is signed in.
 pub fn editable(cx: &App) -> bool {
     cx.try_global::<Vips>()

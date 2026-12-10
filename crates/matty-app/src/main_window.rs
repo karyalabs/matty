@@ -8973,6 +8973,7 @@ impl MainWindow {
             channel_keywords: self.settings.read(cx).get().channel_keywords.clone(),
             ..matty_notify::AppState::default()
         };
+        let app = sounds::with_local_sounds(app, cx);
         let app = self.split_seen(app, cx);
         crate::popout::seen_by_focused(app, cx)
     }

@@ -191,6 +191,14 @@ pub struct AppState {
     /// Words that count as a mention in one channel only (#1769), by
     /// channel id; "ignore my keywords here" leaves them on.
     pub channel_keywords: Vec<(String, Vec<String>)>,
+    /// The sound for a direct message, when not the user's usual one
+    /// (#1791). A channel's own sound wins over it.
+    pub direct_sound: Option<Sound>,
+    /// The sound for the people the user marked (`vips`), when not the
+    /// usual one (#1791). It wins over a channel's own sound.
+    pub vip_sound: Option<Sound>,
+    /// The people the user marked, by user id.
+    pub vips: Vec<String>,
 }
 
 /// A notification to show, laid out as the official Mattermost apps do:
@@ -363,8 +371,21 @@ pub fn decide(
         sound: channel
             .desktop_sound
             .unwrap_or(user.desktop_sound)
-            .then_some(channel.sound.unwrap_or(user.sound)),
+            .then(|| sound_for(event, user, channel, app)),
     })
+}
+
+/// Which sound a notification plays: a marked person's, then the
+/// channel's own, then a direct message's, then the user's usual one
+/// (#1791).
+fn sound_for(event: &Event, user: &UserPrefs, channel: &ChannelPrefs, app: &AppState) -> Sound {
+    app.vip_sound
+        .filter(|_| app.vips.contains(&event.author_id))
+        .or(channel.sound)
+        .or(app
+            .direct_sound
+            .filter(|_| event.channel_kind == ChannelKind::Direct))
+        .unwrap_or(user.sound)
 }
 
 #[cfg(test)]
@@ -1008,6 +1029,37 @@ mod tests {
         )
         .unwrap();
         assert_eq!(author_only.body, "Sam Okafor: hi @arya");
+    }
+
+    #[test]
+    fn marked_people_then_the_channel_then_direct_messages_pick_the_sound() {
+        let all = user(Level::All);
+        let sounds = AppState {
+            direct_sound: Some(Sound::Hello),
+            vip_sound: Some(Sound::Ripple),
+            ..app()
+        };
+        let direct = Event {
+            channel_kind: ChannelKind::Direct,
+            ..event("hi")
+        };
+        let plain = ChannelPrefs::default();
+        let sound = |event: &Event, channel: &ChannelPrefs, app: &AppState| {
+            decide(event, &all, channel, app).unwrap().sound
+        };
+        assert_eq!(sound(&event("hi"), &plain, &sounds), Some(Sound::Bing));
+        assert_eq!(sound(&direct, &plain, &sounds), Some(Sound::Hello));
+        let own = ChannelPrefs {
+            sound: Some(Sound::Down),
+            ..Default::default()
+        };
+        assert_eq!(sound(&direct, &own, &sounds), Some(Sound::Down));
+        let marked = AppState {
+            vips: vec!["sam".into()],
+            ..sounds.clone()
+        };
+        assert_eq!(sound(&event("hi"), &own, &marked), Some(Sound::Ripple));
+        assert_eq!(sound(&direct, &plain, &marked), Some(Sound::Ripple));
     }
 
     #[test]

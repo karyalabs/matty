@@ -3429,7 +3429,44 @@ impl MainWindow {
                         |s, v| s.quiet_bots = v,
                     )),
             );
-        let mut groups = vec![status, desktop_group, privacy, bots, mentions];
+        let local = self.settings.read(cx).get().clone();
+        let direct_sound = selects.get(
+            "preferences.direct-sound",
+            &super::sounds::local_options(),
+            local.direct_sound.as_deref().unwrap_or(""),
+            |value, this, cx| this.choose_local_sound(value, |s, v| s.direct_sound = v, cx),
+            window,
+            cx,
+        );
+        let vip_sound = selects.get(
+            "preferences.vip-sound",
+            &super::sounds::local_options(),
+            local.vip_sound.as_deref().unwrap_or(""),
+            |value, this, cx| this.choose_local_sound(value, |s, v| s.vip_sound = v, cx),
+            window,
+            cx,
+        );
+        let sound_select = |state: &Entity<crate::ui::select::SelectState>, label: SharedString| {
+            div().w(scaled(&theme, metrics::FIELD_NARROW_WIDTH)).child(
+                Select::new(state)
+                    .aria_label(label)
+                    .disabled(!user.desktop_sound),
+            )
+        };
+        // Who it is from picks the sound (#1791).
+        let sounds = Group::new("preferences.sounds", t!("prefs-sounds-by-sender"))
+            .note(t!("prefs-this-computer"))
+            .row(
+                Row::new("preferences.direct-sound", t!("prefs-direct-sound"))
+                    .description(t!("prefs-direct-sound-detail"))
+                    .control(sound_select(&direct_sound, t!("prefs-direct-sound"))),
+            )
+            .row(
+                Row::new("preferences.vip-sound", t!("prefs-vip-sound"))
+                    .description(t!("prefs-vip-sound-detail"))
+                    .control(sound_select(&vip_sound, t!("prefs-vip-sound"))),
+            );
+        let mut groups = vec![status, desktop_group, sounds, privacy, bots, mentions];
         if features.push {
             let push = selects.get(
                 "preferences.push",
