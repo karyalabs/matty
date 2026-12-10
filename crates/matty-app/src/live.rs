@@ -3645,9 +3645,10 @@ impl Live {
 
     /// Follows "Load remote images" (#159). Switching to Always fetches
     /// the cards on screen; inline images fetch as they redraw.
-    pub fn set_ask_remote_images(&mut self, ask_first: bool) -> Update {
+    pub fn set_ask_remote_images(&mut self, ask_first: bool, sites: &[String]) -> Update {
         let mut update = Update::default();
-        if self.remote_images.set_ask_first(ask_first) && self.posts.is_some() {
+        let trusted = self.remote_images.set_trusted(sites);
+        if (self.remote_images.set_ask_first(ask_first) | trusted) && self.posts.is_some() {
             update.channel = self.channel_update();
         }
         update
@@ -8977,7 +8978,7 @@ mod tests {
     #[test]
     fn with_ask_on_a_link_previews_image_waits_for_a_click() {
         let mut live = live();
-        let _ = live.set_ask_remote_images(true);
+        let _ = live.set_ask_remote_images(true, &[]);
         live.open(ChannelRow::new("c1", "town", ChannelKind::Public));
         let mut post = matty_api::models::Post {
             id: "p1".into(),
@@ -9008,7 +9009,7 @@ mod tests {
         live.remote_images.load(url);
         assert!(live.remote_images.asked(url));
         // Back to Always: the next image on screen loads on its own.
-        let _ = live.set_ask_remote_images(false);
+        let _ = live.set_ask_remote_images(false, &[]);
         live.remote_images.want("https://example.com/other.png");
         assert!(live.remote_images.asked("https://example.com/other.png"));
     }

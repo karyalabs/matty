@@ -158,6 +158,7 @@ chan-public-link-failed = Couldn't get a public link: { $error }
 chan-open-link = Open link
 chan-copy-link-address = Copy link address
 chan-mute-previews = Don't preview links from { $host }
+chan-trust-images = Always load pictures from { $host }
 chan-delete-menu = Delete…
 chan-reply-in-thread = Reply in thread
 chan-thread-window = Open thread in new window

@@ -613,3 +613,5 @@ prefs-mention-lists-detail = Your own lists of people. Typing @ and the list's n
 prefs-mention-lists-placeholder = oncall @ada @ken.thompson
 prefs-mention-lists-invalid = Type a name for the list, then the usernames of the people in it.
 prefs-mention-lists-full = That's too many lists to keep. Remove some first.
+prefs-image-sites = Always load pictures from
+prefs-image-sites-detail = Pictures from these sites load without a click, on this computer. Right-click a link to add its site.

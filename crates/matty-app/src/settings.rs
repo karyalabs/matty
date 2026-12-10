@@ -503,6 +503,15 @@ pub const PREVIEW_MUTED_MAX: usize = 100;
 
 /// The lowercase host of a web link, without a leading `www.`, which
 /// names the site its previews are muted by.
+/// Whether `host` is `site` or one of its subdomains. Hosts compare whole
+/// labels, so `example.com` spares `notexample.com`.
+pub fn on_site(host: &str, site: &str) -> bool {
+    host == site
+        || host
+            .strip_suffix(site)
+            .is_some_and(|rest| rest.ends_with('.'))
+}
+
 pub fn preview_host(url: &str) -> Option<String> {
     let url = url::Url::parse(url).ok()?;
     if !matches!(url.scheme(), "http" | "https") {
@@ -716,6 +725,9 @@ pub struct Settings {
     /// Sites whose links show no preview card or image, lowercase hosts
     /// (#1522).
     pub preview_muted_sites: Vec<String>,
+    /// Sites whose pictures load even with "Load remote images: Ask",
+    /// lowercase hosts (#1774).
+    pub image_sites: Vec<String>,
     /// The user's messages waiting for a reply (#1525).
     pub nudges: Vec<crate::nudges::Nudge>,
     /// "Remind me in a while" (#1700): lines to show when their time
@@ -982,6 +994,7 @@ impl Default for Settings {
             server_styles: std::collections::BTreeMap::new(),
             category_ruled: Vec::new(),
             preview_muted_sites: Vec::new(),
+            image_sites: Vec::new(),
             nudges: Vec::new(),
             memos: Vec::new(),
             held_for_online: Vec::new(),
@@ -1456,12 +1469,21 @@ impl Settings {
         let Some(host) = preview_host(url) else {
             return false;
         };
-        self.preview_muted_sites.iter().any(|site| {
-            host == *site
-                || host
-                    .strip_suffix(site.as_str())
-                    .is_some_and(|rest| rest.ends_with('.'))
-        })
+        self.preview_muted_sites
+            .iter()
+            .any(|site| on_site(&host, site))
+    }
+
+    /// Always loads, or again asks before loading, pictures from `host`'s
+    /// site (#1774).
+    pub fn trust_images(&mut self, host: &str, trusted: bool) {
+        let host = host.to_lowercase();
+        self.image_sites.retain(|site| *site != host);
+        if trusted && !host.is_empty() {
+            self.image_sites.push(host);
+            let extra = self.image_sites.len().saturating_sub(PREVIEW_MUTED_MAX);
+            self.image_sites.drain(..extra);
+        }
     }
 
     /// Stops or restarts previews of links to `host`'s site.

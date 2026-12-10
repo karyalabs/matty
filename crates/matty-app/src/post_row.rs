@@ -1096,8 +1096,44 @@ pub(crate) fn link_items<H: PostHost>(
             }),
         );
     }
+    if let Some(host) = asked_site(url, post, cx) {
+        items.push(
+            MenuItem::new(
+                gpui_kit::ElementId::Name(format!("{}.link.trust-images", H::PREFIX).into()),
+                t!("chan-trust-images", host = host.clone()),
+            )
+            .on_click(move |_, _, cx| {
+                let Some(store) = crate::settings::SettingsStore::try_global(cx) else {
+                    return;
+                };
+                store.update(cx, |store, cx| {
+                    store.update(cx, |s| s.trust_images(&host, true))
+                });
+            }),
+        );
+    }
     items.push(MenuItem::separator());
     items
+}
+
+/// The site of `url` when `post` shows a picture from it still waiting
+/// for a click under "Load remote images: Ask" (#1774), which the link's
+/// menu offers to always load.
+fn asked_site(url: &str, post: &Post, cx: &App) -> Option<String> {
+    let host = crate::settings::preview_host(url)?;
+    post.embeds
+        .iter()
+        .filter_map(|embed| match embed {
+            crate::embeds::Embed::Link(link) => link.image.as_ref(),
+            crate::embeds::Embed::Image(image) => Some(image),
+            _ => None,
+        })
+        .any(|picture| {
+            crate::remote_images::waiting(&picture.url, cx)
+                && crate::settings::preview_host(&picture.url)
+                    .is_some_and(|site| crate::settings::on_site(&site, &host))
+        })
+        .then_some(host)
 }
 
 /// The site of `url` when `post` shows a preview of a link to it (#1522),
