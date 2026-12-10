@@ -62,6 +62,7 @@ pub mod login_item;
 mod main_window;
 pub mod mattermost_theme;
 mod memory_pressure;
+pub mod memos;
 pub mod menu;
 pub mod messaging_help;
 pub mod nudges;

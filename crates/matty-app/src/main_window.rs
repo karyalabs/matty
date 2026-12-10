@@ -490,6 +490,9 @@ pub struct MainWindow {
     note_editor: Entity<crate::user_notes::NoteEditor>,
     /// "Note to self" (#1534).
     self_note: Entity<crate::self_note::SelfNote>,
+    /// "Remind me in a while" (#1700).
+    memo: Entity<crate::memos::MemoDialog>,
+    memo_timer: Option<gpui_kit::Task<()>>,
     /// "Quarantine for Review": a reason and a comment for the content
     /// reviewers.
     flag: Entity<crate::flag::FlagView>,
@@ -1956,6 +1959,11 @@ impl MainWindow {
             },
         )
         .detach();
+        let memo = cx.new(|cx| crate::memos::MemoDialog::new(window, cx));
+        cx.subscribe(&memo, |this, _, _: &crate::memos::MemosChanged, cx| {
+            this.time_memos(cx)
+        })
+        .detach();
         let flag = cx.new(|cx| crate::flag::FlagView::new(window, cx));
         cx.subscribe(&flag, |this, _, event: &crate::flag::FlagEvent, cx| {
             this.flag_post(event, cx)
@@ -2066,6 +2074,8 @@ impl MainWindow {
             palette,
             mute_timer: None,
             nudge_timer: None,
+            memo,
+            memo_timer: None,
             connection_lost_ms: 0,
             right_pane,
             account,
@@ -3726,6 +3736,23 @@ impl MainWindow {
             commands.push(crate::channel::ChannelCommand {
                 id: "app.waiting-for-reply".into(),
                 label: crate::t!("palette-waiting", count = waiting),
+                run,
+            });
+        }
+        // "Remind me in a while" (#1700), and how many wait.
+        {
+            let memos = settings.memos.len();
+            let main = cx.weak_entity();
+            let run: crate::channel::CommandRun = std::rc::Rc::new(move |window, cx| {
+                main.update(cx, |this, cx| this.open_memo(window, cx)).ok();
+            });
+            commands.push(crate::channel::ChannelCommand {
+                id: "app.memo".into(),
+                label: if memos == 0 {
+                    crate::t!("palette-memo")
+                } else {
+                    crate::t!("palette-memo-waiting", count = memos)
+                },
                 run,
             });
         }
@@ -8499,6 +8526,96 @@ impl MainWindow {
             },
         )));
         self.time_nudges(cx);
+        self.time_memos(cx);
+    }
+
+    /// Looks for reminders that come due (#1700), at least every 20
+    /// seconds by the wall clock, as nudges do.
+    fn time_memos(&mut self, cx: &mut Context<Self>) {
+        let next = self
+            .settings
+            .read(cx)
+            .get()
+            .memos
+            .iter()
+            .map(|memo| memo.due_ms)
+            .min();
+        let Some(next) = next else {
+            self.memo_timer = None;
+            return;
+        };
+        let wait = (next - crate::channel::now_ms()).clamp(0, 20_000) as u64;
+        self.memo_timer = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(wait))
+                .await;
+            this.update(cx, |this, cx| {
+                this.fire_memos(cx);
+                this.time_memos(cx);
+            })
+            .ok();
+        }));
+    }
+
+    /// Shows the reminders whose time came (#1700). While notifications
+    /// wait, so do these, rather than being lost.
+    fn fire_memos(&mut self, cx: &mut Context<Self>) {
+        let now = crate::channel::now_ms();
+        let due: Vec<crate::memos::Memo> = self
+            .settings
+            .read(cx)
+            .get()
+            .memos
+            .iter()
+            .filter(|memo| memo.due_ms <= now)
+            .cloned()
+            .collect();
+        if due.is_empty() || self.holding_notifications(cx) {
+            return;
+        }
+        self.settings.update(cx, |store, cx| {
+            store.update(cx, |s| s.memos.retain(|memo| memo.due_ms > now))
+        });
+        let show_text = self.settings.read(cx).get().notification_text;
+        for (index, memo) in due.into_iter().enumerate() {
+            let title = crate::t!("memo-due-title");
+            let notification = matty_notify::Notification {
+                title: title.to_string(),
+                body: if show_text {
+                    memo.text.clone()
+                } else {
+                    String::new()
+                },
+                image: None,
+                channel_id: String::new(),
+                post_id: String::new(),
+                root_id: String::new(),
+                mention: false,
+                sound: None,
+            };
+            self.notifier.show(&notification);
+            self.toasts.update(cx, |toasts, cx| {
+                toasts.push(
+                    format!("memo-due.{now}.{index}"),
+                    Notice::new(title)
+                        .description(memo.text)
+                        .timeout(std::time::Duration::from_secs(60)),
+                    cx,
+                );
+            });
+        }
+    }
+
+    /// Opens "Remind me in a while" (#1700).
+    fn open_memo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.memo.update(cx, |memo, cx| memo.open(window, cx));
+    }
+
+    fn memo_dialog(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let handle = self.memo.read(cx).handle().clone();
+        let popup =
+            dialog_popup("memo.popup", crate::t!("memo-title"), cx).child(self.memo.clone());
+        dialog("memo", &handle, popup, window, cx)
     }
 
     /// The account nudges belong to: the server and user signed in here.
@@ -10139,6 +10256,7 @@ impl Render for MainWindow {
             .child(self.forward_dialog(window, cx))
             .child(self.note_dialog(window, cx))
             .child(self.self_note_dialog(window, cx))
+            .child(self.memo_dialog(window, cx))
             .child(self.flag_dialog(window, cx))
             .child(self.burn_dialog(window, cx))
             .child(self.mark_all_dialog(window, cx))

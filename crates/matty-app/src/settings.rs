@@ -620,6 +620,9 @@ pub struct Settings {
     pub preview_muted_sites: Vec<String>,
     /// The user's messages waiting for a reply (#1525).
     pub nudges: Vec<crate::nudges::Nudge>,
+    /// "Remind me in a while" (#1700): lines to show when their time
+    /// comes, on this computer.
+    pub memos: Vec<crate::memos::Memo>,
     /// Direct messages waiting for their reader to come online (#1641).
     pub held_for_online: Vec<crate::send_online::HeldMessage>,
     /// When the W key's reply reminder comes due, by
@@ -839,6 +842,7 @@ impl Default for Settings {
             category_ruled: Vec::new(),
             preview_muted_sites: Vec::new(),
             nudges: Vec::new(),
+            memos: Vec::new(),
             held_for_online: Vec::new(),
             nudge_default: "tomorrow".into(),
             mention_reminder_hours: 0,
