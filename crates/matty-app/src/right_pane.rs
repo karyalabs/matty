@@ -8006,6 +8006,55 @@ impl RightPaneView {
                                         })),
                                 )
                             })
+                            .when_some(
+                                channel
+                                    .members_loaded
+                                    .then(|| email_list(&channel.profiles))
+                                    .filter(|(addresses, _)| !addresses.is_empty()),
+                                |row, (_, missing)| {
+                                    let key: SharedString = format!("emails:{}", channel.id).into();
+                                    let copied = self.members_copied.as_ref() == Some(&key);
+                                    row.child(
+                                        Button::new("info.members.copy-emails")
+                                            .variant(ButtonVariant::Ghost)
+                                            .size(ButtonSize::Xs)
+                                            .aria_label(t!("pane-copy-emails-detail"))
+                                            .label(if !copied {
+                                                t!("pane-copy-emails")
+                                            } else if missing > 0 {
+                                                t!("pane-emails-copied-some", missing = missing)
+                                            } else {
+                                                t!("pane-copied")
+                                            })
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                let Some(RightPaneContent::ChannelInfo(channel)) =
+                                                    &this.content
+                                                else {
+                                                    return;
+                                                };
+                                                let (addresses, _) = email_list(&channel.profiles);
+                                                cx.write_to_clipboard(
+                                                    gpui_kit::ClipboardItem::new_string(
+                                                        addresses.join(", "),
+                                                    ),
+                                                );
+                                                this.members_copied = Some(key.clone());
+                                                cx.notify();
+                                                cx.spawn(async move |this, cx| {
+                                                    cx.background_executor()
+                                                        .timer(std::time::Duration::from_secs(3))
+                                                        .await;
+                                                    this.update(cx, |this, cx| {
+                                                        this.members_copied = None;
+                                                        cx.notify();
+                                                    })
+                                                    .ok();
+                                                })
+                                                .detach();
+                                            })),
+                                    )
+                                },
+                            )
                             .when(manageable, |row| {
                                 row.child(
                                     Button::new("info.members.manage")
@@ -9175,6 +9224,27 @@ fn without_muted(
     (shown, hidden)
 }
 
+/// The members' e-mail addresses, for a meeting invite (#1712): people
+/// only, without the user, and how many of them the server kept the
+/// address of.
+fn email_list(profiles: &[crate::profile::UserProfile]) -> (Vec<String>, usize) {
+    let people = profiles
+        .iter()
+        .filter(|profile| !profile.own && profile.tag != Some(crate::profile::AuthorTag::Bot));
+    let mut addresses = Vec::new();
+    let mut missing = 0;
+    for profile in people {
+        match profile.email.as_ref().filter(|email| !email.is_empty()) {
+            Some(email) if !addresses.contains(&email.to_string()) => {
+                addresses.push(email.to_string())
+            }
+            Some(_) => {}
+            None => missing += 1,
+        }
+    }
+    (addresses, missing)
+}
+
 fn member_list(profiles: &[crate::profile::UserProfile]) -> String {
     let mut people: Vec<_> = profiles.iter().collect();
     people.sort_by_cached_key(|profile| {
@@ -9264,6 +9334,43 @@ mod tests {
             ]),
             "Ada Lovelace (@ada)\n@bot\nSam Okafor (@sam)"
         );
+    }
+
+    #[test]
+    fn copied_emails_leave_out_the_user_bots_and_count_hidden_ones() {
+        let person = |name: &str, email: Option<&str>| UserProfile {
+            attributes: None,
+            user_id: name.into(),
+            username: name.into(),
+            display_name: name.into(),
+            position: None,
+            presence: Presence::Online,
+            status: None,
+            time_zone: None,
+            tag: None,
+            email: email.map(Into::into),
+            last_active: None,
+            full_name: None,
+            role: None,
+            own: false,
+        };
+        let me = UserProfile {
+            own: true,
+            ..person("ada", Some("ada@example.com"))
+        };
+        let bot = UserProfile {
+            tag: Some(crate::profile::AuthorTag::Bot),
+            ..person("buildbot", Some("bot@example.com"))
+        };
+        let (addresses, missing) = super::email_list(&[
+            me,
+            person("grace", Some("grace@example.com")),
+            bot,
+            person("alan", None),
+            person("linus", Some("linus@example.com")),
+        ]);
+        assert_eq!(addresses, ["grace@example.com", "linus@example.com"]);
+        assert_eq!(missing, 1);
     }
 
     #[test]

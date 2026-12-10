@@ -208,6 +208,12 @@ pane-members = Members · { $count }
 pane-copy-members = Copy the member list
 pane-copy-list = Copy list
 pane-copied = Copied
+pane-copy-emails = Copy e-mails
+pane-copy-emails-detail = Copy the members' e-mail addresses, comma-separated, for an invite
+pane-emails-copied-some = Copied, { $missing ->
+    [one] 1 hidden
+   *[other] { $missing } hidden
+}
 pane-unsaved = Removed from saved
 pane-unpinned = Unpinned
 pane-undo = Undo
