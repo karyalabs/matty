@@ -18,6 +18,41 @@ use crate::ui::{
     theme::UiTheme,
 };
 
+/// How many recent picks lead the palette (#1714).
+pub const RECENT: usize = 5;
+
+/// Rows that show a count rather than do something, never listed as
+/// recent.
+const NOT_RECENT: [&str; 1] = ["app.waiting-for-reply"];
+
+/// `rows` with the ones `recent` names (newest first) moved to the top
+/// under `heading`. A recent pick that is not in `rows`, because the
+/// focused view cannot run it now, is left out.
+fn recent_first(
+    mut rows: Vec<CommandItem>,
+    recent: &[String],
+    heading: &SharedString,
+) -> Vec<CommandItem> {
+    let mut first = Vec::new();
+    for value in recent.iter().take(RECENT) {
+        if let Some(at) = rows.iter().position(|row| row.value.as_ref() == value) {
+            first.push(rows.remove(at).group(heading.clone()));
+        }
+    }
+    first.extend(rows);
+    first
+}
+
+/// `recent` with `value` put first, once, kept to [`RECENT`].
+fn remember(recent: &mut Vec<String>, value: &str) {
+    if NOT_RECENT.contains(&value) {
+        return;
+    }
+    recent.retain(|seen| seen != value);
+    recent.insert(0, value.to_owned());
+    recent.truncate(RECENT);
+}
+
 /// What the palette asks the window to do.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PaletteEvent {
@@ -129,6 +164,14 @@ impl Palette {
                     CommandEvent::Confirm(value) => {
                         close.close(window, cx);
                         this.reset(window, cx);
+                        if let Some(store) = crate::settings::SettingsStore::try_global(cx) {
+                            let value = value.to_string();
+                            store.update(cx, |store, cx| {
+                                store.update(cx, |settings| {
+                                    remember(&mut settings.recent_commands, &value)
+                                })
+                            });
+                        }
                         let label = actions::bindings()
                             .into_iter()
                             .find(|binding| binding.label == value.as_ref())
@@ -185,6 +228,10 @@ impl Palette {
             rows.extend(channel_items(&group, &commands));
             self.channel.extend(commands);
         }
+        let recent = crate::settings::SettingsStore::try_global(cx)
+            .map(|store| store.read(cx).get().recent_commands.clone())
+            .unwrap_or_default();
+        let rows = recent_first(rows, &recent, &t!("palette-recent"));
         self.command
             .update(cx, |state, cx| state.set_items(rows, cx));
         self.handle.open(window, cx);
@@ -261,5 +308,33 @@ mod tests {
                 .all(|binding| binding.label != rows[0].value.as_ref()),
             "a menu id never runs a keymap row"
         );
+    }
+}
+
+#[cfg(test)]
+mod recent_tests {
+    use super::*;
+
+    #[test]
+    fn recent_picks_lead_only_while_they_can_run() {
+        let rows = ["Search", "Back", "app.memo", "Forward"]
+            .map(|value| CommandItem::new(value, value).group("All"))
+            .to_vec();
+        let recent = ["Forward".to_string(), "Gone".into(), "Search".into()];
+        let heading = SharedString::from("Recent");
+        let rows = recent_first(rows, &recent, &heading);
+        let values: Vec<_> = rows.iter().map(|row| row.value.as_ref()).collect();
+        assert_eq!(values, ["Forward", "Search", "Back", "app.memo"]);
+        assert_eq!(rows[1].group.as_ref(), Some(&heading));
+        assert_eq!(rows[2].group.as_deref(), Some("All"));
+    }
+
+    #[test]
+    fn remembering_moves_a_pick_first_and_keeps_five() {
+        let mut recent = Vec::new();
+        for value in ["a", "b", "c", "d", "e", "f", "c", "app.waiting-for-reply"] {
+            remember(&mut recent, value);
+        }
+        assert_eq!(recent, ["c", "f", "e", "d", "b"]);
     }
 }

@@ -61,6 +61,9 @@ profile-save-failed = Couldn't save your profile: { $error }
 # The card a webhook post's name opens, naming who made the integration.
 webhook-made-by = This post was created by an integration from @{ $username }
 profile-vip = Notify me about all their messages
+profile-mention-lists = In my mention lists
+profile-mention-list = On mention list { $name }
+profile-quiet = Quiet their posts in channels
 profile-dnd-allow = Notify me during Do not disturb
 profile-online-watch = Notify me when they're online
 profile-hide = Hide their messages
@@ -69,6 +72,7 @@ online-watch-body = You asked to hear when they're back.
 # A private note the user keeps about someone, on their profile card.
 profile-note-add = Add a note
 profile-note-edit = Edit note
+profile-note-mark = Your note: { $note }
 note-title = Note about { $name }
 self-note-title = Note to self
 self-note-description = Posts to your own direct message, where you can find it later.

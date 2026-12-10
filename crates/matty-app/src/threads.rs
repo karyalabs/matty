@@ -1107,6 +1107,15 @@ impl ThreadsView {
                 .map(|(day, date, time)| {
                     t!("threads-snoozed-until", day = day, date = date, time = time)
                 });
+        let id_for_waiting = id.clone();
+        let waiting = crate::nudges::due(id.as_ref(), cx).map(|due_ms| {
+            if due_ms <= now.timestamp().as_millisecond() {
+                t!("nudge-marker-due")
+            } else {
+                let when = crate::scheduled::when_label(due_ms, &now, clock);
+                t!("nudge-marker-tip", when = when.to_string())
+            }
+        });
         div()
             .id(gpui_kit::ElementId::Name(format!("threads.{id}").into()))
             .role(gpui_kit::Role::Button)
@@ -1293,7 +1302,29 @@ impl ThreadsView {
                                         theme.colors.muted_foreground
                                     })
                                     .child(replies),
-                            ),
+                            )
+                            // A reply reminder on the root (#1746), as its
+                            // message shows it.
+                            .children(waiting.map(|tip| {
+                                style::tipped(
+                                    gpui_kit::ElementId::Name(
+                                        format!("threads.{id_for_waiting}.waiting").into(),
+                                    ),
+                                    tip,
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(theme.space(1.))
+                                        .type_style(style::META, &theme)
+                                        .text_color(theme.colors.muted_foreground)
+                                        .child(
+                                            lucide(LucideIcon::AlarmClock)
+                                                .size(scaled(&theme, metrics::ICON_TINY))
+                                                .text_color(theme.colors.muted_foreground),
+                                        )
+                                        .child(t!("nudge-marker")),
+                                )
+                            })),
                     )
                     .children(snoozed.map(|snoozed| {
                         div()

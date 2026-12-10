@@ -149,6 +149,17 @@ pub enum Ask {
         post: SharedString,
         quote: String,
     },
+    /// "Continue in the channel" (#1731): the channel and the quote.
+    ContinueInChannel {
+        channel: SharedString,
+        quote: crate::channel::QuoteCopy,
+    },
+    /// "Save these people as a mention list…" (#1751).
+    SaveMentionList {
+        name: String,
+        ids: Vec<SharedString>,
+        partial: bool,
+    },
     ViewProfile(Box<UserProfile>),
     Pinned(SharedString),
     Info(SharedString),
@@ -156,8 +167,12 @@ pub enum Ask {
     SearchIn(SharedString),
     /// "My messages here" for this channel.
     SearchMineIn(SharedString),
+    /// "Mentions of me here" for this channel (#1725).
+    SearchMentionsIn(SharedString),
     /// "Threads here" for this channel (#1696).
     ThreadsIn(SharedString),
+    /// "Saved here" for this channel (#1730).
+    SavedIn(SharedString),
     /// "Search this day": the channel and the day.
     SearchDay(SharedString, SharedString),
     Files(SharedString),
@@ -1574,7 +1589,9 @@ impl PopOutView {
             ChannelEvent::OpenThread(root) if self.host == Host::Split => {
                 return cx.emit(PaneEvent::OpenThread(root.clone()));
             }
-            ChannelEvent::OpenThread(root) | ChannelEvent::OpenThreadWindow(root) => {
+            ChannelEvent::OpenThread(root)
+            | ChannelEvent::OpenThreadWindow(root)
+            | ChannelEvent::ReplyWith { root, .. } => {
                 return self.pop_out_thread(root.clone(), cx);
             }
             ChannelEvent::SwapPanes => return cx.emit(PaneEvent::Swap),
@@ -1590,7 +1607,9 @@ impl PopOutView {
             ChannelEvent::OpenInfo => Some(Ask::Info(channel.clone())),
             ChannelEvent::SearchHere => Some(Ask::SearchIn(channel.clone())),
             ChannelEvent::SearchMineHere => Some(Ask::SearchMineIn(channel.clone())),
+            ChannelEvent::SearchMentionsHere => Some(Ask::SearchMentionsIn(channel.clone())),
             ChannelEvent::ThreadsHere => Some(Ask::ThreadsIn(channel.clone())),
+            ChannelEvent::SavedHere => Some(Ask::SavedIn(channel.clone())),
             ChannelEvent::SearchDay(day) => Some(Ask::SearchDay(channel.clone(), day.clone())),
             ChannelEvent::OpenDirect { user_id, .. } => Some(Ask::OpenDirect(user_id.clone())),
             ChannelEvent::ReplyPrivately {
@@ -2000,6 +2019,21 @@ impl PopOutView {
                     );
                 });
             }
+            RightPaneEvent::MentionsHandled(ids) => {
+                let ids = ids.clone();
+                let count = ids.len();
+                return self.toasts.update(cx, |toasts, cx| {
+                    toasts.push(
+                        "mentions-handled",
+                        Notice::new(crate::t!("pane-mentions-handled-all", count = count))
+                            .action(crate::t!("pane-undo"), move |_, cx| {
+                                crate::saved_done::set_mentions(&ids, false, cx)
+                            })
+                            .timeout(std::time::Duration::from_secs(8)),
+                        cx,
+                    );
+                });
+            }
             RightPaneEvent::Notice(text) => {
                 let text = text.clone();
                 return self.toasts.update(cx, |toasts, cx| {
@@ -2009,6 +2043,18 @@ impl PopOutView {
                         cx,
                     );
                 });
+            }
+            RightPaneEvent::CopyThreadEmails { ids, partial } => {
+                let Some(live) = self.live.as_ref() else {
+                    return;
+                };
+                let found = crate::main_window::thread_emails(live, ids);
+                if !found.0.is_empty() {
+                    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(found.0.join(", ")));
+                }
+                let text = crate::main_window::thread_emails_notice(&found, *partial);
+                self.toast("channel-notice", text, cx);
+                return;
             }
             RightPaneEvent::MentionPeople { ids, partial } => {
                 let Some(live) = self.live.as_ref() else {
@@ -2057,6 +2103,15 @@ impl PopOutView {
                 post: Some(post.clone()),
             }),
             RightPaneEvent::Burn(request) => Some(Ask::Burn(request.clone())),
+            RightPaneEvent::ContinueInChannel { channel, quote } => Some(Ask::ContinueInChannel {
+                channel: channel.clone(),
+                quote: quote.clone(),
+            }),
+            RightPaneEvent::SaveMentionList { name, ids, partial } => Some(Ask::SaveMentionList {
+                name: name.clone(),
+                ids: ids.clone(),
+                partial: *partial,
+            }),
             _ => None,
         };
         if let Some(ask) = ask {

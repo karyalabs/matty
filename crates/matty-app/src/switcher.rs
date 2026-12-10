@@ -79,6 +79,22 @@ pub enum SwitcherEvent {
     /// The user picked a channel with Alt+Enter: open it in split view
     /// (#1561).
     OpenInSplit(SharedString),
+    /// "Send to …" (#1702): post `text` in `channel` and stay put.
+    SendTo {
+        channel: SharedString,
+        name: SharedString,
+        text: SharedString,
+    },
+    /// The user picked a direct message closed this session, by the
+    /// other person's id (#1736).
+    Reopen(SharedString),
+    /// The user picked where the message being sent in `from` also goes
+    /// (#1737).
+    AlsoSend {
+        from: SharedString,
+        channel: SharedString,
+        name: SharedString,
+    },
     /// The user picked a recent thread (#1636).
     OpenThread {
         channel: SharedString,
@@ -91,8 +107,70 @@ const SEARCH_PREFIX: &str = "~search:";
 const CREATE_PREFIX: &str = "~create:";
 /// The value of a recent thread's row; its place in the list follows it.
 const THREAD_PREFIX: &str = "~thread:";
+/// The value of a closed conversation's row; the person's id follows it.
+const CLOSED_PREFIX: &str = "~closed:";
 /// The value of the open-link row; the link follows it.
 const LINK_PREFIX: &str = "~link:";
+/// The value of a "Send to …" row: the channel id, `:`, then the text.
+const SEND_PREFIX: &str = "~send:";
+
+/// "ada: running late" (#1702): the one conversation the words before
+/// the colon name, and the text after it. Only an unambiguous match
+/// counts: one row named exactly that, or failing that, the only row
+/// whose name starts with it. Channels that ask before a send, and
+/// deactivated people, are never offered.
+fn send_target<'a>(
+    query: &str,
+    model: &'a SidebarModel,
+    guarded: impl Fn(&str) -> bool,
+) -> Option<(&'a crate::sidebar::ChannelRow, String)> {
+    if crate::links::looks_like_link(query) {
+        return None;
+    }
+    let (target, text) = query.split_once(':')?;
+    let target = target
+        .trim()
+        .trim_start_matches(['@', '~', '#'])
+        .to_lowercase();
+    let text = text.trim();
+    if target.is_empty() || text.is_empty() || target.chars().count() > 64 {
+        return None;
+    }
+    let mut rows: Vec<&crate::sidebar::ChannelRow> = Vec::new();
+    for row in model
+        .categories
+        .iter()
+        .flat_map(|category| category.rows.iter())
+    {
+        if !rows.iter().any(|seen| seen.id == row.id) {
+            rows.push(row);
+        }
+    }
+    let names = |row: &crate::sidebar::ChannelRow| -> Vec<String> {
+        [Some(&row.name), row.real_name.as_ref(), row.handle.as_ref()]
+            .into_iter()
+            .flatten()
+            .map(|name| name.to_lowercase())
+            .collect()
+    };
+    let only = |found: Vec<&'a crate::sidebar::ChannelRow>| (found.len() == 1).then(|| found[0]);
+    let exact: Vec<&crate::sidebar::ChannelRow> = rows
+        .iter()
+        .copied()
+        .filter(|row| names(row).contains(&target))
+        .collect();
+    let row = if exact.is_empty() {
+        only(
+            rows.iter()
+                .copied()
+                .filter(|row| names(row).iter().any(|name| name.starts_with(&target)))
+                .collect(),
+        )
+    } else {
+        only(exact)
+    }?;
+    (!row.deactivated && !guarded(&row.id)).then(|| (row, text.to_string()))
+}
 
 /// "Create channel “…”" for typed words no channel of the team is named,
 /// by its name or its URL handle (#1658). A link or something too long
@@ -156,6 +234,8 @@ enum Pick {
     },
     /// Where to move the draft now in this channel.
     MoveDraft(SharedString),
+    /// Where the message being sent in this channel also goes (#1737).
+    AlsoSend(SharedString),
 }
 
 pub struct Switcher {
@@ -183,6 +263,9 @@ pub struct Switcher {
     aliases: std::collections::HashMap<String, SharedString>,
     /// The color tags last applied to `model` (#1598).
     tags: std::collections::HashMap<String, String>,
+    /// The user's notes on people, which find their conversations
+    /// (#1765).
+    notes: std::collections::HashMap<String, SharedString>,
     _subscription: Subscription,
 }
 
@@ -241,6 +324,7 @@ impl Switcher {
             places: None,
             aliases: Default::default(),
             tags: Default::default(),
+            notes: Default::default(),
             _subscription: subscription,
         };
         switcher.refresh(cx);
@@ -273,6 +357,20 @@ impl Switcher {
                     channel: value.clone(),
                 });
             }
+            Some(Pick::AlsoSend(from)) => {
+                let name = self
+                    .model
+                    .categories
+                    .iter()
+                    .flat_map(|category| category.rows.iter())
+                    .find(|row| row.id == *value)
+                    .map(|row| row.real_name.clone().unwrap_or(row.name.clone()))?;
+                return Some(SwitcherEvent::AlsoSend {
+                    from,
+                    channel: value.clone(),
+                    name,
+                });
+            }
             Some(Pick::MoveDraft(from)) => {
                 return Some(SwitcherEvent::MoveDraft {
                     from,
@@ -291,6 +389,22 @@ impl Switcher {
             SwitcherEvent::Search(query.into())
         } else if let Some(name) = value.strip_prefix(CREATE_PREFIX) {
             SwitcherEvent::CreateChannel(name.into())
+        } else if let Some(rest) = value.strip_prefix(SEND_PREFIX) {
+            let (channel, text) = rest.split_once(':')?;
+            let name = self
+                .model
+                .categories
+                .iter()
+                .flat_map(|category| category.rows.iter())
+                .find(|row| row.id.as_ref() == channel)
+                .map(|row| row.real_name.clone().unwrap_or(row.name.clone()))?;
+            SwitcherEvent::SendTo {
+                channel: channel.to_string().into(),
+                name,
+                text: text.to_string().into(),
+            }
+        } else if let Some(user) = value.strip_prefix(CLOSED_PREFIX) {
+            SwitcherEvent::Reopen(user.to_string().into())
         } else if let Some(index) = value.strip_prefix(THREAD_PREFIX) {
             let thread = self.elsewhere.threads.get(index.parse::<usize>().ok()?)?;
             SwitcherEvent::OpenThread {
@@ -384,6 +498,7 @@ impl Switcher {
                 self.all_servers,
                 &self.aliases,
                 &self.tags,
+                &self.notes,
             );
             self.places = Some((key, places));
         }
@@ -398,6 +513,12 @@ impl Switcher {
             Some(Pick::MoveThread { from, .. } | Pick::MoveDraft(from)) => {
                 items.retain(|item| item.value != *from)
             }
+            // Channels that ask before a send stay out: the copy goes
+            // without asking (#1737).
+            Some(Pick::AlsoSend(from)) => {
+                let settings = crate::settings::SettingsStore::global(cx).read(cx).get();
+                items.retain(|item| item.value != *from && !settings.guards(&item.value))
+            }
             _ => {}
         }
         if self.forwarding.is_none() && crate::links::looks_like_link(&query) {
@@ -408,6 +529,30 @@ impl Switcher {
                     .icon(LucideIcon::Link)
                     .keywords([query.clone()]),
             );
+        }
+        // "ada: running late" sends without going there (#1702).
+        if self.forwarding.is_none() {
+            let settings = crate::settings::SettingsStore::global(cx).read(cx).get();
+            let secret = settings.secret_check;
+            if let Some((row, text)) = send_target(&query, &self.model, |id| settings.guards(id))
+                && !(secret && crate::channel::mentions_secret(&text))
+            {
+                items.insert(
+                    0,
+                    CommandItem::new(
+                        format!("{SEND_PREFIX}{}:{text}", row.id),
+                        t!(
+                            "switcher-send-to",
+                            name = row.real_name.as_ref().unwrap_or(&row.name).to_string(),
+                            text = text.clone()
+                        ),
+                    )
+                    .group(t!("switcher-group-send"))
+                    .icon(LucideIcon::Send)
+                    .description(t!("switcher-send-stay"))
+                    .keywords([query.clone()]),
+                );
+            }
         }
         if !query.is_empty() && self.forwarding.is_none() {
             items.push(
@@ -471,6 +616,17 @@ impl Switcher {
                     }),
             );
             items.extend(recent_items);
+            // Conversations closed this session, first in the empty
+            // switcher (#1736); typing finds the person anyway.
+            if wanted.is_empty() {
+                let closed = self.elsewhere.closed.iter().take(5).map(|(user, name)| {
+                    CommandItem::new(format!("{CLOSED_PREFIX}{user}"), name.clone())
+                        .group(t!("switcher-group-closed"))
+                        .icon(LucideIcon::RotateCcw)
+                        .keywords([name.clone()])
+                });
+                items.splice(0..0, closed);
+            }
             // Threads opened lately whose first words match (#1636).
             if !wanted.is_empty() {
                 items.extend(
@@ -545,6 +701,13 @@ impl Switcher {
             self.places = None;
             self.stale = true;
         }
+        // And a note on someone written since (#1765).
+        let notes = crate::user_notes::person_notes(cx);
+        if notes != self.notes {
+            self.notes = notes;
+            self.places = None;
+            self.stale = true;
+        }
         if self.stale {
             self.refresh(cx);
         }
@@ -588,6 +751,22 @@ impl Switcher {
         self.refresh(cx);
         self.command.update(cx, |state, cx| {
             state.set_placeholder(t!("switcher-move-placeholder"), window, cx)
+        });
+        self.open(window, cx);
+    }
+
+    /// Opens the switcher to pick where the message being sent in `from`
+    /// also goes (#1737).
+    pub fn open_also_send(
+        &mut self,
+        from: SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.forwarding = Some(Pick::AlsoSend(from));
+        self.refresh(cx);
+        self.command.update(cx, |state, cx| {
+            state.set_placeholder(t!("switcher-also-send-placeholder"), window, cx)
         });
         self.open(window, cx);
     }
@@ -793,6 +972,52 @@ impl Switcher {
 mod tests {
     use super::*;
     use crate::sidebar::{Category, ChannelRow, Presence};
+
+    #[test]
+    fn a_send_row_needs_exactly_one_conversation_before_the_colon() {
+        let ada = ChannelRow::new(
+            "d1",
+            "Ada Lovelace",
+            ChannelKind::Direct {
+                presence: Presence::Online,
+            },
+        )
+        .handle("ada");
+        let model = SidebarModel {
+            categories: vec![Category::new(
+                "channels",
+                "Channels",
+                vec![
+                    ChannelRow::new("c1", "Design", ChannelKind::Public).handle("design"),
+                    ChannelRow::new("c2", "Design Reviews", ChannelKind::Public)
+                        .handle("design-reviews"),
+                    ChannelRow::new("c3", "Town Square", ChannelKind::Public).handle("town-square"),
+                    ada,
+                ],
+            )],
+            ..SidebarModel::default()
+        };
+        let target = |query: &str| {
+            send_target(query, &model, |id| id == "c3")
+                .map(|(row, text)| (row.id.to_string(), text))
+        };
+        assert_eq!(
+            target("ada: running late"),
+            Some(("d1".into(), "running late".into()))
+        );
+        assert_eq!(target("@ada:  hi "), Some(("d1".into(), "hi".into())));
+        // "design" names one channel exactly, though two start with it.
+        assert_eq!(
+            target("design: ship it"),
+            Some(("c1".into(), "ship it".into()))
+        );
+        assert_eq!(target("design rev: ok"), Some(("c2".into(), "ok".into())));
+        assert_eq!(target("des: ambiguous"), None);
+        assert_eq!(target("town: guarded"), None);
+        assert_eq!(target("ada:"), None);
+        assert_eq!(target("nobody: hi"), None);
+        assert_eq!(target("https://example.com/a:b"), None);
+    }
 
     #[test]
     fn typed_words_no_channel_has_offer_to_create_one() {

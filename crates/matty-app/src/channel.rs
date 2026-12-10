@@ -7,6 +7,7 @@ pub(crate) mod format_bar;
 mod jump_date;
 pub(crate) mod links_dialog;
 pub(crate) mod outgoing;
+mod tick_tasks;
 pub(crate) use outgoing::{
     CheckTexts, check_dialog, mentions_attachment, mentions_secret, repeats_recent, substituted,
     substitution,
@@ -14,7 +15,7 @@ pub(crate) use outgoing::{
 mod slash;
 
 use gpui_icons::{LucideIcon, lucide};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -72,6 +73,38 @@ pub struct PostReaction {
     /// Display names of the other people who reacted, for the tooltip;
     /// may be shorter than `count` while sync is still loading them.
     pub users: Vec<SharedString>,
+    /// The same people's usernames, for "Mention who reacted" (#1757);
+    /// bots and deactivated people are left out.
+    pub usernames: Vec<SharedString>,
+}
+
+/// "Mention who reacted" (#1757): the @usernames of everyone else who
+/// reacted, once each, and whether some are missing (names still
+/// loading, or bots and deactivated people). `None` when there is no one.
+pub(crate) fn reactor_mentions(reactions: &[PostReaction]) -> Option<(String, bool)> {
+    let mut names: Vec<&str> = Vec::new();
+    let mut others = 0;
+    for reaction in reactions {
+        others += reaction.count - usize::from(reaction.mine);
+        for name in &reaction.usernames {
+            if !names.contains(&name.as_ref()) {
+                names.push(name);
+            }
+        }
+    }
+    if names.is_empty() {
+        return None;
+    }
+    let known: usize = reactions
+        .iter()
+        .map(|reaction| reaction.usernames.len())
+        .sum();
+    let mentions = names
+        .iter()
+        .map(|name| format!("@{name}")) // i18n-ignore
+        .collect::<Vec<_>>()
+        .join(" ");
+    Some((mentions, known < others))
 }
 
 impl PostReaction {
@@ -150,6 +183,45 @@ pub fn post_markers(post: &Post, theme: &UiTheme) -> Vec<gpui_kit::AnyElement> {
         markers.extend([icon(LucideIcon::Bookmark), label(t!("chan-saved"))]);
     }
     markers
+}
+
+/// How many of the tasks in a message's checklist are ticked, and how
+/// many there are (#1733), or `None` when it has none. Tasks in code
+/// blocks don't count; nested ones do.
+pub fn task_progress(body: &str) -> Option<(usize, usize)> {
+    if !body.contains("[ ]") && !body.contains("[x]") && !body.contains("[X]") {
+        return None;
+    }
+    let tasks = tick_tasks::tasks(body);
+    let done = tasks.iter().filter(|task| task.ticked).count();
+    (!tasks.is_empty()).then_some((done, tasks.len()))
+}
+
+/// "3 of 5 done" in a message's header, for its checklist (#1733).
+pub fn task_marker(done: usize, total: usize, theme: &UiTheme) -> gpui_kit::AnyElement {
+    let muted = theme.colors.muted_foreground;
+    let color = if done == total {
+        theme.colors.success
+    } else {
+        muted
+    };
+    div()
+        .flex()
+        .items_center()
+        .gap(theme.space(1.))
+        .type_style(style::META, theme)
+        .text_color(color)
+        .child(
+            lucide(LucideIcon::ListChecks)
+                .size(scaled(theme, metrics::ICON_TINY))
+                .text_color(color),
+        )
+        .child(t!(
+            "chan-tasks-done",
+            done = done.to_string(),
+            total = total.to_string()
+        ))
+        .into_any_element()
 }
 
 /// Mattermost's "✎ Edited" marker, muted. On the user's own post it is a
@@ -361,6 +433,13 @@ enum JumpedFrom {
 pub(crate) struct PrivateReply(pub Option<(SharedString, String)>);
 
 impl gpui_kit::Global for PrivateReply {}
+
+/// "Continue in the channel" (#1731): the channel whose composer a
+/// thread reply's quote goes into, and the quote, until it shows.
+#[derive(Default)]
+pub(crate) struct ChannelQuote(pub Option<(SharedString, String)>);
+
+impl gpui_kit::Global for ChannelQuote {}
 
 /// `body` as a Markdown quote to add after `existing` composer text: each
 /// line marked with `>`, apart from what was there by a blank line, with
@@ -893,7 +972,9 @@ pub enum PostKind {
     /// author, actions or reactions that ends the run of grouped posts.
     /// `activity` marks joins and leaves, which arrive combined into one
     /// row ("Ada, Sam and 3 others joined the channel.").
-    System { activity: bool },
+    /// `change` marks someone else's header, purpose or name change,
+    /// which a channel can hide (#1758).
+    System { activity: bool, change: bool },
     /// A type Matty does not draw yet, such as a plugin's `custom_*`
     /// post: a card that offers to open it in the browser. Holds the type.
     Unsupported(SharedString),
@@ -1489,7 +1570,17 @@ enum Row {
     /// or a failed page with Retry. Empty while the transcript runs to the
     /// newest post.
     Newer,
+    /// Bot and integration posts `first..=last` folded into one line
+    /// (#1724); never selectable.
+    Fold {
+        first: usize,
+        last: usize,
+    },
 }
+
+/// The fewest bot and integration posts in a row that fold (#1724); the
+/// newest of them stays out of the fold.
+const FOLD_RUN: usize = 4;
 
 /// Where the transcript stands in the channel's history.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -1758,20 +1849,110 @@ fn hides_as_integration(post: &Post) -> bool {
         && matches!(post.kind, PostKind::Regular)
 }
 
-/// Takes bot and integration posts out of `rows`, and the day dividers
-/// left with nothing under them before the next day. The last day's
-/// divider stays, so a later post that day still falls under it.
-fn drop_integration_rows(rows: &mut Vec<Row>, posts: &[Post]) {
+/// Channels whose next message notifies whatever their settings
+/// (#1768), once; held in memory, so a restart lets them go.
+#[derive(Clone, Default)]
+pub(crate) struct NextMessage(pub std::collections::HashSet<SharedString>);
+
+impl gpui_kit::Global for NextMessage {}
+
+/// Whether the next message in `channel` will notify (#1768).
+pub(crate) fn watching_next(channel: &str, cx: &App) -> bool {
+    cx.try_global::<NextMessage>()
+        .is_some_and(|next| next.0.iter().any(|id| id.as_ref() == channel))
+}
+
+/// What the user hid in one channel: bot and integration posts (#1678)
+/// and join and leave messages (#1722).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Hidden {
+    integrations: bool,
+    activity: bool,
+    /// Header, purpose and name change notes (#1758).
+    changes: bool,
+}
+
+impl Hidden {
+    fn any(self) -> bool {
+        self.integrations || self.activity || self.changes
+    }
+
+    fn hides(self, post: &Post) -> bool {
+        (self.integrations && hides_as_integration(post))
+            || (self.activity && matches!(post.kind, PostKind::System { activity: true, .. }))
+            || (self.changes && matches!(post.kind, PostKind::System { change: true, .. }))
+    }
+}
+
+/// Takes what `hidden` names out of `rows`, then folds runs of bot and
+/// integration posts unless those are hidden altogether.
+fn shape(rows: &mut Vec<Row>, posts: &[Post], hidden: Hidden, unfolded: &HashSet<SharedString>) {
+    if hidden.any() {
+        drop_hidden_rows(rows, posts, hidden);
+    }
+    if !hidden.integrations {
+        fold_rows(rows, posts, unfolded);
+    }
+}
+
+/// Folds each run of at least [`FOLD_RUN`] bot and integration posts in
+/// `rows` into a [`Row::Fold`], leaving the run's newest post out of it,
+/// unless the run's first post is in `unfolded` (#1724).
+fn fold_rows(rows: &mut Vec<Row>, posts: &[Post], unfolded: &HashSet<SharedString>) {
+    let folds = |index: usize| posts.get(index).is_some_and(hides_as_integration);
+    let mut shaped = Vec::with_capacity(rows.len());
+    let mut at = 0;
+    while at < rows.len() {
+        let mut end = at;
+        while matches!(rows.get(end), Some(Row::Post(index)) if folds(*index)) {
+            end += 1;
+        }
+        let run = end - at;
+        let first = match rows.get(at) {
+            Some(Row::Post(index)) => *index,
+            _ => 0,
+        };
+        let open = posts
+            .get(first)
+            .is_some_and(|post| unfolded.contains(&post.id));
+        if run >= FOLD_RUN && !open {
+            if let Some(Row::Post(last)) = rows.get(end - 2) {
+                shaped.push(Row::Fold { first, last: *last });
+            }
+            shaped.push(rows[end - 1].clone());
+            at = end;
+        } else if run > 0 {
+            shaped.extend_from_slice(&rows[at..end]);
+            at = end;
+        } else {
+            shaped.push(rows[at].clone());
+            at += 1;
+        }
+    }
+    *rows = shaped;
+}
+
+/// Takes what `hidden` names out of `rows`, and the day dividers left
+/// with nothing under them before the next day. The last day's divider
+/// stays, so a later post that day still falls under it.
+fn drop_hidden_rows(rows: &mut Vec<Row>, posts: &[Post], hidden: Hidden) {
     rows.retain(|row| match row {
-        Row::Post(index) => posts
-            .get(*index)
-            .is_none_or(|post| !hides_as_integration(post)),
+        Row::Post(index) | Row::System(index) => {
+            posts.get(*index).is_none_or(|post| !hidden.hides(post))
+        }
         _ => true,
     });
+    // A day, or the New messages line, with nothing left under it before
+    // the next day goes too (#1758).
     let mut kept = Vec::with_capacity(rows.len());
     for (at, row) in rows.iter().enumerate() {
-        let empty_day = matches!(row, Row::Day(_)) && matches!(rows.get(at + 1), Some(Row::Day(_)));
-        if !empty_day {
+        let marker = matches!(row, Row::Day(_) | Row::NewMessages);
+        let empty = marker
+            && !rows[at + 1..]
+                .iter()
+                .take_while(|next| !matches!(next, Row::Day(_)))
+                .any(|next| matches!(next, Row::Post(_) | Row::System(_) | Row::Fold { .. }));
+        if !empty {
             kept.push(row.clone());
         }
     }
@@ -2032,6 +2213,81 @@ fn local_day_in(created_ms: i64, zone: &jiff::tz::TimeZone) -> Option<SharedStri
     Some(at.to_zoned(zone.clone()).date().to_string().into())
 }
 
+/// A file name for a code block in `language` (#1755): the usual
+/// extension for common languages, else `.txt`.
+#[cfg(not(target_family = "wasm"))]
+fn code_file_name(language: Option<&str>) -> String {
+    let extension = match language.unwrap_or("") {
+        "rust" | "rs" => "rs",
+        "python" | "py" => "py",
+        "javascript" | "js" => "js",
+        "typescript" | "ts" => "ts",
+        "json" => "json",
+        "yaml" | "yml" => "yaml",
+        "toml" => "toml",
+        "sh" | "bash" | "shell" | "zsh" => "sh",
+        "go" => "go",
+        "java" => "java",
+        "c" => "c",
+        "cpp" | "c++" => "cpp",
+        "html" => "html",
+        "css" => "css",
+        "sql" => "sql",
+        "xml" => "xml",
+        "diff" | "patch" => "diff",
+        "markdown" | "md" => "md",
+        _ => "txt",
+    };
+    format!("snippet.{extension}") // i18n-ignore
+}
+
+/// Asks where to save `code` and writes it there, saying how it went.
+#[cfg(not(target_family = "wasm"))]
+fn save_code_file(
+    language: Option<&str>,
+    code: String,
+    more: bool,
+    cx: &mut gpui_kit::Context<ChannelView>,
+) {
+    let folder = crate::settings::SettingsStore::try_global(cx)
+        .and_then(|store| store.read(cx).get().download_folder.clone())
+        .or_else(dirs::home_dir)
+        .unwrap_or_default();
+    let answer = cx.prompt_for_new_path(&folder, Some(&code_file_name(language)));
+    cx.spawn(async move |this, cx| {
+        let path = match answer.await {
+            Ok(Ok(Some(path))) => path,
+            // Cancelled.
+            Ok(Ok(None)) => return,
+            Ok(Err(error)) => {
+                tracing::warn!(%error, "could not ask where to save the code");
+                this.update(cx, |_, cx| {
+                    cx.emit(ChannelEvent::Notice(t!("chan-save-code-failed")))
+                })
+                .ok();
+                return;
+            }
+            Err(_) => return,
+        };
+        let written = std::fs::write(&path, code);
+        let file = path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let text = match written {
+            Ok(()) if more => t!("chan-save-code-first", file = file),
+            Ok(()) => t!("chan-save-code-done", file = file),
+            Err(error) => {
+                tracing::warn!(%error, "could not save the code");
+                t!("chan-save-code-failed")
+            }
+        };
+        this.update(cx, |_, cx| cx.emit(ChannelEvent::Notice(text)))
+            .ok();
+    })
+    .detach();
+}
+
 /// A post's tables as tab-separated rows for a spreadsheet, or `None` when
 /// it has none: "Copy table".
 pub fn table_text(body: &str) -> Option<String> {
@@ -2135,6 +2391,17 @@ pub enum ChannelEvent {
         /// Remind the user at this time (ms) if no one replies (#1601).
         remind: Option<i64>,
     },
+    /// "Send here and to…" (#1737): the message just sent here goes to
+    /// `channel` too, as text; `files` says whether it had files, which
+    /// stay here.
+    AlsoSend {
+        channel: SharedString,
+        name: SharedString,
+        text: SharedString,
+        files: bool,
+    },
+    /// "Send here and to…" was chosen: the window asks where (#1737).
+    PickAlsoSend,
     /// The user scheduled the composer's text and these uploads for `at`
     /// (ms since the epoch) (#220); the composer is already clear.
     Schedule {
@@ -2174,6 +2441,12 @@ pub enum ChannelEvent {
     ViewImages(Vec<SharedString>),
     /// The user asked to reply to this post in a thread.
     OpenThread(SharedString),
+    /// "Reply with a saved reply" (#1727): the thread under `root`, with
+    /// `text` added to its reply box.
+    ReplyWith {
+        root: SharedString,
+        text: SharedString,
+    },
     /// "Open thread in new window" on a post: the thread under this root
     /// gets a window of its own (#222).
     OpenThreadWindow(SharedString),
@@ -2245,9 +2518,14 @@ pub enum ChannelEvent {
     /// "My messages here": what the user wrote in this channel, newest
     /// first.
     SearchMineHere,
+    /// "Mentions of me here" (#1725): messages in this channel that
+    /// @-mention the user, newest first.
+    SearchMentionsHere,
     /// "Threads here" (#1696): the Threads view with only this
     /// channel's threads.
     ThreadsHere,
+    /// "Saved here" (#1730): Saved messages with only this channel's.
+    SavedHere,
     /// "New channel like this" (#1688): the Create channel dialog with
     /// this channel's purpose, header, visibility and category.
     CreateLike,
@@ -2600,12 +2878,20 @@ pub struct ChannelView {
     held_schedule: Option<i64>,
     /// Renames a tray file (#1497).
     file_rename: Entity<crate::file_rename::FileRename>,
+    /// The first posts of the folded runs the user opened (#1724).
+    unfolded: HashSet<SharedString>,
+    reply_editor: Entity<crate::saved_replies::ReplyEditor>,
     held_send: Option<SharedString>,
     /// "Send and remind me if no reply" (#1601): when the reminder comes
     /// due (ms), for the next send; taken by `send`, kept through its
     /// checks, and given to the message that goes.
     remind_next: Option<i64>,
     remind_send: Option<i64>,
+    /// "Send here and to…" (#1737): the other channel, by id and name,
+    /// for the next send, taken and kept through its checks as with
+    /// `remind_next`.
+    also_next: Option<(SharedString, SharedString)>,
+    also_send: Option<(SharedString, SharedString)>,
     /// Checks persistent notifications before an urgent post goes, as the
     /// web app does; `held_send` holds the message meanwhile.
     persistent: DialogHandle,
@@ -2613,6 +2899,9 @@ pub struct ChannelView {
     /// Confirmations for archiving the channel and making it private.
     archive: DialogHandle,
     convert: DialogHandle,
+    /// "Tick tasks" on the user's own checklist (#1734).
+    tick: DialogHandle,
+    ticking: Option<tick_tasks::Ticking>,
     /// The name menu's commands, for the command palette to list.
     commands: Vec<ChannelCommand>,
     /// The full emoji picker, in a popover on the composer's emoji button.
@@ -3361,11 +3650,17 @@ impl ChannelView {
             ),
         ];
         let file_rename = cx.new(|cx| crate::file_rename::FileRename::new(window, cx));
+        let reply_editor = cx.new(|cx| crate::saved_replies::ReplyEditor::new(window, cx));
         cx.subscribe(
             &file_rename,
             |this, _, renamed: &crate::file_rename::FileRenamed, cx| {
                 this.rename_upload(renamed, cx)
             },
+        )
+        .detach();
+        cx.subscribe(
+            &file_rename,
+            |this, _, moved: &crate::file_rename::FileMoved, cx| this.move_upload(moved, cx),
         )
         .detach();
         let mut this = Self {
@@ -3408,14 +3703,20 @@ impl ChannelView {
             send_guard: DialogHandle::new(false),
             held_schedule: None,
             file_rename,
+            unfolded: HashSet::new(),
+            reply_editor,
             held_send: None,
             remind_next: None,
+            also_next: None,
+            also_send: None,
             remind_send: None,
             persistent: DialogHandle::new(false),
             persistent_ask: None,
             archive: DialogHandle::new(false),
             commands: Vec::new(),
             convert: DialogHandle::new(false),
+            tick: DialogHandle::new(false),
+            ticking: None,
             picker,
             gifs,
             picker_open: false,
@@ -3526,8 +3827,9 @@ impl ChannelView {
                 .and_then(|model| self.read_positions.get(&model.id).cloned());
         }
         self.rows = Rc::new(model.as_ref().map(ChannelModel::rows).unwrap_or_default());
-        if let Some(model) = model.as_ref().filter(|_| self.integrations_hidden(cx)) {
-            drop_integration_rows(Rc::make_mut(&mut self.rows), &model.posts);
+        let hidden = self.hidden(cx);
+        if let Some(model) = model.as_ref() {
+            self.shape_rows(model, hidden);
         }
         if switched {
             crate::apps::forget(cx.entity_id(), cx);
@@ -3931,7 +4233,7 @@ impl ChannelView {
         if posts.is_empty() {
             return;
         }
-        let hide = self.integrations_hidden(cx);
+        let hide = self.hidden(cx);
         let Some(model) = self.model.as_mut().map(Rc::make_mut) else {
             return;
         };
@@ -3946,11 +4248,22 @@ impl ChannelView {
         crate::perf::channel_shown(Some(&model.id), model.loading, model.posts.len());
         let before = self.rows.len();
         model.extend_rows(Rc::make_mut(&mut self.rows), from);
-        if hide {
-            drop_integration_rows(Rc::make_mut(&mut self.rows), &model.posts);
+        if hide.any() {
+            drop_hidden_rows(Rc::make_mut(&mut self.rows), &model.posts, hide);
+        }
+        // Only the new rows fold (#1724): nothing already shown moves.
+        if !hide.integrations {
+            let rows = Rc::make_mut(&mut self.rows);
+            let mut fresh = rows.split_off(before.saturating_sub(1).min(rows.len()));
+            fold_rows(&mut fresh, &model.posts, &self.unfolded);
+            rows.append(&mut fresh);
         }
         #[cfg(test)]
-        debug_assert!(hide || *self.rows == model.rows());
+        debug_assert!(
+            hide.any()
+                || self.rows.iter().any(|row| matches!(row, Row::Fold { .. }))
+                || *self.rows == model.rows()
+        );
         let added = self.rows.len().saturating_sub(before);
         self.history.loading_newer = false;
         self.refresh_mention_hops();
@@ -4004,7 +4317,7 @@ impl ChannelView {
     /// gpuicn's list anchors the scroll on the row that was at the top.
     pub fn prepend_posts(&mut self, posts: Vec<Post>, cx: &mut Context<Self>) {
         self.history.loading = false;
-        let hide = self.integrations_hidden(cx);
+        let hide = self.hidden(cx);
         let Some(model) = self.model.as_mut().map(Rc::make_mut) else {
             return;
         };
@@ -4016,9 +4329,12 @@ impl ChannelView {
             return;
         }
         self.rows = Rc::new(model.rows());
-        if hide {
-            drop_integration_rows(Rc::make_mut(&mut self.rows), &model.posts);
-        }
+        shape(
+            Rc::make_mut(&mut self.rows),
+            &model.posts,
+            hide,
+            &self.unfolded,
+        );
         let added = self.rows.len().saturating_sub(before);
         self.selection = self.selection.map(|row| row + added);
         self.list.update(cx, |list, cx| {
@@ -4555,7 +4871,7 @@ impl ChannelView {
         if ids.is_empty() {
             return;
         }
-        let hide = self.integrations_hidden(cx);
+        let hide = self.hidden(cx);
         let Some(model) = self.model.as_mut().map(Rc::make_mut) else {
             return;
         };
@@ -4566,7 +4882,10 @@ impl ChannelView {
             }
             let post = &mut model.posts[at];
             let author = post.author.to_string();
-            post.kind = PostKind::System { activity: false };
+            post.kind = PostKind::System {
+                activity: false,
+                change: false,
+            };
             post.body = t!("chan-post-deleted", name = author);
             post.reactions.clear();
             post.files.clear();
@@ -4587,9 +4906,12 @@ impl ChannelView {
             }
         }
         self.rows = Rc::new(model.rows());
-        if hide {
-            drop_integration_rows(Rc::make_mut(&mut self.rows), &model.posts);
-        }
+        shape(
+            Rc::make_mut(&mut self.rows),
+            &model.posts,
+            hide,
+            &self.unfolded,
+        );
         let (range, count) = changed_rows(&before, &model.row_keys(&self.rows));
         let rows = self.rows.len();
         self.list.update(cx, |list, cx| {
@@ -4656,7 +4978,7 @@ impl ChannelView {
     }
 
     fn remove_run(&mut self, run: std::ops::Range<usize>, cx: &mut Context<Self>) {
-        let hide = self.integrations_hidden(cx);
+        let hide = self.hidden(cx);
         let Some(model) = self.model.as_mut().map(Rc::make_mut) else {
             return;
         };
@@ -4671,9 +4993,12 @@ impl ChannelView {
             (first < model.posts.len()).then_some(first)
         });
         self.rows = Rc::new(model.rows());
-        if hide {
-            drop_integration_rows(Rc::make_mut(&mut self.rows), &model.posts);
-        }
+        shape(
+            Rc::make_mut(&mut self.rows),
+            &model.posts,
+            hide,
+            &self.unfolded,
+        );
         let (range, count) = changed_rows(&before, &model.row_keys(&self.rows));
         let rows = self.rows.len();
         self.refresh_mention_hops();
@@ -4727,7 +5052,7 @@ impl ChannelView {
     }
 
     /// The name's menu labels favorite and mute by the current state.
-    fn rebuild_header_menu(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn rebuild_header_menu(&mut self, cx: &mut Context<Self>) {
         let model = self.model.clone();
         self.refresh_header_menu(model.as_deref(), cx);
     }
@@ -4912,6 +5237,17 @@ impl ChannelView {
     /// Puts a private reply's quote in the composer once its direct
     /// message shows, after anything already drafted there.
     pub(crate) fn take_private_reply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let here = self.model.as_ref().map(|model| model.id.clone());
+        let pending = cx
+            .try_global::<ChannelQuote>()
+            .and_then(|quote| quote.0.as_ref());
+        if here.is_some()
+            && pending.is_some_and(|(channel, _)| Some(channel) == here.as_ref())
+            && let Some((_, quote)) = cx.global_mut::<ChannelQuote>().0.take()
+        {
+            self.add_quote(&quote, window, cx);
+            return;
+        }
         let person = self
             .model
             .as_ref()
@@ -4930,6 +5266,12 @@ impl ChannelView {
         let Some((_, quote)) = cx.global_mut::<PrivateReply>().0.take() else {
             return;
         };
+        self.add_quote(&quote, window, cx);
+    }
+
+    /// Puts `quote` after anything drafted, apart by a blank line, and
+    /// focuses the composer.
+    fn add_quote(&mut self, quote: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.composer.update(cx, |composer, cx| {
             let existing = composer.value(cx).to_string();
             let end = existing.len();
@@ -5447,10 +5789,22 @@ impl ChannelView {
             .when(renamable, |chip| {
                 chip.on_click(cx.listener(move |this, _, window, cx| {
                     let (id, name) = (rename.clone(), name.clone());
+                    let place = this.tray.place(&id).unwrap_or((0, 1));
                     this.file_rename
-                        .update(cx, |dialog, cx| dialog.open(id, name, window, cx));
+                        .update(cx, |dialog, cx| dialog.open(id, name, place, window, cx));
                 }))
             })
+    }
+
+    /// Moves a tray file one place earlier or later (#1766).
+    fn move_upload(&mut self, moved: &crate::file_rename::FileMoved, cx: &mut Context<Self>) {
+        let Some(place) = self.tray.move_upload(&moved.id, moved.earlier) else {
+            return;
+        };
+        self.file_rename
+            .update(cx, |dialog, cx| dialog.set_place(place, cx));
+        self.schedule_draft_save(cx);
+        cx.notify();
     }
 
     /// Uploads the tray file `id` again under the name the user gave it.
@@ -5552,6 +5906,7 @@ impl ChannelView {
     /// outbox). Blank text and text over the limit stay in the composer.
     fn send(&mut self, text: SharedString, window: &mut Window, cx: &mut Context<Self>) {
         self.remind_send = self.remind_next.take();
+        self.also_send = self.also_next.take();
         crate::composer_history::record(&text, cx);
         self.sent.reset();
         if self.run_slash(&text, window, cx) {
@@ -5658,6 +6013,40 @@ impl ChannelView {
         })
     }
 
+    /// Whether this channel's previews start collapsed (#1718).
+    fn previews_collapsed_here(&self, cx: &App) -> bool {
+        self.model.as_ref().is_some_and(|model| {
+            SettingsStore::try_global(cx).is_some_and(|store| {
+                store
+                    .read(cx)
+                    .get()
+                    .previews_collapsed_in
+                    .iter()
+                    .any(|id| *id == *model.id)
+            })
+        })
+    }
+
+    /// "Collapse previews here" (#1718): this channel's link previews
+    /// start collapsed, or follow the account's default again. The
+    /// settings change remeasures every row.
+    fn toggle_previews_here(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.model.as_ref().map(|model| model.id.to_string()) else {
+            return;
+        };
+        let collapse = !self.previews_collapsed_here(cx);
+        SettingsStore::global(cx).update(cx, |store, cx| {
+            store.update(cx, |settings| {
+                settings.previews_collapsed_in.retain(|other| *other != id);
+                if collapse {
+                    settings.previews_collapsed_in.push(id.clone());
+                }
+            })
+        });
+        self.rebuild_header_menu(cx);
+        cx.notify();
+    }
+
     /// How many loaded posts hiding bot and integration posts leaves out.
     fn integration_posts(&self) -> usize {
         self.model.as_ref().map_or(0, |model| {
@@ -5669,30 +6058,125 @@ impl ChannelView {
         })
     }
 
-    /// "Hide bot and integration posts here" (#1678): takes them out of
-    /// the transcript, or puts them back, keeping the rows around.
-    fn toggle_integrations(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        let Some(id) = self.model.as_ref().map(|model| model.id.to_string()) else {
-            return;
-        };
-        let hide = !self.integrations_hidden(cx);
-        SettingsStore::global(cx).update(cx, |store, cx| {
-            store.update(cx, |settings| {
-                settings.integrations_hidden.retain(|other| *other != id);
-                if hide {
-                    settings.integrations_hidden.push(id.clone());
-                }
-            })
-        });
+    /// Shapes the freshly built rows for `model`: hidden rows out, runs of
+    /// bot posts folded.
+    fn shape_rows(&mut self, model: &ChannelModel, hidden: Hidden) {
+        shape(
+            Rc::make_mut(&mut self.rows),
+            &model.posts,
+            hidden,
+            &self.unfolded,
+        );
+    }
+
+    /// Opens the folded run starting at post `first` (#1724).
+    fn unfold(&mut self, first: SharedString, cx: &mut Context<Self>) {
         let Some(model) = self.model.clone() else {
             return;
         };
-        let before = model.row_keys(&self.rows);
-        let mut rows = model.rows();
-        if hide {
-            drop_integration_rows(&mut rows, &model.posts);
+        if !self.unfolded.insert(first) {
+            return;
         }
-        self.rows = Rc::new(rows);
+        let before = model.row_keys(&self.rows);
+        self.rows = Rc::new(model.rows());
+        let hidden = self.hidden(cx);
+        self.shape_rows(&model, hidden);
+        let (range, count) = changed_rows(&before, &model.row_keys(&self.rows));
+        let total = self.rows.len();
+        self.selection = None;
+        self.refresh_mention_hops();
+        self.list.update(cx, |list, cx| {
+            let after = range.start + count;
+            if list.splice(range, count, cx) {
+                // The post after the fold joins its group again.
+                list.remeasure_items(after..(after + 1).min(total), cx);
+            } else {
+                list.reset(total, cx);
+            }
+        });
+        cx.notify();
+    }
+
+    /// What the user hid in this channel (#1678, #1722).
+    fn hidden(&self, cx: &App) -> Hidden {
+        Hidden {
+            integrations: self.integrations_hidden(cx),
+            activity: self.activity_hidden(cx),
+            changes: self.changes_hidden(cx),
+        }
+    }
+
+    /// Whether the user hid header, purpose and name change notes here
+    /// (#1758).
+    fn changes_hidden(&self, cx: &App) -> bool {
+        self.model.as_ref().is_some_and(|model| {
+            SettingsStore::try_global(cx).is_some_and(|store| {
+                store
+                    .read(cx)
+                    .get()
+                    .changes_hidden
+                    .iter()
+                    .any(|id| *id == *model.id)
+            })
+        })
+    }
+
+    /// "Hide header and purpose changes here" (#1758), as with join and
+    /// leave messages.
+    fn toggle_changes(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        self.toggle_hidden(|settings| &mut settings.changes_hidden, cx);
+    }
+
+    /// Whether the user hid join and leave messages here (#1722).
+    fn activity_hidden(&self, cx: &App) -> bool {
+        self.model.as_ref().is_some_and(|model| {
+            SettingsStore::try_global(cx).is_some_and(|store| {
+                store
+                    .read(cx)
+                    .get()
+                    .activity_hidden
+                    .iter()
+                    .any(|id| *id == *model.id)
+            })
+        })
+    }
+
+    /// "Hide bot and integration posts here" (#1678): takes them out of
+    /// the transcript, or puts them back, keeping the rows around.
+    fn toggle_integrations(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        self.toggle_hidden(|settings| &mut settings.integrations_hidden, cx);
+    }
+
+    /// "Hide join and leave messages here" (#1722), as with integrations.
+    fn toggle_activity(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        self.toggle_hidden(|settings| &mut settings.activity_hidden, cx);
+    }
+
+    /// Adds this channel to the list `list` picks out of the settings, or
+    /// takes it out, then rebuilds the rows with what is hidden now.
+    fn toggle_hidden(
+        &mut self,
+        list: impl Fn(&mut crate::settings::Settings) -> &mut Vec<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(model) = self.model.clone() else {
+            return;
+        };
+        let id = model.id.to_string();
+        SettingsStore::global(cx).update(cx, |store, cx| {
+            store.update(cx, |settings| {
+                let list = list(settings);
+                let hide = !list.contains(&id);
+                list.retain(|other| *other != id);
+                if hide {
+                    list.push(id.clone());
+                }
+            })
+        });
+        let before = model.row_keys(&self.rows);
+        self.rows = Rc::new(model.rows());
+        let hidden = self.hidden(cx);
+        self.shape_rows(&model, hidden);
         let (range, count) = changed_rows(&before, &model.row_keys(&self.rows));
         let total = self.rows.len();
         self.selection = None;
@@ -5704,6 +6188,29 @@ impl ChannelView {
         });
         self.rebuild_header_menu(cx);
         cx.notify();
+    }
+
+    /// "Tell me about the next message here" (#1768): on or off for this
+    /// channel, until that message comes.
+    fn toggle_next_message(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.model.as_ref().map(|model| model.id.clone()) else {
+            return;
+        };
+        let mut watched = cx
+            .try_global::<NextMessage>()
+            .map(|next| next.0.clone())
+            .unwrap_or_default();
+        let on = !watched.remove(&id);
+        if on {
+            watched.insert(id);
+        }
+        cx.set_global(NextMessage(watched));
+        self.rebuild_header_menu(cx);
+        cx.emit(ChannelEvent::Notice(if on {
+            t!("chan-next-message-on")
+        } else {
+            t!("chan-next-message-off")
+        }));
     }
 
     /// "Ask before I send here" (#1669): turns the question on or off
@@ -5874,14 +6381,25 @@ impl ChannelView {
         self.draft_len = 0;
         let unfurl = self.link.sent(&body);
         self._link_task = None;
+        let file_ids_empty = file_ids.is_empty();
         cx.emit(ChannelEvent::Send {
-            text: body,
+            text: body.clone(),
             files: file_ids,
             unfurl,
             priority,
             burn,
             remind: self.remind_send.take(),
         });
+        if let Some((channel, name)) = self.also_send.take()
+            && !burn
+        {
+            cx.emit(ChannelEvent::AlsoSend {
+                channel,
+                name,
+                text: body.clone(),
+                files: !file_ids_empty,
+            });
+        }
     }
 
     fn retry(&mut self, id: SharedString, cx: &mut Context<Self>) {
@@ -6294,6 +6812,7 @@ impl ChannelView {
                         count: 1,
                         mine: true,
                         users: vec![],
+                        usernames: vec![],
                     });
                 }
             },
@@ -6309,11 +6828,19 @@ impl ChannelView {
     fn collapse_preview(&mut self, id: SharedString, collapsed: bool, cx: &mut Context<Self>) {
         // Remembered across restarts, against the account's default (#187).
         let store = SettingsStore::global(cx);
-        if store.read(cx).get().previews_collapsed(&id) == collapsed {
+        let channel = self.model.as_ref().map(|model| model.id.to_string());
+        if store
+            .read(cx)
+            .get()
+            .previews_collapsed(&id, channel.as_deref())
+            == collapsed
+        {
             return;
         }
         store.update(cx, |store, cx| {
-            store.update(cx, |settings| settings.choose_previews(&id, collapsed))
+            store.update(cx, |settings| {
+                settings.choose_previews(&id, channel.as_deref(), collapsed)
+            })
         });
         let posts = self.model.as_ref().map(|model| &model.posts);
         let row = self.rows.iter().position(|row| {
@@ -6662,6 +7189,21 @@ impl ChannelView {
 
     /// Opens the shared menu at the pointer with `items`.
     /// "Send and remind me if no reply", and when (#1601).
+    /// Sends the composer's message here and, once its checks pass, to
+    /// `channel` too (#1737).
+    pub fn send_also(
+        &mut self,
+        channel: SharedString,
+        name: SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.also_next = Some((channel, name));
+        let text = self.composer.read(cx).value(cx);
+        self.send(text, window, cx);
+        self.also_next = None;
+    }
+
     pub(super) fn send_and_remind_items(
         &self,
         heading: bool,
@@ -6709,6 +7251,30 @@ impl ChannelView {
             PostMenu::More => Self::more_items_for(&post, self.away, delete_others, cx),
             PostMenu::Context => Self::context_items_for(&post, self.away, delete_others, cx),
         };
+        // Right after "Reply in thread" (#1727).
+        if matches!(menu, PostMenu::Context)
+            && post.status == PostStatus::Sent
+            && let Some(model) = self.model.as_ref()
+        {
+            let place = crate::saved_replies::Place {
+                channel: model.id.to_string(),
+                channel_name: model.name.to_string(),
+                person: (!post.mine).then(|| post.author.to_string()),
+            };
+            let root = post.thread_root();
+            let view = cx.entity().downgrade();
+            if let Some(item) = crate::saved_replies::reply_with_menu(
+                &place,
+                move |text, _, cx| {
+                    let root = root.clone();
+                    view.update(cx, |_, cx| cx.emit(ChannelEvent::ReplyWith { root, text }))
+                        .ok();
+                },
+                cx,
+            ) {
+                items.insert(1.min(items.len()), item);
+            }
+        }
         if let Some((query, shown)) = selection_search(&self.menu_selection) {
             items.insert(
                 0,
@@ -6823,6 +7389,18 @@ impl ChannelView {
                 }),
             ));
         }
+        // Not on the web, which has no save dialog (#1755).
+        #[cfg(not(target_family = "wasm"))]
+        if let Some((language, code)) = matty_markdown::code_blocks(&post.body).into_iter().next() {
+            let more = matty_markdown::code_blocks(&post.body).len() > 1;
+            copy_items.push(act(
+                "save-code",
+                t!("chan-save-code"),
+                Box::new(move |_, _, cx| {
+                    save_code_file(language.as_deref(), code.clone(), more, cx)
+                }),
+            ));
+        }
         // A post the server has not taken yet has a local placeholder id.
         if post.status == PostStatus::Sent {
             let id = post.id.clone();
@@ -6910,6 +7488,18 @@ impl ChannelView {
                 "reply-privately",
                 t!("chan-reply-privately"),
                 Box::new(move |this, window, cx| this.reply_privately(&id, window, cx)),
+            ));
+        }
+        if let Some((mentions, partial)) = reactor_mentions(&post.reactions) {
+            items.push(act(
+                "mention-reactors",
+                t!("chan-mention-reactors"),
+                Box::new(move |this, window, cx| {
+                    this.insert_text(format!("{mentions} "), window, cx);
+                    if partial {
+                        cx.emit(ChannelEvent::Notice(t!("chan-mention-reactors-partial")));
+                    }
+                }),
             ));
         }
         let follow_label = match (&post.replies, post.follow_message) {
@@ -7075,6 +7665,36 @@ impl ChannelView {
                 t!("chan-edit"),
                 Box::new(move |this, window, cx| this.start_edit(edit_id.clone(), window, cx)),
             ));
+        }
+        if Self::can_tick(post, cx) {
+            let tick_id = id.clone();
+            items.push(act(
+                "tick-tasks",
+                t!("chan-tick-tasks"),
+                Box::new(move |this, window, cx| this.start_ticking(tick_id.clone(), window, cx)),
+            ));
+        }
+        if post.kind == PostKind::Regular
+            && let Some(list) = tick_tasks::unfinished(&post.body)
+        {
+            let copied = list.clone();
+            items.push(act(
+                "copy-unfinished",
+                t!("chan-copy-unfinished"),
+                Box::new(move |_, _, cx| {
+                    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(copied.clone()));
+                    cx.emit(ChannelEvent::Notice(t!("chan-copy-unfinished-done")));
+                }),
+            ));
+            if post.mine {
+                items.push(act(
+                    "new-list-unfinished",
+                    t!("chan-new-list-unfinished"),
+                    Box::new(move |this, window, cx| {
+                        this.put_back(&format!("{list}\n"), window, cx)
+                    }),
+                ));
+            }
         }
         items.extend(copy_items);
         if quotable(post) {
@@ -7291,7 +7911,7 @@ impl ChannelView {
     }
 
     /// Under a heading naming what kind of place this is.
-    pub fn commands(&self) -> (SharedString, Vec<ChannelCommand>) {
+    pub fn commands(&mut self, cx: &mut Context<Self>) -> (SharedString, Vec<ChannelCommand>) {
         let channel = self
             .model
             .as_ref()
@@ -7301,7 +7921,52 @@ impl ChannelView {
         } else {
             t!("palette-group-conversation")
         };
-        (group, self.commands.clone())
+        let mut commands = self.commands.clone();
+        // The channel's latest meeting link, one command away (#1706).
+        let meeting = self.model.as_ref().and_then(|model| {
+            model
+                .posts
+                .iter()
+                .rev()
+                .filter(|post| post.status == PostStatus::Sent && post.burn.is_none())
+                .find_map(|post| crate::meetings::in_message(&post.body))
+        });
+        if let Some((provider, url)) = meeting {
+            let view = cx.weak_entity();
+            commands.insert(
+                0,
+                ChannelCommand {
+                    id: "channel.join-meeting".into(),
+                    label: t!("meeting-join-here", provider = provider.name()),
+                    run: Rc::new(move |_, cx| {
+                        let url = url.clone();
+                        view.update(cx, |_, cx| cx.emit(ChannelEvent::OpenLink(url)))
+                            .ok();
+                    }),
+                },
+            );
+        }
+        // Lines on the clipboard can go in as a list (#1726).
+        let lines = cx
+            .read_from_clipboard()
+            .and_then(|item| item.text())
+            .map_or(0, |text| {
+                text.lines().filter(|line| !line.trim().is_empty()).count()
+            });
+        if lines > 1 {
+            let composer = self.composer.downgrade();
+            commands.push(ChannelCommand {
+                id: "channel.paste-list".into(),
+                label: t!("chan-paste-list", count = lines),
+                run: Rc::new(move |window, cx| {
+                    if let Some(composer) = composer.upgrade() {
+                        composer.update(cx, |composer, cx| composer.focus(window, cx));
+                        format_bar::paste_list(&composer, window, cx);
+                    }
+                }),
+            });
+        }
+        (group, commands)
     }
 
     /// Move to: the categories the channel may join, then a new one, as
@@ -7582,9 +8247,19 @@ impl ChannelView {
                 ChannelEvent::SearchMineHere,
             ));
             items.push(emit(
+                "channel.menu.search-mentions-here",
+                t!("chan-search-mentions-here"),
+                ChannelEvent::SearchMentionsHere,
+            ));
+            items.push(emit(
                 "channel.menu.threads-here",
                 t!("chan-threads-here"),
                 ChannelEvent::ThreadsHere,
+            ));
+            items.push(emit(
+                "channel.menu.saved-here",
+                t!("chan-saved-here"),
+                ChannelEvent::SavedHere,
             ));
         }
         // As in Mattermost, right after the first block.
@@ -7597,6 +8272,15 @@ impl ChannelView {
                 on_view(Self::open_notifications),
             ),
             listed(
+                "channel.menu.next-message",
+                if model.is_some_and(|model| watching_next(&model.id, cx)) {
+                    t!("chan-menu-next-message-off")
+                } else {
+                    t!("chan-menu-next-message")
+                },
+                on_view(Self::toggle_next_message),
+            ),
+            listed(
                 "channel.menu.guard",
                 if self.guarded(cx) {
                     t!("chan-menu-guard-off")
@@ -7604,6 +8288,15 @@ impl ChannelView {
                     t!("chan-menu-guard-on")
                 },
                 on_view(Self::toggle_guard),
+            ),
+            listed(
+                "channel.menu.collapse-previews",
+                if self.previews_collapsed_here(cx) {
+                    t!("chan-menu-previews-expand")
+                } else {
+                    t!("chan-menu-previews-collapse")
+                },
+                on_view(Self::toggle_previews_here),
             ),
             listed(
                 "channel.menu.integrations",
@@ -7617,8 +8310,31 @@ impl ChannelView {
                 },
                 on_view(Self::toggle_integrations),
             ),
-            MenuItem::separator(),
         ]);
+        // Only while the account shows them at all (#1722).
+        if SettingsStore::try_global(cx).is_some_and(|store| store.read(cx).get().join_leave) {
+            items.push(listed(
+                "channel.menu.activity",
+                if self.activity_hidden(cx) {
+                    t!("chan-menu-activity-show")
+                } else {
+                    t!("chan-menu-activity-hide")
+                },
+                on_view(Self::toggle_activity),
+            ));
+        }
+        if is_channel {
+            items.push(listed(
+                "channel.menu.changes",
+                if self.changes_hidden(cx) {
+                    t!("chan-menu-changes-show")
+                } else {
+                    t!("chan-menu-changes-hide")
+                },
+                on_view(Self::toggle_changes),
+            ));
+        }
+        items.extend([MenuItem::separator()]);
         // Anyone in a conversation may set its header.
         if !is_channel || rights.edit {
             items.push(edit(
@@ -8792,17 +9508,42 @@ impl ChannelView {
                 trigger.text_color(name_color(&post.author_id, dark))
             })
             .child(name.clone());
+        // Job titles beside names (#1705), when asked for: people only.
+        let position = profile
+            .position
+            .clone()
+            .filter(|position| !position.trim().is_empty())
+            .filter(|_| tag != Some(crate::profile::AuthorTag::Bot))
+            .filter(|_| SettingsStore::global(cx).read(cx).get().show_positions);
+        let note = crate::profile::note_mark(&profile.user_id, cx);
         let popover = Self::profile_popover(id, "author", name, trigger, profile, card, cx);
         let status = post_row::author_status("post", post, cx);
-        if tag.is_none() && status.is_none() && post.ai_generated.is_none() {
+        if tag.is_none()
+            && status.is_none()
+            && post.ai_generated.is_none()
+            && position.is_none()
+            && note.is_none()
+        {
             return Some(popover);
         }
+        let theme = UiTheme::read(cx).clone();
+        let position = position.map(|position| {
+            div()
+                .min_w_0()
+                .max_w(scaled(&theme, 220.))
+                .truncate()
+                .type_style(style::META, &theme)
+                .text_color(theme.colors.muted_foreground)
+                .child(position)
+        });
         Some(
             div()
                 .flex()
                 .items_center()
                 .gap(UiTheme::read(cx).space(1.5))
                 .child(popover)
+                .children(note)
+                .children(position)
                 .children(status)
                 .children(tag.map(|tag| crate::profile::author_tag(tag, cx)))
                 .children(
@@ -9261,6 +10002,66 @@ impl ChannelView {
     /// one line per event with the people in it set in the body color and
     /// the rest muted. The time shows in the gutter on hover, like a
     /// continuation, and there are no actions.
+    /// A folded run of bot and integration posts (#1724): who posted
+    /// them, and Show.
+    fn fold_row(posts: &[Post], cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let theme = UiTheme::read(cx).clone();
+        let mut names: Vec<&SharedString> = Vec::new();
+        for post in posts {
+            if !names.contains(&&post.author) {
+                names.push(&post.author);
+            }
+        }
+        let first = names
+            .first()
+            .map(|name| name.to_string())
+            .unwrap_or_default();
+        let label = t!(
+            "chan-fold",
+            count = posts.len(),
+            name = first,
+            others = names.len().saturating_sub(1)
+        );
+        let id = posts
+            .first()
+            .map(|post| post.id.clone())
+            .unwrap_or_default();
+        let slot = scaled(&theme, metrics::ROW_SLOT);
+        let open =
+            cx.listener(move |this, _: &gpui_kit::ClickEvent, _, cx| this.unfold(id.clone(), cx));
+        div()
+            .px(scaled(&theme, metrics::GUTTER))
+            .py(theme.space(1.))
+            .flex()
+            .items_center()
+            .gap(theme.space(2.))
+            .child(
+                div().flex_shrink_0().w(slot).flex().justify_center().child(
+                    lucide(LucideIcon::Bot)
+                        .size(scaled(&theme, metrics::ICON_SMALL))
+                        .text_color(theme.colors.muted_foreground),
+                ),
+            )
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .type_style(style::META, &theme)
+                    .text_color(theme.colors.muted_foreground)
+                    .child(label.clone()),
+            )
+            .child(
+                Button::new(gpui_kit::ElementId::Name(
+                    format!("fold.{}", posts.first().map_or("", |post| post.id.as_ref())).into(),
+                ))
+                .variant(ButtonVariant::Ghost)
+                .size(ButtonSize::Xs)
+                .label(t!("chan-fold-show"))
+                .aria_label(t!("chan-fold-show-label", what = label.to_string()))
+                .on_click(open),
+            )
+    }
+
     fn system_row(post: &Post, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
         let time: SharedString = ClockFormat::current(cx).format(post.time).into();
@@ -9590,8 +10391,27 @@ impl ChannelView {
                         let post = &channel.posts[*post];
                         view.update(cx, |_, cx| Self::system_row(post, cx).into_any_element())
                     }
+                    Some(Row::Fold { first, last }) => {
+                        let posts = channel.posts.get(*first..=*last).unwrap_or_default();
+                        view.update(cx, |_, cx| Self::fold_row(posts, cx).into_any_element())
+                    }
                     Some(Row::Post(post)) => {
                         let post = &channel.posts[*post];
+                        // The post after a fold heads its own group (#1724).
+                        let unfolded;
+                        let post = if post.continues
+                            && matches!(
+                                index.checked_sub(1).and_then(|at| rows.get(at)),
+                                Some(Row::Fold { .. })
+                            ) {
+                            unfolded = Post {
+                                continues: false,
+                                ..post.clone()
+                            };
+                            &unfolded
+                        } else {
+                            post
+                        };
                         // A webhook posts under its own name; its card
                         // names the person who made it.
                         let profile = if post.webhook.is_some() {
@@ -9618,10 +10438,11 @@ impl ChannelView {
                                 });
                             let highlight = this.row_highlight(index, post);
                             let away = this.away;
-                            let previews_collapsed = SettingsStore::global(cx)
-                                .read(cx)
-                                .get()
-                                .previews_collapsed(&post.id);
+                            let previews_collapsed =
+                                SettingsStore::global(cx).read(cx).get().previews_collapsed(
+                                    &post.id,
+                                    this.model.as_ref().map(|model| model.id.as_ref()),
+                                );
                             let row = Self::post_row(
                                 post,
                                 profile,
@@ -9989,6 +10810,7 @@ impl ChannelView {
             .children(self.scheduled_hint(cx))
             .children(self.held_hint(cx))
             .children(self.old_draft_hint(cx))
+            .children(self.note_hint(cx))
             .children(self.reach_hint(cx))
             .children(self.time_hint(cx))
             .children(self.priority_tag(cx))
@@ -10179,10 +11001,9 @@ impl ChannelView {
                                                 }
                                                 let mut items =
                                                     this.send_and_remind_items(true, cx);
-                                                if let Some(item) = this.send_online_item(cx) {
-                                                    items.push(MenuItem::separator());
-                                                    items.push(item);
-                                                }
+                                                items.push(MenuItem::separator());
+                                                items.extend(this.also_send_item(cx));
+                                                items.extend(this.send_online_item(cx));
                                                 this.open_menu(items, event.position, window, cx);
                                             },
                                         ),
@@ -10514,8 +11335,19 @@ impl Render for ChannelView {
                     .child(self.file_rename.clone());
                 crate::ui::dialog::dialog("file-rename", &handle, popup, window, cx)
             })
+            .child({
+                let handle = self.reply_editor.read(cx).handle().clone();
+                let popup = dialog_popup(
+                    "saved-replies.editor.popup",
+                    t!("saved-replies-edit-title"),
+                    cx,
+                )
+                .child(self.reply_editor.clone());
+                crate::ui::dialog::dialog("saved-replies.editor", &handle, popup, window, cx)
+            })
             .child(self.persistent_dialog(window, cx))
             .child(self.archive_dialog(window, cx))
+            .child(self.tick_dialog(window, cx))
             .child(self.convert_dialog(window, cx))
             .child(self.lightbox(window, cx))
             .child(self.schedule_dialog.clone())
@@ -11217,16 +12049,24 @@ fn people_suggestions<'a>(
             .split(|c: char| c.is_whitespace() || matches!(c, '.' | '-' | '_'))
             .any(|word| word.starts_with(query))
     };
-    let (by_username, by_name): (Vec<_>, Vec<_>) = profiles
+    let by_name_or_username = |profile: &&UserProfile| {
+        profile.username.to_lowercase().starts_with(query)
+            || starts_a_word(&profile.display_name)
+            || profile.full_name.as_deref().is_some_and(starts_a_word)
+    };
+    // A job title finds people too (#1745), after every name match.
+    let (named, titled): (Vec<_>, Vec<_>) = profiles
         .filter(|profile| {
-            profile.username.to_lowercase().starts_with(query)
-                || starts_a_word(&profile.display_name)
-                || profile.full_name.as_deref().is_some_and(starts_a_word)
+            by_name_or_username(profile) || profile.position.as_deref().is_some_and(starts_a_word)
         })
+        .partition(by_name_or_username);
+    let (by_username, by_name): (Vec<_>, Vec<_>) = named
+        .into_iter()
         .partition(|profile| profile.username.to_lowercase().starts_with(query));
     by_username
         .into_iter()
         .chain(by_name)
+        .chain(titled)
         .take(limit)
         .map(|profile| {
             let suggestion = ComposerSuggestion::new(
@@ -11238,6 +12078,22 @@ fn people_suggestions<'a>(
             } else {
                 // Names show as usernames: the full name says who it is.
                 profile.full_name.clone()
+            };
+            // Their job title after who they are (#1745), cut short so
+            // the rest fits.
+            let who = match (who, profile.position.as_deref().map(str::trim)) {
+                (who, Some(title)) if !title.is_empty() => {
+                    let title: String = if title.chars().count() > 32 {
+                        format!("{}…", title.chars().take(31).collect::<String>())
+                    } else {
+                        title.to_string()
+                    };
+                    Some(match who {
+                        Some(who) => SharedString::from(format!("{who} · {title}")),
+                        None => SharedString::from(title),
+                    })
+                }
+                (who, _) => who,
             };
             let away = clock.and_then(|clock| availability(profile, clock));
             match (who, away) {
@@ -11354,6 +12210,12 @@ pub(crate) fn put_back_into(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn counts_a_checklists_ticked_tasks() {
+        let body = "Release:\n- [x] Bump\n- [ ] Tag\n  * [X] nested\n1. [ ] numbered\n```\n- [x] code\n```\n- [link](x)\n- [ ]not a task";
+        assert_eq!(task_progress(body), Some((2, 4)));
+        assert_eq!(task_progress("no tasks [ ] here"), None);
+    }
 
     #[test]
     fn checklist_ticks_done_and_keeps_notes() {
@@ -11858,6 +12720,34 @@ mod tests {
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].description, Some("Ada Lovelace".into()));
 
+        // A job title shows, and finds people after the name matches
+        // (#1745).
+        let designer = UserProfile {
+            username: "grace".into(),
+            display_name: "grace".into(),
+            position: Some("Product designer".into()),
+            ..named.clone()
+        };
+        let products = UserProfile {
+            username: "product.bot".into(),
+            display_name: "product.bot".into(),
+            position: None,
+            full_name: None,
+            ..named.clone()
+        };
+        let found = people_suggestions([&designer, &products].into_iter(), "prod", 8, None);
+        assert_eq!(
+            found
+                .iter()
+                .map(|found| found.value.to_string())
+                .collect::<Vec<_>>(),
+            ["@product.bot", "@grace"]
+        );
+        assert_eq!(
+            found[1].description,
+            Some("Ada Lovelace · Product designer".into())
+        );
+
         // It says when the person will not see a ping (#1516).
         // 23:40 in Kolkata is 18:10 UTC.
         let clock = SuggestClock {
@@ -11903,6 +12793,32 @@ mod tests {
     }
 
     #[test]
+    fn reactors_are_mentioned_once_each() {
+        let reaction = |count, mine, usernames: &[&str]| PostReaction {
+            emoji: "👍".into(),
+            count,
+            mine,
+            users: vec![],
+            usernames: usernames
+                .iter()
+                .map(|u| SharedString::from(u.to_string()))
+                .collect(),
+        };
+        assert_eq!(
+            reactor_mentions(&[
+                reaction(3, true, &["ana", "raj"]),
+                reaction(1, false, &["ana"])
+            ]),
+            Some(("@ana @raj".to_string(), false))
+        );
+        assert_eq!(
+            reactor_mentions(&[reaction(3, false, &["ana"])]),
+            Some(("@ana".to_string(), true))
+        );
+        assert_eq!(reactor_mentions(&[reaction(1, true, &[])]), None);
+    }
+
+    #[test]
     fn reaction_summaries_read_like_a_sentence() {
         let reaction = |count, mine, users: &[&str]| PostReaction {
             emoji: "👍".into(),
@@ -11912,6 +12828,7 @@ mod tests {
                 .iter()
                 .map(|u| SharedString::from(u.to_string()))
                 .collect(),
+            usernames: vec![],
         };
         assert_eq!(reaction(1, true, &[]).summary(), "You reacted with :+1:");
         assert_eq!(
@@ -12035,7 +12952,15 @@ mod tests {
             Row::Post(4),
             Row::Newer,
         ];
-        drop_integration_rows(&mut rows, &posts);
+        drop_hidden_rows(
+            &mut rows,
+            &posts,
+            Hidden {
+                integrations: true,
+                activity: false,
+                changes: false,
+            },
+        );
         assert_eq!(
             rows,
             vec![
@@ -12043,10 +12968,109 @@ mod tests {
                 Row::Day("Tuesday".into()),
                 Row::Post(1),
                 Row::Post(3),
-                Row::Day("Today".into()),
                 Row::Newer,
             ]
         );
+    }
+
+    #[test]
+    fn runs_of_four_bot_posts_fold_but_their_newest_stays() {
+        let bot = |id: &str| Post {
+            tag: Some(crate::profile::AuthorTag::Bot),
+            ..post(id, "Today")
+        };
+        let posts = vec![
+            bot("b0"),
+            bot("b1"),
+            bot("b2"),
+            bot("b3"),
+            post("p4", "Today"),
+            bot("b5"),
+            bot("b6"),
+            bot("b7"),
+            post("p8", "Today"),
+        ];
+        let rows: Vec<Row> = std::iter::once(Row::Day("Today".into()))
+            .chain((0..posts.len()).map(Row::Post))
+            .collect();
+        let mut folded = rows.clone();
+        fold_rows(&mut folded, &posts, &HashSet::new());
+        assert_eq!(
+            folded,
+            vec![
+                Row::Day("Today".into()),
+                Row::Fold { first: 0, last: 2 },
+                Row::Post(3),
+                Row::Post(4),
+                Row::Post(5),
+                Row::Post(6),
+                Row::Post(7),
+                Row::Post(8),
+            ]
+        );
+        let mut opened = rows.clone();
+        fold_rows(
+            &mut opened,
+            &posts,
+            &HashSet::from([SharedString::from("b0")]),
+        );
+        assert_eq!(opened, rows);
+    }
+
+    #[test]
+    fn hiding_join_and_leave_keeps_other_system_lines() {
+        let system = |id: &str, activity: bool| Post {
+            kind: PostKind::System {
+                activity,
+                change: false,
+            },
+            ..post(id, "Today")
+        };
+        let posts = vec![
+            system("joined", true),
+            system("header", false),
+            post("p1", "Today"),
+        ];
+        let mut rows = vec![
+            Row::Day("Today".into()),
+            Row::System(0),
+            Row::System(1),
+            Row::Post(2),
+        ];
+        drop_hidden_rows(
+            &mut rows,
+            &posts,
+            Hidden {
+                integrations: false,
+                activity: true,
+                changes: false,
+            },
+        );
+        assert_eq!(
+            rows,
+            vec![Row::Day("Today".into()), Row::System(1), Row::Post(2)]
+        );
+        // Someone else's header change goes with "changes" (#1758).
+        let posts = vec![
+            system("joined", true),
+            Post {
+                kind: PostKind::System {
+                    activity: false,
+                    change: true,
+                },
+                ..post("header", "Today")
+            },
+        ];
+        let mut rows = vec![Row::Day("Today".into()), Row::System(0), Row::System(1)];
+        drop_hidden_rows(
+            &mut rows,
+            &posts,
+            Hidden {
+                changes: true,
+                ..Hidden::default()
+            },
+        );
+        assert_eq!(rows, vec![Row::Day("Today".into()), Row::System(0)]);
     }
 
     fn post(id: &str, day: &str) -> Post {
@@ -12100,7 +13124,10 @@ mod tests {
         assert!(deletable(&theirs, false, true));
         // Not a system row, and not someone else's post still sending.
         let system = Post {
-            kind: PostKind::System { activity: false },
+            kind: PostKind::System {
+                activity: false,
+                change: false,
+            },
             ..post("p3", "Today")
         };
         assert!(!deletable(&system, false, true));
@@ -12608,7 +13635,10 @@ mod tests {
             posts: vec![
                 post("p1", "Today"),
                 Post {
-                    kind: PostKind::System { activity: true },
+                    kind: PostKind::System {
+                        activity: true,
+                        change: false,
+                    },
                     ..post("p2", "Today")
                 },
             ],
@@ -12869,7 +13899,10 @@ mod tests {
     #[test]
     fn system_posts_get_their_own_rows_and_no_replies() {
         let system = |id: &str| Post {
-            kind: PostKind::System { activity: true },
+            kind: PostKind::System {
+                activity: true,
+                change: false,
+            },
             author: SharedString::default(),
             ..post(id, "Today")
         };

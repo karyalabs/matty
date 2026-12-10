@@ -157,6 +157,30 @@ pub fn ai_mark(tooltip: SharedString, cx: &App) -> gpui_kit::AnyElement {
         .into_any_element()
 }
 
+/// The mark beside a person's name when the user keeps a private note
+/// about them (#1717): hovered, it shows the note. `None` without a
+/// note, and while sharing the screen, which [`crate::user_notes::note`]
+/// already hides.
+pub fn note_mark(user_id: &str, cx: &App) -> Option<gpui_kit::AnyElement> {
+    use crate::ui::tooltip::AnchoredTooltip as _;
+    let note = crate::user_notes::note(user_id, cx).filter(|note| !note.trim().is_empty())?;
+    let theme = UiTheme::read(cx);
+    let tip = t!("profile-note-mark", note = note);
+    Some(
+        div()
+            .id("author.note")
+            .flex_shrink_0()
+            .flex()
+            .child(
+                lucide(LucideIcon::StickyNote)
+                    .size(scaled(theme, metrics::ICON_SMALL))
+                    .text_color(theme.colors.muted_foreground),
+            )
+            .anchored_tooltip(move |_, cx| crate::ui::tooltip::text_tooltip(tip.clone(), cx))
+            .into_any_element(),
+    )
+}
+
 fn tag_chip(label: SharedString, cx: &App) -> gpui_kit::Div {
     let theme = UiTheme::read(cx);
     div()
@@ -250,6 +274,25 @@ pub fn local_times(people: &[UserProfile], at: jiff::Timestamp) -> Vec<LocalTime
         b.people.cmp(&a.people).then(a_offset.cmp(b_offset))
     });
     by_offset.into_iter().map(|(_, time)| time).collect()
+}
+
+/// `zone`'s clock at `at` when it differs from `viewer`'s (#1713):
+/// minutes since midnight there, and whether it is night there; `None`
+/// for the viewer's own offset or an unknown zone.
+pub fn clock_elsewhere(
+    zone: &str,
+    viewer: &jiff::tz::TimeZone,
+    at: jiff::Timestamp,
+) -> Option<(u16, bool)> {
+    let zone = jiff::tz::TimeZone::get(zone).ok()?;
+    if zone.to_offset(at) == viewer.to_offset(at) {
+        return None;
+    }
+    let there = at.to_zoned(zone);
+    Some((
+        there.hour() as u16 * 60 + there.minute() as u16,
+        crate::channel::late_hour(there.hour()),
+    ))
 }
 
 /// The zone this device is set to, by its IANA name.
@@ -981,7 +1024,135 @@ fn vip_switch(id: &SharedString, user_id: &SharedString, cx: &App) -> impl IntoE
         LucideIcon::Star,
         t!("profile-vip"),
         crate::vip::is_vip(&user_id, cx),
-        move |vip, cx| crate::vip::set(&user_id, vip, cx),
+        move |vip, cx| {
+            if vip {
+                set_quiet(&user_id, false, cx);
+            }
+            crate::vip::set(&user_id, vip, cx)
+        },
+        cx,
+    )
+}
+
+/// The user's mention lists (#1761), each a chip pressed when `username`
+/// is on it: a click adds or takes them off. `None` without lists.
+fn mention_lists_row(
+    id: &SharedString,
+    username: &SharedString,
+    cx: &App,
+) -> Option<gpui_kit::Div> {
+    let username = username.trim().to_lowercase();
+    if username.is_empty() {
+        return None;
+    }
+    let lists = crate::settings::SettingsStore::try_global(cx)?
+        .read(cx)
+        .get()
+        .mention_lists
+        .clone();
+    if lists.is_empty() {
+        return None;
+    }
+    let theme = UiTheme::read(cx).clone();
+    Some(
+        div()
+            .flex()
+            .flex_col()
+            .gap(theme.space(1.5))
+            .child(
+                div()
+                    .type_style(style::META, &theme)
+                    .text_color(theme.colors.muted_foreground)
+                    .child(t!("profile-mention-lists")),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(theme.space(1.))
+                    .children(lists.into_iter().map(|list| {
+                        let on = list.people.contains(&username);
+                        let full =
+                            !on && list.people.len() >= crate::settings::MENTION_LIST_PEOPLE_MAX;
+                        let (name, username) = (list.name.clone(), username.clone());
+                        crate::ui::toggle::Toggle::new(gpui_kit::ElementId::Name(
+                            format!("profile.{id}.mention-list.{}", list.name).into(),
+                        ))
+                        .variant(crate::ui::toggle::ToggleVariant::Outline)
+                        .size(crate::ui::toggle::ToggleSize::Sm)
+                        .pressed(on)
+                        .disabled(full)
+                        .aria_label(t!("profile-mention-list", name = list.name.clone()))
+                        .on_change(move |_, _, cx| set_in_list(&name, &username, !on, cx))
+                        .child(format!("@{}", list.name))
+                    })),
+            ),
+    )
+}
+
+/// Puts `username` on the mention list called `name`, or takes them off.
+fn set_in_list(name: &str, username: &str, on: bool, cx: &mut App) {
+    let Some(store) = crate::settings::SettingsStore::try_global(cx) else {
+        return;
+    };
+    store.update(cx, |store, cx| {
+        store.update(cx, |settings| {
+            if let Some(list) = settings
+                .mention_lists
+                .iter_mut()
+                .find(|list| list.name == name)
+            {
+                list.people.retain(|person| person != username);
+                if on && list.people.len() < crate::settings::MENTION_LIST_PEOPLE_MAX {
+                    list.people.push(username.to_string());
+                }
+            }
+        })
+    });
+}
+
+/// Whether `user_id`'s channel messages don't notify on this computer
+/// (#1740).
+pub fn quiet(user_id: &str, cx: &App) -> bool {
+    crate::settings::SettingsStore::try_global(cx).is_some_and(|store| {
+        store
+            .read(cx)
+            .get()
+            .quiet_people
+            .iter()
+            .any(|id| id == user_id)
+    })
+}
+
+/// Quiets `user_id` in channels, or not. Quieted and VIP exclude each
+/// other, so quieting takes them off the VIP list.
+fn set_quiet(user_id: &str, on: bool, cx: &mut App) {
+    if on && crate::vip::is_vip(user_id, cx) {
+        crate::vip::set(user_id, false, cx);
+    }
+    let Some(store) = crate::settings::SettingsStore::try_global(cx) else {
+        return;
+    };
+    let id = user_id.to_string();
+    store.update(cx, |store, cx| {
+        store.update(cx, |settings| {
+            settings.quiet_people.retain(|other| *other != id);
+            if on {
+                settings.quiet_people.push(id);
+            }
+        })
+    });
+}
+
+/// "Don't notify me for their channel messages" (#1740).
+fn quiet_switch(id: &SharedString, user_id: &SharedString, cx: &App) -> impl IntoElement {
+    let user_id = user_id.clone();
+    profile_switch(
+        format!("profile.{id}.quiet").into(),
+        LucideIcon::BellMinus,
+        t!("profile-quiet"),
+        quiet(&user_id, cx),
+        move |on, cx| set_quiet(&user_id, on, cx),
         cx,
     )
 }
@@ -1127,6 +1298,9 @@ pub fn profile_card(
         !profile.own && !profile.user_id.is_empty() && crate::vip::editable(cx),
         |card| card.child(vip_switch(id, &profile.user_id, cx)),
     )
+    .when(!profile.own && !profile.user_id.is_empty(), |card| {
+        card.child(quiet_switch(id, &profile.user_id, cx))
+    })
     .when(
         !profile.own && !profile.user_id.is_empty() && crate::dnd_allow::editable(cx),
         |card| card.child(dnd_allow_switch(id, &profile.user_id, cx)),
@@ -1144,6 +1318,9 @@ pub fn profile_card(
         !profile.own && !profile.user_id.is_empty() && crate::hidden_users::editable(cx),
         |card| card.child(hide_switch(id, &profile.user_id, cx)),
     )
+    .when(!profile.own, |card| {
+        card.children(mention_lists_row(id, &profile.username, cx))
+    })
     .when(
         on_view.is_some() || on_add_to_channel.is_some() || find.is_some(),
         |card| {
@@ -1321,6 +1498,24 @@ pub fn profile_pane(
 mod tests {
     use super::*;
     use std::collections::HashMap;
+
+    #[test]
+    fn a_members_clock_shows_only_where_it_differs() {
+        let at: jiff::Timestamp = "2026-12-10T04:00:00Z".parse().unwrap_or_default();
+        let utc = jiff::tz::TimeZone::UTC;
+        assert_eq!(clock_elsewhere("Etc/UTC", &utc, at), None);
+        // 09:30 in Kolkata, a working hour.
+        assert_eq!(
+            clock_elsewhere("Asia/Kolkata", &utc, at),
+            Some((9 * 60 + 30, false))
+        );
+        // 20:00 the evening before in Los Angeles.
+        assert_eq!(
+            clock_elsewhere("America/Los_Angeles", &utc, at).map(|(minutes, _)| minutes),
+            Some(20 * 60)
+        );
+        assert_eq!(clock_elsewhere("Nowhere/Atlantis", &utc, at), None);
+    }
 
     #[test]
     fn local_times_group_people_by_clock() {

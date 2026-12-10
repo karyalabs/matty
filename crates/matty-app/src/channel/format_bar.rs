@@ -563,6 +563,83 @@ pub(crate) fn paste_quote(composer: &Entity<ComposerState>, window: &mut Window,
     });
 }
 
+/// The clipboard as a Markdown list (#1726), one item per line, on
+/// lines of its own; nothing inside code.
+pub(crate) fn paste_list(composer: &Entity<ComposerState>, window: &mut Window, cx: &mut App) {
+    let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
+        return;
+    };
+    composer.update(cx, |composer, cx| {
+        composer.input().update(cx, |input, cx| {
+            let value = input.value();
+            let selection = input.selected_range();
+            if let Some(list) = listed_paste(&value, selection, &text) {
+                input.replace(list, window, cx)
+            }
+        })
+    });
+}
+
+/// `text` as Markdown list items to put over `selection` in `value`:
+/// numbered when the caret's line is a numbered item, else bullets.
+/// Marks the lines already had are dropped, so they aren't doubled, and
+/// blank lines are skipped. `None` inside code or with nothing to list.
+pub(crate) fn listed_paste(value: &str, selection: Range<usize>, text: &str) -> Option<String> {
+    if in_code(value, selection.start) {
+        return None;
+    }
+    let items: Vec<&str> = text
+        .lines()
+        // "* 3. Step" loses both marks.
+        .map(|line| strip_list_mark(strip_list_mark(line.trim())))
+        .filter(|line| !line.is_empty())
+        .collect();
+    if items.is_empty() {
+        return None;
+    }
+    let before = value.get(..selection.start).unwrap_or_default();
+    let line = before.rsplit('\n').next().unwrap_or_default();
+    let numbered = numbered_mark(line.trim_start()).is_some();
+    let mark = |at: usize| {
+        if numbered {
+            format!("{}. ", at + 1)
+        } else {
+            "- ".to_string()
+        }
+    };
+    let mut out = String::new();
+    if !before.is_empty() && !before.ends_with('\n') {
+        out.push('\n');
+    }
+    let list: Vec<String> = items
+        .iter()
+        .enumerate()
+        .map(|(at, item)| format!("{}{item}", mark(at)))
+        .collect();
+    out.push_str(&list.join("\n"));
+    out.push('\n');
+    Some(out)
+}
+
+/// The length of a `12. ` or `3) ` mark at the start of `line`.
+fn numbered_mark(line: &str) -> Option<usize> {
+    let digits = line.chars().take_while(char::is_ascii_digit).count();
+    let rest = line.get(digits..)?;
+    (digits > 0 && (rest.starts_with(". ") || rest.starts_with(") "))).then_some(digits + 2)
+}
+
+/// `line` without a bullet, number or checkbox it starts with.
+fn strip_list_mark(line: &str) -> &str {
+    let line = [
+        "- [ ] ", "- [x] ", "* [ ] ", "* [x] ", "- ", "* ", "+ ", "• ", "◦ ", "▪ ",
+    ]
+    .iter()
+    .find_map(|mark| line.strip_prefix(mark))
+    .or_else(|| numbered_mark(line).and_then(|len| line.get(len..)))
+    .unwrap_or(line);
+    line.trim()
+}
+
 /// `text` as Markdown quote lines to put over `selection` in `value`, with
 /// a line break before or after when the caret shares its line with text.
 pub(crate) fn quoted_paste(value: &str, selection: Range<usize>, text: &str) -> String {
@@ -1497,6 +1574,11 @@ impl RenderOnce for DateButton {
                 calendar
             },
         );
+        // Settings may have changed the week's first day since (#1752).
+        let first = crate::settings::WeekStart::current(cx).calendar_weekday();
+        if calendar.read(cx).first_weekday() != first {
+            calendar.update(cx, |calendar, cx| calendar.set_first_weekday(first, cx));
+        }
         let focus = calendar.read(cx).focus.clone();
         let label = t!("format-date");
         let button_theme = theme.clone();
@@ -1761,6 +1843,25 @@ pub(crate) fn toggle_format_bar(cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::indent_lines;
+
+    #[test]
+    fn a_pasted_list_drops_old_marks_and_follows_the_caret_s_list() {
+        let text = "• Ada\r\n\n2. Grace\n- [ ] Linus\n  Ken  \n* 3. Tag";
+        assert_eq!(
+            super::listed_paste("", 0..0, text).as_deref(),
+            Some("- Ada\n- Grace\n- Linus\n- Ken\n- Tag\n")
+        );
+        assert_eq!(
+            super::listed_paste("Team: ", 6..6, "a\nb").as_deref(),
+            Some("\n- a\n- b\n")
+        );
+        assert_eq!(
+            super::listed_paste("1. ", 3..3, "a\nb").as_deref(),
+            Some("\n1. a\n2. b\n")
+        );
+        assert_eq!(super::listed_paste("```\n", 4..4, "a\nb"), None);
+        assert_eq!(super::listed_paste("", 0..0, " \n"), None);
+    }
 
     #[test]
     fn tidy_table_lines_up_pipes_and_keeps_the_caret_in_its_cell() {

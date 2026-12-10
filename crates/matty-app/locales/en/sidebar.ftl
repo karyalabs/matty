@@ -13,6 +13,8 @@ sidebar-mark-read = Mark as read
 sidebar-mark-unread = Mark as unread
 sidebar-mark-category-read = Mark category as read
 sidebar-mute-category = Mute category
+sidebar-copy-channel-list = Copy channel list
+sidebar-search-category = Search in this category
 sidebar-unmute-category = Unmute category
 sidebar-favorite-remove = Remove from favorites
 sidebar-favorite-add = Add to favorites
@@ -62,6 +64,7 @@ sidebar-jump = Jump to…
 sidebar-jump-label = Jump to a channel or person, or search messages, { $keys }
 # The rows above the tree.
 sidebar-unreads = Unreads
+sidebar-important = Mentions and messages
 taskbar-unread-messages = Unread messages
 sidebar-mentions = Mentions
 sidebar-saved = Saved
@@ -117,3 +120,7 @@ sidebar-tag-yellow = Yellow
 sidebar-tag-green = Green
 sidebar-tag-blue = Blue
 sidebar-tag-purple = Purple
+# Last activity at a row's end: as short as possible.
+sidebar-ago-now = now
+sidebar-ago-minutes = { $count }m
+sidebar-ago-hours = { $count }h

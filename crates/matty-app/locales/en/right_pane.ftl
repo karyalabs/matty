@@ -36,6 +36,8 @@ pane-replies = { $count ->
        *[other] { $count } replies
     }
 pane-following = Following
+pane-thread-mute = Mute replies (mentions still notify)
+pane-thread-unmute = Unmute replies
 pane-waiting-on = Waiting on { $names }
 pane-ask-again = Ask again
 pane-ask-again-label = Ask { $names } again
@@ -105,6 +107,15 @@ pane-search-hide-muted = { $count ->
     [one] Hide 1 result from muted channels
    *[other] Hide { $count } results from muted channels
 }
+pane-search-with-files = With files
+pane-search-with-links = With links
+pane-search-oldest = Oldest first
+pane-search-no-bots = No bots
+pane-search-oldest-loaded = Oldest loaded first; more may be older
+pane-search-with-hidden = { $count ->
+    [one] 1 loaded result hidden
+   *[other] { $count } loaded results hidden
+}
 pane-search-all-muted = Only muted channels matched
 pane-search-all-muted-detail = Untick the box above to see those results.
 pane-search-results = Search results
@@ -115,6 +126,12 @@ pane-search-more = Show more results
 pane-search-mine = My messages
 pane-search-scope = Search in
 pane-search-this-team = This team
+pane-search-copy = Copy results
+pane-search-copy-detail = Copy the { $count } results shown as a list of links
+pane-search-copy-line = { $author } in { $channel }: { $text }
+pane-search-this-week = This week
+pane-search-this-month = This month
+pane-search-date = Search { $date } only
 pane-search-all-teams = All teams
 pane-search-loading-more = Loading more…
 pane-recent-searches = Recent searches
@@ -155,6 +172,13 @@ pane-saved-to-do = To do ({ $count })
 pane-saved-done = Done ({ $count })
 pane-saved-mark-done = Done
 pane-saved-undo-done = Undo
+pane-saved-due = Do by
+pane-saved-due-on = Do by { $date }
+pane-saved-due-today = Today
+pane-saved-due-tomorrow = Tomorrow
+pane-saved-due-monday = Next Monday
+pane-saved-due-week = In a week
+pane-saved-due-clear = No date
 pane-saved-note-add = Note
 pane-saved-note-edit = Edit note
 pane-saved-clear-done = Clear done
@@ -205,6 +229,13 @@ pane-members = Members · { $count }
 pane-copy-members = Copy the member list
 pane-copy-list = Copy list
 pane-copied = Copied
+pane-member-local-time = { $time }
+pane-copy-emails = Copy e-mails
+pane-copy-emails-detail = Copy the members' e-mail addresses, comma-separated, for an invite
+pane-emails-copied-some = Copied, { $missing ->
+    [one] 1 hidden
+   *[other] { $missing } hidden
+}
 pane-unsaved = Removed from saved
 pane-unpinned = Unpinned
 pane-undo = Undo
@@ -229,7 +260,31 @@ pane-leave-description = You stop receiving its messages and it leaves your side
 pane-leave-cancel = Cancel
 # Your private note on a channel (#1526).
 pane-note-add = Add a private note
+pane-mine-title = Only for me
+pane-mine-account = Follows your account
+pane-mine-computer = On this computer
+pane-mine-alias = Your name for it: { $name }
+pane-mine-tag = Color tag: { $color }
+pane-mine-hidden = Hidden from the sidebar
+pane-mine-guard = Asks before you send here
+pane-mine-spaced = Notifies at most once every { $minutes } minutes
+pane-mine-keywords = Your keywords don't notify here
+pane-mine-integrations = Bot and integration posts hidden
+pane-mine-activity = Join and leave messages hidden
+pane-mine-changes = Header and purpose changes hidden
+pane-mine-previews = Link previews start collapsed
+pane-mine-note = Your note shows above the message box
+pane-mine-replies = { $count ->
+    [one] 1 saved reply pinned here
+   *[other] { $count } saved replies pinned here
+}
 pane-note-edit = Edit note
+pane-thread-only-show = Show only their replies
+pane-thread-only = Only { $name }'s replies ({ $count })
+pane-thread-only-partial = older replies not loaded
+pane-thread-only-clear = Show every reply
+pane-note-composer-show = Show above the message box
+pane-note-composer-hide = Hide from the message box
 
 ## Edit history (#963)
 
@@ -247,12 +302,20 @@ pane-filter-empty = No messages match
 pane-filter-empty-detail = Try other words, or clear the filter.
 pane-copy-thread = Copy thread
 pane-mention-thread = Mention everyone in this thread
+pane-save-mention-list = Save these people as a mention list…
+pane-save-mention-list-short = Mention list
+pane-thread-emails = Copy e-mail addresses of people here
 pane-copy-thread-unloaded = { $count ->
     [one] (1 earlier reply not loaded)
    *[other] ({ $count } earlier replies not loaded)
 }
 pane-mentions-to-do = To answer ({ $count })
 pane-mentions-done = Handled ({ $count })
+pane-mentions-handle-all = Mark all handled
+pane-mentions-handled-all = { $count ->
+    [one] 1 mention marked handled
+   *[other] { $count } mentions marked handled
+}
 pane-mentions-mark-done = Handled
 pane-mentions-mark-done-label = Mark { $author }'s mention as handled
 pane-mentions-undo-done-label = Move { $author }'s mention back to To answer
@@ -260,3 +323,12 @@ pane-mentions-to-do-empty = All caught up
 pane-mentions-to-do-empty-detail = Every mention here is marked handled.
 pane-mentions-done-empty = Nothing handled yet
 pane-mentions-done-empty-detail = Mark a mention as handled and it moves here.
+pane-thread-files = Files in this thread
+pane-thread-files-count = { $count ->
+    [one] 1 file in this thread
+   *[other] { $count } files in this thread
+}
+pane-back-thread = Back to thread
+pane-saved-only = Only { $channel }
+pane-saved-only-clear = Show saved messages from every channel, not only { $channel }
+pane-continue-in-channel = Continue in the channel

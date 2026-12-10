@@ -7,7 +7,9 @@ switcher-move-placeholder = Move the thread to a channel or person…
 switcher-group-pinned-searches = Pinned searches
 switcher-group-recent-searches = Recent searches
 switcher-group-recent-threads = Recent threads
+switcher-group-closed = Recently closed
 switcher-move-draft-placeholder = Move the draft to a channel or person…
+switcher-also-send-placeholder = Also send to a channel or person…
 switcher-open-link = Open link
 switcher-group-link = Link
 switcher-search-messages = Search messages for “{ $query }”
@@ -29,12 +31,28 @@ switcher-deactivated = Deactivated
 
 ## Command palette (Cmd/Ctrl+Shift+P)
 palette-placeholder = Run a command…
+palette-recent = Recent
 # A submenu's command in the palette, such as "Mute channel: For 1 hour".
 palette-submenu = { $menu }: { $item }
 # The heading over the open channel's commands.
 palette-group-channel = This channel
 palette-group-matty = Matty
 palette-recent-notifications = Recent notifications
+palette-wrote-today = What I wrote today
+palette-copy-open-items = Copy my open items
+open-items-title = Open items, { $date }
+open-items-waiting = Waiting for a reply
+open-items-saved = Saved, to do by
+open-items-saved-message = Saved message
+open-items-scheduled = Scheduled
+open-items-drafts = Drafts in
+open-items-reminders = Reminders
+open-items-none = Nothing open.
+open-items-copied = { $count ->
+    [one] 1 open item copied
+   *[other] { $count } open items copied
+}
+palette-wrote-yesterday = What I wrote yesterday
 recent-notifications-placeholder = Find a notification…
 recent-notifications-actions = Actions
 recent-notifications-mark-read = { $count ->
@@ -60,3 +78,11 @@ palette-plate-snoozed = { $count ->
 }
 palette-group-conversation = This conversation
 palette-group-message = Selected message
+# "ada: running late" in the switcher sends it there without going there.
+switcher-group-send = Send
+switcher-send-to = Send to { $name }: { $text }
+switcher-send-stay = Enter sends it and you stay here
+switcher-sent = Sent to { $name }
+switcher-sent-open = Open
+switcher-send-offline = Couldn't send: you're offline.
+switcher-send-too-long = Couldn't send: the message is longer than this server allows.

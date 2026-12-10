@@ -231,6 +231,69 @@ impl ClockFormat {
     }
 }
 
+/// The day weeks start on, in calendars and "This week" (#1752).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WeekStart {
+    /// As where the computer says it is: Sunday in the United States,
+    /// Monday in most of Europe.
+    #[default]
+    System,
+    Monday,
+    Sunday,
+}
+
+impl WeekStart {
+    /// The choice in force; System outside an app (in tests).
+    pub fn current(cx: &App) -> Self {
+        SettingsStore::try_global(cx).map_or(Self::System, |store| store.read(cx).get().week_start)
+    }
+
+    /// Days after Sunday the week starts: 0 Sunday, 1 Monday, 6 Saturday.
+    pub fn first_day(self) -> u8 {
+        match self {
+            Self::System => region_first_day(crate::i18n::requested().as_deref().unwrap_or("")),
+            Self::Monday => 1,
+            Self::Sunday => 0,
+        }
+    }
+
+    /// The first day for a gpuicn calendar.
+    pub fn calendar_weekday(self) -> crate::ui::calendar::Weekday {
+        use crate::ui::calendar::Weekday;
+        match self.first_day() {
+            0 => Weekday::Sunday,
+            6 => Weekday::Saturday,
+            _ => Weekday::Monday,
+        }
+    }
+}
+
+/// The first day of the week where a locale's region is, as Unicode's
+/// CLDR has it: Sunday or Saturday in the places listed, else Monday.
+pub fn region_first_day(locale: &str) -> u8 {
+    const SUNDAY: &[&str] = &[
+        "AG", "AS", "BD", "BR", "BS", "BT", "BW", "BZ", "CA", "CO", "DM", "DO", "ET", "GT", "GU",
+        "HK", "HN", "ID", "IL", "IN", "JM", "JP", "KE", "KH", "KR", "LA", "MH", "MM", "MO", "MT",
+        "MX", "MZ", "NI", "NP", "PA", "PE", "PH", "PK", "PR", "PY", "SA", "SG", "SV", "TH", "TT",
+        "TW", "UM", "US", "VE", "VI", "WS", "YE", "ZA", "ZW",
+    ];
+    const SATURDAY: &[&str] = &[
+        "AE", "AF", "BH", "DJ", "DZ", "EG", "IQ", "IR", "JO", "KW", "LY", "OM", "QA", "SD", "SY",
+    ];
+    let locale = locale.split(['.', '@']).next().unwrap_or("");
+    let region = locale
+        .split(['-', '_'])
+        .skip(1)
+        .find(|part| part.len() == 2 && part.chars().all(|c| c.is_ascii_alphabetic()))
+        .map(str::to_ascii_uppercase);
+    match region.as_deref() {
+        Some(region) if SUNDAY.contains(&region) => 0,
+        Some(region) if SATURDAY.contains(&region) => 6,
+        _ => 1,
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LogLevel {
@@ -315,6 +378,15 @@ pub struct RecentServer {
 
 /// How many servers the server step remembers.
 pub const RECENT_SERVERS: usize = 3;
+
+/// Whether `text` is one http(s) link with no spaces, for the meeting
+/// link setting (#1739).
+pub fn is_web_link(text: &str) -> bool {
+    let rest = text
+        .strip_prefix("https://")
+        .or_else(|| text.strip_prefix("http://"));
+    rest.is_some_and(|rest| !rest.is_empty() && !rest.contains(char::is_whitespace))
+}
 
 /// Issue keys as links (#1507): `prefix` then digits, as in `PROJ-123`,
 /// opens `url` with `{id}` the digits.
@@ -464,6 +536,25 @@ impl LinkRule {
         })
     }
 
+    /// Rules typed or pasted together (#1729): prefix and address pairs,
+    /// one after another, on lines or not. `None` unless every pair is a
+    /// rule.
+    pub fn parse_many(typed: &str) -> Option<Vec<Self>> {
+        let words: Vec<&str> = typed.split_whitespace().collect();
+        if words.is_empty() || !words.len().is_multiple_of(2) {
+            return None;
+        }
+        words
+            .chunks(2)
+            .map(|pair| Self::parse(&pair.join(" ")))
+            .collect()
+    }
+
+    /// The rule as it is typed, to copy and paste elsewhere (#1729).
+    pub fn text(&self) -> String {
+        format!("{} {}", self.prefix, self.url)
+    }
+
     /// What the settings show for the rule.
     pub fn label(&self) -> String {
         format!("{}123 → {}", self.prefix, self.url.replace("{id}", "123"))
@@ -560,6 +651,11 @@ pub struct Settings {
     /// The user's own messages get a faint background (#1645), to find
     /// their side of a long exchange at a glance.
     pub tint_own: bool,
+    /// Each author's job title beside their name in a channel (#1705).
+    pub show_positions: bool,
+    /// Sidebar rows end with when the channel last had a message (#1699),
+    /// as mail lists do.
+    pub sidebar_times: bool,
     /// Search results leave out messages from muted channels.
     pub search_hide_muted: bool,
     /// Bots and webhooks notify only when they name the user or write to
@@ -583,6 +679,8 @@ pub struct Settings {
     pub log_level: LogLevel,
     pub load_remote_images: RemoteImages,
     pub clock: ClockFormat,
+    /// The day weeks start on (#1752).
+    pub week_start: WeekStart,
     /// Enter sends by default; Ctrl+Enter for people who write in paragraphs.
     pub send_on: SendKey,
     /// Seconds a sent message waits, with Undo, before it goes; 0 sends at
@@ -602,6 +700,9 @@ pub struct Settings {
     pub paste_code_blocks: bool,
     /// Issue keys such as `PROJ-123` that show as links (#1507).
     pub link_rules: Vec<LinkRule>,
+    /// The user's own meeting room (Zoom, Meet, Teams…), for "Insert my
+    /// meeting link" (#1739); empty when not set.
+    pub meeting_link: String,
     /// Rules that file new channels into categories by name (#1682).
     pub category_rules: Vec<CategoryRule>,
     /// The user's own lists of people to mention at once (#1693).
@@ -617,6 +718,9 @@ pub struct Settings {
     pub preview_muted_sites: Vec<String>,
     /// The user's messages waiting for a reply (#1525).
     pub nudges: Vec<crate::nudges::Nudge>,
+    /// "Remind me in a while" (#1700): lines to show when their time
+    /// comes, on this computer.
+    pub memos: Vec<crate::memos::Memo>,
     /// Direct messages waiting for their reader to come online (#1641).
     pub held_for_online: Vec<crate::send_online::HeldMessage>,
     /// When the W key's reply reminder comes due, by
@@ -735,6 +839,10 @@ pub struct Settings {
     pub opens_on: std::collections::BTreeMap<String, String>,
     /// The last searches, newest first, at most [`RECENT_SEARCHES`] (#129).
     pub recent_searches: Vec<String>,
+    /// The palette's last picks, newest first, by their stable value (a
+    /// keymap row's English label or a menu id), at most
+    /// [`crate::palette::RECENT`] (#1714).
+    pub recent_commands: Vec<String>,
     /// Searches pinned above the recent ones, at most [`PINNED_SEARCHES`]
     /// (#1590); they never rotate out, and a full list takes no more.
     pub pinned_searches: Vec<String>,
@@ -747,9 +855,41 @@ pub struct Settings {
     /// Channels where the user's keywords don't notify, by channel id
     /// (#1672).
     pub keywords_ignored: Vec<String>,
+    /// Channels that notify at most once every
+    /// [`crate::main_window::NOTIFY_SPACING_MINUTES`], by channel id
+    /// (#1711).
+    pub notify_spaced: Vec<String>,
+    /// Followed threads whose replies don't notify, by root post id,
+    /// newest last, at most [`MUTED_THREADS`] (#1720).
+    pub muted_threads: Vec<String>,
     /// Channels whose bot and integration posts the user hid, by channel
     /// id (#1678).
     pub integrations_hidden: Vec<String>,
+    /// Channels whose join and leave messages the user hid, by channel
+    /// id (#1722).
+    pub activity_hidden: Vec<String>,
+    /// Channels whose header, purpose and name change notes the user hid,
+    /// by channel id (#1758); their own changes still show.
+    pub changes_hidden: Vec<String>,
+    /// Categories muted for a while on this computer (#1763): the
+    /// category id and when its mute ends, in Unix milliseconds.
+    pub category_mutes: Vec<(String, i64)>,
+    /// Words that notify the user in one channel only (#1769), by
+    /// channel id; on this computer.
+    pub channel_keywords: Vec<(String, Vec<String>)>,
+    /// People whose channel messages don't notify on this computer, by
+    /// user id (#1740); their direct messages and mentions still do.
+    pub quiet_people: Vec<String>,
+    /// The day (`YYYY-MM-DD`) this computer last said which saved
+    /// messages were due (#1744), so it says so once a day.
+    pub due_told_on: String,
+    /// Channels whose private note shows above the message box, by
+    /// channel id (#1732).
+    pub notes_on_composer: Vec<String>,
+    /// Channels whose link previews start collapsed, whatever
+    /// [`collapse_previews`](Self::collapse_previews) says, by channel id
+    /// (#1718).
+    pub previews_collapsed_in: Vec<String>,
     /// Saved replies pinned to a channel, first in its picker: channel id
     /// to the replies' slots, in the order pinned (#1681).
     pub reply_pins: std::collections::BTreeMap<String, Vec<i64>>,
@@ -808,6 +948,8 @@ impl Default for Settings {
             unread_badge: true,
             show_typing: true,
             tint_own: false,
+            show_positions: false,
+            sidebar_times: false,
             search_hide_muted: false,
             quiet_bots: false,
             paused_servers: std::collections::BTreeMap::new(),
@@ -820,6 +962,7 @@ impl Default for Settings {
             log_level: LogLevel::Info,
             load_remote_images: RemoteImages::Always,
             clock: ClockFormat::TwentyFourHour,
+            week_start: WeekStart::System,
             send_on: SendKey::Enter,
             format_bar: false,
             undo_send: 0,
@@ -829,12 +972,14 @@ impl Default for Settings {
             clean_links: true,
             paste_code_blocks: true,
             link_rules: Vec::new(),
+            meeting_link: String::new(),
             category_rules: Vec::new(),
             mention_lists: Vec::new(),
             server_styles: std::collections::BTreeMap::new(),
             category_ruled: Vec::new(),
             preview_muted_sites: Vec::new(),
             nudges: Vec::new(),
+            memos: Vec::new(),
             held_for_online: Vec::new(),
             nudge_default: "tomorrow".into(),
             mention_reminder_hours: 0,
@@ -871,11 +1016,22 @@ impl Default for Settings {
             recent_servers: Vec::new(),
             opens_on: Default::default(),
             recent_searches: Vec::new(),
+            recent_commands: Vec::new(),
             pinned_searches: Vec::new(),
             hidden_posts: Vec::new(),
             guarded_channels: Vec::new(),
             keywords_ignored: Vec::new(),
             integrations_hidden: Vec::new(),
+            activity_hidden: Vec::new(),
+            changes_hidden: Vec::new(),
+            category_mutes: Vec::new(),
+            channel_keywords: Vec::new(),
+            quiet_people: Vec::new(),
+            due_told_on: String::new(),
+            notes_on_composer: Vec::new(),
+            notify_spaced: Vec::new(),
+            muted_threads: Vec::new(),
+            previews_collapsed_in: Vec::new(),
             reply_pins: std::collections::BTreeMap::new(),
             waiting_dismissed: Vec::new(),
             emoji_usage: Vec::new(),
@@ -969,6 +1125,15 @@ impl Settings {
         }
     }
 
+    /// When the category `id`'s mute ends, if it was muted for a while
+    /// (#1763).
+    pub fn category_mute_end(&self, id: &str) -> Option<i64> {
+        self.category_mutes
+            .iter()
+            .find(|(category, _)| category == id)
+            .map(|(_, until)| *until)
+    }
+
     /// Whether a message to `channel_id` asks before it goes (#1669).
     pub fn guards(&self, channel_id: &str) -> bool {
         self.guarded_channels.iter().any(|id| id == channel_id)
@@ -1010,7 +1175,57 @@ impl Settings {
         self.reply_pins.retain(|_, pins| !pins.is_empty());
     }
 
+    /// Mutes or unmutes the thread under `root_id`; the oldest mutes go
+    /// first past [`MUTED_THREADS`].
+    pub fn mute_thread(&mut self, root_id: &str, muted: bool) {
+        self.muted_threads.retain(|id| id != root_id);
+        if muted {
+            self.muted_threads.push(root_id.to_owned());
+            let extra = self.muted_threads.len().saturating_sub(MUTED_THREADS);
+            self.muted_threads.drain(..extra);
+        }
+    }
+
+    /// `channel_id` notifies at most once in a while, or for every message
+    /// again.
+    pub fn space_notifications(&mut self, channel_id: &str, on: bool) {
+        self.notify_spaced.retain(|id| id != channel_id);
+        if on {
+            self.notify_spaced.push(channel_id.to_owned());
+        }
+    }
+
     /// Keywords stop notifying in `channel_id`, or notify there again.
+    /// The words that notify the user in `channel_id` only (#1769).
+    pub fn channel_words(&self, channel_id: &str) -> Vec<String> {
+        self.channel_keywords
+            .iter()
+            .find(|(channel, _)| channel == channel_id)
+            .map(|(_, words)| words.clone())
+            .unwrap_or_default()
+    }
+
+    /// Sets the words that notify the user in `channel_id` only, from
+    /// what the field holds: separated by commas, blanks and repeats
+    /// left out.
+    pub fn set_channel_words(&mut self, channel_id: &str, typed: &str) {
+        let mut words: Vec<String> = Vec::new();
+        for word in typed
+            .split(',')
+            .map(str::trim)
+            .filter(|word| !word.is_empty())
+        {
+            if !words.iter().any(|kept| kept.eq_ignore_ascii_case(word)) {
+                words.push(word.to_owned());
+            }
+        }
+        self.channel_keywords
+            .retain(|(channel, _)| channel != channel_id);
+        if !words.is_empty() {
+            self.channel_keywords.push((channel_id.to_owned(), words));
+        }
+    }
+
     pub fn ignore_keywords(&mut self, channel_id: &str, ignore: bool) {
         self.keywords_ignored.retain(|id| id != channel_id);
         if ignore {
@@ -1111,6 +1326,13 @@ impl Settings {
         self.guarded_channels = from.guarded_channels.clone();
         self.keywords_ignored = from.keywords_ignored.clone();
         self.integrations_hidden = from.integrations_hidden.clone();
+        self.activity_hidden = from.activity_hidden.clone();
+        self.changes_hidden = from.changes_hidden.clone();
+        self.category_mutes = from.category_mutes.clone();
+        self.channel_keywords = from.channel_keywords.clone();
+        self.quiet_people = from.quiet_people.clone();
+        self.due_told_on = from.due_told_on.clone();
+        self.notes_on_composer = from.notes_on_composer.clone();
         self.reply_pins = from.reply_pins.clone();
         self.server_styles = from.server_styles.clone();
         self.category_ruled = from.category_ruled.clone();
@@ -1184,12 +1406,23 @@ impl Settings {
         self
     }
 
-    /// Whether `post_id`'s link previews show collapsed.
-    pub fn previews_collapsed(&self, post_id: &str) -> bool {
+    /// Whether `post_id`'s link previews show collapsed, in `channel_id`
+    /// when it is known: the post's own choice, else the channel's, else
+    /// the account's default.
+    pub fn previews_collapsed(&self, post_id: &str, channel_id: Option<&str>) -> bool {
         self.preview_choices
             .iter()
             .find(|choice| choice.post_id == post_id)
-            .map_or(self.collapse_previews, |choice| choice.collapsed)
+            .map_or(self.previews_collapsed_by_default(channel_id), |choice| {
+                choice.collapsed
+            })
+    }
+
+    /// Whether previews in `channel_id` start collapsed (#1718).
+    pub fn previews_collapsed_by_default(&self, channel_id: Option<&str>) -> bool {
+        self.collapse_previews
+            || channel_id
+                .is_some_and(|id| self.previews_collapsed_in.iter().any(|other| other == id))
     }
 
     /// Whether links to `url`'s site show no preview: its host, or one it
@@ -1223,10 +1456,10 @@ impl Settings {
 
     /// Remembers that the user collapsed or expanded `post_id`'s previews.
     /// A choice that matches the default is forgotten.
-    pub fn choose_previews(&mut self, post_id: &str, collapsed: bool) {
+    pub fn choose_previews(&mut self, post_id: &str, channel_id: Option<&str>, collapsed: bool) {
         self.preview_choices
             .retain(|choice| choice.post_id != post_id);
-        if collapsed != self.collapse_previews {
+        if collapsed != self.previews_collapsed_by_default(channel_id) {
             self.preview_choices.push(PreviewChoice {
                 post_id: post_id.to_string(),
                 collapsed,
@@ -1236,6 +1469,9 @@ impl Settings {
         self.preview_choices.drain(..extra);
     }
 }
+
+/// How many muted threads are kept (#1720); the oldest go first.
+pub const MUTED_THREADS: usize = 200;
 
 /// How many posts' preview choices are kept; the oldest go first.
 pub const PREVIEW_CHOICES: usize = 500;
@@ -1596,6 +1832,24 @@ pub fn flush_on_page_hide() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn link_rules_paste_together_and_copy_back_as_typed() {
+        let text = "PROJ- https://t.example/browse/PROJ-{id}\nOPS# https://o.example/{id}";
+        let rules = LinkRule::parse_many(text).expect("two rules");
+        assert_eq!(rules.len(), 2);
+        assert_eq!(
+            rules
+                .iter()
+                .map(LinkRule::text)
+                .collect::<Vec<_>>()
+                .join("\n"),
+            text
+        );
+        assert!(LinkRule::parse_many("PROJ- https://t.example/{id} OPS#").is_none());
+        assert!(LinkRule::parse_many("PROJ- https://t.example/{id} 9X https://x/{id}").is_none());
+        assert!(LinkRule::parse_many("  ").is_none());
+    }
 
     #[test]
     fn mention_lists_read_a_name_then_usernames() {
@@ -1959,29 +2213,55 @@ mod tests {
     }
 
     #[test]
+    fn muted_threads_keep_the_newest() {
+        let mut settings = Settings::default();
+        for n in 0..MUTED_THREADS + 3 {
+            settings.mute_thread(&format!("t{n}"), true);
+        }
+        assert_eq!(settings.muted_threads.len(), MUTED_THREADS);
+        assert_eq!(settings.muted_threads[0], "t3");
+        settings.mute_thread("t3", false);
+        assert!(!settings.muted_threads.contains(&"t3".to_string()));
+    }
+
+    #[test]
+    fn a_channel_can_collapse_its_previews_alone() {
+        let mut settings = Settings::default();
+        settings.previews_collapsed_in.push("busy".into());
+        assert!(settings.previews_collapsed("p1", Some("busy")));
+        assert!(!settings.previews_collapsed("p1", Some("quiet")));
+        // Opening one post there is remembered against the channel's
+        // default, and wins over it.
+        settings.choose_previews("p1", Some("busy"), false);
+        assert!(!settings.previews_collapsed("p1", Some("busy")));
+        settings.choose_previews("p2", Some("busy"), true);
+        assert_eq!(settings.preview_choices.len(), 1);
+    }
+
+    #[test]
     fn a_post_remembers_its_previews_against_the_default() {
         let mut settings = Settings::default();
-        assert!(!settings.previews_collapsed("p1"));
-        settings.choose_previews("p1", true);
-        assert!(settings.previews_collapsed("p1"));
-        assert!(!settings.previews_collapsed("p2"));
+        assert!(!settings.previews_collapsed("p1", None));
+        settings.choose_previews("p1", None, true);
+        assert!(settings.previews_collapsed("p1", None));
+        assert!(!settings.previews_collapsed("p2", None));
         // Collapsing everything by default keeps p1's choice and leaves
         // the rest closed; opening p2 is remembered.
         settings.collapse_previews = true;
-        settings.choose_previews("p2", false);
-        assert!(!settings.previews_collapsed("p2"));
-        assert!(settings.previews_collapsed("p3"));
+        settings.choose_previews("p2", None, false);
+        assert!(!settings.previews_collapsed("p2", None));
+        assert!(settings.previews_collapsed("p3", None));
         // A choice that matches the default is forgotten.
-        settings.choose_previews("p1", true);
+        settings.choose_previews("p1", None, true);
         assert_eq!(settings.preview_choices.len(), 1);
         // The oldest choices go first.
         settings.collapse_previews = false;
         for n in 0..PREVIEW_CHOICES + 5 {
-            settings.choose_previews(&format!("q{n}"), true);
+            settings.choose_previews(&format!("q{n}"), None, true);
         }
         assert_eq!(settings.preview_choices.len(), PREVIEW_CHOICES);
-        assert!(!settings.previews_collapsed("q0"));
-        assert!(settings.previews_collapsed(&format!("q{}", PREVIEW_CHOICES + 4)));
+        assert!(!settings.previews_collapsed("q0", None));
+        assert!(settings.previews_collapsed(&format!("q{}", PREVIEW_CHOICES + 4), None));
         // They survive a restart.
         let json = serde_json::to_string(&settings).unwrap();
         let back: Settings = serde_json::from_str(&json).unwrap();
@@ -2015,6 +2295,17 @@ mod tests {
         assert!(key.submits_on_enter("```rust\nfn main() {}\n```"));
         assert!(SendKey::Enter.submits_on_enter("```"));
         assert!(!SendKey::ModEnter.submits_on_enter("plain"));
+    }
+
+    #[test]
+    fn weeks_start_where_the_region_says() {
+        assert_eq!(region_first_day("en_US.UTF-8"), 0);
+        assert_eq!(region_first_day("en-GB"), 1);
+        assert_eq!(region_first_day("de_DE@euro"), 1);
+        assert_eq!(region_first_day("ar-EG"), 6);
+        assert_eq!(region_first_day("zh-Hant-TW"), 0);
+        assert_eq!(region_first_day("C"), 1);
+        assert_eq!(region_first_day(""), 1);
     }
 
     #[test]

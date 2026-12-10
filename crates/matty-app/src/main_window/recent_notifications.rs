@@ -37,6 +37,12 @@ pub struct Recent {
 
 /// Puts a message's notification first, keeping [`KEPT`]. One that names
 /// no message ("Session expired") has nowhere to go and stays out.
+/// Whether a spaced channel that last notified at `last` (Unix ms) is
+/// still quiet at `now` (#1711).
+pub fn too_soon(last: Option<i64>, now: i64) -> bool {
+    last.is_some_and(|last| now - last < super::NOTIFY_SPACING_MINUTES * 60_000)
+}
+
 pub fn remember(recent: &mut VecDeque<Recent>, notification: &matty_notify::Notification, at: i64) {
     if notification.channel_id.is_empty() || notification.post_id.is_empty() {
         return;
@@ -431,6 +437,14 @@ impl MainWindow {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_spaced_channel_is_quiet_for_half_an_hour_after_it_notifies() {
+        let minute = 60_000;
+        assert!(!too_soon(None, 0));
+        assert!(too_soon(Some(0), 29 * minute));
+        assert!(!too_soon(Some(0), 30 * minute));
+    }
 
     fn shown(post: &str) -> matty_notify::Notification {
         matty_notify::Notification {

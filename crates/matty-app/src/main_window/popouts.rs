@@ -140,6 +140,12 @@ impl MainWindow {
                 post,
                 quote,
             } => self.reply_privately(user_id, &post, &quote, window, cx),
+            Ask::ContinueInChannel { channel, quote } => {
+                self.continue_in_channel(channel, &quote, window, cx)
+            }
+            Ask::SaveMentionList { name, ids, partial } => {
+                self.offer_mention_list(&name, &ids, partial, window, cx)
+            }
             Ask::ViewProfile(profile) => self.show_listing(RightPaneContent::Profile(*profile), cx),
             Ask::Pinned(channel) => {
                 self.open_channel(channel, window, cx);
@@ -151,7 +157,9 @@ impl MainWindow {
             }
             Ask::SearchIn(channel) => self.search_in(&channel, window, cx),
             Ask::SearchMineIn(channel) => self.search_mine(Some(&channel), window, cx),
+            Ask::SearchMentionsIn(channel) => self.search_mentions(&channel, window, cx),
             Ask::ThreadsIn(channel) => self.threads_in(&channel, cx),
+            Ask::SavedIn(channel) => self.show_saved_in(&channel, cx),
             Ask::SearchDay(channel, day) => self.search_day(&channel, &day, window, cx),
             Ask::Files(channel) => {
                 self.open_channel(channel, window, cx);

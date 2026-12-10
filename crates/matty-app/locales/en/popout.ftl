@@ -22,6 +22,19 @@ notice-link-copied = Link copied
 notice-links-copied = Links copied
 notice-checklist-copied = Checklist copied
 notice-id-copied = Channel ID copied
+notice-saved-due = { $count ->
+    [one] 1 saved message is due today
+   *[other] { $count } saved messages are due today
+}
+notice-saved-due-show = Show
+notice-search-category-cut = { $count ->
+    [one] Searching the first 20 channels; 1 more is left out.
+   *[other] Searching the first 20 channels; { $count } more are left out.
+}
+notice-channel-list-copied = { $count ->
+    [one] 1 channel copied as a list
+   *[other] { $count } channels copied as a list
+}
 notice-no-own-message = You haven't posted in this channel
 notice-no-own-message-loaded = None of your messages are loaded here yet. Scroll up to load older ones.
 notice-no-new-messages = No new messages line in this channel
@@ -36,10 +49,20 @@ notice-saved-picked = { $count ->
    *[other] Saved { $count } messages
 }
 notice-mention-loaded = Mentioned the people in the loaded replies. Older replies may have more.
+notice-mention-list-loaded = The list has the people in the loaded replies. Older replies may have more.
 notice-mention-nobody = No one else to mention in this thread.
+notice-thread-emails = { $count ->
+    [one] Copied 1 e-mail address.
+   *[other] Copied { $count } e-mail addresses.
+}
+notice-thread-emails-some = Copied { $count } e-mail addresses; { $hidden } hidden by the server.
+notice-thread-emails-loaded = Copied { $count } e-mail addresses from the loaded replies.
+notice-thread-emails-none = No e-mail addresses to copy in this thread.
 notice-mention-cut = Mentioned the first 20 people. Add others by hand.
+notice-mention-list-cut = The list keeps the first 50 people.
 notice-version-restored = Message restored
 notice-undo = Undo
+notice-conversation-closed = Conversation closed
 notice-waiting-put-away = Waiting on line hidden for this thread
 notice-link-failed = Couldn't copy the link. Try again once you're connected.
 notice-integration-refused = The integration couldn't take that: { $error }

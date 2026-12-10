@@ -75,3 +75,32 @@ scheduled-delete-confirm = Yes, delete
 scheduled-send-title = Send message now
 scheduled-send-text = Are you sure you want to send this message to { $name }?
 scheduled-send-confirm = Yes, send now
+# "Remind me in a while": a line of text shown when a wait is over.
+memo-title = Remind me in a while
+memo-description = Matty shows this as a notification on this computer when the time comes.
+memo-placeholder = What to remind you about
+memo-in-minutes = { $count } min
+memo-in-hours = { $count ->
+        [one] 1 hour
+       *[other] { $count } hours
+    }
+memo-set = Remind me
+memo-at-time = At a time…
+memo-at-past = Pick a time still ahead.
+memo-repeat-once = Once
+memo-repeat-weekdays = Every weekday
+memo-repeat-weekly = Every week
+memo-repeats-weekdays = every weekday
+memo-repeats-weekly = every week
+memo-close = Close
+memo-remove = Remove
+memo-waiting = Waiting on this computer
+memo-due-title = Reminder
+memo-snooze = In 10 minutes
+memo-dismiss = Dismiss
+memo-snoozed = I will remind you again in 10 minutes.
+palette-memo = Remind me in a while…
+palette-memo-waiting = { $count ->
+        [one] Remind me in a while… (1 waiting)
+       *[other] Remind me in a while… ({ $count } waiting)
+    }

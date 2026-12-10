@@ -341,6 +341,7 @@ mod tests {
             active_at: 0,
             last_viewed_at: 0,
             shared: false,
+            purpose: String::new(),
         }
     }
 

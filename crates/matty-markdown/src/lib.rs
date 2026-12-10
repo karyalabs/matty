@@ -27,6 +27,6 @@ pub use line::{LineSpan, Marks, first_line};
 pub use parse::{MAX_DEPTH, parse, parse_with};
 pub use plain::{link_labels, tables_tsv, to_plain, web_links};
 pub use source::{
-    emoticons_as_emoji_codes, label_channel_links, link_entities_and_emoji_in_source,
+    code_blocks, emoticons_as_emoji_codes, label_channel_links, link_entities_and_emoji_in_source,
     link_entities_in_source, link_keys_in_source, mark_words_in_source, wide_blocks,
 };

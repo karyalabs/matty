@@ -138,6 +138,7 @@ impl Live {
             guest_tags: self.guest_tags,
             team_admins: self.team_admins.clone(),
             names: self.names,
+            channel_words: self.channel_words.clone(),
             offline: self.offline,
             zone: self.zone.clone(),
             shown: None,

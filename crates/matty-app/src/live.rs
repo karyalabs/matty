@@ -169,6 +169,9 @@ pub struct Live {
     team_admins: HashMap<String, std::collections::HashSet<String>>,
     /// How people's names read (#156), from settings.
     names: crate::settings::NameFormat,
+    /// Words that notify in one channel only (#1769), highlighted in that
+    /// channel's messages and threads (#1770); from settings.
+    channel_words: Vec<(String, Vec<String>)>,
     /// Not connected: an open channel with no posts may just not be saved
     /// here yet (#163).
     offline: bool,
@@ -1095,6 +1098,7 @@ impl Live {
                 guest_tags: true,
                 team_admins: HashMap::new(),
                 names: crate::settings::NameFormat::default(),
+                channel_words: Vec::new(),
                 offline: crate::offline(),
                 zone: crate::clock::zone(),
                 shown: None,
@@ -1495,9 +1499,10 @@ impl Live {
 
     fn channel_model(&self) -> Option<ChannelModel> {
         let row = self.open.as_ref()?;
+        let keys = self.keys_in(&row.id);
         let viewer = crate::transcript::Viewer {
             user_id: &self.me.0,
-            keys: &self.prefs.keys,
+            keys: &keys,
             saved: &self.saved,
             zone: &self.zone,
             now: jiff::Timestamp::now(),
@@ -2819,6 +2824,38 @@ impl Live {
 
     /// Names people in `names` from now on (#156): the views on screen
     /// come back renamed.
+    /// Takes the words that notify in one channel only, so that channel's
+    /// messages highlight them (#1770).
+    pub fn set_channel_words(&mut self, words: &[(String, Vec<String>)]) -> Update {
+        let mut update = Update::default();
+        if words == self.channel_words.as_slice() {
+            return update;
+        }
+        self.channel_words = words.to_vec();
+        if self.posts.is_some() {
+            update.channel = self.channel_update();
+        }
+        update.thread = self.thread_model();
+        update
+    }
+
+    /// The user's mention keys in `channel_id`: their own, with that
+    /// channel's words highlighted (#1770).
+    fn keys_in(&self, channel_id: &str) -> std::borrow::Cow<'_, matty_notify::MentionKeys> {
+        match self
+            .channel_words
+            .iter()
+            .find(|(channel, _)| channel == channel_id)
+        {
+            Some((_, words)) => {
+                let mut keys = self.prefs.keys.clone();
+                keys.highlight.extend(words.iter().cloned());
+                std::borrow::Cow::Owned(keys)
+            }
+            None => std::borrow::Cow::Borrowed(&self.prefs.keys),
+        }
+    }
+
     pub fn set_names(&mut self, names: crate::settings::NameFormat) -> Update {
         let mut update = Update::default();
         if names == self.names {
@@ -2982,9 +3019,10 @@ impl Live {
         };
         let posts = crate::interactive::with_thread_ephemeral(posts, self.interactive.ephemeral());
         let (root, replies) = posts.split_first()?;
+        let keys = self.keys_in(&root.channel_id);
         let viewer = crate::transcript::Viewer {
             user_id: &self.me.0,
-            keys: &self.prefs.keys,
+            keys: &keys,
             saved: &self.saved,
             zone: &self.zone,
             now: jiff::Timestamp::now(),
@@ -5409,6 +5447,10 @@ impl Live {
                                 crate::profile::AuthorTag::shown(person, self.guest_tags)
                             });
                             row.deactivated = person.is_some_and(|person| person.delete_at != 0);
+                            row.position = person
+                                .map(|person| person.position.trim())
+                                .filter(|position| !position.is_empty())
+                                .map(|position| position.to_owned().into());
                         }
                         if let Some(person) = &channel.dm_user {
                             row = row.handle(person.username.clone());
@@ -5417,6 +5459,10 @@ impl Live {
                             row = row.handle(channel.name.clone());
                         }
                         row.shared = channel.shared;
+                        row.active_at = channel.active_at;
+                        row.purpose = Some(channel.purpose.trim())
+                            .filter(|purpose| !purpose.is_empty())
+                            .map(|purpose| purpose.to_owned().into());
                         if channel.unreads.messages > 0 {
                             row = row.unread();
                         }
@@ -6058,6 +6104,7 @@ mod tests {
             active_at: 0,
             last_viewed_at: 0,
             shared: false,
+            purpose: String::new(),
         }
     }
 

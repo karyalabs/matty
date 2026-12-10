@@ -54,6 +54,10 @@ pub fn date_state(
     let state = cx.new(|cx| {
         let mut state = CalendarState::new(cx);
         state.set_today(calendar_date(today), cx);
+        state.set_first_weekday(
+            crate::settings::WeekStart::current(cx).calendar_weekday(),
+            cx,
+        );
         state.set_limits(min, max, cx);
         state.set_selected(picked, cx);
         state

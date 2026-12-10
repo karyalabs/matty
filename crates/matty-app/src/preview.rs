@@ -1025,6 +1025,7 @@ pub fn channel(id: &str) -> Option<ChannelModel> {
         count,
         mine,
         users: users.iter().map(|user| user.to_string().into()).collect(),
+        usernames: vec![],
     };
     let posts = vec![
         post(
@@ -1337,6 +1338,7 @@ pub fn channel(id: &str) -> Option<ChannelModel> {
                 persistent: true,
                 acks: vec![ack("Sam Okafor"), ack("Lena Fischer")],
                 mine: None,
+                waiting: Vec::new(),
             }),
             ..post(
                 "p8d",
@@ -1357,6 +1359,24 @@ pub fn channel(id: &str) -> Option<ChannelModel> {
                 "08:37",
                 "Today",
                 "Reminder: the code freeze starts at 17:00 today.",
+            )
+        });
+        // The author sees who has not acknowledged yet (#1756).
+        posts.push(Post {
+            mine: true,
+            priority: Some(crate::priority::Shown {
+                level: crate::priority::Level::Important,
+                requested_ack: true,
+                acks: vec![ack("Sam Okafor")],
+                waiting: vec!["Lena Fischer".into(), "Priya Nair".into()],
+                ..Default::default()
+            }),
+            ..post(
+                "p8f",
+                "Arya",
+                "08:39",
+                "Today",
+                "@sam @lena @priya please read the release plan before the freeze.",
             )
         });
     }

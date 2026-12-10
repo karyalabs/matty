@@ -20,6 +20,17 @@ chan-reaction-click-remove = (click to remove)
 
 chan-only-you = Only visible to you
 chan-pinned = Pinned
+chan-tick-tasks = Tick tasks…
+chan-copy-unfinished = Copy unfinished items
+chan-copy-unfinished-done = Unfinished items copied
+chan-new-list-unfinished = Start a new list from unfinished
+chan-tick-tasks-title = Tick tasks
+chan-tick-tasks-description = Saving edits your message, so everyone sees the new ticks.
+chan-tick-tasks-save = Save
+chan-tick-tasks-add = Add a task
+chan-tick-tasks-add-placeholder = Add a task at the end…
+chan-tick-tasks-too-long = The message would be too long to save with that task.
+chan-tasks-done = { $done } of { $total } done
 chan-saved = Saved
 chan-edited = Edited
 chan-pending-offline = Will send when back online
@@ -75,6 +86,10 @@ chan-copy-text = Copy text
 chan-copy-links = Copy links
 chan-copy-markdown = Copy as Markdown
 chan-copy-table = Copy table
+chan-save-code = Save code as a file…
+chan-save-code-done = Saved { $file }.
+chan-save-code-first = Saved the first code block as { $file }.
+chan-save-code-failed = Could not save the code. Try another folder.
 chan-copy-quote = Copy as quote
 chan-reach = Notifies { $names }
 chan-reach-more = Notifies { $names } and { $count } more
@@ -88,6 +103,8 @@ chan-reach-group = @{ $name } ({ $count })
 chan-dismiss = Dismiss message
 chan-forward = Forward…
 chan-quote = Quote
+chan-mention-reactors = Mention who reacted
+chan-mention-reactors-partial = Some people who reacted are left out: bots, or names still loading.
 chan-move-thread = Move thread…
 chan-flag = Quarantine for Review
 chan-follow-thread = Follow thread
@@ -107,6 +124,8 @@ nudge-tomorrow = Tomorrow at 9:00
 nudge-monday = Monday at 9:00
 nudge-again = Remind me tomorrow
 nudge-send-and-remind = Send, remind me if no reply
+chan-also-send = Send here and to…
+chan-also-send-no-files = The copy went without its files: they stay in this channel.
 nudge-next-monday = Next Monday at 9:00
 nudge-marker = Waiting for a reply
 nudge-marker-tip = Reminds you if no one replies · { $when }
@@ -211,6 +230,7 @@ chan-menu-add-members = Add members…
 chan-menu-manage-members = Manage members
 chan-menu-create-like = New channel like this…
 chan-threads-here = Threads here
+chan-saved-here = Saved here
 chan-update-status = Update your status
 chan-menu-leave = Leave channel…
 chan-menu-convert = Convert to private channel…
@@ -442,6 +462,7 @@ chan-copied-new-partial = { $count ->
 chan-search-here-channel = Search in this channel
 chan-search-here-conversation = Search in this conversation
 chan-search-mine-here = My messages here
+chan-search-mentions-here = Mentions of me here
 chan-jump-date-title = Jump to date
 chan-jump-date-description = Pick a day to read the channel from its first message.
 chan-jump-date-looking = Looking for messages…
@@ -451,6 +472,14 @@ chan-jump-date-cancel = Cancel
 undo-send-sending = Sending…
 undo-send-undo = Undo
 undo-read-done = Marked { $name } as read
+read-except-done = { $count ->
+        [one] Marked 1 channel as read. Mentions and direct messages stay unread.
+       *[other] Marked { $count } channels as read. Mentions and direct messages stay unread.
+    }
+palette-read-except = { $count ->
+        [one] Mark read except mentions (1 channel)
+       *[other] Mark read except mentions ({ $count } channels)
+    }
 undo-read-undo = Undo
 # After saving an edit to a message, with Undo to put the old text back.
 undo-edit-done = Message edited
@@ -485,6 +514,9 @@ file-rename-description = The file uploads again under its new name.
 file-rename-label = File name
 file-rename-cancel = Cancel
 file-rename-save = Rename
+file-rename-place = File { $at } of { $count }
+file-rename-earlier = Move earlier
+file-rename-later = Move later
 # "Select messages" (#1499): pick several messages to copy together.
 chan-select-messages = Select messages
 chan-picked = { $count ->
@@ -503,6 +535,12 @@ chan-guard-send = Send
 chan-menu-guard-on = Ask before I send here
 chan-menu-guard-off = Stop asking before I send here
 chan-menu-integrations-hide = Hide bot and integration posts
+chan-menu-activity-hide = Hide join and leave messages
+chan-menu-activity-show = Show join and leave messages
+chan-menu-changes-hide = Hide header and purpose changes
+chan-menu-changes-show = Show header and purpose changes
+chan-menu-previews-collapse = Collapse link previews here
+chan-menu-previews-expand = Expand link previews here
 chan-menu-integrations-show = Show bot and integration posts ({ $count } hidden)
 chan-guard-on = Matty will ask before each message here
 chan-guard-off = Messages here go out without asking
@@ -548,3 +586,18 @@ sharing-banner = Screen sharing mode: notification text, private notes and the n
 sharing-stop = Stop
 sharing-start-command = Start screen sharing mode
 sharing-stop-command = Stop screen sharing mode
+# A meeting link's button, and the palette command for the latest one.
+meeting-join = Join { $provider } meeting
+meeting-join-here = Join the { $provider } meeting posted here
+chan-fold = { $others ->
+    [0] { $count } bot posts from { $name }
+    [one] { $count } bot posts from { $name } and 1 other
+   *[other] { $count } bot posts from { $name } and { $others } others
+}
+chan-fold-show = Show
+chan-fold-show-label = Show { $what }
+chan-paste-list = Paste { $count } lines as a list
+chan-menu-next-message = Tell me about the next message here
+chan-menu-next-message-off = Stop waiting for the next message
+chan-next-message-on = The next message here will notify you, whatever this channel's settings.
+chan-next-message-off = No longer waiting for the next message here.

@@ -1009,6 +1009,7 @@ impl ChannelView {
                         this.send_and_remind_items(false, cx),
                     ));
                     items.extend(this.send_online_item(cx));
+                    items.extend(this.also_send_item(cx));
                     this.open_menu(items, at, window, cx)
                 })
                 .ok();
@@ -1027,20 +1028,33 @@ impl ChannelView {
                 view.update(cx, |this, cx| {
                     let draft = this.composer.read(cx).value(cx);
                     let composer = this.composer.downgrade();
-                    let channel = this
+                    let editor = this.reply_editor.downgrade();
+                    let place = this
                         .model
                         .as_ref()
-                        .map(|model| model.id.to_string())
+                        .map(|model| crate::saved_replies::Place {
+                            channel: model.id.to_string(),
+                            channel_name: model.name.to_string(),
+                            person: model
+                                .person
+                                .as_ref()
+                                .map(|person| person.display_name.to_string()),
+                        })
                         .unwrap_or_default();
                     let items = crate::saved_replies::menu_items(
                         &draft,
-                        &channel,
+                        &place,
                         move |text, window, cx| {
                             composer
                                 .update(cx, |composer, cx| {
                                     composer.insert(&text, window, cx);
                                     composer.focus(window, cx);
                                 })
+                                .ok();
+                        },
+                        move |slot, window, cx| {
+                            editor
+                                .update(cx, |editor, cx| editor.open(slot, window, cx))
                                 .ok();
                         },
                         cx,
@@ -1248,6 +1262,24 @@ impl ChannelView {
         )
     }
 
+    /// "Send here and to…" (#1737) for the send menus.
+    pub(super) fn also_send_item(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> Option<crate::ui::menu::MenuItem> {
+        if self.burn {
+            return None;
+        }
+        let pick = cx.entity().downgrade();
+        Some(
+            crate::ui::menu::MenuItem::new("composer.also-send", crate::t!("chan-also-send"))
+                .on_click(move |_, _, cx| {
+                    pick.update(cx, |_, cx| cx.emit(ChannelEvent::PickAlsoSend))
+                        .ok();
+                }),
+        )
+    }
+
     /// Holds the composer's message until the other person comes online
     /// (#1641) and clears it, as a send does. A command, blank text or
     /// text over the limit stays in the composer.
@@ -1388,6 +1420,67 @@ impl ChannelView {
                             cx.notify();
                         })),
                 )
+                .into_any_element(),
+        )
+    }
+
+    /// The first line of the user's private note on this channel, when
+    /// they asked for it above the message box (#1732), so the reminder
+    /// is there while writing. The whole note shows on hover, and a click
+    /// edits it. Screen sharing hides it with the other notes.
+    pub(super) fn note_hint(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        use crate::style::{TypeStyleExt as _, metrics, scaled};
+        use crate::ui::tooltip::AnchoredTooltip as _;
+        use gpui_icons::{LucideIcon, lucide};
+        use gpui_kit::{
+            InteractiveElement as _, IntoElement as _, ParentElement as _,
+            StatefulInteractiveElement as _, Styled as _,
+        };
+        let model = self.model.as_ref()?;
+        let on = crate::settings::SettingsStore::try_global(cx).is_some_and(|store| {
+            store
+                .read(cx)
+                .get()
+                .notes_on_composer
+                .iter()
+                .any(|id| *id == *model.id)
+        });
+        if !on {
+            return None;
+        }
+        let key = crate::user_notes::channel_key(&model.id);
+        let note = crate::user_notes::note(&key, cx)?;
+        let first = note
+            .lines()
+            .find(|line| !line.trim().is_empty())?
+            .trim()
+            .to_string();
+        let name = model.name.clone();
+        let theme = crate::ui::theme::UiTheme::read(cx).clone();
+        Some(
+            gpui_kit::div()
+                .id("composer.note")
+                .pb(theme.space(1.5))
+                .flex()
+                .items_center()
+                .gap(theme.space(1.5))
+                .min_w_0()
+                .cursor_pointer()
+                .type_style(crate::style::META, &theme)
+                .text_color(theme.colors.muted_foreground)
+                .child(
+                    lucide(LucideIcon::StickyNote)
+                        .size(scaled(&theme, metrics::ICON_TINY))
+                        .flex_shrink_0()
+                        .text_color(theme.colors.muted_foreground),
+                )
+                .child(gpui_kit::div().min_w_0().truncate().child(first))
+                .anchored_tooltip(move |_, cx| {
+                    crate::ui::tooltip::text_tooltip(note.clone().into(), cx)
+                })
+                .on_click(move |_, window, cx| {
+                    crate::user_notes::edit(key.clone().into(), name.clone(), window, cx)
+                })
                 .into_any_element(),
         )
     }

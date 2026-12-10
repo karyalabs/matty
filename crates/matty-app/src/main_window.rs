@@ -54,6 +54,9 @@ use crate::ui::{
 /// Channel info loads the member list as it opens up to this many members.
 const MEMBERS_AT_OPEN: usize = 200;
 
+/// How long a spaced channel stays quiet after it notifies (#1711).
+pub const NOTIFY_SPACING_MINUTES: i64 = 30;
+
 /// The log detail choices: the setting, the picker's value and its label.
 const LOG_LEVELS: [(LogLevel, &str, &str); 5] = [
     (LogLevel::Error, "error", "Errors only"),
@@ -215,6 +218,7 @@ mod background;
 pub(crate) use background::start_early;
 mod drafts;
 mod font_menus;
+mod open_items;
 mod other_servers;
 mod popouts;
 mod priority;
@@ -300,6 +304,8 @@ pub struct MainWindow {
     mention_lists: Entity<InputState>,
     /// The automatic reply's message (#969).
     auto_reply: Entity<InputState>,
+    /// Settings' "My meeting link" field (#1739).
+    meeting_link: Entity<InputState>,
     /// The server takes `highlight_keys`: it is licensed (#192).
     highlight_keys: bool,
     /// Preferences' interface and code font menus (#706).
@@ -369,11 +375,17 @@ pub struct MainWindow {
     /// Threads opened in the right pane, newest first, as (channel, root),
     /// for Reopen closed thread (#1632).
     recent_threads: Vec<crate::switcher::RecentThread>,
+    /// Direct messages closed this session, oldest first, by the other
+    /// person's id and name (#1736).
+    recently_closed: Vec<(SharedString, SharedString)>,
     /// A channel made with "New channel like this" (#1688), by its URL
     /// handle, waiting for its sidebar row to get the header and category.
     pending_like: Option<(SharedString, crate::directory::Like)>,
     /// Notifications shown this session, newest first (#1635).
     recent_notified: std::collections::VecDeque<recent_notifications::Recent>,
+    /// When each spaced channel last notified (Unix ms), in memory only
+    /// (#1711).
+    last_notified: std::collections::HashMap<String, i64>,
     /// Mentions notified this session, for the reminder about those still
     /// unanswered (#1691).
     unanswered: Vec<recent_notifications::Unanswered>,
@@ -490,6 +502,11 @@ pub struct MainWindow {
     note_editor: Entity<crate::user_notes::NoteEditor>,
     /// "Note to self" (#1534).
     self_note: Entity<crate::self_note::SelfNote>,
+    /// "Remind me in a while" (#1700).
+    memo: Entity<crate::memos::MemoDialog>,
+    memo_timer: Option<gpui_kit::Task<()>>,
+    /// Looks each few minutes for saved messages due today (#1744).
+    due_timer: Option<gpui_kit::Task<()>>,
     /// "Quarantine for Review": a reason and a comment for the content
     /// reviewers.
     flag: Entity<crate::flag::FlagView>,
@@ -545,8 +562,13 @@ impl MainWindow {
                 this.update_badge(cx);
                 let names = store.read(cx).get().name_format;
                 let ask_images = store.read(cx).get().load_remote_images == RemoteImages::Ask;
+                let words = store.read(cx).get().channel_keywords.clone();
                 if let Some(live) = this.live.as_mut() {
                     let update = live.set_names(names);
+                    this.apply_update(update, window, cx);
+                }
+                if let Some(live) = this.live.as_mut() {
+                    let update = live.set_channel_words(&words);
                     this.apply_update(update, window, cx);
                 }
                 if let Some(live) = this.live.as_mut() {
@@ -1143,6 +1165,13 @@ impl MainWindow {
                     this.right_pane.update(cx, |pane, cx| pane.focus_reply(cx));
                 }
                 ChannelEvent::OpenThreadWindow(root) => this.pop_out_thread(root.clone(), None, cx),
+                ChannelEvent::ReplyWith { root, text } => {
+                    this.open_thread(root.clone(), cx);
+                    this.right_pane.update(cx, |pane, cx| {
+                        pane.reply_with(root.clone(), text.to_string(), cx);
+                        pane.focus_reply(cx);
+                    });
+                }
                 ChannelEvent::Notice(text) => {
                     let text = text.clone();
                     this.toasts.update(cx, |toasts, cx| {
@@ -1188,10 +1217,36 @@ impl MainWindow {
                         this.search_mine(Some(&id), window, cx);
                     }
                 }
+                ChannelEvent::SearchMentionsHere => {
+                    if let Some(id) = this.selected_channel.clone() {
+                        this.search_mentions(&id, window, cx);
+                    }
+                }
                 ChannelEvent::CreateLike => this.create_like(window, cx),
                 ChannelEvent::ThreadsHere => {
                     if let Some(id) = this.selected_channel.clone() {
                         this.threads_in(&id, cx);
+                    }
+                }
+                ChannelEvent::PickAlsoSend => {
+                    if let Some(from) = this.selected_channel.clone() {
+                        let switcher = this.switcher.clone();
+                        window.on_next_frame(move |window, cx| {
+                            switcher.update(cx, |switcher, cx| {
+                                switcher.open_also_send(from, window, cx)
+                            });
+                        });
+                    }
+                }
+                ChannelEvent::AlsoSend {
+                    channel,
+                    name,
+                    text,
+                    files,
+                } => this.send_also_to(channel.clone(), name.clone(), text.to_string(), *files, cx),
+                ChannelEvent::SavedHere => {
+                    if let Some(id) = this.selected_channel.clone() {
+                        this.show_saved_in(&id, cx);
                     }
                 }
                 ChannelEvent::SearchDay(day) => {
@@ -1801,6 +1856,12 @@ impl MainWindow {
                     SidebarEvent::Leave(id) => return this.leave_channel(id.clone(), window, cx),
                     SidebarEvent::PopOut(id) => return this.pop_out_channel(id.clone(), cx),
                     SidebarEvent::CopyLink(id) => return this.copy_channel_link(id, cx),
+                    SidebarEvent::CopyChannelList(rows) => {
+                        return this.copy_channel_list(rows, cx);
+                    }
+                    SidebarEvent::SearchCategory(ids) => {
+                        return this.search_category(ids, window, cx);
+                    }
                     SidebarEvent::CopyId(id) => {
                         cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(id.to_string()));
                         return this.toasts.update(cx, |toasts, cx| {
@@ -1858,12 +1919,12 @@ impl MainWindow {
                         return;
                     }
                     SidebarEvent::MuteCategory { id, muted } => {
-                        if let Some(live) = &this.live {
-                            live.send(matty_sync::Command::MuteCategory {
-                                category_id: id.to_string(),
-                                muted: *muted,
-                            });
-                        }
+                        this.mute_category(id, *muted, None, cx);
+                        return;
+                    }
+                    SidebarEvent::MuteCategoryFor { id, choice } => {
+                        let until = choice.until(&crate::clock::now());
+                        this.mute_category(id, true, until, cx);
                         return;
                     }
                     SidebarEvent::MarkCategoryRead(ids) => {
@@ -1956,6 +2017,11 @@ impl MainWindow {
             },
         )
         .detach();
+        let memo = cx.new(|cx| crate::memos::MemoDialog::new(window, cx));
+        cx.subscribe(&memo, |this, _, _: &crate::memos::MemosChanged, cx| {
+            this.time_memos(cx)
+        })
+        .detach();
         let flag = cx.new(|cx| crate::flag::FlagView::new(window, cx));
         cx.subscribe(&flag, |this, _, event: &crate::flag::FlagEvent, cx| {
             this.flag_post(event, cx)
@@ -2042,6 +2108,24 @@ impl MainWindow {
             }
         })
         .detach();
+        let meeting_link = cx.new(|cx| {
+            let mut input = InputState::new(window, cx).placeholder("https://"); // i18n-ignore
+            if let Some(store) = crate::settings::SettingsStore::try_global(cx) {
+                let link = store.read(cx).get().meeting_link.clone();
+                input.set_value(link, window, cx);
+            }
+            input
+        });
+        cx.subscribe_in(
+            &meeting_link,
+            window,
+            |this, _, event: &InputEvent, _, cx| {
+                if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                    this.save_meeting_link(cx);
+                }
+            },
+        )
+        .detach();
         let (ui_font, code_font) = font_menus::menus(window, cx);
         let history: Vec<SharedString> = selected_channel.iter().cloned().collect();
         // A click on a notification opens its channel at its post (#139).
@@ -2066,6 +2150,9 @@ impl MainWindow {
             palette,
             mute_timer: None,
             nudge_timer: None,
+            memo,
+            memo_timer: None,
+            due_timer: None,
             connection_lost_ms: 0,
             right_pane,
             account,
@@ -2084,6 +2171,7 @@ impl MainWindow {
             category_rules,
             mention_lists,
             auto_reply,
+            meeting_link,
             highlight_keys: crate::preview::enabled(),
             ui_font,
             code_font,
@@ -2131,8 +2219,10 @@ impl MainWindow {
             team_places: Default::default(),
             right_pane_open: false,
             recent_threads: Vec::new(),
+            recently_closed: Vec::new(),
             pending_like: None,
             recent_notified: Default::default(),
+            last_notified: Default::default(),
             unanswered: Vec::new(),
             mention_timer: None,
             recent_dialog: None,
@@ -2427,6 +2517,7 @@ impl MainWindow {
         let mut live = live;
         // Nothing is on screen yet, so the update has nothing to show.
         let _ = live.set_names(self.settings.read(cx).get().name_format);
+        let _ = live.set_channel_words(&self.settings.read(cx).get().channel_keywords);
         let _ = live.set_ask_remote_images(
             self.settings.read(cx).get().load_remote_images == RemoteImages::Ask,
         );
@@ -3729,6 +3820,69 @@ impl MainWindow {
                 run,
             });
         }
+        // "Remind me in a while" (#1700), and how many wait.
+        {
+            let memos = settings.memos.len();
+            let main = cx.weak_entity();
+            let run: crate::channel::CommandRun = std::rc::Rc::new(move |window, cx| {
+                main.update(cx, |this, cx| this.open_memo(window, cx)).ok();
+            });
+            commands.push(crate::channel::ChannelCommand {
+                id: "app.memo".into(),
+                label: if memos == 0 {
+                    crate::t!("palette-memo")
+                } else {
+                    crate::t!("palette-memo-waiting", count = memos)
+                },
+                run,
+            });
+        }
+        // Mark read except mentions (#1704), when it would read any.
+        let quiet_unread = self.sidebar.read(cx).unread_without_mentions().len();
+        if quiet_unread > 0 {
+            let main = cx.weak_entity();
+            let run: crate::channel::CommandRun = std::rc::Rc::new(move |_, cx| {
+                main.update(cx, |this, cx| this.mark_read_except_mentions(cx))
+                    .ok();
+            });
+            commands.push(crate::channel::ChannelCommand {
+                id: "app.read-except-mentions".into(),
+                label: crate::t!("palette-read-except", count = quiet_unread),
+                run,
+            });
+        }
+        // What I wrote today or yesterday (#1703), for a stand-up.
+        for (id, days_back, label) in [
+            ("app.wrote-today", 0, crate::t!("palette-wrote-today")),
+            (
+                "app.wrote-yesterday",
+                1,
+                crate::t!("palette-wrote-yesterday"),
+            ),
+        ] {
+            let main = cx.weak_entity();
+            let run: crate::channel::CommandRun = std::rc::Rc::new(move |window, cx| {
+                main.update(cx, |this, cx| this.search_wrote(days_back, window, cx))
+                    .ok();
+            });
+            commands.push(crate::channel::ChannelCommand {
+                id: id.into(),
+                label,
+                run,
+            });
+        }
+        // A hand-over note of what is waiting on the user (#1747).
+        {
+            let main = cx.weak_entity();
+            let run: crate::channel::CommandRun = std::rc::Rc::new(move |_, cx| {
+                main.update(cx, |this, cx| this.copy_open_items(cx)).ok();
+            });
+            commands.push(crate::channel::ChannelCommand {
+                id: "app.copy-open-items".into(),
+                label: crate::t!("palette-copy-open-items"),
+                run,
+            });
+        }
         // Screen sharing mode (#1686).
         {
             let main = cx.weak_entity();
@@ -3845,6 +3999,24 @@ impl MainWindow {
 
     /// Puts a post on the clipboard as a quote with its source (#1530).
     /// Without a link (offline, say) the quote still names who and when.
+    /// Starts a new message in `channel` quoting a thread reply, so a
+    /// side topic moves out of the thread (#1731). Nothing is sent.
+    fn continue_in_channel(
+        &mut self,
+        channel: SharedString,
+        quote: &crate::channel::QuoteCopy,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let link = self.permalink(&quote.post);
+        let text = format!("{}\n\n", quote.text(link.as_deref()).trim_end());
+        cx.set_global(crate::channel::ChannelQuote(Some((channel.clone(), text))));
+        self.open_channel(channel, window, cx);
+        // A channel already on screen gets no new model to take the quote.
+        self.channel
+            .update(cx, |view, cx| view.take_private_reply(window, cx));
+    }
+
     fn copy_quote(&mut self, quote: &crate::channel::QuoteCopy, cx: &mut Context<Self>) {
         let link = self.permalink(&quote.post);
         cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
@@ -3871,6 +4043,29 @@ impl MainWindow {
                     .then(|| format!("{PREVIEW_SERVER}/matty/channels/{channel_id}"))
             });
         self.copy_to_clipboard(link, cx);
+    }
+
+    /// A category's public channels as a Markdown list of links (#1743),
+    /// to post for a new colleague. Offline, the names alone.
+    fn copy_channel_list(&mut self, rows: &[(SharedString, SharedString)], cx: &mut Context<Self>) {
+        let lines: Vec<String> = rows
+            .iter()
+            .map(
+                |(id, name)| match self.live.as_ref().and_then(|live| live.channel_link(id)) {
+                    Some(link) => format!("- {}", crate::channel::titled_link(name, &link)),
+                    None => format!("- {name}"),
+                },
+            )
+            .collect();
+        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(lines.join("\n")));
+        self.toasts.update(cx, |toasts, cx| {
+            toasts.push(
+                "copy-channel-list",
+                Notice::new(crate::t!("notice-channel-list-copied", count = lines.len()))
+                    .timeout(std::time::Duration::from_secs(4)),
+                cx,
+            );
+        });
     }
 
     /// Asks the server for a file's public link; it's copied when it comes.
@@ -5494,6 +5689,38 @@ impl MainWindow {
         }
     }
 
+    /// Mutes the category `id` or unmutes it; a mute with an end
+    /// (#1763) is kept on this computer, which unmutes it then.
+    fn mute_category(
+        &mut self,
+        id: &SharedString,
+        muted: bool,
+        until: Option<i64>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(live) = &self.live {
+            live.send(matty_sync::Command::MuteCategory {
+                category_id: id.to_string(),
+                muted,
+            });
+        }
+        let id = id.to_string();
+        let known = self.settings.read(cx).get().category_mute_end(&id);
+        if known.is_some() || until.is_some() {
+            self.settings.update(cx, |store, cx| {
+                store.update(cx, |settings| {
+                    settings
+                        .category_mutes
+                        .retain(|(category, _)| *category != id);
+                    if let Some(until) = until.filter(|_| muted) {
+                        settings.category_mutes.push((id.clone(), until));
+                    }
+                })
+            });
+            self.time_next_unmute(cx);
+        }
+    }
+
     /// Records when `id`'s mute ends, here and in the user's preferences,
     /// and times the next unmute.
     fn set_mute_end(&mut self, id: &SharedString, until: Option<i64>, cx: &mut Context<Self>) {
@@ -5550,9 +5777,20 @@ impl MainWindow {
     /// Waits for the first timed mute to end, then unmutes every channel
     /// whose mute has ended.
     fn time_next_unmute(&mut self, cx: &mut Context<Self>) {
+        let categories: Vec<i64> = self
+            .settings
+            .read(cx)
+            .get()
+            .category_mutes
+            .iter()
+            .map(|(_, until)| *until)
+            .collect();
         let Some(first) = cx
             .try_global::<MuteExpiries>()
-            .and_then(|expiries| expiries.0.values().min().copied())
+            .into_iter()
+            .flat_map(|expiries| expiries.0.values().copied())
+            .chain(categories)
+            .min()
         else {
             self.mute_timer = None;
             return;
@@ -5580,6 +5818,18 @@ impl MainWindow {
                 for id in ended {
                     this.set_muted(id, false, cx);
                 }
+                let categories: Vec<SharedString> = this
+                    .settings
+                    .read(cx)
+                    .get()
+                    .category_mutes
+                    .iter()
+                    .filter(|(_, until)| *until <= now)
+                    .map(|(id, _)| id.clone().into())
+                    .collect();
+                for id in categories {
+                    this.mute_category(&id, false, None, cx);
+                }
                 this.time_next_unmute(cx);
             })
             .ok();
@@ -5596,6 +5846,31 @@ impl MainWindow {
             });
         }
         let mut model = self.sidebar.read(cx).model().clone();
+        let closed: Vec<crate::sidebar::ChannelRow> = model
+            .categories
+            .iter()
+            .flat_map(|category| category.rows.iter())
+            .filter(|row| row.id == id)
+            .take(1)
+            .cloned()
+            .collect();
+        self.remember_closed(&closed);
+        if let Some(user) = closed.first().and_then(|row| row.person.clone()) {
+            let view = cx.weak_entity();
+            self.toasts.update(cx, |toasts, cx| {
+                toasts.push(
+                    "close-direct",
+                    Notice::new(crate::t!("notice-conversation-closed"))
+                        .action(crate::t!("notice-undo"), move |window, cx| {
+                            let user = user.clone();
+                            view.update(cx, |this, cx| this.open_direct(user, window, cx))
+                                .ok();
+                        })
+                        .timeout(std::time::Duration::from_secs(6)),
+                    cx,
+                );
+            });
+        }
         model.remove(&id);
         let next = model
             .categories
@@ -6106,6 +6381,21 @@ impl MainWindow {
                     );
                 });
             }
+            RightPaneEvent::MentionsHandled(ids) => {
+                let ids = ids.clone();
+                let count = ids.len();
+                self.toasts.update(cx, |toasts, cx| {
+                    toasts.push(
+                        "mentions-handled",
+                        Notice::new(crate::t!("pane-mentions-handled-all", count = count))
+                            .action(crate::t!("pane-undo"), move |_, cx| {
+                                crate::saved_done::set_mentions(&ids, false, cx)
+                            })
+                            .timeout(std::time::Duration::from_secs(8)),
+                        cx,
+                    );
+                });
+            }
             RightPaneEvent::Notice(text) => {
                 let text = text.clone();
                 self.toasts.update(cx, |toasts, cx| {
@@ -6125,6 +6415,23 @@ impl MainWindow {
             RightPaneEvent::ToggleExpand => self.toggle_right_pane_expanded(cx),
             RightPaneEvent::Search(query) => self.search(query.clone(), window, cx),
             RightPaneEvent::SearchMine => self.search_mine(None, window, cx),
+            RightPaneEvent::CopyThreadEmails { ids, partial } => {
+                let Some(live) = self.live.as_ref() else {
+                    return;
+                };
+                let found = thread_emails(live, ids);
+                if !found.0.is_empty() {
+                    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(found.0.join(", ")));
+                }
+                let text = thread_emails_notice(&found, *partial);
+                self.toasts.update(cx, |toasts, cx| {
+                    toasts.push(
+                        "channel-notice",
+                        Notice::new(text).timeout(std::time::Duration::from_secs(4)),
+                        cx,
+                    );
+                });
+            }
             RightPaneEvent::MentionPeople { ids, partial } => {
                 let Some(live) = self.live.as_ref() else {
                     return;
@@ -6150,6 +6457,9 @@ impl MainWindow {
                     });
                 }
             }
+            RightPaneEvent::SaveMentionList { name, ids, partial } => {
+                self.offer_mention_list(name, ids, *partial, window, cx);
+            }
             RightPaneEvent::SearchScope { all, query } => {
                 if let Some(live) = self.live.as_mut() {
                     live.set_search_all_teams(*all);
@@ -6163,6 +6473,9 @@ impl MainWindow {
             RightPaneEvent::CopyTitledLinks(links) => self.copy_titled_links(links, cx),
             RightPaneEvent::CopyChecklist(items) => self.copy_checklist(items, cx),
             RightPaneEvent::CopyQuote(quote) => self.copy_quote(quote, cx),
+            RightPaneEvent::ContinueInChannel { channel, quote } => {
+                self.continue_in_channel(channel.clone(), quote, window, cx)
+            }
             RightPaneEvent::SetSaved { post, saved } => {
                 let action = if *saved {
                     "save message"
@@ -6643,6 +6956,45 @@ impl MainWindow {
             .update(cx, |pane, cx| pane.type_search(scope.into(), window, cx));
     }
 
+    /// "Search in this category" (#1759): the search field with an `in:`
+    /// for each of the category's channels, waiting for the words. Group
+    /// messages have no name for `in:` and stay out; past
+    /// [`CATEGORY_SEARCH_MAX`] channels the rest stay out too, and a notice
+    /// says so.
+    fn search_category(
+        &mut self,
+        ids: &[SharedString],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(live) = self.live.as_ref() else {
+            return;
+        };
+        let scopes: Vec<String> = ids
+            .iter()
+            .filter_map(|id| live.row(id))
+            .filter_map(|row| search_scope(row.kind, row.handle?))
+            .collect();
+        if scopes.is_empty() {
+            return;
+        }
+        let left_out = scopes.len().saturating_sub(CATEGORY_SEARCH_MAX);
+        let scope: String = scopes.into_iter().take(CATEGORY_SEARCH_MAX).collect();
+        self.search("".into(), window, cx);
+        self.right_pane
+            .update(cx, |pane, cx| pane.type_search(scope.into(), window, cx));
+        if left_out > 0 {
+            self.toasts.update(cx, |toasts, cx| {
+                toasts.push(
+                    "search-category",
+                    Notice::new(crate::t!("notice-search-category-cut", count = left_out))
+                        .timeout(std::time::Duration::from_secs(5)),
+                    cx,
+                );
+            });
+        }
+    }
+
     /// Everything said in `channel` on `day` (#1657), run at once. A
     /// group message has no name for `in:`, so it searches that day
     /// everywhere.
@@ -6664,6 +7016,19 @@ impl MainWindow {
         self.search(format!("{scope}on:{day}").into(), window, cx); // i18n-ignore
     }
 
+    /// What the user wrote on one day (#1703): today, or `days_back`
+    /// days before, where the user is.
+    fn search_wrote(&mut self, days_back: i64, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(query) = self.live.as_ref().and_then(|live| mine_query(live, None)) else {
+            return;
+        };
+        let day = crate::clock::now()
+            .date()
+            .checked_sub(jiff::Span::new().days(days_back))
+            .unwrap_or_else(|_| crate::clock::now().date());
+        self.search(format!("{query} on:{day}").into(), window, cx); // i18n-ignore
+    }
+
     /// What the user wrote, newest first: in `channel` when given, else
     /// everywhere search reaches.
     pub(super) fn search_mine(
@@ -6676,6 +7041,23 @@ impl MainWindow {
             return;
         };
         let Some(query) = mine_query(live, channel) else {
+            return;
+        };
+        self.search(query.into(), window, cx);
+    }
+
+    /// Messages in `channel` that @-mention the user (#1725).
+    pub(super) fn search_mentions(
+        &mut self,
+        channel: &SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(query) = self
+            .live
+            .as_ref()
+            .and_then(|live| mentions_query(live, channel))
+        else {
             return;
         };
         self.search(query.into(), window, cx);
@@ -6755,7 +7137,23 @@ impl MainWindow {
         }
     }
 
+    /// Saved messages with only `channel`'s shown (#1730).
+    pub(super) fn show_saved_in(&mut self, channel: &SharedString, cx: &mut Context<Self>) {
+        let name = self
+            .live
+            .as_ref()
+            .and_then(|live| live.row_on_any_team(channel).0)
+            .map(|row| row.name.clone())
+            .unwrap_or_default();
+        self.show_saved(cx);
+        let channel = channel.clone();
+        self.right_pane
+            .update(cx, |pane, cx| pane.set_saved_in(Some((channel, name)), cx));
+    }
+
     fn show_saved(&mut self, cx: &mut Context<Self>) {
+        self.right_pane
+            .update(cx, |pane, cx| pane.set_saved_in(None, cx));
         let posts = if crate::preview::enabled() {
             crate::preview::saved()
         } else {
@@ -8064,6 +8462,47 @@ impl MainWindow {
         cx.notify();
     }
 
+    /// "Mark read except mentions" (#1704): reads the team's unread
+    /// channels where no one mentioned the user, keeping mentions and
+    /// direct messages, with one Undo for them all.
+    fn mark_read_except_mentions(&mut self, cx: &mut Context<Self>) {
+        if self.refused_offline("mark read", cx) {
+            return;
+        }
+        let ids = self.sidebar.read(cx).unread_without_mentions();
+        if ids.is_empty() {
+            return;
+        }
+        let points: Vec<(SharedString, i64)> = ids
+            .iter()
+            .filter_map(|id| Some((id.clone(), self.undo_read_point(id, cx)?)))
+            .collect();
+        self.view_channels(&ids);
+        self.sidebar
+            .update(cx, |sidebar, cx| sidebar.mark_many_read(&ids, cx));
+        let view = cx.weak_entity();
+        let points = std::cell::RefCell::new(Some(points));
+        self.toasts.update(cx, |toasts, cx| {
+            toasts.push(
+                "undo-read-except",
+                Notice::new(crate::t!("read-except-done", count = ids.len()))
+                    .action(crate::t!("undo-read-undo"), move |_, cx| {
+                        let Some(points) = points.borrow_mut().take() else {
+                            return;
+                        };
+                        view.update(cx, |this, cx| {
+                            for (id, since) in points {
+                                this.undo_read(id, since, cx);
+                            }
+                        })
+                        .ok();
+                    })
+                    .timeout(std::time::Duration::from_secs(10)),
+                cx,
+            );
+        });
+    }
+
     /// Reads every channel, direct message and followed thread of the team.
     fn mark_all_read(&mut self, cx: &mut Context<Self>) {
         let unread = self.sidebar.read(cx).unread_ids();
@@ -8244,6 +8683,14 @@ impl MainWindow {
             }
         }
         let mut model = self.sidebar.read(cx).model().clone();
+        let closed: Vec<crate::sidebar::ChannelRow> = model
+            .categories
+            .iter()
+            .flat_map(|category| category.rows.iter())
+            .filter(|row| ids.contains(&row.id))
+            .cloned()
+            .collect();
+        self.remember_closed(&closed);
         for id in &ids {
             model.remove(id);
         }
@@ -8422,6 +8869,7 @@ impl MainWindow {
                 && !crate::user_notes::sharing(cx),
             quiet_bots: self.settings.read(cx).get().quiet_bots,
             keywords_ignored: self.settings.read(cx).get().keywords_ignored.clone(),
+            channel_keywords: self.settings.read(cx).get().channel_keywords.clone(),
             ..matty_notify::AppState::default()
         };
         let app = self.split_seen(app, cx);
@@ -8444,16 +8892,42 @@ impl MainWindow {
             return;
         }
         let app = self.on_screen(window, cx);
+        // The next message in a channel the user waits on (#1768)
+        // notifies whatever the channel's settings, then the wait ends;
+        // their own messages and system notes don't count.
+        let next = !arrival.event.system
+            && arrival.event.author_id != arrival.me
+            && crate::channel::watching_next(&arrival.event.channel_id, cx);
+        if next {
+            let mut watched = cx
+                .try_global::<crate::channel::NextMessage>()
+                .map(|next| next.0.clone())
+                .unwrap_or_default();
+            watched.retain(|id| id.as_ref() != arrival.event.channel_id);
+            cx.set_global(crate::channel::NextMessage(watched));
+            if self
+                .selected_channel
+                .as_ref()
+                .is_some_and(|id| id.as_ref() == arrival.event.channel_id)
+            {
+                self.channel
+                    .update(cx, |channel, cx| channel.rebuild_header_menu(cx));
+            }
+        }
         // Every message from a VIP notifies, unless the channel is muted
         // (#1496).
         let vip_arrival;
-        let arrival = if crate::vip::is_vip(&arrival.event.author_id, cx) {
+        let vip = crate::vip::is_vip(&arrival.event.author_id, cx);
+        let arrival = if vip || next {
             let mut raised = arrival.clone();
             raised.user.desktop = matty_notify::Level::All;
             raised.user.desktop_threads = matty_notify::Level::All;
             raised.channel.desktop = Some(matty_notify::Level::All);
             raised.channel.desktop_threads = Some(matty_notify::Level::All);
             raised.event.followed_thread = true;
+            if next {
+                raised.channel.muted = false;
+            }
             vip_arrival = raised;
             &vip_arrival
         } else {
@@ -8471,6 +8945,55 @@ impl MainWindow {
             self.paused.hold(held);
         }
         if let Some(mut notification) = arrival.decide(app) {
+            // A busy channel the user spaced out stays quiet for a while
+            // after it notifies; a mention or a VIP still comes through,
+            // and Recent notifications still lists what arrived (#1711).
+            let spaced = !notification.mention
+                && !vip
+                && !next
+                && self
+                    .settings
+                    .read(cx)
+                    .get()
+                    .notify_spaced
+                    .contains(&notification.channel_id);
+            // A muted thread's replies stay quiet; a mention still comes
+            // through (#1720).
+            let muted_thread = !notification.mention
+                && !notification.root_id.is_empty()
+                && self
+                    .settings
+                    .read(cx)
+                    .get()
+                    .muted_threads
+                    .contains(&notification.root_id);
+            if muted_thread {
+                self.remember_notification(&notification);
+                return;
+            }
+            // A person quieted in channels (#1740): their channel posts
+            // stay quiet; a mention of the user still comes through.
+            let quiet = !notification.mention
+                && !next
+                && matches!(
+                    arrival.event.channel_kind,
+                    matty_notify::ChannelKind::Public | matty_notify::ChannelKind::Private
+                )
+                && crate::profile::quiet(&arrival.event.author_id, cx);
+            if quiet {
+                self.remember_notification(&notification);
+                return;
+            }
+            if spaced {
+                let now = jiff::Timestamp::now().as_millisecond();
+                let last = self.last_notified.get(&notification.channel_id).copied();
+                if recent_notifications::too_soon(last, now) {
+                    self.remember_notification(&notification);
+                    return;
+                }
+                self.last_notified
+                    .insert(notification.channel_id.clone(), now);
+            }
             notification.image = crate::avatars::notification_file(&arrival.event.author_id, cx);
             self.notifier.show(&notification);
             self.remember_notification(&notification);
@@ -8499,6 +9022,257 @@ impl MainWindow {
             },
         )));
         self.time_nudges(cx);
+        self.time_memos(cx);
+        self.time_due(cx);
+    }
+
+    /// Checks for saved messages due today now and every five minutes
+    /// while signed in (#1744).
+    fn time_due(&mut self, cx: &mut Context<Self>) {
+        self.tell_due(cx);
+        self.due_timer = Some(cx.spawn(async move |this, cx| {
+            // Soon after sign-in, once the dates have come; then a few
+            // minutes apart.
+            let mut wait = 15;
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_secs(wait))
+                    .await;
+                wait = 300;
+                if this.update(cx, |this, cx| this.tell_due(cx)).is_err() {
+                    break;
+                }
+            }
+        }));
+    }
+
+    /// Once a day on this computer, one notification for the saved
+    /// messages still to do whose do-by date is today (#1744). Held,
+    /// not dropped, while notifications are held.
+    fn tell_due(&mut self, cx: &mut Context<Self>) {
+        if self.live.is_none() || !crate::saved_done::loaded(cx) {
+            return;
+        }
+        let today = crate::clock::now().date();
+        let told = today.to_string();
+        if self.settings.read(cx).get().due_told_on == told || self.holding_notifications(cx) {
+            return;
+        }
+        let due: Vec<String> = crate::user_notes::due_on(today, cx)
+            .into_iter()
+            .filter(|post| !crate::saved_done::done(post, cx))
+            .collect();
+        if due.is_empty() {
+            return;
+        }
+        self.settings.update(cx, |store, cx| {
+            store.update(cx, |settings| settings.due_told_on = told)
+        });
+        let title = crate::t!("notice-saved-due", count = due.len());
+        self.notifier.show(&matty_notify::Notification {
+            title: title.to_string(),
+            body: String::new(),
+            image: None,
+            channel_id: String::new(),
+            post_id: String::new(),
+            root_id: String::new(),
+            mention: false,
+            sound: None,
+        });
+        let view = cx.weak_entity();
+        self.toasts.update(cx, |toasts, cx| {
+            toasts.push(
+                "saved-due",
+                Notice::new(title)
+                    .action(crate::t!("notice-saved-due-show"), move |_, cx| {
+                        view.update(cx, |this, cx| this.show_saved(cx)).ok();
+                    })
+                    .timeout(std::time::Duration::from_secs(30)),
+                cx,
+            );
+        });
+    }
+
+    /// Looks for reminders that come due (#1700), at least every 20
+    /// seconds by the wall clock, as nudges do.
+    fn time_memos(&mut self, cx: &mut Context<Self>) {
+        let next = self
+            .settings
+            .read(cx)
+            .get()
+            .memos
+            .iter()
+            .map(|memo| memo.due_ms)
+            .min();
+        let Some(next) = next else {
+            self.memo_timer = None;
+            return;
+        };
+        let wait = (next - crate::channel::now_ms()).clamp(0, 20_000) as u64;
+        self.memo_timer = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(wait))
+                .await;
+            this.update(cx, |this, cx| {
+                this.fire_memos(cx);
+                this.time_memos(cx);
+            })
+            .ok();
+        }));
+    }
+
+    /// Puts `ids` into Settings' mention list field under `name`
+    /// (#1751), for the user to rename and add: Settings checks the name
+    /// as for a list typed there.
+    pub(super) fn offer_mention_list(
+        &mut self,
+        name: &str,
+        ids: &[SharedString],
+        partial: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(live) = self.live.as_ref() else {
+            return;
+        };
+        let (people, cut) = list_people(live, ids);
+        let notice = if people.is_empty() {
+            Some(crate::t!("notice-mention-nobody"))
+        } else {
+            let typed = format!(
+                "{name} {}",
+                people
+                    .iter()
+                    .map(|person| format!("@{person}")) // i18n-ignore
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            );
+            self.mention_lists
+                .update(cx, |input, cx| input.set_value(typed, window, cx));
+            self.open_settings_search(crate::t!("prefs-mention-lists"), window, cx);
+            if cut {
+                Some(crate::t!("notice-mention-list-cut"))
+            } else {
+                partial.then(|| crate::t!("notice-mention-list-loaded"))
+            }
+        };
+        if let Some(text) = notice {
+            self.toasts.update(cx, |toasts, cx| {
+                toasts.push(
+                    "channel-notice",
+                    Notice::new(text).timeout(std::time::Duration::from_secs(4)),
+                    cx,
+                );
+            });
+        }
+    }
+
+    /// Shows the reminders whose time came (#1700). While notifications
+    /// wait, so do these, rather than being lost.
+    fn fire_memos(&mut self, cx: &mut Context<Self>) {
+        let now = crate::channel::now_ms();
+        let due: Vec<crate::memos::Memo> = self
+            .settings
+            .read(cx)
+            .get()
+            .memos
+            .iter()
+            .filter(|memo| memo.due_ms <= now)
+            .cloned()
+            .collect();
+        if due.is_empty() || self.holding_notifications(cx) {
+            return;
+        }
+        // A repeating one comes back at its next time (#1741).
+        let zone = crate::clock::zone();
+        let again: Vec<crate::memos::Memo> = due
+            .iter()
+            .filter_map(|memo| {
+                let repeat = memo.repeat?;
+                Some(crate::memos::Memo {
+                    due_ms: crate::memos::next_due(memo.due_ms, repeat, now, &zone)?,
+                    ..memo.clone()
+                })
+            })
+            .collect();
+        self.settings.update(cx, |store, cx| {
+            store.update(cx, |s| {
+                s.memos.retain(|memo| memo.due_ms > now);
+                for memo in again {
+                    crate::memos::add(&mut s.memos, memo);
+                }
+            })
+        });
+        let show_text = self.settings.read(cx).get().notification_text;
+        for (index, memo) in due.into_iter().enumerate() {
+            let title = crate::t!("memo-due-title");
+            let notification = matty_notify::Notification {
+                title: title.to_string(),
+                body: if show_text {
+                    memo.text.clone()
+                } else {
+                    String::new()
+                },
+                image: None,
+                channel_id: String::new(),
+                post_id: String::new(),
+                root_id: String::new(),
+                mention: false,
+                sound: None,
+            };
+            self.notifier.show(&notification);
+            let view = cx.weak_entity();
+            let text = memo.text.clone();
+            self.toasts.update(cx, |toasts, cx| {
+                toasts.push(
+                    format!("memo-due.{now}.{index}"),
+                    Notice::new(title)
+                        .description(memo.text)
+                        .action(crate::t!("memo-snooze"), move |_, cx| {
+                            let text = text.clone();
+                            view.update(cx, |this, cx| this.snooze_memo(text, cx)).ok();
+                        })
+                        .cancel(crate::t!("memo-dismiss"))
+                        .timeout(std::time::Duration::from_secs(60)),
+                    cx,
+                );
+            });
+        }
+    }
+
+    /// Brings a reminder that came due back in ten minutes (#1748),
+    /// counted from when the button is pressed, since a hovered toast
+    /// waits. A repeating one keeps its own schedule: only this time
+    /// comes back.
+    fn snooze_memo(&mut self, text: String, cx: &mut Context<Self>) {
+        let memo = crate::memos::Memo {
+            text,
+            due_ms: crate::channel::now_ms() + 10 * 60_000,
+            repeat: None,
+        };
+        self.settings.update(cx, |store, cx| {
+            store.update(cx, |s| crate::memos::add(&mut s.memos, memo))
+        });
+        self.time_memos(cx);
+        self.toasts.update(cx, |toasts, cx| {
+            toasts.push(
+                "memo-snoozed",
+                Notice::new(crate::t!("memo-snoozed")).timeout(std::time::Duration::from_secs(4)),
+                cx,
+            );
+        });
+    }
+
+    /// Opens "Remind me in a while" (#1700).
+    fn open_memo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.memo.update(cx, |memo, cx| memo.open(window, cx));
+    }
+
+    fn memo_dialog(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let handle = self.memo.read(cx).handle().clone();
+        let popup =
+            dialog_popup("memo.popup", crate::t!("memo-title"), cx).child(self.memo.clone());
+        dialog("memo", &handle, popup, window, cx)
     }
 
     /// The account nudges belong to: the server and user signed in here.
@@ -10007,7 +10781,7 @@ impl Render for MainWindow {
                                 .update(cx, |channel, cx| channel.selected_commands(cx)),
                         );
                     }
-                    groups.push(this.channel.read(cx).commands());
+                    groups.push(this.channel.update(cx, |channel, cx| channel.commands(cx)));
                 }
                 groups.extend(this.app_commands(cx));
                 this.palette
@@ -10139,6 +10913,7 @@ impl Render for MainWindow {
             .child(self.forward_dialog(window, cx))
             .child(self.note_dialog(window, cx))
             .child(self.self_note_dialog(window, cx))
+            .child(self.memo_dialog(window, cx))
             .child(self.flag_dialog(window, cx))
             .child(self.burn_dialog(window, cx))
             .child(self.mark_all_dialog(window, cx))
@@ -10272,6 +11047,70 @@ pub(crate) fn thread_mentions(live: &Live, ids: &[SharedString]) -> Option<(Stri
     (!names.is_empty()).then(|| (names[..names.len().min(MAX)].join(" "), cut))
 }
 
+/// The usernames of `ids` for a mention list (#1751), without the user,
+/// bots and deactivated people, at most a list's worth, and whether
+/// some were left out for room.
+pub(crate) fn list_people(live: &Live, ids: &[SharedString]) -> (Vec<String>, bool) {
+    let me = live.me_user().map(|me| me.id.clone()).unwrap_or_default();
+    let mut names: Vec<String> = Vec::new();
+    for user in ids
+        .iter()
+        .filter(|id| id.as_ref() != me)
+        .filter_map(|id| live.user(id))
+        .filter(|user| !user.is_bot && user.delete_at == 0)
+    {
+        let name = user.username.to_lowercase();
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    let cut = names.len() > crate::settings::MENTION_LIST_PEOPLE_MAX;
+    names.truncate(crate::settings::MENTION_LIST_PEOPLE_MAX);
+    (names, cut)
+}
+
+/// The e-mail addresses of `ids` for a thread's "Copy e-mail addresses"
+/// (#1719), without the user, bots and deactivated people, and how many
+/// people's addresses the server kept back.
+pub(crate) fn thread_emails(live: &Live, ids: &[SharedString]) -> (Vec<String>, usize) {
+    let me = live.me_user().map(|me| me.id.clone()).unwrap_or_default();
+    let mut addresses = Vec::new();
+    let mut hidden = 0;
+    for user in ids
+        .iter()
+        .filter(|id| id.as_ref() != me)
+        .filter_map(|id| live.user(id))
+        .filter(|user| !user.is_bot && user.delete_at == 0)
+    {
+        if user.email.trim().is_empty() {
+            hidden += 1;
+        } else if !addresses.contains(&user.email) {
+            addresses.push(user.email.clone());
+        }
+    }
+    (addresses, hidden)
+}
+
+/// What "Copy e-mail addresses" says once it has copied, or could not.
+pub(crate) fn thread_emails_notice(
+    (addresses, hidden): &(Vec<String>, usize),
+    partial: bool,
+) -> SharedString {
+    if addresses.is_empty() {
+        crate::t!("notice-thread-emails-none")
+    } else if *hidden > 0 {
+        crate::t!(
+            "notice-thread-emails-some",
+            count = addresses.len(),
+            hidden = *hidden
+        )
+    } else if partial {
+        crate::t!("notice-thread-emails-loaded", count = addresses.len())
+    } else {
+        crate::t!("notice-thread-emails", count = addresses.len())
+    }
+}
+
 /// `from:` the user's username, and `in:` the channel when given.
 pub(crate) fn mine_query(live: &Live, channel: Option<&SharedString>) -> Option<String> {
     let me = live.me_user()?;
@@ -10285,6 +11124,19 @@ pub(crate) fn mine_query(live: &Live, channel: Option<&SharedString>) -> Option<
     };
     Some(format!("from:{} {scope}", me.username).trim().to_string()) // i18n-ignore
 }
+
+/// `"@username"` and `in:` the channel (#1725): the user's direct
+/// mentions there.
+pub(crate) fn mentions_query(live: &Live, channel: &SharedString) -> Option<String> {
+    let me = live.me_user()?;
+    // A pop-out's channel may be on another team.
+    let row = live.row_on_any_team(channel).0?;
+    let scope = search_scope(row.kind, row.handle?)?;
+    Some(format!("\"@{}\" {scope}", me.username).trim().to_string()) // i18n-ignore
+}
+
+/// The most channels "Search in this category" names (#1759).
+const CATEGORY_SEARCH_MAX: usize = 20;
 
 fn search_scope(kind: crate::sidebar::ChannelKind, handle: SharedString) -> Option<String> {
     use crate::sidebar::ChannelKind;

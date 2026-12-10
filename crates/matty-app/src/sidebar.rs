@@ -124,6 +124,47 @@ pub struct ChannelRow {
     pub real_name: Option<SharedString>,
     /// The color the user tagged the row with for themselves (#1598).
     pub color: Option<ColorTag>,
+    /// When the channel last saw a message (Unix ms), shown at the row's
+    /// end when the user asks for it (#1699); 0 when unknown.
+    pub active_at: i64,
+    /// A direct message's person's job title, which the switcher finds
+    /// them by (#1709).
+    pub position: Option<SharedString>,
+    /// A channel's purpose, which the switcher also finds it by (#1762).
+    pub purpose: Option<SharedString>,
+}
+
+/// When `millis` was, as short as a row's end allows (#1699): "now",
+/// "5m", "3h" within a day, the weekday within a week, then the date.
+/// `None` when unknown.
+pub(crate) fn short_ago(millis: i64, now: &jiff::Zoned) -> Option<SharedString> {
+    if millis <= 0 {
+        return None;
+    }
+    let at = jiff::Timestamp::from_millisecond(millis).ok()?;
+    let seconds = (now.timestamp().as_second() - at.as_second()).max(0);
+    if seconds < 60 {
+        return Some(t!("sidebar-ago-now"));
+    }
+    if seconds < 60 * 60 {
+        return Some(t!("sidebar-ago-minutes", count = seconds / 60));
+    }
+    if seconds < 24 * 60 * 60 {
+        return Some(t!("sidebar-ago-hours", count = seconds / (60 * 60)));
+    }
+    let then = at.to_zoned(now.time_zone().clone());
+    let days = now
+        .date()
+        .since(then.date())
+        .map(|span| span.get_days())
+        .unwrap_or_default();
+    Some(if days < 7 {
+        then.strftime("%a").to_string().into()
+    } else if then.year() == now.year() {
+        then.strftime("%b %-d").to_string().into()
+    } else {
+        then.strftime("%b %Y").to_string().into()
+    })
 }
 
 /// A color the user tags a sidebar row with, a dot after its name, as
@@ -253,6 +294,9 @@ impl ChannelRow {
             shared: false,
             real_name: None,
             color: None,
+            active_at: 0,
+            position: None,
+            purpose: None,
         }
     }
 
@@ -497,19 +541,32 @@ impl SidebarModel {
 
     /// What the Unreads filter shows (PLAN §4.4): rows with unread posts
     /// (muted ones only for a mention) and the open channel, in their
-    /// categories; categories left empty drop out.
+    /// categories; categories left empty drop out. Rows that ask for the
+    /// user, a mention or an unread direct or group message, come first in
+    /// a group of their own (#1707).
     pub fn unreads(&self) -> SidebarModel {
         let mut model = self.clone();
+        let mut important = Vec::new();
         for category in &mut model.categories {
             category.rows.retain(|row| {
                 (row.unread && !row.muted)
                     || row.mentions > 0
                     || self.selected.as_ref() == Some(&row.id)
             });
+            let (asks, rest) = std::mem::take(&mut category.rows)
+                .into_iter()
+                .partition(asks_for_user);
+            category.rows = rest;
+            important.extend(asks);
         }
         model
             .categories
             .retain(|category| !category.rows.is_empty());
+        if !important.is_empty() {
+            let mut group = Category::new(IMPORTANT_ID, crate::t!("sidebar-important"), important);
+            group.kind = CategoryKind::Unreads;
+            model.categories.insert(0, group);
+        }
         model
     }
 
@@ -624,6 +681,40 @@ impl SidebarModel {
             .filter(|row| (row.unread && !row.muted) || row.mentions > 0)
             .map(|row| row.id.clone())
             .collect()
+    }
+
+    /// The unread channels "Mark read except mentions" clears (#1704):
+    /// public and private channels with no mention of the user, not muted
+    /// and not hidden. Direct and group messages stay unread.
+    pub fn unread_without_mentions(
+        &self,
+        hidden: &std::collections::HashSet<String>,
+    ) -> Vec<SharedString> {
+        let mut ids: Vec<SharedString> = Vec::new();
+        for row in self.rows() {
+            if row.unread
+                && !row.muted
+                && row.mentions == 0
+                && matches!(row.kind, ChannelKind::Public | ChannelKind::Private)
+                && !hidden.contains(row.id.as_ref())
+                && !ids.contains(&row.id)
+            {
+                ids.push(row.id.clone());
+            }
+        }
+        ids
+    }
+
+    /// Clears the unread marks of `ids`.
+    pub fn mark_read(&mut self, ids: &[SharedString]) {
+        for row in self
+            .categories
+            .iter_mut()
+            .flat_map(|category| category.rows.iter_mut())
+            .filter(|row| ids.contains(&row.id))
+        {
+            row.unread = false;
+        }
     }
 
     /// Clears every unread mark and mention count.
@@ -756,6 +847,11 @@ pub enum SidebarEvent {
     Select(SharedString),
     /// "Copy link" from a row's menu (#754).
     CopyLink(SharedString),
+    /// "Copy channel list" on a category (#1743): its public channels,
+    /// by id and real name.
+    CopyChannelList(Vec<(SharedString, SharedString)>),
+    /// "Search in this category" (#1759): the category's channels, by id.
+    SearchCategory(Vec<SharedString>),
     /// "Copy channel ID" from a row's menu, for webhooks, commands and
     /// the API (#1550).
     CopyId(SharedString),
@@ -821,6 +917,9 @@ pub enum SidebarEvent {
     SortCategory { id: SharedString, sorting: Sorting },
     /// "Mute category" or "Unmute category" from its menu.
     MuteCategory { id: SharedString, muted: bool },
+    /// A choice under a category's "Mute category" (#1763): for a while,
+    /// or until unmuted.
+    MuteCategoryFor { id: SharedString, choice: MuteFor },
     /// "Mark category as read" from its menu; its rows are already clear.
     MarkCategoryRead(Vec<SharedString>),
     /// "Move up" or "Move down" in a row's Move to menu: within its
@@ -844,6 +943,7 @@ pub enum SidebarEvent {
 
 pub struct SidebarView {
     _aliases: gpui_kit::Subscription,
+    _clock: gpui_kit::Task<()>,
     model: SidebarModel,
     team_name: SharedString,
     /// The teams and servers the header's team name switches between.
@@ -1007,7 +1107,29 @@ impl SidebarView {
                 cx.notify();
             }
         });
+        // Row times age with the clock (#1699): a redraw a minute, only
+        // while they show.
+        let clock = cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_secs(60))
+                    .await;
+                let alive = this.update(cx, |_, cx| {
+                    if crate::settings::SettingsStore::global(cx)
+                        .read(cx)
+                        .get()
+                        .sidebar_times
+                    {
+                        cx.notify();
+                    }
+                });
+                if alive.is_err() {
+                    break;
+                }
+            }
+        });
         Self {
+            _clock: clock,
             _aliases: aliases,
             model,
             team_name: team_name.into(),
@@ -1475,19 +1597,82 @@ impl SidebarView {
                 .disabled(read.is_empty()),
             );
         }
-        // As in the web app, the direct messages category can't be muted.
+        // Its public channels as links to share (#1743); private ones
+        // stay out, so their names don't reach people outside them.
         if category.kind != CategoryKind::Direct {
-            items.push(emit(
+            let public: Vec<(SharedString, SharedString)> = category
+                .rows
+                .iter()
+                .filter(|row| row.kind == ChannelKind::Public)
+                .map(|row| {
+                    (
+                        row.id.clone(),
+                        row.real_name.clone().unwrap_or_else(|| row.name.clone()),
+                    )
+                })
+                .collect();
+            items.push(
+                emit(
+                    "sidebar.category.copy-list",
+                    t!("sidebar-copy-channel-list"),
+                    SidebarEvent::CopyChannelList(public.clone()),
+                )
+                .disabled(public.is_empty()),
+            );
+        }
+        let ids: Vec<SharedString> = category.rows.iter().map(|row| row.id.clone()).collect();
+        items.push(
+            emit(
+                "sidebar.category.search",
+                t!("sidebar-search-category"),
+                SidebarEvent::SearchCategory(ids.clone()),
+            )
+            .disabled(ids.is_empty()),
+        );
+        // As in the web app, the direct messages category can't be muted.
+        if category.kind != CategoryKind::Direct && category.muted {
+            let unmute = emit(
                 "sidebar.category.mute",
-                if category.muted {
-                    t!("sidebar-unmute-category")
-                } else {
-                    t!("sidebar-mute-category")
-                },
+                t!("sidebar-unmute-category"),
                 SidebarEvent::MuteCategory {
                     id: id.clone(),
-                    muted: !category.muted,
+                    muted: false,
                 },
+            );
+            let ends = crate::settings::SettingsStore::try_global(cx)
+                .and_then(|store| store.read(cx).get().category_mute_end(&id));
+            items.push(
+                match ends.and_then(|until| {
+                    crate::timed_mute::until_label(
+                        until,
+                        &crate::clock::now(),
+                        crate::settings::ClockFormat::current(cx),
+                    )
+                }) {
+                    Some(until) => unmute.description(until),
+                    None => unmute,
+                },
+            );
+        } else if category.kind != CategoryKind::Direct {
+            // For a while, as a channel can be (#1763).
+            let choices = MuteFor::ALL.map(|choice| {
+                let (view, id) = (view.clone(), id.clone());
+                MenuItem::new(choice.id("sidebar.category.mute"), choice.label()).on_click(
+                    move |_, _, cx| {
+                        view.update(cx, |_, cx| {
+                            cx.emit(SidebarEvent::MuteCategoryFor {
+                                id: id.clone(),
+                                choice,
+                            })
+                        })
+                        .ok();
+                    },
+                )
+            });
+            items.push(MenuItem::submenu(
+                "sidebar.category.mute",
+                t!("sidebar-mute-category"),
+                choices,
             ));
         }
         if custom {
@@ -1876,6 +2061,16 @@ impl SidebarView {
 
     pub fn mark_all_read(&mut self, cx: &mut Context<Self>) {
         self.model.mark_all_read();
+        cx.notify();
+    }
+
+    /// See [`SidebarModel::unread_without_mentions`].
+    pub fn unread_without_mentions(&self) -> Vec<SharedString> {
+        self.model.unread_without_mentions(&self.hidden_rows)
+    }
+
+    pub fn mark_many_read(&mut self, ids: &[SharedString], cx: &mut Context<Self>) {
+        self.model.mark_read(ids);
         cx.notify();
     }
 
@@ -2594,6 +2789,37 @@ impl SidebarView {
         }
     }
 
+    /// "5m", "3h", "Mon" or "Dec 3": when the row's channel last had a
+    /// message, when the user asked for it (#1699).
+    fn row_time(
+        &self,
+        row: &ChannelRow,
+        theme: &UiTheme,
+        palette: &Palette,
+        cx: &App,
+    ) -> Option<gpui_kit::AnyElement> {
+        if !crate::settings::SettingsStore::global(cx)
+            .read(cx)
+            .get()
+            .sidebar_times
+        {
+            return None;
+        }
+        let label = short_ago(row.active_at, &crate::clock::now())?;
+        Some(
+            div()
+                .text_size(theme.text(11.))
+                .line_height(theme.text(11.))
+                .text_color(if row.unread && !row.muted {
+                    theme.colors.sidebar_foreground
+                } else {
+                    palette.sidebar_faint
+                })
+                .child(label)
+                .into_any_element(),
+        )
+    }
+
     fn row(&self, row: &ChannelRow, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
         let palette = Palette::read(cx);
@@ -2732,6 +2958,7 @@ impl SidebarView {
                     .into_any_element()
             });
         } else if row.unread && !row.muted {
+            trailing.extend(self.row_time(row, &theme, &palette, cx));
             trailing.push(
                 div()
                     .size(theme.space(1.5))
@@ -2740,6 +2967,9 @@ impl SidebarView {
                     .mr(theme.space(1.))
                     .into_any_element(),
             );
+        }
+        if row.mentions == 0 && !(row.unread && !row.muted) {
+            trailing.extend(self.row_time(row, &theme, &palette, cx));
         }
         // The count or dot hides while the row is hovered,
         // where the options button takes their place, as in Mattermost.
@@ -3447,6 +3677,21 @@ impl Render for SidebarView {
 /// `collapse_unreads`, as Mattermost's "Collapse category with unread
 /// channels", a collapsed category shows only the open channel. A row
 /// in `hidden` shows only while open or mentioning the user (#1676).
+/// The Unreads filter's top group's id; no server category has it.
+const IMPORTANT_ID: &str = "matty-important";
+
+/// A row that asks for the user: a mention, or an unread direct or group
+/// message, which is written to them whether it names them or not.
+fn asks_for_user(row: &ChannelRow) -> bool {
+    row.mentions > 0
+        || row.unread
+            && !row.muted
+            && matches!(
+                row.kind,
+                ChannelKind::Direct { .. } | ChannelKind::Group { .. }
+            )
+}
+
 fn shown_rows<'a>(
     category: &'a Category,
     selected: Option<&SharedString>,
@@ -3532,6 +3777,62 @@ pub fn ruled_moves(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn read_except_mentions_keeps_mentions_people_muted_and_hidden() {
+        let mut quiet = ChannelRow::new("c1", "Quiet", ChannelKind::Public).unread();
+        quiet.mentions = 0;
+        let mut mentioned = ChannelRow::new("c2", "Mentioned", ChannelKind::Private).unread();
+        mentioned.mentions = 2;
+        let mut muted = ChannelRow::new("c3", "Muted", ChannelKind::Public).unread();
+        muted.muted = true;
+        let hidden = ChannelRow::new("c4", "Hidden", ChannelKind::Public).unread();
+        let dm = ChannelRow::new(
+            "d1",
+            "Ada",
+            ChannelKind::Direct {
+                presence: Presence::Online,
+            },
+        )
+        .unread();
+        let read = ChannelRow::new("c5", "Read", ChannelKind::Public);
+        let mut model = SidebarModel {
+            categories: vec![Category::new(
+                "channels",
+                "Channels",
+                vec![quiet, mentioned, muted, hidden, dm, read],
+            )],
+            ..SidebarModel::default()
+        };
+        let hidden: std::collections::HashSet<String> = ["c4".to_string()].into();
+        let ids = model.unread_without_mentions(&hidden);
+        assert_eq!(ids, vec![SharedString::from("c1")]);
+        model.mark_read(&ids);
+        assert!(model.unread_without_mentions(&hidden).is_empty());
+        assert!(model.rows().any(|row| row.id == "c2" && row.unread));
+    }
+
+    #[test]
+    fn row_times_shrink_to_minutes_hours_weekdays_then_dates() {
+        let now: jiff::Zoned = "2026-12-10T12:00:00+00:00[UTC]".parse().unwrap();
+        let at = |text: &str| {
+            let at: jiff::Zoned = text.parse().unwrap();
+            short_ago(at.timestamp().as_millisecond(), &now).map(|label| label.to_string())
+        };
+        assert_eq!(short_ago(0, &now), None);
+        assert_eq!(at("2026-12-10T11:59:30+00:00[UTC]").as_deref(), Some("now"));
+        assert_eq!(at("2026-12-10T11:55:00+00:00[UTC]").as_deref(), Some("5m"));
+        assert_eq!(at("2026-12-10T09:00:00+00:00[UTC]").as_deref(), Some("3h"));
+        assert_eq!(at("2026-12-07T09:00:00+00:00[UTC]").as_deref(), Some("Mon"));
+        assert_eq!(
+            at("2026-11-23T09:00:00+00:00[UTC]").as_deref(),
+            Some("Nov 23")
+        );
+        assert_eq!(
+            at("2025-11-23T09:00:00+00:00[UTC]").as_deref(),
+            Some("Nov 2025")
+        );
+    }
 
     #[test]
     fn a_channel_made_like_another_follows_only_a_hand_filed_category() {
@@ -3718,8 +4019,12 @@ mod tests {
     #[test]
     fn the_unreads_filter_keeps_unread_rows_and_the_open_channel() {
         // Muted c is left out; the open channel stays though it is read.
-        assert_eq!(ids(&model("a").unreads()), [vec!["a", "b"], vec!["e"]]);
-        assert_eq!(ids(&model("d").unreads()), [vec!["b"], vec!["d", "e"]]);
+        // Mentioned e leads, in a group of its own.
+        assert_eq!(ids(&model("a").unreads()), [vec!["e"], vec!["a", "b"]]);
+        assert_eq!(
+            ids(&model("d").unreads()),
+            [vec!["e"], vec!["b"], vec!["d"]]
+        );
         // Alt+Down walks the filtered rows: from b straight to e.
         assert_eq!(
             model("b").unreads().neighbor(Step::Next, false),

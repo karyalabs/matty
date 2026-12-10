@@ -24,7 +24,7 @@ use crate::dnd;
 use crate::mattermost_theme::ServerThemes;
 use crate::settings::{
     ClockFormat, MessageDisplay, NameFormat, RemoteImages, SendKey, Settings, ThemeChoice,
-    ThemeSource, UpdateChannel,
+    ThemeSource, UpdateChannel, WeekStart,
 };
 use crate::sidebar::Presence;
 use crate::style::{self, TypeStyleExt as _, metrics, scaled};
@@ -1963,6 +1963,36 @@ impl MainWindow {
                 }
             },
         );
+        let week_start = choices(
+            "preferences.week-start",
+            t!("prefs-week-start"),
+            match settings.week_start {
+                WeekStart::System => "system",
+                WeekStart::Monday => "monday",
+                WeekStart::Sunday => "sunday",
+            },
+            &[
+                ("system", t!("prefs-week-start-system")),
+                ("monday", t!("prefs-week-start-monday")),
+                ("sunday", t!("prefs-week-start-sunday")),
+            ],
+            {
+                let view = view.clone();
+                move |value, cx| {
+                    let start = match value {
+                        "monday" => WeekStart::Monday,
+                        "sunday" => WeekStart::Sunday,
+                        _ => WeekStart::System,
+                    };
+                    view.update(cx, |this, cx| {
+                        this.settings
+                            .update(cx, |store, cx| store.update(cx, |s| s.week_start = start));
+                        cx.notify();
+                    })
+                    .ok();
+                }
+            },
+        );
         let names_locked = crate::priority::Features::read(cx).names_locked;
         let names = selects.get(
             "preferences.names",
@@ -2252,6 +2282,11 @@ impl MainWindow {
                     .control(select(&width, t!("prefs-width"), &theme)),
             )
             .row(Row::new("preferences.clock", t!("prefs-clock")).control(clock))
+            .row(
+                Row::new("preferences.week-start", t!("prefs-week-start"))
+                    .description(t!("prefs-week-start-detail"))
+                    .control(week_start),
+            )
             .rows(zone)
             .row(
                 Row::new("preferences.names", t!("prefs-names-label"))
@@ -2312,6 +2347,16 @@ impl MainWindow {
                         t!("prefs-show-typing"),
                         settings.show_typing,
                         |s, v| s.show_typing = v,
+                    )),
+            )
+            .row(
+                Row::new("preferences.show-positions", t!("prefs-show-positions"))
+                    .description(t!("prefs-show-positions-detail"))
+                    .control(self.local_switch(
+                        "preferences.show-positions.switch",
+                        t!("prefs-show-positions"),
+                        settings.show_positions,
+                        |s, v| s.show_positions = v,
                     )),
             )
             .row(
@@ -2671,9 +2716,39 @@ impl MainWindow {
             toolbar,
             self.link_rules_group(cx),
             writing,
+            self.meeting_link_group(cx),
             self.mention_lists_group(cx),
             privacy,
         ]
+    }
+
+    /// "My meeting link" (#1739): the room "Insert my meeting link" puts
+    /// in a message.
+    fn meeting_link_group(&self, cx: &mut Context<Self>) -> Group {
+        let label = t!("prefs-meeting-link");
+        let typed = self.meeting_link.read(cx).value().trim().to_string();
+        let mut row = Row::new("preferences.meeting-link", label.clone())
+            .description(t!("prefs-meeting-link-detail"))
+            .stacked()
+            .control(Input::new(&self.meeting_link).aria_label(label.clone()));
+        if !typed.is_empty() && !crate::settings::is_web_link(&typed) {
+            row = row.description(t!("prefs-meeting-link-invalid"));
+        }
+        Group::new("preferences.meeting-link", label).row(row)
+    }
+
+    /// Keeps the meeting link typed in Settings when it is a web link, or
+    /// clears it when the field is empty (#1739).
+    pub(super) fn save_meeting_link(&mut self, cx: &mut Context<Self>) {
+        let typed = self.meeting_link.read(cx).value().trim().to_string();
+        if !typed.is_empty() && !crate::settings::is_web_link(&typed) {
+            cx.notify();
+            return;
+        }
+        self.settings.update(cx, |store, cx| {
+            store.update(cx, |settings| settings.meeting_link = typed)
+        });
+        cx.notify();
     }
 
     /// The user's own mention lists (#1693), one per line, each with a
@@ -2804,7 +2879,7 @@ impl MainWindow {
         let rules = self.settings.read(cx).get().link_rules.clone();
         let labels: Vec<String> = rules.iter().map(crate::settings::LinkRule::label).collect();
         let store = self.settings.clone();
-        Group::new("preferences.link-rules", label.clone())
+        let group = Group::new("preferences.link-rules", label.clone())
             .note(t!("prefs-this-computer"))
             .row(
                 Row::new("preferences.link-rules", label.clone())
@@ -2824,7 +2899,35 @@ impl MainWindow {
                         },
                         &theme,
                     )),
-            )
+            );
+        let text = rules
+            .iter()
+            .map(crate::settings::LinkRule::text)
+            .collect::<Vec<_>>()
+            .join("\n");
+        let copy = (!rules.is_empty()).then(|| {
+            Button::new("preferences.link-rules.copy")
+                .variant(ButtonVariant::Outline)
+                .size(ButtonSize::Sm)
+                .label(t!("prefs-link-rules-copy"))
+                .on_click(move |_, _, cx| {
+                    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text.clone()));
+                    super::style_library::say(t!("prefs-link-rules-copied"), false, cx);
+                })
+        });
+        group.row(
+            Row::new("preferences.link-rules.share", t!("prefs-link-rules-share"))
+                .description(t!("prefs-link-rules-share-detail"))
+                .control(
+                    div().flex().gap(theme.space(2.)).children(copy).child(
+                        Button::new("preferences.link-rules.paste")
+                            .variant(ButtonVariant::Outline)
+                            .size(ButtonSize::Sm)
+                            .label(t!("prefs-link-rules-paste"))
+                            .on_click(cx.listener(|this, _, _, cx| this.paste_link_rules(cx))),
+                    ),
+                ),
+        )
     }
 
     /// Category rules (#1682): each a tag, and a field to add one.
@@ -2897,26 +3000,55 @@ impl MainWindow {
         if typed.trim().is_empty() {
             return;
         }
-        let Some(rule) = crate::settings::LinkRule::parse(&typed) else {
-            self.push_error(t!("prefs-link-rules-invalid").to_string(), cx);
+        if self.add_link_rules(&typed, cx) {
+            self.link_rules
+                .update(cx, |input, cx| input.set_value("", window, cx));
+        }
+        cx.notify();
+    }
+
+    /// "Paste rules" (#1729): the rules on the clipboard, lines and all,
+    /// which the one-line field would run together.
+    fn paste_link_rules(&mut self, cx: &mut Context<Self>) {
+        let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
             return;
         };
+        if self.add_link_rules(&text, cx) {
+            super::style_library::say(t!("prefs-link-rules-pasted"), false, cx);
+        }
+        cx.notify();
+    }
+
+    /// Adds the rules in `typed`, or says what is wrong with them; true
+    /// when they went in. Several at once (#1729) go in together, or none
+    /// do.
+    fn add_link_rules(&mut self, typed: &str, cx: &mut Context<Self>) -> bool {
+        let Some(added) = crate::settings::LinkRule::parse_many(typed) else {
+            self.push_error(t!("prefs-link-rules-invalid").to_string(), cx);
+            return false;
+        };
         let rules = &self.settings.read(cx).get().link_rules;
-        let replaces = rules.iter().any(|kept| kept.prefix == rule.prefix);
-        if !replaces && rules.len() >= crate::settings::LINK_RULES_MAX {
+        let kept = rules
+            .iter()
+            .filter(|kept| !added.iter().any(|rule| rule.prefix == kept.prefix))
+            .count();
+        let mut prefixes: Vec<&str> = added.iter().map(|rule| rule.prefix.as_str()).collect();
+        prefixes.sort_unstable();
+        prefixes.dedup();
+        if kept + prefixes.len() > crate::settings::LINK_RULES_MAX {
             self.push_error(t!("prefs-link-rules-full").to_string(), cx);
-            return;
+            return false;
         }
         self.settings.update(cx, |store, cx| {
             store.update(cx, |s| {
-                // A prefix already set takes the new address.
-                s.link_rules.retain(|kept| kept.prefix != rule.prefix);
-                s.link_rules.push(rule);
+                for rule in added {
+                    // A prefix already set takes the new address.
+                    s.link_rules.retain(|kept| kept.prefix != rule.prefix);
+                    s.link_rules.push(rule);
+                }
             })
         });
-        self.link_rules
-            .update(cx, |input, cx| input.set_value("", window, cx));
-        cx.notify();
+        true
     }
 
     /// Which installed dictionary checks spelling, as the desktop app's
@@ -4773,7 +4905,19 @@ impl MainWindow {
                         |s, v| s.reduce_motion = v,
                     )),
             );
-        let mut groups = vec![light_dark, style, customise, text, motion];
+        let sidebar = Group::new("preferences.sidebar", t!("prefs-sidebar"))
+            .note(t!("prefs-this-computer"))
+            .row(
+                Row::new("preferences.sidebar-times", t!("prefs-sidebar-times"))
+                    .description(t!("prefs-sidebar-times-detail"))
+                    .control(self.local_switch(
+                        "preferences.sidebar-times.switch",
+                        t!("prefs-sidebar-times"),
+                        settings.sidebar_times,
+                        |s, v| s.sidebar_times = v,
+                    )),
+            );
+        let mut groups = vec![light_dark, style, customise, text, motion, sidebar];
         if crate::user_notes::editable(cx) {
             groups.push(self.aliases_group(cx));
             groups.push(self.color_tags_group(cx));
