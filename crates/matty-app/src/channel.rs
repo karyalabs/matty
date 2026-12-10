@@ -465,6 +465,30 @@ pub(crate) fn first_web_link(post: &Post, cx: &App) -> Option<SharedString> {
         .map(SharedString::from)
 }
 
+/// The distinct web addresses `post` links to, in order and at most
+/// [`OPEN_ALL_LINKS`], for "Open all links" (#1901); none while its text
+/// is not on screen.
+pub(crate) fn web_links(post: &Post, cx: &App) -> Vec<SharedString> {
+    if post.burn == Some(Burn::Concealed)
+        || crate::hidden_users::folds(&post.author_id, &post.id, &post.body, cx).is_some()
+    {
+        return Vec::new();
+    }
+    let mut links: Vec<SharedString> = Vec::new();
+    for link in matty_markdown::web_links(&matty_markdown::parse(&post.body)) {
+        if links.len() == OPEN_ALL_LINKS {
+            break;
+        }
+        if link.starts_with("http") && !links.iter().any(|seen| seen.as_ref() == link.as_str()) {
+            links.push(link.into());
+        }
+    }
+    links
+}
+
+/// The most links "Open all links" opens at once (#1901).
+const OPEN_ALL_LINKS: usize = 20;
+
 /// Whether the post can be quoted into a composer that is open: a sent,
 /// ordinary message with words, as the official client's Quote.
 pub(crate) fn quotable(post: &Post) -> bool {
@@ -14264,6 +14288,25 @@ mod tests {
             status: PostStatus::Pending,
             ..mine.clone()
         }));
+    }
+
+    #[gpui_kit::test]
+    fn open_all_takes_each_web_link_once(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| crate::settings::SettingsStore::init(None, cx));
+        let post = Post {
+            body: "[PR](https://example.com/pr/1), https://example.com/ci and \
+                   https://example.com/pr/1 or mailto:ada@example.com"
+                .into(),
+            ..post("p", "Today")
+        };
+        let links = cx.update(|cx| web_links(&post, cx));
+        assert_eq!(
+            links,
+            vec![
+                SharedString::from("https://example.com/pr/1"),
+                SharedString::from("https://example.com/ci"),
+            ]
+        );
     }
 
     #[test]

@@ -1095,6 +1095,23 @@ pub(crate) fn link_items<H: PostHost>(
         })
     };
     let mut items = vec![open];
+    let all = crate::channel::web_links(post, cx);
+    if all.len() >= 2 {
+        let view = view.clone();
+        let count = all.len();
+        items.push(
+            MenuItem::new(
+                gpui_kit::ElementId::Name(format!("{}.link.open-all", H::PREFIX).into()),
+                t!("chan-open-all-links", count = count),
+            )
+            .on_click(move |_, _, cx| {
+                for url in &all {
+                    let url = url.clone();
+                    with(&view, cx, |this, cx| this.open_post_link(url, cx));
+                }
+            }),
+        );
+    }
     if !url.starts_with("matty:") {
         let url = url.clone();
         items.push(
