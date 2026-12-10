@@ -925,6 +925,9 @@ pub struct Settings {
     /// `open_at_newest` (#1773): true at the newest message, false where
     /// the user left off. On this computer.
     pub opens_at: Vec<(String, bool)>,
+    /// How messages show in one channel, by channel id, over `display`
+    /// (#1804). On this computer.
+    pub display_here: Vec<(String, MessageDisplay)>,
     /// People whose channel messages don't notify on this computer, by
     /// user id (#1740); their direct messages and mentions still do.
     pub quiet_people: Vec<String>,
@@ -1081,6 +1084,7 @@ impl Default for Settings {
             category_mutes: Vec::new(),
             channel_keywords: Vec::new(),
             opens_at: Vec::new(),
+            display_here: Vec::new(),
             quiet_people: Vec::new(),
             due_told_on: String::new(),
             notes_on_composer: Vec::new(),
@@ -1269,6 +1273,24 @@ impl Settings {
         }
     }
 
+    /// How messages show in `channel_id` (#1804); `None` follows
+    /// `display`.
+    pub fn display_in(&self, channel_id: &str) -> Option<MessageDisplay> {
+        self.display_here
+            .iter()
+            .find(|(channel, _)| channel == channel_id)
+            .map(|(_, display)| *display)
+    }
+
+    /// Sets how messages show in `channel_id`; `None` follows `display`.
+    pub fn set_display_in(&mut self, channel_id: &str, display: Option<MessageDisplay>) {
+        self.display_here
+            .retain(|(channel, _)| channel != channel_id);
+        if let Some(display) = display {
+            self.display_here.push((channel_id.to_owned(), display));
+        }
+    }
+
     /// The words that notify the user in `channel_id` only (#1769).
     pub fn channel_words(&self, channel_id: &str) -> Vec<String> {
         self.channel_keywords
@@ -1404,6 +1426,7 @@ impl Settings {
         self.category_mutes = from.category_mutes.clone();
         self.channel_keywords = from.channel_keywords.clone();
         self.opens_at = from.opens_at.clone();
+        self.display_here = from.display_here.clone();
         self.last_version = from.last_version.clone();
         self.status_everywhere = from.status_everywhere;
         self.direct_sound = from.direct_sound.clone();

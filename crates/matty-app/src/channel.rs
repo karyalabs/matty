@@ -2367,7 +2367,18 @@ fn click_to_reply(cx: &App) -> bool {
 
 /// The row density from Preferences (PLAN §4.2 display).
 pub fn message_density(cx: &App) -> MessageDensity {
-    match SettingsStore::global(cx).read(cx).get().display {
+    density_of(SettingsStore::global(cx).read(cx).get().display)
+}
+
+/// The row density in `channel_id`: its own choice (#1804), else
+/// Preferences'.
+pub fn density_in(channel_id: &str, cx: &App) -> MessageDensity {
+    let settings = SettingsStore::global(cx).read(cx).get();
+    density_of(settings.display_in(channel_id).unwrap_or(settings.display))
+}
+
+fn density_of(display: MessageDisplay) -> MessageDensity {
+    match display {
         MessageDisplay::Standard => MessageDensity::Standard,
         MessageDisplay::Compact => MessageDensity::Compact,
     }
@@ -6091,6 +6102,18 @@ impl ChannelView {
         })
     }
 
+    /// How messages show in this channel (#1804).
+    fn set_display_here(&mut self, display: Option<MessageDisplay>, cx: &mut Context<Self>) {
+        let Some(id) = self.model.as_ref().map(|model| model.id.to_string()) else {
+            return;
+        };
+        SettingsStore::global(cx).update(cx, |store, cx| {
+            store.update(cx, |settings| settings.set_display_in(&id, display))
+        });
+        self.rebuild_header_menu(cx);
+        cx.notify();
+    }
+
     /// Where this channel opens when unread (#1773).
     fn set_opens_at(&mut self, newest: Option<bool>, cx: &mut Context<Self>) {
         let Some(id) = self.model.as_ref().map(|model| model.id.to_string()) else {
@@ -8436,6 +8459,47 @@ impl ChannelView {
                     }),
                 )
             },
+            {
+                let display = model.and_then(|model| {
+                    SettingsStore::try_global(cx)
+                        .and_then(|store| store.read(cx).get().display_in(&model.id))
+                });
+                let label = t!("chan-menu-display");
+                MenuItem::submenu(
+                    "channel.menu.display",
+                    label.clone(),
+                    [
+                        ("default", None, t!("chan-display-default")),
+                        (
+                            "standard",
+                            Some(MessageDisplay::Standard),
+                            t!("chan-display-standard"),
+                        ),
+                        (
+                            "compact",
+                            Some(MessageDisplay::Compact),
+                            t!("chan-display-compact"),
+                        ),
+                    ]
+                    .map(|(name, choice, item)| {
+                        let view = view.clone();
+                        act(
+                            format!("channel.menu.display.{name}").into(),
+                            item.clone(),
+                            Some(t!(
+                                "palette-submenu",
+                                menu = label.to_string(),
+                                item = item.to_string()
+                            )),
+                            Rc::new(move |_: &mut Window, cx: &mut App| {
+                                view.update(cx, |this, cx| this.set_display_here(choice, cx))
+                                    .ok();
+                            }),
+                        )
+                        .checked(display == choice)
+                    }),
+                )
+            },
             listed(
                 "channel.menu.collapse-previews",
                 if self.previews_collapsed_here(cx) {
@@ -9609,7 +9673,7 @@ impl ChannelView {
         id: &SharedString,
         post: &Post,
         profile: Option<&UserProfile>,
-        card: usize,
+        (card, density): (usize, MessageDensity),
         cx: &mut Context<Self>,
     ) -> Option<gpui_kit::AnyElement> {
         if let Some(webhook) = &post.webhook {
@@ -9647,7 +9711,7 @@ impl ChannelView {
         let profile = profile.cloned()?;
         let tag = post.tag.or(profile.tag);
         let name = post.author.clone();
-        let colorize = message_density(cx) == MessageDensity::Compact
+        let colorize = density == MessageDensity::Compact
             && SettingsStore::global(cx).read(cx).get().colorize_names;
         let trigger = div()
             .when(colorize, |trigger| {
@@ -9924,13 +9988,14 @@ impl ChannelView {
         profile: Option<&UserProfile>,
         editor: Option<&crate::post_row::EditBox>,
         highlight: MessageHighlight,
-        (away, previews_collapsed, profile_card, no_reactions, image_width, picking): (
+        (away, previews_collapsed, profile_card, no_reactions, image_width, picking, density): (
             bool,
             bool,
             usize,
             bool,
             f32,
             bool,
+            MessageDensity,
         ),
         menus: &crate::interactive::Menus,
         cx: &mut Context<Self>,
@@ -9939,7 +10004,7 @@ impl ChannelView {
         let id = post.id.clone();
         let view = cx.entity().downgrade();
         let avatar = Self::avatar(id.clone(), post, profile, profile_card, cx);
-        let author = Self::author_name(&id, post, profile, profile_card, cx);
+        let author = Self::author_name(&id, post, profile, (profile_card, density), cx);
         let above_body = post
             .reply_to
             .as_ref()
@@ -9963,6 +10028,7 @@ impl ChannelView {
             },
             cx,
         )
+        .density(density)
         .when(
             post.mine && post.author_status.is_none() && post.webhook.is_none(),
             |row| {
@@ -10210,7 +10276,11 @@ impl ChannelView {
             )
     }
 
-    fn system_row(post: &Post, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn system_row(
+        post: &Post,
+        density: MessageDensity,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
         let time: SharedString = ClockFormat::current(cx).format(post.time).into();
         let lines: Vec<&str> = post
@@ -10234,7 +10304,7 @@ impl ChannelView {
                 time = time.to_string()
             ))
         })
-        .density(message_density(cx))
+        .density(density)
         .px(scaled(&theme, metrics::GUTTER))
         .py(theme.space(1.))
         .child(
@@ -10537,7 +10607,10 @@ impl ChannelView {
                     }
                     Some(Row::System(post)) => {
                         let post = &channel.posts[*post];
-                        view.update(cx, |_, cx| Self::system_row(post, cx).into_any_element())
+                        view.update(cx, |_, cx| {
+                            Self::system_row(post, density_in(&channel.id, cx), cx)
+                                .into_any_element()
+                        })
                     }
                     Some(Row::Fold { first, last }) => {
                         let posts = channel.posts.get(*first..=*last).unwrap_or_default();
@@ -10603,6 +10676,7 @@ impl ChannelView {
                                     !this.may_react(),
                                     this.inline_image_width(),
                                     this.picking.is_some(),
+                                    density_in(&channel.id, cx),
                                 ),
                                 &this.action_menus,
                                 cx,
