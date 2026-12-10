@@ -7099,6 +7099,11 @@ impl RightPaneView {
                     (saved && crate::saved_done::editable(cx))
                         .then(|| Self::saved_mark(id, &item.post.id, cx))
                 };
+                // A do-by date on a saved message still to do (#1742).
+                let due_button = (saved
+                    && crate::user_notes::editable(cx)
+                    && !crate::saved_done::done(&item.post.id, cx))
+                .then(|| Self::due_button(id, &item.post.id, cx));
                 let note_key = crate::user_notes::saved_key(&item.post.id);
                 let note = saved
                     .then(|| crate::user_notes::note(&note_key, cx))
@@ -7151,6 +7156,7 @@ impl RightPaneView {
                                     .items_center()
                                     .flex_shrink_0()
                                     .gap(theme.space(3.))
+                                    .children(due_button)
                                     .children(note_button)
                                     .children(mark)
                                     .child(
@@ -7495,6 +7501,41 @@ impl RightPaneView {
     }
 
     /// Done, or Undo on the Done tab, beside a saved message's Jump.
+    /// "Do by" on a saved message (#1742): its date once set, in the
+    /// warning tone when it has passed, and a menu of dates.
+    fn due_button(
+        id: &str,
+        post_id: &SharedString,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let theme = UiTheme::read(cx).clone();
+        let today = crate::clock::now().date();
+        let due = crate::user_notes::due(post_id, cx);
+        let label = match due {
+            Some(date) => t!(
+                "pane-saved-due-on",
+                date = due_label(date, today).to_string()
+            ),
+            None => t!("pane-saved-due"),
+        };
+        let late = due.is_some_and(|date| date < today);
+        let view = cx.entity().downgrade();
+        let post = post_id.to_string();
+        Button::new(gpui_kit::ElementId::Name(
+            format!("{id}.{post_id}.due").into(),
+        ))
+        .variant(ButtonVariant::Link)
+        .size(ButtonSize::Xs)
+        .when(late, |button| button.text_color(theme.colors.warning))
+        .label(label)
+        .on_click(move |event: &gpui_kit::ClickEvent, window, cx| {
+            let at = event.position();
+            let items = due_menu(&post, due, today);
+            view.update(cx, |this, cx| this.open_menu(items, at, window, cx))
+                .ok();
+        })
+    }
+
     fn saved_mark(id: &str, post_id: &SharedString, cx: &App) -> Button {
         let done = crate::saved_done::done(post_id, cx);
         let post = post_id.to_string();
@@ -9476,6 +9517,13 @@ impl Render for RightPaneView {
                     .partition(|item| crate::saved_done::done(&item.post.id, cx));
                 let done_tab = self.saved_done_tab;
                 let counts = (to_do.len(), done.len());
+                // Dated ones first, soonest first (#1742); the rest keep
+                // their order. Only what is loaded can be ordered.
+                let mut to_do = to_do;
+                to_do.sort_by_key(|item| {
+                    crate::user_notes::due(&item.post.id, cx)
+                        .map_or((1, None), |date| (0, Some(date)))
+                });
                 let tab = if done_tab { done } else { to_do };
                 root.child(self.chromed_header(window, t!("pane-saved"), None, cx))
                     .children(self.saved_in_chip(cx))
@@ -9933,6 +9981,63 @@ fn answered_mentions(thread: &ThreadModel) -> Vec<String> {
         .filter(|post| post.mentions_me && !post.mine)
         .map(|post| post.id.to_string())
         .collect()
+}
+
+/// A do-by date as the Saved list says it: Today, Tomorrow, or the date.
+fn due_label(date: jiff::civil::Date, today: jiff::civil::Date) -> SharedString {
+    if date == today {
+        t!("pane-saved-due-today")
+    } else if Some(date) == today.tomorrow().ok() {
+        t!("pane-saved-due-tomorrow")
+    } else {
+        date.strftime("%b %-d").to_string().into()
+    }
+}
+
+/// The dates "Do by" offers (#1742): today, tomorrow, next Monday, in
+/// a week, and Clear once one is set.
+fn due_menu(post: &str, due: Option<jiff::civil::Date>, today: jiff::civil::Date) -> Vec<MenuItem> {
+    let monday = (1..=7)
+        .filter_map(|days| today.checked_add(jiff::Span::new().days(days)).ok())
+        .find(|date| date.weekday() == jiff::civil::Weekday::Monday);
+    let choices = [
+        ("today", t!("pane-saved-due-today"), Some(today)),
+        (
+            "tomorrow",
+            t!("pane-saved-due-tomorrow"),
+            today.tomorrow().ok(),
+        ),
+        ("monday", t!("pane-saved-due-monday"), monday),
+        (
+            "week",
+            t!("pane-saved-due-week"),
+            today.checked_add(jiff::Span::new().weeks(1)).ok(),
+        ),
+    ];
+    let mut items: Vec<MenuItem> = choices
+        .into_iter()
+        .filter_map(|(name, label, date)| {
+            let date = date?;
+            let post = post.to_string();
+            Some(
+                MenuItem::new(
+                    gpui_kit::ElementId::Name(format!("saved.due.{name}").into()),
+                    label,
+                )
+                .description(SharedString::from(date.strftime("%a %b %-d").to_string()))
+                .on_click(move |_, _, cx| crate::user_notes::set_due(&post, Some(date), cx)),
+            )
+        })
+        .collect();
+    if due.is_some() {
+        let post = post.to_string();
+        items.push(MenuItem::separator());
+        items.push(
+            MenuItem::new("saved.due.clear", t!("pane-saved-due-clear"))
+                .on_click(move |_, _, cx| crate::user_notes::set_due(&post, None, cx)),
+        );
+    }
+    items
 }
 
 #[cfg(test)]

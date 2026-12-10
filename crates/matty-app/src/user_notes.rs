@@ -215,21 +215,50 @@ enum Kind {
     Tag,
     Hidden,
     Links,
+    Due,
 }
 
 impl Kind {
     fn max(self) -> usize {
         match self {
             Kind::Alias => ALIAS_MAX,
-            Kind::Tag | Kind::Hidden => 16,
+            Kind::Tag | Kind::Hidden | Kind::Due => 16,
             Kind::Links => 2000,
             _ => NOTE_MAX,
         }
     }
 }
 
+/// The preference category that holds saved messages' do-by dates
+/// (#1742), by post id, as `YYYY-MM-DD`.
+pub const DUE_CATEGORY: &str = "matty_saved_due";
+
+/// How a saved message's do-by date is keyed among the notes.
+const DUE_PREFIX: &str = "due:";
+
+/// The key of the saved message `post_id`'s do-by date.
+pub fn due_key(post_id: &str) -> String {
+    format!("{DUE_PREFIX}{post_id}")
+}
+
+/// The saved message `post_id`'s do-by date (#1742).
+pub fn due(post_id: &str, cx: &App) -> Option<jiff::civil::Date> {
+    cx.try_global::<UserNotes>()?
+        .notes
+        .get(&due_key(post_id))?
+        .parse()
+        .ok()
+}
+
+/// Sets the saved message `post_id`'s do-by date, or clears it.
+pub fn set_due(post_id: &str, date: Option<jiff::civil::Date>, cx: &mut App) {
+    let value = date.map(|date| date.to_string()).unwrap_or_default();
+    set(&due_key(post_id), &value, cx);
+}
+
 /// Each kind's key prefix and preference category.
-const KINDS: [(Kind, &str, &str); 7] = [
+const KINDS: [(Kind, &str, &str); 8] = [
+    (Kind::Due, DUE_PREFIX, DUE_CATEGORY),
     (Kind::Channel, CHANNEL_PREFIX, CHANNEL_CATEGORY),
     (Kind::Saved, SAVED_PREFIX, SAVED_CATEGORY),
     (Kind::Alias, ALIAS_PREFIX, ALIAS_CATEGORY),
@@ -383,7 +412,10 @@ pub fn stale_saved(saved: &std::collections::HashSet<String>, cx: &App) -> Vec<S
             .notes
             .keys()
             .filter(|key| {
+                // A note or a do-by date (#1742) on a message no longer
+                // saved.
                 key.strip_prefix(SAVED_PREFIX)
+                    .or_else(|| key.strip_prefix(DUE_PREFIX))
                     .is_some_and(|post_id| !saved.contains(post_id))
             })
             .cloned()
@@ -468,7 +500,9 @@ impl NoteEditor {
             Kind::Channel => t!("note-placeholder-channel"),
             Kind::Saved => t!("note-placeholder-saved"),
             Kind::Alias => SharedString::from(name.to_string()),
-            Kind::Person | Kind::Tag | Kind::Hidden | Kind::Links => t!("note-placeholder"),
+            Kind::Person | Kind::Tag | Kind::Hidden | Kind::Links | Kind::Due => {
+                t!("note-placeholder")
+            }
         };
         self.person = Some((user_id, name));
         self.input.update(cx, |input, cx| {
@@ -520,7 +554,7 @@ impl Render for NoteEditor {
                 Kind::Channel => t!("note-title-channel", name = name),
                 Kind::Saved => t!("note-title-saved", name = name),
                 Kind::Alias => t!("note-title-alias", name = name),
-                Kind::Person | Kind::Tag | Kind::Hidden | Kind::Links => {
+                Kind::Person | Kind::Tag | Kind::Hidden | Kind::Links | Kind::Due => {
                     t!("note-title", name = name)
                 }
             }))
