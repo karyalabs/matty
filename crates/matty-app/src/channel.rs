@@ -2507,6 +2507,10 @@ pub struct ChannelView {
     /// (#1504), holding it in `held_send`, or the time it was to be
     /// scheduled for in `held_schedule`.
     secret_check: DialogHandle,
+    /// "Send to this channel?" (#1669), for a channel the user asked to
+    /// confirm each message in, holding it in `held_send` or the time it
+    /// was to be scheduled for in `held_schedule`.
+    send_guard: DialogHandle,
     held_schedule: Option<i64>,
     /// Renames a tray file (#1497).
     file_rename: Entity<crate::file_rename::FileRename>,
@@ -3308,6 +3312,7 @@ impl ChannelView {
             duplicate: DialogHandle::new(false),
             link_check: Default::default(),
             secret_check: DialogHandle::new(false),
+            send_guard: DialogHandle::new(false),
             held_schedule: None,
             file_rename,
             held_send: None,
@@ -5427,6 +5432,30 @@ impl ChannelView {
             self.draft_len = 0;
             return;
         }
+        if self.guarded(cx) {
+            self.held_send = Some(text);
+            self.held_schedule = None;
+            self.send_guard.open(window, cx);
+            return;
+        }
+        self.send_past_guard(text, window, cx);
+    }
+
+    /// Whether the user asked to confirm each message here (#1669).
+    pub(super) fn guarded(&self, cx: &App) -> bool {
+        self.model
+            .as_ref()
+            .is_some_and(|model| SettingsStore::global(cx).read(cx).get().guards(&model.id))
+    }
+
+    /// Sends past "Send to this channel?": the secret check, then the
+    /// rest.
+    pub(super) fn send_past_guard(
+        &mut self,
+        text: SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if SettingsStore::global(cx).read(cx).get().secret_check && mentions_secret(&text) {
             self.held_send = Some(text);
             self.held_schedule = None;
@@ -5434,6 +5463,24 @@ impl ChannelView {
             return;
         }
         self.send_past_secret(text, window, cx);
+    }
+
+    /// "Ask before I send here" (#1669): turns the question on or off
+    /// for this channel, on this computer.
+    fn toggle_guard(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.model.as_ref().map(|model| model.id.to_string()) else {
+            return;
+        };
+        let guard = !self.guarded(cx);
+        SettingsStore::global(cx).update(cx, |store, cx| {
+            store.update(cx, |settings| settings.guard_channel(&id, guard))
+        });
+        self.rebuild_header_menu(cx);
+        cx.emit(ChannelEvent::Notice(if guard {
+            t!("chan-guard-on")
+        } else {
+            t!("chan-guard-off")
+        }));
     }
 
     /// Sends past the secret check (#1504): the attachment check, then the
@@ -7206,6 +7253,15 @@ impl ChannelView {
                 "channel.menu.notifications",
                 t!("chan-menu-notifications"),
                 on_view(Self::open_notifications),
+            ),
+            listed(
+                "channel.menu.guard",
+                if self.guarded(cx) {
+                    t!("chan-menu-guard-off")
+                } else {
+                    t!("chan-menu-guard-on")
+                },
+                on_view(Self::toggle_guard),
             ),
             MenuItem::separator(),
         ]);
@@ -10087,6 +10143,7 @@ impl Render for ChannelView {
                 cx,
             ))
             .child(self.secret_dialog(window, cx))
+            .child(self.guard_dialog(window, cx))
             .child({
                 let handle = self.file_rename.read(cx).handle().clone();
                 let popup = dialog_popup("file-rename.popup", t!("file-rename-title"), cx)

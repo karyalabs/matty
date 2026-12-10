@@ -629,6 +629,9 @@ pub struct Settings {
     /// Messages the user hid on this device, oldest first, at most
     /// [`HIDDEN_POSTS`] (#1566).
     pub hidden_posts: Vec<String>,
+    /// Channels where a message waits for "Send here?" before it goes,
+    /// by channel id (#1669).
+    pub guarded_channels: Vec<String>,
     /// Threads whose "Waiting on" line the user put away, by root id,
     /// oldest first, at most [`WAITING_DISMISSED`] (#1619). An edit that
     /// names new people does not bring the line back: the user said the
@@ -744,6 +747,7 @@ impl Default for Settings {
             recent_searches: Vec::new(),
             pinned_searches: Vec::new(),
             hidden_posts: Vec::new(),
+            guarded_channels: Vec::new(),
             waiting_dismissed: Vec::new(),
             emoji_usage: Vec::new(),
             skin_tone: None,
@@ -833,6 +837,19 @@ impl Settings {
             self.hidden_posts.push(post_id.to_owned());
             let over = self.hidden_posts.len().saturating_sub(HIDDEN_POSTS);
             self.hidden_posts.drain(..over);
+        }
+    }
+
+    /// Whether a message to `channel_id` asks before it goes (#1669).
+    pub fn guards(&self, channel_id: &str) -> bool {
+        self.guarded_channels.iter().any(|id| id == channel_id)
+    }
+
+    /// Asks before sending to `channel_id`, or stops asking.
+    pub fn guard_channel(&mut self, channel_id: &str, guard: bool) {
+        self.guarded_channels.retain(|id| id != channel_id);
+        if guard {
+            self.guarded_channels.push(channel_id.to_owned());
         }
     }
 
@@ -926,6 +943,7 @@ impl Settings {
         self.paused_servers = from.paused_servers.clone();
         self.pinned_searches = from.pinned_searches.clone();
         self.hidden_posts = from.hidden_posts.clone();
+        self.guarded_channels = from.guarded_channels.clone();
         self.waiting_dismissed = from.waiting_dismissed.clone();
         self.preview_choices = from.preview_choices.clone();
         self.emoji_usage = from.emoji_usage.clone();
@@ -1504,6 +1522,18 @@ mod tests {
         // A style file, or any other JSON, is not an export.
         assert!(import_text("{}").is_none());
         assert!(import_text("{\"name\": \"Dusk\"}").is_none());
+    }
+
+    #[test]
+    fn a_guarded_channel_asks_until_turned_off() {
+        let mut settings = Settings::default();
+        settings.guard_channel("c1", true);
+        settings.guard_channel("c1", true);
+        assert!(settings.guards("c1"));
+        assert!(!settings.guards("c2"));
+        assert_eq!(settings.guarded_channels.len(), 1);
+        settings.guard_channel("c1", false);
+        assert!(!settings.guards("c1"));
     }
 
     #[test]

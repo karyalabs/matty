@@ -788,6 +788,43 @@ impl ChannelView {
         })
     }
 
+    /// "Send to this channel?" (#1669): names the channel by its own
+    /// name, not one the user gave it, then sends past it to the secret
+    /// check, or schedules the message held for it.
+    pub(super) fn guard_dialog(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl gpui_kit::IntoElement + use<> {
+        use crate::t;
+        let view = cx.entity().downgrade();
+        let name = self
+            .model
+            .as_ref()
+            .map(|model| model.name.to_string())
+            .unwrap_or_default();
+        let texts = CheckTexts {
+            title: t!("chan-guard-title", channel = name.clone()),
+            description: t!("chan-guard-description", channel = name),
+            back: t!("chan-no-file-back"),
+            send: t!("chan-guard-send"),
+        };
+        check_dialog("channel.guard", &self.send_guard, texts, window, cx).on_ok(
+            move |_, window, cx| {
+                view.update(cx, |this, cx| match this.held_schedule.take() {
+                    Some(at) => this.schedule_past_guard(at, window, cx),
+                    None => {
+                        if let Some(text) = this.held_send.take() {
+                            this.send_past_guard(text, window, cx);
+                        }
+                    }
+                })
+                .ok();
+                true
+            },
+        )
+    }
+
     /// "This looks like a secret" (#1504): sends past it to the
     /// attachment check, or schedules the message held for it.
     pub(super) fn secret_dialog(
@@ -1378,6 +1415,23 @@ impl ChannelView {
     /// send does. Blank text, text over the limit, or files still
     /// uploading stay in the composer.
     pub(super) fn schedule(&mut self, at: i64, window: &mut Window, cx: &mut Context<Self>) {
+        if self.guarded(cx) {
+            self.held_send = None;
+            self.held_schedule = Some(at);
+            self.send_guard.open(window, cx);
+            return;
+        }
+        self.schedule_past_guard(at, window, cx);
+    }
+
+    /// Schedules past "Send to this channel?": the secret check, then the
+    /// message.
+    pub(super) fn schedule_past_guard(
+        &mut self,
+        at: i64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let text = self.composer.read(cx).value(cx);
         if crate::settings::SettingsStore::global(cx)
             .read(cx)
