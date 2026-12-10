@@ -430,6 +430,8 @@ fn date_suggestions(prefix: &str, typed: &str, today: jiff::civil::Date) -> Vec<
 struct SearchWith {
     files: bool,
     links: bool,
+    /// Loaded results read oldest first (#1754).
+    oldest: bool,
 }
 
 impl SearchWith {
@@ -6359,6 +6361,9 @@ impl RightPaneView {
         let with = self.search_with;
         shown.retain(|item| with.keeps(&item.post));
         let hidden_by_with = before_with - shown.len();
+        if with.oldest {
+            shown.sort_by_key(|item| item.post.created_ms);
+        }
         let in_muted = model
             .results
             .iter()
@@ -6463,7 +6468,7 @@ impl RightPaneView {
             body.child(self.channel_chips(&channels, total, narrowed.as_ref(), cx))
         })
         .when(!model.results.is_empty(), |body| {
-            body.child(self.with_chips(hidden_by_with, cx))
+            body.child(self.with_chips(hidden_by_with, model.more, cx))
         })
         .child(self.listing(
             "right-pane.search",
@@ -6545,7 +6550,12 @@ impl RightPaneView {
 
     /// "With files" and "With links" (#1750): narrow the loaded results,
     /// and say how many that hides.
-    fn with_chips(&self, hidden: usize, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn with_chips(
+        &self,
+        hidden: usize,
+        more: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
         let with = self.search_with;
         let view = cx.entity().downgrade();
@@ -6601,6 +6611,13 @@ impl RightPaneView {
                 with.links,
                 |with| with.links = !with.links,
             ))
+            .child(chip(
+                "right-pane.search.oldest",
+                t!("pane-search-oldest"),
+                LucideIcon::ArrowUpNarrowWide,
+                with.oldest,
+                |with| with.oldest = !with.oldest,
+            ))
             .when(hidden > 0, |row| {
                 row.child(
                     div()
@@ -6608,6 +6625,16 @@ impl RightPaneView {
                         .type_style(style::META, &theme)
                         .text_color(theme.colors.muted_foreground)
                         .child(t!("pane-search-with-hidden", count = hidden)),
+                )
+            })
+            // Only loaded results turn around: older ones may wait below.
+            .when(with.oldest && more, |row| {
+                row.child(
+                    div()
+                        .pl(theme.space(1.))
+                        .type_style(style::META, &theme)
+                        .text_color(theme.colors.muted_foreground)
+                        .child(t!("pane-search-oldest-loaded")),
                 )
             })
     }

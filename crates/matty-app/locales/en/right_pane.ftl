@@ -109,6 +109,8 @@ pane-search-hide-muted = { $count ->
 }
 pane-search-with-files = With files
 pane-search-with-links = With links
+pane-search-oldest = Oldest first
+pane-search-oldest-loaded = Oldest loaded first; more may be older
 pane-search-with-hidden = { $count ->
     [one] 1 loaded result hidden
    *[other] { $count } loaded results hidden
