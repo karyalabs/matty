@@ -107,11 +107,25 @@ impl ThreadModel {
     }
 }
 
+/// A listed post's place with the user's own name for its channel in
+/// place of the channel's name (#1845).
+fn own_place(item: &ListedPost, cx: &App) -> String {
+    let place = item.channel_name.to_string();
+    if item.plain_name.is_empty() {
+        return place;
+    }
+    let own = crate::user_notes::own_name(&item.channel_id, item.plain_name.clone(), cx);
+    place.replacen(item.plain_name.as_ref(), own.as_ref(), 1)
+}
+
 /// A post listed outside its channel: saved, pinned or a mention.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ListedPost {
     pub channel_id: SharedString,
     pub channel_name: SharedString,
+    /// The channel's sidebar name inside `channel_name`, so the user's
+    /// own name for it can stand in (#1845); empty when unknown.
+    pub plain_name: SharedString,
     pub post: Post,
 }
 
@@ -6762,7 +6776,7 @@ impl RightPaneView {
         let mut channels = result_channels(&shown);
         for (id, name, _) in &mut channels {
             if let Some(plain) = model.channel_names.get(id) {
-                *name = plain.clone();
+                *name = crate::user_notes::own_name(id, plain.clone(), cx);
             }
         }
         let total = shown.len();
@@ -7829,7 +7843,8 @@ impl RightPaneView {
             .py(theme.space(2.))
             .children(items.iter().map(|item| {
                 let listing_menus = crate::interactive::Menus::default();
-                let channel = item.channel_name.to_string();
+                let channel = own_place(item, cx);
+                let tag_dot = crate::user_notes::tag_dot(&item.channel_id, cx);
                 let (jump_channel, jump_post) = (item.channel_id.clone(), item.post.id.clone());
                 let jump_view = view.clone();
                 let saved = id == "right-pane.saved";
@@ -7881,6 +7896,7 @@ impl RightPaneView {
                             .items_center()
                             .justify_between()
                             .gap(theme.space(2.))
+                            .children(tag_dot)
                             .child(
                                 div()
                                     .flex_1()
@@ -11255,6 +11271,7 @@ mod tests {
         let item = |body: &str, burn| ListedPost {
             channel_id: "c".into(),
             channel_name: "Town Square".into(),
+            plain_name: SharedString::default(),
             post: Post {
                 author: "ada.lovelace".into(),
                 body: body.to_string().into(),
@@ -11551,6 +11568,7 @@ mod tests {
                     Some(RightPaneContent::Saved(vec![ListedPost {
                         channel_id: "c-town".into(),
                         channel_name: "town".into(),
+                        plain_name: SharedString::default(),
                         post: post("s1"),
                     }])),
                     cx,
@@ -12420,6 +12438,7 @@ mod tests {
         let listed = |id: &str, root: &str| ListedPost {
             channel_id: "town".into(),
             channel_name: "town".into(),
+            plain_name: SharedString::default(),
             post: Post {
                 root_id: root.to_string().into(),
                 ..post(id)
@@ -12441,6 +12460,7 @@ mod tests {
         let listed = |channel: &str| ListedPost {
             channel_id: channel.to_string().into(),
             channel_name: channel.to_string().into(),
+            plain_name: SharedString::default(),
             post: post("p"),
         };
         let results = vec![listed("alerts"), listed("town"), listed("alerts")];
@@ -12457,6 +12477,7 @@ mod tests {
         let listed = |channel: &str| ListedPost {
             channel_id: channel.to_string().into(),
             channel_name: format!("#{channel}").into(),
+            plain_name: SharedString::default(),
             post: post("p"),
         };
         let results = vec![

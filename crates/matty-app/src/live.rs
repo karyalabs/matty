@@ -2619,6 +2619,7 @@ impl Live {
             .map(|post| crate::right_pane::ListedPost {
                 channel_id: post.channel_id.clone().into(),
                 channel_name: self.listed_place(post),
+                plain_name: self.channel_name(&post.channel_id).unwrap_or_default(),
                 post: crate::transcript::listed_with_replies(post, &self.users, &viewer),
             })
             .collect();
@@ -2636,6 +2637,7 @@ impl Live {
                     .into_iter()
                     .map(|listed| crate::right_pane::ListedPost {
                         channel_name: SharedString::default(),
+                        plain_name: SharedString::default(),
                         ..listed
                     })
                     .collect(),
@@ -3275,6 +3277,7 @@ impl Live {
                     crate::right_pane::ListedPost {
                         channel_id: post.channel_id.clone().into(),
                         channel_name: self.listed_place(post),
+                        plain_name: self.channel_name(&post.channel_id).unwrap_or_default(),
                         post: listed,
                     }
                 })

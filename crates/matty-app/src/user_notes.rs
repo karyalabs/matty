@@ -135,6 +135,34 @@ pub fn tags(cx: &App) -> HashMap<String, String> {
         })
 }
 
+/// The color tag on `channel_id`, as a short upright bar for a line
+/// that names the channel away from the sidebar: Threads and the pane's
+/// listings (#1845). A bar, like the composer's (#1667), so it never
+/// reads as someone's status dot.
+pub fn tag_dot(channel_id: &str, cx: &App) -> Option<gpui_kit::Div> {
+    let tag = tags(cx)
+        .get(channel_id)
+        .and_then(|name| crate::sidebar::ColorTag::from_name(name))?;
+    let theme = UiTheme::read(cx);
+    Some(
+        div()
+            .flex_none()
+            .w(crate::style::scaled(theme, 3.))
+            .h(crate::style::scaled(theme, 12.))
+            .rounded_full()
+            .bg(tag.color()),
+    )
+}
+
+/// The user's own name for `channel_id`, else `name`; `name` while
+/// sharing the screen (#1845).
+pub fn own_name(channel_id: &str, name: SharedString, cx: &App) -> SharedString {
+    if sharing(cx) {
+        return name;
+    }
+    alias(channel_id, cx).unwrap_or(name)
+}
+
 /// The preference category that holds the channels hidden from the
 /// sidebar (#1676), by channel id.
 pub const HIDDEN_CATEGORY: &str = "matty_hidden_channels";

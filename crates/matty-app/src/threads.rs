@@ -1145,7 +1145,11 @@ impl ThreadsView {
         let (press_id, release_id) = (id.clone(), id.clone());
         let thread_channel = row.channel_id.clone();
         let initial: String = root.author.chars().take(1).collect();
-        let channel = row.thread.place().to_string();
+        // The row's own name and color tag, as the sidebar shows them
+        // (#1845).
+        let channel =
+            crate::user_notes::own_name(&row.channel_id, row.thread.place(), cx).to_string();
+        let tag_dot = crate::user_notes::tag_dot(&row.channel_id, cx);
         let replies = replies_label(&row.summary);
         let unread = row.summary.unread();
         let mentions = row.summary.unread_mentions;
@@ -1286,6 +1290,7 @@ impl ThreadsView {
                                     .text_color(theme.colors.foreground)
                                     .child(root.author.clone()),
                             )
+                            .children(tag_dot.map(|dot| dot.self_center()))
                             .child(
                                 div()
                                     .flex_1()
