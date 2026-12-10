@@ -4273,6 +4273,47 @@ impl MainWindow {
         });
     }
 
+    /// Asks where to save the search results shown as Markdown (#1868)
+    /// and says how it went. The web build shows no Save button.
+    #[cfg_attr(target_family = "wasm", allow(unused_variables))]
+    fn save_search_results(
+        &mut self,
+        saved: &crate::right_pane::SavedResults,
+        cx: &mut Context<Self>,
+    ) {
+        #[cfg(not(target_family = "wasm"))]
+        {
+            let now = crate::clock::now();
+            let clock = crate::settings::ClockFormat::current(cx);
+            let text =
+                crate::right_pane::results_text(saved, &now, clock, |post| self.permalink(post));
+            let count = saved.results.len();
+            let writing = crate::channel::save_as(
+                "search-results.md", // i18n-ignore
+                text,
+                cx,
+            );
+            cx.spawn(async move |this, cx| {
+                let notice = match writing.await {
+                    None => return,
+                    Some(Ok(file)) => crate::t!("notice-search-saved", count = count, file = file),
+                    Some(Err(())) => crate::t!("notice-search-save-failed"),
+                };
+                this.update(cx, |this, cx| {
+                    this.toasts.update(cx, |toasts, cx| {
+                        toasts.push(
+                            "search-saved",
+                            Notice::new(notice).timeout(std::time::Duration::from_secs(4)),
+                            cx,
+                        );
+                    });
+                })
+                .ok();
+            })
+            .detach();
+        }
+    }
+
     fn copy_checklist(&mut self, items: &[crate::channel::ChecklistItem], cx: &mut Context<Self>) {
         let Some(text) = crate::channel::checklist(items, |post| self.permalink(post)) else {
             self.copy_to_clipboard(None, cx);
@@ -6848,6 +6889,7 @@ impl MainWindow {
             RightPaneEvent::CopyLink(post) => self.copy_link(post, cx),
             RightPaneEvent::CopyTitledLink { post, text } => self.copy_titled_link(post, text, cx),
             RightPaneEvent::CopyTitledLinks(links) => self.copy_titled_links(links, cx),
+            RightPaneEvent::SaveResults(saved) => self.save_search_results(saved, cx),
             RightPaneEvent::CopyChecklist(items) => self.copy_checklist(items, cx),
             RightPaneEvent::CopyQuote(quote) => self.copy_quote(quote, cx),
             RightPaneEvent::ContinueInChannel { channel, quote } => {

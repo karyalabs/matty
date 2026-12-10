@@ -133,6 +133,15 @@ pane-search-this-team = This team
 pane-search-copy = Copy results
 pane-search-copy-detail = Copy the { $count } results shown as a list of links
 pane-search-copy-line = { $author } in { $channel }: { $text }
+pane-search-save = Save as a file…
+pane-search-save-detail = Save the { $count } results shown as a Markdown file
+pane-search-file-title = Search: { $query }
+pane-search-file-summary = Saved { $date }. { $shown ->
+    [one] 1 result
+   *[other] { $shown } results
+} shown of { $found } found; more may be on the server.
+pane-search-file-heading = { $author } in { $channel }, { $when }
+pane-search-file-link = Open the message
 pane-search-this-week = This week
 pane-search-this-month = This month
 pane-search-date = Search { $date } only

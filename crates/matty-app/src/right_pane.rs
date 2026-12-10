@@ -648,6 +648,25 @@ fn typed_author(query: &str) -> Option<&str> {
     Some(word.strip_prefix("from:")?.trim_start_matches('@'))
 }
 
+/// Search results to save as a file (#1868): the query, how many the
+/// server found, and those shown, in order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SavedResults {
+    pub query: SharedString,
+    pub found: usize,
+    pub results: Vec<SavedResult>,
+}
+
+/// One search result in a saved file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SavedResult {
+    pub post_id: SharedString,
+    pub author: SharedString,
+    pub channel: SharedString,
+    pub created_ms: i64,
+    pub body: SharedString,
+}
+
 /// What the pane shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RightPaneContent {
@@ -794,6 +813,8 @@ pub enum RightPaneEvent {
     MarkUnread(SharedString),
     /// Mark the thread under this root read to its last reply (#1865).
     ReadThread(SharedString),
+    /// Save the search results shown as a Markdown file (#1868).
+    SaveResults(SavedResults),
     Remind {
         post: SharedString,
         at: crate::channel::RemindAt,
@@ -7001,6 +7022,24 @@ impl RightPaneView {
                         )
                     })
                     .collect();
+                let saved = SavedResults {
+                    query: model.query.clone(),
+                    found: model.results.len(),
+                    results: shown
+                        .iter()
+                        .map(|item| SavedResult {
+                            post_id: item.post.id.clone(),
+                            author: item.post.author.clone(),
+                            channel: model
+                                .channel_names
+                                .get(&item.channel_id)
+                                .unwrap_or(&item.channel_name)
+                                .clone(),
+                            created_ms: item.post.created_ms,
+                            body: item.post.body.clone(),
+                        })
+                        .collect(),
+                };
                 body.child(
                     div()
                         .px(theme.space(4.))
@@ -7022,15 +7061,43 @@ impl RightPaneView {
                         )
                         .when(!links.is_empty(), |row| {
                             row.child(
-                                Button::new("right-pane.search.copy")
-                                    .variant(ButtonVariant::Ghost)
-                                    .size(ButtonSize::Xs)
+                                div()
+                                    .flex()
                                     .flex_shrink_0()
-                                    .label(t!("pane-search-copy"))
-                                    .aria_label(t!("pane-search-copy-detail", count = links.len()))
-                                    .on_click(cx.listener(move |_, _, _, cx| {
-                                        cx.emit(RightPaneEvent::CopyTitledLinks(links.clone()))
-                                    })),
+                                    .items_center()
+                                    .when(cfg!(not(target_family = "wasm")), |buttons| {
+                                        buttons.child(
+                                            Button::new("right-pane.search.save")
+                                                .variant(ButtonVariant::Ghost)
+                                                .size(ButtonSize::Xs)
+                                                .label(t!("pane-search-save"))
+                                                .aria_label(t!(
+                                                    "pane-search-save-detail",
+                                                    count = saved.results.len()
+                                                ))
+                                                .on_click(cx.listener(move |_, _, _, cx| {
+                                                    cx.emit(RightPaneEvent::SaveResults(
+                                                        saved.clone(),
+                                                    ))
+                                                })),
+                                        )
+                                    })
+                                    .child(
+                                        Button::new("right-pane.search.copy")
+                                            .variant(ButtonVariant::Ghost)
+                                            .size(ButtonSize::Xs)
+                                            .flex_shrink_0()
+                                            .label(t!("pane-search-copy"))
+                                            .aria_label(t!(
+                                                "pane-search-copy-detail",
+                                                count = links.len()
+                                            ))
+                                            .on_click(cx.listener(move |_, _, _, cx| {
+                                                cx.emit(RightPaneEvent::CopyTitledLinks(
+                                                    links.clone(),
+                                                ))
+                                            })),
+                                    ),
                             )
                         }),
                 )
@@ -11323,6 +11390,56 @@ pub(crate) fn set_waiting_shown(root: &str, shown: bool, cx: &mut App) {
 
 /// Who wrote in `thread`, first post first: people, not integrations or
 /// system messages.
+/// A saved search as Markdown (#1868): the query, when it was saved and
+/// how many results, then each message in full under who wrote it, where
+/// and when, with a link to it when `link` can make one.
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn results_text(
+    saved: &SavedResults,
+    now: &jiff::Zoned,
+    clock: crate::settings::ClockFormat,
+    link: impl Fn(&str) -> Option<String>,
+) -> String {
+    let when = |ms: i64| {
+        jiff::Timestamp::from_millisecond(ms)
+            .map(|at| {
+                let at = at.to_zoned(now.time_zone().clone());
+                format!(
+                    "{} {}",
+                    at.strftime("%Y-%m-%d"),
+                    clock.format(at.hour() as u16 * 60 + at.minute() as u16)
+                )
+            })
+            .unwrap_or_default()
+    };
+    let mut text = format!(
+        "# {}\n\n{}\n",
+        t!("pane-search-file-title", query = saved.query.to_string()),
+        t!(
+            "pane-search-file-summary",
+            date = when(now.timestamp().as_millisecond()),
+            shown = saved.results.len(),
+            found = saved.found
+        )
+    );
+    for result in &saved.results {
+        text.push_str(&format!(
+            "\n## {}\n\n{}\n",
+            t!(
+                "pane-search-file-heading",
+                author = result.author.to_string(),
+                channel = result.channel.to_string(),
+                when = when(result.created_ms)
+            ),
+            result.body.trim_end()
+        ));
+        if let Some(link) = link(&result.post_id) {
+            text.push_str(&format!("\n[{}]({link})\n", t!("pane-search-file-link")));
+        }
+    }
+    text
+}
+
 /// The reply after `post` in `thread` that the server has, for "Mark as
 /// read up to here" (#1865); `None` after the last.
 fn next_reply(thread: &ThreadModel, post: &str) -> Option<SharedString> {
@@ -11754,6 +11871,36 @@ mod tests {
         model.replies[2].mentions_me = true;
         model.replies[2].mine = true;
         assert_eq!(answered_mentions(&model), vec!["root", "r1"]);
+    }
+
+    #[test]
+    fn saved_search_results_read_as_markdown() {
+        let saved = SavedResults {
+            query: "outage".into(),
+            found: 7,
+            results: vec![SavedResult {
+                post_id: "p1".into(),
+                author: "ada".into(),
+                channel: "town-square".into(),
+                created_ms: 1_796_900_000_000,
+                body: "The outage is over.\n".into(),
+            }],
+        };
+        let now = jiff::Timestamp::from_millisecond(1_796_950_000_000)
+            .unwrap()
+            .to_zoned(jiff::tz::TimeZone::UTC);
+        let text = results_text(
+            &saved,
+            &now,
+            crate::settings::ClockFormat::TwentyFourHour,
+            |post| Some(format!("https://chat.example.com/pl/{post}")),
+        );
+        assert_eq!(
+            text,
+            "# Search: outage\n\nSaved 2026-12-11 00:46. 1 result shown of 7 found; more may be on the server.\n\
+             \n## ada in town-square, 2026-12-10 10:53\n\nThe outage is over.\n\
+             \n[Open the message](https://chat.example.com/pl/p1)\n"
+        );
     }
 
     #[test]
