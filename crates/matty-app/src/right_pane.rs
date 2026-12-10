@@ -7297,9 +7297,12 @@ impl RightPaneView {
         let Some(RightPaneContent::Saved(posts)) = &self.content else {
             return;
         };
+        let channel = self.saved_in.as_ref().map(|(id, _)| id);
         let mut items: Vec<crate::channel::ChecklistItem> = posts
             .iter()
             .filter(|item| item.post.status == PostStatus::Sent)
+            // Only the channel's when Saved here shows only its (#1730).
+            .filter(|item| channel.is_none_or(|id| item.channel_id == *id))
             .map(|item| crate::channel::ChecklistItem {
                 post: item.post.id.clone(),
                 text: plain_text(&item.post.body),
