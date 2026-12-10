@@ -37,6 +37,36 @@ pub struct Draft {
     /// Untouched for [`STALE_DAYS`] and with no files: what "Delete old"
     /// clears. A draft being typed is fresh, so the open composer's never is.
     pub stale: bool,
+    /// Set aside from its composer on this computer (#1886), by when.
+    pub aside: Option<i64>,
+}
+
+/// A draft set aside so the composer is free for something else (#1886),
+/// kept on this computer until it is opened, sent or deleted.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct AsideDraft {
+    /// The server and user it was written as (the account's data key).
+    pub account: String,
+    pub channel_id: String,
+    pub message: String,
+    /// When it was set aside (ms); also its id.
+    pub at: i64,
+}
+
+/// How many drafts can wait aside; the oldest goes past it.
+pub const ASIDE_DRAFTS: usize = 50;
+
+/// Sets `draft` aside, newest last, keeping at most [`ASIDE_DRAFTS`].
+pub fn set_aside(aside: &mut Vec<AsideDraft>, draft: AsideDraft) {
+    aside.push(draft);
+    let over = aside.len().saturating_sub(ASIDE_DRAFTS);
+    aside.drain(..over);
+}
+
+/// Takes the draft set aside at `at` back out.
+pub fn take_aside(aside: &mut Vec<AsideDraft>, at: i64) -> Option<AsideDraft> {
+    let index = aside.iter().position(|draft| draft.at == at)?;
+    Some(aside.remove(index))
 }
 
 /// How long a draft sits untouched before "Delete old" offers to clear it.
@@ -534,9 +564,10 @@ impl DraftsView {
             draft.clone(),
         );
         let copy = draft.body.clone();
-        // A reply belongs to its thread.
-        let can_move = draft.thread_root.is_none();
-        let can_schedule = crate::priority::Features::read(cx).scheduled;
+        // A reply belongs to its thread; a draft set aside goes back to
+        // its composer first (#1886).
+        let can_move = draft.thread_root.is_none() && draft.aside.is_none();
+        let can_schedule = crate::priority::Features::read(cx).scheduled && draft.aside.is_none();
         div()
             .id(gpui_kit::ElementId::Name(format!("drafts.{index}").into()))
             .mx(scaled(&theme, metrics::GUTTER))
@@ -581,7 +612,12 @@ impl DraftsView {
                         div()
                             .type_style(style::META, &theme)
                             .text_color(theme.colors.muted_foreground)
-                            .child(draft.updated.clone()),
+                            .child(match draft.aside {
+                                Some(_) => {
+                                    t!("drafts-set-aside-when", when = draft.updated.to_string())
+                                }
+                                None => draft.updated.clone(),
+                            }),
                     ),
             )
             .child(
@@ -786,6 +822,28 @@ impl Render for DraftsView {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn drafts_set_aside_keep_the_newest_and_come_back_by_id() {
+        let draft = |at| AsideDraft {
+            account: "a".into(),
+            channel_id: "c".into(),
+            message: format!("note {at}"),
+            at,
+        };
+        let mut aside = Vec::new();
+        for at in 0..(ASIDE_DRAFTS as i64 + 2) {
+            set_aside(&mut aside, draft(at));
+        }
+        assert_eq!(aside.len(), ASIDE_DRAFTS);
+        assert_eq!(aside.first().map(|draft| draft.at), Some(2));
+        assert_eq!(
+            take_aside(&mut aside, 10).map(|draft| draft.message),
+            Some("note 10".into())
+        );
+        assert_eq!(take_aside(&mut aside, 10), None);
+        assert_eq!(aside.len(), ASIDE_DRAFTS - 1);
+    }
     use super::*;
 
     #[test]
@@ -798,6 +856,7 @@ mod tests {
             body: "Bring **seed trays** on Friday".into(),
             updated: "now".into(),
             stale: false,
+            aside: None,
         };
         assert!(draft_matches(&draft, "seed"));
         assert!(draft_matches(&draft, "garden friday"));
@@ -814,6 +873,7 @@ mod tests {
             body: body.into(),
             updated: "now".into(),
             stale: false,
+            aside: None,
         };
         let drafts = vec![
             (0, draft("Random", "newest")),

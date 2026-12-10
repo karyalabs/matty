@@ -1239,6 +1239,75 @@ fn set_in_list(name: &str, username: &str, on: bool, cx: &mut App) {
     });
 }
 
+/// One choice the user made about one person (#1887): what it is, and
+/// how to take it back.
+pub struct PersonChoice {
+    pub label: SharedString,
+    pub undo: std::rc::Rc<dyn Fn(&mut App)>,
+}
+
+/// The people the user made a choice of their own about (#1887).
+pub fn people_with_own_choices(cx: &App) -> Vec<String> {
+    let mut people: Vec<String> = crate::vip::people(cx);
+    people.extend(crate::dnd_allow::people(cx));
+    people.extend(crate::online_watch::people(cx));
+    people.extend(crate::hidden_users::people(cx));
+    people.extend(crate::user_notes::person_notes(cx).into_keys());
+    if let Some(store) = crate::settings::SettingsStore::try_global(cx) {
+        people.extend(store.read(cx).get().quiet_people.iter().cloned());
+    }
+    people.sort();
+    people.dedup();
+    people
+}
+
+/// What the user chose about `user_id`, in the order the card offers it.
+pub fn person_choices(user_id: &str, cx: &App) -> Vec<PersonChoice> {
+    let id = user_id.to_string();
+    let choice = |label: SharedString, undo: fn(&str, &mut App)| {
+        let id = id.clone();
+        PersonChoice {
+            label,
+            undo: std::rc::Rc::new(move |cx: &mut App| undo(&id, cx)),
+        }
+    };
+    let mut choices = Vec::new();
+    if crate::vip::is_vip(user_id, cx) {
+        choices.push(choice(t!("prefs-people-vip"), |id, cx| {
+            crate::vip::set(id, false, cx)
+        }));
+    }
+    if crate::dnd_allow::allowed(user_id, cx) {
+        choices.push(choice(t!("prefs-people-dnd"), |id, cx| {
+            crate::dnd_allow::set(id, false, cx)
+        }));
+    }
+    if crate::online_watch::watched(user_id, cx) {
+        choices.push(choice(t!("prefs-people-online"), |id, cx| {
+            crate::online_watch::set(id, false, cx)
+        }));
+    }
+    if quiet(user_id, cx) {
+        choices.push(choice(t!("prefs-people-quiet"), |id, cx| {
+            set_quiet(id, false, cx)
+        }));
+    }
+    if crate::hidden_users::people(cx)
+        .iter()
+        .any(|other| other == user_id)
+    {
+        choices.push(choice(t!("prefs-people-hidden"), |id, cx| {
+            crate::hidden_users::set(id, false, cx)
+        }));
+    }
+    if crate::user_notes::person_notes(cx).contains_key(user_id) {
+        choices.push(choice(t!("prefs-people-note"), |id, cx| {
+            crate::user_notes::set(id, "", cx)
+        }));
+    }
+    choices
+}
+
 /// Whether `user_id`'s channel messages don't notify on this computer
 /// (#1740).
 pub fn quiet(user_id: &str, cx: &App) -> bool {

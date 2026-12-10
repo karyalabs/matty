@@ -652,6 +652,7 @@ focus-mode-on-plain = Focus mode. Press it again to bring everything back.
 source-title = Message source
 wide-title = Tables and code
 chan-send-when-online = Send when { $name } is online
+chan-set-draft-aside = Set draft aside
 chan-held-for-online = { $count ->
     [one] Your message will send when { $name } is online.
    *[other] { $count } messages will send when { $name } is online.

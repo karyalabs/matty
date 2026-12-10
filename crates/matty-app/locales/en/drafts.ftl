@@ -20,6 +20,9 @@ drafts-send = Send
 drafts-schedule = Schedule
 drafts-move = Move…
 drafts-copy = Copy
+# A draft set aside from its composer (#1886).
+drafts-set-aside-when = Set aside { $when }
+drafts-aside-done = Draft set aside. It waits in Drafts.
 drafts-copied = Draft copied
 drafts-moved = Draft moved to { $channel }
 drafts-move-files = A draft with files stays where it is: files belong to their channel.

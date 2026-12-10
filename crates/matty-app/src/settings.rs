@@ -792,6 +792,8 @@ pub struct Settings {
     pub memos: Vec<crate::memos::Memo>,
     /// Direct messages waiting for their reader to come online (#1641).
     pub held_for_online: Vec<crate::send_online::HeldMessage>,
+    /// Drafts set aside from their composers (#1886), oldest first.
+    pub drafts_aside: Vec<crate::drafts::AsideDraft>,
     /// When the W key's reply reminder comes due, by
     /// [`crate::nudges::After::key`] (#1625).
     pub nudge_default: String,
@@ -1103,6 +1105,7 @@ impl Default for Settings {
             nudges: Vec::new(),
             memos: Vec::new(),
             held_for_online: Vec::new(),
+            drafts_aside: Vec::new(),
             nudge_default: "tomorrow".into(),
             mention_reminder_hours: 0,
             muted_word_hours: 0,
@@ -1576,6 +1579,7 @@ impl Settings {
         self.emoji_usage = from.emoji_usage.clone();
         self.nudges = from.nudges.clone();
         self.held_for_online = from.held_for_online.clone();
+        self.drafts_aside = from.drafts_aside.clone();
         self.popouts = from.popouts.clone();
         self.splits = from.splits.clone();
         self.unknown = from.unknown.clone();

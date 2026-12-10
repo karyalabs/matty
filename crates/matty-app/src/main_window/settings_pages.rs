@@ -2991,6 +2991,7 @@ impl MainWindow {
             self.issue_link_group(cx),
             self.mention_lists_group(cx),
             self.own_choices_group(cx),
+            self.people_choices_group(cx),
             privacy,
         ]
     }
@@ -3083,6 +3084,70 @@ impl MainWindow {
                                     reset_view.update(cx, |_, cx| cx.notify()).ok();
                                 }),
                             ),
+                    ),
+            );
+        }
+        group
+    }
+
+    /// The people with choices of the user's own (#1887), each with what
+    /// they are and Reset.
+    fn people_choices_group(&self, cx: &mut Context<Self>) -> Group {
+        let label = t!("prefs-people-choices");
+        let mut group = Group::new("preferences.people-choices", label.clone());
+        let ids = crate::profile::people_with_own_choices(cx);
+        if ids.is_empty() {
+            return group.row(
+                Row::new("preferences.people-choices", label)
+                    .description(t!("prefs-people-choices-none")),
+            );
+        }
+        let mut rows: Vec<(SharedString, String)> = ids
+            .into_iter()
+            .map(|id| {
+                let name = self
+                    .live
+                    .as_ref()
+                    .and_then(|live| live.profile_by_id(&id))
+                    .map(|profile| {
+                        if profile.username.is_empty() {
+                            profile.display_name
+                        } else {
+                            format!("@{}", profile.username).into()
+                        }
+                    })
+                    .unwrap_or_else(|| t!("prefs-hidden-someone"));
+                (name, id)
+            })
+            .collect();
+        rows.sort_by_key(|row| row.0.to_lowercase());
+        let view = cx.entity().downgrade();
+        for (name, id) in rows {
+            let choices = crate::profile::person_choices(&id, cx);
+            if choices.is_empty() {
+                continue;
+            }
+            let summary: Vec<String> = choices
+                .iter()
+                .map(|choice| choice.label.to_string())
+                .collect();
+            let undos: Vec<_> = choices.into_iter().map(|choice| choice.undo).collect();
+            let row_id: SharedString = format!("preferences.people-choices.{id}").into();
+            let reset_view = view.clone();
+            group = group.row(
+                Row::new(row_id.clone(), name)
+                    .description(summary.join(" · "))
+                    .control(
+                        Button::new(gpui_kit::ElementId::Name(format!("{row_id}.reset").into()))
+                            .variant(ButtonVariant::Ghost)
+                            .size(ButtonSize::Sm)
+                            .label(t!("prefs-own-choices-reset"))
+                            .on_click(move |_, _, cx| {
+                                for undo in &undos {
+                                    undo(cx);
+                                }
+                                reset_view.update(cx, |_, cx| cx.notify()).ok();
+                            }),
                     ),
             );
         }
