@@ -491,6 +491,8 @@ chan-guard-description = You asked to check each message before it goes to { $ch
 chan-guard-send = Send
 chan-menu-guard-on = Ask before I send here
 chan-menu-guard-off = Stop asking before I send here
+chan-menu-integrations-hide = Hide bot and integration posts
+chan-menu-integrations-show = Show bot and integration posts ({ $count } hidden)
 chan-guard-on = Matty will ask before each message here
 chan-guard-off = Messages here go out without asking
 # Over the list after following a link or quoted reply within the channel (#1506).
