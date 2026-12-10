@@ -3692,6 +3692,23 @@ impl MainWindow {
                 run,
             });
         }
+        // Screen sharing mode (#1686).
+        {
+            let main = cx.weak_entity();
+            let run: crate::channel::CommandRun = std::rc::Rc::new(move |_, cx| {
+                main.update(cx, |this, cx| this.toggle_screen_sharing(cx))
+                    .ok();
+            });
+            commands.push(crate::channel::ChannelCommand {
+                id: "app.screen-sharing".into(),
+                label: if crate::user_notes::sharing(cx) {
+                    crate::t!("sharing-stop-command")
+                } else {
+                    crate::t!("sharing-start-command")
+                },
+                run,
+            });
+        }
         // The other lists of things waiting on the user (#1662).
         type Open = fn(&mut MainWindow, &mut Context<MainWindow>);
         let plate: [(usize, &str, SharedString, Open); 3] = [
@@ -7443,6 +7460,58 @@ impl MainWindow {
         self.set_connection(ConnectionState::Reconnecting { attempt: 1 }, cx);
     }
 
+    /// Starts or stops screen sharing mode (#1686): notification text,
+    /// private notes and the names the user gave rows stay hidden until
+    /// it stops, without touching their settings.
+    pub(super) fn toggle_screen_sharing(&mut self, cx: &mut Context<Self>) {
+        let on = !crate::user_notes::sharing(cx);
+        crate::user_notes::set_sharing(on, cx);
+        cx.notify();
+    }
+
+    /// The strip that says screen sharing mode is on, with Stop (#1686).
+    fn sharing_banner(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        if !crate::user_notes::sharing(cx) {
+            return None;
+        }
+        let theme = UiTheme::read(cx).clone();
+        Some(
+            div()
+                .id("sharing-banner")
+                .flex_shrink_0()
+                .h(theme.space(8.))
+                .px(scaled(&theme, metrics::GUTTER))
+                .flex()
+                .items_center()
+                .justify_center()
+                .gap(theme.space(2.))
+                .bg(theme.colors.muted)
+                .border_b(style::hairline())
+                .border_color(theme.colors.border)
+                .type_style(style::UI, &theme)
+                .text_color(theme.colors.foreground)
+                .child(
+                    lucide(LucideIcon::ScreenShare)
+                        .size(scaled(&theme, metrics::ICON_SMALL))
+                        .text_color(theme.colors.muted_foreground),
+                )
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .child(crate::t!("sharing-banner")),
+                )
+                .child(
+                    Button::new("sharing-banner.stop")
+                        .variant(ButtonVariant::Outline)
+                        .size(ButtonSize::Sm)
+                        .aria_label(crate::t!("sharing-stop"))
+                        .child(crate::t!("sharing-stop"))
+                        .on_click(cx.listener(|this, _, _, cx| this.toggle_screen_sharing(cx))),
+                ),
+        )
+    }
+
     /// The admin's announcement across the top of the window, in the
     /// server's colors, as the web app shows it. Closing it, where the
     /// server allows that, lasts until the text changes.
@@ -8220,7 +8289,8 @@ impl MainWindow {
                 .then(|| self.selected_channel.as_ref().map(|id| id.to_string()))
                 .flatten(),
             visible_thread,
-            show_preview: self.settings.read(cx).get().notification_text,
+            show_preview: self.settings.read(cx).get().notification_text
+                && !crate::user_notes::sharing(cx),
             quiet_bots: self.settings.read(cx).get().quiet_bots,
             keywords_ignored: self.settings.read(cx).get().keywords_ignored.clone(),
             ..matty_notify::AppState::default()
@@ -9620,6 +9690,11 @@ impl Render for MainWindow {
         self.sync_drawers(window, cx);
         self.file_preview
             .update(cx, |preview, cx| preview.open_pending(window, cx));
+        let sharing = if self.login.is_none() {
+            self.sharing_banner(cx)
+        } else {
+            None
+        };
         let (banner, announcement) = if self.login.is_none() {
             (
                 self.connection_banner(window, cx),
@@ -9895,6 +9970,7 @@ impl Render for MainWindow {
             // window controls.
             .children(self.login.is_some().then(|| self.title_bar()))
             .children(announcement)
+            .children(sharing)
             .children(banner)
             .child(match &self.login {
                 None if self.mfa_setup => self.mfa_setup_page(cx),

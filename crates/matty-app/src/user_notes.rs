@@ -75,6 +75,9 @@ pub fn alias(channel_id: &str, cx: &App) -> Option<SharedString> {
 
 /// Every row's own name, by channel id.
 pub fn aliases(cx: &App) -> HashMap<String, SharedString> {
+    if sharing(cx) {
+        return HashMap::new();
+    }
     cx.try_global::<UserNotes>()
         .map_or_else(HashMap::new, |notes| {
             notes
@@ -143,6 +146,65 @@ pub fn hidden(cx: &App) -> std::collections::HashSet<String> {
         })
 }
 
+/// The preference category that holds the user's own links for a
+/// channel (#1685), by channel id.
+pub const LINKS_CATEGORY: &str = "matty_channel_links";
+
+/// How a channel's own links are keyed among the notes.
+const LINKS_PREFIX: &str = "links:";
+
+/// The key of the user's own links for `channel_id`.
+pub fn links_key(channel_id: &str) -> String {
+    format!("{LINKS_PREFIX}{channel_id}")
+}
+
+/// At most this many links on a channel.
+pub const LINKS_MAX: usize = 10;
+
+/// At most this many characters in a link's name.
+pub const LINK_LABEL_MAX: usize = 40;
+
+/// The user's own links for `channel_id`, as (name, address), oldest
+/// first.
+pub fn my_links(channel_id: &str, cx: &App) -> Vec<(String, String)> {
+    note(&links_key(channel_id), cx)
+        .and_then(|value| serde_json::from_str(&value).ok())
+        .unwrap_or_default()
+}
+
+/// Adds `url` named `label` to the user's links for `channel_id`, or
+/// renames it there; the oldest goes when there are [`LINKS_MAX`].
+pub fn add_link(channel_id: &str, label: &str, url: &str, cx: &mut App) {
+    let mut links = my_links(channel_id, cx);
+    links.retain(|(_, kept)| kept != url);
+    let label: String = clean(label).chars().take(LINK_LABEL_MAX).collect();
+    links.push((label, url.to_string()));
+    let over = links.len().saturating_sub(LINKS_MAX);
+    links.drain(..over);
+    write_links(channel_id, &links, cx);
+}
+
+/// Takes `url` off the user's links for `channel_id`.
+pub fn remove_link(channel_id: &str, url: &str, cx: &mut App) {
+    let mut links = my_links(channel_id, cx);
+    links.retain(|(_, kept)| kept != url);
+    write_links(channel_id, &links, cx);
+}
+
+fn write_links(channel_id: &str, links: &[(String, String)], cx: &mut App) {
+    // The oldest go until the list fits in one preference.
+    let mut links = links;
+    let mut value = serde_json::to_string(links).unwrap_or_default();
+    while value.chars().count() > Kind::Links.max() && !links.is_empty() {
+        links = &links[1..];
+        value = serde_json::to_string(links).unwrap_or_default();
+    }
+    if links.is_empty() {
+        value.clear();
+    }
+    set(&links_key(channel_id), &value, cx);
+}
+
 /// What a note is about, from its key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
@@ -152,6 +214,7 @@ enum Kind {
     Alias,
     Tag,
     Hidden,
+    Links,
 }
 
 impl Kind {
@@ -159,18 +222,20 @@ impl Kind {
         match self {
             Kind::Alias => ALIAS_MAX,
             Kind::Tag | Kind::Hidden => 16,
+            Kind::Links => 2000,
             _ => NOTE_MAX,
         }
     }
 }
 
 /// Each kind's key prefix and preference category.
-const KINDS: [(Kind, &str, &str); 6] = [
+const KINDS: [(Kind, &str, &str); 7] = [
     (Kind::Channel, CHANNEL_PREFIX, CHANNEL_CATEGORY),
     (Kind::Saved, SAVED_PREFIX, SAVED_CATEGORY),
     (Kind::Alias, ALIAS_PREFIX, ALIAS_CATEGORY),
     (Kind::Tag, TAG_PREFIX, TAG_CATEGORY),
     (Kind::Hidden, HIDDEN_PREFIX, HIDDEN_CATEGORY),
+    (Kind::Links, LINKS_PREFIX, LINKS_CATEGORY),
     (Kind::Person, "", CATEGORY),
 ];
 
@@ -260,7 +325,41 @@ pub fn load(preferences: &[Preference], cx: &mut App) {
 
 /// The note about `user_id`, if there is one.
 pub fn note(user_id: &str, cx: &App) -> Option<String> {
+    // While sharing the screen, notes and own names stay out of sight.
+    if sharing(cx) && private(user_id) {
+        return None;
+    }
     cx.try_global::<UserNotes>()?.notes.get(user_id).cloned()
+}
+
+/// Whether the note under `key` is the user's own, kept from view while
+/// sharing the screen. Links and other plain lists stay.
+fn private(key: &str) -> bool {
+    matches!(
+        split(key).0,
+        Kind::Person | Kind::Channel | Kind::Saved | Kind::Alias
+    )
+}
+
+/// Screen sharing mode (#1686): on while the window shows nothing the
+/// user keeps to themselves. Held in memory only, so a restart ends it.
+#[derive(Clone, Copy, Default)]
+pub struct ScreenSharing(pub bool);
+
+impl Global for ScreenSharing {}
+
+/// Whether screen sharing mode is on.
+pub fn sharing(cx: &App) -> bool {
+    cx.try_global::<ScreenSharing>().is_some_and(|mode| mode.0)
+}
+
+/// Turns screen sharing mode on or off, and has every view that shows
+/// notes or own names draw again.
+pub fn set_sharing(on: bool, cx: &mut App) {
+    cx.set_global(ScreenSharing(on));
+    if let Some(notes) = cx.try_global::<UserNotes>().cloned() {
+        cx.set_global(notes);
+    }
 }
 
 /// Whether notes can change here: a window is signed in.
@@ -298,7 +397,13 @@ pub fn set(user_id: &str, note: &str, cx: &mut App) {
     let Some(mut current) = cx.try_global::<UserNotes>().cloned() else {
         return;
     };
-    let note: String = clean(note).chars().take(split(user_id).0.max()).collect();
+    let kind = split(user_id).0;
+    // Links are kept as JSON, whose length is the preference's limit.
+    let note: String = if kind == Kind::Links {
+        note.trim().chars().take(kind.max()).collect()
+    } else {
+        clean(note).chars().take(kind.max()).collect()
+    };
     let mut notes = (*current.notes).clone();
     let changed = if note.is_empty() {
         notes.remove(user_id).is_some()
@@ -363,7 +468,7 @@ impl NoteEditor {
             Kind::Channel => t!("note-placeholder-channel"),
             Kind::Saved => t!("note-placeholder-saved"),
             Kind::Alias => SharedString::from(name.to_string()),
-            Kind::Person | Kind::Tag | Kind::Hidden => t!("note-placeholder"),
+            Kind::Person | Kind::Tag | Kind::Hidden | Kind::Links => t!("note-placeholder"),
         };
         self.person = Some((user_id, name));
         self.input.update(cx, |input, cx| {
@@ -415,7 +520,9 @@ impl Render for NoteEditor {
                 Kind::Channel => t!("note-title-channel", name = name),
                 Kind::Saved => t!("note-title-saved", name = name),
                 Kind::Alias => t!("note-title-alias", name = name),
-                Kind::Person | Kind::Tag | Kind::Hidden => t!("note-title", name = name),
+                Kind::Person | Kind::Tag | Kind::Hidden | Kind::Links => {
+                    t!("note-title", name = name)
+                }
             }))
             .child(
                 dialog_description("note.description", cx).child(if kind == Kind::Alias {
@@ -512,5 +619,14 @@ mod tests {
             from_preferences(&[on_saved])[&saved_key("p1")],
             "Reply after the review"
         );
+    }
+
+    #[test]
+    fn sharing_hides_notes_and_own_names_only() {
+        assert!(private("ada"));
+        assert!(private(&channel_key("c1")));
+        assert!(private(&saved_key("p1")));
+        assert!(private(&alias_key("c1")));
+        assert!(!private(&links_key("c1")));
     }
 }

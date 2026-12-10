@@ -530,3 +530,10 @@ chan-held-sent = { $count ->
    *[other] Sent { $count } messages to { $name }, who just came online
 }
 chan-post-deleted = A message from { $name } was deleted.
+chan-my-links = My links
+chan-my-links-add = Add to my links for this channel
+chan-my-links-remove = Remove a link
+sharing-banner = Screen sharing mode: notification text, private notes and the names you gave are hidden.
+sharing-stop = Stop
+sharing-start-command = Start screen sharing mode
+sharing-stop-command = Stop screen sharing mode
