@@ -2625,6 +2625,9 @@ pub enum ChannelEvent {
     },
     /// The user wants to forward `post` to another channel (#213).
     Forward(SharedString),
+    /// The user wants to forward the messages picked in Select messages,
+    /// oldest first, to one place (#1783).
+    ForwardMany(Vec<SharedString>),
     /// The user wants to move `post`'s thread to another channel, as
     /// licensed servers allow.
     MoveThread(SharedString),
@@ -7013,6 +7016,28 @@ impl ChannelView {
         self.stop_picking(window, cx);
     }
 
+    /// Forwards the picked messages that can be forwarded (#1783).
+    fn forward_picked(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(picked), Some(model)) = (self.picking.as_ref(), self.model.as_ref()) else {
+            return;
+        };
+        let ids: Vec<SharedString> = model
+            .posts
+            .iter()
+            .filter(|post| {
+                picked.contains(&post.id)
+                    && post.status == PostStatus::Sent
+                    && !matches!(post.kind, PostKind::System { .. })
+            })
+            .map(|post| post.id.clone())
+            .collect();
+        if ids.is_empty() {
+            return;
+        }
+        self.stop_picking(window, cx);
+        cx.emit(ChannelEvent::ForwardMany(ids));
+    }
+
     fn copy_picked_links(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (Some(picked), Some(model)) = (self.picking.as_ref(), self.model.as_ref()) else {
             return;
@@ -7105,6 +7130,16 @@ impl ChannelView {
                         .disabled(count == 0)
                         .label(t!("chan-quote"))
                         .on_click(cx.listener(|this, _, window, cx| this.quote_picked(window, cx))),
+                )
+                .child(
+                    Button::new("channel.picking.forward")
+                        .variant(ButtonVariant::Outline)
+                        .size(ButtonSize::Sm)
+                        .disabled(count == 0)
+                        .label(t!("chan-forward-picked"))
+                        .on_click(
+                            cx.listener(|this, _, window, cx| this.forward_picked(window, cx)),
+                        ),
                 )
                 .child(
                     Button::new("channel.picking.save")

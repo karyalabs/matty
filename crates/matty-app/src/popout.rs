@@ -180,6 +180,11 @@ pub enum Ask {
         channel: SharedString,
         post: SharedString,
     },
+    /// Messages picked in Select messages, to forward together (#1783).
+    ForwardMany {
+        channel: SharedString,
+        posts: Vec<SharedString>,
+    },
     Leave(SharedString),
     Archive(SharedString),
     /// Move this post's thread to another channel.
@@ -1629,6 +1634,10 @@ impl PopOutView {
             ChannelEvent::Forward(post) => Some(Ask::Forward {
                 channel: channel.clone(),
                 post: post.clone(),
+            }),
+            ChannelEvent::ForwardMany(posts) => Some(Ask::ForwardMany {
+                channel: channel.clone(),
+                posts: posts.clone(),
             }),
             ChannelEvent::MoveThread(post) => Some(Ask::MoveThread(post.clone())),
             ChannelEvent::Burn(request) => Some(Ask::Burn(request.clone())),

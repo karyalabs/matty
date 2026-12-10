@@ -84,6 +84,7 @@ chan-remind-custom = Custom…
 
 chan-copy-text = Copy text
 chan-copy-links = Copy links
+chan-forward-picked = Forward
 chan-copy-markdown = Copy as Markdown
 chan-copy-table = Copy table
 chan-save-code = Save code as a file…

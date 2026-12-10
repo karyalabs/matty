@@ -172,6 +172,10 @@ impl MainWindow {
                     switcher.update(cx, |switcher, cx| switcher.open_forward(post, window, cx));
                 });
             }
+            Ask::ForwardMany { channel, posts } => {
+                self.open_channel(channel, window, cx);
+                self.start_forward_many(&posts, window, cx);
+            }
             Ask::MoveThread(post) => self.start_move_thread(post, window, cx),
             Ask::Burn(request) => self.burn_request(&request, window, cx),
             Ask::Leave(channel) => self.leave_channel(channel, window, cx),
