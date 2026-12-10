@@ -390,6 +390,9 @@ file-preview-detail = A preview of the downloaded file.
 file-preview-cut = The first { $lines } lines. The downloaded file has the rest.
 file-preview-reveal = Show in folder
 file-preview-close = Close
+file-preview-copy = Copy text
+file-preview-copy-first = Copy the first { $lines } lines
+file-preview-copied = Copied
 # A Markdown file's preview switches between its text and how it looks.
 file-preview-view = Markdown view
 file-preview-code = Code

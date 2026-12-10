@@ -234,6 +234,10 @@ pub struct FilePreviewView {
     table_width: Option<Pixels>,
     code: bool,
     cut: bool,
+    /// The file's text as far as the preview reads it, for Copy (#1779).
+    text: SharedString,
+    /// Copy was pressed since the preview opened.
+    copied: bool,
     handle: DialogHandle,
     /// Opens on the next render, which has the window.
     pending: bool,
@@ -258,6 +262,8 @@ impl FilePreviewView {
             table_width: None,
             code: false,
             cut: false,
+            text: SharedString::default(),
+            copied: false,
             handle: DialogHandle::new(false),
             pending: false,
         }
@@ -307,6 +313,13 @@ impl FilePreviewView {
         };
         self.code = false;
         self.cut = cut;
+        self.text = text
+            .lines()
+            .take(MAX_LINES)
+            .collect::<Vec<_>>()
+            .join("\n")
+            .into();
+        self.copied = false;
         self.pending = true;
         cx.notify();
     }
@@ -420,6 +433,28 @@ impl Render for FilePreviewView {
                     .gap(theme.space(2.))
                     .children(switch)
                     .child(div().flex_1())
+                    // Plain text and code show a code block, which has
+                    // its own copy button.
+                    .when(self.rendered.is_some() && !self.code, |row| {
+                        row.child(
+                            Button::new("file-preview.copy")
+                                .variant(ButtonVariant::Outline)
+                                .label(match (self.copied, self.cut) {
+                                    (true, _) => t!("file-preview-copied"),
+                                    (false, true) => {
+                                        t!("file-preview-copy-first", lines = MAX_LINES)
+                                    }
+                                    (false, false) => t!("file-preview-copy"),
+                                })
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
+                                        this.text.to_string(),
+                                    ));
+                                    this.copied = true;
+                                    cx.notify();
+                                })),
+                        )
+                    })
                     .child(
                         Button::new("file-preview.reveal")
                             .variant(ButtonVariant::Outline)
