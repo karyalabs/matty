@@ -10,7 +10,7 @@ use gpui_icons::{LucideIcon, lucide};
 use gpui_kit::{
     App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
     ParentElement as _, RenderOnce, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Window, div,
+    Window, div, prelude::FluentBuilder as _,
 };
 
 use super::{ChannelView, unwrap_selection};
@@ -1194,6 +1194,109 @@ fn table_around(value: &str, caret: usize) -> Option<(Vec<(usize, &str)>, usize)
     Some((rows[first..=last].to_vec(), here - first))
 }
 
+/// A table grown by a row under the caret's, or a column after the
+/// caret's (#1837), tidied as [`tidy_table`] does, with the caret in the new
+/// cell. A row added on the header goes under the delimiter row. Returns
+/// the table's span in `value`, its new text, and the caret. `None`
+/// outside a table or inside code.
+pub(crate) fn grow_table(
+    value: &str,
+    caret: usize,
+    column: bool,
+) -> Option<(Range<usize>, String, usize)> {
+    let (rows, here) = table_around(value, caret)?;
+    let span = rows[0].0..rows[rows.len() - 1].0 + rows[rows.len() - 1].1.len();
+    let has_delimiter = rows.get(1).is_some_and(|(_, line)| is_delimiter(line));
+    let mut lines: Vec<String> = rows.iter().map(|(_, line)| line.to_string()).collect();
+    // Where the new cell's space is in the edited table, from its start.
+    let new_caret = if column {
+        let (start, line) = rows[here];
+        let cells = table_cells(line, 0);
+        let index = cells
+            .iter()
+            .position(|cell| start + cell.start <= caret && caret <= start + cell.end)
+            .unwrap_or(cells.len().saturating_sub(1));
+        let mut caret_at = 0;
+        let mut offset = 0;
+        for (row, (_, line)) in rows.iter().enumerate() {
+            let cells = table_cells(line, 0);
+            let delimiter = has_delimiter && row == 1;
+            let cell = if delimiter { " --- |" } else { "  |" };
+            // After the caret's column, or at the end of a shorter row.
+            let at = cells
+                .get(index)
+                .or(cells.last())
+                .map_or(line.len(), |cell| cell.end + 1);
+            let mut edited = line.to_string();
+            edited.insert_str(at.min(edited.len()), cell);
+            if row == here {
+                caret_at = offset + at + 1;
+            }
+            offset += edited.len() + 1;
+            lines[row] = edited;
+        }
+        caret_at
+    } else {
+        let columns = rows
+            .iter()
+            .map(|(_, line)| table_cells(line, 0).len())
+            .max()
+            .unwrap_or(1)
+            .max(1);
+        let under = if has_delimiter && here <= 1 { 1 } else { here };
+        lines.insert(under + 1, format!("|{}", "  |".repeat(columns)));
+        lines[..=under]
+            .iter()
+            .map(|line| line.len() + 1)
+            .sum::<usize>()
+            + 2
+    };
+    let edited = format!(
+        "{}{}{}",
+        &value[..span.start],
+        lines.join("\n"),
+        &value[span.end..]
+    );
+    let (tidy_span, text, caret) = tidy_table(&edited, span.start + new_caret)?;
+    debug_assert_eq!(tidy_span.start, span.start);
+    Some((span, text, caret))
+}
+
+/// Grows the table around the composer's caret by a row or a column
+/// (#1837); see [`grow_table`].
+fn grow_composer_table(
+    column: bool,
+    composer: &mut ComposerState,
+    window: &mut Window,
+    cx: &mut Context<ComposerState>,
+) {
+    let value = composer.value(cx);
+    let at = composer.selection(cx).end;
+    if let Some((range, text, caret)) = grow_table(&value, at, column) {
+        composer.input().update(cx, |input, cx| {
+            input.set_selected_range(range, cx);
+            input.replace(text, window, cx);
+            input.set_selected_range(caret..caret, cx);
+        });
+    }
+}
+
+fn add_table_row(
+    composer: &mut ComposerState,
+    window: &mut Window,
+    cx: &mut Context<ComposerState>,
+) {
+    grow_composer_table(false, composer, window, cx);
+}
+
+fn add_table_column(
+    composer: &mut ComposerState,
+    window: &mut Window,
+    cx: &mut Context<ComposerState>,
+) {
+    grow_composer_table(true, composer, window, cx);
+}
+
 /// Whether table row `line` is the delimiter row (`| --- | :-: |`).
 fn is_delimiter(line: &str) -> bool {
     let cells = table_cells(line, 0);
@@ -1759,6 +1862,26 @@ pub(crate) fn format_row(
                 insert_table,
                 &theme,
             ))
+            .when(in_table, |row| {
+                row.child(format_button(
+                    "composer.format.table-row",
+                    t!("format-table-row"),
+                    "",
+                    LucideIcon::BetweenHorizontalEnd,
+                    composer,
+                    add_table_row,
+                    &theme,
+                ))
+                .child(format_button(
+                    "composer.format.table-column",
+                    t!("format-table-column-add"),
+                    "",
+                    LucideIcon::BetweenVerticalEnd,
+                    composer,
+                    add_table_column,
+                    &theme,
+                ))
+            })
             .child(format_button(
                 "composer.format.tasks",
                 t!("format-tasks"),
@@ -1884,6 +2007,36 @@ mod tests {
         // Tidy is idempotent.
         let (_, again, _) = tidy_table(&tidied, after).unwrap();
         assert_eq!(again, text);
+    }
+
+    #[test]
+    fn a_table_grows_a_row_or_a_column_with_the_caret_in_the_new_cell() {
+        let value = "Plan:\n\n| Name | Role |\n| --- | --- |\n| Ada | engineer |\n\nThanks";
+        let apply = |value: &str, (range, text, caret): (Range<usize>, String, usize)| {
+            let grown = format!("{}{}{}", &value[..range.start], text, &value[range.end..]);
+            (grown, caret)
+        };
+        // A row under the caret's; on the header it goes under the delimiter.
+        let on_header = value.find("Name").unwrap();
+        let (grown, caret) = apply(value, grow_table(value, on_header, false).unwrap());
+        assert_eq!(
+            grown,
+            "Plan:\n\n| Name | Role     |\n| ---- | -------- |\n|      |          |\n\
+             | Ada  | engineer |\n\nThanks"
+        );
+        let row = grown.find("|      |").unwrap();
+        assert_eq!(caret, row + 2);
+        // A column after the caret's, the delimiter row included.
+        let in_name = value.find("Ada").unwrap();
+        let (grown, caret) = apply(value, grow_table(value, in_name, true).unwrap());
+        assert_eq!(
+            grown,
+            "Plan:\n\n| Name |     | Role     |\n| ---- | --- | -------- |\n\
+             | Ada  |     | engineer |\n\nThanks"
+        );
+        let ada = grown.find("| Ada  |").unwrap();
+        assert_eq!(caret, ada + "| Ada  | ".len());
+        assert!(grow_table("no table here", 3, true).is_none());
     }
 
     #[test]

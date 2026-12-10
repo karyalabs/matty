@@ -14,6 +14,8 @@ format-tasks = Checklist
 format-date = Insert a date
 format-table = Table
 format-tidy-table = Tidy table
+format-table-row = Add a row
+format-table-column-add = Add a column
 # The header cells of an inserted table, to type over.
 format-table-column = Column
 format-preview = Preview
