@@ -99,6 +99,8 @@ pane-search-count = { $count ->
     }
 pane-search-nothing = Nothing matched
 pane-search-nothing-detail = Try fewer words, or narrow with from: and in:.
+pane-search-all-channels = All { $count }
+pane-search-in-channel = { $channel } { $count }
 pane-search-hide-muted = { $count ->
     [one] Hide 1 result from muted channels
    *[other] Hide { $count } results from muted channels

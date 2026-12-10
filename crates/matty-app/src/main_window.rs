@@ -6255,6 +6255,7 @@ impl MainWindow {
             all_teams: self.live.as_ref().and_then(|live| live.search_scope()),
             query,
             muted: Default::default(),
+            channel_names: Default::default(),
         };
         self.threads_open = false;
         self.drafts_open = false;

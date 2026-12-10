@@ -335,6 +335,9 @@ pub struct SearchModel {
     pub all_teams: Option<bool>,
     /// The channels among the results that the user muted.
     pub muted: std::collections::HashSet<SharedString>,
+    /// The results' channels by their plain sidebar names, for the
+    /// channel buttons (#1665).
+    pub channel_names: std::collections::HashMap<SharedString, SharedString>,
 }
 
 /// What search's `in:` and `from:` suggest: channels as (handle, shown
@@ -918,6 +921,8 @@ pub struct RightPaneView {
     hints: SearchHints,
     /// The search shows its Files tab, not its Messages one (#207).
     search_files_tab: bool,
+    /// The one channel search results are narrowed to (#1665).
+    search_channel: Option<SharedString>,
     /// Which kinds of file the Files lists show (#1006).
     file_kind: Entity<crate::ui::select::SelectState>,
     /// When the mentions Recent mentions shows were posted.
@@ -1823,6 +1828,7 @@ impl RightPaneView {
             focus_reply: false,
             hints: SearchHints::default(),
             search_files_tab: false,
+            search_channel: None,
             file_kind,
             mention_date,
             mention_type,
@@ -3085,6 +3091,7 @@ impl RightPaneView {
         // files matched.
         if model.searching {
             self.search_files_tab = false;
+            self.search_channel = None;
         } else if model.results.is_empty() && !model.files.is_empty() {
             self.search_files_tab = true;
         }
@@ -5701,7 +5708,23 @@ impl RightPaneView {
         let theme = UiTheme::read(cx).clone();
         let hide_muted = SettingsStore::try_global(cx)
             .is_some_and(|store| store.read(cx).get().search_hide_muted);
-        let (shown, hidden) = without_muted(&model.results, &model.muted, hide_muted);
+        let (mut shown, hidden) = without_muted(&model.results, &model.muted, hide_muted);
+        let mut channels = result_channels(&shown);
+        for (id, name, _) in &mut channels {
+            if let Some(plain) = model.channel_names.get(id) {
+                *name = plain.clone();
+            }
+        }
+        let total = shown.len();
+        channels.truncate(SEARCH_CHANNEL_CHIPS);
+        // A channel picked before muted ones were hidden may be gone.
+        let narrowed = self
+            .search_channel
+            .clone()
+            .filter(|id| channels.iter().any(|(channel, _, _)| channel == id));
+        if let Some(channel) = &narrowed {
+            shown.retain(|item| &item.channel_id == channel);
+        }
         let in_muted = model
             .results
             .iter()
@@ -5754,6 +5777,9 @@ impl RightPaneView {
                     ),
             )
         })
+        .when(channels.len() > 1, |body| {
+            body.child(self.channel_chips(&channels, total, narrowed.as_ref(), cx))
+        })
         .child(self.listing(
             "right-pane.search",
             &shown,
@@ -5773,6 +5799,63 @@ impl RightPaneView {
             model.more.then_some(model.loading_more),
             cx,
         ))
+    }
+
+    /// One button per channel the loaded results are in, with its count,
+    /// to narrow them to that channel; All widens them again (#1665).
+    fn channel_chips(
+        &self,
+        channels: &[(SharedString, SharedString, usize)],
+        total: usize,
+        narrowed: Option<&SharedString>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let theme = UiTheme::read(cx).clone();
+        let chip = |id: SharedString,
+                    label: SharedString,
+                    picked: bool,
+                    channel: Option<SharedString>,
+                    cx: &mut Context<Self>| {
+            Button::new(gpui_kit::ElementId::Name(id))
+                .variant(if picked {
+                    ButtonVariant::Secondary
+                } else {
+                    ButtonVariant::Ghost
+                })
+                .size(ButtonSize::Sm)
+                .label(label)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.search_channel = channel.clone();
+                    cx.notify();
+                }))
+        };
+        let mut row = div()
+            .px(theme.space(4.))
+            .pt(theme.space(2.))
+            .flex()
+            .flex_wrap()
+            .gap(theme.space(1.))
+            .child(chip(
+                "right-pane.search.channel.all".into(),
+                t!("pane-search-all-channels", count = total),
+                narrowed.is_none(),
+                None,
+                cx,
+            ));
+        for (id, name, count) in channels {
+            row = row.child(chip(
+                format!("right-pane.search.channel.{id}").into(),
+                t!(
+                    "pane-search-in-channel",
+                    channel = name.to_string(),
+                    count = *count
+                ),
+                narrowed == Some(id),
+                Some(id.clone()),
+                cx,
+            ));
+        }
+        row
     }
 
     /// Messages and Files, with their counts, once a search found files
@@ -8788,6 +8871,28 @@ impl crate::find_bar::FindHost for RightPaneView {
 /// as "Ada Lovelace (@ada)", for an invite or meeting notes.
 /// Search results without those from `muted` channels when `hide` is on,
 /// and how many that left out.
+/// At most this many channel buttons above search results; the rest are
+/// under All.
+const SEARCH_CHANNEL_CHIPS: usize = 8;
+
+/// The channels `results` are in, most results first: (id, name, count).
+fn result_channels(results: &[ListedPost]) -> Vec<(SharedString, SharedString, usize)> {
+    let mut channels: Vec<(SharedString, SharedString, usize)> = Vec::new();
+    for item in results {
+        match channels
+            .iter_mut()
+            .find(|(id, _, _)| *id == item.channel_id)
+        {
+            Some((_, _, count)) => *count += 1,
+            None => channels.push((item.channel_id.clone(), item.channel_name.clone(), 1)),
+        }
+    }
+    // Stable: channels with as many results keep the order they first
+    // appear in, newest first.
+    channels.sort_by_key(|channel| std::cmp::Reverse(channel.2));
+    channels
+}
+
 fn without_muted(
     results: &[ListedPost],
     muted: &std::collections::HashSet<SharedString>,
@@ -9999,6 +10104,33 @@ mod tests {
         assert_eq!(shown.len(), 1);
         assert_eq!(shown[0].channel_id.as_ref(), "town");
         assert_eq!(without_muted(&results, &muted, false).1, 0);
+    }
+
+    #[test]
+    fn result_channels_count_most_first() {
+        let listed = |channel: &str| ListedPost {
+            channel_id: channel.to_string().into(),
+            channel_name: format!("#{channel}").into(),
+            post: post("p"),
+        };
+        let results = vec![
+            listed("town"),
+            listed("alerts"),
+            listed("alerts"),
+            listed("dev"),
+        ];
+        let channels: Vec<(String, usize)> = result_channels(&results)
+            .into_iter()
+            .map(|(_, name, count)| (name.to_string(), count))
+            .collect();
+        assert_eq!(
+            channels,
+            [
+                ("#alerts".into(), 2),
+                ("#town".into(), 1),
+                ("#dev".into(), 1)
+            ]
+        );
     }
 
     #[test]
