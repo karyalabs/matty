@@ -938,6 +938,9 @@ enum LightboxItem {
     Link(SharedString),
 }
 
+/// Undoes one of the user's own choices for a channel (#1820).
+type ResetMine = Rc<dyn Fn(&mut App)>;
+
 pub struct RightPaneView {
     /// Its part in the window's chrome (`crate::chrome`).
     chrome: crate::chrome::PaneChrome,
@@ -1115,6 +1118,9 @@ pub struct RightPaneView {
     /// how many days the thread has been quiet.
     quiet_thread: DialogHandle,
     quiet_days: i64,
+    /// "Reset your choices here?" (#1820), and what resetting undoes.
+    reset_mine: DialogHandle,
+    resetting: Vec<ResetMine>,
     /// Renames a tray file (#1497).
     file_rename: Entity<crate::file_rename::FileRename>,
     reply_editor: Entity<crate::saved_replies::ReplyEditor>,
@@ -2125,6 +2131,8 @@ impl RightPaneView {
             send_guard: DialogHandle::new(false),
             quiet_thread: DialogHandle::new(false),
             quiet_days: 0,
+            reset_mine: DialogHandle::new(false),
+            resetting: Vec::new(),
             held_reply: None,
             file_rename,
             reply_editor,
@@ -8479,7 +8487,12 @@ impl RightPaneView {
                     "guard",
                     t!("pane-mine-guard"),
                     settings.guards(&id),
-                    |s, id| s.guard_channel(id, false),
+                    // Back to the default, which may still ask where
+                    // guests can read (#1812).
+                    |s, id| {
+                        s.guarded_channels.retain(|kept| kept != id);
+                        s.unguarded_channels.retain(|kept| kept != id);
+                    },
                 ),
                 (
                     "spaced",
@@ -8544,20 +8557,10 @@ impl RightPaneView {
         if rows.is_empty() {
             return None;
         }
-        let mut block = div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .gap(theme.space(1.5))
-            .pt(theme.space(1.))
-            .child(
-                div()
-                    .type_style(style::LABEL, theme)
-                    .text_color(theme.colors.muted_foreground)
-                    .child(t!("pane-mine-title").to_uppercase()),
-            );
+        type OnChange = ResetMine;
+        let mut undos: Vec<OnChange> = Vec::new();
+        let mut items = Vec::new();
         for (name, label, undo) in rows {
-            type OnChange = Rc<dyn Fn(&mut App)>;
             let (place, on_change): (SharedString, OnChange) = match undo {
                 Undo::Note(key) => (
                     t!("pane-mine-account"),
@@ -8576,7 +8579,8 @@ impl RightPaneView {
                     )
                 }
             };
-            block = block.child(
+            undos.push(on_change.clone());
+            items.push(
                 div()
                     .w_full()
                     .flex()
@@ -8616,7 +8620,70 @@ impl RightPaneView {
                     ),
             );
         }
-        Some(block.into_any_element())
+        let count = undos.len();
+        let title = div()
+            .w_full()
+            .flex()
+            .items_center()
+            .justify_between()
+            .child(
+                div()
+                    .type_style(style::LABEL, theme)
+                    .text_color(theme.colors.muted_foreground)
+                    .child(t!("pane-mine-title").to_uppercase()),
+            )
+            .when(count >= 2, |title| {
+                title.child(
+                    Button::new("info.mine.reset")
+                        .variant(ButtonVariant::Ghost)
+                        .size(ButtonSize::Sm)
+                        .label(t!("pane-mine-reset"))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.resetting = undos.clone();
+                            this.reset_mine.open(window, cx);
+                            cx.notify();
+                        })),
+                )
+            });
+        Some(
+            div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap(theme.space(1.5))
+                .pt(theme.space(1.))
+                .child(title)
+                .children(items)
+                .into_any_element(),
+        )
+    }
+
+    /// "Reset your choices here?" (#1820): what the Reset button in "Only
+    /// for me" undoes, all at once.
+    fn reset_mine_dialog(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let view = cx.entity().downgrade();
+        let texts = crate::channel::CheckTexts {
+            title: t!("pane-mine-reset-title"),
+            description: t!("pane-mine-reset-detail", count = self.resetting.len()),
+            back: t!("chan-no-file-back"),
+            send: t!("pane-mine-reset"),
+        };
+        crate::channel::check_dialog("pane.reset-mine", &self.reset_mine, texts, window, cx).on_ok(
+            move |_, window, cx| {
+                let undos = view
+                    .update(cx, |this, _| std::mem::take(&mut this.resetting))
+                    .unwrap_or_default();
+                for undo in undos {
+                    undo(cx);
+                }
+                window.refresh();
+                true
+            },
+        )
     }
 
     /// Channel info (PLAN §3 M1 navigation): what the channel is for, the
@@ -10118,6 +10185,7 @@ impl Render for RightPaneView {
             .child(self.no_attachment_dialog(window, cx))
             .child(self.duplicate_dialog(window, cx))
             .child(self.quiet_thread_dialog(window, cx))
+            .child(self.reset_mine_dialog(window, cx))
             .child(self.secret_dialog(window, cx))
             .child(self.guard_dialog(window, cx))
             .child({
