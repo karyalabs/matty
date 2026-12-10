@@ -10,6 +10,7 @@ help-page-formatting = Formatting
 help-page-mentions = Mentions
 help-page-files = Files
 help-page-commands = Commands
+help-page-matty = Only in Matty
 help-close = Close
 
 help-messaging =
@@ -104,3 +105,39 @@ help-commands =
     | `/join ~channel` | Joins a channel |
     | `/leave` | Leaves this channel |
     | `/mute` | Mutes this channel |
+
+help-matty =
+    Things Matty does that Mattermost's own apps don't, and where to find them. Most are kept on this computer. { $palette } opens the command palette.
+
+    ## Your messages
+
+    - **Undo**: just after you send, Undo in the notice takes the message back to the box.
+    - **Remind me if no reply**: in a message's menu. Matty tells you if nobody has answered by the time you pick.
+    - **Remind me in a while…**: in the command palette, for a reminder that isn't about a message.
+    - **Insert a date**: the calendar at the end of the formatting row writes a day with its weekday.
+    - **Mention lists**: Settings › Messages. Your own lists, such as on-call, that @mention everyone on them.
+    - **Tint my messages**: Settings › Messages, to find your side of a long conversation.
+
+    ## Channels
+
+    - **Rename for me**, **Color tag** and **Hide from sidebar**: in a sidebar row's menu. Only you see them.
+    - **My links**, **Threads here** and **My messages here**: in the channel name menu.
+    - **Ask before I send here** and **Hide bot and integration posts**: in the channel name menu.
+    - **New channel like this…**: in the channel name menu, with its header, purpose and category.
+    - **When each channel was last active**: Settings › Appearance › Sidebar.
+
+    ## Threads
+
+    - **Snooze** and **Pin to top**: in a thread's menu in Threads.
+    - **Mine** and **Mentions**: beside the filter in Threads.
+
+    ## Notifications
+
+    - **Recent notifications**: in the command palette, with Mark read and Clear.
+    - **Unanswered mentions**: Settings › Notifications. A reminder about mentions you haven't answered.
+    - **Pause notifications**: for one server, in its menu in Settings › Servers.
+
+    ## Servers and screens
+
+    - **Theme on this server**: in a server's menu in Settings › Servers, so you can tell servers apart.
+    - **Screen sharing mode**: in the command palette. Hides notification text, your private notes and the names you gave while you share.
