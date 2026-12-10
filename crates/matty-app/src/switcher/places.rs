@@ -165,10 +165,24 @@ impl Places {
         all_servers: bool,
         aliases: &std::collections::HashMap<String, SharedString>,
         tags: &std::collections::HashMap<String, String>,
+        notes: &std::collections::HashMap<String, SharedString>,
     ) -> Self {
         let mut places = Vec::new();
         for category in &model.categories {
             for row in &category.rows {
+                // The user's note on the person finds their conversation
+                // as a purpose finds a channel (#1765); a direct message
+                // has no purpose of its own.
+                let noted = row
+                    .person
+                    .as_ref()
+                    .and_then(|person| notes.get(person.as_ref()))
+                    .map(|note| {
+                        let mut noted = row.clone();
+                        noted.purpose = Some(note.clone());
+                        noted
+                    });
+                let row = noted.as_ref().unwrap_or(row);
                 // A row the user renamed for themselves shows its own name
                 // under theirs, and is found by both (#1591).
                 let mut place = Place::new(
@@ -389,6 +403,7 @@ pub(super) fn items(
         model,
         elsewhere,
         all_servers,
+        &Default::default(),
         &Default::default(),
         &Default::default(),
     )
@@ -895,6 +910,37 @@ mod tests {
     }
 
     #[test]
+    fn a_note_finds_its_person() {
+        let mut model = shown();
+        for row in model
+            .categories
+            .iter_mut()
+            .flat_map(|category| &mut category.rows)
+        {
+            if row.id == "dm" {
+                row.person = Some("u1".into());
+            }
+        }
+        let notes = [("u1".to_string(), SharedString::from("Accounts payable"))]
+            .into_iter()
+            .collect();
+        let places = Places::new(
+            &model,
+            &elsewhere(),
+            false,
+            &Default::default(),
+            &Default::default(),
+            &notes,
+        );
+        let (items, _) = places.items(model.selected.as_ref(), &[], "payable");
+        let dm = items.iter().find(|item| item.value == "dm");
+        assert_eq!(
+            dm.and_then(|item| item.description.clone()),
+            Some("Accounts payable".into())
+        );
+    }
+
+    #[test]
     fn a_job_title_finds_its_person_by_a_words_start() {
         let mut model = shown();
         for row in model
@@ -910,6 +956,7 @@ mod tests {
             &model,
             &elsewhere(),
             false,
+            &Default::default(),
             &Default::default(),
             &Default::default(),
         );
@@ -934,7 +981,14 @@ mod tests {
         let mut model = shown();
         model.categories[0].rows[1].color = Some(crate::sidebar::ColorTag::Green);
         let tags = [("motion".to_string(), "green".to_string())].into();
-        let places = Places::new(&model, &elsewhere(), false, &Default::default(), &tags);
+        let places = Places::new(
+            &model,
+            &elsewhere(),
+            false,
+            &Default::default(),
+            &tags,
+            &Default::default(),
+        );
         let (items, _) = places.items(model.selected.as_ref(), &[], "green");
         let values: Vec<&str> = items
             .iter()

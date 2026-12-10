@@ -263,6 +263,9 @@ pub struct Switcher {
     aliases: std::collections::HashMap<String, SharedString>,
     /// The color tags last applied to `model` (#1598).
     tags: std::collections::HashMap<String, String>,
+    /// The user's notes on people, which find their conversations
+    /// (#1765).
+    notes: std::collections::HashMap<String, SharedString>,
     _subscription: Subscription,
 }
 
@@ -321,6 +324,7 @@ impl Switcher {
             places: None,
             aliases: Default::default(),
             tags: Default::default(),
+            notes: Default::default(),
             _subscription: subscription,
         };
         switcher.refresh(cx);
@@ -494,6 +498,7 @@ impl Switcher {
                 self.all_servers,
                 &self.aliases,
                 &self.tags,
+                &self.notes,
             );
             self.places = Some((key, places));
         }
@@ -693,6 +698,13 @@ impl Switcher {
         if tags != self.tags {
             crate::sidebar::tag_rows(&mut self.model, &tags);
             self.tags = tags;
+            self.places = None;
+            self.stale = true;
+        }
+        // And a note on someone written since (#1765).
+        let notes = crate::user_notes::person_notes(cx);
+        if notes != self.notes {
+            self.notes = notes;
             self.places = None;
             self.stale = true;
         }

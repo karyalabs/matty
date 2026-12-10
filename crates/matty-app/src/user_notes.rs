@@ -91,6 +91,23 @@ pub fn aliases(cx: &App) -> HashMap<String, SharedString> {
         })
 }
 
+/// The user's notes on people, by user id (#1765); none while sharing
+/// the screen.
+pub fn person_notes(cx: &App) -> HashMap<String, SharedString> {
+    if sharing(cx) {
+        return HashMap::new();
+    }
+    cx.try_global::<UserNotes>()
+        .map_or_else(HashMap::new, |notes| {
+            notes
+                .notes
+                .iter()
+                .filter(|(key, _)| split(key).0 == Kind::Person)
+                .map(|(id, note)| (id.clone(), SharedString::from(note.clone())))
+                .collect()
+        })
+}
+
 /// The preference category that holds the color tags on sidebar rows,
 /// by channel id.
 pub const TAG_CATEGORY: &str = "matty_channel_tags";
