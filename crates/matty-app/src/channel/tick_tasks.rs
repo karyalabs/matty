@@ -95,6 +95,34 @@ pub fn retick(body: &str, ticks: &[bool]) -> String {
     text
 }
 
+/// The unticked tasks of `body` as a fresh checklist (#1738): each
+/// line as written, Markdown and nesting kept, with the shallowest one
+/// moved to the margin. `None` when every task is ticked or there are none.
+pub fn unfinished(body: &str) -> Option<String> {
+    let lines: Vec<&str> = tasks(body)
+        .into_iter()
+        .filter(|task| !task.ticked)
+        .filter_map(|task| {
+            let start = body[..task.at].rfind('\n').map_or(0, |newline| newline + 1);
+            let end = body[task.at..]
+                .find('\n')
+                .map_or(body.len(), |newline| task.at + newline);
+            body.get(start..end).map(|line| line.trim_end())
+        })
+        .collect();
+    let indent = lines
+        .iter()
+        .map(|line| line.len() - line.trim_start().len())
+        .min()?;
+    Some(
+        lines
+            .iter()
+            .map(|line| line.get(indent..).unwrap_or(line))
+            .collect::<Vec<_>>()
+            .join("\n"),
+    )
+}
+
 /// The message being ticked and its boxes as they stand in the dialog.
 pub(super) struct Ticking {
     post: SharedString,
@@ -259,5 +287,10 @@ mod tests {
             retick(body, &[false, true, true]),
             "Launch:\n- [ ] Notes\n  * [x] Tag  \n```\n- [ ] code\n```\n1. [x] Site\r\n"
         );
+        assert_eq!(
+            unfinished("Today:\n  - [x] done\n  - [ ] **Ship** it\n    - [ ] tag\n"),
+            Some("- [ ] **Ship** it\n  - [ ] tag".to_string())
+        );
+        assert_eq!(unfinished("- [x] all done"), None);
     }
 }

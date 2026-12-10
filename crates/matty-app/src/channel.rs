@@ -7452,6 +7452,28 @@ impl ChannelView {
                 Box::new(move |this, window, cx| this.start_ticking(tick_id.clone(), window, cx)),
             ));
         }
+        if post.kind == PostKind::Regular
+            && let Some(list) = tick_tasks::unfinished(&post.body)
+        {
+            let copied = list.clone();
+            items.push(act(
+                "copy-unfinished",
+                t!("chan-copy-unfinished"),
+                Box::new(move |_, _, cx| {
+                    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(copied.clone()));
+                    cx.emit(ChannelEvent::Notice(t!("chan-copy-unfinished-done")));
+                }),
+            ));
+            if post.mine {
+                items.push(act(
+                    "new-list-unfinished",
+                    t!("chan-new-list-unfinished"),
+                    Box::new(move |this, window, cx| {
+                        this.put_back(&format!("{list}\n"), window, cx)
+                    }),
+                ));
+            }
+        }
         items.extend(copy_items);
         if quotable(post) {
             let quote = QuoteCopy::new(post, cx);
