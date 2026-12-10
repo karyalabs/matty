@@ -228,6 +228,7 @@ chan-created-public = Public channel created on { $date }.
 chan-created-private = Private channel created on { $date }.
 chan-intro-notifications = Notification preferences
 chan-new-messages = New messages
+chan-new-messages-since = New messages · { $count } since { $time }
 chan-download = Download
 # In a file's menu on a message with several files: downloads them all.
 chan-download-all = Download all { $count } files

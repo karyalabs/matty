@@ -317,6 +317,41 @@ fn unread_mentions(model: Option<&ChannelModel>, rows: &[Row]) -> Vec<SharedStri
         .collect()
 }
 
+/// How many messages others wrote from the first unread on; system
+/// posts and the user's own don't count (#1843).
+fn unread_from(posts: &[Post], first: usize) -> usize {
+    posts
+        .iter()
+        .skip(first)
+        .filter(|post| !post.mine && !matches!(post.kind, PostKind::System { .. }))
+        .count()
+}
+
+/// The "New messages" line's words: how many, and since when, as
+/// "New messages · 12 since 09:05" (#1843). With newer pages not loaded
+/// yet, the count says "12+".
+fn new_messages_label(channel: &ChannelModel, at_end: bool, cx: &App) -> SharedString {
+    let Some(first) = channel.first_unread else {
+        return t!("chan-new-messages");
+    };
+    let Some(post) = channel.posts.get(first) else {
+        return t!("chan-new-messages");
+    };
+    let count = unread_from(&channel.posts, first);
+    if count == 0 {
+        return t!("chan-new-messages");
+    }
+    t!(
+        "chan-new-messages-since",
+        count = if at_end {
+            count.to_string()
+        } else {
+            format!("{count}+")
+        },
+        time = ClockFormat::current(cx).format(post.time)
+    )
+}
+
 /// The row that shows `post` in `rows`.
 fn post_row(model: &ChannelModel, rows: &[Row], post: &str) -> Option<usize> {
     rows.iter().position(|row| {
@@ -10765,6 +10800,7 @@ impl ChannelView {
         let profiles = self.profile_index.clone();
         let view = cx.entity();
         let centered = centered_width(cx);
+        let new_messages = new_messages_label(&channel, self.history.at_end, cx);
         MessageList::new("channel.transcript", &self.list, move |index, _, cx| {
             centered_row(
                 centered,
@@ -10798,7 +10834,7 @@ impl ChannelView {
                         ))
                         .into_any_element(),
                     Some(Row::NewMessages) => {
-                        new_messages_divider("new-messages", t!("chan-new-messages"), cx)
+                        new_messages_divider("new-messages", new_messages.clone(), cx)
                             .into_any_element()
                     }
                     Some(Row::System(post)) => {
@@ -13577,6 +13613,29 @@ mod tests {
             image_sizes: vec![],
             priority: None,
         }
+    }
+
+    #[test]
+    fn the_new_messages_line_counts_others_messages_from_the_first_unread() {
+        let posts = vec![
+            post("old", "Today"),
+            post("first", "Today"),
+            Post {
+                mine: true,
+                ..post("mine", "Today")
+            },
+            Post {
+                kind: PostKind::System {
+                    activity: true,
+                    change: false,
+                },
+                ..post("joined", "Today")
+            },
+            post("last", "Today"),
+        ];
+        assert_eq!(unread_from(&posts, 1), 2);
+        assert_eq!(unread_from(&posts, 4), 1);
+        assert_eq!(unread_from(&posts, 9), 0);
     }
 
     #[test]
