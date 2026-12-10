@@ -94,6 +94,9 @@ pub struct ThreadModel {
     /// replied, by username; empty while older replies are unloaded,
     /// which may hold their answers.
     pub waiting_on: Vec<SharedString>,
+    /// Who wrote the loaded posts, the latest reply's author first and
+    /// the user left out, for `@` in the reply box (#1847).
+    pub people: Vec<UserProfile>,
 }
 
 impl ThreadModel {
@@ -5699,14 +5702,25 @@ impl RightPaneView {
         }
     }
 
+    /// The people who wrote in the open thread (#1847).
+    fn thread_people(&self) -> Vec<&UserProfile> {
+        match &self.content {
+            Some(RightPaneContent::Thread(thread)) => thread.people.iter().collect(),
+            _ => Vec::new(),
+        }
+    }
+
     /// Keeps the people whose presence the thread's avatars show.
     /// Suggestions for the reply composer's triggers, as in the channel's;
     /// the server's matches stand in for the thread's people.
     fn reply_suggestions(&self, trigger: char, query: &str, cx: &App) -> Vec<ComposerSuggestion> {
-        let found = crate::channel::composer_suggestions(
+        // The thread's own people come first, under their own heading
+        // (#1847): the one a reply names is nearly always among them.
+        let in_thread = self.thread_people();
+        let mut found = crate::channel::composer_suggestions(
             trigger,
             query,
-            std::iter::empty(),
+            in_thread.iter().copied(),
             &self.people,
             &self.directory,
             &crate::channel::OtherChannels::read(cx),
@@ -5717,6 +5731,16 @@ impl RightPaneView {
         );
         if trigger != '@' {
             return found;
+        }
+        for suggestion in &mut found {
+            let in_this_thread = suggestion.value.strip_prefix('@').is_some_and(|username| {
+                in_thread
+                    .iter()
+                    .any(|profile| profile.username.as_ref() == username)
+            });
+            if in_this_thread {
+                suggestion.section = Some(t!("chan-suggest-thread"));
+            }
         }
         crate::channel::with_mention_lists(
             found,
@@ -11504,6 +11528,7 @@ mod tests {
             failed_older: failed,
             no_reactions: false,
             waiting_on: Vec::new(),
+            people: Vec::new(),
         }
     }
 
@@ -11850,6 +11875,7 @@ mod tests {
             failed_older: false,
             no_reactions: false,
             waiting_on: Vec::new(),
+            people: Vec::new(),
         };
         let window = cx.add_window(|window, cx| RightPaneView::new("me", window, cx));
         let view = window.root(cx).unwrap();
@@ -11928,6 +11954,7 @@ mod tests {
             failed_older: false,
             no_reactions: false,
             waiting_on: Vec::new(),
+            people: Vec::new(),
         };
         let window = cx.add_window(|window, cx| RightPaneView::new("me", window, cx));
         let view = window.root(cx).unwrap();
@@ -12012,6 +12039,7 @@ mod tests {
             failed_older: false,
             no_reactions: false,
             waiting_on: Vec::new(),
+            people: Vec::new(),
         };
         let window = cx.add_window(|window, cx| RightPaneView::new("me", window, cx));
         let view = window.root(cx).unwrap();
@@ -12088,6 +12116,7 @@ mod tests {
             failed_older: false,
             no_reactions: false,
             waiting_on: Vec::new(),
+            people: Vec::new(),
         };
         let window = cx.add_window(|window, cx| RightPaneView::new("me", window, cx));
         let view = window.root(cx).unwrap();

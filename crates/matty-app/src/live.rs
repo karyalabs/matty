@@ -3092,6 +3092,17 @@ impl Live {
                 .as_ref()
                 .is_some_and(|row| row.id == root.channel_id)
                 && self.rights().no_reactions,
+            people: {
+                let mut seen = std::collections::HashSet::new();
+                replies
+                    .iter()
+                    .rev()
+                    .chain(std::iter::once(root))
+                    .filter(|post| post.user_id != self.me.0 && seen.insert(post.user_id.clone()))
+                    .filter_map(|post| self.users.get(&post.user_id))
+                    .map(|user| self.profile(user))
+                    .collect()
+            },
         };
         // Under the "New messages" line the first unread reply shows its
         // author again.

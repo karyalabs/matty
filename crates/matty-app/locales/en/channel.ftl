@@ -343,6 +343,7 @@ chan-mention-here = Everyone online here
 chan-mention-channel = Everyone in the channel
 # Headings in the @ suggestions, as Mattermost groups them.
 chan-suggest-members = Channel members
+chan-suggest-thread = In this thread
 chan-suggest-others = Other members
 chan-suggest-groups = Group mentions
 chan-suggest-special = Special mentions
