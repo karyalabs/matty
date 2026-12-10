@@ -124,6 +124,42 @@ pub struct ChannelRow {
     pub real_name: Option<SharedString>,
     /// The color the user tagged the row with for themselves (#1598).
     pub color: Option<ColorTag>,
+    /// When the channel last saw a message (Unix ms), shown at the row's
+    /// end when the user asks for it (#1699); 0 when unknown.
+    pub active_at: i64,
+}
+
+/// When `millis` was, as short as a row's end allows (#1699): "now",
+/// "5m", "3h" within a day, the weekday within a week, then the date.
+/// `None` when unknown.
+pub(crate) fn short_ago(millis: i64, now: &jiff::Zoned) -> Option<SharedString> {
+    if millis <= 0 {
+        return None;
+    }
+    let at = jiff::Timestamp::from_millisecond(millis).ok()?;
+    let seconds = (now.timestamp().as_second() - at.as_second()).max(0);
+    if seconds < 60 {
+        return Some(t!("sidebar-ago-now"));
+    }
+    if seconds < 60 * 60 {
+        return Some(t!("sidebar-ago-minutes", count = seconds / 60));
+    }
+    if seconds < 24 * 60 * 60 {
+        return Some(t!("sidebar-ago-hours", count = seconds / (60 * 60)));
+    }
+    let then = at.to_zoned(now.time_zone().clone());
+    let days = now
+        .date()
+        .since(then.date())
+        .map(|span| span.get_days())
+        .unwrap_or_default();
+    Some(if days < 7 {
+        then.strftime("%a").to_string().into()
+    } else if then.year() == now.year() {
+        then.strftime("%b %-d").to_string().into()
+    } else {
+        then.strftime("%b %Y").to_string().into()
+    })
 }
 
 /// A color the user tags a sidebar row with, a dot after its name, as
@@ -253,6 +289,7 @@ impl ChannelRow {
             shared: false,
             real_name: None,
             color: None,
+            active_at: 0,
         }
     }
 
@@ -844,6 +881,7 @@ pub enum SidebarEvent {
 
 pub struct SidebarView {
     _aliases: gpui_kit::Subscription,
+    _clock: gpui_kit::Task<()>,
     model: SidebarModel,
     team_name: SharedString,
     /// The teams and servers the header's team name switches between.
@@ -1007,7 +1045,29 @@ impl SidebarView {
                 cx.notify();
             }
         });
+        // Row times age with the clock (#1699): a redraw a minute, only
+        // while they show.
+        let clock = cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_secs(60))
+                    .await;
+                let alive = this.update(cx, |_, cx| {
+                    if crate::settings::SettingsStore::global(cx)
+                        .read(cx)
+                        .get()
+                        .sidebar_times
+                    {
+                        cx.notify();
+                    }
+                });
+                if alive.is_err() {
+                    break;
+                }
+            }
+        });
         Self {
+            _clock: clock,
             _aliases: aliases,
             model,
             team_name: team_name.into(),
@@ -2594,6 +2654,37 @@ impl SidebarView {
         }
     }
 
+    /// "5m", "3h", "Mon" or "Dec 3": when the row's channel last had a
+    /// message, when the user asked for it (#1699).
+    fn row_time(
+        &self,
+        row: &ChannelRow,
+        theme: &UiTheme,
+        palette: &Palette,
+        cx: &App,
+    ) -> Option<gpui_kit::AnyElement> {
+        if !crate::settings::SettingsStore::global(cx)
+            .read(cx)
+            .get()
+            .sidebar_times
+        {
+            return None;
+        }
+        let label = short_ago(row.active_at, &crate::clock::now())?;
+        Some(
+            div()
+                .text_size(theme.text(11.))
+                .line_height(theme.text(11.))
+                .text_color(if row.unread && !row.muted {
+                    theme.colors.sidebar_foreground
+                } else {
+                    palette.sidebar_faint
+                })
+                .child(label)
+                .into_any_element(),
+        )
+    }
+
     fn row(&self, row: &ChannelRow, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
         let palette = Palette::read(cx);
@@ -2732,6 +2823,7 @@ impl SidebarView {
                     .into_any_element()
             });
         } else if row.unread && !row.muted {
+            trailing.extend(self.row_time(row, &theme, &palette, cx));
             trailing.push(
                 div()
                     .size(theme.space(1.5))
@@ -2740,6 +2832,9 @@ impl SidebarView {
                     .mr(theme.space(1.))
                     .into_any_element(),
             );
+        }
+        if row.mentions == 0 && !(row.unread && !row.muted) {
+            trailing.extend(self.row_time(row, &theme, &palette, cx));
         }
         // The count or dot hides while the row is hovered,
         // where the options button takes their place, as in Mattermost.
@@ -3532,6 +3627,28 @@ pub fn ruled_moves(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn row_times_shrink_to_minutes_hours_weekdays_then_dates() {
+        let now: jiff::Zoned = "2026-12-10T12:00:00+00:00[UTC]".parse().unwrap();
+        let at = |text: &str| {
+            let at: jiff::Zoned = text.parse().unwrap();
+            short_ago(at.timestamp().as_millisecond(), &now).map(|label| label.to_string())
+        };
+        assert_eq!(short_ago(0, &now), None);
+        assert_eq!(at("2026-12-10T11:59:30+00:00[UTC]").as_deref(), Some("now"));
+        assert_eq!(at("2026-12-10T11:55:00+00:00[UTC]").as_deref(), Some("5m"));
+        assert_eq!(at("2026-12-10T09:00:00+00:00[UTC]").as_deref(), Some("3h"));
+        assert_eq!(at("2026-12-07T09:00:00+00:00[UTC]").as_deref(), Some("Mon"));
+        assert_eq!(
+            at("2026-11-23T09:00:00+00:00[UTC]").as_deref(),
+            Some("Nov 23")
+        );
+        assert_eq!(
+            at("2025-11-23T09:00:00+00:00[UTC]").as_deref(),
+            Some("Nov 2025")
+        );
+    }
 
     #[test]
     fn a_channel_made_like_another_follows_only_a_hand_filed_category() {

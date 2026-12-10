@@ -117,3 +117,7 @@ sidebar-tag-yellow = Yellow
 sidebar-tag-green = Green
 sidebar-tag-blue = Blue
 sidebar-tag-purple = Purple
+# Last activity at a row's end: as short as possible.
+sidebar-ago-now = now
+sidebar-ago-minutes = { $count }m
+sidebar-ago-hours = { $count }h

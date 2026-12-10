@@ -5417,6 +5417,7 @@ impl Live {
                             row = row.handle(channel.name.clone());
                         }
                         row.shared = channel.shared;
+                        row.active_at = channel.active_at;
                         if channel.unreads.messages > 0 {
                             row = row.unread();
                         }

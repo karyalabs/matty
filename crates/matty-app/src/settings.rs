@@ -560,6 +560,9 @@ pub struct Settings {
     /// The user's own messages get a faint background (#1645), to find
     /// their side of a long exchange at a glance.
     pub tint_own: bool,
+    /// Sidebar rows end with when the channel last had a message (#1699),
+    /// as mail lists do.
+    pub sidebar_times: bool,
     /// Search results leave out messages from muted channels.
     pub search_hide_muted: bool,
     /// Bots and webhooks notify only when they name the user or write to
@@ -808,6 +811,7 @@ impl Default for Settings {
             unread_badge: true,
             show_typing: true,
             tint_own: false,
+            sidebar_times: false,
             search_hide_muted: false,
             quiet_bots: false,
             paused_servers: std::collections::BTreeMap::new(),

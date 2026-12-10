@@ -4773,7 +4773,19 @@ impl MainWindow {
                         |s, v| s.reduce_motion = v,
                     )),
             );
-        let mut groups = vec![light_dark, style, customise, text, motion];
+        let sidebar = Group::new("preferences.sidebar", t!("prefs-sidebar"))
+            .note(t!("prefs-this-computer"))
+            .row(
+                Row::new("preferences.sidebar-times", t!("prefs-sidebar-times"))
+                    .description(t!("prefs-sidebar-times-detail"))
+                    .control(self.local_switch(
+                        "preferences.sidebar-times.switch",
+                        t!("prefs-sidebar-times"),
+                        settings.sidebar_times,
+                        |s, v| s.sidebar_times = v,
+                    )),
+            );
+        let mut groups = vec![light_dark, style, customise, text, motion, sidebar];
         if crate::user_notes::editable(cx) {
             groups.push(self.aliases_group(cx));
             groups.push(self.color_tags_group(cx));
