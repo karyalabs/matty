@@ -1052,7 +1052,11 @@ pub(crate) fn own_choices(channel_id: &str, cx: &App) -> Vec<OwnChoice> {
     if crate::user_notes::hidden(cx).contains(&id) {
         rows.push((
             "hidden",
-            t!("pane-mine-hidden"),
+            if crate::user_notes::hidden_until_new(cx).contains(&id) {
+                t!("pane-mine-hidden-until-new")
+            } else {
+                t!("pane-mine-hidden")
+            },
             Undo::Note(crate::user_notes::hidden_key(&id)),
         ));
     }

@@ -179,6 +179,24 @@ pub fn hidden_key(channel_id: &str) -> String {
 /// The value a hidden row's key holds.
 pub const HIDDEN: &str = "1";
 
+/// The value that hides a row only until something new is posted in it
+/// (#1863), not until the user is mentioned.
+pub const HIDDEN_UNTIL_NEW: &str = "new";
+
+/// The channels hidden from the sidebar until something new is posted
+/// in them (#1863), by id.
+pub fn hidden_until_new(cx: &App) -> std::collections::HashSet<String> {
+    cx.try_global::<UserNotes>()
+        .map_or_else(Default::default, |notes| {
+            notes
+                .notes
+                .iter()
+                .filter(|(_, value)| value.as_str() == HIDDEN_UNTIL_NEW)
+                .filter_map(|(key, _)| key.strip_prefix(HIDDEN_PREFIX).map(str::to_string))
+                .collect()
+        })
+}
+
 /// The channels hidden from the sidebar, by id.
 pub fn hidden(cx: &App) -> std::collections::HashSet<String> {
     cx.try_global::<UserNotes>()
