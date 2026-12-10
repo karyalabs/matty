@@ -591,6 +591,15 @@ pub(crate) fn movable_mine(post: &Post) -> bool {
         && post.priority.is_none()
 }
 
+/// The nearest earlier message in `posts` that `id` could become a reply
+/// to (#1895): sent, an ordinary message, and not a burn-on-read one.
+fn thread_above<'a>(posts: &'a [Post], id: &str) -> Option<&'a Post> {
+    let at = posts.iter().position(|post| post.id.as_ref() == id)?;
+    posts[..at].iter().rev().find(|post| {
+        post.status == PostStatus::Sent && post.kind == PostKind::Regular && post.burn.is_none()
+    })
+}
+
 pub(crate) fn deletable(post: &Post, away: bool, delete_others: bool) -> bool {
     if post.mine {
         return post.status == PostStatus::Sent || waiting_to_send(post, away);
@@ -1516,6 +1525,9 @@ struct PostRights {
     flag: bool,
     /// Quote posts into the composer, which is open.
     quote: bool,
+    /// The thread just above the post the menu is for, and who started it,
+    /// when the user's message could move into it (#1895).
+    thread_above: Option<(SharedString, SharedString)>,
     /// Reply privately to a post's author: not in a direct or group
     /// message.
     private_reply: bool,
@@ -2918,6 +2930,12 @@ pub enum ChannelEvent {
     /// The user wants their own message moved to another channel where the
     /// server can't move threads (#1794): posted there, then deleted here.
     MoveMine(SharedString),
+    /// The user wants their own message `post` to become a reply in the
+    /// thread just above it, `root` (#1895): posted there, then deleted.
+    MoveIntoThread {
+        post: SharedString,
+        root: SharedString,
+    },
     /// "Remind me about this channel" (#1835): the channel's id and name.
     RemindAbout(SharedString, SharedString),
     /// "Next unread" at the end of the channel (#1857): the channel to open.
@@ -3487,7 +3505,7 @@ impl PostHost for ChannelView {
             return;
         };
         self.select_post(&id, window, cx);
-        let delete_others = self.post_rights();
+        let delete_others = self.post_rights_for(&post);
         let mut items = post_row::link_items(&cx.entity().downgrade(), &url, &post, cx);
         if let Some(item) = self.add_my_link_item(&url, &post, cx) {
             items.insert(items.len().saturating_sub(1), item);
@@ -3516,7 +3534,7 @@ impl PostHost for ChannelView {
             return;
         };
         self.select_post(&id, window, cx);
-        let delete_others = self.post_rights();
+        let delete_others = self.post_rights_for(&post);
         let mut items = post_row::file_items(&cx.entity().downgrade(), &file, &post.files, cx);
         items.extend(Self::context_items_for(&post, self.away, delete_others, cx));
         self.open_menu(items, at, window, cx);
@@ -4834,6 +4852,20 @@ impl ChannelView {
     }
 
     /// The post `id` in the model.
+    /// [`Self::post_rights`] for a menu on `post`, with the thread above
+    /// it when the user's message could move into it (#1895).
+    fn post_rights_for(&self, post: &Post) -> PostRights {
+        let mut rights = self.post_rights();
+        if rights.quote
+            && movable_mine(post)
+            && let Some(model) = self.model.as_ref()
+        {
+            rights.thread_above = thread_above(&model.posts, &post.id)
+                .map(|above| (above.thread_root(), above.author.clone()));
+        }
+        rights
+    }
+
     fn post_rights(&self) -> PostRights {
         self.model.as_ref().map_or_else(
             || PostRights {
@@ -4855,6 +4887,7 @@ impl ChannelView {
                     model.kind,
                     ChannelKind::Direct { .. } | ChannelKind::Group { .. }
                 ),
+                thread_above: None,
             },
         )
     }
@@ -7890,7 +7923,7 @@ impl ChannelView {
             return;
         };
         self.menu_selection = gpui_kit::base::TextSelection::selected_text(window, cx);
-        let delete_others = self.post_rights();
+        let delete_others = self.post_rights_for(&post);
         let mut items = match menu {
             PostMenu::More => Self::more_items_for(&post, self.away, delete_others, cx),
             PostMenu::Context => Self::context_items_for(&post, self.away, delete_others, cx),
@@ -8335,6 +8368,21 @@ impl ChannelView {
                 Box::new(move |_, _, cx| cx.emit(ChannelEvent::MoveMine(id.clone()))),
             ));
         }
+        if let Some((root, name)) = rights.thread_above.clone()
+            && movable_mine(post)
+        {
+            let id = id.clone();
+            items.push(act(
+                "move-into-thread",
+                t!("chan-move-into-thread", name = name.to_string()),
+                Box::new(move |_, _, cx| {
+                    cx.emit(ChannelEvent::MoveIntoThread {
+                        post: id.clone(),
+                        root: root.clone(),
+                    })
+                }),
+            ));
+        }
         items.extend([
             {
                 let id = id.clone();
@@ -8628,7 +8676,13 @@ impl ChannelView {
         };
         let post = self.model.as_ref()?.posts.get(index)?;
         let record = std::cell::RefCell::new(Vec::new());
-        Self::more_items_recording(post, self.away, self.post_rights(), Some(&record), cx);
+        Self::more_items_recording(
+            post,
+            self.away,
+            self.post_rights_for(post),
+            Some(&record),
+            cx,
+        );
         Some((t!("palette-group-message"), record.into_inner()))
     }
 
@@ -14149,6 +14203,26 @@ mod tests {
             status: PostStatus::Pending,
             ..mine.clone()
         }));
+    }
+
+    #[test]
+    fn a_message_moves_into_the_nearest_sent_thread_above() {
+        let posts = vec![
+            post("a", "Today"),
+            Post {
+                root_id: "a".into(),
+                ..post("b", "Today")
+            },
+            Post {
+                status: PostStatus::Pending,
+                ..post("c", "Today")
+            },
+            post("d", "Today"),
+        ];
+        let above = thread_above(&posts, "d").map(Post::thread_root);
+        assert_eq!(above.as_deref(), Some("a"));
+        assert!(thread_above(&posts, "a").is_none());
+        assert!(thread_above(&posts, "missing").is_none());
     }
 
     fn post(id: &str, day: &str) -> Post {

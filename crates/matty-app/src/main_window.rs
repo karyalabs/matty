@@ -242,6 +242,15 @@ mod triage;
 #[cfg(target_os = "windows")]
 mod window_geometry;
 
+/// The user's message on its way to another channel or thread (#1794,
+/// #1895), deleted once its copy is sent.
+struct MovingMine {
+    pending: String,
+    original: SharedString,
+    channel: SharedString,
+    root: Option<SharedString>,
+}
+
 /// A thread the user is about to move, once the switcher picked where.
 #[derive(Clone, Debug)]
 struct MoveThread {
@@ -558,7 +567,9 @@ pub struct MainWindow {
     moving: std::rc::Rc<std::cell::RefCell<Option<MoveThread>>>,
     /// The user's own messages being moved (#1794): the copy's pending
     /// id, the original, and where it went.
-    moving_mine: Vec<(String, SharedString, SharedString)>,
+    /// Moves waiting for their copy to send: the copy's pending id, the
+    /// original, its new channel, and the thread it went into (#1895).
+    moving_mine: Vec<MovingMine>,
     link_join_offer: Option<crate::links::JoinOffer>,
     /// A permalink's post to show once its channel, just joined, opens.
     link_jump: Option<(SharedString, SharedString)>,
@@ -1840,6 +1851,9 @@ impl MainWindow {
                 ChannelEvent::ForwardMany(posts) => this.start_forward_many(posts, window, cx),
                 ChannelEvent::MoveThread(post) => this.start_move_thread(post.clone(), window, cx),
                 ChannelEvent::MoveMine(post) => this.start_move_mine(post.clone(), window, cx),
+                ChannelEvent::MoveIntoThread { post, root } => {
+                    this.move_into_thread(post.clone(), root.clone(), cx)
+                }
                 ChannelEvent::RemindAbout(id, name) => {
                     let (id, name) = (id.clone(), name.clone());
                     this.memo
@@ -3687,6 +3701,30 @@ impl MainWindow {
         channel: SharedString,
         cx: &mut Context<Self>,
     ) {
+        self.repost_mine(post, channel, None, cx);
+    }
+
+    /// Reposts the user's message `post` as a reply in the thread `root`
+    /// of its own channel, then deletes the original (#1895).
+    fn move_into_thread(&mut self, post: SharedString, root: SharedString, cx: &mut Context<Self>) {
+        let Some(channel) = self
+            .live
+            .as_ref()
+            .and_then(|live| live.post_channel(&post))
+            .map(SharedString::from)
+        else {
+            return;
+        };
+        self.repost_mine(post, channel, Some(root), cx);
+    }
+
+    fn repost_mine(
+        &mut self,
+        post: SharedString,
+        channel: SharedString,
+        root: Option<SharedString>,
+        cx: &mut Context<Self>,
+    ) {
         let Some(live) = &self.live else {
             return;
         };
@@ -3701,7 +3739,7 @@ impl MainWindow {
         live.send(matty_sync::Command::SendPost {
             pending_post_id: pending.clone(),
             channel_id: channel.to_string(),
-            root_id: String::new(),
+            root_id: root.as_ref().map(ToString::to_string).unwrap_or_default(),
             message,
             file_ids: Vec::new(),
             local_files: Vec::new(),
@@ -3709,7 +3747,12 @@ impl MainWindow {
             kind: String::new(),
             priority: None,
         });
-        self.moving_mine.push((pending, post, channel));
+        self.moving_mine.push(MovingMine {
+            pending,
+            original: post,
+            channel,
+            root,
+        });
     }
 
     /// Deletes a moved message's original once its copy is sent (#1794),
@@ -3718,11 +3761,16 @@ impl MainWindow {
         let Some(at) = self
             .moving_mine
             .iter()
-            .position(|(waiting, _, _)| waiting == pending)
+            .position(|moving| moving.pending == pending)
         else {
             return;
         };
-        let (_, original, channel) = self.moving_mine.remove(at);
+        let MovingMine {
+            original,
+            channel,
+            root,
+            ..
+        } = self.moving_mine.remove(at);
         if let Some(live) = &self.live {
             live.send(matty_sync::Command::DeletePost {
                 post_id: original.to_string(),
@@ -3732,15 +3780,19 @@ impl MainWindow {
         self.toasts.update(cx, |toasts, cx| {
             toasts.push(
                 "moved-mine",
-                Notice::new(crate::t!("chan-moved-mine"))
-                    .action(crate::t!("switcher-sent-open"), move |window, cx| {
-                        let channel = channel.clone();
-                        view.update(cx, |this, cx| {
-                            this.open_in_focused_pane(channel, window, cx)
-                        })
-                        .ok();
+                Notice::new(match root {
+                    Some(_) => crate::t!("chan-moved-into-thread"),
+                    None => crate::t!("chan-moved-mine"),
+                })
+                .action(crate::t!("switcher-sent-open"), move |window, cx| {
+                    let (channel, root) = (channel.clone(), root.clone());
+                    view.update(cx, |this, cx| match root {
+                        Some(root) => this.open_recent_thread(channel, root, window, cx),
+                        None => this.open_in_focused_pane(channel, window, cx),
                     })
-                    .timeout(std::time::Duration::from_secs(8)),
+                    .ok();
+                })
+                .timeout(std::time::Duration::from_secs(8)),
                 cx,
             );
         });
