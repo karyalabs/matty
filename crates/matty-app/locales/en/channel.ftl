@@ -454,6 +454,14 @@ chan-links-conversation = Links in this conversation
 chan-links-placeholder = Find a link in the loaded messages
 chan-links-from = { $author } · { $when }
 chan-links-jump = Jump
+chan-links-copy-all = { $count ->
+    [one] Copy this link
+   *[other] Copy these { $count } links
+}
+chan-links-copied = { $count ->
+    [one] Link copied
+   *[other] { $count } links copied
+}
 chan-links-none = No links in the loaded messages
 chan-copy-new = Copy new messages
 chan-copy-new-none = No new messages to copy

@@ -238,7 +238,7 @@ pub(crate) fn clean_link(pasted: &str) -> Option<String> {
 }
 
 /// Whether pasted links lose their tracking parameters: the setting.
-fn cleans_links(cx: &App) -> bool {
+pub(crate) fn cleans_links(cx: &App) -> bool {
     SettingsStore::try_global(cx).is_none_or(|store| store.read(cx).get().clean_links)
 }
 
