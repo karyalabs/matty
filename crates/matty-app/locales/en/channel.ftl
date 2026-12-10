@@ -194,6 +194,7 @@ chan-copy-public-link = Copy public link
 chan-public-link-failed = Couldn't get a public link: { $error }
 chan-open-link = Open link
 chan-copy-link-address = Copy link address
+chan-open-all-links = Open all { $count } links
 chan-mute-previews = Don't preview links from { $host }
 chan-trust-images = Always load pictures from { $host }
 chan-delete-menu = Delete…
