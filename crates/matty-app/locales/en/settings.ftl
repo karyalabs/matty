@@ -386,6 +386,8 @@ prefs-quiet-hours-to = to
 prefs-quiet-hours-until = Pause until
 prefs-quiet-hours-weekends = All day on weekends
 prefs-quiet-hours-weekends-detail = Saturdays and Sundays stay quiet from start to end.
+prefs-quiet-hours-show-dnd = Show Do not disturb
+prefs-quiet-hours-show-dnd-detail = Others see Do not disturb while quiet hours hold; your status goes back when they end
 prefs-notification-privacy = Privacy
 prefs-notification-text = Show message text
 prefs-notification-text-detail = Off, a notification says only who wrote and where, for when you share your screen.
@@ -521,6 +523,8 @@ prefs-reminders-default = Remind me with W
 prefs-reminders-default-detail = When the W key on your own message reminds you if no one replies
 prefs-mention-reminder = Unanswered mentions
 prefs-mention-reminder-detail = One more notification for channel mentions you haven't marked handled or replied to in their thread
+prefs-direct-reminder = Direct messages too
+prefs-direct-reminder-detail = The same reminder for direct and group messages you haven't answered: writing back there, from any device, counts
 prefs-mention-reminder-off = Don't remind me
 prefs-mention-reminder-after = { $hours ->
     [one] After 1 hour

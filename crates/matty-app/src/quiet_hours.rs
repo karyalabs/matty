@@ -18,6 +18,8 @@ pub struct QuietHours {
     pub until: u16,
     /// Saturdays and Sundays are quiet all day.
     pub weekends: bool,
+    /// Others see Do not disturb while it holds (#1816).
+    pub show_dnd: bool,
 }
 
 impl Default for QuietHours {
@@ -27,6 +29,7 @@ impl Default for QuietHours {
             from: 22 * 60,
             until: 8 * 60,
             weekends: false,
+            show_dnd: false,
         }
     }
 }
@@ -47,6 +50,38 @@ impl QuietHours {
         } else {
             minute >= self.from || minute < self.until
         }
+    }
+
+    /// How many minutes after `minute` on `day` it stops holding, looked
+    /// for over the next week; `None` when it doesn't hold then, or never
+    /// stops.
+    pub fn ends_in(self, minute: u16, day: Weekday) -> Option<u32> {
+        if !self.holds(minute, day) {
+            return None;
+        }
+        let mut at = u32::from(minute);
+        let mut day = day;
+        for elapsed in 1..=7 * 24 * 60 {
+            at += 1;
+            if at >= 24 * 60 {
+                at -= 24 * 60;
+                day = day.next();
+            }
+            let at = u16::try_from(at).unwrap_or_default();
+            if !self.holds(at, day) {
+                return Some(elapsed);
+            }
+        }
+        None
+    }
+
+    /// When quiet hours started now end, as a Unix time in seconds.
+    pub fn end_now(self) -> Option<i64> {
+        let now = crate::clock::now();
+        let minute =
+            u16::try_from(i32::from(now.hour()) * 60 + i32::from(now.minute())).unwrap_or_default();
+        let minutes = self.ends_in(minute, now.weekday())?;
+        Some(now.timestamp().as_second() - i64::from(now.second()) + i64::from(minutes) * 60)
     }
 
     /// Whether notifications pause now, on the user's clock.
@@ -74,7 +109,25 @@ mod tests {
             from: from * 60,
             until: until * 60,
             weekends,
+            show_dnd: false,
         }
+    }
+
+    #[test]
+    fn quiet_hours_end_at_their_until_or_after_the_weekend() {
+        let night = quiet(22, 8, false);
+        assert_eq!(
+            night.ends_in(22 * 60 + 30, Weekday::Monday),
+            Some(9 * 60 + 30)
+        );
+        assert_eq!(night.ends_in(7 * 60 + 59, Weekday::Tuesday), Some(1));
+        assert_eq!(night.ends_in(12 * 60, Weekday::Tuesday), None);
+        let weekends = quiet(22, 8, true);
+        // Friday night runs through the weekend to Monday morning.
+        assert_eq!(
+            weekends.ends_in(23 * 60, Weekday::Friday),
+            Some(9 * 60 + 48 * 60)
+        );
     }
 
     #[test]

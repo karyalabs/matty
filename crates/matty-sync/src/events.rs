@@ -53,6 +53,11 @@ pub(crate) fn apply(
                 .props
                 .get("from_webhook")
                 .is_some_and(|value| value.as_str() == Some("true"));
+            if me.is_some_and(|me| post.user_id == me) && !from_webhook {
+                dirty.direct.push(ChangeSet::Wrote {
+                    channel_id: post.channel_id.clone(),
+                });
+            }
             if let Some(me) = me.filter(|me| post.user_id != *me || from_webhook) {
                 let channel_props = sidebar::channel_member(conn, &post.channel_id, me)?
                     .map(|member| member.notify_props)

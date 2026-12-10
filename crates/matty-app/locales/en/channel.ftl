@@ -144,6 +144,10 @@ mention-reminder-title = { $count ->
     [one] A mention is still waiting for your answer
    *[other] { $count } mentions are still waiting for your answer
 }
+reply-reminder-title = { $count ->
+    [one] A message is still waiting for your answer
+   *[other] { $count } messages are still waiting for your answer
+}
 chan-save = Save
 chan-unsave = Unsave
 chan-pin = Pin to channel

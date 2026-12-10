@@ -1351,6 +1351,19 @@ impl MainWindow {
                 .description(t!("prefs-mention-reminder-detail"))
                 .control(select(&mentions, t!("prefs-mention-reminder"), &theme)),
             );
+        if settings.mention_reminder_hours > 0 {
+            let direct = t!("prefs-direct-reminder");
+            group = group.row(
+                Row::new("preferences.reply-reminders.direct", direct.clone())
+                    .description(t!("prefs-direct-reminder-detail"))
+                    .control(self.local_switch(
+                        "preferences.reply-reminders.direct.switch",
+                        direct,
+                        settings.direct_reminder,
+                        |s, v| s.direct_reminder = v,
+                    )),
+            );
+        }
         for nudge in settings
             .nudges
             .iter()
@@ -1714,6 +1727,7 @@ impl MainWindow {
             cx,
         );
         let weekends = t!("prefs-quiet-hours-weekends");
+        let show_dnd = t!("prefs-quiet-hours-show-dnd");
         group
             .row(
                 Row::new("preferences.quiet-hours.span", t!("prefs-quiet-hours-span")).control(
@@ -1742,6 +1756,16 @@ impl MainWindow {
                         weekends,
                         quiet.weekends,
                         |s, v| s.quiet_hours.weekends = v,
+                    )),
+            )
+            .row(
+                Row::new("preferences.quiet-hours.show-dnd", show_dnd.clone())
+                    .description(t!("prefs-quiet-hours-show-dnd-detail"))
+                    .control(self.local_switch(
+                        "preferences.quiet-hours.show-dnd.switch",
+                        show_dnd,
+                        quiet.show_dnd,
+                        |s, v| s.quiet_hours.show_dnd = v,
                     )),
             )
             .row(summary)

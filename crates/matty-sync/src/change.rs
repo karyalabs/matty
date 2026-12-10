@@ -87,6 +87,11 @@ pub enum ChangeSet {
         /// Queued sends, oldest first.
         sends: Arc<[Outgoing]>,
     },
+    /// The user wrote in a channel, from this app or any other (#1815).
+    Wrote {
+        /// The channel.
+        channel_id: String,
+    },
     /// The server has a post the user sent: the pending id it went with
     /// and the id the server gave it, whatever channel it is in.
     Sent {
