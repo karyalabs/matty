@@ -362,6 +362,13 @@ pub(crate) struct PrivateReply(pub Option<(SharedString, String)>);
 
 impl gpui_kit::Global for PrivateReply {}
 
+/// "Continue in the channel" (#1731): the channel whose composer a
+/// thread reply's quote goes into, and the quote, until it shows.
+#[derive(Default)]
+pub(crate) struct ChannelQuote(pub Option<(SharedString, String)>);
+
+impl gpui_kit::Global for ChannelQuote {}
+
 /// `body` as a Markdown quote to add after `existing` composer text: each
 /// line marked with `>`, apart from what was there by a blank line, with
 /// a blank line after it for the reply.
@@ -5027,6 +5034,17 @@ impl ChannelView {
     /// Puts a private reply's quote in the composer once its direct
     /// message shows, after anything already drafted there.
     pub(crate) fn take_private_reply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let here = self.model.as_ref().map(|model| model.id.clone());
+        let pending = cx
+            .try_global::<ChannelQuote>()
+            .and_then(|quote| quote.0.as_ref());
+        if here.is_some()
+            && pending.is_some_and(|(channel, _)| Some(channel) == here.as_ref())
+            && let Some((_, quote)) = cx.global_mut::<ChannelQuote>().0.take()
+        {
+            self.add_quote(&quote, window, cx);
+            return;
+        }
         let person = self
             .model
             .as_ref()
@@ -5045,6 +5063,12 @@ impl ChannelView {
         let Some((_, quote)) = cx.global_mut::<PrivateReply>().0.take() else {
             return;
         };
+        self.add_quote(&quote, window, cx);
+    }
+
+    /// Puts `quote` after anything drafted, apart by a blank line, and
+    /// focuses the composer.
+    fn add_quote(&mut self, quote: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.composer.update(cx, |composer, cx| {
             let existing = composer.value(cx).to_string();
             let end = existing.len();

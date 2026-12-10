@@ -149,6 +149,11 @@ pub enum Ask {
         post: SharedString,
         quote: String,
     },
+    /// "Continue in the channel" (#1731): the channel and the quote.
+    ContinueInChannel {
+        channel: SharedString,
+        quote: crate::channel::QuoteCopy,
+    },
     ViewProfile(Box<UserProfile>),
     Pinned(SharedString),
     Info(SharedString),
@@ -2092,6 +2097,10 @@ impl PopOutView {
                 post: Some(post.clone()),
             }),
             RightPaneEvent::Burn(request) => Some(Ask::Burn(request.clone())),
+            RightPaneEvent::ContinueInChannel { channel, quote } => Some(Ask::ContinueInChannel {
+                channel: channel.clone(),
+                quote: quote.clone(),
+            }),
             _ => None,
         };
         if let Some(ask) = ask {

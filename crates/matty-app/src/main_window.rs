@@ -3930,6 +3930,24 @@ impl MainWindow {
 
     /// Puts a post on the clipboard as a quote with its source (#1530).
     /// Without a link (offline, say) the quote still names who and when.
+    /// Starts a new message in `channel` quoting a thread reply, so a
+    /// side topic moves out of the thread (#1731). Nothing is sent.
+    fn continue_in_channel(
+        &mut self,
+        channel: SharedString,
+        quote: &crate::channel::QuoteCopy,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let link = self.permalink(&quote.post);
+        let text = format!("{}\n\n", quote.text(link.as_deref()).trim_end());
+        cx.set_global(crate::channel::ChannelQuote(Some((channel.clone(), text))));
+        self.open_channel(channel, window, cx);
+        // A channel already on screen gets no new model to take the quote.
+        self.channel
+            .update(cx, |view, cx| view.take_private_reply(window, cx));
+    }
+
     fn copy_quote(&mut self, quote: &crate::channel::QuoteCopy, cx: &mut Context<Self>) {
         let link = self.permalink(&quote.post);
         cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
@@ -6280,6 +6298,9 @@ impl MainWindow {
             RightPaneEvent::CopyTitledLinks(links) => self.copy_titled_links(links, cx),
             RightPaneEvent::CopyChecklist(items) => self.copy_checklist(items, cx),
             RightPaneEvent::CopyQuote(quote) => self.copy_quote(quote, cx),
+            RightPaneEvent::ContinueInChannel { channel, quote } => {
+                self.continue_in_channel(channel.clone(), quote, window, cx)
+            }
             RightPaneEvent::SetSaved { post, saved } => {
                 let action = if *saved {
                     "save message"

@@ -140,6 +140,9 @@ impl MainWindow {
                 post,
                 quote,
             } => self.reply_privately(user_id, &post, &quote, window, cx),
+            Ask::ContinueInChannel { channel, quote } => {
+                self.continue_in_channel(channel, &quote, window, cx)
+            }
             Ask::ViewProfile(profile) => self.show_listing(RightPaneContent::Profile(*profile), cx),
             Ask::Pinned(channel) => {
                 self.open_channel(channel, window, cx);

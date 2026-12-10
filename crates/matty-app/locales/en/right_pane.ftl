@@ -289,3 +289,4 @@ pane-thread-files-count = { $count ->
 pane-back-thread = Back to thread
 pane-saved-only = Only { $channel }
 pane-saved-only-clear = Show saved messages from every channel, not only { $channel }
+pane-continue-in-channel = Continue in the channel

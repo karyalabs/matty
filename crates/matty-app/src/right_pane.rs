@@ -676,6 +676,12 @@ pub enum RightPaneEvent {
     /// "Copy as checklist" on Saved messages.
     CopyChecklist(Vec<crate::channel::ChecklistItem>),
     CopyQuote(crate::channel::QuoteCopy),
+    /// "Continue in the channel" (#1731): this reply quoted in its
+    /// channel's composer.
+    ContinueInChannel {
+        channel: SharedString,
+        quote: crate::channel::QuoteCopy,
+    },
     SetSaved {
         post: SharedString,
         saved: bool,
@@ -4658,6 +4664,27 @@ impl RightPaneView {
                     Rc::new(move |window, cx| {
                         view.update(cx, |this, cx| this.reply_privately(&id, window, cx))
                             .ok();
+                    }),
+                ));
+            }
+            // A reply, not the root: its side topic can go on in the channel.
+            if sent
+                && !post.root_id.is_empty()
+                && !channel.is_empty()
+                && crate::channel::quotable(post)
+            {
+                let channel = channel.clone();
+                let (continue_view, quote) =
+                    (view.clone(), crate::channel::QuoteCopy::new(post, cx));
+                items.push(rec(
+                    "continue-in-channel",
+                    t!("pane-continue-in-channel"),
+                    Rc::new(move |_, cx| {
+                        let event = RightPaneEvent::ContinueInChannel {
+                            channel: channel.clone(),
+                            quote: quote.clone(),
+                        };
+                        continue_view.update(cx, |_, cx| cx.emit(event)).ok();
                     }),
                 ));
             }
