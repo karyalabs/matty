@@ -488,6 +488,13 @@ prefs-transfer-not-settings = That file isn't a Matty settings file.
 prefs-reminders = Waiting for a reply
 prefs-reminders-default = Remind me with W
 prefs-reminders-default-detail = When the W key on your own message reminds you if no one replies
+prefs-mention-reminder = Unanswered mentions
+prefs-mention-reminder-detail = One more notification for channel mentions you haven't marked handled or replied to in their thread
+prefs-mention-reminder-off = Don't remind me
+prefs-mention-reminder-after = { $hours ->
+    [one] After 1 hour
+   *[other] After { $hours } hours
+}
 prefs-reminders-where = { $channel } · { $when }
 prefs-reminders-overdue = Due now
 prefs-reminders-when = { $when }

@@ -79,6 +79,53 @@ pub fn channels(recent: &[Recent]) -> Vec<String> {
     channels
 }
 
+/// A mention notified this session (#1691), waiting to be handled.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unanswered {
+    pub channel_id: String,
+    pub post_id: String,
+    pub root_id: String,
+    pub body: String,
+    /// When it was notified, in ms.
+    pub at: i64,
+    /// Brought up once already: never again.
+    pub reminded: bool,
+}
+
+/// How many mentions the reminder keeps track of.
+const UNANSWERED_KEPT: usize = 50;
+
+/// The mentions to bring up at `now`, oldest first: once one not yet
+/// reminded nor handled is `hours` old, it and every other such mention
+/// at least half that old, so mentions that came close together come up
+/// in one reminder rather than one after another.
+pub fn due_unanswered(
+    unanswered: &[Unanswered],
+    hours: u32,
+    now: i64,
+    handled: impl Fn(&str) -> bool,
+) -> Vec<usize> {
+    if hours == 0 {
+        return Vec::new();
+    }
+    let wait = i64::from(hours) * 3_600_000;
+    let open: Vec<usize> = unanswered
+        .iter()
+        .enumerate()
+        .filter(|(_, mention)| !mention.reminded && !handled(&mention.post_id))
+        .map(|(index, _)| index)
+        .collect();
+    if !open.iter().any(|index| unanswered[*index].at + wait <= now) {
+        return Vec::new();
+    }
+    let mut due: Vec<usize> = open
+        .into_iter()
+        .filter(|index| unanswered[*index].at + wait / 2 <= now)
+        .collect();
+    due.sort_by_key(|index| unanswered[*index].at);
+    due
+}
+
 pub struct RecentDialog {
     handle: DialogHandle,
     command: Entity<CommandState>,
@@ -243,6 +290,116 @@ impl MainWindow {
         cx.notify();
     }
 
+    /// Keeps a mention notification for the reminder about unanswered
+    /// mentions (#1691): only mentions in a channel, since a direct
+    /// message has no To answer list to leave.
+    pub(super) fn track_mention(
+        &mut self,
+        notification: &matty_notify::Notification,
+        cx: &mut Context<Self>,
+    ) {
+        if !notification.mention || self.settings.read(cx).get().mention_reminder_hours == 0 {
+            return;
+        }
+        let in_channel = self
+            .live
+            .as_ref()
+            .and_then(|live| live.row_on_any_team(&notification.channel_id).0)
+            .is_some_and(|row| {
+                matches!(
+                    row.kind,
+                    crate::sidebar::ChannelKind::Public | crate::sidebar::ChannelKind::Private
+                )
+            });
+        if !in_channel
+            || self
+                .unanswered
+                .iter()
+                .any(|mention| mention.post_id == notification.post_id)
+        {
+            return;
+        }
+        self.unanswered.push(Unanswered {
+            channel_id: notification.channel_id.clone(),
+            post_id: notification.post_id.clone(),
+            root_id: notification.root_id.clone(),
+            body: notification.body.clone(),
+            at: crate::channel::now_ms(),
+            reminded: false,
+        });
+        let over = self.unanswered.len().saturating_sub(UNANSWERED_KEPT);
+        self.unanswered.drain(..over);
+        self.time_mentions(cx);
+    }
+
+    /// Looks for mentions to bring up while any wait, as nudges do: at
+    /// least every 20 seconds, since the executor's clock stops while the
+    /// computer sleeps.
+    pub(super) fn time_mentions(&mut self, cx: &mut Context<Self>) {
+        let hours = self.settings.read(cx).get().mention_reminder_hours;
+        let next = self
+            .unanswered
+            .iter()
+            .filter(|mention| !mention.reminded)
+            .map(|mention| mention.at + i64::from(hours) * 3_600_000)
+            .min();
+        let (Some(next), true) = (next, hours > 0) else {
+            self.mention_timer = None;
+            return;
+        };
+        let wait = (next - crate::channel::now_ms()).clamp(0, 20_000) as u64;
+        self.mention_timer = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(wait))
+                .await;
+            this.update(cx, |this, cx| {
+                this.remind_mentions(cx);
+                this.time_mentions(cx);
+            })
+            .ok();
+        }));
+    }
+
+    /// One notification for every mention still unanswered, pointing at
+    /// the oldest. Held, not dropped, while notifications are held.
+    fn remind_mentions(&mut self, cx: &mut Context<Self>) {
+        let hours = self.settings.read(cx).get().mention_reminder_hours;
+        let now = crate::channel::now_ms();
+        // Handled ones need no reminder, now or later.
+        for mention in &mut self.unanswered {
+            if crate::saved_done::mention_done(&mention.post_id, cx) {
+                mention.reminded = true;
+            }
+        }
+        let due = due_unanswered(&self.unanswered, hours, now, |_| false);
+        if due.is_empty() || self.live.is_none() || self.holding_notifications(cx) {
+            return;
+        }
+        for index in &due {
+            self.unanswered[*index].reminded = true;
+        }
+        let Some(oldest) = due.first().map(|index| self.unanswered[*index].clone()) else {
+            return;
+        };
+        let body = if self.settings.read(cx).get().notification_text {
+            oldest.body.clone()
+        } else {
+            String::new()
+        };
+        let notification = matty_notify::Notification {
+            title: t!("mention-reminder-title", count = due.len()).to_string(),
+            body,
+            image: None,
+            channel_id: oldest.channel_id,
+            post_id: oldest.post_id,
+            root_id: oldest.root_id,
+            mention: false,
+            sound: None,
+        };
+        self.notifier.show(&notification);
+        self.remember_notification(&notification);
+    }
+
     /// Marks the listed channels read (#1689), each on this server only:
     /// one that is no longer a sidebar row, or belongs to another server,
     /// is left alone. They leave the list too.
@@ -283,6 +440,34 @@ mod tests {
             post_id: post.into(),
             ..matty_notify::Notification::default()
         }
+    }
+
+    #[test]
+    fn only_old_unhandled_mentions_come_up_once() {
+        let mention = |post: &str, at: i64, reminded: bool| Unanswered {
+            channel_id: "c".into(),
+            post_id: post.into(),
+            root_id: String::new(),
+            body: String::new(),
+            at,
+            reminded,
+        };
+        let hour = 3_600_000;
+        let unanswered = vec![
+            mention("close", 3 * hour, false),
+            mention("early", 0, false),
+            mention("young", 4 * hour, false),
+            mention("done", 0, false),
+            mention("told", 0, true),
+        ];
+        let handled = |post: &str| post == "done";
+        assert!(due_unanswered(&unanswered, 4, 3 * hour, handled).is_empty());
+        // "early" is due, and "close" at half the wait comes along.
+        assert_eq!(
+            due_unanswered(&unanswered, 4, 5 * hour, handled),
+            vec![1, 0]
+        );
+        assert!(due_unanswered(&unanswered, 0, 9 * hour, handled).is_empty());
     }
 
     #[test]

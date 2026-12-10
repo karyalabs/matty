@@ -117,6 +117,10 @@ nudge-failed = Couldn't set a reply reminder here. Try from the channel.
 nudge-set = Reply reminder set for { $when }.
 nudge-title = No reply yet in { $channel }
 nudge-title-unsure = Your message in { $channel } may still need a reply
+mention-reminder-title = { $count ->
+    [one] A mention is still waiting for your answer
+   *[other] { $count } mentions are still waiting for your answer
+}
 chan-save = Save
 chan-unsave = Unsave
 chan-pin = Pin to channel

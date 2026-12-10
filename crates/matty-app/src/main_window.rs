@@ -372,6 +372,10 @@ pub struct MainWindow {
     pending_like: Option<(SharedString, crate::directory::Like)>,
     /// Notifications shown this session, newest first (#1635).
     recent_notified: std::collections::VecDeque<recent_notifications::Recent>,
+    /// Mentions notified this session, for the reminder about those still
+    /// unanswered (#1691).
+    unanswered: Vec<recent_notifications::Unanswered>,
+    mention_timer: Option<gpui_kit::Task<()>>,
     recent_dialog: Option<(
         Entity<recent_notifications::RecentDialog>,
         gpui_kit::Subscription,
@@ -2103,6 +2107,8 @@ impl MainWindow {
             recent_threads: Vec::new(),
             pending_like: None,
             recent_notified: Default::default(),
+            unanswered: Vec::new(),
+            mention_timer: None,
             recent_dialog: None,
             right_pane_expanded: false,
             right_drawer: DrawerHandle::new(false),
@@ -7394,6 +7400,8 @@ impl MainWindow {
             return;
         }
         self.recent_notified.clear();
+        self.unanswered.clear();
+        self.mention_timer = None;
         let account = self.settings.read(cx).get().account.clone();
         if let Some(account) = &account
             && !crate::preview::enabled()
@@ -8424,6 +8432,7 @@ impl MainWindow {
             notification.image = crate::avatars::notification_file(&arrival.event.author_id, cx);
             self.notifier.show(&notification);
             self.remember_notification(&notification);
+            self.track_mention(&notification, cx);
             if !window.is_window_active() && self.settings.read(cx).get().get_attention {
                 window.request_attention();
             }
