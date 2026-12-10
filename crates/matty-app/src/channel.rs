@@ -972,7 +972,9 @@ pub enum PostKind {
     /// author, actions or reactions that ends the run of grouped posts.
     /// `activity` marks joins and leaves, which arrive combined into one
     /// row ("Ada, Sam and 3 others joined the channel.").
-    System { activity: bool },
+    /// `change` marks someone else's header, purpose or name change,
+    /// which a channel can hide (#1758).
+    System { activity: bool, change: bool },
     /// A type Matty does not draw yet, such as a plugin's `custom_*`
     /// post: a card that offers to open it in the browser. Holds the type.
     Unsupported(SharedString),
@@ -1853,16 +1855,19 @@ fn hides_as_integration(post: &Post) -> bool {
 struct Hidden {
     integrations: bool,
     activity: bool,
+    /// Header, purpose and name change notes (#1758).
+    changes: bool,
 }
 
 impl Hidden {
     fn any(self) -> bool {
-        self.integrations || self.activity
+        self.integrations || self.activity || self.changes
     }
 
     fn hides(self, post: &Post) -> bool {
         (self.integrations && hides_as_integration(post))
-            || (self.activity && matches!(post.kind, PostKind::System { activity: true }))
+            || (self.activity && matches!(post.kind, PostKind::System { activity: true, .. }))
+            || (self.changes && matches!(post.kind, PostKind::System { change: true, .. }))
     }
 }
 
@@ -1924,10 +1929,17 @@ fn drop_hidden_rows(rows: &mut Vec<Row>, posts: &[Post], hidden: Hidden) {
         }
         _ => true,
     });
+    // A day, or the New messages line, with nothing left under it before
+    // the next day goes too (#1758).
     let mut kept = Vec::with_capacity(rows.len());
     for (at, row) in rows.iter().enumerate() {
-        let empty_day = matches!(row, Row::Day(_)) && matches!(rows.get(at + 1), Some(Row::Day(_)));
-        if !empty_day {
+        let marker = matches!(row, Row::Day(_) | Row::NewMessages);
+        let empty = marker
+            && !rows[at + 1..]
+                .iter()
+                .take_while(|next| !matches!(next, Row::Day(_)))
+                .any(|next| matches!(next, Row::Post(_) | Row::System(_) | Row::Fold { .. }));
+        if !empty {
             kept.push(row.clone());
         }
     }
@@ -4852,7 +4864,10 @@ impl ChannelView {
             }
             let post = &mut model.posts[at];
             let author = post.author.to_string();
-            post.kind = PostKind::System { activity: false };
+            post.kind = PostKind::System {
+                activity: false,
+                change: false,
+            };
             post.body = t!("chan-post-deleted", name = author);
             post.reactions.clear();
             post.files.clear();
@@ -6057,7 +6072,29 @@ impl ChannelView {
         Hidden {
             integrations: self.integrations_hidden(cx),
             activity: self.activity_hidden(cx),
+            changes: self.changes_hidden(cx),
         }
+    }
+
+    /// Whether the user hid header, purpose and name change notes here
+    /// (#1758).
+    fn changes_hidden(&self, cx: &App) -> bool {
+        self.model.as_ref().is_some_and(|model| {
+            SettingsStore::try_global(cx).is_some_and(|store| {
+                store
+                    .read(cx)
+                    .get()
+                    .changes_hidden
+                    .iter()
+                    .any(|id| *id == *model.id)
+            })
+        })
+    }
+
+    /// "Hide header and purpose changes here" (#1758), as with join and
+    /// leave messages.
+    fn toggle_changes(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        self.toggle_hidden(|settings| &mut settings.changes_hidden, cx);
     }
 
     /// Whether the user hid join and leave messages here (#1722).
@@ -8222,6 +8259,17 @@ impl ChannelView {
                     t!("chan-menu-activity-hide")
                 },
                 on_view(Self::toggle_activity),
+            ));
+        }
+        if is_channel {
+            items.push(listed(
+                "channel.menu.changes",
+                if self.changes_hidden(cx) {
+                    t!("chan-menu-changes-show")
+                } else {
+                    t!("chan-menu-changes-hide")
+                },
+                on_view(Self::toggle_changes),
             ));
         }
         items.extend([MenuItem::separator()]);
@@ -12848,6 +12896,7 @@ mod tests {
             Hidden {
                 integrations: true,
                 activity: false,
+                changes: false,
             },
         );
         assert_eq!(
@@ -12857,7 +12906,6 @@ mod tests {
                 Row::Day("Tuesday".into()),
                 Row::Post(1),
                 Row::Post(3),
-                Row::Day("Today".into()),
                 Row::Newer,
             ]
         );
@@ -12910,7 +12958,10 @@ mod tests {
     #[test]
     fn hiding_join_and_leave_keeps_other_system_lines() {
         let system = |id: &str, activity: bool| Post {
-            kind: PostKind::System { activity },
+            kind: PostKind::System {
+                activity,
+                change: false,
+            },
             ..post(id, "Today")
         };
         let posts = vec![
@@ -12930,12 +12981,34 @@ mod tests {
             Hidden {
                 integrations: false,
                 activity: true,
+                changes: false,
             },
         );
         assert_eq!(
             rows,
             vec![Row::Day("Today".into()), Row::System(1), Row::Post(2)]
         );
+        // Someone else's header change goes with "changes" (#1758).
+        let posts = vec![
+            system("joined", true),
+            Post {
+                kind: PostKind::System {
+                    activity: false,
+                    change: true,
+                },
+                ..post("header", "Today")
+            },
+        ];
+        let mut rows = vec![Row::Day("Today".into()), Row::System(0), Row::System(1)];
+        drop_hidden_rows(
+            &mut rows,
+            &posts,
+            Hidden {
+                changes: true,
+                ..Hidden::default()
+            },
+        );
+        assert_eq!(rows, vec![Row::Day("Today".into()), Row::System(0)]);
     }
 
     fn post(id: &str, day: &str) -> Post {
@@ -12989,7 +13062,10 @@ mod tests {
         assert!(deletable(&theirs, false, true));
         // Not a system row, and not someone else's post still sending.
         let system = Post {
-            kind: PostKind::System { activity: false },
+            kind: PostKind::System {
+                activity: false,
+                change: false,
+            },
             ..post("p3", "Today")
         };
         assert!(!deletable(&system, false, true));
@@ -13497,7 +13573,10 @@ mod tests {
             posts: vec![
                 post("p1", "Today"),
                 Post {
-                    kind: PostKind::System { activity: true },
+                    kind: PostKind::System {
+                        activity: true,
+                        change: false,
+                    },
                     ..post("p2", "Today")
                 },
             ],
@@ -13758,7 +13837,10 @@ mod tests {
     #[test]
     fn system_posts_get_their_own_rows_and_no_replies() {
         let system = |id: &str| Post {
-            kind: PostKind::System { activity: true },
+            kind: PostKind::System {
+                activity: true,
+                change: false,
+            },
             author: SharedString::default(),
             ..post(id, "Today")
         };

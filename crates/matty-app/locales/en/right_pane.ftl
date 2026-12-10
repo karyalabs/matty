@@ -270,6 +270,7 @@ pane-mine-spaced = Notifies at most once every { $minutes } minutes
 pane-mine-keywords = Your keywords don't notify here
 pane-mine-integrations = Bot and integration posts hidden
 pane-mine-activity = Join and leave messages hidden
+pane-mine-changes = Header and purpose changes hidden
 pane-mine-previews = Link previews start collapsed
 pane-mine-note = Your note shows above the message box
 pane-mine-replies = { $count ->

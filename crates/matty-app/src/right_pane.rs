@@ -8172,7 +8172,7 @@ impl RightPaneView {
                 SharedString,
                 bool,
                 fn(&mut crate::settings::Settings, &str),
-            ); 8];
+            ); 9];
             let lists: Lists = [
                 (
                     "guard",
@@ -8206,6 +8206,12 @@ impl RightPaneView {
                     t!("pane-mine-activity"),
                     has(&settings.activity_hidden),
                     |s, id| s.activity_hidden.retain(|kept| kept != id),
+                ),
+                (
+                    "changes",
+                    t!("pane-mine-changes"),
+                    has(&settings.changes_hidden),
+                    |s, id| s.changes_hidden.retain(|kept| kept != id),
                 ),
                 (
                     "previews",

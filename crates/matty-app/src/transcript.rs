@@ -120,7 +120,7 @@ pub fn channel_model(
         }
         if let Some(entry) = Activity::of(post, users, viewer) {
             let last = rows.last_mut().filter(|last| {
-                last.kind == (PostKind::System { activity: true })
+                matches!(last.kind, PostKind::System { activity: true, .. })
                     && last.day == day
                     && !activity.is_empty()
             });
@@ -131,7 +131,13 @@ pub fn channel_model(
                 }
                 None => {
                     activity = vec![entry];
-                    rows.push(system_post(post, activity_text(&activity), true, stamp));
+                    rows.push(system_post(
+                        post,
+                        activity_text(&activity),
+                        true,
+                        false,
+                        stamp,
+                    ));
                 }
             }
             previous = None;
@@ -149,7 +155,11 @@ pub fn channel_model(
             previous = None;
             thread = None;
             if let Some(text) = system_text(post, users, viewer) {
-                rows.push(system_post(post, text, false, stamp));
+                let change = matches!(
+                    post.kind.as_str(),
+                    "system_header_change" | "system_purpose_change" | "system_displayname_change"
+                ) && post.user_id != viewer.user_id;
+                rows.push(system_post(post, text, false, change, stamp));
             }
             continue;
         }
@@ -378,7 +388,10 @@ fn display_post(
     let kind = if is_regular(&post.kind) || ephemeral || burn.is_some() {
         PostKind::Regular
     } else if is_system(&post.kind) {
-        PostKind::System { activity: false }
+        PostKind::System {
+            activity: false,
+            change: false,
+        }
     } else if has_content(post) {
         // A plugin's post (a poll, a Playbooks update, a call) usually
         // carries a readable message or attachments; the web app's
@@ -543,6 +556,7 @@ fn system_post(
     post: &ApiPost,
     text: String,
     activity: bool,
+    change: bool,
     (time, day, date): (u16, SharedString, SharedString),
 ) -> Post {
     Post {
@@ -556,7 +570,7 @@ fn system_post(
         id: post.id.clone().into(),
         author: SharedString::default(),
         author_id: SharedString::default(),
-        kind: PostKind::System { activity },
+        kind: PostKind::System { activity, change },
         time,
         day,
         date,
@@ -1267,8 +1281,19 @@ mod tests {
             .collect()
     }
 
-    const ACTIVITY: PostKind = PostKind::System { activity: true };
-    const CHANGE: PostKind = PostKind::System { activity: false };
+    const ACTIVITY: PostKind = PostKind::System {
+        activity: true,
+        change: false,
+    };
+    const CHANGE: PostKind = PostKind::System {
+        activity: false,
+        change: false,
+    };
+    /// Someone else's header, purpose or name change (#1758).
+    const THEIR_CHANGE: PostKind = PostKind::System {
+        activity: false,
+        change: true,
+    };
 
     #[test]
     fn a_channel_of_only_system_posts_is_not_empty() {
@@ -1452,18 +1477,18 @@ mod tests {
                 (ACTIVITY, "Sam joined the channel.", false),
                 (PostKind::Regular, "two", false),
                 (
-                    CHANGE,
+                    THEIR_CHANGE,
                     "Sam updated the channel header from: Old to: New",
                     false
                 ),
                 (PostKind::Regular, "three", false),
                 (
-                    CHANGE,
+                    THEIR_CHANGE,
                     "Sam removed the channel purpose (was: Ship it)",
                     false
                 ),
                 (
-                    CHANGE,
+                    THEIR_CHANGE,
                     "Ada updated the channel display name to: Town",
                     false
                 ),

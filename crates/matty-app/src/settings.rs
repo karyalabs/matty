@@ -868,6 +868,9 @@ pub struct Settings {
     /// Channels whose join and leave messages the user hid, by channel
     /// id (#1722).
     pub activity_hidden: Vec<String>,
+    /// Channels whose header, purpose and name change notes the user hid,
+    /// by channel id (#1758); their own changes still show.
+    pub changes_hidden: Vec<String>,
     /// People whose channel messages don't notify on this computer, by
     /// user id (#1740); their direct messages and mentions still do.
     pub quiet_people: Vec<String>,
@@ -1014,6 +1017,7 @@ impl Default for Settings {
             keywords_ignored: Vec::new(),
             integrations_hidden: Vec::new(),
             activity_hidden: Vec::new(),
+            changes_hidden: Vec::new(),
             quiet_people: Vec::new(),
             due_told_on: String::new(),
             notes_on_composer: Vec::new(),
@@ -1276,6 +1280,7 @@ impl Settings {
         self.keywords_ignored = from.keywords_ignored.clone();
         self.integrations_hidden = from.integrations_hidden.clone();
         self.activity_hidden = from.activity_hidden.clone();
+        self.changes_hidden = from.changes_hidden.clone();
         self.quiet_people = from.quiet_people.clone();
         self.due_told_on = from.due_told_on.clone();
         self.notes_on_composer = from.notes_on_composer.clone();
