@@ -3071,7 +3071,12 @@ impl Live {
         };
         if gone {
             root_shown.author = "System".into();
-            root_shown.body = crate::t!("pane-root-gone");
+            // Deleted while the thread was open, rather than by a policy.
+            root_shown.body = if root.delete_at != 0 {
+                crate::t!("pane-root-deleted")
+            } else {
+                crate::t!("pane-root-gone")
+            };
         }
         let mut model = crate::right_pane::ThreadModel {
             channel_name: self.channel_name(&channel_id).unwrap_or_default(),

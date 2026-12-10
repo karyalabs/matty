@@ -186,6 +186,27 @@ pub fn replace_pending(conn: &Connection, pending_post_id: &str, post: &Post) ->
     insert_posts(conn, &[post])
 }
 
+/// Marks a deleted root's cached replies deleted too, as the server deletes
+/// them with it.
+pub fn mark_replies_deleted(conn: &Connection, root_id: &str, delete_at: i64) -> Result<()> {
+    conn.execute(
+        "DELETE FROM reactions WHERE post_id IN
+         (SELECT id FROM posts WHERE root_id = ?1 AND delete_at = 0)",
+        [root_id],
+    )?;
+    conn.execute(
+        "DELETE FROM files WHERE post_id IN
+         (SELECT id FROM posts WHERE root_id = ?1 AND delete_at = 0)",
+        [root_id],
+    )?;
+    conn.execute(
+        "UPDATE posts SET delete_at = ?2, message = '', props = '{}', metadata = '{}'
+         WHERE root_id = ?1 AND delete_at = 0",
+        params![root_id, delete_at.max(1)],
+    )?;
+    Ok(())
+}
+
 /// Marks a post deleted (`post_deleted`), clearing its text, reactions and
 /// files. It stays so a `since` catch-up does not bring it back.
 pub fn mark_deleted(conn: &Connection, post_id: &str, delete_at: i64) -> Result<()> {

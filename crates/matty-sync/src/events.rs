@@ -129,7 +129,10 @@ pub(crate) fn apply(
                     delta: -1,
                 });
             }
-            if !stored.root_id.is_empty() {
+            if stored.root_id.is_empty() {
+                // The server deleted its replies with it.
+                posts::mark_replies_deleted(conn, &post.id, post.delete_at)?;
+            } else {
                 posts::add_replies(conn, &stored.root_id, -1)?;
             }
             touch_posts(&stored, dirty);

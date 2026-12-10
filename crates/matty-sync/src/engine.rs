@@ -6171,7 +6171,18 @@ impl Engine {
             match posts::thread(conn, &root_id) {
                 Ok(mut thread) => {
                     if thread.first().is_none_or(|first| first.id != root_id) {
-                        if pages.is_some_and(|pages| pages.root_gone) {
+                        let deleted = posts::post(conn, &root_id)
+                            .ok()
+                            .flatten()
+                            .filter(|root| root.delete_at != 0);
+                        if let Some(root) = deleted {
+                            // Deleted while open: a stand-in says so and
+                            // the thread takes no more replies.
+                            thread = vec![matty_api::models::Post {
+                                delete_at: root.delete_at,
+                                ..gone_root(&root_id, Some(&root))
+                            }];
+                        } else if pages.is_some_and(|pages| pages.root_gone) {
                             thread.insert(0, gone_root(&root_id, thread.first()));
                         } else {
                             // Replies without their root wait for it.
