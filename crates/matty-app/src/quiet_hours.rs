@@ -16,8 +16,11 @@ pub struct QuietHours {
     pub on: bool,
     pub from: u16,
     pub until: u16,
-    /// Saturdays and Sundays are quiet all day.
+    /// Saturdays and Sundays are quiet all day. Kept to read schedules
+    /// saved before `days_off`; a change to the days clears it.
     pub weekends: bool,
+    /// Days quiet all day, one bit a day from Monday (#1828).
+    pub days_off: u8,
     /// Others see Do not disturb while it holds (#1816).
     pub show_dnd: bool,
 }
@@ -29,6 +32,7 @@ impl Default for QuietHours {
             from: 22 * 60,
             until: 8 * 60,
             weekends: false,
+            days_off: 0,
             show_dnd: false,
         }
     }
@@ -42,13 +46,42 @@ impl QuietHours {
         if !self.on {
             return false;
         }
-        if self.weekends && matches!(day, Weekday::Saturday | Weekday::Sunday) {
+        if self.is_off(day) {
             return true;
         }
         if self.from <= self.until {
             (self.from..self.until).contains(&minute)
         } else {
             minute >= self.from || minute < self.until
+        }
+    }
+
+    /// The days quiet all day, one bit a day from Monday.
+    pub fn off_days(self) -> u8 {
+        if self.weekends {
+            self.days_off | day_bit(Weekday::Saturday) | day_bit(Weekday::Sunday)
+        } else {
+            self.days_off
+        }
+    }
+
+    /// Whether `day` is quiet all day.
+    pub fn is_off(self, day: Weekday) -> bool {
+        self.off_days() & day_bit(day) != 0
+    }
+
+    /// The schedule with `day` turned on or off as a day off.
+    pub fn with_day_off(self, day: Weekday, off: bool) -> Self {
+        let days = self.off_days();
+        let days_off = if off {
+            days | day_bit(day)
+        } else {
+            days & !day_bit(day)
+        };
+        Self {
+            weekends: false,
+            days_off,
+            ..self
         }
     }
 
@@ -93,6 +126,10 @@ impl QuietHours {
     }
 }
 
+fn day_bit(day: Weekday) -> u8 {
+    1 << day.to_monday_zero_offset()
+}
+
 /// The start and end times offered, one an hour, as select values.
 pub const HOURS: [&str; 24] = [
     "0", "60", "120", "180", "240", "300", "360", "420", "480", "540", "600", "660", "720", "780",
@@ -109,6 +146,7 @@ mod tests {
             from: from * 60,
             until: until * 60,
             weekends,
+            days_off: 0,
             show_dnd: false,
         }
     }
@@ -156,6 +194,20 @@ mod tests {
         assert!(!night.holds(12 * 60, Weekday::Monday));
         let off = QuietHours { on: false, ..night };
         assert!(!off.holds(23 * 60, Weekday::Saturday));
+    }
+
+    #[test]
+    fn chosen_days_off_hold_all_day_and_old_weekends_read_as_saturday_and_sunday() {
+        let friday = quiet(22, 8, false).with_day_off(Weekday::Friday, true);
+        assert!(friday.holds(12 * 60, Weekday::Friday));
+        assert!(!friday.holds(12 * 60, Weekday::Saturday));
+        assert_eq!(friday.ends_in(12 * 60, Weekday::Friday), Some(20 * 60));
+        let old = quiet(22, 8, true);
+        assert!(old.is_off(Weekday::Saturday) && old.is_off(Weekday::Sunday));
+        let sunday_only = old.with_day_off(Weekday::Saturday, false);
+        assert!(!sunday_only.weekends);
+        assert!(!sunday_only.holds(12 * 60, Weekday::Saturday));
+        assert!(sunday_only.holds(12 * 60, Weekday::Sunday));
     }
 
     #[test]

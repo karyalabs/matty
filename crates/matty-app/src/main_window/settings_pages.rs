@@ -1822,7 +1822,6 @@ impl MainWindow {
             window,
             cx,
         );
-        let weekends = t!("prefs-quiet-hours-weekends");
         let show_dnd = t!("prefs-quiet-hours-show-dnd");
         group
             .row(
@@ -1845,14 +1844,12 @@ impl MainWindow {
                 ),
             )
             .row(
-                Row::new("preferences.quiet-hours.weekends", weekends.clone())
-                    .description(t!("prefs-quiet-hours-weekends-detail"))
-                    .control(self.local_switch(
-                        "preferences.quiet-hours.weekends.switch",
-                        weekends,
-                        quiet.weekends,
-                        |s, v| s.quiet_hours.weekends = v,
-                    )),
+                Row::new(
+                    "preferences.quiet-hours.days-off",
+                    t!("prefs-quiet-hours-days-off"),
+                )
+                .description(t!("prefs-quiet-hours-days-off-detail"))
+                .control(self.days_off(quiet, cx)),
             )
             .row(
                 Row::new("preferences.quiet-hours.show-dnd", show_dnd.clone())
@@ -1868,6 +1865,78 @@ impl MainWindow {
             .row(away)
             .row(sharing)
             .row(hide_direct)
+    }
+
+    /// The week as toggles, from the day it starts, each pressed when that
+    /// day is quiet all day (#1828).
+    fn days_off(&self, quiet: crate::quiet_hours::QuietHours, cx: &App) -> impl IntoElement {
+        use jiff::civil::Weekday;
+        let theme = UiTheme::read(cx).clone();
+        let first = crate::settings::WeekStart::current(cx).first_day();
+        let mut day = match first {
+            0 => Weekday::Sunday,
+            6 => Weekday::Saturday,
+            _ => Weekday::Monday,
+        };
+        let mut row = div().flex().flex_wrap().gap(theme.space(1.));
+        for _ in 0..7 {
+            let (id, short, long) = match day {
+                Weekday::Monday => (
+                    "preferences.quiet-hours.off.monday",
+                    t!("prefs-day-short-monday"),
+                    t!("pane-weekday-monday"),
+                ),
+                Weekday::Tuesday => (
+                    "preferences.quiet-hours.off.tuesday",
+                    t!("prefs-day-short-tuesday"),
+                    t!("pane-weekday-tuesday"),
+                ),
+                Weekday::Wednesday => (
+                    "preferences.quiet-hours.off.wednesday",
+                    t!("prefs-day-short-wednesday"),
+                    t!("pane-weekday-wednesday"),
+                ),
+                Weekday::Thursday => (
+                    "preferences.quiet-hours.off.thursday",
+                    t!("prefs-day-short-thursday"),
+                    t!("pane-weekday-thursday"),
+                ),
+                Weekday::Friday => (
+                    "preferences.quiet-hours.off.friday",
+                    t!("prefs-day-short-friday"),
+                    t!("pane-weekday-friday"),
+                ),
+                Weekday::Saturday => (
+                    "preferences.quiet-hours.off.saturday",
+                    t!("prefs-day-short-saturday"),
+                    t!("pane-weekday-saturday"),
+                ),
+                Weekday::Sunday => (
+                    "preferences.quiet-hours.off.sunday",
+                    t!("prefs-day-short-sunday"),
+                    t!("pane-weekday-sunday"),
+                ),
+            };
+            let store = self.settings.clone();
+            let this_day = day;
+            row = row.child(
+                crate::ui::toggle::Toggle::new(id)
+                    .variant(crate::ui::toggle::ToggleVariant::Outline)
+                    .size(crate::ui::toggle::ToggleSize::Sm)
+                    .pressed(quiet.is_off(day))
+                    .aria_label(long)
+                    .on_change(move |&pressed, _, cx| {
+                        store.update(cx, |store, cx| {
+                            store.update(cx, |s| {
+                                s.quiet_hours = s.quiet_hours.with_day_off(this_day, pressed)
+                            })
+                        })
+                    })
+                    .child(short),
+            );
+            day = day.next();
+        }
+        row
     }
 
     /// A switch for a local setting.
