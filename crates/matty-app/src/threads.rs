@@ -957,15 +957,23 @@ impl ThreadsView {
                             .segmented(true)
                             .value([filter])
                             .item(item("threads.filter.all", "all", t!("threads-filter-all")))
-                            .item(item(
-                                "threads.filter.unread",
-                                "unread",
-                                if unread > 0 {
-                                    t!("threads-filter-unread-count", count = unread)
-                                } else {
-                                    t!("threads-filter-unread")
-                                },
-                            ))
+                            .item(if unread > 0 {
+                                let label = t!("threads-unread-count", count = unread);
+                                ToggleGroupItem::new("threads.filter.unread", "unread")
+                                    .aria_label(label.clone())
+                                    .px(theme.space(2.5))
+                                    .child(style::tipped(
+                                        "threads.filter.unread.tip",
+                                        label,
+                                        t!("threads-filter-unread-count", count = unread),
+                                    ))
+                            } else {
+                                item(
+                                    "threads.filter.unread",
+                                    "unread",
+                                    t!("threads-filter-unread"),
+                                )
+                            })
                             .on_change({
                                 let view = cx.entity().downgrade();
                                 move |values: &[SharedString], _, cx| {

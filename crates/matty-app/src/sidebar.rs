@@ -3179,16 +3179,27 @@ impl SidebarView {
                 ),
             };
             if let Some(badge) = badge {
-                item = item.trailing(
-                    div().debug_selector(move || format!("{id}.count")).child(
-                        badge
-                            .h(theme.space(4.5))
-                            .min_w(theme.space(4.5))
-                            .px(theme.space(1.5))
-                            .text_size(theme.text(11.))
-                            .line_height(theme.text(11.)),
-                    ),
+                let chip = div().debug_selector(move || format!("{id}.count")).child(
+                    badge
+                        .h(theme.space(4.5))
+                        .min_w(theme.space(4.5))
+                        .px(theme.space(1.5))
+                        .text_size(theme.text(11.))
+                        .line_height(theme.text(11.)),
                 );
+                item = if id == THREADS_ID {
+                    let label = match count {
+                        EntryCount::Mentions(n) => t!("threads-mention-count", count = n),
+                        _ => t!("threads-unread-count", count = self.model.unread_threads),
+                    };
+                    item.trailing(
+                        style::tipped("sidebar.threads.count", label.clone(), chip)
+                            .role(gpui_kit::Role::Status)
+                            .aria_label(label),
+                    )
+                } else {
+                    item.trailing(chip)
+                };
             } else if !selected {
                 item = item.text_color(theme.colors.sidebar_muted_foreground());
             }
