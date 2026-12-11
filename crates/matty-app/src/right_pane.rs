@@ -5780,23 +5780,30 @@ impl RightPaneView {
                             )),
                         ))
                     })
-                    .when(!self.popped_out, |row| {
-                        let (label, glyph) = if self.expanded {
-                            (t!("pane-collapse"), LucideIcon::Minimize2)
-                        } else {
-                            (t!("pane-expand"), LucideIcon::Maximize2)
-                        };
-                        row.child(style::tipped(
-                            "right-pane.expand.tip",
-                            actions::tooltip_text(
-                                &label,
-                                "Expand right pane", // i18n-ignore: a keymap row
-                            ),
-                            action("right-pane.expand", label, glyph).on_click(
-                                cx.listener(|_, _, _, cx| cx.emit(RightPaneEvent::ToggleExpand)),
-                            ),
-                        ))
-                    })
+                    // A compact thread already fills the pane. Only
+                    // explicitly expanded panes can collapse to a split.
+                    .when(
+                        !self.popped_out && (!self.chrome.leading || self.expanded),
+                        |row| {
+                            let (label, glyph) = if self.expanded {
+                                (t!("pane-collapse"), LucideIcon::Minimize2)
+                            } else {
+                                (t!("pane-expand"), LucideIcon::Maximize2)
+                            };
+                            row.child(style::tipped(
+                                "right-pane.expand.tip",
+                                actions::tooltip_text(
+                                    &label,
+                                    "Expand right pane", // i18n-ignore: a keymap row
+                                ),
+                                action("right-pane.expand", label, glyph).on_click(
+                                    cx.listener(|_, _, _, cx| {
+                                        cx.emit(RightPaneEvent::ToggleExpand)
+                                    }),
+                                ),
+                            ))
+                        },
+                    )
                     .child(style::tipped(
                         "right-pane.close.tip",
                         actions::tooltip_text(&t!("pane-close"), "Close right pane"),
