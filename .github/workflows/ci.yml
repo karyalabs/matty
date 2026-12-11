@@ -21,7 +21,8 @@ name: CI
 # `full-ci` for all of them. Use the narrowest one. Linux and macOS jobs run
 # on Karya's self-hosted runners when the organization variables
 # KARYA_LINUX_RUNNER and KARYA_MACOS_RUNNER (or the older repository
-# variables MATTY_*_RUNNER) name them. See docs/CI.md.
+# variables MATTY_*_RUNNER) name them. Windows uses MATTY_WINDOWS_RUNNER
+# only on master after merge, on a schedule or by hand. See docs/CI.md.
 on:
   pull_request:
     # Not ready_for_review: a draft's pushes already ran CI on the same commit.
@@ -61,6 +62,7 @@ jobs:
     outputs:
       linux-runner: ${{ steps.runners.outputs.linux }}
       macos-runner: ${{ steps.runners.outputs.macos }}
+      windows-runner: ${{ steps.runners.outputs.windows }}
       tier: ${{ steps.plan.outputs.tier }}
       lint: ${{ steps.plan.outputs.lint }}
       tests: ${{ steps.plan.outputs.tests }}
@@ -85,6 +87,7 @@ jobs:
         env:
           LINUX: ${{ vars.KARYA_LINUX_RUNNER || vars.MATTY_LINUX_RUNNER }}
           MACOS: ${{ vars.KARYA_MACOS_RUNNER || vars.MATTY_MACOS_RUNNER }}
+          WINDOWS: ${{ vars.MATTY_WINDOWS_RUNNER }}
           TRUSTED: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
         run: |
           pick() {
@@ -95,9 +98,15 @@ jobs:
             # A JSON list or string stays as it is; a bare label is quoted.
             jq -ce . <<<"$value" 2>/dev/null || jq -cn --arg v "$value" '$v'
           }
+          # Keep PRs, merge groups and manual runs on other refs off the VPS.
+          case "$GITHUB_EVENT_NAME:$GITHUB_REF" in
+            push:refs/heads/master|schedule:refs/heads/master|workflow_dispatch:refs/heads/master) ;;
+            *) WINDOWS="" ;;
+          esac
           {
             echo "linux=$(pick "$LINUX" ubuntu-latest)"
             echo "macos=$(pick "$MACOS" macos-15)"
+            echo "windows=$(pick "$WINDOWS" windows-latest)"
           } | tee -a "$GITHUB_OUTPUT"
       - if: github.event_name != 'schedule' && github.event_name != 'workflow_dispatch'
         uses: actions/checkout@v4
@@ -538,13 +547,19 @@ jobs:
   windows:
     needs: changes
     if: needs.changes.outputs.windows == 'true'
-    runs-on: windows-latest
+    runs-on: ${{ fromJSON(needs.changes.outputs.windows-runner) }}
+    permissions:
+      contents: read
     concurrency:
       group: ${{ github.event_name == 'push' && 'windows-master' || format('windows-{0}', github.run_id) }}
       cancel-in-progress: false
-    timeout-minutes: 60
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
+        with:
+          clean: ${{ runner.environment != 'self-hosted' }}
+          persist-credentials: false
+      - uses: karyalabs/.github/actions/self-hosted-prep@v1
       - uses: karyalabs/.github/actions/rust-toolchain@v1
       # Self-hosted runners keep target/ instead.
       - if: runner.environment == 'github-hosted'
@@ -638,16 +653,22 @@ jobs:
     name: windows installer
     needs: changes
     if: needs.changes.outputs.windows-package == 'true'
-    runs-on: windows-latest
+    runs-on: ${{ fromJSON(needs.changes.outputs.windows-runner) }}
+    permissions:
+      contents: read
     concurrency:
       group: ${{ github.event_name == 'push' && 'windows-package-master' || format('windows-package-{0}', github.run_id) }}
       cancel-in-progress: false
-    timeout-minutes: 60
+    timeout-minutes: 120
     defaults:
       run:
         shell: bash
     steps:
       - uses: actions/checkout@v4
+        with:
+          clean: ${{ runner.environment != 'self-hosted' }}
+          persist-credentials: false
+      - uses: karyalabs/.github/actions/self-hosted-prep@v1
       - uses: karyalabs/.github/actions/rust-toolchain@v1
       # Self-hosted runners keep target/ instead.
       - if: runner.environment == 'github-hosted'
@@ -657,7 +678,11 @@ jobs:
           shared-key: windows-release
           save-if: ${{ github.ref == 'refs/heads/master' }}
       - name: Install WiX
-        run: dotnet tool install --global wix --version 5.0.2
+        shell: pwsh
+        run: |
+          $tools = Join-Path $env:RUNNER_TEMP wix-tools
+          dotnet tool install --tool-path $tools wix --version 5.0.2
+          $tools >> $env:GITHUB_PATH
       - name: Build the installer
         run: scripts/windows-package "$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "matty") | .version')"
       - name: The installer installs, runs and uninstalls

@@ -94,9 +94,11 @@ always run on GitHub's runners.
 seconds to a minute, and `changes` decides where the rest run. `integration`
 stays there too (see self-hosted-runners.md).
 
-There is no self-hosted Windows machine, and Windows minutes cost double,
-so the two Windows jobs run nightly (02:23 UTC, with the rest of T3) and on
-master only when Windows code or packaging changes. Use the `windows` label
-to run them on a pull request. A release still builds
-the Windows installer ([releasing.md](releasing.md)).
+The two Windows jobs run nightly and on relevant code or packaging changes.
+Set the repository variable `MATTY_WINDOWS_RUNNER` to
+`["self-hosted","Windows","X64","matty-win"]` to use the dedicated runner
+for pushes, scheduled runs and manual runs on `master`. Delete the variable
+to restore `windows-latest`. Pull requests (including the `windows` label),
+merge groups, other branches and [releases](releasing.md) always use
+GitHub-hosted Windows runners.
 
