@@ -23,8 +23,7 @@ use crate::ui::{
 /// A pane header's part in the window's chrome.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PaneChrome {
-    /// The header starts the window's top row: Toggle sidebar, Back and
-    /// Forward lead it.
+    /// The first content pane hosts navigation when the sidebar is hidden.
     pub leading: bool,
     /// History has somewhere to go back or forward to.
     pub back: bool,
@@ -74,49 +73,51 @@ gpui_kit::actions!(
     ]
 );
 
-/// Toggle sidebar, Back and Forward, for a header that starts the top row.
-pub fn leading(chrome: PaneChrome, window: &Window, cx: &App) -> Option<AnyElement> {
-    use gpui_kit::prelude::FluentBuilder as _;
-    if !chrome.leading {
-        return None;
-    }
+/// Exactly one navigation group, anchored to the window even when the
+/// sidebar floats. Both hosts use the same inset and button geometry.
+pub(crate) fn navigation(chrome: PaneChrome, window: &Window, cx: &App) -> Div {
     let theme = UiTheme::read(cx);
-    let inset = if chrome.sidebar_hidden {
-        // The traffic lights sit over the header's left end.
-        (traffic_light_inset(window) - theme.space(2.)).max(px(0.))
+    // Keep the gap draggable, including on Windows where the controls
+    // themselves must occlude the caption hitbox.
+    let history = exclude_from_drag(div())
+        .flex()
+        .items_center()
+        .gap(px(2.))
+        .child(nav_button(
+            "chrome.back",
+            "Back",
+            LucideIcon::ChevronLeft,
+            Box::new(HistoryBack),
+            chrome.back,
+            chrome.sidebar_hidden,
+            cx,
+        ))
+        .child(nav_button(
+            "chrome.forward",
+            "Forward",
+            LucideIcon::ChevronRight,
+            Box::new(HistoryForward),
+            chrome.forward,
+            chrome.sidebar_hidden,
+            cx,
+        ));
+    let row = if chrome.sidebar_hidden {
+        let width = crate::settings::SettingsStore::try_global(cx)
+            .map_or(crate::settings::SIDEBAR_DEFAULT, |store| {
+                store.read(cx).get().sidebar_width
+            });
+        div().w(px(width))
     } else {
-        px(0.)
+        div().w_full()
     };
-    Some(
-        div()
-            .flex()
-            .flex_shrink_0()
-            .items_center()
-            .gap(px(2.))
-            .pl(inset)
-            // Docked, the sidebar's own header carries the toggle, so the
-            // button that pins a peeked sidebar stays under the pointer.
-            .when(chrome.sidebar_hidden, |group| {
-                group.child(toggle(chrome, cx))
-            })
-            .child(nav_button(
-                "chrome.back",
-                "Back",
-                LucideIcon::ChevronLeft,
-                Box::new(HistoryBack),
-                chrome.back,
-                cx,
-            ))
-            .child(nav_button(
-                "chrome.forward",
-                "Forward",
-                LucideIcon::ChevronRight,
-                Box::new(HistoryForward),
-                chrome.forward,
-                cx,
-            ))
-            .into_any_element(),
-    )
+    row.flex()
+        .flex_shrink_0()
+        .items_center()
+        .justify_between()
+        .pl(traffic_light_inset(window).max(theme.space(2.)))
+        .pr(theme.space(2.))
+        .child(exclude_from_drag(div()).flex().child(toggle(chrome, cx)))
+        .child(history)
 }
 
 /// Recent mentions and Saved messages, for a header that starts the top
@@ -434,12 +435,6 @@ where
     }
 }
 
-/// Toggle sidebar for the docked sidebar's own header, at the spot where
-/// the hidden sidebar's toggle leads the pane header.
-pub fn docked_toggle(cx: &App) -> impl IntoElement {
-    toggle(PaneChrome::default(), cx)
-}
-
 /// Toggle sidebar; while the sidebar is hidden it carries what waits there
 /// and resting on it peeks the sidebar.
 fn toggle(chrome: PaneChrome, cx: &App) -> impl IntoElement {
@@ -501,6 +496,7 @@ fn toggle(chrome: PaneChrome, cx: &App) -> impl IntoElement {
             LucideIcon::PanelLeft,
             Box::new(ToggleSidebar),
             true,
+            hidden,
             cx,
         ))
         .children(mark)
@@ -514,11 +510,16 @@ fn nav_button(
     glyph: LucideIcon,
     action: Box<dyn gpui_kit::Action>,
     enabled: bool,
+    on_page: bool,
     cx: &App,
 ) -> impl IntoElement {
     let theme = UiTheme::read(cx);
     let button = Button::new(id)
-        .variant(ButtonVariant::Ghost)
+        .variant(if on_page {
+            ButtonVariant::Ghost
+        } else {
+            ButtonVariant::Sidebar
+        })
         .size(ButtonSize::IconSm)
         .w(scaled(theme, 28.))
         .h(scaled(theme, 28.))
@@ -528,7 +529,11 @@ fn nav_button(
         .child(
             lucide(glyph)
                 .size(scaled(theme, metrics::ICON))
-                .text_color(theme.colors.muted_foreground),
+                .text_color(if on_page {
+                    theme.colors.muted_foreground
+                } else {
+                    theme.colors.sidebar_muted_foreground()
+                }),
         );
     style::tipped(
         SharedString::from(format!("{id}.tooltip")),
@@ -557,12 +562,8 @@ pub fn frame(
             .border_b(style::hairline())
             .border_color(theme.colors.border)
     };
-    let leading = leading(chrome, window, cx).map(|group| {
-        edge(exclude_from_drag(div()))
-            .pl(theme.space(2.))
-            .child(group)
-            .into_any_element()
-    });
+    let leading = (chrome.leading && chrome.sidebar_hidden)
+        .then(|| edge(div()).child(navigation(chrome, window, cx)));
     // The channel header's own buttons come first; a hairline parts them.
     // The Threads list header is too narrow for them, and leaving Threads
     // is what a panel does anyway; their shortcuts still work there. The
