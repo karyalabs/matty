@@ -131,10 +131,10 @@ fn navigation_stays_at_both_edges_when_the_sidebar_moves(cx: &mut TestAppContext
     assert_eq!(toggle.y, back.y);
     assert_eq!(back.y, forward.y);
     assert_eq!(forward.x - back.x, px(30.));
-    assert_eq!(
-        forward.x + toggle.x,
-        px(matty_app::settings::SIDEBAR_DEFAULT)
-    );
+    // macOS reserves space for the traffic lights only on the left.
+    let right = px(matty_app::settings::SIDEBAR_DEFAULT);
+    let arrow = find(&mut cx, "Forward").unwrap();
+    assert_eq!(right - arrow.bounds().right(), px(8.));
     click(&mut cx, "random");
     click_at(&mut cx, back);
     assert!(listed(&mut cx));
