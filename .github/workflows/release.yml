@@ -31,7 +31,7 @@ name: Release
 # organization variables KARYA_MACOS_RUNNER and KARYA_LINUX_RUNNER (or the
 # older MATTY_* repository variables) name, as in
 # CI (docs/self-hosted-runners.md), and on GitHub's runners while they are
-# unset. Only master's own commits run here, never a pull request's.
+# unset. Windows uses MATTY_WINDOWS_RUNNER only on master.
 #
 # The Cloudflare deploy needs CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID
 # in the `release` environment; without them it only writes a notice.
@@ -321,8 +321,8 @@ jobs:
     name: windows x86_64
     needs: plan
     if: needs.plan.outputs.build == 'true'
-    runs-on: windows-latest
-    timeout-minutes: 90
+    runs-on: ${{ fromJSON(github.ref == 'refs/heads/master' && vars.MATTY_WINDOWS_RUNNER || '"windows-latest"') }}
+    timeout-minutes: 120
     defaults:
       run:
         shell: bash
@@ -330,18 +330,22 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ needs.plan.outputs.sha }}
+          clean: ${{ runner.environment != 'self-hosted' }}
+          persist-credentials: false
+      - uses: karyalabs/.github/actions/self-hosted-prep@v1
       - uses: karyalabs/.github/actions/rust-toolchain@v1
-      # GitHub's Windows runners start empty, and a cold release build took
-      # ten minutes, the longest job here. CI's `windows installer` job saves
-      # this cache on master (nightly); restoring it leaves only the
-      # workspace crates to build. Saving here would add minutes to the
-      # release, so it only restores.
-      - uses: Swatinem/rust-cache@v2
+      # Self-hosted runners keep target/ instead.
+      - if: runner.environment == 'github-hosted'
+        uses: Swatinem/rust-cache@v2
         with:
           shared-key: windows-release
           save-if: false
       - name: Install WiX
-        run: dotnet tool install --global wix --version 5.0.2
+        shell: pwsh
+        run: |
+          $tools = Join-Path $env:RUNNER_TEMP wix-tools
+          dotnet tool install --tool-path $tools wix --version 5.0.2
+          $tools >> $env:GITHUB_PATH
       - name: Build the installer
         env:
           MATTY_VERSION: ${{ needs.plan.outputs.version }}

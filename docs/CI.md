@@ -100,8 +100,8 @@ installs, runs and uninstalls it on a fresh GitHub-hosted Windows machine.
 This keeps the build service unprivileged.
 
 Set the repository variable `MATTY_WINDOWS_RUNNER` to
-`["self-hosted","Windows","X64","matty-win"]` to use the dedicated build runner
-for pushes, scheduled runs and manual runs on `master`. Delete the variable
-to restore `windows-latest`. Pull requests (including the `windows` label),
-merge groups, other branches and [releases](releasing.md) always use
-GitHub-hosted Windows runners.
+`["self-hosted","Windows","X64","matty-win"]` to use the organization Windows runner
+for master CI and release builds, the maintainer’s same-repository PRs to
+master and merge groups containing only those PRs. A missing queue snapshot,
+forks and other contributors use hosted Windows. Delete the variable to
+restore `windows-latest`. The MSI smoke test always runs on hosted Windows.

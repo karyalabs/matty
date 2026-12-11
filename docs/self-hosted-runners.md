@@ -1,8 +1,7 @@
 # Self-hosted runners
 
-Matty uses an Ubuntu server and a Mac mini for CI and releases. A dedicated
-Windows runner handles trusted CI builds on `master`. Release artifacts for
-Windows still come from GitHub-hosted runners.
+Matty uses an Ubuntu server and a Mac mini for CI and releases. An organization
+Windows runner handles trusted CI and release builds.
 
 ## How the switch works
 
@@ -20,7 +19,7 @@ Windows uses only its repository variable.
 | `MATTY_MACOS_RUNNER` | `["self-hosted","macOS","ARM64","matty"]` | `macos-15` (the organization rejects `macos-14`) |
 
 The value is a `runs-on` value written as JSON. CI reads it in its `changes`
-job. The release workflow reads only Linux and macOS variables. If a
+job. The release workflow reads the same variables. If a
 machine goes offline, unset the corresponding variable to route new jobs to
 GitHub. Cancel and rerun any workflows already waiting for that machine.
 
@@ -32,11 +31,12 @@ What runs where with all three platforms configured:
 | CI `macos`, `macos universal bundle` | Mac mini |
 | CI `changes`, `deny`, `ci` | GitHub's Ubuntu (seconds to a minute each) |
 | CI `integration` (live Mattermost) | GitHub's Ubuntu: on the box the server could not reach the tests' integrations on the host, and four servers beside the builds broke timing-sensitive tests |
-| CI `windows`, `windows installer` | Dedicated Windows runner for pushes, schedules and manual runs on `master`. GitHub-hosted Windows for everything else. |
+| CI `windows`, `windows installer` | Organization Windows runner for master, maintainer PRs and trusted merge groups. Hosted otherwise. |
 | CI `windows installer smoke test` | GitHub-hosted Windows, using the MSI from `windows installer` |
 | Release `macos universal` (signing, notarization) | Mac mini |
 | Release `linux x86_64` | OVH box |
-| Release `windows x86_64`, `GitHub Release`, `Homebrew cask bump` | GitHub's runners |
+| Release `windows x86_64` | Organization Windows runner on master, hosted otherwise |
+| Release `GitHub Release`, `Homebrew cask bump` | GitHub's runners |
 | `record fixtures` (manual) | GitHub's Ubuntu |
 
 ## Before anything else: keep fork pull requests off the machines
@@ -58,7 +58,8 @@ OVH box, which is as good as root there.
 
 ## Windows CI
 
-Register one x64 runner at repository scope with the extra label `matty-win`.
+Register the x64 runner in the Karya-Windows organization group with labels
+`karya-win` and `matty-win`. Grant group access only to selected repositories.
 Run it as a dedicated non-administrator Windows service. Give it a writable
 work directory on the additional disk. The jobs share this checkout and run
 one at a time. Keep the external contributor approval rule above in place
@@ -74,10 +75,12 @@ build cache when either threshold is crossed. Keep Cargo and rustup homes
 outside the checkout. Limit Cargo to three build jobs on 8 GB of RAM.
 
 The Windows service uses `ACTIONS_RUNNER_HOOK_JOB_STARTED` to run
-`C:\MattyPolicy\check.ps1` before job steps. It accepts only pushes, schedules
-and manual runs on Matty’s master branch. Review that policy if the
-repository or default branch changes. It supplements the GitHub approval
-rule and workflow routing.
+`C:\MattyPolicy\check.ps1` before job steps. Allow master pushes, scheduled and manual
+builds, same-repository PRs to master by devaryakjha (99560530), and master
+merge groups. CI checks the queue through the current commit before routing
+a group. Keep the service policy and repository selection in sync when
+onboarding projects. Jobs share persistent disk and service credentials.
+Only add equally trusted projects. Keep fork code on GitHub-hosted machines.
 
 On this VPS the unoptimized Markdown stress test exceeded 500 ms twice.
 The Windows test job uses Cargo test profile optimization level 1 only for

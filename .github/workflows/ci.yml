@@ -59,6 +59,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      pull-requests: read
     outputs:
       linux-runner: ${{ steps.runners.outputs.linux }}
       macos-runner: ${{ steps.runners.outputs.macos }}
@@ -88,6 +89,8 @@ jobs:
           LINUX: ${{ vars.KARYA_LINUX_RUNNER || vars.MATTY_LINUX_RUNNER }}
           MACOS: ${{ vars.KARYA_MACOS_RUNNER || vars.MATTY_MACOS_RUNNER }}
           WINDOWS: ${{ vars.MATTY_WINDOWS_RUNNER }}
+          GH_TOKEN: ${{ github.token }}
+          OWNER_PR: ${{ github.event.pull_request.user.id == 99560530 && github.event.pull_request.base.ref == 'master' }}
           TRUSTED: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
         run: |
           pick() {
@@ -98,9 +101,34 @@ jobs:
             # A JSON list or string stays as it is; a bare label is quoted.
             jq -ce . <<<"$value" 2>/dev/null || jq -cn --arg v "$value" '$v'
           }
-          # Keep PRs, merge groups and manual runs on other refs off the VPS.
+          # A queue build includes earlier entries. Fall back to hosted
+          # Windows if the snapshot is stale, incomplete or unavailable.
+          trusted_queue() {
+            local snapshot
+            snapshot=$(gh api graphql -f query='{
+              repository(owner:"karyalabs", name:"matty") {
+                mergeQueue(branch:"master") {
+                  entries(first:100) {
+                    nodes { position headCommit { oid }
+                      pullRequest { isCrossRepository author { ... on User { databaseId } } }
+                    }
+                  }
+                }
+              }
+            }') || return 1
+            jq -e --arg sha "$GITHUB_SHA" '
+              .data.repository.mergeQueue.entries.nodes | sort_by(.position)
+              | (map(.headCommit.oid) | index($sha)) as $i
+              | $i != null and .[$i].position == ($i + 1)
+                and all(.[:($i + 1)][].pullRequest;
+                  .isCrossRepository == false and .author.databaseId == 99560530)
+            ' <<<"$snapshot" >/dev/null
+          }
           case "$GITHUB_EVENT_NAME:$GITHUB_REF" in
             push:refs/heads/master|schedule:refs/heads/master|workflow_dispatch:refs/heads/master) ;;
+            pull_request:refs/pull/*/merge) [[ "$OWNER_PR" == true ]] || WINDOWS="" ;;
+            merge_group:refs/heads/gh-readonly-queue/master/*)
+              if [[ -n "$WINDOWS" ]] && ! trusted_queue; then WINDOWS=""; fi ;;
             *) WINDOWS="" ;;
           esac
           {
