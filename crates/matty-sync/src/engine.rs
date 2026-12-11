@@ -5822,9 +5822,11 @@ impl Engine {
                 for change in list.changes() {
                     match change {
                         PostChange::Upsert(post) => {
+                            events::touch_thread_list(&tx, &post.id, &post.root_id, dirty)?;
                             posts::insert_posts(&tx, std::slice::from_ref(post))?;
                         }
-                        PostChange::Deleted { id, .. } => {
+                        PostChange::Deleted { id, root_id, .. } => {
+                            events::touch_thread_list(&tx, id, root_id, dirty)?;
                             let delete_at = list.posts.get(id).map_or(1, |p| p.delete_at);
                             posts::mark_deleted(&tx, id, delete_at)?;
                         }

@@ -99,6 +99,7 @@ pub(crate) fn apply(
             dirty.direct.push(ChangeSet::Ephemeral(Arc::from(post)));
         }
         WsEvent::PostEdited(post) => {
+            touch_thread_list(conn, &post.id, &post.root_id, dirty)?;
             dirty
                 .direct
                 .push(ChangeSet::PostChanged(Arc::new((*post).clone())));
@@ -117,6 +118,7 @@ pub(crate) fn apply(
             touch_posts(&post, dirty);
         }
         WsEvent::PostDeleted(post) => {
+            touch_thread_list(conn, &post.id, &post.root_id, dirty)?;
             // Deleted elsewhere while its delete was held here: nothing
             // is left to send (#1542).
             if matty_store::outbox::release_delete(conn, &post.id)? {
@@ -126,10 +128,11 @@ pub(crate) fn apply(
                 delete_at: post.delete_at.max(1),
                 ..(*post).clone()
             })));
-            let Some(stored) = posts::post(conn, &post.id)? else {
+            let stored = posts::post(conn, &post.id)?;
+            posts::mark_deleted(conn, &post.id, post.delete_at)?;
+            let Some(stored) = stored else {
                 return Ok(());
             };
-            posts::mark_deleted(conn, &post.id, post.delete_at)?;
             if stored.is_pinned && stored.delete_at == 0 {
                 dirty.direct.push(ChangeSet::PinCount {
                     channel_id: stored.channel_id.clone(),
@@ -514,6 +517,21 @@ fn new_post(
     }
     touch_channel(conn, &post.channel_id, dirty)?;
     touch_posts(post, dirty);
+    Ok(())
+}
+
+/// A root edit or deletion need not come with a thread_updated event.
+pub(crate) fn touch_thread_list(
+    conn: &Connection,
+    id: &str,
+    root_id: &str,
+    dirty: &mut Dirty,
+) -> Result<(), StoreError> {
+    if root_id.is_empty()
+        && let Some(team) = posts::thread_team(conn, id)?
+    {
+        dirty.thread_lists.insert(team);
+    }
     Ok(())
 }
 
