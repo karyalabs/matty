@@ -363,6 +363,10 @@ fn opening_a_thread_to_reply_focuses_the_reply_box(cx: &mut TestAppContext) {
     let mut cx = open(cx);
     cx.dispatch_action(matty_app::actions::FocusComposer);
     settle(&mut cx);
+    // A post added after startup is absent from the original fixtures.
+    cx.simulate_input("A new conversation");
+    cx.simulate_keystrokes("enter");
+    settle(&mut cx);
     cx.simulate_keystrokes("shift-up");
     settle(&mut cx);
     let stack = cx.update(|window, _| window.context_stack());

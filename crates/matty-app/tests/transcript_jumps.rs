@@ -29,7 +29,7 @@ fn labels(cx: &mut VisualTestContext) -> Vec<String> {
 }
 
 fn open(cx: &mut gpui_kit::TestAppContext) -> VisualTestContext {
-    matty_app::preview::set("1".into());
+    matty_app::preview::set("activity".into());
     cx.update(matty_app::test_support::init);
     let window = cx.add_window(|window, cx| Root(matty_app::test_support::main_window(window, cx)));
     let cx = VisualTestContext::from_window(window.into(), cx);

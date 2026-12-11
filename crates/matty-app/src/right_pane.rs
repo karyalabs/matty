@@ -2947,12 +2947,12 @@ impl RightPaneView {
             mentions_me: false,
             own_mentions: Default::default(),
             edited: false,
-            // Never a continuation: the row's own "Sending…" must show.
+            // Keep the delivery status visible on the new row.
             continues: false,
             mine: true,
             saved: false,
             pinned: false,
-            status: PostStatus::Pending,
+            status: PostStatus::outgoing(),
             replies: None,
             follow_message: None,
             root_id: root.clone(),

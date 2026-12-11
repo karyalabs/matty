@@ -1172,6 +1172,17 @@ pub enum PostStatus {
     Ephemeral,
 }
 
+impl PostStatus {
+    pub(crate) fn outgoing() -> Self {
+        // Online fixtures have no sync response to replace the local row.
+        if crate::preview::enabled() && crate::preview::queued() == 0 {
+            Self::Sent
+        } else {
+            Self::Pending
+        }
+    }
+}
+
 /// Mattermost's default `MaxPostSize`, until the server's config arrives.
 /// Where the edit box's added files' upload ids start.
 const EDIT_UPLOAD_PREFIX: &str = "edit-upload";
@@ -4346,7 +4357,7 @@ impl ChannelView {
             at_end: true,
             ..History::default()
         };
-        if crate::preview::enabled() {
+        if crate::preview::show_activity() {
             self.schedule_preview_arrivals(model.as_ref(), cx);
         }
         let placeholder = composer_placeholder(model.as_ref());
@@ -7029,12 +7040,12 @@ impl ChannelView {
             mentions_me: false,
             own_mentions: Default::default(),
             edited: false,
-            // Never a continuation: the row's own "Sending…" must show.
+            // Keep the delivery status visible on the new row.
             continues: false,
             mine: true,
             saved: false,
             pinned: false,
-            status: PostStatus::Pending,
+            status: PostStatus::outgoing(),
             replies: None,
             follow_message: None,
             root_id: "".into(),
