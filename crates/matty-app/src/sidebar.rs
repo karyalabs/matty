@@ -792,7 +792,7 @@ const PEEK_CLOSE_DELAY: std::time::Duration = std::time::Duration::from_millis(2
 
 /// The sidebar header's height (spec §2.1).
 const SIDEBAR_HEADER: f32 = 46.;
-/// What the bottom of the tree keeps clear for the unread pill.
+/// Height of an unread button outside the scrollable tree.
 const PILL_ROOM: f32 = 30.;
 
 /// The unread rows painted out of view above and below the tree's
@@ -823,8 +823,7 @@ fn out_of_view(
                 None => OutOfView { count: 1, target },
             });
         } else if row.top >= bottom - 0.5 {
-            // The pill and the bottom padding sit over the last 30px.
-            let target = row.bottom + margin + PILL_ROOM - height;
+            let target = row.bottom + margin - height;
             below = Some(match below {
                 Some(seen) => OutOfView {
                     count: seen.count + 1,
@@ -2456,15 +2455,12 @@ impl SidebarView {
             .text_color(theme.colors.primary_foreground),
         )
         .child(label);
-        let place = div().absolute().left_0().right_0().flex().justify_center();
-        // The pill takes the pointer, so a click on it never reaches the
-        // row it floats over.
-        let pill = div().occlude().child(pill);
-        if up {
-            place.top(px(2.)).child(pill)
-        } else {
-            place.bottom(px(2.)).child(pill)
-        }
+        div()
+            .flex()
+            .items_center()
+            .justify_center()
+            .h(scaled(&theme, PILL_ROOM))
+            .child(pill)
     }
 
     /// Records where an unread row painted, in the tree's content space.
@@ -3631,8 +3627,12 @@ impl Render for SidebarView {
             .track_scroll(&self.scroll)
             .header_padding(px(0.))
             .footer_padding(px(0.))
-            .header(top)
-            .footer(self.footer(cx));
+            .header(top.children(above.map(|at| self.unread_pill(true, at, cx))))
+            .footer(
+                div()
+                    .children(below.map(|at| self.unread_pill(false, at, cx)))
+                    .child(self.footer(cx)),
+            );
         if self.model.loading {
             for (label, rows) in [
                 (t!("sidebar-favorites"), 2),
@@ -3703,8 +3703,7 @@ impl Render for SidebarView {
                 cx,
             )));
         }
-        // Room under the last row, so the pill never covers it.
-        // It paints after every row: when the rows just painted call for
+        // This sentinel paints after every row: when the rows just painted call for
         // other pills than this frame drew (the first frame, a resize, a
         // row turning unread), draw again.
         let (painted, scroll, pills, view) = (
@@ -3716,7 +3715,7 @@ impl Render for SidebarView {
         sidebar = sidebar.child(
             div()
                 .flex_shrink_0()
-                .h(scaled(&theme, PILL_ROOM))
+                .h(px(1.))
                 .on_prepaint(move |_, _, cx| {
                     let now = out_of_view(&painted.borrow(), &scroll);
                     if now != pills.get() {
@@ -3729,19 +3728,11 @@ impl Render for SidebarView {
                     }
                 }),
         );
-        let pills = div()
-            .absolute()
-            .inset_0()
-            .children(above.map(|at| self.unread_pill(true, at, cx).into_any_element()))
-            .children(below.map(|at| self.unread_pill(false, at, cx).into_any_element()));
-        let pills_shown = above.is_some() || below.is_some();
-        sidebar
-            .when(pills_shown, |sidebar| sidebar.overlay(pills))
-            .child(
-                Menu::new(&self.row_menu, t!("sidebar-channel-options"))
-                    .context_area(div())
-                    .disabled(true),
-            )
+        sidebar.child(
+            Menu::new(&self.row_menu, t!("sidebar-channel-options"))
+                .context_area(div())
+                .disabled(true),
+        )
     }
 }
 
