@@ -919,3 +919,17 @@ jobs:
             esac
           done
           exit "$status"
+
+  verify-shared-windows:
+    if: github.event_name == 'pull_request' && github.event.pull_request.number == 1925
+    needs: changes
+    runs-on: ${{ fromJSON(needs.changes.outputs.windows-runner) }}
+    permissions: {}
+    timeout-minutes: 5
+    steps:
+      - shell: pwsh
+        run: |
+          if ($env:RUNNER_NAME -ne 'karya-win-x64' -or $env:USERNAME -ne 'mattyci') { throw 'Unexpected service' }
+          if ($env:CARGO_BUILD_JOBS -ne '3') { throw 'Missing service configuration' }
+          Get-Command git, bash, 7z, pwsh, python, jq, rustup, cargo, dotnet
+          Get-PSDrive C,D
