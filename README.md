@@ -278,6 +278,16 @@ dependency), `matty-markdown`, `matty-notify` (notification policy and
 platform backends), `matty-update` (the updater), `matty-app` (the GPUI
 interface) and `matty-web` (the browser build). `matty` is the binary.
 
+## Star History
+
+<a href="https://www.star-history.com/?repos=karyalabs%2Fmatty&type=date&legend=top-left">
+ <picture>
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=karyalabs/matty&type=date&theme=dark&legend=top-left" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=karyalabs/matty&type=date&legend=top-left" />
+   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=karyalabs/matty&type=date&legend=top-left" />
+ </picture>
+</a>
+
 ## License
 
 [MIT](LICENSE). Matty is a [Karya Labs](https://github.com/karyalabs)
