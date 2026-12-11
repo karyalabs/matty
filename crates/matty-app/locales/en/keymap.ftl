@@ -56,6 +56,7 @@ keymap-mark-channel-read = Mark channel read
 keymap-mark-all-read = Mark all read
 keymap-toggle-sidebar = Toggle sidebar
 keymap-close-right-pane = Close right pane
+keymap-cancel-adding-server = Cancel adding server
 keymap-reopen-closed-thread = Reopen closed thread
 keymap-zoom-in = Zoom in
 keymap-zoom-out = Zoom out
