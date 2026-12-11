@@ -20,7 +20,7 @@ good nightly. A manual run (`workflow_dispatch`) runs the nightly set.
 | `macos universal bundle` | `macos` label | when the packaging changes | always |
 | `linux packages` (#216) | `linux` label | when the packaging changes | always |
 | `windows`: clippy, tests (#215) | `windows` label | when Windows code changes | always |
-| `windows installer` (#215) | `windows` label | when `packaging/windows/` or `scripts/windows-package` change | always |
+| `windows installer` and installer smoke test (#215) | `windows` label | when `packaging/windows/` or `scripts/windows-package` change | always |
 | `ci` | the one check to wait on | | |
 
 "The packaging changes" means `packaging/`, `scripts/*-package`,
@@ -77,8 +77,8 @@ run either, since the draft's own pushes already checked that commit.
 The jobs on GitHub's runners save their Rust cache only from master, which
 is now the nightly run (and the rare push outside the queue); every other
 run restores the newest master cache.
-The Release workflow's Windows build restores the `windows installer` job's
-cache (shared key `windows-release`) and saves nothing itself.
+The Release workflow can restore the `windows-release` cache saved by
+hosted installer builds. It saves nothing itself.
 
 ## Runners
 
@@ -94,9 +94,14 @@ always run on GitHub's runners.
 seconds to a minute, and `changes` decides where the rest run. `integration`
 stays there too (see self-hosted-runners.md).
 
-There is no self-hosted Windows machine, and Windows minutes cost double,
-so the two Windows jobs run nightly (02:23 UTC, with the rest of T3) and on
-master only when Windows code or packaging changes. Use the `windows` label
-to run them on a pull request. A release still builds
-the Windows installer ([releasing.md](releasing.md)).
+Windows CI runs nightly and on relevant code or packaging changes.
+The installer smoke test downloads the MSI from the packaging job and
+installs, runs and uninstalls it on a fresh GitHub-hosted Windows machine.
+This keeps the build service unprivileged.
 
+Set the repository variable `MATTY_WINDOWS_RUNNER` to
+`["self-hosted","Windows","X64","matty-win"]` to use the organization Windows runner
+for master CI and release builds, the maintainer’s same-repository PRs to
+master and merge groups containing only those PRs. A missing queue snapshot,
+forks and other contributors use hosted Windows. Delete the variable to
+restore `windows-latest`. The MSI smoke test always runs on hosted Windows.

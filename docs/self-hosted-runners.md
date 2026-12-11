@@ -1,31 +1,29 @@
 # Self-hosted runners
 
-Matty's Linux and macOS CI jobs and its release builds can run on two of
-Arya's machines instead of GitHub's runners: an Ubuntu box at OVH for Linux
-and a Mac mini for macOS. Windows has no machine of its own and stays on
-GitHub's runners, kept to a minimum (docs/CI.md).
+Matty uses an Ubuntu server and a Mac mini for CI and releases. An organization
+Windows runner handles trusted CI and release builds.
 
 ## How the switch works
 
-Two variables decide where the jobs run. The organization variables
+For Linux and macOS, the organization variables
 `KARYA_LINUX_RUNNER` and `KARYA_MACOS_RUNNER`
 (<https://github.com/organizations/karyalabs/settings/variables/actions>)
-serve every Karya Labs repository and win when set; until then the older
-repository variables below
-(<https://github.com/karyalabs/matty/settings/variables/actions>) apply:
+take precedence over the repository variables
+(<https://github.com/karyalabs/matty/settings/variables/actions>).
+Windows uses only its repository variable.
 
 | Variable | Value once the runners are up | Unset |
 | --- | --- | --- |
+| `MATTY_WINDOWS_RUNNER` | `["self-hosted","Windows","X64","matty-win"]` | `windows-latest` |
 | `MATTY_LINUX_RUNNER` | `["self-hosted","Linux","X64","matty"]` | `ubuntu-latest` |
 | `MATTY_MACOS_RUNNER` | `["self-hosted","macOS","ARM64","matty"]` | `macos-15` (the organization rejects `macos-14`) |
 
 The value is a `runs-on` value written as JSON. CI reads it in its `changes`
-job, the release workflow reads it directly. Deleting a variable sends the
-jobs back to GitHub's runners at once, with no pull request: do that when a
-machine is down for longer than a few minutes, since a job waits up to a day
-for an offline runner.
+job. The release workflow reads the same variables. If a
+machine goes offline, unset the corresponding variable to route new jobs to
+GitHub. Cancel and rerun any workflows already waiting for that machine.
 
-What runs where once both are set:
+What runs where with all three platforms configured:
 
 | Job | Runner |
 | --- | --- |
@@ -33,10 +31,12 @@ What runs where once both are set:
 | CI `macos`, `macos universal bundle` | Mac mini |
 | CI `changes`, `deny`, `ci` | GitHub's Ubuntu (seconds to a minute each) |
 | CI `integration` (live Mattermost) | GitHub's Ubuntu: on the box the server could not reach the tests' integrations on the host, and four servers beside the builds broke timing-sensitive tests |
-| CI `windows`, `windows installer` | GitHub's Windows |
+| CI `windows`, `windows installer` | Organization Windows runner for master, maintainer PRs and trusted merge groups. Hosted otherwise. |
+| CI `windows installer smoke test` | GitHub-hosted Windows, using the MSI from `windows installer` |
 | Release `macos universal` (signing, notarization) | Mac mini |
 | Release `linux x86_64` | OVH box |
-| Release `windows x86_64`, `GitHub Release`, `Homebrew cask bump` | GitHub's runners |
+| Release `windows x86_64` | Organization Windows runner on master, hosted otherwise |
+| Release `GitHub Release`, `Homebrew cask bump` | GitHub's runners |
 | `record fixtures` (manual) | GitHub's Ubuntu |
 
 ## Before anything else: keep fork pull requests off the machines
@@ -55,6 +55,37 @@ GitHub's runners, but only an approval step stops an edited workflow:
 Then read a fork's workflow changes before approving its run. The runners
 run as an unprivileged user, but that user is in the `docker` group on the
 OVH box, which is as good as root there.
+
+## Windows CI
+
+Register the x64 runner in the Karya-Windows organization group with labels
+`karya-win` and `matty-win`. Grant group access only to selected repositories.
+Run it as a dedicated non-administrator Windows service. Give it a writable
+work directory on the additional disk. The jobs share this checkout and run
+one at a time. Keep the external contributor approval rule above in place
+and review any changes to workflows before approving a run.
+
+The service needs Git Bash, PowerShell 7, Python, jq, 7-Zip, .NET SDK 8,
+rustup, MSVC x64 build tools and the Windows SDK. Install WiX into the
+job's temporary directory to avoid conflicts on repeated builds.
+On a 50 GB work disk, set `KARYA_CI_TARGET_MAX_GB=32` and
+`KARYA_CI_MIN_FREE_GB=12` in the service environment. The shared
+`self-hosted-prep` action clears stale distributions and prunes the Rust
+build cache when either threshold is crossed. Keep Cargo and rustup homes
+outside the checkout. Limit Cargo to three build jobs on 8 GB of RAM.
+
+The Windows service uses `ACTIONS_RUNNER_HOOK_JOB_STARTED` to run
+`C:\MattyPolicy\check.ps1` before job steps. Allow master pushes, scheduled and manual
+builds, same-repository PRs to master by devaryakjha (99560530), and master
+merge groups. CI checks the queue through the current commit before routing
+a group. Keep the service policy and repository selection in sync when
+onboarding projects. Jobs share persistent disk and service credentials.
+Only add equally trusted projects. Keep fork code on GitHub-hosted machines.
+
+On this VPS the unoptimized Markdown stress test exceeded 500 ms twice.
+The Windows test job uses Cargo test profile optimization level 1 only for
+`matty-markdown` and `pulldown-cmark` on the self-hosted runner. Debug
+assertions stay enabled. Hosted builds retain the default profile.
 
 ## Linux: the OVH box
 

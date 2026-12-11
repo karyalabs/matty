@@ -10,7 +10,7 @@ name: CI
 #   checked, so the master push that follows checks nothing again; only a
 #   commit that reached master without the queue runs T2 there.
 # - T3, nightly when master moved (or by hand): the macOS release build and
-#   dev bundle, the universal bundle, the Linux packages, both Windows jobs,
+#   dev bundle, the universal bundle, the Linux packages, Windows builds and installer smoke test,
 #   the live tests on every supported Mattermost, and cargo-deny.
 # - A release PR, whose only change is the version and the changelog entry
 #   (scripts/ci/release-only), runs none of them, in the pull request or the
@@ -21,7 +21,8 @@ name: CI
 # `full-ci` for all of them. Use the narrowest one. Linux and macOS jobs run
 # on Karya's self-hosted runners when the organization variables
 # KARYA_LINUX_RUNNER and KARYA_MACOS_RUNNER (or the older repository
-# variables MATTY_*_RUNNER) name them. See docs/CI.md.
+# variables MATTY_*_RUNNER) name them. Windows uses MATTY_WINDOWS_RUNNER
+# only on master after merge, on a schedule or by hand. See docs/CI.md.
 on:
   pull_request:
     # Not ready_for_review: a draft's pushes already ran CI on the same commit.
@@ -58,9 +59,11 @@ jobs:
     permissions:
       contents: read
       actions: read
+      pull-requests: read
     outputs:
       linux-runner: ${{ steps.runners.outputs.linux }}
       macos-runner: ${{ steps.runners.outputs.macos }}
+      windows-runner: ${{ steps.runners.outputs.windows }}
       tier: ${{ steps.plan.outputs.tier }}
       lint: ${{ steps.plan.outputs.lint }}
       tests: ${{ steps.plan.outputs.tests }}
@@ -85,6 +88,9 @@ jobs:
         env:
           LINUX: ${{ vars.KARYA_LINUX_RUNNER || vars.MATTY_LINUX_RUNNER }}
           MACOS: ${{ vars.KARYA_MACOS_RUNNER || vars.MATTY_MACOS_RUNNER }}
+          WINDOWS: ${{ vars.MATTY_WINDOWS_RUNNER }}
+          GH_TOKEN: ${{ github.token }}
+          OWNER_PR: ${{ github.event.pull_request.user.id == 99560530 && github.event.pull_request.base.ref == 'master' }}
           TRUSTED: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
         run: |
           pick() {
@@ -95,9 +101,40 @@ jobs:
             # A JSON list or string stays as it is; a bare label is quoted.
             jq -ce . <<<"$value" 2>/dev/null || jq -cn --arg v "$value" '$v'
           }
+          # A queue build includes earlier entries. Fall back to hosted
+          # Windows if the snapshot is stale, incomplete or unavailable.
+          trusted_queue() {
+            local snapshot
+            snapshot=$(gh api graphql -f query='{
+              repository(owner:"karyalabs", name:"matty") {
+                mergeQueue(branch:"master") {
+                  entries(first:100) {
+                    nodes { position headCommit { oid }
+                      pullRequest { isCrossRepository author { ... on User { databaseId } } }
+                    }
+                  }
+                }
+              }
+            }') || return 1
+            jq -e --arg sha "$GITHUB_SHA" '
+              .data.repository.mergeQueue.entries.nodes | sort_by(.position)
+              | (map(.headCommit.oid) | index($sha)) as $i
+              | $i != null and .[$i].position == ($i + 1)
+                and all(.[:($i + 1)][].pullRequest;
+                  .isCrossRepository == false and .author.databaseId == 99560530)
+            ' <<<"$snapshot" >/dev/null
+          }
+          case "$GITHUB_EVENT_NAME:$GITHUB_REF" in
+            push:refs/heads/master|schedule:refs/heads/master|workflow_dispatch:refs/heads/master) ;;
+            pull_request:refs/pull/*/merge) [[ "$OWNER_PR" == true ]] || WINDOWS="" ;;
+            merge_group:refs/heads/gh-readonly-queue/master/*)
+              if [[ -n "$WINDOWS" ]] && ! trusted_queue; then WINDOWS=""; fi ;;
+            *) WINDOWS="" ;;
+          esac
           {
             echo "linux=$(pick "$LINUX" ubuntu-latest)"
             echo "macos=$(pick "$MACOS" macos-15)"
+            echo "windows=$(pick "$WINDOWS" windows-latest)"
           } | tee -a "$GITHUB_OUTPUT"
       - if: github.event_name != 'schedule' && github.event_name != 'workflow_dispatch'
         uses: actions/checkout@v4
@@ -538,13 +575,19 @@ jobs:
   windows:
     needs: changes
     if: needs.changes.outputs.windows == 'true'
-    runs-on: windows-latest
+    runs-on: ${{ fromJSON(needs.changes.outputs.windows-runner) }}
+    permissions:
+      contents: read
     concurrency:
       group: ${{ github.event_name == 'push' && 'windows-master' || format('windows-{0}', github.run_id) }}
       cancel-in-progress: false
-    timeout-minutes: 60
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
+        with:
+          clean: ${{ runner.environment != 'self-hosted' }}
+          persist-credentials: false
+      - uses: karyalabs/.github/actions/self-hosted-prep@v1
       - uses: karyalabs/.github/actions/rust-toolchain@v1
       # Self-hosted runners keep target/ instead.
       - if: runner.environment == 'github-hosted'
@@ -553,7 +596,17 @@ jobs:
           shared-key: windows
           save-if: ${{ github.ref == 'refs/heads/master' }}
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - run: cargo test --workspace --locked
+      - name: Test the workspace
+        shell: pwsh
+        run: |
+          $options = @()
+          if ('${{ runner.environment }}' -eq 'self-hosted') {
+            # Unoptimized nested Markdown parsing exceeds the timing budget
+            # on the VPS. Keep debug assertions and the same test limits.
+            $options += '--config', 'profile.test.package.pulldown-cmark.opt-level=1'
+            $options += '--config', 'profile.test.package.matty-markdown.opt-level=1'
+          }
+          cargo test --workspace --locked @options
       # The release build adds minutes; the merge queue leaves it to the
       # nightly run and the `windows installer` job.
       - if: needs.changes.outputs.tier == 'nightly'
@@ -631,23 +684,29 @@ jobs:
           retention-days: 7
 
   # The Windows installer (#215): a release build packaged as an MSI and a
-  # zip, then installed and uninstalled to check the MSI works. Nothing is
+  # zip, then tested by windows-install in a separate job. Nothing is
   # signed or published. It runs nightly, on master when the Windows
   # packaging changes, and on a pull request with the `windows` label.
   windows-package:
     name: windows installer
     needs: changes
     if: needs.changes.outputs.windows-package == 'true'
-    runs-on: windows-latest
+    runs-on: ${{ fromJSON(needs.changes.outputs.windows-runner) }}
+    permissions:
+      contents: read
     concurrency:
       group: ${{ github.event_name == 'push' && 'windows-package-master' || format('windows-package-{0}', github.run_id) }}
       cancel-in-progress: false
-    timeout-minutes: 60
+    timeout-minutes: 120
     defaults:
       run:
         shell: bash
     steps:
       - uses: actions/checkout@v4
+        with:
+          clean: ${{ runner.environment != 'self-hosted' }}
+          persist-credentials: false
+      - uses: karyalabs/.github/actions/self-hosted-prep@v1
       - uses: karyalabs/.github/actions/rust-toolchain@v1
       # Self-hosted runners keep target/ instead.
       - if: runner.environment == 'github-hosted'
@@ -657,9 +716,34 @@ jobs:
           shared-key: windows-release
           save-if: ${{ github.ref == 'refs/heads/master' }}
       - name: Install WiX
-        run: dotnet tool install --global wix --version 5.0.2
+        shell: pwsh
+        run: |
+          $tools = Join-Path $env:RUNNER_TEMP wix-tools
+          dotnet tool install --tool-path $tools wix --version 5.0.2
+          $tools >> $env:GITHUB_PATH
       - name: Build the installer
         run: scripts/windows-package "$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "matty") | .version')"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matty-windows-x86_64-installer
+          path: target/dist/windows
+          if-no-files-found: error
+          retention-days: 7
+
+  # Windows Installer rejects the non-interactive runner service. Exercise
+  # the exact MSI we just built in a fresh Windows user profile.
+  windows-install:
+    name: windows installer smoke test
+    needs: windows-package
+    runs-on: windows-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: matty-windows-x86_64-installer
+          path: target/dist/windows
       - name: The installer installs, runs and uninstalls
         shell: pwsh
         run: |
@@ -675,12 +759,6 @@ jobs:
           if (-not $lnk) { throw "no Start menu shortcut" }
           Start-Process msiexec -ArgumentList "/x `"$($msi.FullName)`" /qn" -Wait -NoNewWindow
           if (Test-Path $exe) { throw "matty.exe is still there after uninstalling" }
-      - uses: actions/upload-artifact@v4
-        with:
-          name: matty-windows-x86_64-installer
-          path: target/dist/windows
-          if-no-files-found: error
-          retention-days: 7
 
   integration:
     # The live suites of the plain-Rust crates against the seeded Docker
@@ -785,7 +863,7 @@ jobs:
   # were skipped on purpose.
   ci:
     if: ${{ !cancelled() }}
-    needs: [changes, linux, web, deny, macos, macos-universal, windows, linux-package, windows-package, integration]
+    needs: [changes, linux, web, deny, macos, macos-universal, windows, linux-package, windows-package, windows-install, integration]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -807,6 +885,7 @@ jobs:
             windows=${{ needs.windows.result }}
             linux-package=${{ needs.linux-package.result }}
             windows-package=${{ needs.windows-package.result }}
+            windows-install=${{ needs.windows-install.result }}
             integration=${{ needs.integration.result }}
         run: |
           # A run for a label that is not a CI label checks nothing itself:
