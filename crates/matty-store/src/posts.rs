@@ -222,6 +222,12 @@ pub fn mark_deleted(conn: &Connection, post_id: &str, delete_at: i64) -> Result<
          WHERE id = ?1",
         params![post_id, delete_at.max(1)],
     )?;
+    // Thread IDs are root post IDs. The list and team badges both filter
+    // on the thread's own deletion time, even after its post was evicted.
+    conn.execute(
+        "UPDATE threads SET delete_at = ?2 WHERE id = ?1 AND delete_at = 0",
+        params![post_id, delete_at.max(1)],
+    )?;
     conn.execute("DELETE FROM reactions WHERE post_id = ?1", [post_id])?;
     conn.execute("DELETE FROM files WHERE post_id = ?1", [post_id])?;
     Ok(())
