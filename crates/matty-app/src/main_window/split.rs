@@ -934,8 +934,14 @@ impl MainWindow {
             }
         }
         let view = ends(nav);
+        let sidebar = if nav.sidebar_hidden {
+            0.
+        } else {
+            self.settings.read(cx).get().sidebar_width + SPLIT_HANDLE
+        };
+        let width = window.viewport_size().width - px(sidebar);
         self.threads
-            .update(cx, |threads, cx| threads.set_chrome(view, cx));
+            .update(cx, |threads, cx| threads.set_chrome(view, width, cx));
         self.drafts
             .update(cx, |drafts, cx| drafts.set_chrome(view, cx));
         self.channel

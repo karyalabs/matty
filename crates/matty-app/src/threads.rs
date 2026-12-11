@@ -148,6 +148,10 @@ pub struct ThreadsView {
     my_id: SharedString,
     /// The open thread, drawn by the same view as the right pane.
     detail: Entity<RightPaneView>,
+    /// A narrow view shows the list or the thread. Explicit expansion is
+    /// separate so widening the window restores the split automatically.
+    compact: bool,
+    expanded: bool,
     /// Where the list is scrolled, to ask for more threads near its end.
     scroll: gpui_kit::ScrollHandle,
     /// A page of threads is on its way (#122).
@@ -219,6 +223,8 @@ impl ThreadsView {
             no_bots: false,
             my_id: SharedString::default(),
             detail,
+            compact: false,
+            expanded: false,
             scroll: gpui_kit::ScrollHandle::new(),
             loading_more: false,
             row_menu: cx.new(|cx| MenuState::new([], cx)),
@@ -326,6 +332,7 @@ impl ThreadsView {
         self.selected = id.clone();
         let row = id.and_then(|id| self.model.threads.iter_mut().find(|row| *row.id() == id));
         let Some(row) = row else {
+            self.expanded = false;
             self.detail
                 .update(cx, |pane, cx| pane.set_content(None, cx));
             cx.notify();
@@ -887,9 +894,27 @@ impl ThreadsView {
     }
 
     /// Gives the view its part in the window's chrome.
-    pub fn set_chrome(&mut self, chrome: crate::chrome::PaneChrome, cx: &mut Context<Self>) {
-        if self.chrome != chrome {
+    pub fn set_chrome(
+        &mut self,
+        chrome: crate::chrome::PaneChrome,
+        width: gpui_kit::Pixels,
+        cx: &mut Context<Self>,
+    ) {
+        let compact = width
+            < scaled(
+                UiTheme::read(cx),
+                metrics::THREADS_LIST_WIDTH + crate::settings::RIGHT_PANE_MIN,
+            );
+        if self.chrome != chrome || self.compact != compact {
             self.chrome = chrome;
+            self.compact = compact;
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn toggle_expanded(&mut self, cx: &mut Context<Self>) {
+        if self.selected.is_some() && !self.compact {
+            self.expanded = !self.expanded;
             cx.notify();
         }
     }
@@ -1277,7 +1302,8 @@ impl ThreadsView {
             )
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.left_unread = false;
-                this.select(Some(id.clone()), cx)
+                this.select(Some(id.clone()), cx);
+                this.detail.update(cx, |detail, cx| detail.focus_reply(cx));
             }))
             .child(
                 div()
@@ -1661,6 +1687,24 @@ fn snippet(body: &str) -> String {
 
 impl Render for ThreadsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let single = self.compact || self.expanded;
+        let show_detail = self.selected.is_some();
+        let detail_chrome = if single {
+            self.chrome
+        } else {
+            crate::chrome::PaneChrome {
+                controls: self.chrome.controls && show_detail,
+                drag: self.chrome.drag,
+                ..Default::default()
+            }
+        };
+        self.detail.update(cx, |detail, cx| {
+            detail.set_chrome(detail_chrome, cx);
+            detail.set_expanded(self.expanded && !self.compact, cx);
+        });
+        if single && show_detail {
+            return div().size_full().child(self.detail.clone());
+        }
         self.request_more(window, cx);
         let theme = UiTheme::read(cx).clone();
         let query = self.query(cx);
@@ -1693,7 +1737,10 @@ impl Render for ThreadsView {
         });
         let snoozed_row = (snoozed > 0 && !filtering).then(|| self.snoozed_row(snoozed, cx));
         let list = div()
-            .w(scaled(&theme, metrics::THREADS_LIST_WIDTH))
+            .when(self.compact, |list| list.w_full())
+            .when(!self.compact, |list| {
+                list.w(scaled(&theme, metrics::THREADS_LIST_WIDTH))
+            })
             .flex_shrink_0()
             .h_full()
             .flex()
@@ -1702,7 +1749,11 @@ impl Render for ThreadsView {
             .border_color(theme.colors.border)
             .child({
                 let header = self.header(cx);
-                crate::chrome::frame("threads.header", self.chrome, header, window, cx)
+                let mut chrome = self.chrome;
+                if show_detail {
+                    chrome.controls = false;
+                }
+                crate::chrome::frame("threads.header", chrome, header, window, cx)
             })
             .child(self.filter_row(filtering, cx))
             .child(
@@ -1752,17 +1803,13 @@ impl Render for ThreadsView {
                     .context_area(div())
                     .disabled(true),
             )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .child(if self.selected.is_some() {
-                        self.detail.clone().into_any_element()
-                    } else {
-                        self.pick_a_thread(cx)
-                    }),
-            )
+            .when(!self.compact, |row| {
+                row.child(div().flex_1().min_w_0().h_full().child(if show_detail {
+                    self.detail.clone().into_any_element()
+                } else {
+                    self.pick_a_thread(cx)
+                }))
+            })
     }
 }
 
@@ -2026,10 +2073,30 @@ mod tests {
         assert!(cx.debug_bounds("threads.p5.mentions").is_none());
 
         // Opening the mentioned thread reads its mentions too.
-        cx.update(|_, cx| view.update(cx, |view, cx| view.select(Some("p6".into()), cx)));
+        let mut target = cx.debug_bounds("threads.p6.mentions").unwrap().center();
+        target.x -= px(80.); // Stay clear of Options, which replaces the badge on hover.
+        cx.simulate_click(target, Default::default());
         draw(&mut cx);
+        assert!(cx.update(|window, cx| view.read(cx).detail.read(cx).reply_focused(window, cx)));
         assert!(cx.debug_bounds("threads.p6.mentions").is_none());
         assert_eq!(view.read_with(&cx, |view, _| view.model().mentions()), 0);
+
+        // The reply keeps the full content width once both panes cannot fit.
+        cx.update(|_, cx| {
+            view.update(cx, |view, cx| {
+                view.set_chrome(Default::default(), px(540.), cx)
+            })
+        });
+        draw(&mut cx);
+        use gpui_kit::test::TestQueryExt as _;
+        cx.update(|window, _| {
+            let elements = window.elements();
+            assert!(!elements.iter().any(|el| {
+                el.label()
+                    .is_some_and(|label| label.starts_with("Sam Okafor,"))
+            }));
+            assert!(elements.iter().any(|el| el.label() == Some("Reply")));
+        });
     }
 
     #[test]

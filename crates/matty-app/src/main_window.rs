@@ -6964,6 +6964,9 @@ impl MainWindow {
                 });
             }
             RightPaneEvent::Offline(action) => self.say_offline(action, cx),
+            RightPaneEvent::Close if pane == self.threads.read(cx).detail() => {
+                self.close_thread_detail(cx);
+            }
             RightPaneEvent::Close => {
                 self.leave_thread();
                 self.right_pane_open = false;
@@ -7918,8 +7921,18 @@ impl MainWindow {
         cx.notify();
     }
 
+    fn close_thread_detail(&mut self, cx: &mut Context<Self>) {
+        self.threads
+            .update(cx, |threads, cx| threads.clear_selection(cx));
+        self.leave_thread();
+        cx.notify();
+    }
+
     fn toggle_right_pane_expanded(&mut self, cx: &mut Context<Self>) {
-        if self.right_pane_open && !self.threads_open && !self.drafts_open {
+        if self.threads_open {
+            self.threads
+                .update(cx, |threads, cx| threads.toggle_expanded(cx));
+        } else if self.right_pane_open && !self.drafts_open {
             self.right_pane_expanded = !self.right_pane_expanded;
             cx.notify();
         }
@@ -11813,8 +11826,12 @@ impl Render for MainWindow {
             }))
             .on_action(cx.listener(|this, _: &ToggleRightPane, _, cx| {
                 this.focus_saved = None;
-                this.right_pane_open = !this.right_pane_open;
-                cx.notify();
+                if this.threads_open {
+                    this.close_thread_detail(cx);
+                } else {
+                    this.right_pane_open = !this.right_pane_open;
+                    cx.notify();
+                }
             }))
             .on_action(
                 cx.listener(|this, _: &ExpandRightPane, _, cx| this.toggle_right_pane_expanded(cx)),
