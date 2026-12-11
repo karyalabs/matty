@@ -251,6 +251,9 @@ To try the interface without a server, run it with the preview fixtures:
 MATTY_PREVIEW=1 cargo run -p matty
 ```
 
+Use `MATTY_PREVIEW=failures` to try Retry all in #general. Use
+`MATTY_PREVIEW=loading` to inspect loading states in #gpui and Threads.
+
 On macOS, notifications only show from an app bundle. `scripts/dev-bundle`
 builds an ad-hoc signed `target/Matty Dev.app` with its own bundle id and
 URL schemes, so it can sit next to a release install:
