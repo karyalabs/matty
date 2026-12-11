@@ -73,6 +73,17 @@ On a 50 GB work disk, set `KARYA_CI_TARGET_MAX_GB=32` and
 build cache when either threshold is crossed. Keep Cargo and rustup homes
 outside the checkout. Limit Cargo to three build jobs on 8 GB of RAM.
 
+The Windows service uses `ACTIONS_RUNNER_HOOK_JOB_STARTED` to run
+`C:\MattyPolicy\check.ps1` before job steps. It accepts only pushes, schedules
+and manual runs on Matty’s master branch. Review that policy if the
+repository or default branch changes. It supplements the GitHub approval
+rule and workflow routing.
+
+On this VPS the unoptimized Markdown stress test exceeded 500 ms twice.
+The Windows test job uses Cargo test profile optimization level 1 only for
+`matty-markdown` and `pulldown-cmark` on the self-hosted runner. Debug
+assertions stay enabled. Hosted builds retain the default profile.
+
 ## Linux: the OVH box
 
 The script installs the packages the jobs expect (the ones GitHub's image

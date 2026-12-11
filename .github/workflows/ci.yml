@@ -568,7 +568,17 @@ jobs:
           shared-key: windows
           save-if: ${{ github.ref == 'refs/heads/master' }}
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - run: cargo test --workspace --locked
+      - name: Test the workspace
+        shell: pwsh
+        run: |
+          $options = @()
+          if ('${{ runner.environment }}' -eq 'self-hosted') {
+            # Unoptimized nested Markdown parsing exceeds the timing budget
+            # on the VPS. Keep debug assertions and the same test limits.
+            $options += '--config', 'profile.test.package.pulldown-cmark.opt-level=1'
+            $options += '--config', 'profile.test.package.matty-markdown.opt-level=1'
+          }
+          cargo test --workspace --locked @options
       # The release build adds minutes; the merge queue leaves it to the
       # nightly run and the `windows installer` job.
       - if: needs.changes.outputs.tier == 'nightly'
