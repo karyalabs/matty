@@ -10,7 +10,7 @@ name: CI
 #   checked, so the master push that follows checks nothing again; only a
 #   commit that reached master without the queue runs T2 there.
 # - T3, nightly when master moved (or by hand): the macOS release build and
-#   dev bundle, the universal bundle, the Linux packages, both Windows jobs,
+#   dev bundle, the universal bundle, the Linux packages, Windows builds and installer smoke test,
 #   the live tests on every supported Mattermost, and cargo-deny.
 # - A release PR, whose only change is the version and the changelog entry
 #   (scripts/ci/release-only), runs none of them, in the pull request or the
@@ -646,7 +646,7 @@ jobs:
           retention-days: 7
 
   # The Windows installer (#215): a release build packaged as an MSI and a
-  # zip, then installed and uninstalled to check the MSI works. Nothing is
+  # zip, then tested by windows-install in a separate job. Nothing is
   # signed or published. It runs nightly, on master when the Windows
   # packaging changes, and on a pull request with the `windows` label.
   windows-package:
@@ -685,6 +685,27 @@ jobs:
           $tools >> $env:GITHUB_PATH
       - name: Build the installer
         run: scripts/windows-package "$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "matty") | .version')"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matty-windows-x86_64-installer
+          path: target/dist/windows
+          if-no-files-found: error
+          retention-days: 7
+
+  # Windows Installer rejects the non-interactive runner service. Exercise
+  # the exact MSI we just built in a fresh Windows user profile.
+  windows-install:
+    name: windows installer smoke test
+    needs: windows-package
+    runs-on: windows-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: matty-windows-x86_64-installer
+          path: target/dist/windows
       - name: The installer installs, runs and uninstalls
         shell: pwsh
         run: |
@@ -700,12 +721,6 @@ jobs:
           if (-not $lnk) { throw "no Start menu shortcut" }
           Start-Process msiexec -ArgumentList "/x `"$($msi.FullName)`" /qn" -Wait -NoNewWindow
           if (Test-Path $exe) { throw "matty.exe is still there after uninstalling" }
-      - uses: actions/upload-artifact@v4
-        with:
-          name: matty-windows-x86_64-installer
-          path: target/dist/windows
-          if-no-files-found: error
-          retention-days: 7
 
   integration:
     # The live suites of the plain-Rust crates against the seeded Docker
@@ -810,7 +825,7 @@ jobs:
   # were skipped on purpose.
   ci:
     if: ${{ !cancelled() }}
-    needs: [changes, linux, web, deny, macos, macos-universal, windows, linux-package, windows-package, integration]
+    needs: [changes, linux, web, deny, macos, macos-universal, windows, linux-package, windows-package, windows-install, integration]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -832,6 +847,7 @@ jobs:
             windows=${{ needs.windows.result }}
             linux-package=${{ needs.linux-package.result }}
             windows-package=${{ needs.windows-package.result }}
+            windows-install=${{ needs.windows-install.result }}
             integration=${{ needs.integration.result }}
         run: |
           # A run for a label that is not a CI label checks nothing itself:

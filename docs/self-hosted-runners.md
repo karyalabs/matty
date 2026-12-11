@@ -33,6 +33,7 @@ What runs where with all three platforms configured:
 | CI `changes`, `deny`, `ci` | GitHub's Ubuntu (seconds to a minute each) |
 | CI `integration` (live Mattermost) | GitHub's Ubuntu: on the box the server could not reach the tests' integrations on the host, and four servers beside the builds broke timing-sensitive tests |
 | CI `windows`, `windows installer` | Dedicated Windows runner for pushes, schedules and manual runs on `master`. GitHub-hosted Windows for everything else. |
+| CI `windows installer smoke test` | GitHub-hosted Windows, using the MSI from `windows installer` |
 | Release `macos universal` (signing, notarization) | Mac mini |
 | Release `linux x86_64` | OVH box |
 | Release `windows x86_64`, `GitHub Release`, `Homebrew cask bump` | GitHub's runners |
