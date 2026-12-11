@@ -10008,7 +10008,7 @@ impl ChannelView {
         let count = |id: &'static str,
                      label: String,
                      glyph: LucideIcon,
-                     n: usize,
+                     value: String,
                      panel: Option<crate::chrome::Panel>| {
             let button = Button::new(id)
                 .variant(ButtonVariant::Ghost)
@@ -10021,8 +10021,18 @@ impl ChannelView {
             } else {
                 button.text_color(muted).child(icon(glyph))
             }
-            .child(n.to_string())
+            .child(value)
         };
+        // Keep the guest warning in the fixed controls even when the topic
+        // collapses. The tooltip and accessible name retain the total.
+        let total = t!("chan-members-count", count = channel.members);
+        let (members, members_label) =
+            if channel.guests > 0 && !matches!(channel.kind, ChannelKind::Direct { .. }) {
+                let guests = t!("chan-guest-count", count = channel.guests);
+                (guests.to_string(), format!("{total}, {guests}"))
+            } else {
+                (channel.members.to_string(), total.to_string())
+            };
         div()
             .flex_shrink_0()
             .h(scaled(&theme, metrics::HEADER_HEIGHT))
@@ -10122,27 +10132,6 @@ impl ChannelView {
                             .as_ref()
                             .and_then(|person| person_details(person, cx)),
                     )
-                    .when(
-                        channel.guests > 0 && !matches!(channel.kind, ChannelKind::Direct { .. }),
-                        |row| {
-                            row.child(
-                                div()
-                                    .id("channel.has-guests")
-                                    // Gives way after the header text, but
-                                    // does give way: it once overlapped the
-                                    // member and pinned counts.
-                                    .flex_shrink(0.3)
-                                    .min_w_0()
-                                    .truncate()
-                                    .type_style(style::UI, &theme)
-                                    .text_color(muted)
-                                    .child(match channel.kind {
-                                        ChannelKind::Group { .. } => t!("chan-group-has-guests"),
-                                        _ => t!("chan-has-guests"),
-                                    }),
-                            )
-                        },
-                    )
                     .children(
                         channel
                             .header
@@ -10238,12 +10227,12 @@ impl ChannelView {
                     )
                     .child(style::tipped(
                         "channel.members.tip",
-                        actions::tooltip_text(&t!("chan-members-tip"), "Channel info"),
+                        actions::tooltip_text(&members_label, "Channel info"),
                         count(
                             "channel.members",
-                            t!("chan-members-count", count = channel.members).to_string(),
+                            members_label,
                             LucideIcon::Users,
-                            channel.members,
+                            members,
                             None,
                         )
                         .on_click(cx.listener(|_, _, _, cx| cx.emit(ChannelEvent::OpenInfo))),
@@ -10255,7 +10244,7 @@ impl ChannelView {
                             "channel.pinned",
                             t!("chan-pinned-count", count = channel.pinned).to_string(),
                             LucideIcon::Pin,
-                            channel.pinned,
+                            channel.pinned.to_string(),
                             Some(crate::chrome::Panel::Pinned),
                         )
                         .on_click(cx.listener(|_, _, _, cx| cx.emit(ChannelEvent::OpenPinned))),

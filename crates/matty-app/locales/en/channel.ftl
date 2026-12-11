@@ -294,7 +294,6 @@ chan-notifications = Notification preferences
 chan-add-favorite = Add to favorites
 chan-remove-favorite = Remove from favorites
 chan-apps = Apps
-chan-members-tip = Members
 chan-members-count = { $count } members
 chan-pinned-tip = Pinned messages
 chan-files-tip = Channel files
@@ -303,8 +302,11 @@ chan-info = Channel info
 chan-header = Channel header
 # In the header bar when a channel has none, as in Mattermost.
 chan-add-header = Add a channel header
-chan-has-guests = Channel has guests
-chan-group-has-guests = This group message has guests
+chan-guest-count =
+    { $count ->
+        [one] 1 guest
+       *[other] { $count } guests
+    }
 chan-swap-panes = Swap panes
 chan-close-pane = Close pane
 chan-local-time = { $time } local time
