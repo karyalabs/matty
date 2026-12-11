@@ -118,6 +118,36 @@ fn primary(key: &str) -> String {
 /// The pointer far from the sidebar, its edge and the header.
 const AWAY: Point<Pixels> = point(px(1200.), px(600.));
 
+/// Back and Forward stay next to the toggle, even across a peek. Click
+/// their original positions to exercise the history state in both hosts.
+#[gpui_kit::test]
+fn navigation_stays_together_when_the_sidebar_moves(cx: &mut TestAppContext) {
+    let mut cx = open(cx);
+    let positions = |cx: &mut VisualTestContext| {
+        ["Toggle sidebar", "Back", "Forward"].map(|label| center(cx, label))
+    };
+    let pinned_positions = positions(&mut cx);
+    let [toggle, back, forward] = pinned_positions;
+    for pair in pinned_positions.windows(2) {
+        let distance = pair[1].x - pair[0].x;
+        assert!(distance >= px(28.) && distance <= px(32.));
+        assert_eq!(pair[0].y, pair[1].y);
+    }
+    click(&mut cx, "random");
+    click_at(&mut cx, back);
+    assert!(listed(&mut cx));
+    click_at(&mut cx, toggle);
+    hover(&mut cx, AWAY);
+    assert_eq!(positions(&mut cx), pinned_positions);
+    click_at(&mut cx, forward);
+    hover(&mut cx, toggle);
+    assert_eq!(positions(&mut cx), pinned_positions);
+    assert!(find(&mut cx, "random, current destination").is_some());
+    click_at(&mut cx, toggle);
+    assert!(pinned(&mut cx));
+    assert_eq!(positions(&mut cx), pinned_positions);
+}
+
 /// Hiding the sidebar with its button left no way back with the pointer:
 /// resting on the button peeked the sidebar over the button itself, so the
 /// click that should pin it landed on the sidebar.

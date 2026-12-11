@@ -23,19 +23,18 @@ of their panes.
 
 | What the title bar held | Where it goes |
 | --- | --- |
-| Toggle sidebar, Back, Forward | Left end of the channel header, in that order (§3) |
+| Toggle sidebar, Back, Forward | Fixed at the top left, in that order (§3) |
 | Search pill (quick switcher) | Sidebar jump field (§2.2) |
 | All unreads (Inbox), Recent mentions, Saved | Sidebar rows (§2.3) |
 | Help | Sidebar footer (§2.6) |
 | Avatar and account menu | Sidebar footer (§2.6) |
 
-- **Window controls.** macOS: traffic lights stay native at the top left; the sidebar gets a
-  28px empty drag strip above its header so the lights never overlap the team button (when
-  the sidebar is hidden, the channel header gets a 78px left inset instead). Windows and
+- **Window controls.** On macOS the navigation row clears the native traffic lights
+  by the same inset whether the sidebar is pinned or hidden. Windows and
   client-decorated Linux: minimise, maximise and close sit at the right end of the top-right
   header (the right pane's header when it is open, else the channel header), drawn with the
   same gpuicn title-bar control buttons as today. Web: nothing.
-- **Dragging.** Empty space in the sidebar header (and the macOS strip), the channel header
+- **Dragging.** Empty space in the navigation row, the channel header
   and the right pane header drags the window; double-click zooms or maximises as the title
   bar does today. Buttons and the channel title's menu stay clickable.
 - **Connection banner** stays a 32px strip across the whole window, now at the very top.
@@ -157,9 +156,10 @@ opens while a menu or drag is active.
 
 ## 3. Channel header and hiding the sidebar
 
-- Left group in every pane header: `PanelLeft` (ToggleSidebar, tooltip with the shortcut),
-  `ChevronLeft` (HistoryBack), `ChevronRight` (HistoryForward), 28px ghost buttons, 2px
-  apart, then the title 6px after. Disabled states as today.
+- Keep Toggle sidebar, Back and Forward together at the top left in 28px buttons
+  with 2px gaps. When pinned, the sidebar hosts the row above the workspace name.
+  When hidden, the first pane header hosts the same group at the same coordinates.
+  A floating sidebar starts below that group.
 - **Hidden sidebar** (`sidebar_visible == false`): the toggle carries the total mention
   count for everything the sidebar would show (all teams, servers, DMs) as a pill, or a dot
   for unreads only, so nothing is missed while hidden.

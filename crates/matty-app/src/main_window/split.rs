@@ -911,6 +911,8 @@ impl MainWindow {
             hidden_unread: self.badge != matty_notify::Badge::Clear,
             panel,
         };
+        self.sidebar
+            .update(cx, |sidebar, cx| sidebar.set_navigation(nav, cx));
         let plain = PaneChrome {
             drag: true,
             ..PaneChrome::default()
