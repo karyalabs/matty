@@ -77,13 +77,12 @@ gpui_kit::actions!(
 /// sidebar floats. Both hosts use the same inset and button geometry.
 pub(crate) fn navigation(chrome: PaneChrome, window: &Window, cx: &App) -> Div {
     let theme = UiTheme::read(cx);
-    exclude_from_drag(div())
+    // Keep the gap draggable, including on Windows where the controls
+    // themselves must occlude the caption hitbox.
+    let history = exclude_from_drag(div())
         .flex()
-        .flex_shrink_0()
         .items_center()
         .gap(px(2.))
-        .pl(traffic_light_inset(window).max(theme.space(2.)))
-        .child(toggle(chrome, cx))
         .child(nav_button(
             "chrome.back",
             "Back",
@@ -101,7 +100,24 @@ pub(crate) fn navigation(chrome: PaneChrome, window: &Window, cx: &App) -> Div {
             chrome.forward,
             chrome.sidebar_hidden,
             cx,
-        ))
+        ));
+    let row = if chrome.sidebar_hidden {
+        let width = crate::settings::SettingsStore::try_global(cx)
+            .map_or(crate::settings::SIDEBAR_DEFAULT, |store| {
+                store.read(cx).get().sidebar_width
+            });
+        div().w(px(width))
+    } else {
+        div().w_full()
+    };
+    row.flex()
+        .flex_shrink_0()
+        .items_center()
+        .justify_between()
+        .pl(traffic_light_inset(window).max(theme.space(2.)))
+        .pr(theme.space(2.))
+        .child(exclude_from_drag(div()).flex().child(toggle(chrome, cx)))
+        .child(history)
 }
 
 /// Recent mentions and Saved messages, for a header that starts the top

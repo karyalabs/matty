@@ -118,21 +118,23 @@ fn primary(key: &str) -> String {
 /// The pointer far from the sidebar, its edge and the header.
 const AWAY: Point<Pixels> = point(px(1200.), px(600.));
 
-/// Back and Forward stay next to the toggle, even across a peek. Click
+/// History stays at the opposite edge from the toggle across a peek. Click
 /// their original positions to exercise the history state in both hosts.
 #[gpui_kit::test]
-fn navigation_stays_together_when_the_sidebar_moves(cx: &mut TestAppContext) {
+fn navigation_stays_at_both_edges_when_the_sidebar_moves(cx: &mut TestAppContext) {
     let mut cx = open(cx);
     let positions = |cx: &mut VisualTestContext| {
         ["Toggle sidebar", "Back", "Forward"].map(|label| center(cx, label))
     };
     let pinned_positions = positions(&mut cx);
     let [toggle, back, forward] = pinned_positions;
-    for pair in pinned_positions.windows(2) {
-        let distance = pair[1].x - pair[0].x;
-        assert!(distance >= px(28.) && distance <= px(32.));
-        assert_eq!(pair[0].y, pair[1].y);
-    }
+    assert_eq!(toggle.y, back.y);
+    assert_eq!(back.y, forward.y);
+    assert_eq!(forward.x - back.x, px(30.));
+    assert_eq!(
+        forward.x + toggle.x,
+        px(matty_app::settings::SIDEBAR_DEFAULT)
+    );
     click(&mut cx, "random");
     click_at(&mut cx, back);
     assert!(listed(&mut cx));

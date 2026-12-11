@@ -156,8 +156,9 @@ opens while a menu or drag is active.
 
 ## 3. Channel header and hiding the sidebar
 
-- Keep Toggle sidebar, Back and Forward together at the top left in 28px buttons
-  with 2px gaps. When pinned, the sidebar hosts the row above the workspace name.
+- Align Toggle sidebar to the left and the Back and Forward pair to the right
+  of the sidebar. The 28px history buttons have a 2px gap. Leave the space
+  between the toggle and history draggable. When pinned, the sidebar hosts the row above the workspace name.
   When hidden, the first pane header hosts the same group at the same coordinates.
   A floating sidebar starts below that group.
 - **Hidden sidebar** (`sidebar_visible == false`): the toggle carries the total mention
