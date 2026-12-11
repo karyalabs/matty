@@ -596,7 +596,7 @@ impl SidebarModel {
         })
     }
 
-    fn row(&self, id: &str) -> Option<&ChannelRow> {
+    pub(crate) fn row(&self, id: &str) -> Option<&ChannelRow> {
         self.rows().find(|row| row.id.as_ref() == id)
     }
 
