@@ -2248,11 +2248,6 @@ impl SidebarView {
             .text_color(quiet)
             .font_weight(gpui_kit::FontWeight::NORMAL)
             .child(
-                lucide(LucideIcon::Search)
-                    .size(scaled(&theme, metrics::ICON_SMALL))
-                    .text_color(quiet),
-            )
-            .child(
                 div()
                     .flex_1()
                     .min_w_0()
@@ -2332,6 +2327,28 @@ impl SidebarView {
             .items_center()
             .gap(theme.space(1.5))
             .child(jump)
+            .child(style::tipped(
+                "sidebar.search.tip",
+                crate::actions::tooltip_text(&t!("pane-search-placeholder"), "Search"),
+                Button::new("sidebar.search")
+                    .variant(ButtonVariant::Sidebar)
+                    .size(ButtonSize::IconSm)
+                    .w(height)
+                    .h(height)
+                    .rounded(scaled(&theme, 7.))
+                    .border_color(theme.colors.sidebar_border)
+                    .bg(palette.sidebar_field)
+                    .disabled(loading)
+                    .aria_label(t!("pane-search-placeholder"))
+                    .on_click(|_, window, cx| {
+                        window.dispatch_action(Box::new(crate::actions::Search), cx)
+                    })
+                    .child(
+                        lucide(LucideIcon::Search)
+                            .size(scaled(&theme, metrics::ICON))
+                            .text_color(quiet),
+                    ),
+            ))
             .child(style::tipped(
                 "sidebar.filter.tip",
                 crate::actions::tooltip_text(&t!("sidebar-show-unread-only"), "Unreads filter"),
