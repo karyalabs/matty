@@ -899,6 +899,7 @@ impl MainWindow {
         };
         let nav = PaneChrome {
             leading: true,
+            destinations: !self.threads_open,
             back: self.history_at > 0,
             forward: self.history_at + 1 < self.history.len(),
             sidebar_hidden: !self.sidebar_visible || Self::narrow_sidebar(window),
@@ -928,7 +929,12 @@ impl MainWindow {
             pane = ends(nav);
         } else if !full {
             if right {
-                pane = ends(pane);
+                main.destinations = false;
+                pane = ends(PaneChrome {
+                    destinations: true,
+                    panel,
+                    ..pane
+                });
             } else if split.is_some() {
                 second = ends(second);
             } else {

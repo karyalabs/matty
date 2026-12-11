@@ -93,6 +93,9 @@ chan-remind-custom = Custom…
 
 ## A message's menus and hover toolbar
 
+chan-share-menu = Share and reply
+chan-organize-menu = Organize
+chan-copy-more = Copy and view options
 chan-copy-text = Copy text
 chan-copy-links = Copy links
 chan-forward-picked = Forward

@@ -325,8 +325,13 @@ fn typing_after_a_click_on_the_right_pane_goes_to_the_composer_in_reach(cx: &mut
 #[gpui_kit::test]
 fn the_right_pane_expands_over_the_channel_and_back(cx: &mut TestAppContext) {
     let mut cx = open(cx);
+    let destinations = |cx: &mut VisualTestContext| {
+        ["Recent mentions", "Saved messages"].map(|label| center(cx, label))
+    };
+    let original = destinations(&mut cx);
     click(&mut cx, "Channel info");
     assert!(find(&mut cx, "Message").is_some());
+    assert_eq!(destinations(&mut cx), original);
 
     let expand = center(&mut cx, "Expand");
     click_at(&mut cx, expand);
@@ -339,6 +344,7 @@ fn the_right_pane_expands_over_the_channel_and_back(cx: &mut TestAppContext) {
         expand,
         "Collapse is where Expand was, so a second click undoes the first"
     );
+    assert_eq!(destinations(&mut cx), original);
     click(&mut cx, "Collapse");
     assert!(find(&mut cx, "Message").is_some(), "and gives it back");
 
