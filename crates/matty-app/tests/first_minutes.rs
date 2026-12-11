@@ -521,3 +521,17 @@ fn a_saved_reply_goes_into_the_composer_and_a_draft_can_be_saved(cx: &mut TestAp
         "the draft is a saved reply now"
     );
 }
+
+#[gpui_kit::test]
+fn preview_drafts_include_new_messages_and_remove_deleted_ones(cx: &mut TestAppContext) {
+    let mut cx = open(cx);
+    click(&mut cx, "Message");
+    cx.simulate_input("An unsent message");
+    settle(&mut cx);
+    click(&mut cx, "Drafts");
+    assert!(find(&mut cx, "Drafts (3)").is_some());
+    click(&mut cx, "Delete");
+    click(&mut cx, "Yes, delete");
+    click(&mut cx, "general");
+    assert!(message(&mut cx).is_empty());
+}

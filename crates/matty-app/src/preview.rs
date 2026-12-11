@@ -2352,6 +2352,7 @@ pub fn seed_theme(cx: &mut gpui_kit::App) -> bool {
 
 pub fn seed_drafts(cx: &mut gpui_kit::App) {
     use crate::composer_draft::{DraftBook, DraftKey, Kept};
+    let now = crate::clock::now().timestamp().as_millisecond();
     for draft in drafts().drafts {
         let key = match draft.thread_root {
             Some(root) => DraftKey::thread(draft.channel_id, root),
@@ -2359,6 +2360,7 @@ pub fn seed_drafts(cx: &mut gpui_kit::App) {
         };
         let kept = Kept {
             text: draft.body,
+            update_at: now - if key.is_thread() { 86_400_000 } else { 600_000 },
             ..Kept::default()
         };
         DraftBook::put(key, kept, cx);
