@@ -2048,7 +2048,6 @@ mod tests {
                 .map(|row| row.summary.clone())
                 .unwrap()
         };
-        // 12 replies, 3 of them unread.
         assert_eq!(replies_label(&summary("p5")), "3 new replies");
         assert_eq!(replies_label(&summary("p2")), "1 new reply");
         assert_eq!(replies_label(&summary("p8")), "3 replies");
