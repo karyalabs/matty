@@ -544,7 +544,12 @@ pub(crate) async fn run(client: Client, results: UnboundedSender<Loaded>) {
     let custom_emoji = capabilities.custom_emoji;
     // User groups and their mentions come with a license.
     let groups = capabilities.licensed;
-    let synced_drafts = capabilities.synced_drafts;
+    // With sync off, local deletes leave the server copy intact. Fetching
+    // it again on startup would bring back sent or discarded drafts (#1551).
+    let synced_drafts = capabilities.synced_drafts
+        && !preferences.iter().any(|p| {
+            p.category == "advanced_settings" && p.name == "sync_drafts" && p.value == "false"
+        });
     let user_statuses = capabilities.user_statuses;
     let scheduled_posts = capabilities.scheduled_posts;
     let draft_teams = team_ids.clone();

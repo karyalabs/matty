@@ -350,3 +350,62 @@ async fn an_open_channel_gets_its_posts_after_the_account_loads() {
     })
     .await;
 }
+
+// #1551: deleting a draft locally with sync off leaves its old copy on the server.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_deleted_draft_stays_deleted_after_restart_with_sync_off() {
+    let mut config = fixture("config_client");
+    config["AllowSyncedDrafts"] = json!("true");
+    let server = server_with(
+        Duration::ZERO,
+        Some(
+            Mock::given(method("GET"))
+                .and(path("/api/v4/config/client"))
+                .respond_with(ok(config)),
+        ),
+    )
+    .await;
+    get(
+        &server,
+        &format!("users/{ME}/teams/t1/drafts"),
+        ok(json!([{
+            "user_id": ME, "channel_id": "a", "message": "already sent", "update_at": 123
+        }])),
+    )
+    .await;
+    let dir = tempfile::tempdir().unwrap();
+    let start = || async {
+        let sync = matty_sync::spawn(open(dir.path())).unwrap();
+        let changes = sync.subscribe();
+        sync.send(connect(&server));
+        until(&changes, loaded).await;
+    };
+
+    // Default settings import the remote draft.
+    start().await;
+    let store = open(dir.path());
+    assert_eq!(
+        posts::draft(store.conn(), "a", "")
+            .unwrap()
+            .unwrap()
+            .message,
+        "already sent"
+    );
+    Mock::given(method("GET"))
+        .and(path("/api/v4/users/me/preferences"))
+        .respond_with(ok(json!([{"user_id": ME, "category": "advanced_settings",
+            "name": "sync_drafts", "value": "false"}])))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    posts::delete_draft(store.conn(), "a", "").unwrap();
+    drop(store);
+
+    start().await;
+    assert!(
+        posts::draft(open(dir.path()).conn(), "a", "")
+            .unwrap()
+            .is_none(),
+        "startup restored a discarded draft from the server"
+    );
+}
