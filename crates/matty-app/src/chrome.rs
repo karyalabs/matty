@@ -44,6 +44,8 @@ pub struct PaneChrome {
     /// and Saved buttons that end a leading header and of the channel
     /// header's Pinned and Info buttons.
     pub panel: Option<Panel>,
+    /// This header owns the window's Mentions and Saved buttons.
+    pub destinations: bool,
 }
 
 /// A panel the leading header's buttons open beside a place
@@ -125,7 +127,7 @@ pub(crate) fn navigation(chrome: PaneChrome, window: &Window, cx: &App) -> Div {
 /// while it is open; pressed, a click closes the right pane (spec §3).
 pub fn panels(chrome: PaneChrome, separated: bool, cx: &App) -> Option<AnyElement> {
     use gpui_kit::prelude::FluentBuilder as _;
-    if !chrome.leading {
+    if !chrome.destinations {
         return None;
     }
     let theme = UiTheme::read(cx);
@@ -564,14 +566,8 @@ pub fn frame(
     };
     let leading = (chrome.leading && chrome.sidebar_hidden)
         .then(|| edge(div()).child(navigation(chrome, window, cx)));
-    // The channel header's own buttons come first; a hairline parts them.
-    // The Threads list header is too narrow for them, and leaving Threads
-    // is what a panel does anyway; their shortcuts still work there. The
-    // right pane leads the row only while expanded, and with them at its
-    // end Collapse would not be where Expand was clicked.
-    let panels = (id != "threads.header" && id != "pane.header")
-        .then(|| panels(chrome, id == "channel.header", cx))
-        .flatten()
+    // Keep the destinations at the window edge, outside Expand and Close.
+    let panels = panels(chrome, matches!(id, "channel.header" | "pane.header"), cx)
         .map(|group| edge(exclude_from_drag(div())).child(group));
     let trailing =
         trailing(chrome, window).map(|controls| edge(exclude_from_drag(div())).child(controls));

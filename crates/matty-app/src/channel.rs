@@ -8109,14 +8109,14 @@ impl ChannelView {
         let body = post.body.clone();
         let markdown_body = post.body.clone();
         let source_body = post.body.clone();
+        let copy_text = act(
+            "copy",
+            t!("chan-copy-text"),
+            Box::new(move |_, _, cx| {
+                cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(plain_text(&body)))
+            }),
+        );
         let mut copy_items = vec![
-            act(
-                "copy",
-                t!("chan-copy-text"),
-                Box::new(move |_, _, cx| {
-                    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(plain_text(&body)))
-                }),
-            ),
             act(
                 "copy-markdown",
                 t!("chan-copy-markdown"),
@@ -8210,7 +8210,8 @@ impl ChannelView {
         if post.status == PostStatus::Ephemeral {
             let dismiss_view = view.clone();
             let dismiss_id = id.clone();
-            let mut items = copy_items.to_vec();
+            let mut items = vec![copy_text];
+            items.extend(copy_items);
             items.push(MenuItem::separator());
             items.push(
                 MenuItem::new("post.menu.dismiss", t!("chan-dismiss")).on_click(
@@ -8225,7 +8226,8 @@ impl ChannelView {
             return items;
         }
         if post.status != PostStatus::Sent {
-            let mut items = copy_items.to_vec();
+            let mut items = vec![copy_text];
+            items.extend(copy_items);
             let (edit_view, edit_id) = (view.clone(), id.clone());
             let (discard_view, discard_id) = (view.clone(), id.clone());
             items.extend(waiting_items(
@@ -8247,17 +8249,19 @@ impl ChannelView {
             ));
             return items;
         }
-        // The webapp's order (#213): passing it on, then keeping track,
-        // then the owner's changes with copying among them.
+        // Keep frequent actions at the top level. The palette records
+        // individual commands through act regardless of their menu group.
+        let mut items = Vec::new();
         let forward_id = id.clone();
-        let mut items = vec![act(
+        let mut organize = Vec::new();
+        let mut share = vec![act(
             "forward",
             t!("chan-forward"),
             Box::new(move |_, _, cx| cx.emit(ChannelEvent::Forward(forward_id.clone()))),
         )];
         if rights.quote && quotable(post) {
             let id = id.clone();
-            items.push(act(
+            share.push(act(
                 "quote",
                 t!("chan-quote"),
                 Box::new(move |this, window, cx| this.quote(&id, window, cx)),
@@ -8270,7 +8274,7 @@ impl ChannelView {
             && quotable(post)
         {
             let id = id.clone();
-            items.push(act(
+            share.push(act(
                 "reply-privately",
                 t!("chan-reply-privately"),
                 Box::new(move |this, window, cx| this.reply_privately(&id, window, cx)),
@@ -8278,7 +8282,7 @@ impl ChannelView {
         }
         if !post.mine && post.webhook.is_none() && !post.author_id.is_empty() {
             let (author_id, name) = (post.author_id.clone(), post.author.clone());
-            items.push(act(
+            organize.push(act(
                 "spotlight",
                 t!("chan-spotlight", name = name.to_string()),
                 // Picked again for the same person, it stops.
@@ -8297,7 +8301,7 @@ impl ChannelView {
             .is_some_and(|store| crate::issue_link::usable(&store.read(cx).get().issue_link));
         if issue_link && !post.body.trim().is_empty() {
             let (id, text) = (id.clone(), plain_text(&post.body));
-            items.push(act(
+            share.push(act(
                 "open-issue",
                 t!("chan-open-issue"),
                 Box::new(move |_, _, cx| {
@@ -8313,14 +8317,14 @@ impl ChannelView {
             .then(|| crate::why_notified::reason(&post.id, cx))
             .flatten()
         {
-            items.push(act(
+            organize.push(act(
                 "why-notified",
                 reason.question(),
                 Box::new(move |_, _, cx| cx.emit(ChannelEvent::Notice(reason.answer()))),
             ));
         }
         if let Some((mentions, partial)) = reactor_mentions(&post.reactions) {
-            items.push(act(
+            share.push(act(
                 "mention-reactors",
                 t!("chan-mention-reactors"),
                 Box::new(move |this, window, cx| {
@@ -8340,14 +8344,14 @@ impl ChannelView {
         };
         if let Some(label) = follow_label {
             let follow_id = id.clone();
-            items.push(act(
+            organize.push(act(
                 "follow",
                 label,
                 Box::new(move |this, _, cx| this.toggle_follow(follow_id.clone(), cx)),
             ));
         }
         let pick_id = id.clone();
-        items.push(act(
+        organize.push(act(
             "select-messages",
             t!("chan-select-messages"),
             Box::new(move |this, window, cx| this.start_picking(pick_id.clone(), window, cx)),
@@ -8359,14 +8363,14 @@ impl ChannelView {
             Box::new(move |_, _, cx| cx.emit(ChannelEvent::MarkUnread(unread_id.clone()))),
         ));
         let read_id = id.clone();
-        items.push(act(
+        organize.push(act(
             "read-to-here",
             t!("chan-mark-read-to-here"),
             Box::new(move |this, _, cx| this.read_up_to(&read_id, cx)),
         ));
         if hideable(post) {
             let hide_id = id.clone();
-            items.push(act(
+            organize.push(act(
                 "hide",
                 t!("chan-hide-message"),
                 Box::new(move |_, _, cx| crate::hidden_users::hide_post(&hide_id, true, cx)),
@@ -8374,7 +8378,7 @@ impl ChannelView {
         }
         if post.mine && post.edited {
             let history_id = id.clone();
-            items.push(act(
+            organize.push(act(
                 "history",
                 t!("chan-edit-history"),
                 Box::new(move |_, _, cx| {
@@ -8413,7 +8417,7 @@ impl ChannelView {
                     )
                 }]),
         ));
-        items.extend(crate::nudges::menu_item(
+        organize.extend(crate::nudges::menu_item(
             "post.menu",
             post,
             &rights.channel,
@@ -8447,14 +8451,14 @@ impl ChannelView {
         ]);
         if rights.move_thread && post.kind == PostKind::Regular {
             let id = id.clone();
-            items.push(act(
+            organize.push(act(
                 "move",
                 t!("chan-move-thread"),
                 Box::new(move |_, _, cx| cx.emit(ChannelEvent::MoveThread(id.clone()))),
             ));
         } else if movable_mine(post) {
             let id = id.clone();
-            items.push(act(
+            organize.push(act(
                 "move-mine",
                 t!("chan-move-mine"),
                 Box::new(move |_, _, cx| cx.emit(ChannelEvent::MoveMine(id.clone()))),
@@ -8464,7 +8468,7 @@ impl ChannelView {
             && movable_mine(post)
         {
             let id = id.clone();
-            items.push(act(
+            organize.push(act(
                 "move-into-thread",
                 t!("chan-move-into-thread", name = name.to_string()),
                 Box::new(move |_, _, cx| {
@@ -8475,40 +8479,38 @@ impl ChannelView {
                 }),
             ));
         }
-        items.extend([
-            {
-                let id = id.clone();
-                act(
-                    "copy-link",
-                    t!("chan-copy-link"),
-                    Box::new(move |_, _, cx| cx.emit(ChannelEvent::CopyLink(id.clone()))),
-                )
-            },
-            {
-                let id = id.clone();
-                let text = plain_text(&post.body);
-                act(
-                    "copy-titled-link",
-                    t!("chan-copy-titled-link"),
-                    Box::new(move |_, _, cx| {
-                        cx.emit(ChannelEvent::CopyTitledLink {
-                            post: id.clone(),
-                            text: text.clone(),
-                        })
-                    }),
-                )
-            },
-        ]);
+        items.push({
+            let id = id.clone();
+            act(
+                "copy-link",
+                t!("chan-copy-link"),
+                Box::new(move |_, _, cx| cx.emit(ChannelEvent::CopyLink(id.clone()))),
+            )
+        });
+        copy_items.push({
+            let id = id.clone();
+            let text = plain_text(&post.body);
+            act(
+                "copy-titled-link",
+                t!("chan-copy-titled-link"),
+                Box::new(move |_, _, cx| {
+                    cx.emit(ChannelEvent::CopyTitledLink {
+                        post: id.clone(),
+                        text: text.clone(),
+                    })
+                }),
+            )
+        });
 
         let root = (!post.root_id.is_empty()).then_some(&post.root_id);
-        items.extend(crate::apps::post_menu_items(
+        organize.extend(crate::apps::post_menu_items(
             &view,
             cx.entity_id(),
             &id,
             root,
             cx,
         ));
-        items.push(MenuItem::separator());
+
         if editable_now(post, cx) {
             let edit_id = id.clone();
             items.push(act(
@@ -8519,7 +8521,7 @@ impl ChannelView {
         }
         if Self::can_tick(post, cx) {
             let tick_id = id.clone();
-            items.push(act(
+            organize.push(act(
                 "tick-tasks",
                 t!("chan-tick-tasks"),
                 Box::new(move |this, window, cx| this.start_ticking(tick_id.clone(), window, cx)),
@@ -8529,7 +8531,7 @@ impl ChannelView {
             && let Some(list) = tick_tasks::unfinished(&post.body)
         {
             let copied = list.clone();
-            items.push(act(
+            copy_items.push(act(
                 "copy-unfinished",
                 t!("chan-copy-unfinished"),
                 Box::new(move |_, _, cx| {
@@ -8538,7 +8540,7 @@ impl ChannelView {
                 }),
             ));
             if post.mine {
-                items.push(act(
+                organize.push(act(
                     "new-list-unfinished",
                     t!("chan-new-list-unfinished"),
                     Box::new(move |this, window, cx| {
@@ -8547,15 +8549,31 @@ impl ChannelView {
                 ));
             }
         }
-        items.extend(copy_items);
+        items.push(copy_text);
         if quotable(post) {
             let quote = QuoteCopy::new(post, cx);
-            items.push(act(
+            copy_items.push(act(
                 "copy-quote",
                 t!("chan-copy-quote"),
                 Box::new(move |_, _, cx| cx.emit(ChannelEvent::CopyQuote(quote.clone()))),
             ));
         }
+        items.push(MenuItem::separator());
+        items.push(MenuItem::submenu(
+            "post.menu.share",
+            t!("chan-share-menu"),
+            share,
+        ));
+        items.push(MenuItem::submenu(
+            "post.menu.organize",
+            t!("chan-organize-menu"),
+            organize,
+        ));
+        items.push(MenuItem::submenu(
+            "post.menu.copy-more",
+            t!("chan-copy-more"),
+            copy_items,
+        ));
         if rights.flag && post.kind == PostKind::Regular && post.status == PostStatus::Sent {
             let target = crate::flag::FlagTarget {
                 post: id.clone(),
