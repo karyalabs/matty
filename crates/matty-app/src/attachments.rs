@@ -1005,11 +1005,16 @@ pub fn post_files_with_menu(
         .flex_col()
         .gap(theme.space(2.))
         .children((!images.is_empty()).then(|| {
+            // Leave room for the gap between a pair of thumbnails.
+            let fraction = if images.len() > 1 { 0.47 } else { 1. };
             attachment_group(
                 ElementId::Name(format!("{prefix}.images").into()),
-                images,
+                images
+                    .into_iter()
+                    .map(|image| image.max_w(gpui_kit::relative(fraction))),
                 cx,
             )
+            .flex_wrap()
             .restrict_scroll_to_axis()
             // The strip has scrolled by now; a sideways swipe stops here
             // rather than also nudging the message list (#623).

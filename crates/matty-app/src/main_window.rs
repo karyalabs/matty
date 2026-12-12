@@ -50,6 +50,7 @@ use crate::ui::{
     title_bar::TitleBar,
     toast::{Notice, ToastState},
 };
+use layout::Layout;
 
 /// Channel info loads the member list as it opens up to this many members.
 const MEMBERS_AT_OPEN: usize = 200;
@@ -156,8 +157,6 @@ fn event_url(event: &LoginEvent) -> String {
     }
 }
 
-/// The channel view's minimum width beside the sidebar.
-const CONTENT_MIN: f32 = 260.;
 /// How long the open channel waits after a post before it checks whether
 /// the user saw it (#145).
 const VIEW_DEBOUNCE: std::time::Duration = std::time::Duration::from_secs(1);
@@ -192,12 +191,6 @@ impl Seen {
     }
 }
 
-/// Below this window width the right pane overlays the channel as a drawer
-/// instead of splitting it (PLAN §4.1 narrow windows).
-const NARROW_RIGHT_PANE: f32 = 900.;
-/// Below this window width the sidebar collapses to a drawer opened from the
-/// title bar (PLAN §4.1 narrow windows).
-const NARROW_SIDEBAR: f32 = 640.;
 /// The width of gpuicn's Resizable handle, counted when turning the
 /// persisted right-pane width into the channel width the split wants.
 const SPLIT_HANDLE: f32 = 8.;
@@ -220,6 +213,7 @@ mod background;
 pub(crate) use background::start_early;
 mod drafts;
 mod font_menus;
+mod layout;
 mod open_items;
 mod other_servers;
 mod popouts;
@@ -7880,7 +7874,7 @@ impl MainWindow {
     /// The channel view, with the right pane beside it when open. gpuicn's
     /// Resizable sizes its first pane, so the persisted right-pane width is
     /// turned into a channel width from the space the split has.
-    fn content(&self, window: &Window, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+    fn content(&self, layout: Layout, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
         if self.threads_open {
             return cached_pane(&self.threads);
         }
@@ -7890,22 +7884,15 @@ impl MainWindow {
         if self.right_pane_expanded() {
             return cached_pane(&self.right_pane);
         }
-        if !self.right_pane_open || Self::narrow_right_pane(window) {
-            return self.channel_area(window, cx);
+        if !layout.docked {
+            return self.channel_area(layout, cx);
         }
-        let settings = self.settings.read(cx).get().clone();
-        let sidebar = if self.sidebar_visible {
-            settings.sidebar_width + SPLIT_HANDLE
-        } else {
-            0.
-        };
-        let extent = f32::from(window.viewport_size().width) - sidebar - SPLIT_HANDLE;
-        let channel_width = (extent - settings.right_pane_width).max(CONTENT_MIN);
+        let extent = layout.body - SPLIT_HANDLE;
         let store = self.settings.clone();
-        Resizable::new("main.right-split", "Resize right pane", px(channel_width))
-            .first(self.channel_area(window, cx))
+        Resizable::new("main.right-split", "Resize right pane", px(layout.channels))
+            .first(self.channel_area(layout, cx))
             .second(cached_pane(&self.right_pane))
-            .first_limits(PaneLimits::new(px(CONTENT_MIN), px(100_000.)))
+            .first_limits(PaneLimits::new(px(layout.channel_min), px(100_000.)))
             .second_limits(PaneLimits::new(px(RIGHT_PANE_MIN), px(RIGHT_PANE_MAX)))
             .on_resize(move |width: &Pixels, _, cx| {
                 let right = (extent - f32::from(*width)).clamp(RIGHT_PANE_MIN, RIGHT_PANE_MAX);
@@ -8051,20 +8038,9 @@ impl MainWindow {
         cx.stop_propagation();
     }
 
-    /// Whether the window is too narrow to split the channel and the right
-    /// pane side by side.
-    fn narrow_right_pane(window: &Window) -> bool {
-        f32::from(window.viewport_size().width) < NARROW_RIGHT_PANE
-    }
-
-    /// Whether the window is too narrow for the sidebar beside the channel.
-    fn narrow_sidebar(window: &Window) -> bool {
-        f32::from(window.viewport_size().width) < NARROW_SIDEBAR
-    }
-
     /// Keeps the narrow-window drawers in step with their open flags, and
     /// lets a dismissal from a drawer (Escape, the backdrop) clear the flag.
-    fn sync_drawers(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn sync_drawers(&mut self, layout: Layout, window: &mut Window, cx: &mut Context<Self>) {
         let signed_in = self.login.is_none();
         if !self.right_pane_open {
             self.right_pane_expanded = false;
@@ -8073,7 +8049,7 @@ impl MainWindow {
         self.right_pane
             .update(cx, |pane, cx| pane.set_expanded(expanded, cx));
         let right = self.right_pane_open
-            && Self::narrow_right_pane(window)
+            && !layout.docked
             && signed_in
             && !expanded
             && !self.threads_open
@@ -8087,7 +8063,8 @@ impl MainWindow {
         ) {
             self.right_pane_open = false;
         }
-        let sidebar = self.sidebar_drawer_open && Self::narrow_sidebar(window) && signed_in;
+        self.sidebar_drawer_open &= layout.sidebar_drawer;
+        let sidebar = self.sidebar_drawer_open && signed_in;
         if sync_drawer(
             &self.sidebar_drawer,
             &mut self.sidebar_drawer_shown,
@@ -8101,14 +8078,7 @@ impl MainWindow {
 
     /// The sidebar as a drawer from the left edge, mounted always and shown
     /// only in a narrow window (PLAN §4.1).
-    fn sidebar_drawer(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let viewport = f32::from(window.viewport_size().width);
-        let width = self
-            .settings
-            .read(cx)
-            .get()
-            .sidebar_width
-            .min(viewport * 0.85);
+    fn sidebar_drawer(&self, width: f32) -> impl IntoElement + use<> {
         Drawer::new("main.sidebar-drawer", &self.sidebar_drawer)
             .direction(DrawerSide::Left)
             .content(
@@ -8120,15 +8090,7 @@ impl MainWindow {
 
     /// The right pane as a drawer from the right edge, mounted always and
     /// shown only in a narrow window (PLAN §4.1).
-    fn right_drawer(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let viewport = f32::from(window.viewport_size().width);
-        let width = self
-            .settings
-            .read(cx)
-            .get()
-            .right_pane_width
-            .min(viewport - CONTENT_MIN / 2.)
-            .max(RIGHT_PANE_MIN.min(viewport * 0.85));
+    fn right_drawer(&self, width: f32) -> impl IntoElement + use<> {
         Drawer::new("main.right-drawer", &self.right_drawer)
             .direction(DrawerSide::Right)
             .content(
@@ -11659,9 +11621,22 @@ impl Render for MainWindow {
         let reduce_motion = self.settings.read(cx).get().reduce_motion;
         style::set_reduced_motion(reduce_motion, cx);
         let theme = UiTheme::read(cx).clone();
-        let sidebar_width = px(self.settings.read(cx).get().sidebar_width);
+        let prefs = self.settings.read(cx).get();
+        let layout = Layout::fit(
+            f32::from(window.viewport_size().width),
+            theme.text_scale,
+            prefs.sidebar_width,
+            self.sidebar_visible,
+            (self.right_pane_open
+                && !self.right_pane_expanded()
+                && !self.threads_open
+                && !self.drafts_open)
+                .then_some(prefs.right_pane_width),
+            self.shown_split().is_some() && !self.right_pane_expanded(),
+        );
+        let sidebar_width = px(layout.sidebar);
         let settings = self.settings.clone();
-        self.sync_drawers(window, cx);
+        self.sync_drawers(layout, window, cx);
         self.file_preview
             .update(cx, |preview, cx| preview.open_pending(window, cx));
         let sharing = if self.login.is_none() {
@@ -11677,16 +11652,16 @@ impl Render for MainWindow {
         } else {
             (None, None)
         };
-        let narrow_sidebar = Self::narrow_sidebar(window);
-        self.sync_chrome(window, cx);
+        let narrow_sidebar = layout.sidebar_drawer;
+        self.sync_chrome(layout, cx);
         self.sync_title(window, cx);
-        let content = self.content(window, cx);
+        let content = self.content(layout, cx);
         let frame = if self.sidebar_visible && !narrow_sidebar {
             Resizable::new("main.sidebar-split", "Resize sidebar", sidebar_width)
                 .first(cached_pane(&self.sidebar))
                 .second(content)
                 .first_limits(PaneLimits::new(px(SIDEBAR_MIN), px(SIDEBAR_MAX)))
-                .second_limits(PaneLimits::new(px(CONTENT_MIN), px(100_000.)))
+                .second_limits(PaneLimits::new(px(layout.body_min), px(100_000.)))
                 .on_resize(move |width: &Pixels, _, cx| {
                     let width = f32::from(*width);
                     settings.update(cx, |store, cx| {
@@ -11718,10 +11693,10 @@ impl Render for MainWindow {
                     this.toggle_focus_mode(window, cx)
                 }),
             )
-            .on_action(cx.listener(|this, _: &ToggleSidebar, window, cx| {
+            .on_action(cx.listener(move |this, _: &ToggleSidebar, _, cx| {
                 // Bringing a part back by hand ends focus mode.
                 this.focus_saved = None;
-                if Self::narrow_sidebar(window) {
+                if narrow_sidebar {
                     this.sidebar_drawer_open = !this.sidebar_drawer_open;
                 } else {
                     this.sidebar_visible = !this.sidebar_visible;
@@ -11977,8 +11952,8 @@ impl Render for MainWindow {
                     .children(peek)
                     .into_any_element(),
             })
-            .child(self.right_drawer(window, cx))
-            .child(self.sidebar_drawer(window, cx))
+            .child(self.right_drawer(layout.panel))
+            .child(self.sidebar_drawer(layout.sidebar))
             .children(self.settings_overlay())
             .child(self.browse(window, cx))
             .child(self.team_dialogs(window, cx))

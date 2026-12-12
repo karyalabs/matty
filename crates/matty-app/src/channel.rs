@@ -3390,6 +3390,8 @@ pub struct ChannelView {
     draft_words: usize,
     /// The message shows as it will post, above the composer (#219).
     previewing: bool,
+    more_tools: bool,
+    bookmarks_open: bool,
     /// Which channel's draft the composer holds, and what was saved of it.
     draft: crate::composer_draft::ComposerDraft,
     _draft_task: Option<gpui_kit::Task<()>>,
@@ -3426,7 +3428,6 @@ pub struct ChannelView {
     /// The bookmarks bar under the header, and what Apps add here (#226).
     bookmarks: Entity<crate::bookmarks::BookmarksBar>,
     apps: crate::apps::ChannelApps,
-    apps_menu: Entity<MenuState>,
     /// Slash commands typed in the composer (#210).
     slash: crate::slash::Slash,
     /// The priority the next post goes with (#220).
@@ -4193,6 +4194,8 @@ impl ChannelView {
             writing_since: None,
             draft_words: 0,
             previewing: false,
+            more_tools: false,
+            bookmarks_open: false,
             draft: Default::default(),
             _draft_task: None,
             pending_seq: 0,
@@ -4208,7 +4211,6 @@ impl ChannelView {
             action_menus: Default::default(),
             bookmarks,
             apps: Default::default(),
-            apps_menu: cx.new(|cx| MenuState::new([], cx)),
             slash: Default::default(),
             priority: crate::preview::composer_priority(),
             burn: false,
@@ -4267,6 +4269,8 @@ impl ChannelView {
             self.picking = None;
             self.jumped_from = None;
             self.shown_posts = false;
+            self.bookmarks_open = false;
+            self.more_tools = false;
             self.remember_position(cx);
             self.restore_position = model
                 .as_ref()
@@ -4284,10 +4288,6 @@ impl ChannelView {
                 .and_then(|model| crate::preview::bookmarks(&model.id))
             {
                 crate::apps::remember(cx.entity_id(), &apps, cx);
-                let view = cx.entity().downgrade();
-                let items = crate::apps::header_items(&apps, &view);
-                self.apps_menu
-                    .update(cx, |menu, cx| menu.set_items(items, cx));
                 self.apps = apps;
                 self.bookmarks
                     .update(cx, |bar, cx| bar.set_model(Some(bookmarks), cx));
@@ -4507,6 +4507,9 @@ impl ChannelView {
     /// "2 mentions ↓" at the bottom right of the transcript while unread
     /// mentions are off screen (#1513).
     fn mentions_pill(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        if self.compact(UiTheme::read(cx)) {
+            return None;
+        }
         let next = self.mention_hops.first()?;
         let model = self.model.as_ref()?;
         let theme = UiTheme::read(cx).clone();
@@ -5604,10 +5607,6 @@ impl ChannelView {
             model.rights = details.rights;
             model.delete_others = details.delete_others;
             crate::apps::remember(cx.entity_id(), &details.apps, cx);
-            let view = cx.entity().downgrade();
-            let items = crate::apps::header_items(&details.apps, &view);
-            self.apps_menu
-                .update(cx, |menu, cx| menu.set_items(items, cx));
             self.apps = details.apps;
             self.bookmarks
                 .update(cx, |bar, cx| bar.set_model(details.bookmarks, cx));
@@ -7102,15 +7101,6 @@ impl ChannelView {
         if changed {
             cx.emit(ChannelEvent::Retry(id));
         }
-    }
-
-    /// Wraps the selection in Markdown from a toolbar button, or takes it
-    /// off, exactly as the shortcut does (#219).
-    fn wrap(&mut self, before: &str, after: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.composer.update(cx, |composer, cx| {
-            format_bar::toggle_format(composer, before, after, window, cx);
-            composer.focus(window, cx);
-        });
     }
 
     fn last_own_post(&self) -> Option<SharedString> {
@@ -9976,7 +9966,150 @@ impl ChannelView {
         }
     }
 
-    fn header(&self, channel: &ChannelModel, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn compact(&self, theme: &UiTheme) -> bool {
+        matches!(self.list_width.get(), width if width > 0. && width < f32::from(scaled(theme, 640.)))
+            || (self.chrome.leading && self.chrome.sidebar_hidden && self.chrome.stacked)
+    }
+
+    // Build the overflow only when requested. Channel settings and favorites
+    // already live under the channel title on every layout.
+    fn channel_actions(
+        &mut self,
+        event: &gpui_kit::ClickEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(model) = self.model.as_ref() else {
+            return;
+        };
+        let emit = |id: &'static str, label: SharedString, glyph, action: ChannelEvent| {
+            MenuItem::new(id, label)
+                .icon(glyph)
+                .on_click(cx.listener(move |_, _, _, cx| cx.emit(action.clone())))
+        };
+        let mut items = vec![
+            emit(
+                "channel.members",
+                t!("chan-members-count", count = model.members),
+                LucideIcon::Users,
+                ChannelEvent::OpenInfo,
+            ),
+            emit(
+                "channel.pinned",
+                if model.pinned > 0 {
+                    t!("chan-pinned-count", count = model.pinned)
+                } else {
+                    t!("chan-pinned-tip")
+                },
+                LucideIcon::Pin,
+                ChannelEvent::OpenPinned,
+            ),
+            emit(
+                "channel.files",
+                t!("chan-files-tip"),
+                LucideIcon::FileText,
+                ChannelEvent::OpenFiles,
+            ),
+        ];
+        let compact = self.compact(UiTheme::read(cx));
+        if compact && !self.mention_hops.is_empty() {
+            let count = self.mention_hops.len();
+            items.push(
+                MenuItem::new(
+                    "channel.next-mention",
+                    t!("chan-mentions-pill", count = count),
+                )
+                .icon(LucideIcon::AtSign)
+                .on_click(cx.listener(|this, _, _, cx| this.next_mention(cx))),
+            );
+        }
+        if compact && self.bookmarks.read(cx).shows(&model.id) {
+            items.push(
+                MenuItem::new("channel.bookmarks", t!("bookmark-bar-label"))
+                    .icon(LucideIcon::Link)
+                    .checked(self.bookmarks_open)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.bookmarks_open = !this.bookmarks_open;
+                        cx.notify();
+                    })),
+            );
+        }
+        if self.apps.channel_id == model.id && !self.apps.channel_header.is_empty() {
+            items.push(MenuItem::submenu(
+                "channel.apps",
+                t!("chan-apps"),
+                crate::apps::header_items(&self.apps, &cx.weak_entity()),
+            ));
+        }
+        if self.split_controls {
+            items.extend([
+                MenuItem::separator(),
+                emit(
+                    "channel.swap-panes",
+                    t!("chan-swap-panes"),
+                    LucideIcon::ArrowLeftRight,
+                    ChannelEvent::SwapPanes,
+                ),
+                emit(
+                    "channel.close-pane",
+                    t!("chan-close-pane"),
+                    LucideIcon::X,
+                    ChannelEvent::ClosePane,
+                ),
+            ]);
+        }
+        let command =
+            |id: &'static str, label: SharedString, glyph, action: Box<dyn gpui_kit::Action>| {
+                MenuItem::new(id, label)
+                    .icon(glyph)
+                    .on_click(move |_, window, cx| window.dispatch_action(action.boxed_clone(), cx))
+            };
+        if compact && self.chrome.destinations {
+            items.extend([
+                MenuItem::separator(),
+                command(
+                    "chrome.mentions",
+                    t!("keymap-recent-mentions"),
+                    LucideIcon::AtSign,
+                    Box::new(actions::RecentMentions),
+                ),
+                command(
+                    "chrome.saved",
+                    t!("keymap-saved-messages"),
+                    LucideIcon::Bookmark,
+                    Box::new(actions::SavedMessages),
+                ),
+            ]);
+        }
+        if compact && self.chrome.leading && self.chrome.sidebar_hidden {
+            if self.chrome.back {
+                items.push(command(
+                    "chrome.back",
+                    t!("keymap-back"),
+                    LucideIcon::ChevronLeft,
+                    Box::new(actions::HistoryBack),
+                ));
+            }
+            if self.chrome.forward {
+                items.push(command(
+                    "chrome.forward",
+                    t!("keymap-forward"),
+                    LucideIcon::ChevronRight,
+                    Box::new(actions::HistoryForward),
+                ));
+            }
+        }
+        let mut at = event.position();
+        at.y = at.y.max(scaled(UiTheme::read(cx), metrics::HEADER_HEIGHT));
+        self.open_menu(items, at, window, cx);
+    }
+
+    fn header(
+        &self,
+        channel: &ChannelModel,
+        compact: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
         let muted = theme.colors.muted_foreground;
         let icon = |glyph: LucideIcon| {
@@ -10034,24 +10167,6 @@ impl ChannelView {
                         .text_color(theme.colors.accent_foreground),
                 )
         };
-        let count = |id: &'static str,
-                     label: String,
-                     glyph: LucideIcon,
-                     value: String,
-                     panel: Option<crate::chrome::Panel>| {
-            let button = Button::new(id)
-                .variant(ButtonVariant::Ghost)
-                .size(ButtonSize::Sm)
-                .aria_label(label)
-                .px(theme.space(2.))
-                .type_style(style::UI, &theme);
-            if panel.is_some() && open == panel {
-                pressed_colors(button, glyph)
-            } else {
-                button.text_color(muted).child(icon(glyph))
-            }
-            .child(value)
-        };
         // Keep the guest warning in the fixed controls even when the topic
         // collapses. The tooltip and accessible name retain the total.
         let total = t!("chan-members-count", count = channel.members);
@@ -10064,19 +10179,27 @@ impl ChannelView {
             };
         div()
             .flex_shrink_0()
-            .h(scaled(&theme, metrics::HEADER_HEIGHT))
+            .min_h(scaled(&theme, metrics::HEADER_HEIGHT))
             .px(scaled(&theme, metrics::GUTTER) - theme.space(2.))
             .flex()
             .items_center()
+            .when(!compact, |row| row.flex_wrap())
             .justify_between()
-            .gap(theme.space(2.))
+            .gap_x(theme.space(2.))
             .border_b(style::hairline())
             .border_color(theme.colors.border)
             .child(
                 crate::chrome::exclude_from_drag(div())
                     .flex()
                     .items_center()
+                    // Wrap the actions as a group before they crowd out the title.
+                    .flex_basis(scaled(
+                        &theme,
+                        if channel.person.is_some() { 310. } else { 184. },
+                    ))
+                    .flex_grow(1.)
                     .min_w_0()
+                    .overflow_hidden()
                     .gap(theme.space(1.))
                     .child(
                         Menu::new(&self.header_menu, t!("chan-menu"))
@@ -10112,7 +10235,7 @@ impl ChannelView {
                                                 }),
                                         )
                                     })
-                                    .child(channel.name.clone())
+                                    .child(div().min_w_0().truncate().child(channel.name.clone()))
                                     .children(person_tag)
                                     .child(
                                         lucide(LucideIcon::ChevronDown)
@@ -10124,7 +10247,12 @@ impl ChannelView {
                                 let theme = theme.clone();
                                 move |button| {
                                     style_button(
-                                        button.aria_label(t!("chan-menu")).px(theme.space(2.)),
+                                        button
+                                            .aria_label(t!("chan-menu"))
+                                            .px(theme.space(if compact { 0. } else { 2. }))
+                                            .when(compact, |b| {
+                                                b.min_w_0().max_w_full().flex_shrink(1.)
+                                            }),
                                         false,
                                         ButtonVariant::Ghost,
                                         ButtonSize::Sm,
@@ -10133,204 +10261,105 @@ impl ChannelView {
                                 }
                             }),
                     )
-                    .child(style::tipped(
-                        "channel.star.tip",
-                        favorite_label.clone(),
-                        Button::new("channel.star")
-                            .variant(ButtonVariant::Ghost)
-                            .size(ButtonSize::IconSm)
-                            .aria_label(favorite_label)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                let favorite = this.model.as_ref().is_some_and(|m| !m.favorite);
-                                this.set_favorite(favorite, cx);
-                                cx.emit(ChannelEvent::ToggleFavorite(favorite));
-                            }))
-                            .child(
-                                lucide(LucideIcon::Star)
-                                    .size(scaled(&theme, metrics::ICON_SMALL))
-                                    .text_color(if channel.favorite {
-                                        Palette::read(cx).away
-                                    } else {
-                                        muted
-                                    }),
-                            ),
-                    ))
-                    .children(
-                        channel
-                            .person
-                            .as_ref()
-                            .and_then(|person| person_details(person, cx)),
-                    )
-                    .children(
-                        channel
-                            .header
-                            .clone()
-                            .map(|text| self.header_text(&channel.id, text, muted, cx)),
-                    )
-                    // As in Mattermost: an empty header invites one, for
-                    // people who may set it.
-                    .when(
-                        channel.header.is_none()
-                            && !channel.archived
-                            && match channel.kind {
-                                ChannelKind::Public | ChannelKind::Private => channel.rights.edit,
-                                // Anyone in a group message may set its header.
-                                ChannelKind::Group { .. } => true,
-                                ChannelKind::Direct { .. } => false,
-                            },
-                        |row| {
-                            row.child(
-                                Button::new("channel.add-header")
-                                    .variant(ButtonVariant::Ghost)
-                                    .size(ButtonSize::Sm)
-                                    .min_w_0()
-                                    .flex_shrink(1.)
-                                    .overflow_hidden()
-                                    .aria_label(t!("chan-add-header"))
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.edit_channel(ChannelField::Header, window, cx)
-                                    }))
-                                    // Pencil and words, right to left and
-                                    // wrapping in a one-line box: when the
-                                    // words don't fit they wrap out of
-                                    // sight and the pencil stays, rather
-                                    // than truncating to a lone "…".
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .flex_row_reverse()
-                                            .flex_wrap()
-                                            .justify_end()
-                                            .items_center()
-                                            .gap(theme.space(1.))
-                                            .min_w_0()
-                                            .h(scaled(&theme, metrics::ICON_SMALL + 6.))
-                                            .overflow_hidden()
-                                            .type_style(style::UI, &theme)
-                                            .text_color(muted)
-                                            .child(
-                                                lucide(LucideIcon::Pencil)
-                                                    .flex_shrink_0()
-                                                    .size(scaled(&theme, metrics::ICON_SMALL))
-                                                    .text_color(muted),
-                                            )
-                                            .child(
-                                                div()
-                                                    .flex_shrink_0()
-                                                    .whitespace_nowrap()
-                                                    .child(t!("chan-add-header")),
-                                            ),
-                                    ),
-                            )
-                        },
-                    ),
+                    .when(!compact, |row| {
+                        row.child(style::tipped(
+                            "channel.star.tip",
+                            favorite_label.clone(),
+                            Button::new("channel.star")
+                                .variant(ButtonVariant::Ghost)
+                                .size(ButtonSize::IconSm)
+                                .aria_label(favorite_label)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    let favorite = this.model.as_ref().is_some_and(|m| !m.favorite);
+                                    this.set_favorite(favorite, cx);
+                                    cx.emit(ChannelEvent::ToggleFavorite(favorite));
+                                }))
+                                .child(
+                                    lucide(LucideIcon::Star)
+                                        .size(scaled(&theme, metrics::ICON_SMALL))
+                                        .text_color(if channel.favorite {
+                                            Palette::read(cx).away
+                                        } else {
+                                            muted
+                                        }),
+                                ),
+                        ))
+                        .children(
+                            channel
+                                .person
+                                .as_ref()
+                                .and_then(|person| person_details(person, cx)),
+                        )
+                        .children(
+                            channel
+                                .header
+                                .clone()
+                                .map(|text| self.header_text(&channel.id, text, muted, cx)),
+                        )
+                    }),
             )
             .child(
                 crate::chrome::exclude_from_drag(div())
                     .flex()
                     .items_center()
-                    .flex_shrink_0()
-                    .gap(theme.space(0.5))
+                    .flex_none()
+                    .gap(theme.space(1.))
                     .when(
-                        self.apps.channel_id == channel.id && !self.apps.channel_header.is_empty(),
+                        channel.guests > 0 && !matches!(channel.kind, ChannelKind::Direct { .. }),
                         |row| {
-                            row.child(style::tipped(
-                                "channel.apps.tip",
-                                t!("chan-apps"),
-                                Menu::new(&self.apps_menu, t!("chan-apps"))
-                                    .trigger(icon(LucideIcon::Blocks))
-                                    .trigger_style_with({
-                                        let theme = theme.clone();
-                                        move |button| {
-                                            style_button(
-                                                button.aria_label(t!("chan-apps")),
-                                                false,
-                                                ButtonVariant::Ghost,
-                                                ButtonSize::IconSm,
-                                                &theme,
-                                            )
-                                        }
-                                    }),
-                            ))
+                            row.child(
+                                Button::new("channel.guests")
+                                    .variant(ButtonVariant::Ghost)
+                                    .size(ButtonSize::Sm)
+                                    .aria_label(members_label.clone())
+                                    .px(theme.space(1.))
+                                    .type_style(style::META, &theme)
+                                    .text_color(muted)
+                                    .child(members.clone())
+                                    .on_click(
+                                        cx.listener(|_, _, _, cx| cx.emit(ChannelEvent::OpenInfo)),
+                                    ),
+                            )
                         },
                     )
-                    .child(style::tipped(
-                        "channel.members.tip",
-                        actions::tooltip_text(&members_label, "Channel info"),
-                        count(
-                            "channel.members",
-                            members_label,
-                            LucideIcon::Users,
-                            members,
-                            None,
-                        )
-                        .on_click(cx.listener(|_, _, _, cx| cx.emit(ChannelEvent::OpenInfo))),
-                    ))
-                    .child(style::tipped(
-                        "channel.pinned.tip",
-                        t!("chan-pinned-tip"),
-                        count(
-                            "channel.pinned",
-                            t!("chan-pinned-count", count = channel.pinned).to_string(),
-                            LucideIcon::Pin,
-                            channel.pinned.to_string(),
-                            Some(crate::chrome::Panel::Pinned),
-                        )
-                        .on_click(cx.listener(|_, _, _, cx| cx.emit(ChannelEvent::OpenPinned))),
-                    ))
-                    // Channel files, as Mattermost's header has them.
-                    .child(style::tipped(
-                        "channel.files.tip",
-                        t!("chan-files-tip"),
-                        if open == Some(crate::chrome::Panel::Files) {
-                            pressed_colors(
-                                Button::new("channel.files")
-                                    .variant(ButtonVariant::Ghost)
-                                    .size(ButtonSize::IconSm)
-                                    .aria_label(t!("chan-files-tip")),
-                                LucideIcon::FileText,
-                            )
-                        } else {
-                            action("channel.files", t!("chan-files-tip"), LucideIcon::FileText)
-                        }
-                        .on_click(cx.listener(|_, _, _, cx| cx.emit(ChannelEvent::OpenFiles))),
-                    ))
-                    .child(style::tipped(
-                        "channel.info.tip",
-                        actions::tooltip_text(&t!("chan-info"), "Channel info"),
-                        if open == Some(crate::chrome::Panel::Info) {
-                            pressed_colors(
-                                Button::new("channel.info")
-                                    .variant(ButtonVariant::Ghost)
-                                    .size(ButtonSize::IconSm)
-                                    .aria_label(t!("chan-info")),
-                                LucideIcon::Info,
-                            )
-                        } else {
-                            action("channel.info", t!("chan-info"), LucideIcon::Info)
-                        }
-                        .on_click(cx.listener(|_, _, _, cx| cx.emit(ChannelEvent::OpenInfo))),
-                    ))
-                    .when(self.split_controls, |row| {
+                    .when(self.chrome.folded_split, |row| {
                         row.child(style::tipped(
-                            "channel.swap-panes.tip",
-                            actions::tooltip_text(&t!("chan-swap-panes"), "Swap panes"),
+                            "channel.other-pane.tip",
+                            t!("keymap-focus-other-pane"),
                             action(
-                                "channel.swap-panes",
-                                t!("chan-swap-panes"),
-                                LucideIcon::ArrowLeftRight,
+                                "channel.other-pane",
+                                t!("keymap-focus-other-pane"),
+                                LucideIcon::Columns2,
                             )
-                            .on_click(cx.listener(|_, _, _, cx| cx.emit(ChannelEvent::SwapPanes))),
+                            .on_click(|_, window, cx| {
+                                window.dispatch_action(Box::new(actions::FocusOtherPane), cx)
+                            }),
                         ))
-                        .child(style::tipped(
-                            "channel.close-pane.tip",
-                            actions::tooltip_text(&t!("chan-close-pane"), "Close pane"),
-                            action("channel.close-pane", t!("chan-close-pane"), LucideIcon::X)
-                                .on_click(
-                                    cx.listener(|_, _, _, cx| cx.emit(ChannelEvent::ClosePane)),
-                                ),
+                    })
+                    .when(!compact, |row| {
+                        row.child(style::tipped(
+                            "channel.info.tip",
+                            actions::tooltip_text(&t!("chan-info"), "Channel info"),
+                            if open == Some(crate::chrome::Panel::Info) {
+                                pressed_colors(
+                                    Button::new("channel.info")
+                                        .variant(ButtonVariant::Ghost)
+                                        .size(ButtonSize::IconSm)
+                                        .aria_label(t!("chan-info")),
+                                    LucideIcon::Info,
+                                )
+                            } else {
+                                action("channel.info", t!("chan-info"), LucideIcon::Info)
+                            }
+                            .on_click(cx.listener(|_, _, _, cx| cx.emit(ChannelEvent::OpenInfo))),
                         ))
-                    }),
+                    })
+                    .child(style::tipped(
+                        "channel.more.tip",
+                        t!("chan-actions"),
+                        action("channel.more", t!("chan-actions"), LucideIcon::Ellipsis)
+                            .on_click(cx.listener(Self::channel_actions)),
+                    )),
             )
     }
 
@@ -10769,7 +10798,18 @@ impl ChannelView {
             picking,
             density,
             spotlight,
-        ): (bool, bool, usize, bool, f32, bool, MessageDensity, bool),
+            compact,
+        ): (
+            bool,
+            bool,
+            usize,
+            bool,
+            f32,
+            bool,
+            MessageDensity,
+            bool,
+            bool,
+        ),
         menus: &crate::interactive::Menus,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
@@ -10865,7 +10905,7 @@ impl ChannelView {
         .px(scaled(&theme, metrics::GUTTER));
         if let Some(summary) = &post.replies {
             // Under the reactions, as in Mattermost.
-            row = row.footer(Self::reply_footer(&id, summary, cx));
+            row = row.footer(Self::reply_footer(&id, summary, compact, cx));
         }
         // Right-click selects the row and opens the same actions as the
         // toolbar's "More" button, plus reply and react (PLAN §4.2). It
@@ -11191,6 +11231,7 @@ impl ChannelView {
     fn reply_footer(
         id: &SharedString,
         summary: &ReplySummary,
+        compact: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
@@ -11229,7 +11270,9 @@ impl ChannelView {
             .py(theme.space(1.))
             .rounded(theme.radius.md)
             .w_auto()
+            .max_w_full()
             .flex()
+            .flex_wrap()
             .items_center()
             .gap(theme.space(2.))
             .cursor_pointer()
@@ -11266,18 +11309,22 @@ impl ChannelView {
                         .bg(theme.colors.primary),
                 )
             })
-            .child(
-                div()
-                    .type_style(style::META, &theme)
-                    .text_color(theme.colors.muted_foreground)
-                    .child(t!(
-                        "chan-last-reply",
-                        // "Last reply last week", as Mattermost says it.
-                        when = crate::threads::ago(summary.last_at, &crate::clock::now())
-                            .unwrap_or_else(|| summary.last_reply_label(ClockFormat::current(cx)))
-                            .to_string()
-                    )),
-            )
+            .when(!compact, |row| {
+                row.child(
+                    div()
+                        .type_style(style::META, &theme)
+                        .text_color(theme.colors.muted_foreground)
+                        .child(t!(
+                            "chan-last-reply",
+                            // "Last reply last week", as Mattermost says it.
+                            when = crate::threads::ago(summary.last_at, &crate::clock::now())
+                                .unwrap_or_else(
+                                    || summary.last_reply_label(ClockFormat::current(cx))
+                                )
+                                .to_string()
+                        )),
+                )
+            })
             .child(
                 Button::new(gpui_kit::ElementId::Name(
                     format!("post.{id}.thread.follow").into(),
@@ -11348,8 +11395,8 @@ impl ChannelView {
         let view = cx.entity();
         let centered = centered_width(cx);
         // A narrow column keeps the line to one row: no names (#1881).
-        let names = !matches!(self.list_width.get(), width if width > 0. && width < 640.);
-        let new_messages = new_messages_label(&channel, self.history.at_end, names, cx);
+        let compact = self.compact(&theme);
+        let new_messages = new_messages_label(&channel, self.history.at_end, !compact, cx);
         MessageList::new("channel.transcript", &self.list, move |index, _, cx| {
             centered_row(
                 centered,
@@ -11461,6 +11508,7 @@ impl ChannelView {
                                     this.spotlight
                                         .as_ref()
                                         .is_some_and(|(id, _)| *id == post.author_id),
+                                    compact,
                                 ),
                                 &this.action_menus,
                                 cx,
@@ -11796,19 +11844,10 @@ impl ChannelView {
 
     fn composer(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
-        let tool = |id: &'static str, label: SharedString, glyph: LucideIcon| {
-            Button::new(id)
-                .variant(ButtonVariant::Ghost)
-                .size(ButtonSize::IconSm)
-                .aria_label(label)
-                .child(
-                    lucide(glyph)
-                        .size(scaled(&theme, metrics::ICON))
-                        .text_color(theme.colors.muted_foreground),
-                )
-        };
+        let tool = |id, label, glyph| format_bar::tool(id, label, glyph, &theme);
+        let compact = self.compact(&theme);
         let send_on = SettingsStore::global(cx).read(cx).get().send_on;
-        let format_bar = SettingsStore::global(cx).read(cx).get().format_bar;
+
         let max = self.max_post_size();
         let over = self.draft_len > max;
         // The counter appears in the last tenth and stays while over. A
@@ -11841,45 +11880,20 @@ impl ChannelView {
                 .label(t!("chan-send-as-file"))
                 .on_click(cx.listener(|this, _, window, cx| this.draft_to_file(window, cx)))
         });
-        let picker = self.picker.clone();
-        let gifs = self.gifs.clone();
-        // A reaction picked from the keyboard opens here too; reactions
-        // have no GIFs.
-        let reacting = self.picker_target.is_some();
-        let picker_open = self.picker_open;
-        let picker_at = self.picker_at;
-        let emoji_tool = tool(
-            "composer.emoji",
-            t!("chan-emoji"),
-            LucideIcon::FaceSlightlySmiling,
-        );
-        // The web app drops the picker with EnableEmojiPicker; GIFs share it.
-        let show_emoji = {
-            let features = crate::priority::Features::read(cx);
-            !features.no_emoji_picker || features.gifs
-        };
-        let emoji_popover = popover("composer.emoji.popover")
-            .open(picker_open && picker_at.is_none())
-            .offset(px(6.))
-            .trigger_with(move |_, _, _| {
-                style::tipped_when(
-                    !picker_open,
-                    "composer.emoji.tip",
-                    actions::tooltip_text(&t!("chan-emoji"), "Emoji picker"),
-                    emoji_tool,
-                )
-                .into_any_element()
-            })
-            .on_open_change(cx.listener(|this, open: &bool, window, cx| {
+        let emoji = crate::channel::composer_emoji(
+            &self.picker,
+            &self.gifs,
+            self.picker_target.is_some(),
+            self.picker_open && self.picker_at.is_none(),
+            cx.listener(|this, open: &bool, window, cx| {
                 if *open {
                     this.open_picker(None, cx);
                 } else {
                     this.close_picker(window, cx);
                 }
-            }))
-            .content(move |_, window, cx| {
-                composer_emoji_popup(&picker, &gifs, reacting, window, cx)
-            });
+            }),
+            cx,
+        );
         let link_preview = self.link.preview(
             "composer.link-preview",
             cx,
@@ -11961,8 +11975,18 @@ impl ChannelView {
             .children(self.burn_tag(cx))
             .children(link_preview)
             .children(tray)
-            .children(self.format_bar(cx))
-            .children(self.preview_box(cx))
+            .children(format_bar::format_row(
+                &self.composer,
+                &self.heading_menu,
+                cx,
+            ))
+            .children(format_bar::preview_box(
+                "composer.preview",
+                self.composer_cap,
+                self.previewing,
+                &self.composer,
+                cx,
+            ))
             .children(crate::slash::error_line(
                 "composer.command-error",
                 self.slash.error(),
@@ -11976,6 +12000,125 @@ impl ChannelView {
                         .get(model.id.as_ref())
                         .and_then(|name| crate::sidebar::ColorTag::from_name(name))
                 });
+                let editor = Composer::new(&self.composer)
+                    .max_height(self.composer_cap)
+                    .rounded(theme.radius.lg);
+                let send = style::tipped(
+                    "composer.send.tip",
+                    actions::send_tooltip(&t!("chan-send"), send_on),
+                    Button::new("composer.send")
+                        .variant(ButtonVariant::Default)
+                        .size(if compact {
+                            ButtonSize::Icon
+                        } else {
+                            ButtonSize::IconSm
+                        })
+                        .when(compact, |b| b.rounded_full())
+                        .aria_label(t!("chan-send"))
+                        .disabled(!self.can_send())
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            let text = this.composer.read(cx).value(cx);
+                            this.send(text, window, cx)
+                        }))
+                        .child(if self.tray.is_queued() {
+                            Spinner::new("composer.send.spinner")
+                                .color(theme.colors.primary_foreground)
+                                .into_any_element()
+                        } else {
+                            lucide(LucideIcon::SendHorizontal)
+                                .size(scaled(&theme, metrics::ICON))
+                                .text_color(theme.colors.primary_foreground)
+                                .into_any_element()
+                        }),
+                )
+                // Right-click: send and remind me if no reply (#1601).
+                .on_mouse_down(
+                    gpui_kit::MouseButton::Right,
+                    cx.listener(|this, event: &gpui_kit::MouseDownEvent, window, cx| {
+                        if !this.can_send() || this.draft_len == 0 || this.burn {
+                            return;
+                        }
+                        let mut items = this.send_and_remind_items(true, cx);
+                        items.push(MenuItem::separator());
+                        items.extend(this.also_send_item(cx));
+                        items.extend(this.send_online_item(cx));
+                        items.extend(this.set_aside_item(cx));
+                        this.open_menu(items, event.position, window, cx);
+                    }),
+                );
+                let tools = (!compact || self.more_tools).then(|| {
+                    let row = format_bar::toolbar(
+                        compact,
+                        self.previewing,
+                        cx.listener(|this, _, window, cx| this.choose_files(window, cx)),
+                        cx,
+                    );
+                    row.children(self.saved_replies_button(cx))
+                        .when(!compact, |row| {
+                            row.child(style::tipped(
+                                "composer.more.tip",
+                                t!("chan-writing-tools"),
+                                tool(
+                                    "composer.more",
+                                    t!("chan-writing-tools"),
+                                    LucideIcon::Ellipsis,
+                                )
+                                .variant(if self.more_tools {
+                                    ButtonVariant::Secondary
+                                } else {
+                                    ButtonVariant::Ghost
+                                })
+                                .on_click(cx.listener(
+                                    |this, _, _, cx| {
+                                        this.more_tools = !this.more_tools;
+                                        cx.notify();
+                                    },
+                                )),
+                            ))
+                        })
+                        .when(compact || self.more_tools, |row| {
+                            row.child(style::tipped(
+                                "composer.mention.tip",
+                                t!("chan-mention"),
+                                tool("composer.mention", t!("chan-mention"), LucideIcon::AtSign)
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.composer.update(cx, |composer, cx| {
+                                            composer.insert("@", window, cx);
+                                            composer.focus(window, cx);
+                                        })
+                                    })),
+                            ))
+                            .children(self.priority_button(cx))
+                            .children(self.burn_button(cx))
+                        })
+                });
+                let field = if compact {
+                    div()
+                        .flex()
+                        .flex_col()
+                        .children(as_file)
+                        .children(counter)
+                        .child(format_bar::compact_editor(
+                            editor,
+                            tools.map(|t| t.children(self.schedule_button(cx))),
+                            cx.listener(|this, _, _, cx| {
+                                this.more_tools = !this.more_tools;
+                                cx.notify();
+                            }),
+                            emoji,
+                            send,
+                            &theme,
+                        ))
+                        .into_any_element()
+                } else {
+                    editor
+                        .children(
+                            tools.map(|t| t.children(emoji).children(as_file).children(counter)),
+                        )
+                        .children(self.schedule_button(cx))
+                        .child(send)
+                        .into_any_element()
+                };
                 div()
                     .flex()
                     .gap(theme.space(1.5))
@@ -11989,173 +12132,7 @@ impl ChannelView {
                                 .debug_selector(|| "composer.color-tag".into()),
                         )
                     })
-                    .child(
-                        div().flex_1().min_w_0().child(
-                            Composer::new(&self.composer)
-                                .max_height(self.composer_cap)
-                                .rounded(theme.radius.lg)
-                                .when(
-                                    !crate::priority::Features::read(cx).no_attachments,
-                                    |composer| {
-                                        composer.child(style::tipped(
-                                            "composer.attach.tip",
-                                            actions::tooltip_text(
-                                                &t!("chan-attach"),
-                                                "Upload files",
-                                            ),
-                                            tool(
-                                                "composer.attach",
-                                                t!("chan-attach"),
-                                                LucideIcon::Plus,
-                                            )
-                                            .on_click(
-                                                |_, window, cx| {
-                                                    window
-                                                        .dispatch_action(Box::new(UploadFiles), cx)
-                                                },
-                                            ),
-                                        ))
-                                    },
-                                )
-                                .child(style::tipped(
-                                    "composer.bold.tip",
-                                    actions::tooltip_text(&t!("chan-bold"), "Bold"),
-                                    tool("composer.bold", t!("chan-bold"), LucideIcon::LetterB)
-                                        .on_click(cx.listener(|this, _, window, cx| {
-                                            this.wrap("**", "**", window, cx)
-                                        })),
-                                ))
-                                .child(style::tipped(
-                                    "composer.italic.tip",
-                                    actions::tooltip_text(&t!("chan-italic"), "Italic"),
-                                    tool("composer.italic", t!("chan-italic"), LucideIcon::Italic)
-                                        .on_click(cx.listener(|this, _, window, cx| {
-                                            this.wrap("_", "_", window, cx)
-                                        })),
-                                ))
-                                .child(style::tipped(
-                                    "composer.code.tip",
-                                    actions::tooltip_text(&t!("chan-code"), "Inline code"),
-                                    tool("composer.code", t!("chan-code"), LucideIcon::Code)
-                                        .on_click(cx.listener(|this, _, window, cx| {
-                                            this.wrap("`", "`", window, cx)
-                                        })),
-                                ))
-                                .child(style::tipped(
-                                    "composer.formatting.tip",
-                                    actions::tooltip_text(
-                                        &if format_bar {
-                                            t!("chan-hide-formatting")
-                                        } else {
-                                            t!("chan-show-formatting")
-                                        },
-                                        "Formatting bar",
-                                    ),
-                                    tool(
-                                        "composer.formatting",
-                                        if format_bar {
-                                            t!("chan-hide-formatting")
-                                        } else {
-                                            t!("chan-show-formatting")
-                                        },
-                                        LucideIcon::Type,
-                                    )
-                                    .variant(if format_bar {
-                                        ButtonVariant::Secondary
-                                    } else {
-                                        ButtonVariant::Ghost
-                                    })
-                                    .on_click(|_, _, cx| format_bar::toggle_format_bar(cx)),
-                                ))
-                                .child(style::tipped(
-                                    "composer.preview.tip",
-                                    actions::tooltip_text(&t!("chan-preview"), "Preview message"),
-                                    tool("composer.preview", t!("chan-preview"), LucideIcon::Eye)
-                                        .variant(if self.previewing {
-                                            ButtonVariant::Secondary
-                                        } else {
-                                            ButtonVariant::Ghost
-                                        })
-                                        .on_click(|_, window, cx| {
-                                            window.dispatch_action(
-                                                Box::new(actions::TogglePreview),
-                                                cx,
-                                            )
-                                        }),
-                                ))
-                                .when(show_emoji, |row| row.child(emoji_popover))
-                                .child(style::tipped(
-                                    "composer.mention.tip",
-                                    t!("chan-mention"),
-                                    tool(
-                                        "composer.mention",
-                                        t!("chan-mention"),
-                                        LucideIcon::AtSign,
-                                    )
-                                    .on_click(cx.listener(
-                                        |this, _, window, cx| {
-                                            this.composer.update(cx, |composer, cx| {
-                                                composer.insert("@", window, cx);
-                                                composer.focus(window, cx);
-                                            })
-                                        },
-                                    )),
-                                ))
-                                .children(self.saved_replies_button(cx))
-                                .children(self.priority_button(cx))
-                                .children(self.burn_button(cx))
-                                .child(div().flex_1())
-                                .children(as_file)
-                                .children(counter)
-                                .children(self.schedule_button(cx))
-                                .child(
-                                    style::tipped(
-                                        "composer.send.tip",
-                                        actions::send_tooltip(&t!("chan-send"), send_on),
-                                        Button::new("composer.send")
-                                            .variant(ButtonVariant::Default)
-                                            .size(ButtonSize::IconSm)
-                                            .aria_label(t!("chan-send"))
-                                            .disabled(!self.can_send())
-                                            .on_click(cx.listener(|this, _, window, cx| {
-                                                let text = this.composer.read(cx).value(cx);
-                                                this.send(text, window, cx)
-                                            }))
-                                            .child(if self.tray.is_queued() {
-                                                Spinner::new("composer.send.spinner")
-                                                    .color(theme.colors.primary_foreground)
-                                                    .into_any_element()
-                                            } else {
-                                                lucide(LucideIcon::SendHorizontal)
-                                                    .size(scaled(&theme, metrics::ICON))
-                                                    .text_color(theme.colors.primary_foreground)
-                                                    .into_any_element()
-                                            }),
-                                    )
-                                    // Right-click: send and remind me if no reply (#1601).
-                                    .on_mouse_down(
-                                        gpui_kit::MouseButton::Right,
-                                        cx.listener(
-                                            |this, event: &gpui_kit::MouseDownEvent, window, cx| {
-                                                if !this.can_send()
-                                                    || this.draft_len == 0
-                                                    || this.burn
-                                                {
-                                                    return;
-                                                }
-                                                let mut items =
-                                                    this.send_and_remind_items(true, cx);
-                                                items.push(MenuItem::separator());
-                                                items.extend(this.also_send_item(cx));
-                                                items.extend(this.send_online_item(cx));
-                                                items.extend(this.set_aside_item(cx));
-                                                this.open_menu(items, event.position, window, cx);
-                                            },
-                                        ),
-                                    ),
-                                ),
-                        ),
-                    )
+                    .child(div().flex_1().min_w_0().child(field))
             })
     }
 
@@ -12342,7 +12319,7 @@ fn empty_text(connected: bool) -> (SharedString, SharedString) {
 
 impl Render for ChannelView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.composer_cap = style::composer_cap(window);
+        self.composer_cap = style::composer_cap(window, self.previewing);
         self.watch_relative_times(cx);
         let theme = UiTheme::read(cx).clone();
         let root = div()
@@ -12401,18 +12378,29 @@ impl Render for ChannelView {
             crate::attachments::preview_drop(),
             cx,
         );
+        let compact = self.compact(UiTheme::read(cx));
+        let width = self.list_width.clone();
+        let view = cx.entity().downgrade();
         root.relative()
+            .on_prepaint(move |bounds, _, cx| {
+                let painted = f32::from(bounds.size.width);
+                if (width.get() - painted).abs() >= 1. {
+                    width.set(painted);
+                    view.update(cx, |_, cx| cx.notify()).ok();
+                }
+            })
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
                 this.add_paths(paths.paths().iter().cloned(), cx)
             }))
             .child({
-                let header = self.header(&channel, cx);
-                crate::chrome::frame("channel.header", self.chrome, header, window, cx)
+                let header = self.header(&channel, compact, cx);
+                crate::chrome::conversation_frame(self.chrome, header, compact, window, cx)
             })
             .children(Self::banner(&channel, cx))
-            .when(self.bookmarks.read(cx).shows(&channel.id), |view| {
-                view.child(self.bookmarks.clone())
-            })
+            .when(
+                (!compact || self.bookmarks_open) && self.bookmarks.read(cx).shows(&channel.id),
+                |view| view.child(self.bookmarks.clone()),
+            )
             .children(self.find_bar(cx))
             .children(self.spotlight_bar(cx))
             .child(div().flex_1().min_h_0().child(body))
@@ -12686,19 +12674,10 @@ impl ChannelView {
             {
                 self.jumped_from = None;
             }
-            let width = self.list_width.clone();
             let transcript_bounds = self.transcript_bounds.clone();
-            let view = cx.entity().downgrade();
             div()
                 .size_full()
-                .on_prepaint(move |bounds, _, cx| {
-                    transcript_bounds.set(bounds);
-                    let painted = f32::from(bounds.size.width);
-                    if (width.get() - painted).abs() >= 1. {
-                        width.set(painted);
-                        view.update(cx, |_, cx| cx.notify()).ok();
-                    }
-                })
+                .on_prepaint(move |bounds, _, _| transcript_bounds.set(bounds))
                 .relative()
                 .child(self.transcript(&channel, cx))
                 .when_some(self.floating_day(cx), |list, day| list.child(day))
@@ -12769,6 +12748,47 @@ fn person_details(person: &crate::profile::UserProfile, cx: &App) -> Option<gpui
                 // running under the buttons on the right.
                 last_online.map(|label| div().min_w_0().truncate().child(label)),
             ),
+    )
+}
+
+/// Reactions share this picker but never offer GIFs.
+pub(crate) fn composer_emoji<F: Fn(&bool, &mut Window, &mut App) + 'static>(
+    picker: &Entity<EmojiPickerState>,
+    gifs: &Entity<crate::gifs::ComposerGifs>,
+    reacting: bool,
+    open: bool,
+    change: F,
+    cx: &App,
+) -> Option<impl IntoElement + use<F>> {
+    let features = crate::priority::Features::read(cx);
+    if features.no_emoji_picker && !features.gifs {
+        return None;
+    }
+    let picker = picker.clone();
+    let gifs = gifs.clone();
+    let button = format_bar::tool(
+        "composer.emoji",
+        t!("chan-emoji"),
+        LucideIcon::FaceSlightlySmiling,
+        UiTheme::read(cx),
+    );
+    Some(
+        popover("composer.emoji.popover")
+            .open(open)
+            .offset(px(6.))
+            .trigger_with(move |_, _, _| {
+                style::tipped_when(
+                    !open,
+                    "composer.emoji.tip",
+                    actions::tooltip_text(&t!("chan-emoji"), "Emoji picker"),
+                    button,
+                )
+                .into_any_element()
+            })
+            .on_open_change(change)
+            .content(move |_, window, cx| {
+                composer_emoji_popup(&picker, &gifs, reacting, window, cx)
+            }),
     )
 }
 

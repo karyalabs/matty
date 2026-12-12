@@ -1250,6 +1250,7 @@ pub struct RightPaneView {
     remind_send: Option<i64>,
     /// Whether the reply's preview shows above its composer (#906).
     previewing: bool,
+    more_tools: bool,
     /// Which thread's draft the composer holds, and what was saved of it.
     draft: crate::composer_draft::ComposerDraft,
     _draft_task: Option<gpui_kit::Task<()>>,
@@ -1323,6 +1324,7 @@ pub struct RightPaneView {
     search_channel: Option<SharedString>,
     /// Keep only loaded results with files, or with web links (#1750).
     search_with: SearchWith,
+    filters_open: bool,
     /// Which kinds of file the Files lists show (#1006).
     file_kind: Entity<crate::ui::select::SelectState>,
     /// Files lists show only this person's files (#1790), chosen from a
@@ -2354,6 +2356,7 @@ impl RightPaneView {
             remind_next: None,
             remind_send: None,
             previewing: false,
+            more_tools: false,
             draft: Default::default(),
             _draft_task: None,
             window: window.window_handle(),
@@ -2386,6 +2389,7 @@ impl RightPaneView {
             search_files_tab: false,
             search_channel: None,
             search_with: SearchWith::default(),
+            filters_open: false,
             file_kind,
             file_author: None,
             mention_date,
@@ -3813,6 +3817,7 @@ impl RightPaneView {
             self.search_files_tab = false;
             self.search_channel = None;
             self.search_with = SearchWith::default();
+            self.filters_open = false;
         } else if model.results.is_empty() && !model.files.is_empty() {
             self.search_files_tab = true;
         }
@@ -6650,7 +6655,8 @@ impl RightPaneView {
         let send_on = SettingsStore::global(cx).read(cx).get().send_on;
         let send = Button::new("right-pane.send")
             .variant(ButtonVariant::Default)
-            .size(ButtonSize::IconSm)
+            .size(ButtonSize::Icon)
+            .rounded_full()
             .aria_label(t!("pane-reply"))
             .disabled(self.tray.gate(self.draft_len > 0) != SendGate::Now)
             .on_click(cx.listener(|this, _, window, cx| {
@@ -6682,77 +6688,20 @@ impl RightPaneView {
             crate::attachments::preview_drop(),
             cx,
         );
-        let tool = |id: &'static str, label: SharedString, glyph: LucideIcon| {
-            Button::new(id)
-                .variant(ButtonVariant::Ghost)
-                .size(ButtonSize::IconSm)
-                .aria_label(label)
-                .child(
-                    lucide(glyph)
-                        .size(scaled(&theme, metrics::ICON))
-                        .text_color(theme.colors.muted_foreground),
-                )
-        };
-        // The full picker, for the reply or a reaction, as in the channel
-        // (#679).
-        let picker = self.picker.clone();
-        let gifs = self.gifs.clone();
-        let reacting = self.picker_target.is_some();
-        let picker_open = self.picker_open;
-        let picker_at = self.picker_at;
-        let emoji_tool = tool(
-            "right-pane.emoji",
-            t!("pane-emoji"),
-            LucideIcon::FaceSlightlySmiling,
-        );
-        // The web app drops the picker with EnableEmojiPicker; GIFs share it.
-        let show_emoji = {
-            let features = crate::priority::Features::read(cx);
-            !features.no_emoji_picker || features.gifs
-        };
-        let emoji_popover = popover("right-pane.emoji.popover")
-            .open(picker_open && picker_at.is_none())
-            .offset(px(6.))
-            .trigger_with(move |_, _, _| {
-                style::tipped_when(
-                    !picker_open,
-                    "right-pane.emoji.tip",
-                    actions::tooltip_text(&t!("pane-emoji"), "Emoji picker"),
-                    emoji_tool,
-                )
-                .into_any_element()
-            })
-            .on_open_change(cx.listener(|this, open: &bool, window, cx| {
+        let emoji = crate::channel::composer_emoji(
+            &self.picker,
+            &self.gifs,
+            self.picker_target.is_some(),
+            self.picker_open && self.picker_at.is_none(),
+            cx.listener(|this, open: &bool, window, cx| {
                 if *open {
                     this.open_picker(None, cx);
                 } else {
                     this.close_picker(window, cx);
                 }
-            }))
-            .content(move |_, window, cx| {
-                crate::channel::composer_emoji_popup(&picker, &gifs, reacting, window, cx)
-            });
-        let format_bar = SettingsStore::global(cx).read(cx).get().format_bar;
-        let format_tool =
-            |id: &'static str,
-             label: SharedString,
-             action: &'static str,
-             glyph: LucideIcon,
-             (before, after): (&'static str, &'static str)| {
-                let composer = self.composer.clone();
-                style::tipped(
-                    SharedString::from(format!("{id}.tip")),
-                    actions::tooltip_text(&label, action),
-                    tool(id, label, glyph).on_click(move |_, window, cx| {
-                        composer.update(cx, |composer, cx| {
-                            crate::channel::format_bar::toggle_format(
-                                composer, before, after, window, cx,
-                            );
-                            composer.focus(window, cx);
-                        })
-                    }),
-                )
-            };
+            }),
+            cx,
+        );
         div()
             .size_full()
             .relative()
@@ -6837,6 +6786,7 @@ impl RightPaneView {
                         ))
                         .children(crate::channel::format_bar::preview_box(
                             "right-pane.preview",
+                            self.composer_cap,
                             self.previewing,
                             &self.composer,
                             cx,
@@ -6846,124 +6796,47 @@ impl RightPaneView {
                             self.slash.error(),
                             cx,
                         ))
-                        .child(
+                        .child(crate::channel::format_bar::compact_editor(
                             Composer::new(&self.composer)
                                 .max_height(self.composer_cap)
-                                .rounded(theme.radius.lg)
-                                .when(
-                                    !crate::priority::Features::read(cx).no_attachments,
-                                    |composer| {
-                                        composer.child(style::tipped(
-                                            "right-pane.attach.tip",
-                                            actions::tooltip_text(
-                                                &t!("pane-attach"),
-                                                "Upload files", // i18n-ignore: the shortcut table's action name
-                                            ),
-                                            tool(
-                                                "right-pane.attach",
-                                                t!("pane-attach"),
-                                                LucideIcon::Plus,
-                                            )
-                                            .on_click(
-                                                cx.listener(|this, _, window, cx| {
-                                                    this.choose_files(window, cx)
-                                                }),
-                                            ),
-                                        ))
-                                    },
-                                )
-                                // The channel composer's formats, so a reply
-                                // writes the same way (#683).
-                                .child(format_tool(
-                                    "right-pane.bold",
-                                    t!("chan-bold"),
-                                    "Bold", // i18n-ignore: the shortcut table's action name
-                                    LucideIcon::LetterB,
-                                    ("**", "**"),
-                                ))
-                                .child(format_tool(
-                                    "right-pane.italic",
-                                    t!("chan-italic"),
-                                    "Italic", // i18n-ignore: the shortcut table's action name
-                                    LucideIcon::Italic,
-                                    ("_", "_"),
-                                ))
-                                .child(format_tool(
-                                    "right-pane.code",
-                                    t!("chan-code"),
-                                    "Inline code", // i18n-ignore: the shortcut table's action name
-                                    LucideIcon::Code,
-                                    ("`", "`"),
-                                ))
-                                .child(style::tipped(
-                                    "right-pane.formatting.tip",
-                                    actions::tooltip_text(
-                                        &if format_bar {
-                                            t!("chan-hide-formatting")
-                                        } else {
-                                            t!("chan-show-formatting")
-                                        },
-                                        "Formatting bar", // i18n-ignore: the shortcut table's action name
-                                    ),
-                                    tool(
-                                        "right-pane.formatting",
-                                        if format_bar {
-                                            t!("chan-hide-formatting")
-                                        } else {
-                                            t!("chan-show-formatting")
-                                        },
-                                        LucideIcon::Type,
-                                    )
-                                    .variant(if format_bar {
-                                        ButtonVariant::Secondary
-                                    } else {
-                                        ButtonVariant::Ghost
-                                    })
-                                    .on_click(|_, _, cx| {
-                                        crate::channel::format_bar::toggle_format_bar(cx)
+                                .rounded(theme.radius.lg),
+                            self.more_tools.then(|| {
+                                crate::channel::format_bar::toolbar(
+                                    true,
+                                    self.previewing,
+                                    cx.listener(|this, _, window, cx| {
+                                        this.choose_files(window, cx)
                                     }),
-                                ))
-                                .child(style::tipped(
-                                    "right-pane.preview.tip",
-                                    actions::tooltip_text(&t!("chan-preview"), "Preview message"),
-                                    tool("right-pane.preview", t!("chan-preview"), LucideIcon::Eye)
-                                        .variant(if self.previewing {
-                                            ButtonVariant::Secondary
-                                        } else {
-                                            ButtonVariant::Ghost
-                                        })
-                                        .on_click(|_, window, cx| {
-                                            window.dispatch_action(
-                                                Box::new(actions::TogglePreview),
-                                                cx,
-                                            )
-                                        }),
-                                ))
-                                .when(show_emoji, |row| row.child(emoji_popover))
+                                    cx,
+                                )
                                 .children(self.saved_replies_button(cx))
-                                .child(div().flex_1())
                                 .children(self.schedule_button(cx))
-                                .child(
-                                    style::tipped(
-                                        "right-pane.send.tip",
-                                        actions::send_tooltip(&t!("pane-reply"), send_on),
-                                        send,
-                                    )
-                                    // Right-click: send and remind me if no reply.
-                                    .on_mouse_down(
-                                        gpui_kit::MouseButton::Right,
-                                        cx.listener(
-                                            |this, event: &gpui_kit::MouseDownEvent, window, cx| {
-                                                if this.draft_len == 0 {
-                                                    return;
-                                                }
-                                                let items = this.send_and_remind_items(true, cx);
-                                                this.open_menu(items, event.position, window, cx);
-                                            },
-                                        ),
-                                    ),
+                            }),
+                            cx.listener(|this, _, _, cx| {
+                                this.more_tools = !this.more_tools;
+                                cx.notify();
+                            }),
+                            emoji,
+                            style::tipped(
+                                "right-pane.send.tip",
+                                actions::send_tooltip(&t!("pane-reply"), send_on),
+                                send,
+                            )
+                            // Right-click: send and remind me if no reply.
+                            .on_mouse_down(
+                                gpui_kit::MouseButton::Right,
+                                cx.listener(
+                                    |this, event: &gpui_kit::MouseDownEvent, window, cx| {
+                                        if this.draft_len == 0 {
+                                            return;
+                                        }
+                                        let items = this.send_and_remind_items(true, cx);
+                                        this.open_menu(items, event.position, window, cx);
+                                    },
                                 ),
-                        ),
+                            ),
+                            &theme,
+                        )),
                 ),
             })
             .child(crate::channel::typing_line(&self.typing, cx))
@@ -7030,34 +6903,9 @@ impl RightPaneView {
         body.when(
             !model.results.is_empty() && model.files.is_empty(),
             |body| {
-                // The results as shown, each a titled link, for a stand-up
-                // note or a report (#1716).
-                let links: Vec<(SharedString, String)> = shown
-                    .iter()
-                    .map(|item| {
-                        let channel = model
-                            .channel_names
-                            .get(&item.channel_id)
-                            .unwrap_or(&item.channel_name);
-                        let text: String = plain_text(&item.post.body)
-                            .split_whitespace()
-                            .collect::<Vec<_>>()
-                            .join(" ");
-                        // The link's title keeps 80 characters: who and
-                        // where first, then as much of the text as fits.
-                        (
-                            item.post.id.clone(),
-                            t!(
-                                "pane-search-copy-line",
-                                author = item.post.author.to_string(),
-                                channel = channel.to_string(),
-                                text = text
-                            )
-                            .to_string(),
-                        )
-                    })
-                    .collect();
-                let saved = SavedResults {
+                // Both exports use the visible results in the same order.
+                // Parse and format the link titles only when Copy is chosen.
+                let saved = Rc::new(SavedResults {
                     query: model.query.clone(),
                     found: model.results.len(),
                     results: shown
@@ -7074,7 +6922,8 @@ impl RightPaneView {
                             body: item.post.body.clone(),
                         })
                         .collect(),
-                };
+                });
+                let copy = saved.clone();
                 body.child(
                     div()
                         .px(theme.space(4.))
@@ -7086,15 +6935,16 @@ impl RightPaneView {
                         .child(
                             div()
                                 .min_w_0()
+                                .truncate()
                                 .type_style(style::META, &theme)
                                 .text_color(theme.colors.muted_foreground)
                                 .child(t!(
                                     "pane-search-count",
-                                    count = model.results.len(),
+                                    count = shown.len(),
                                     query = model.query.to_string(),
                                 )),
                         )
-                        .when(!links.is_empty(), |row| {
+                        .when(!shown.is_empty(), |row| {
                             row.child(
                                 div()
                                     .flex()
@@ -7112,7 +6962,7 @@ impl RightPaneView {
                                                 ))
                                                 .on_click(cx.listener(move |_, _, _, cx| {
                                                     cx.emit(RightPaneEvent::SaveResults(
-                                                        saved.clone(),
+                                                        (*saved).clone(),
                                                     ))
                                                 })),
                                         )
@@ -7125,12 +6975,30 @@ impl RightPaneView {
                                             .label(t!("pane-search-copy"))
                                             .aria_label(t!(
                                                 "pane-search-copy-detail",
-                                                count = links.len()
+                                                count = copy.results.len()
                                             ))
                                             .on_click(cx.listener(move |_, _, _, cx| {
-                                                cx.emit(RightPaneEvent::CopyTitledLinks(
-                                                    links.clone(),
-                                                ))
+                                                let links = copy
+                                                    .results
+                                                    .iter()
+                                                    .map(|item| {
+                                                        let text = plain_text(&item.body)
+                                                            .split_whitespace()
+                                                            .collect::<Vec<_>>()
+                                                            .join(" ");
+                                                        (
+                                                            item.post_id.clone(),
+                                                            t!(
+                                                                "pane-search-copy-line",
+                                                                author = item.author.to_string(),
+                                                                channel = item.channel.to_string(),
+                                                                text = text
+                                                            )
+                                                            .to_string(),
+                                                        )
+                                                    })
+                                                    .collect();
+                                                cx.emit(RightPaneEvent::CopyTitledLinks(links))
                                             })),
                                     ),
                             )
@@ -7138,7 +7006,7 @@ impl RightPaneView {
                 )
             },
         )
-        .when(in_muted > 0, |body| {
+        .when(self.filters_open && in_muted > 0, |body| {
             body.child(
                 div()
                     .px(theme.space(4.))
@@ -7168,7 +7036,7 @@ impl RightPaneView {
                     ),
             )
         })
-        .when(channels.len() > 1, |body| {
+        .when(self.filters_open && channels.len() > 1, |body| {
             let handle = narrowed.as_ref().and_then(|id| {
                 let handle = model.channel_handles.get(id)?.clone();
                 let name = channels
@@ -7179,7 +7047,7 @@ impl RightPaneView {
             });
             body.child(self.channel_chips(&channels, total, narrowed.as_ref(), handle, cx))
         })
-        .when(!model.results.is_empty(), |body| {
+        .when(self.filters_open && !model.results.is_empty(), |body| {
             body.child(self.with_chips(hidden_by_with, model.more, cx))
         })
         .child(self.listing(
@@ -8421,16 +8289,62 @@ impl RightPaneView {
                     .capture_action(
                         cx.listener(|this, _: &MoveUp, _, cx| this.step_suggestion(false, cx)),
                     )
-                    .child(Input::new(&self.search).aria_label(t!("pane-search-placeholder")))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(theme.space(2.))
+                            .child(div().flex_1().min_w_0().child(
+                                Input::new(&self.search).aria_label(t!("pane-search-placeholder")),
+                            ))
+                            .when(
+                                !model.results.is_empty()
+                                    && (!self.search_files_tab || model.files.is_empty()),
+                                |row| {
+                                    let with = self.search_with;
+                                    let muted = !model.muted.is_empty()
+                                        && SettingsStore::try_global(cx)
+                                            .is_some_and(|s| s.read(cx).get().search_hide_muted);
+                                    let active = [
+                                        with.files,
+                                        with.links,
+                                        with.oldest,
+                                        with.no_bots,
+                                        with.per_thread,
+                                        self.search_channel.is_some(),
+                                        muted,
+                                    ]
+                                    .into_iter()
+                                    .filter(|on| *on)
+                                    .count();
+                                    row.child(
+                                        style::filters(
+                                            "search.filters",
+                                            self.filters_open,
+                                            active,
+                                            &theme,
+                                        )
+                                        .on_change(
+                                            cx.listener(|this, &open, _, cx| {
+                                                this.filters_open = open;
+                                                cx.notify();
+                                            }),
+                                        ),
+                                    )
+                                },
+                            ),
+                    )
                     .when(!self.suggestions.is_empty(), |field| {
                         field.child(self.suggestion_list(cx))
                     })
-                    .child(
-                        div()
-                            .type_style(style::META, &theme)
-                            .text_color(muted)
-                            .child(t!("pane-search-hint")),
-                    )
+                    .when(model.query.is_empty(), |row| {
+                        row.child(
+                            div()
+                                .type_style(style::META, &theme)
+                                .text_color(muted)
+                                .child(t!("pane-search-hint")),
+                        )
+                    })
                     .children(scope)
                     .children(presets),
             )
@@ -10866,7 +10780,7 @@ fn listed_matches(text: &str, query: &str) -> bool {
 
 impl Render for RightPaneView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.composer_cap = style::composer_cap(window);
+        self.composer_cap = style::composer_cap(window, self.previewing);
         self.watch_burns(cx);
         if std::mem::take(&mut self.clear_list_filter) {
             self.list_filter

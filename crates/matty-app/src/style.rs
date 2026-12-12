@@ -641,10 +641,45 @@ pub fn tipped_when(
         .child(child)
 }
 
-/// The tallest a composer's text box grows before it scrolls: 40% of the
-/// window, read on every render so it follows resizes.
-pub fn composer_cap(window: &gpui_kit::Window) -> gpui_kit::Pixels {
-    window.viewport_size().height * 0.4
+/// Search and Threads keep the filter count in sight when the choices close.
+pub(crate) fn filters(
+    id: &'static str,
+    open: bool,
+    active: usize,
+    theme: &UiTheme,
+) -> crate::ui::toggle::Toggle {
+    use crate::ui::toggle::{Toggle, ToggleSize};
+    let label = if active == 0 {
+        crate::t!("list-filters")
+    } else {
+        crate::t!("list-filters-active", count = active)
+    };
+    Toggle::new(id)
+        .size(ToggleSize::Sm)
+        .pressed(open)
+        .aria_label(label.clone())
+        .h(scaled(theme, 30.))
+        .when(open || active > 0, |t| t.bg(theme.colors.accent))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(theme.space(1.5))
+                .child(
+                    lucide(LucideIcon::ListFilter)
+                        .size(scaled(theme, metrics::ICON_SMALL))
+                        .text_color(theme.colors.foreground),
+                )
+                .child(label),
+        )
+}
+
+/// Editor and preview share the writing area. Bound both before either
+/// can push the toolbar below a short window or the on-screen keyboard.
+pub fn composer_cap(window: &gpui_kit::Window, preview: bool) -> gpui_kit::Pixels {
+    let height = window.viewport_size().height;
+    let budget = (height * 0.4).min((height - px(240.)).max(px(56.)));
+    if preview { budget * 0.5 } else { budget }
 }
 
 /// An avatar's accessible label with the presence its dot shows, such as
