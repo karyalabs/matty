@@ -325,8 +325,13 @@ fn typing_after_a_click_on_the_right_pane_goes_to_the_composer_in_reach(cx: &mut
 #[gpui_kit::test]
 fn the_right_pane_expands_over_the_channel_and_back(cx: &mut TestAppContext) {
     let mut cx = open(cx);
+    let destinations = |cx: &mut VisualTestContext| {
+        ["Recent mentions", "Saved messages"].map(|label| center(cx, label))
+    };
+    let original = destinations(&mut cx);
     click(&mut cx, "Channel info");
     assert!(find(&mut cx, "Message").is_some());
+    assert_eq!(destinations(&mut cx), original);
 
     let expand = center(&mut cx, "Expand");
     click_at(&mut cx, expand);
@@ -339,6 +344,7 @@ fn the_right_pane_expands_over_the_channel_and_back(cx: &mut TestAppContext) {
         expand,
         "Collapse is where Expand was, so a second click undoes the first"
     );
+    assert_eq!(destinations(&mut cx), original);
     click(&mut cx, "Collapse");
     assert!(find(&mut cx, "Message").is_some(), "and gives it back");
 
@@ -524,4 +530,54 @@ fn a_saved_reply_goes_into_the_composer_and_a_draft_can_be_saved(cx: &mut TestAp
         find(&mut cx, "Thanks, I'm on it! Back at 3.").is_some(),
         "the draft is a saved reply now"
     );
+}
+
+#[gpui_kit::test]
+fn a_sent_preview_message_survives_a_channel_switch(cx: &mut TestAppContext) {
+    let mut cx = open(cx);
+    click(&mut cx, "Message");
+    cx.simulate_input("Review the mockups today");
+    settle(&mut cx);
+    click(&mut cx, "Send");
+    assert!(message(&mut cx).is_empty());
+    click(&mut cx, "random");
+    click(&mut cx, "general");
+    cx.simulate_keystrokes(match Platform::current() {
+        Platform::MacOs => "cmd-alt-f",
+        Platform::Other => "ctrl-alt-f",
+    });
+    settle(&mut cx);
+    click(&mut cx, "Find in this channel");
+    cx.simulate_input("Review the mockups today");
+    settle(&mut cx);
+    assert!(find(&mut cx, "1 of 1").is_some());
+}
+
+#[gpui_kit::test]
+fn preview_drafts_include_new_messages_and_remove_deleted_ones(cx: &mut TestAppContext) {
+    let mut cx = open(cx);
+    click(&mut cx, "Message");
+    cx.simulate_input("An unsent message");
+    settle(&mut cx);
+    click(&mut cx, "Drafts");
+    assert!(find(&mut cx, "Drafts (3)").is_some());
+    click(&mut cx, "Draft options");
+    click(&mut cx, "Delete");
+    click(&mut cx, "Yes, delete");
+    click(&mut cx, "general");
+    assert!(message(&mut cx).is_empty());
+}
+
+#[gpui_kit::test]
+fn send_stays_clickable_beside_saved_in_a_narrow_window(cx: &mut TestAppContext) {
+    let mut cx = open(cx);
+    cx.simulate_resize(gpui_kit::size(px(960.), px(680.)));
+    settle(&mut cx);
+    click(&mut cx, "Message");
+    cx.simulate_input("Check the layout");
+    settle(&mut cx);
+    click(&mut cx, "Saved messages");
+    assert_eq!(message(&mut cx), "Check the layout");
+    click(&mut cx, "Send");
+    assert_eq!(message(&mut cx), "");
 }

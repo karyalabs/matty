@@ -2,26 +2,33 @@
 
 `.github/workflows/ci.yml` runs the tiers of
 [engineering-process.md](engineering-process.md) (section 5.2): pull
-requests lint (T1), the merge queue runs the tests and one live server
+requests lint (T1), the merge queue tests Linux and affected platforms
 (T2), and the slow release builds, Windows and every supported
 Mattermost run once a night (T3), only when master moved since the last
 good nightly. A manual run (`workflow_dispatch`) runs the nightly set.
 
 | Job | Pull request (T1) | merge queue (T2) | nightly (T3) |
 | --- | --- | --- | --- |
-| `linux`: fmt, clippy, plain-Rust checks | always (skipped for docs-only changes) | always | no |
-| `linux` workspace tests | `tests` label | always | no |
+| `linux`: fmt, clippy, plain-Rust checks | always (skipped for docs-only changes) | always | always |
+| `linux` workspace tests | `tests` label | always | always |
 | `macos`: clippy | always (skipped for docs-only changes) | always | always |
-| `macos` workspace tests | `macos` label | always | no |
+| `macos` workspace tests | `macos` label | native app or macOS inputs | always |
 | `macos` release build, `matty --version`, dev bundle, artifact | no | no | always |
 | `deny` | when a `Cargo.toml`, `Cargo.lock` or `deny.toml` changes | same | always |
-| `web` build | `web` label | always | no |
-| `integration` (live Mattermost) | `integration` label: 12.0, 10.5 | 12.0 | 12.0, 11.7, 10.11, 10.5 |
+| `web` build | `web` label | browser or shared build inputs | always |
+| `integration` (live Mattermost) | `integration` label: 12.0, 10.5 | 12.0 for API, store, sync or server setup | 12.0, 11.7, 10.11, 10.5 |
 | `macos universal bundle` | `macos` label | when the packaging changes | always |
 | `linux packages` (#216) | `linux` label | when the packaging changes | always |
 | `windows`: clippy, tests (#215) | `windows` label | when Windows code changes | always |
 | `windows installer` and installer smoke test (#215) | `windows` label | when `packaging/windows/` or `scripts/windows-package` change | always |
 | `ci` | the one check to wait on | | |
+
+The queue checks the combined diff. Changes to dependencies, toolchains,
+Cargo configuration or CI infrastructure run all three conditional suites.
+The web build includes shared app code, locales, assets and WASM dependencies.
+macOS clippy still runs on every code change. A direct push outside the queue
+also runs all three suites. Keep the path lists in `ci.yml` aligned with
+`matty-web` and the live test command as dependencies change.
 
 "The packaging changes" means `packaging/`, `scripts/*-package`,
 `scripts/release-*`, `scripts/dev-bundle`, `Cargo.lock`,

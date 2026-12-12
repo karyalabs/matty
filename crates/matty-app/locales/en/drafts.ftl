@@ -67,3 +67,6 @@ drafts-sort = Order
 drafts-sort-newest = Newest first
 drafts-sort-oldest = Oldest first
 drafts-sort-channel = By channel
+draft-options = Draft options
+drafts-options = Manage drafts
+drafts-menu = Draft actions

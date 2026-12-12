@@ -20,7 +20,7 @@ the organization; run links still resolve through GitHub's redirect.
 
 | Workflow | Trigger | Jobs | Where |
 | --- | --- | --- | --- |
-| `ci.yml` | PR (opened, synchronize, reopened, **labeled**), merge queue, push to master (checks nothing when the queue passed the commit), nightly 02:23 UTC | `changes`, `linux`, `web`, `deny`, `macos`, `macos universal bundle`, `windows`, `linux packages`, `windows installer`, `integration` ×2 or ×4, `ci` | OVH box (3 runners): linux, web, linux packages. Mac mini (1 runner): macos, universal. GitHub: changes, deny, integration, windows, ci |
+| `ci.yml` | PR (opened, synchronize, reopened, **labeled**), merge queue, push to master (checks nothing when the queue passed the commit), nightly 02:23 UTC | `changes`, `linux`, `web`, `deny`, `macos`, `macos universal bundle`, `windows`, `linux packages`, `windows installer`, `integration` ×2 or ×4, `ci` | OVH box (2 active runners) for Linux, web and Linux packages. Mac mini for macOS and universal. See docs/CI.md for Windows routing. GitHub hosts changes, deny, integration and ci |
 | `release.yml` | push of a `v*` tag (Arya only, tag ruleset) | `macos universal` (sign, notarize), `linux x86_64`, `windows x86_64`, `GitHub Release`, `Homebrew cask bump` (stable only) | Mac mini, OVH box, GitHub (Windows, publish, Homebrew) |
 | `record-fixtures.yml` | manual | records API fixtures per Mattermost version, pushes `fixtures/v<ver>` | GitHub |
 
@@ -207,8 +207,8 @@ and gpuicn's idempotent "re-run failed jobs is always safe" release.
 | --- | --- | --- | --- | --- |
 | **T0 local** | before every push | 1 min | `scripts/check`: fmt, clippy on touched crates, touched tests | same script name |
 | **T1 PR** | every push to a PR | 3 min | fmt, Linux clippy, **macOS clippy**, plain-Rust checks, deny when deps change | fmt, clippy, registry/version checks; full tests move to T2 |
-| **T2 merge** | the tree about to land (merge queue or train), then master | 8 min | Linux tests, macOS tests, web build, integration on 12.0 | tests (macOS, MSRV), wasm check |
-| **T3 nightly** | 02:23 UTC, only if master moved | 45 min | universal bundle, Linux packages, Windows (both jobs), integration on all four versions, deny, dev bundle; artifacts kept 7 days | `verify.yml`, release builds |
+| **T2 merge** | the tree about to land (merge queue or train), then master | 8 min | Linux tests plus affected macOS, web and live 12.0 checks | tests (macOS, MSRV), wasm check |
+| **T3 nightly** | 02:23 UTC, only if master moved | 45 min | full workspace tests, web, universal bundle, Linux packages, Windows (both jobs), integration on all four versions, deny, dev bundle; artifacts kept 7 days | `verify.yml`, release builds |
 | **T4 release** | release approved by Arya | 30 min | T3 again on the release commit, then sign, notarize, publish, update manifest, Homebrew, web deploy | unchanged pipeline |
 
 Rules that carry over unchanged: the opt-in labels pull a T2 or T3 job into a

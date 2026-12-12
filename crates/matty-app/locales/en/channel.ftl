@@ -93,6 +93,9 @@ chan-remind-custom = Custom…
 
 ## A message's menus and hover toolbar
 
+chan-share-menu = Share and reply
+chan-organize-menu = Organize
+chan-copy-more = Copy and view options
 chan-copy-text = Copy text
 chan-copy-links = Copy links
 chan-forward-picked = Forward
@@ -203,6 +206,8 @@ chan-thread-window = Open thread in new window
 chan-add-reaction-menu = Add reaction…
 chan-add-reaction = Add reaction
 chan-more-actions = More actions
+chan-actions = Channel actions
+chan-writing-tools = More writing tools
 chan-message-actions = Message actions
 
 ## Threads under a post
@@ -294,14 +299,20 @@ chan-notifications = Notification preferences
 chan-add-favorite = Add to favorites
 chan-remove-favorite = Remove from favorites
 chan-apps = Apps
-chan-members-count = { $count } members
+chan-members-count =
+    { $count ->
+        [one] 1 member
+       *[other] { $count } members
+    }
 chan-pinned-tip = Pinned messages
 chan-files-tip = Channel files
-chan-pinned-count = { $count } pinned messages
+chan-pinned-count =
+    { $count ->
+        [one] 1 pinned message
+       *[other] { $count } pinned messages
+    }
 chan-info = Channel info
 chan-header = Channel header
-# In the header bar when a channel has none, as in Mattermost.
-chan-add-header = Add a channel header
 chan-guest-count =
     { $count ->
         [one] 1 guest
