@@ -572,7 +572,7 @@ jobs:
   # Windows (#215): clippy and workspace tests on the selected Windows runner.
   windows:
     needs: changes
-    if: needs.changes.outputs.windows == 'true'
+    if: needs.changes.outputs.windows == 'true' || (github.event_name == 'pull_request' && github.head_ref == 'ci/windows-memory' && github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ${{ fromJSON(needs.changes.outputs.windows-runner) }}
     permissions:
       contents: read
