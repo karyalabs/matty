@@ -161,7 +161,8 @@ pub(super) struct Places {
 impl Places {
     pub(super) fn new(
         model: &SidebarModel,
-        elsewhere: &Elsewhere,
+        teams: &[TeamChannels],
+        servers: &[ServerChannels],
         all_servers: bool,
         aliases: &std::collections::HashMap<String, SharedString>,
         tags: &std::collections::HashMap<String, String>,
@@ -198,7 +199,7 @@ impl Places {
                 places.push(place);
             }
         }
-        for (index, team) in elsewhere.teams.iter().enumerate() {
+        for (index, team) in teams.iter().enumerate() {
             for row in team.rows.iter().filter(|row| is_channel(row)) {
                 // Renamed for the user (#1591): their name, then the team
                 // and the real one.
@@ -225,8 +226,8 @@ impl Places {
             }
         }
         if all_servers {
-            let after = elsewhere.teams.len() + 1;
-            for (index, server) in elsewhere.servers.iter().enumerate() {
+            let after = teams.len() + 1;
+            for (index, server) in servers.iter().enumerate() {
                 for (team, row) in &server.channels {
                     places.push(Place::new(
                         row,
@@ -240,12 +241,11 @@ impl Places {
         }
         Self {
             places,
-            teams: elsewhere
-                .teams
+            teams: teams
                 .iter()
                 .map(|team| (team.id.clone(), team.name.clone()))
                 .collect(),
-            servers: !elsewhere.servers.is_empty(),
+            servers: !servers.is_empty(),
             all_servers,
         }
     }
@@ -283,10 +283,11 @@ impl Places {
         };
         let query = typed.to_lowercase();
         let all_servers = self.all_servers;
-        let kept: Vec<&Place> = self
+        let places = self
             .places
             .iter()
-            .filter(|place| match only {
+            .enumerate()
+            .filter(|(_, place)| match only {
                 None => true,
                 Some(Only::People) => {
                     matches!(
@@ -297,9 +298,7 @@ impl Places {
                 Some(Only::Channels) => {
                     matches!(place.row.kind, ChannelKind::Public | ChannelKind::Private)
                 }
-            })
-            .collect();
-        let places = &kept;
+            });
         let recent: Vec<&SharedString> = recent
             .iter()
             .filter(|id| selected != Some(*id))
@@ -316,9 +315,10 @@ impl Places {
         // Letters found scattered only fill in when nothing holds the
         // query as typed: Mattermost shows no such rows, and next to real
         // matches they are noise ("des" finding claude.liskov).
-        let literal_match = !query.is_empty() && places.iter().any(|place| literal(&query, place));
-        let mut ranked: Vec<(Rank, usize)> = Vec::new();
-        for (index, place) in places.iter().enumerate() {
+        let literal_match =
+            !query.is_empty() && places.clone().any(|(_, place)| literal(&query, place));
+        let mut ranked = Vec::new();
+        for (index, place) in places {
             let Some(matched) = match_rank(&query, place) else {
                 continue;
             };
@@ -338,24 +338,21 @@ impl Places {
             } else {
                 Bucket::Rest
             };
-            ranked.push((
-                Rank {
-                    server: elsewhere_server,
-                    matched: if query.is_empty() { 0 } else { matched },
-                    first,
-                    team_order: place.team_order,
-                    opened: opened.unwrap_or(usize::MAX),
-                    index,
-                },
+            ranked.push(Rank {
+                server: elsewhere_server,
+                matched: if query.is_empty() { 0 } else { matched },
+                first,
+                team_order: place.team_order,
+                opened: opened.unwrap_or(usize::MAX),
                 index,
-            ));
+            });
         }
-        ranked.sort_by_key(|(rank, _)| rank.key(query.is_empty()));
+        ranked.sort_unstable_by_key(|rank| rank.key(query.is_empty()));
 
-        let mut items = Vec::new();
+        let mut items = Vec::with_capacity(ranked.len());
         let mut trailing = Vec::new();
-        for (rank, index) in ranked {
-            let place = places[index];
+        for rank in ranked {
+            let place = &self.places[rank.index];
             let group: SharedString = match rank.first {
                 Bucket::Server => place.home.clone(),
                 _ if !query.is_empty() => t!("switcher-group-matches"),
@@ -436,7 +433,8 @@ pub(super) fn items(
 ) -> (Vec<CommandItem>, Vec<(SharedString, usize)>) {
     Places::new(
         model,
-        elsewhere,
+        &elsewhere.teams,
+        &elsewhere.servers,
         all_servers,
         &Default::default(),
         &Default::default(),
@@ -959,9 +957,11 @@ mod tests {
         let notes = [("u1".to_string(), SharedString::from("Accounts payable"))]
             .into_iter()
             .collect();
+        let other = elsewhere();
         let places = Places::new(
             &model,
-            &elsewhere(),
+            &other.teams,
+            &other.servers,
             false,
             &Default::default(),
             &Default::default(),
@@ -1004,9 +1004,11 @@ mod tests {
                 row.position = Some("Payroll Lead".into());
             }
         }
+        let other = elsewhere();
         let places = Places::new(
             &model,
-            &elsewhere(),
+            &other.teams,
+            &other.servers,
             false,
             &Default::default(),
             &Default::default(),
@@ -1033,9 +1035,11 @@ mod tests {
         let mut model = shown();
         model.categories[0].rows[1].color = Some(crate::sidebar::ColorTag::Green);
         let tags = [("motion".to_string(), "green".to_string())].into();
+        let other = elsewhere();
         let places = Places::new(
             &model,
-            &elsewhere(),
+            &other.teams,
+            &other.servers,
             false,
             &Default::default(),
             &tags,

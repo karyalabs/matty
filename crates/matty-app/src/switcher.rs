@@ -495,14 +495,14 @@ impl Switcher {
         // Picking a place looks among the shown team's conversations
         // alone, but a forward may also go to another server (#1679).
         let none = Elsewhere::default();
-        let servers_only = Elsewhere {
-            servers: self.elsewhere.servers.clone(),
-            ..Elsewhere::default()
+        let elsewhere = if self.forwarding.is_none() {
+            &self.elsewhere
+        } else {
+            &none
         };
-        let elsewhere = match &self.forwarding {
-            None => &self.elsewhere,
-            Some(Pick::Forward(_)) => &servers_only,
-            Some(_) => &none,
+        let servers = match &self.forwarding {
+            None | Some(Pick::Forward(_)) => &self.elsewhere.servers,
+            Some(_) => &none.servers,
         };
         let pick = match &self.forwarding {
             None => 0,
@@ -513,7 +513,8 @@ impl Switcher {
         if self.places.as_ref().is_none_or(|(built, _)| *built != key) {
             let places = places::Places::new(
                 &self.model,
-                elsewhere,
+                &elsewhere.teams,
+                servers,
                 self.all_servers,
                 &self.aliases,
                 &self.tags,

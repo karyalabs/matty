@@ -3,7 +3,7 @@
 
     bench/analyze.py bench/out/runs/<timestamp>
 
-Every latency comes from the screen recording. The input driver drew a
+Comparative latencies come from the screen recording. The input driver drew a
 barcode under the app window at the instant it sent each input; this script
 finds the frame where each barcode first appears and then looks at what the
 app region did after it:
@@ -174,10 +174,9 @@ def cpu_mem(samples, t0, t1):
             "rss_mb_max": round(max(s["rss_mb"] for s in seg)), "procs": seg[-1]["procs"]}
 
 
-def perf_frames(d: Path) -> list[tuple[float, float, bool]]:
-    """Matty's perf logs (MATTY_PERF_LOG, one per launch) as (wall seconds,
-    frame CPU ms, idle) per drawn frame."""
-    out = []
+def perf_samples(d: Path):
+    """Read frame times and switch timings on the input driver's wall clock."""
+    frames, switches = [], []
     for log in sorted(d.glob("perf-*.log")):
         epoch = None
         for line in log.read_text(errors="replace").splitlines():
@@ -188,8 +187,13 @@ def perf_frames(d: Path) -> list[tuple[float, float, bool]]:
             if ev.get("ev") == "start":
                 epoch = ev["epoch_ms"] / 1000
             elif ev.get("ev") == "frame" and epoch is not None:
-                out.append((epoch + ev["t"] / 1000, ev["dur"], bool(ev.get("idle"))))
-    return out
+                frames.append((epoch + ev["t"] / 1000, ev["dur"], bool(ev.get("idle"))))
+            elif ev.get("ev") in ("switcher", "switch") and epoch is not None:
+                at = epoch + ev["t"] / 1000
+                # The frame record immediately precedes events for that paint.
+                frame = frames[-1][1] if frames and frames[-1][0] == at else ev.get("frame")
+                switches.append((at, ev["ev"], ev["ms"], frame))
+    return frames, switches
 
 
 def frame_stats(frames, w0, w1) -> dict:
@@ -223,7 +227,7 @@ def analyze_app(d: Path) -> dict:
         if (d / "samples.jsonl").exists() else []
     memory = [json.loads(l) for l in (d / "memory.jsonl").read_text().splitlines() if l.strip()] \
         if (d / "memory.jsonl").exists() else []
-    perf = perf_frames(d)
+    perf, switches = perf_samples(d)
     out = {}
     starts = []
     for meta_path in sorted(d.glob("*.json")):
@@ -251,6 +255,17 @@ def analyze_app(d: Path) -> dict:
                     res[f"{k}_end"] = round(mem[k])
         w_begin = next((e.get("wall") for e in evs if e["name"] == "begin"), None)
         w_end = next((e.get("wall") for e in evs if e["name"] == "end"), None)
+        if name == "switch" and w_begin and w_end:
+            # Include the first Cmd+K, sent immediately after the begin marker.
+            for event, phase in (("switcher", "popup"), ("switch", "channel")):
+                samples_in_phase = [{"ms": round(ms, 2), "frame_ms": frame}
+                                    for at, kind, ms, frame in switches
+                                    if kind == event and w_begin <= at <= w_end]
+                if samples_in_phase:
+                    elapsed = [s["ms"] for s in samples_in_phase]
+                    res[phase] = {"samples": samples_in_phase, "count": len(elapsed),
+                                  "median": med(elapsed), "p95": p95(elapsed),
+                                  "frame_p95": p95([s["frame_ms"] for s in samples_in_phase])}
         if perf and w_begin and w_end:
             # Matty's own share of each frame (its log): build and paint CPU
             # time, not presenting. The 0.5s after `begin` is skipped, as for
@@ -372,6 +387,11 @@ ROWS = [
     ("Channel switch", "Quick switcher, revisit: first change (median)", "switch.nav_first_ms_median_again", "ms", True),
     ("Channel switch", "Alt+Down/Up: ready (median)", "sidebar.nav_ready_ms_median", "ms", True),
     ("Channel switch", "Alt+Down/Up: ready (p95)", "sidebar.nav_ready_ms_p95", "ms", True),
+    ("Channel switch", "Cmd+K to popup paint, median (Matty's log)", "switch.popup.median", "ms", True),
+    ("Channel switch", "Cmd+K to popup paint, p95 (Matty's log)", "switch.popup.p95", "ms", True),
+    ("Channel switch", "Popup frame CPU, p95 (Matty's log)", "switch.popup.frame_p95", "ms", True),
+    ("Channel switch", "Channel selection to messages painted, p95 (Matty's log)", "switch.channel.p95", "ms", True),
+    ("Channel switch", "Messages frame CPU, p95 (Matty's log)", "switch.channel.frame_p95", "ms", True),
     ("Channel switch", "CPU while switching", "switch.cpu_pct", "%", True),
     ("Channel switch", "Frame CPU, median (Matty's log)", "switch.perf.frame_ms_median", "ms", True),
     ("Channel switch", "Frame CPU, p95 (Matty's log)", "switch.perf.frame_ms_p95", "ms", True),

@@ -109,6 +109,11 @@ print_stdout = "deny"
 [profile.dev]
 debug = 1
 
+# Keep text shaping responsive when changing transcripts in a Linux dev build.
+[profile.dev.package]
+harfrust = { opt-level = 3 }
+cosmic-text = { opt-level = 3 }
+
 [profile.release]
 opt-level = "s"
 lto = "thin"
