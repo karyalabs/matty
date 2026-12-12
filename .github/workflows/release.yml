@@ -168,6 +168,12 @@ jobs:
           echo "version=$VERSION" >>"$GITHUB_OUTPUT"
           echo "prerelease=$PRERELEASE" >>"$GITHUB_OUTPUT"
 
+      # Multiple runners on the same Mac can install components concurrently.
+      - name: Keep a separate Rust toolchain per Mac runner
+        if: runner.environment == 'self-hosted'
+        run: |
+          mkdir -p "$HOME/.rustup-matty/$RUNNER_NAME"
+          echo "RUSTUP_HOME=$HOME/.rustup-matty/$RUNNER_NAME" >> "$GITHUB_ENV"
       - uses: karyalabs/.github/actions/rust-toolchain@v1
         with:
           targets: aarch64-apple-darwin, x86_64-apple-darwin
