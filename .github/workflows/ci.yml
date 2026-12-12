@@ -49,6 +49,7 @@ concurrency:
 env:
   CARGO_INCREMENTAL: "0"
   CARGO_TERM_COLOR: always
+  TRAY_TEST: tray_window::tests::tray_hides_the_native_window_instead_of_minimizing_it
 
 jobs:
   changes:
@@ -570,9 +571,34 @@ jobs:
           retention-days: 7
 
   # Windows (#215): clippy and workspace tests on the selected Windows runner.
+  windows-tray:
+    needs: changes
+    if: needs.changes.outputs.windows == 'true' && contains(fromJSON(needs.changes.outputs.windows-runner), 'self-hosted')
+    runs-on: windows-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: karyalabs/.github/actions/rust-toolchain@v1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: windows-tray
+          save-if: ${{ github.ref == 'refs/heads/master' }}
+      - name: Verify the native tray window on an interactive desktop
+        shell: pwsh
+        env:
+          CARGO_PROFILE_TEST_DEBUG: "0"
+        run: |
+          cargo test --locked -p matty-app --lib -- $env:TRAY_TEST --exact | Tee-Object -Variable output
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not ($output -match 'test result: ok\. 1 passed')) { throw "Expected one passing tray test" }
+
   windows:
     needs: changes
-    if: needs.changes.outputs.windows == 'true' || (github.event_name == 'pull_request' && github.head_ref == 'ci/windows-memory' && github.event.pull_request.head.repo.full_name == github.repository)
+    if: needs.changes.outputs.windows == 'true'
     runs-on: ${{ fromJSON(needs.changes.outputs.windows-runner) }}
     permissions:
       contents: read
@@ -614,6 +640,8 @@ jobs:
             # on the VPS. Keep debug assertions and the same test limits.
             $options += '--config', 'profile.test.package.pulldown-cmark.opt-level=1'
             $options += '--config', 'profile.test.package.matty-markdown.opt-level=1'
+            # The service desktop cannot display windows. windows-tray runs this test.
+            $options += '--', '--skip', $env:TRAY_TEST
           }
           cargo test --workspace --locked @options
       # The release build adds minutes; the merge queue leaves it to the
@@ -875,7 +903,7 @@ jobs:
   # were skipped on purpose.
   ci:
     if: ${{ !cancelled() }}
-    needs: [changes, linux, web, deny, macos, macos-universal, windows, linux-package, windows-package, windows-install, integration]
+    needs: [changes, linux, web, deny, macos, macos-universal, windows, windows-tray, linux-package, windows-package, windows-install, integration]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -895,6 +923,7 @@ jobs:
             macos=${{ needs.macos.result }}
             macos-universal=${{ needs.macos-universal.result }}
             windows=${{ needs.windows.result }}
+            windows-tray=${{ needs.windows-tray.result }}
             linux-package=${{ needs.linux-package.result }}
             windows-package=${{ needs.windows-package.result }}
             windows-install=${{ needs.windows-install.result }}

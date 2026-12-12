@@ -32,6 +32,7 @@ What runs where with all three platforms configured:
 | CI `changes`, `deny`, `ci` | GitHub's Ubuntu (seconds to a minute each) |
 | CI `integration` (live Mattermost) | GitHub's Ubuntu: on the box the server could not reach the tests' integrations on the host, and four servers beside the builds broke timing-sensitive tests |
 | CI `windows`, `windows installer` | Organization Windows runner for master, maintainer PRs and trusted merge groups. Hosted otherwise. |
+| CI `windows-tray` | When the VPS runs the workspace, GitHub-hosted Windows runs the native window visibility test in parallel. Hosted workspace runs already include it. |
 | CI `windows installer smoke test` | GitHub-hosted Windows, using the MSI from `windows installer` |
 | Release `macos universal` (signing, notarization) | Mac mini |
 | Release `linux x86_64` | OVH box |
