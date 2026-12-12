@@ -49,6 +49,7 @@ concurrency:
 env:
   CARGO_INCREMENTAL: "0"
   CARGO_TERM_COLOR: always
+  TRAY_TEST: tray_window::tests::tray_hides_the_native_window_instead_of_minimizing_it
 
 jobs:
   changes:
@@ -608,9 +609,32 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  # Windows (#215): clippy and the workspace tests on Windows. There is no
-  # self-hosted Windows machine, so it runs nightly, on master when Windows
-  # code changes, and on a pull request with the `windows` label.
+  # Windows (#215): clippy and workspace tests on the selected Windows runner.
+  windows-tray:
+    needs: changes
+    if: needs.changes.outputs.windows == 'true' && contains(fromJSON(needs.changes.outputs.windows-runner), 'self-hosted')
+    runs-on: windows-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: karyalabs/.github/actions/rust-toolchain@v1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: windows-tray
+          save-if: ${{ github.ref == 'refs/heads/master' }}
+      - name: Verify the native tray window on an interactive desktop
+        shell: pwsh
+        env:
+          CARGO_PROFILE_TEST_DEBUG: "0"
+        run: |
+          cargo test --locked -p matty-app --lib -- $env:TRAY_TEST --exact | Tee-Object -Variable output
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not ($output -match 'test result: ok\. 1 passed')) { throw "Expected one passing tray test" }
+
   windows:
     needs: changes
     if: needs.changes.outputs.windows == 'true'
@@ -627,6 +651,9 @@ jobs:
           clean: ${{ runner.environment != 'self-hosted' }}
           persist-credentials: false
       - uses: karyalabs/.github/actions/self-hosted-prep@v1
+        env:
+          # Git Bash must pass the literal /target/ exclusion to git clean.
+          MSYS2_ARG_CONV_EXCL: /target/
       - uses: karyalabs/.github/actions/rust-toolchain@v1
       # Self-hosted runners keep target/ instead.
       - if: runner.environment == 'github-hosted'
@@ -634,16 +661,26 @@ jobs:
         with:
           shared-key: windows
           save-if: ${{ github.ref == 'refs/heads/master' }}
+      - name: Limit debug information on the 8 GiB Windows runner
+        if: runner.environment == 'self-hosted'
+        shell: pwsh
+        run: |
+          'CARGO_PROFILE_DEV_DEBUG=0' >> $env:GITHUB_ENV
+          'CARGO_PROFILE_TEST_DEBUG=0' >> $env:GITHUB_ENV
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Test the workspace
         shell: pwsh
         run: |
           $options = @()
           if ('${{ runner.environment }}' -eq 'self-hosted') {
+            # Avoid compiling the app library and its test harness together.
+            $options += '--jobs', '1'
             # Unoptimized nested Markdown parsing exceeds the timing budget
             # on the VPS. Keep debug assertions and the same test limits.
             $options += '--config', 'profile.test.package.pulldown-cmark.opt-level=1'
             $options += '--config', 'profile.test.package.matty-markdown.opt-level=1'
+            # The service desktop cannot display windows. windows-tray runs this test.
+            $options += '--', '--skip', $env:TRAY_TEST
           }
           cargo test --workspace --locked @options
       # The release build adds minutes; the merge queue leaves it to the
@@ -746,6 +783,9 @@ jobs:
           clean: ${{ runner.environment != 'self-hosted' }}
           persist-credentials: false
       - uses: karyalabs/.github/actions/self-hosted-prep@v1
+        env:
+          # Git Bash must pass the literal /target/ exclusion to git clean.
+          MSYS2_ARG_CONV_EXCL: /target/
       - uses: karyalabs/.github/actions/rust-toolchain@v1
       # Self-hosted runners keep target/ instead.
       - if: runner.environment == 'github-hosted'
@@ -902,7 +942,7 @@ jobs:
   # were skipped on purpose.
   ci:
     if: ${{ !cancelled() }}
-    needs: [changes, linux, web, deny, macos, macos-universal, windows, linux-package, windows-package, windows-install, integration]
+    needs: [changes, linux, web, deny, macos, macos-universal, windows, windows-tray, linux-package, windows-package, windows-install, integration]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -922,6 +962,7 @@ jobs:
             macos=${{ needs.macos.result }}
             macos-universal=${{ needs.macos-universal.result }}
             windows=${{ needs.windows.result }}
+            windows-tray=${{ needs.windows-tray.result }}
             linux-package=${{ needs.linux-package.result }}
             windows-package=${{ needs.windows-package.result }}
             windows-install=${{ needs.windows-install.result }}
