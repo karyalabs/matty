@@ -580,9 +580,16 @@ impl ThreadsView {
         });
         let fields = div()
             .flex()
+            .flex_wrap()
             .items_center()
             .gap(theme.space(1.))
-            .child(div().flex_1().min_w_0().child(field))
+            .child(
+                div()
+                    .flex_grow(1.)
+                    .flex_basis(theme.text(100.))
+                    .min_w_0()
+                    .child(field),
+            )
             .child(self.narrow_toggle(
                 "threads.filter.mine",
                 t!("threads-filter-mine").into_any_element(),
@@ -932,9 +939,10 @@ impl ThreadsView {
         };
         div()
             .flex_shrink_0()
-            .h(scaled(&theme, metrics::HEADER_HEIGHT))
+            .min_h(scaled(&theme, metrics::HEADER_HEIGHT))
             .px(scaled(&theme, metrics::GUTTER))
             .flex()
+            .flex_wrap()
             .items_center()
             .justify_between()
             .gap(theme.space(3.))
@@ -943,6 +951,7 @@ impl ThreadsView {
             .child(
                 crate::chrome::exclude_from_drag(div())
                     .flex()
+                    .flex_wrap()
                     .items_center()
                     .gap(theme.space(3.))
                     .child(

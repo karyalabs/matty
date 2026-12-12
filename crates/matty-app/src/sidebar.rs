@@ -2181,8 +2181,7 @@ impl SidebarView {
     /// then the team tabs when the server has more than one team (§7).
     fn header(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
-        let width = crate::settings::SettingsStore::try_global(cx)
-            .map_or(260., |store| store.read(cx).get().sidebar_width);
+        let width = f32::from(self.navigation.navigation_width);
         let (server, tabs) = match &self.switcher {
             Some(switcher) => {
                 let name = self.team_name.clone();
@@ -2233,7 +2232,8 @@ impl SidebarView {
         let palette = Palette::read(cx);
         let quiet = theme.colors.sidebar_muted_foreground();
         // Three icon buttons, gaps and insets leave the rest for Jump and its shortcut.
-        let show_shortcut = crate::chrome::navigation_width(cx) >= 128. + 110. * theme.text_scale;
+        let show_shortcut =
+            f32::from(self.navigation.navigation_width) >= 128. + 110. * theme.text_scale;
         let jump = Button::new("sidebar.jump")
             .variant(ButtonVariant::Sidebar)
             .border_color(theme.colors.sidebar_border)

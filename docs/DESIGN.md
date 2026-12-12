@@ -235,7 +235,7 @@ machine falls back to Plex, and Settings says so.
 │   ↓ 2 unread  ├───────────────────────────────────┤              │
 │ ◯ Arya  🔔 ? ⚙│ [ composer                     ➤ ] │              │
 └───────────────┴───────────────────────────────────┴──────────────┘
-    200–400              ≥ 260 (flex)                   320–640
+    200–400              ≥ 384 (flex)                   320–640
 ```
 
 - **No title bar** (spec `docs/specs/sidebar-and-full-height-window.md` §1).
@@ -694,18 +694,21 @@ machine falls back to Plex, and Settings says so.
   "url" selected so typing replaces it. They work in the channel, thread
   and edit composers and are listed in the shortcut sheet; Cmd/Ctrl+K alone
   stays the quick switcher (`design-48`).
-- **Narrow windows, right pane** (PLAN §4.1): below 900px the right pane
-  no longer splits the channel; it opens as a gpuicn drawer from the right
-  edge at its saved width over the channel, with the usual scrim. Escape,
-  the backdrop and the pane's own close button all close it, and widening
-  the window past 900px turns it back into the split with nothing lost
-  (`design-49`).
-- **Narrow windows, sidebar** (PLAN §4.1): below 640px the sidebar leaves
-  the split; the channel header's panel button and
-  Cmd/Ctrl+Shift+D open the sidebar as a drawer from the left edge at its
-  saved width; picking a channel, Threads or Drafts closes it, as do
-  Escape and the backdrop. The team switcher
-  rides in the drawer's header (`design-50`).
+- **Workspace layout** (PLAN §4.1). The shared Rust view allocates logical
+  pixels once per render in `main_window/layout.rs`. At default text size
+  allow 384 px per conversation, a 48 px cushion for a single channel
+  beside navigation and 8 px per divider. Larger text raises the minimum.
+  The active conversation gets the entire width when even one column
+  cannot fit. Saved widths and split ratios survive a resize.
+- **Navigation and panels**. The sidebar can shrink to 200 px before it
+  moves into a left drawer. Saved, Mentions, searches and replies dock
+  when at least 320 px remain. Otherwise they overlay the conversation
+  and fill narrow phone screens. Dismiss with Close, Escape or the
+  backdrop. In a folded split, use Focus other pane or F6 to switch.
+- **Writing**. Keep Schedule and Send at the trailing edge. In a narrow
+  chat use More for secondary actions. Type opens formatting including
+  bold, italic and inline code. Replies use the same compact controls.
+  Keyboard shortcuts remain available while controls are folded.
 - **Pop-out windows** (#222): "Open in new window" on a sidebar row, a
   post's menu ("Open thread in new window"), the thread pane's header, or
   Cmd/Ctrl+Shift+O opens the channel or thread alone in its own window:

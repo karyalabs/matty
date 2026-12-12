@@ -641,10 +641,12 @@ pub fn tipped_when(
         .child(child)
 }
 
-/// The tallest a composer's text box grows before it scrolls: 40% of the
-/// window, read on every render so it follows resizes.
-pub fn composer_cap(window: &gpui_kit::Window) -> gpui_kit::Pixels {
-    window.viewport_size().height * 0.4
+/// Editor and preview share the writing area. Bound both before either
+/// can push the toolbar below a short window or the on-screen keyboard.
+pub fn composer_cap(window: &gpui_kit::Window, preview: bool) -> gpui_kit::Pixels {
+    let height = window.viewport_size().height;
+    let budget = (height * 0.4).min((height - px(240.)).max(px(56.)));
+    if preview { budget * 0.5 } else { budget }
 }
 
 /// An avatar's accessible label with the presence its dot shows, such as

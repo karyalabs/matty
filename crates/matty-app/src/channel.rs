@@ -901,6 +901,7 @@ pub(crate) fn post_editor(
                 .child(div().flex_1().min_w_0().children(format_bar::format_row(
                     composer,
                     &editor.heading,
+                    true,
                     cx,
                 )))
                 .children(tools),
@@ -3390,6 +3391,7 @@ pub struct ChannelView {
     draft_words: usize,
     /// The message shows as it will post, above the composer (#219).
     previewing: bool,
+    more_tools: bool,
     /// Which channel's draft the composer holds, and what was saved of it.
     draft: crate::composer_draft::ComposerDraft,
     _draft_task: Option<gpui_kit::Task<()>>,
@@ -4193,6 +4195,7 @@ impl ChannelView {
             writing_since: None,
             draft_words: 0,
             previewing: false,
+            more_tools: false,
             draft: Default::default(),
             _draft_task: None,
             pending_seq: 0,
@@ -7094,15 +7097,6 @@ impl ChannelView {
         if changed {
             cx.emit(ChannelEvent::Retry(id));
         }
-    }
-
-    /// Wraps the selection in Markdown from a toolbar button, or takes it
-    /// off, exactly as the shortcut does (#219).
-    fn wrap(&mut self, before: &str, after: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.composer.update(cx, |composer, cx| {
-            format_bar::toggle_format(composer, before, after, window, cx);
-            composer.focus(window, cx);
-        });
     }
 
     fn last_own_post(&self) -> Option<SharedString> {
@@ -10312,6 +10306,18 @@ impl ChannelView {
                         }
                         .on_click(cx.listener(|_, _, _, cx| cx.emit(ChannelEvent::OpenInfo))),
                     ))
+                    .when(self.chrome.folded_split, |row| {
+                        row.child(
+                            action(
+                                "channel.other-pane",
+                                t!("keymap-focus-other-pane"),
+                                LucideIcon::Columns2,
+                            )
+                            .on_click(|_, window, cx| {
+                                window.dispatch_action(Box::new(actions::FocusOtherPane), cx)
+                            }),
+                        )
+                    })
                     .when(self.split_controls, |row| {
                         row.child(style::tipped(
                             "channel.swap-panes.tip",
@@ -11797,19 +11803,10 @@ impl ChannelView {
 
     fn composer(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
-        let tool = |id: &'static str, label: SharedString, glyph: LucideIcon| {
-            Button::new(id)
-                .variant(ButtonVariant::Ghost)
-                .size(ButtonSize::IconSm)
-                .aria_label(label)
-                .child(
-                    lucide(glyph)
-                        .size(scaled(&theme, metrics::ICON))
-                        .text_color(theme.colors.muted_foreground),
-                )
-        };
+        let tool = |id, label, glyph| format_bar::tool(id, label, glyph, &theme);
+        let compact = self.list_width.get() < f32::from(scaled(&theme, 480.));
         let send_on = SettingsStore::global(cx).read(cx).get().send_on;
-        let format_bar = SettingsStore::global(cx).read(cx).get().format_bar;
+
         let max = self.max_post_size();
         let over = self.draft_len > max;
         // The counter appears in the last tenth and stays while over. A
@@ -11842,45 +11839,20 @@ impl ChannelView {
                 .label(t!("chan-send-as-file"))
                 .on_click(cx.listener(|this, _, window, cx| this.draft_to_file(window, cx)))
         });
-        let picker = self.picker.clone();
-        let gifs = self.gifs.clone();
-        // A reaction picked from the keyboard opens here too; reactions
-        // have no GIFs.
-        let reacting = self.picker_target.is_some();
-        let picker_open = self.picker_open;
-        let picker_at = self.picker_at;
-        let emoji_tool = tool(
-            "composer.emoji",
-            t!("chan-emoji"),
-            LucideIcon::FaceSlightlySmiling,
-        );
-        // The web app drops the picker with EnableEmojiPicker; GIFs share it.
-        let show_emoji = {
-            let features = crate::priority::Features::read(cx);
-            !features.no_emoji_picker || features.gifs
-        };
-        let emoji_popover = popover("composer.emoji.popover")
-            .open(picker_open && picker_at.is_none())
-            .offset(px(6.))
-            .trigger_with(move |_, _, _| {
-                style::tipped_when(
-                    !picker_open,
-                    "composer.emoji.tip",
-                    actions::tooltip_text(&t!("chan-emoji"), "Emoji picker"),
-                    emoji_tool,
-                )
-                .into_any_element()
-            })
-            .on_open_change(cx.listener(|this, open: &bool, window, cx| {
+        let emoji = crate::channel::composer_emoji(
+            &self.picker,
+            &self.gifs,
+            self.picker_target.is_some(),
+            self.picker_open && self.picker_at.is_none(),
+            cx.listener(|this, open: &bool, window, cx| {
                 if *open {
                     this.open_picker(None, cx);
                 } else {
                     this.close_picker(window, cx);
                 }
-            }))
-            .content(move |_, window, cx| {
-                composer_emoji_popup(&picker, &gifs, reacting, window, cx)
-            });
+            }),
+            cx,
+        );
         let link_preview = self.link.preview(
             "composer.link-preview",
             cx,
@@ -11962,8 +11934,19 @@ impl ChannelView {
             .children(self.burn_tag(cx))
             .children(link_preview)
             .children(tray)
-            .children(self.format_bar(cx))
-            .children(self.preview_box(cx))
+            .children(format_bar::format_row(
+                &self.composer,
+                &self.heading_menu,
+                compact,
+                cx,
+            ))
+            .children(format_bar::preview_box(
+                "composer.preview",
+                self.composer_cap,
+                self.previewing,
+                &self.composer,
+                cx,
+            ))
             .children(crate::slash::error_line(
                 "composer.command-error",
                 self.slash.error(),
@@ -11979,88 +11962,36 @@ impl ChannelView {
                 });
                 // Reserve the trailing edge for Schedule and Send. The tools
                 // wrap within the remaining width, including in split view.
-                let tools = div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap(theme.space(1.))
-                    .when(
-                        !crate::priority::Features::read(cx).no_attachments,
-                        |composer| {
-                            composer.child(style::tipped(
-                                "composer.attach.tip",
-                                actions::tooltip_text(&t!("chan-attach"), "Upload files"),
-                                tool("composer.attach", t!("chan-attach"), LucideIcon::Plus)
-                                    .on_click(|_, window, cx| {
-                                        window.dispatch_action(Box::new(UploadFiles), cx)
-                                    }),
-                            ))
-                        },
-                    )
-                    .child(style::tipped(
-                        "composer.bold.tip",
-                        actions::tooltip_text(&t!("chan-bold"), "Bold"),
-                        tool("composer.bold", t!("chan-bold"), LucideIcon::LetterB).on_click(
-                            cx.listener(|this, _, window, cx| this.wrap("**", "**", window, cx)),
-                        ),
-                    ))
-                    .child(style::tipped(
-                        "composer.italic.tip",
-                        actions::tooltip_text(&t!("chan-italic"), "Italic"),
-                        tool("composer.italic", t!("chan-italic"), LucideIcon::Italic).on_click(
-                            cx.listener(|this, _, window, cx| this.wrap("_", "_", window, cx)),
-                        ),
-                    ))
-                    .child(style::tipped(
-                        "composer.code.tip",
-                        actions::tooltip_text(&t!("chan-code"), "Inline code"),
-                        tool("composer.code", t!("chan-code"), LucideIcon::Code).on_click(
-                            cx.listener(|this, _, window, cx| this.wrap("`", "`", window, cx)),
-                        ),
-                    ))
-                    .child(style::tipped(
-                        "composer.formatting.tip",
-                        actions::tooltip_text(
-                            &if format_bar {
-                                t!("chan-hide-formatting")
-                            } else {
-                                t!("chan-show-formatting")
-                            },
-                            "Formatting bar",
-                        ),
+                let tools = format_bar::toolbar(
+                    &self.composer,
+                    compact,
+                    self.previewing,
+                    cx.listener(|this, _, window, cx| this.choose_files(window, cx)),
+                    emoji,
+                    cx,
+                )
+                .when(compact, |row| {
+                    row.child(style::tipped(
+                        "composer.more.tip",
+                        t!("chan-more-actions"),
                         tool(
-                            "composer.formatting",
-                            if format_bar {
-                                t!("chan-hide-formatting")
-                            } else {
-                                t!("chan-show-formatting")
-                            },
-                            LucideIcon::Type,
+                            "composer.more",
+                            t!("chan-more-actions"),
+                            LucideIcon::Ellipsis,
                         )
-                        .variant(if format_bar {
+                        .variant(if self.more_tools {
                             ButtonVariant::Secondary
                         } else {
                             ButtonVariant::Ghost
                         })
-                        .on_click(|_, _, cx| format_bar::toggle_format_bar(cx)),
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.more_tools = !this.more_tools;
+                            cx.notify();
+                        })),
                     ))
-                    .child(style::tipped(
-                        "composer.preview.tip",
-                        actions::tooltip_text(&t!("chan-preview"), "Preview message"),
-                        tool("composer.preview", t!("chan-preview"), LucideIcon::Eye)
-                            .variant(if self.previewing {
-                                ButtonVariant::Secondary
-                            } else {
-                                ButtonVariant::Ghost
-                            })
-                            .on_click(|_, window, cx| {
-                                window.dispatch_action(Box::new(actions::TogglePreview), cx)
-                            }),
-                    ))
-                    .when(show_emoji, |row| row.child(emoji_popover))
-                    .child(style::tipped(
+                })
+                .when(!compact || self.more_tools, |row| {
+                    row.child(style::tipped(
                         "composer.mention.tip",
                         t!("chan-mention"),
                         tool("composer.mention", t!("chan-mention"), LucideIcon::AtSign).on_click(
@@ -12075,8 +12006,9 @@ impl ChannelView {
                     .children(self.saved_replies_button(cx))
                     .children(self.priority_button(cx))
                     .children(self.burn_button(cx))
-                    .children(as_file)
-                    .children(counter);
+                })
+                .children(as_file)
+                .children(counter);
                 div()
                     .flex()
                     .gap(theme.space(1.5))
@@ -12331,7 +12263,7 @@ fn empty_text(connected: bool) -> (SharedString, SharedString) {
 
 impl Render for ChannelView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.composer_cap = style::composer_cap(window);
+        self.composer_cap = style::composer_cap(window, self.previewing);
         self.watch_relative_times(cx);
         let theme = UiTheme::read(cx).clone();
         let root = div()
@@ -12405,31 +12337,7 @@ impl Render for ChannelView {
             }))
             .child({
                 let header = self.header(&channel, cx);
-                // A collapsed sidebar moves navigation into this pane. Keep
-                // the title below it when they cannot share the same row.
-                let width = self.list_width.get();
-                if self.chrome.leading
-                    && self.chrome.sidebar_hidden
-                    && width < crate::chrome::navigation_width(cx) + 520. * theme.text_scale
-                {
-                    let spacer = div()
-                        .h(scaled(&theme, metrics::HEADER_HEIGHT))
-                        .border_b(style::hairline())
-                        .border_color(theme.colors.border);
-                    div()
-                        .flex_none()
-                        .child(crate::chrome::frame(
-                            "channel.header",
-                            self.chrome,
-                            spacer,
-                            window,
-                            cx,
-                        ))
-                        .child(header)
-                        .into_any_element()
-                } else {
-                    crate::chrome::frame("channel.header", self.chrome, header, window, cx)
-                }
+                crate::chrome::frame("channel.header", self.chrome, header, window, cx)
             })
             .children(Self::banner(&channel, cx))
             .when(self.bookmarks.read(cx).shows(&channel.id), |view| {
@@ -12782,6 +12690,47 @@ fn person_details(person: &crate::profile::UserProfile, cx: &App) -> Option<gpui
                 // running under the buttons on the right.
                 last_online.map(|label| div().min_w_0().truncate().child(label)),
             ),
+    )
+}
+
+/// Reactions share this picker but never offer GIFs.
+pub(crate) fn composer_emoji<F: Fn(&bool, &mut Window, &mut App) + 'static>(
+    picker: &Entity<EmojiPickerState>,
+    gifs: &Entity<crate::gifs::ComposerGifs>,
+    reacting: bool,
+    open: bool,
+    change: F,
+    cx: &App,
+) -> Option<impl IntoElement + use<F>> {
+    let features = crate::priority::Features::read(cx);
+    if features.no_emoji_picker && !features.gifs {
+        return None;
+    }
+    let picker = picker.clone();
+    let gifs = gifs.clone();
+    let button = format_bar::tool(
+        "composer.emoji",
+        t!("chan-emoji"),
+        LucideIcon::FaceSlightlySmiling,
+        UiTheme::read(cx),
+    );
+    Some(
+        popover("composer.emoji.popover")
+            .open(open)
+            .offset(px(6.))
+            .trigger_with(move |_, _, _| {
+                style::tipped_when(
+                    !open,
+                    "composer.emoji.tip",
+                    actions::tooltip_text(&t!("chan-emoji"), "Emoji picker"),
+                    button,
+                )
+                .into_any_element()
+            })
+            .on_open_change(change)
+            .content(move |_, window, cx| {
+                composer_emoji_popup(&picker, &gifs, reacting, window, cx)
+            }),
     )
 }
 

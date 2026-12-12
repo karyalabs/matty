@@ -471,9 +471,10 @@ impl DraftsView {
         let tabbed = tabs.is_some();
         div()
             .flex_shrink_0()
-            .h(scaled(&theme, metrics::HEADER_HEIGHT))
+            .min_h(scaled(&theme, metrics::HEADER_HEIGHT))
             .px(scaled(&theme, metrics::GUTTER))
             .flex()
+            .flex_wrap()
             .items_center()
             .gap(theme.space(2.))
             .border_b(style::hairline())
@@ -495,17 +496,14 @@ impl DraftsView {
                         }),
                 )
             })
-            .children(tabs.map(|tabs| {
-                crate::chrome::exclude_from_drag(div())
-                    .ml(theme.space(2.))
-                    .child(tabs)
-            }))
+            .children(tabs.map(|tabs| crate::chrome::exclude_from_drag(div()).child(tabs)))
             .when(count > 0 && !self.scheduled_tab, |header| {
                 let stale = self.model.drafts.iter().filter(|draft| draft.stale).count();
                 header.child(
                     crate::chrome::exclude_from_drag(div())
                         .ml_auto()
                         .flex()
+                        .flex_wrap()
                         .items_center()
                         .gap(theme.space(1.))
                         .when(stale > 0, |buttons| {
@@ -634,7 +632,9 @@ impl DraftsView {
                 div()
                     .flex()
                     .items_center()
-                    .justify_between()
+                    .flex_wrap()
+                    .gap(theme.space(1.))
+                    .justify_end()
                     .pt(theme.space(1.))
                     .child(
                         action(
@@ -642,6 +642,7 @@ impl DraftsView {
                             t!("drafts-delete"),
                             ButtonVariant::Ghost,
                         )
+                        .mr_auto()
                         .text_color(theme.colors.destructive)
                         .on_click(cx.listener(
                             move |this, _, window, cx| {
@@ -650,75 +651,67 @@ impl DraftsView {
                         )),
                     )
                     .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(theme.space(2.))
-                            .child(
-                                action(
-                                    format!("drafts.{index}.copy"),
-                                    t!("drafts-copy"),
-                                    ButtonVariant::Ghost,
-                                )
-                                .on_click(cx.listener(
-                                    move |_, _, _, cx| {
-                                        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
-                                            copy.to_string(),
-                                        ));
-                                        cx.emit(DraftsEvent::Copied)
-                                    },
-                                )),
+                        action(
+                            format!("drafts.{index}.copy"),
+                            t!("drafts-copy"),
+                            ButtonVariant::Ghost,
+                        )
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
+                                copy.to_string(),
+                            ));
+                            cx.emit(DraftsEvent::Copied)
+                        })),
+                    )
+                    .when(can_move, |row| {
+                        row.child(
+                            action(
+                                format!("drafts.{index}.move"),
+                                t!("drafts-move"),
+                                ButtonVariant::Ghost,
                             )
-                            .when(can_move, |row| {
-                                row.child(
-                                    action(
-                                        format!("drafts.{index}.move"),
-                                        t!("drafts-move"),
-                                        ButtonVariant::Ghost,
-                                    )
-                                    .on_click(cx.listener(
-                                        move |_, _, _, cx| {
-                                            cx.emit(DraftsEvent::Move(moving.clone()))
-                                        },
-                                    )),
-                                )
-                            })
-                            .when(can_schedule, |row| {
-                                row.child(
-                                    action(
-                                        format!("drafts.{index}.schedule"),
-                                        t!("drafts-schedule"),
-                                        ButtonVariant::Ghost,
-                                    )
-                                    .on_click(cx.listener(
-                                        move |this, _, window, cx| {
-                                            this.pick_time(schedule.clone(), window, cx)
-                                        },
-                                    )),
-                                )
-                            })
-                            .child(
-                                action(
-                                    format!("drafts.{index}.open"),
-                                    t!("drafts-open"),
-                                    ButtonVariant::Outline,
-                                )
-                                .on_click(cx.listener(
-                                    move |_, _, _, cx| cx.emit(DraftsEvent::Open(open.clone())),
-                                )),
+                            .on_click(cx.listener(
+                                move |_, _, _, cx| cx.emit(DraftsEvent::Move(moving.clone())),
+                            )),
+                        )
+                    })
+                    .when(can_schedule, |row| {
+                        row.child(
+                            action(
+                                format!("drafts.{index}.schedule"),
+                                t!("drafts-schedule"),
+                                ButtonVariant::Ghost,
                             )
-                            .child(
-                                action(
-                                    format!("drafts.{index}.send"),
-                                    t!("drafts-send"),
-                                    ButtonVariant::Default,
-                                )
-                                .on_click(cx.listener(
-                                    move |this, _, window, cx| {
-                                        this.ask(Confirm::Send(send.clone()), window, cx);
-                                    },
-                                )),
-                            ),
+                            .on_click(cx.listener(
+                                move |this, _, window, cx| {
+                                    this.pick_time(schedule.clone(), window, cx)
+                                },
+                            )),
+                        )
+                    })
+                    .child(
+                        action(
+                            format!("drafts.{index}.open"),
+                            t!("drafts-open"),
+                            ButtonVariant::Outline,
+                        )
+                        .on_click(
+                            cx.listener(move |_, _, _, cx| {
+                                cx.emit(DraftsEvent::Open(open.clone()))
+                            }),
+                        ),
+                    )
+                    .child(
+                        action(
+                            format!("drafts.{index}.send"),
+                            t!("drafts-send"),
+                            ButtonVariant::Default,
+                        )
+                        .on_click(cx.listener(
+                            move |this, _, window, cx| {
+                                this.ask(Confirm::Send(send.clone()), window, cx);
+                            },
+                        )),
                     ),
             )
     }

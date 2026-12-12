@@ -25,6 +25,10 @@ use crate::ui::{
 pub struct PaneChrome {
     /// The first content pane hosts navigation when the sidebar is hidden.
     pub leading: bool,
+    /// Put navigation above the title when the two cannot share a row.
+    pub stacked: bool,
+    pub navigation_width: u16,
+    pub folded_split: bool,
     /// History has somewhere to go back or forward to.
     pub back: bool,
     pub forward: bool,
@@ -75,13 +79,6 @@ gpui_kit::actions!(
     ]
 );
 
-pub(crate) fn navigation_width(cx: &App) -> f32 {
-    crate::settings::SettingsStore::try_global(cx)
-        .map_or(crate::settings::SIDEBAR_DEFAULT, |store| {
-            store.read(cx).get().sidebar_width
-        })
-}
-
 /// Exactly one navigation group, anchored to the window even when the
 /// sidebar floats. Both hosts use the same inset and button geometry.
 pub(crate) fn navigation(chrome: PaneChrome, window: &Window, cx: &App) -> Div {
@@ -111,7 +108,7 @@ pub(crate) fn navigation(chrome: PaneChrome, window: &Window, cx: &App) -> Div {
             cx,
         ));
     let row = if chrome.sidebar_hidden {
-        div().w(px(navigation_width(cx)))
+        div().w(px(f32::from(chrome.navigation_width))).max_w_full()
     } else {
         div().w_full()
     };
@@ -567,8 +564,13 @@ pub fn frame(
             .border_b(style::hairline())
             .border_color(theme.colors.border)
     };
-    let leading = (chrome.leading && chrome.sidebar_hidden)
-        .then(|| edge(div()).child(navigation(chrome, window, cx)));
+    let stacked = chrome.leading && chrome.sidebar_hidden && chrome.stacked;
+    let leading = (chrome.leading && chrome.sidebar_hidden).then(|| {
+        edge(div())
+            .flex_shrink(1.)
+            .min_w_0()
+            .child(navigation(chrome, window, cx))
+    });
     // Keep the destinations at the window edge, outside Expand and Close.
     let panels = panels(chrome, matches!(id, "channel.header" | "pane.header"), cx)
         .map(|group| edge(exclude_from_drag(div())).child(group));
@@ -577,21 +579,30 @@ pub fn frame(
     if leading.is_none() && panels.is_none() && trailing.is_none() && !chrome.drag {
         return header.into_any_element();
     }
+    let mut title = Some(header.into_any_element());
+    let middle = if stacked {
+        edge(div()).flex_1()
+    } else {
+        div().flex_1().min_w_0().children(title.take())
+    };
     let row = gpui_kit::InteractiveElement::id(div(), id)
         .flex()
         .flex_shrink_0()
         .w_full()
         .min_w_0()
         .children(leading)
-        .child(div().flex_1().min_w_0().child(header))
+        .child(middle)
         .children(panels)
         .children(trailing);
-    drag(
+    let row = drag(
         gpui_kit::ElementId::Name(format!("{id}.drag").into()),
         row,
         chrome,
         window,
         cx,
-    )
-    .into_any_element()
+    );
+    match title {
+        Some(title) => div().flex_none().child(row).child(title).into_any_element(),
+        None => row.into_any_element(),
+    }
 }
