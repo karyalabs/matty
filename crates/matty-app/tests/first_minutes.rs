@@ -529,6 +529,27 @@ fn a_saved_reply_goes_into_the_composer_and_a_draft_can_be_saved(cx: &mut TestAp
 }
 
 #[gpui_kit::test]
+fn a_sent_preview_message_survives_a_channel_switch(cx: &mut TestAppContext) {
+    let mut cx = open(cx);
+    click(&mut cx, "Message");
+    cx.simulate_input("Review the mockups today");
+    settle(&mut cx);
+    click(&mut cx, "Send");
+    assert!(message(&mut cx).is_empty());
+    click(&mut cx, "random");
+    click(&mut cx, "general");
+    cx.simulate_keystrokes(match Platform::current() {
+        Platform::MacOs => "cmd-alt-f",
+        Platform::Other => "ctrl-alt-f",
+    });
+    settle(&mut cx);
+    click(&mut cx, "Find in this channel");
+    cx.simulate_input("Review the mockups today");
+    settle(&mut cx);
+    assert!(find(&mut cx, "1 of 1").is_some());
+}
+
+#[gpui_kit::test]
 fn preview_drafts_include_new_messages_and_remove_deleted_ones(cx: &mut TestAppContext) {
     let mut cx = open(cx);
     click(&mut cx, "Message");

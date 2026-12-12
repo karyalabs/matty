@@ -377,6 +377,9 @@ pub struct MainWindow {
     /// Channels joined from Browse while in preview, so they open with an
     /// empty transcript until sync owns joining.
     joined: Vec<crate::channel::ChannelModel>,
+    /// Inactive demo conversations. The channel view owns the active one.
+    preview_history:
+        std::collections::HashMap<SharedString, std::rc::Rc<crate::channel::ChannelModel>>,
     /// The teams and saved servers, behind the sidebar header's switcher.
     teams_model: Entity<TeamsModel>,
     /// Where the user last was in each team they left, by its sidebar id,
@@ -1908,9 +1911,7 @@ impl MainWindow {
                     SidebarEvent::InvitePeople => return this.invite_to_current_team(window, cx),
                     SidebarEvent::Peek(id) => {
                         if crate::preview::enabled() {
-                            let posts = crate::preview::channel(id)
-                                .map(|model| model.posts)
-                                .unwrap_or_default();
+                            let posts = this.preview_posts(id, cx).into_owned();
                             let id = id.clone();
                             return this
                                 .sidebar
@@ -2338,6 +2339,7 @@ impl MainWindow {
             security,
             emoji_manager,
             joined: Vec::new(),
+            preview_history: Default::default(),
             teams_model,
             team_places: Default::default(),
             right_pane_open: false,
@@ -5807,6 +5809,28 @@ impl MainWindow {
         cx.notify();
     }
 
+    /// Sidebar peeks and permalink lookup see the same posts as the channel.
+    fn preview_posts<'a>(
+        &'a self,
+        id: &SharedString,
+        cx: &'a gpui_kit::App,
+    ) -> std::borrow::Cow<'a, [crate::channel::Post]> {
+        if let Some(model) = self
+            .channel
+            .read(cx)
+            .model()
+            .filter(|model| &model.id == id)
+            .or_else(|| self.preview_history.get(id).map(|model| model.as_ref()))
+        {
+            return std::borrow::Cow::Borrowed(&model.posts);
+        }
+        std::borrow::Cow::Owned(
+            crate::preview::channel(id)
+                .map(|model| model.posts)
+                .unwrap_or_default(),
+        )
+    }
+
     fn show_channel(
         &mut self,
         id: gpui_kit::SharedString,
@@ -5882,7 +5906,14 @@ impl MainWindow {
                 .update(cx, |view, cx| view.wait_for_newest(wait, cx));
         }
         if crate::preview::enabled() {
-            let model = crate::preview::channel(&id)
+            if let Some(current) = self.channel.read(cx).preview_snapshot() {
+                self.preview_history.insert(current.id.clone(), current);
+            }
+            let model = self
+                .preview_history
+                .remove(&id)
+                .map(std::rc::Rc::unwrap_or_clone)
+                .or_else(|| crate::preview::channel(&id))
                 .or_else(|| self.joined.iter().find(|c| c.id == id).cloned());
             self.channel
                 .update(cx, |view, cx| view.set_model(model, window, cx));
@@ -6491,6 +6522,7 @@ impl MainWindow {
         // it showed it.
         self.close_split_showing(&id, window, cx);
         if self.selected_channel.as_ref() != Some(&id) {
+            self.preview_history.remove(&id);
             return cx.notify();
         }
         match next {
@@ -6502,6 +6534,7 @@ impl MainWindow {
                 cx.notify();
             }
         }
+        self.preview_history.remove(&id);
     }
 
     /// Appends `row` to the sidebar category `category_id`.
@@ -11271,9 +11304,9 @@ impl MainWindow {
             matty_sync::LinkQuery::Post { post_id } => rows
                 .iter()
                 .find(|row| {
-                    crate::preview::channel(&row.id).is_some_and(|channel| {
-                        channel.posts.iter().any(|p| p.id.as_ref() == post_id)
-                    })
+                    self.preview_posts(&row.id, cx)
+                        .iter()
+                        .any(|p| p.id.as_ref() == post_id)
                 })
                 .map(|row| row.id.clone()),
             matty_sync::LinkQuery::Channel { name, .. } => {

@@ -4228,6 +4228,12 @@ impl ChannelView {
         self.model.as_deref()
     }
 
+    /// Keep the displayed transcript across demo navigation without
+    /// copying every post in the long-channel benchmark.
+    pub(crate) fn preview_snapshot(&self) -> Option<Rc<ChannelModel>> {
+        self.model.clone()
+    }
+
     /// Shows or hides the header's split view buttons (#222).
     pub fn set_split_controls(&mut self, shown: bool, cx: &mut Context<Self>) {
         if self.split_controls != shown {
@@ -5537,8 +5543,13 @@ impl ChannelView {
                 .timer(std::time::Duration::from_secs(12))
                 .await;
             this.update(cx, |this, cx| {
-                if this.model.as_ref().is_some_and(|model| model.id == id) {
-                    this.append_posts(incoming, cx);
+                if let Some(model) = this.model().filter(|model| model.id == id) {
+                    // Sending or revisiting can schedule the same demo batch again.
+                    let fresh = incoming
+                        .into_iter()
+                        .filter(|post| !model.posts.iter().any(|seen| seen.id == post.id))
+                        .collect();
+                    this.append_posts(fresh, cx);
                 }
             })
             .ok();
