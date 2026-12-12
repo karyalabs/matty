@@ -4,13 +4,13 @@ name: CI
 #
 # - T1, every pull request push: fmt, Linux clippy, macOS clippy and the
 #   plain-Rust checks; cargo-deny when the dependencies change.
-# - T2, the merge queue: T1 plus the workspace tests on Linux and macOS, the
-#   web build and the live tests on Mattermost 12.0. The packaging jobs join
-#   when their own files change. The queue lands exactly the commit it
+# - T2, the merge queue: T1 plus Linux workspace tests. Run macOS tests, the
+#   web build and live Mattermost 12.0 tests for affected paths. Packaging joins
+#   when its own files change. The queue lands exactly the commit it
 #   checked, so the master push that follows checks nothing again; only a
 #   commit that reached master without the queue runs T2 there.
-# - T3, nightly when master moved (or by hand): the macOS release build and
-#   dev bundle, the universal bundle, the Linux packages, Windows builds and installer smoke test,
+# - T3, nightly when master moved (or by hand): all T2 tests, the web build, macOS release
+#   and dev bundle, the universal bundle, the Linux packages, Windows builds and installer smoke test,
 #   the live tests on every supported Mattermost, and cargo-deny.
 # - A release PR, whose only change is the version and the changelog entry
 #   (scripts/ci/release-only), runs none of them, in the pull request or the
@@ -168,6 +168,33 @@ jobs:
               - '**/Cargo.toml'
               - 'Cargo.lock'
               - 'deny.toml'
+            # Manifests (deps), toolchains and CI changes exercise all three.
+            shared:
+              - 'rust-toolchain*'
+              - '.cargo/**'
+              - '.github/workflows/ci.yml'
+              - '.github/actions/**'
+              - 'scripts/ci/**'
+            # The web binary links matty-app and its transitive WASM dependencies.
+            web:
+              - 'crates/matty-web/**'
+              - 'crates/matty-{app,api,markdown,notify,store,sync,update}/src/**'
+              - 'crates/*/build.rs'
+              - 'crates/matty-app/{assets,locales}/**'
+              - 'crates/matty-store/migrations/**'
+              - 'scripts/web*'
+            macos:
+              - 'crates/matty/**'
+              - 'crates/matty-{app,api,notify,spell,sync,update}/**'
+              - 'packaging/{macos,icons}/**'
+              - 'scripts/macos-*'
+              - 'scripts/dev-bundle'
+            # The live suite runs exactly these three crates against Docker.
+            integration:
+              - 'crates/matty-{api,store,sync}/**'
+              - 'docker/**'
+              - 'scripts/dev-server'
+              - 'scripts/seed.py'
             packaging:
               - 'packaging/**'
               - 'scripts/*-package'
@@ -271,6 +298,10 @@ jobs:
           RELEASE: ${{ steps.release.outputs.release }}
           CODE: ${{ steps.code.outputs.code }}
           DEPS: ${{ steps.filter.outputs.deps }}
+          SHARED: ${{ steps.filter.outputs.shared }}
+          WEB: ${{ steps.filter.outputs.web }}
+          MACOS_TESTS: ${{ steps.filter.outputs.macos }}
+          INTEGRATION: ${{ steps.filter.outputs.integration }}
           PACKAGING: ${{ steps.filter.outputs.packaging }}
           WINDOWS: ${{ steps.filter.outputs.windows }}
           WINDOWS_PACKAGE: ${{ steps.filter.outputs.windows-package }}
@@ -310,14 +341,22 @@ jobs:
               fi ;;
             merge)
               if [ "$CODE" = true ]; then
-                lint=true tests=true web=true macos=true macos_tests=true
-                integration='["12.0"]'
+                lint=true tests=true macos=true
+                # Keep full coverage for direct pushes and missing filter results.
+                if [[ "$EVENT" == push || "$DEPS" != false || "$SHARED" != false ]]; then
+                  web=true macos_tests=true integration='["12.0"]'
+                else
+                  [[ "$WEB" == false ]] || web=true
+                  [[ "$MACOS_TESTS" == false ]] || macos_tests=true
+                  [[ "$INTEGRATION" == false ]] || integration='["12.0"]'
+                fi
                 [ "$DEPS" = true ] && deny=true
                 [ "$PACKAGING" = true ] && universal=true linux_package=true
                 [ "$WINDOWS" = true ] && windows=true
                 [ "$WINDOWS_PACKAGE" = true ] && windows_package=true
               fi ;;
             nightly)
+              lint=true tests=true web=true macos_tests=true
               deny=true macos=true macos_release=true universal=true
               linux_package=true windows=true windows_package=true
               integration='["12.0","11.7","10.11","10.5"]' ;;
