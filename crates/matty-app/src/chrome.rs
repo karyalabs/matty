@@ -17,7 +17,7 @@ use crate::style::{self, metrics, scaled};
 use crate::ui::{
     button::{Button, ButtonSize, ButtonVariant},
     theme::UiTheme,
-    title_bar::{WindowControls, draws_window_controls, traffic_light_inset, window_drag_area},
+    title_bar::{WindowControls, draws_window_controls, window_drag_area},
 };
 
 /// A pane header's part in the window's chrome.
@@ -28,6 +28,8 @@ pub struct PaneChrome {
     /// Put navigation above the title when the two cannot share a row.
     pub stacked: bool,
     pub navigation_width: u16,
+    /// Space for macOS controls only when navigation shares their row.
+    pub navigation_inset: gpui_kit::Pixels,
     pub folded_split: bool,
     /// History has somewhere to go back or forward to.
     pub back: bool,
@@ -81,7 +83,7 @@ gpui_kit::actions!(
 
 /// Exactly one navigation group, anchored to the window even when the
 /// sidebar floats. Both hosts use the same inset and button geometry.
-pub(crate) fn navigation(chrome: PaneChrome, window: &Window, cx: &App) -> Div {
+pub(crate) fn navigation(chrome: PaneChrome, cx: &App) -> Div {
     let theme = UiTheme::read(cx);
     // Keep the gap draggable, including on Windows where the controls
     // themselves must occlude the caption hitbox.
@@ -116,7 +118,7 @@ pub(crate) fn navigation(chrome: PaneChrome, window: &Window, cx: &App) -> Div {
         .flex_shrink_0()
         .items_center()
         .justify_between()
-        .pl(traffic_light_inset(window).max(theme.space(2.)))
+        .pl(chrome.navigation_inset.max(theme.space(2.)))
         .pr(theme.space(2.))
         .child(exclude_from_drag(div()).flex().child(toggle(chrome, cx)))
         .child(history)
@@ -597,10 +599,10 @@ fn frame_inner(
         edge(div()).flex_shrink(1.).min_w_0().child(if compact {
             exclude_from_drag(div())
                 .flex()
-                .pl(traffic_light_inset(window).max(theme.space(2.)))
+                .pl(chrome.navigation_inset.max(theme.space(2.)))
                 .child(toggle(chrome, cx))
         } else {
-            navigation(chrome, window, cx)
+            navigation(chrome, cx)
         })
     });
     // Keep the destinations at the window edge, outside Expand and Close.

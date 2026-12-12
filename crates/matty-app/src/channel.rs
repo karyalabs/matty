@@ -10578,43 +10578,6 @@ impl ChannelView {
         )
     }
 
-    /// "Update your status" beside your own name, which the row shows
-    /// while hovered when you have no custom status, as Mattermost does.
-    fn update_status_button(
-        id: &SharedString,
-        view: gpui_kit::WeakEntity<Self>,
-        cx: &App,
-    ) -> gpui_kit::AnyElement {
-        let theme = UiTheme::read(cx).clone();
-        let label = t!("chan-update-status");
-        Button::new(gpui_kit::ElementId::Name(
-            format!("post.{id}.update-status").into(),
-        ))
-        .variant(ButtonVariant::Secondary)
-        .size(ButtonSize::Xs)
-        .flex_shrink_0()
-        .aria_label(label.clone())
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(theme.space(1.))
-                .type_style(style::META, &theme)
-                .child(
-                    lucide(LucideIcon::FaceSlightlySmilingPlus)
-                        .size(scaled(&theme, metrics::ICON_SMALL))
-                        .text_color(theme.colors.muted_foreground),
-                )
-                .child(label),
-        )
-        .on_click(move |_, _, cx| {
-            cx.stop_propagation();
-            view.update(cx, |_, cx| cx.emit(ChannelEvent::SetCustomStatus))
-                .ok();
-        })
-        .into_any_element()
-    }
-
     /// `trigger` wrapped in a webhook post's card, which names the person
     /// who made the integration (`profile`) rather than offering to message
     /// them, as the webapp's does.
@@ -10858,13 +10821,6 @@ impl ChannelView {
         .when(spotlight && highlight == MessageHighlight::None, |row| {
             row.bg(theme.colors.warning.opacity(0.12))
         })
-        .when(
-            post.mine && post.author_status.is_none() && post.webhook.is_none(),
-            |row| {
-                let (view, id) = (view.clone(), id.clone());
-                row.author_hover_with(move |_, cx| Self::update_status_button(&id, view, cx))
-            },
-        )
         .on_gutter_click({
             let (view, id) = (view.clone(), id.clone());
             move |_, window, cx| {
@@ -11035,6 +10991,18 @@ impl ChannelView {
                     t!("chan-save")
                 },
                 move |this, _, cx| this.toggle_save(save.clone(), cx),
+                cx,
+            ));
+        }
+        // The floating toolbar never changes the author line or row height.
+        if post.mine && !post.continues && post.author_status.is_none() && post.webhook.is_none() {
+            extra.push(extra_action(
+                view,
+                &id,
+                "update-status",
+                LucideIcon::UserRoundPen,
+                t!("chan-update-status"),
+                |_, _, cx| cx.emit(ChannelEvent::SetCustomStatus),
                 cx,
             ));
         }

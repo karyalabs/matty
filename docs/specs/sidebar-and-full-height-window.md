@@ -29,8 +29,9 @@ of their panes.
 | Help | Sidebar footer (§2.6) |
 | Avatar and account menu | Sidebar footer (§2.6) |
 
-- **Window controls.** On macOS the navigation row clears the native traffic lights
-  by the same inset whether the sidebar is pinned or hidden. Windows and
+- **Window controls.** On macOS only the row beside the native traffic lights
+  reserves space for them. When a banner occupies that row, the toggle uses
+  its usual left margin whether the sidebar is pinned or hidden. Windows and
   client-decorated Linux: minimise, maximise and close sit at the right end of the top-right
   header (the right pane's header when it is open, else the channel header), drawn with the
   same gpuicn title-bar control buttons as today. Web: nothing.

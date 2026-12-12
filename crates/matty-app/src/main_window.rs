@@ -47,7 +47,7 @@ use crate::ui::{
     resizable::{PaneLimits, Resizable},
     select::SelectState,
     theme::{UiTheme, transition_value},
-    title_bar::TitleBar,
+    title_bar::{TitleBar, traffic_light_inset},
     toast::{Notice, ToastState},
 };
 use layout::Layout;
@@ -8591,7 +8591,11 @@ impl MainWindow {
     }
 
     /// The strip that says screen sharing mode is on, with Stop (#1686).
-    fn sharing_banner(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+    fn sharing_banner(
+        &self,
+        inset: &mut Pixels,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
         if !crate::user_notes::sharing(cx) {
             return None;
         }
@@ -8601,7 +8605,8 @@ impl MainWindow {
                 .id("sharing-banner")
                 .flex_shrink_0()
                 .h(theme.space(8.))
-                .px(scaled(&theme, metrics::GUTTER))
+                .pr(scaled(&theme, metrics::GUTTER))
+                .pl(std::mem::take(inset).max(scaled(&theme, metrics::GUTTER)))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -8639,7 +8644,11 @@ impl MainWindow {
     /// The admin's announcement across the top of the window, in the
     /// server's colors, as the web app shows it. Closing it, where the
     /// server allows that, lasts until the text changes.
-    fn announcement_banner(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+    fn announcement_banner(
+        &self,
+        inset: &mut Pixels,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
         let announcement = self.announcement.as_ref()?;
         if announcement.dismissible
             && self.announcement_closed.as_deref() == Some(announcement.text.as_str())
@@ -8681,7 +8690,8 @@ impl MainWindow {
                 .id("announcement")
                 .flex_shrink_0()
                 .min_h(theme.space(8.))
-                .px(scaled(&theme, metrics::GUTTER))
+                .pr(scaled(&theme, metrics::GUTTER))
+                .pl(std::mem::take(inset).max(scaled(&theme, metrics::GUTTER)))
                 .flex()
                 .items_center()
                 .gap(theme.space(2.))
@@ -8727,6 +8737,7 @@ impl MainWindow {
     /// spinner, `destructive`-tinted once offline with a Retry button.
     fn connection_banner(
         &self,
+        inset: &mut Pixels,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement + use<>> {
@@ -8774,7 +8785,8 @@ impl MainWindow {
         let row = div()
             .flex_shrink_0()
             .h(theme.space(8.))
-            .px(scaled(&theme, metrics::GUTTER))
+            .pr(scaled(&theme, metrics::GUTTER))
+            .pl((*inset).max(scaled(&theme, metrics::GUTTER)))
             .flex()
             .items_center()
             .justify_center()
@@ -8819,6 +8831,11 @@ impl MainWindow {
                         .child("Retry now"),
                 )
             });
+        // While the strip animates, keep the toggle clear until the
+        // bottom of the traffic lights is above the navigation row.
+        if height >= (metrics::TITLE_BAR_HEIGHT + 16.) / 2. {
+            *inset = px(0.);
+        }
         Some(
             div()
                 .flex_shrink_0()
@@ -11641,21 +11658,19 @@ impl Render for MainWindow {
         self.sync_drawers(layout, window, cx);
         self.file_preview
             .update(cx, |preview, cx| preview.open_pending(window, cx));
-        let sharing = if self.login.is_none() {
-            self.sharing_banner(cx)
-        } else {
-            None
-        };
-        let (banner, announcement) = if self.login.is_none() {
+        // Only the topmost visible row shares the macOS window controls.
+        let mut inset = traffic_light_inset(window);
+        let (announcement, sharing, banner) = if self.login.is_none() {
             (
-                self.connection_banner(window, cx),
-                self.announcement_banner(cx),
+                self.announcement_banner(&mut inset, cx),
+                self.sharing_banner(&mut inset, cx),
+                self.connection_banner(&mut inset, window, cx),
             )
         } else {
-            (None, None)
+            (None, None, None)
         };
         let narrow_sidebar = layout.sidebar_drawer;
-        self.sync_chrome(layout, cx);
+        self.sync_chrome(layout, inset, cx);
         self.sync_title(window, cx);
         let content = self.content(layout, cx);
         let frame = if self.sidebar_visible && !narrow_sidebar {
