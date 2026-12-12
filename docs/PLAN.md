@@ -340,9 +340,10 @@ starts early.
   scrolls.
 - **Right pane**: threads, search results, saved, pinned, mentions, channel
   info and members. Resizable 320–640px, Escape closes. Width persists.
-- **Narrow windows**: below ~900px the right pane overlays the channel view as
-  a drawer; below ~640px the sidebar collapses to an overlay too. The window
-  minimum is 480×400.
+- **Adaptive layout**. Fit the requested views to the available logical
+  width and text scale. Keep a readable conversation, move side panels
+  into drawers when needed and preserve the chosen divider positions.
+  The desktop window minimum is 480×400.
 
 ### 4.2 Message list behavior
 

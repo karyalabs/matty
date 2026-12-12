@@ -137,7 +137,12 @@ impl Render for WelcomeView {
         let step = Step::ALL[self.step.min(Step::ALL.len() - 1)];
         let last = self.step + 1 == Step::ALL.len();
         let first = self.step == 0;
-        let mut actions = div().flex().items_center().gap(theme.space(2.));
+        let mut actions = div()
+            .flex()
+            .flex_wrap()
+            .justify_end()
+            .items_center()
+            .gap(theme.space(2.));
         if !last {
             actions = actions.child(
                 Button::new("welcome.skip")
@@ -231,11 +236,12 @@ impl Render for WelcomeView {
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .justify_between()
                     .items_center()
                     .gap(theme.space(2.))
-                    .child(div().children(extra))
-                    .child(actions.child(next)),
+                    .children(extra)
+                    .child(actions.ml_auto().child(next)),
             )
     }
 }

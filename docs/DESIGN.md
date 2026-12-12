@@ -235,7 +235,7 @@ machine falls back to Plex, and Settings says so.
 │   ↓ 2 unread  ├───────────────────────────────────┤              │
 │ ◯ Arya  🔔 ? ⚙│ [ composer                     ➤ ] │              │
 └───────────────┴───────────────────────────────────┴──────────────┘
-    200–400              ≥ 260 (flex)                   320–640
+    200–400              ≥ 384 (flex)                   320–640
 ```
 
 - **No title bar** (spec `docs/specs/sidebar-and-full-height-window.md` §1).
@@ -251,7 +251,8 @@ machine falls back to Plex, and Settings says so.
 - **Sidebar** (default 260px, 200 to 400) is the `sidebar` surface with a
   hairline on its right, top to bottom: header, jump row, fixed rows, tree,
   footer; only the tree scrolls.
-  - **Header** (46px): the server button, filling the row: a 24px server
+  - **Header** (46px): the New button sits alongside the server button.
+    The server button shows a 24px server
     tile (initials on `primary`), the server name in 14.5px SemiBold and a
     chevron, then at its right end the mentions on other servers as a
     `sidebar-primary` pill, or a dot when they only have unreads. Its menu
@@ -265,8 +266,7 @@ machine falls back to Plex, and Settings says so.
     when nothing overflows. The current team always has a tab. Team
     shortcuts (Cmd/Ctrl+Alt+1…9) are unchanged.
   - **Jump row**: a 30px field look-alike ("Jump to…", ⌘K) that opens the
-    quick switcher, a 30px unread filter toggle (pressed: `sidebar-primary`)
-    and a 30px New button.
+    quick switcher, Search and the unread filter toggle.
   - **Places**: Threads always, and Drafts while there are drafts, drawn
     like channel rows. The sidebar is a list of places: exactly one row is
     selected. Recent mentions and Saved messages are panels: toggles at the
@@ -291,8 +291,8 @@ machine falls back to Plex, and Settings says so.
     `ui_strong`, the custom status or presence in `meta`), which opens the
     account menu upward (presence and Do not disturb, status, profile,
     Settings, Help, sign out); then Settings.
-- **Channel view** has a 46px header (name in `title`, star, member count,
-  pinned count, info) over the post list and the composer. Posts use 20px
+- **Channel view** has a 46px header (name in `title`, star, info and
+  Channel actions when space allows) over the post list and the composer. Posts use 20px
   horizontal gutters, 32px avatars, Medium author and `meta` time, grouped
   within five minutes of the same author, day dividers with a centered pill,
   and the "New messages" rule. The composer is a bordered card
@@ -400,7 +400,7 @@ machine falls back to Plex, and Settings says so.
   the right while unread. Selecting a row reads it. The empty list says how
   threads get there.
 - **Pinned, Saved and Recent mentions** are right-pane listings, opened
-  from the channel header's pin count, the sidebar's Saved and Mentions
+  from the Channel actions menu, the sidebar's Saved and Mentions
   rows, or Cmd/Ctrl+Shift+B and M. Each post sits under a `meta`
   caption "#channel · Today" with a Jump link on the right, drawn as an
   ordinary message (author, time, body, reactions, no hover toolbar), and
@@ -409,8 +409,8 @@ machine falls back to Plex, and Settings says so.
   chosen: a header with the unsent count, then one `card` per draft at
   most 760px wide: where it goes ("#design" or "Reply in #general" with
   the matching icon) and when it was last edited, the text rendered as it
-  will read, and a row with Delete in `destructive` on the left and
-  Open (outline) and Send (primary) on the right. Deleting or sending
+  will read, and a row with Draft options, Open and Send. Draft options
+  groups copy, move, schedule and delete. Deleting or sending
   removes the card at once and the sidebar count follows.
 - **Profile card** (PLAN G9; M2 in §3) opens from any avatar in the transcript, in
   a `popover_popup` anchored to it (`design-17`). It leads with the `Lg`
@@ -424,8 +424,8 @@ machine falls back to Plex, and Settings says so.
 - **Search** (PLAN §3 M1 "Search, saved and pinned") starts from the quick
   switcher: any typed query adds a last row, "Search messages for …", and
   Cmd+Shift+F opens the pane with an empty field (`design-21`). The right
-  pane shows the query in an `input` with a one-line hint for `from:`,
-  `in:` and quoted phrases under it, then "N results for …" and the same
+  pane shows the query in an `input` with a syntax hint before searching.
+  Filters shows the active count. Results show "N results for …" and the same
   listing as Saved and Mentions (channel and day caption, Jump). While the
   server answers it says "Searching for …"; no match shows an `Empty`
   with the hint again. Cmd+F returns to the field without losing the
@@ -694,18 +694,32 @@ machine falls back to Plex, and Settings says so.
   "url" selected so typing replaces it. They work in the channel, thread
   and edit composers and are listed in the shortcut sheet; Cmd/Ctrl+K alone
   stays the quick switcher (`design-48`).
-- **Narrow windows, right pane** (PLAN §4.1): below 900px the right pane
-  no longer splits the channel; it opens as a gpuicn drawer from the right
-  edge at its saved width over the channel, with the usual scrim. Escape,
-  the backdrop and the pane's own close button all close it, and widening
-  the window past 900px turns it back into the split with nothing lost
-  (`design-49`).
-- **Narrow windows, sidebar** (PLAN §4.1): below 640px the sidebar leaves
-  the split; the channel header's panel button and
-  Cmd/Ctrl+Shift+D open the sidebar as a drawer from the left edge at its
-  saved width; picking a channel, Threads or Drafts closes it, as do
-  Escape and the backdrop. The team switcher
-  rides in the drawer's header (`design-50`).
+- **Workspace layout** (PLAN §4.1). The shared Rust view allocates logical
+  pixels once per render in `main_window/layout.rs`. At default text size
+  allow 384 px per conversation, a 48 px cushion for a single channel
+  beside navigation and 8 px per divider. Larger text raises the minimum.
+  The active conversation gets the entire width when even one column
+  cannot fit. Saved widths and split ratios survive a resize.
+- **Navigation and panels**. The sidebar can shrink to 200 px before it
+  moves into a left drawer. Saved, Mentions, searches and replies dock
+  when at least 320 px remain. Otherwise they overlay the conversation
+  and fill narrow phone screens. Dismiss with Close, Escape or the
+  backdrop. In a folded split, use Focus other pane or F6 to switch.
+- **Compact conversation**. Below 640 scaled pixels per conversation, or
+  when hidden sidebar navigation would need another row, reserve one line
+  for the sidebar toggle, channel name, guest warning, folded split switch
+  and More. Select the name for channel settings and favorites. More lists
+  members, pins, files, bookmarks, apps and available navigation actions.
+  Keep only the reply count, faces and follow action in narrow thread footers.
+- **Sign-in**. Server details, credentials and providers share one centered,
+  scrollable column. Narrow windows drop the outer card.
+- **Settings**. Group search results by section. In narrow windows, open
+  the section list from the header and use Escape to return to the page.
+- **Writing**. Wide composers group formatting under T and secondary
+  actions under More writing tools. Narrow channels and replies share one row with a tools
+  button, text field, emoji and Send. Open + for attachments, formatting,
+  preview and scheduling. Close Preview directly in its header. Keyboard
+  shortcuts remain available while controls are folded.
 - **Pop-out windows** (#222): "Open in new window" on a sidebar row, a
   post's menu ("Open thread in new window"), the thread pane's header, or
   Cmd/Ctrl+Shift+O opens the channel or thread alone in its own window:

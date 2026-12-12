@@ -2181,8 +2181,7 @@ impl SidebarView {
     /// then the team tabs when the server has more than one team (§7).
     fn header(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
-        let width = crate::settings::SettingsStore::try_global(cx)
-            .map_or(260., |store| store.read(cx).get().sidebar_width);
+        let width = f32::from(self.navigation.navigation_width);
         let (server, tabs) = match &self.switcher {
             Some(switcher) => {
                 let name = self.team_name.clone();
@@ -2196,6 +2195,25 @@ impl SidebarView {
             }
             None => (self.plain_team_button(&theme).into_any_element(), None),
         };
+        let loading = self.model.loading;
+        let button_theme = theme.clone();
+        let compose = Menu::new(&self.menu, t!("sidebar-new"))
+            .trigger(
+                lucide(LucideIcon::SquarePen)
+                    .size(scaled(&theme, metrics::ICON))
+                    .text_color(theme.colors.sidebar_muted_foreground()),
+            )
+            .trigger_style_with(move |button| {
+                style_button(
+                    button.aria_label(t!("sidebar-new-label")).disabled(loading),
+                    false,
+                    ButtonVariant::Sidebar,
+                    ButtonSize::IconSm,
+                    &button_theme,
+                )
+                .size(scaled(&button_theme, 30.))
+                .rounded(scaled(&button_theme, 7.))
+            });
         div()
             .flex()
             .flex_col()
@@ -2211,7 +2229,12 @@ impl SidebarView {
                             .min_w_0()
                             .flex()
                             .child(server),
-                    ),
+                    )
+                    .child(style::tipped(
+                        "sidebar.compose.tip",
+                        t!("sidebar-new-label"),
+                        compose,
+                    )),
             )
             .children(tabs.map(|tabs| {
                 crate::chrome::exclude_from_drag(div())
@@ -2232,8 +2255,9 @@ impl SidebarView {
         // page's mode, else a wash of the sidebar's own text color (#855).
         let palette = Palette::read(cx);
         let quiet = theme.colors.sidebar_muted_foreground();
-        // Three icon buttons, gaps and insets leave the rest for Jump and its shortcut.
-        let show_shortcut = crate::chrome::navigation_width(cx) >= 128. + 110. * theme.text_scale;
+        // Two icon buttons, gaps and insets leave the rest for Jump and its shortcut.
+        let show_shortcut =
+            f32::from(self.navigation.navigation_width) >= 92. + 110. * theme.text_scale;
         let jump = Button::new("sidebar.jump")
             .variant(ButtonVariant::Sidebar)
             .border_color(theme.colors.sidebar_border)
@@ -2284,7 +2308,6 @@ impl SidebarView {
             .w(height)
             .h(height)
             .rounded(scaled(&theme, 7.))
-            .border_1()
             .map(|toggle| {
                 if on {
                     toggle
@@ -2292,8 +2315,6 @@ impl SidebarView {
                         .border_color(theme.colors.sidebar_primary)
                 } else {
                     toggle
-                        .bg(palette.sidebar_field)
-                        .border_color(theme.colors.sidebar_border)
                 }
             })
             .on_change(|_, window, cx| {
@@ -2308,26 +2329,6 @@ impl SidebarView {
                         quiet
                     }),
             );
-        let button_theme = theme.clone();
-        let compose = Menu::new(&self.menu, t!("sidebar-new"))
-            .trigger(
-                lucide(LucideIcon::SquarePen)
-                    .size(scaled(&theme, metrics::ICON))
-                    .text_color(quiet),
-            )
-            .trigger_style_with(move |button| {
-                style_button(
-                    button.aria_label(t!("sidebar-new-label")).disabled(loading),
-                    false,
-                    ButtonVariant::Sidebar,
-                    ButtonSize::IconSm,
-                    &button_theme,
-                )
-                .size(scaled(&button_theme, 30.))
-                .rounded(scaled(&button_theme, 7.))
-                .border_color(button_theme.colors.sidebar_border)
-                .bg(palette.sidebar_field)
-            });
         div()
             .px(scaled(&theme, 10.))
             .pb(theme.space(2.))
@@ -2344,8 +2345,6 @@ impl SidebarView {
                     .w(height)
                     .h(height)
                     .rounded(scaled(&theme, 7.))
-                    .border_color(theme.colors.sidebar_border)
-                    .bg(palette.sidebar_field)
                     .disabled(loading)
                     .aria_label(t!("pane-search-placeholder"))
                     .on_click(|_, window, cx| {
@@ -2361,11 +2360,6 @@ impl SidebarView {
                 "sidebar.filter.tip",
                 crate::actions::tooltip_text(&t!("sidebar-show-unread-only"), "Unreads filter"),
                 filter,
-            ))
-            .child(style::tipped(
-                "sidebar.compose.tip",
-                t!("sidebar-new-label"),
-                compose,
             ))
     }
 

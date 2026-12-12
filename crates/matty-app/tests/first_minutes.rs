@@ -536,6 +536,7 @@ fn preview_drafts_include_new_messages_and_remove_deleted_ones(cx: &mut TestAppC
     settle(&mut cx);
     click(&mut cx, "Drafts");
     assert!(find(&mut cx, "Drafts (3)").is_some());
+    click(&mut cx, "Draft options");
     click(&mut cx, "Delete");
     click(&mut cx, "Yes, delete");
     click(&mut cx, "general");

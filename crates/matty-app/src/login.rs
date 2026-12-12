@@ -682,7 +682,6 @@ impl LoginView {
             .flex()
             .flex_col()
             .gap(theme.space(4.))
-            .child(Self::card_title(t!("login-server-card-title"), &theme))
             .child(
                 Field::new("login.server", &self.server)
                     .label(t!("login-address"))
@@ -808,13 +807,6 @@ impl LoginView {
             .flex()
             .flex_col()
             .gap(theme.space(4.))
-            .child(Self::card_title(
-                methods
-                    .title
-                    .clone()
-                    .unwrap_or_else(|| t!("login-sign-in-title")),
-                &theme,
-            ))
             .child(server_row);
         if password_form {
             card = card
@@ -893,6 +885,7 @@ impl LoginView {
                     .text_size(theme.text(13.))
                     .text_color(muted)
                     .child(t!("login-no-account"))
+                    .flex_wrap()
                     .child(
                         Button::new("login.sign-up")
                             .variant(ButtonVariant::Link)
@@ -1185,26 +1178,20 @@ impl LoginView {
         )
     }
 
-    /// The small title at the top of the card, like the official
-    /// clients' "Log in" over their form.
-    fn card_title(title: SharedString, theme: &UiTheme) -> impl IntoElement + use<> {
-        div()
-            .text_size(theme.text(22.))
-            .line_height(theme.text(28.))
-            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-            .text_color(theme.colors.foreground)
-            .child(title)
-    }
-
-    /// The step's large title and the line under it, beside the card the
-    /// way the official desktop and web clients lay out their sign-in.
+    /// A single heading for the current step, including a server-provided title.
     fn hero_text(&self) -> (SharedString, SharedString) {
         match &self.model.step {
             LoginStep::Server if self.model.adding => {
                 (t!("login-add-title"), t!("login-address-hint"))
             }
             LoginStep::Server => (t!("login-connect-title"), t!("login-address-hint")),
-            LoginStep::Methods { .. } => (t!("login-sign-in-hero"), t!("login-sign-in-hint")),
+            LoginStep::Methods { methods, .. } => (
+                methods
+                    .title
+                    .clone()
+                    .unwrap_or_else(|| t!("login-sign-in-title")),
+                SharedString::default(),
+            ),
             LoginStep::Mfa { .. } => (t!("login-mfa-title"), t!("login-mfa-hint")),
             LoginStep::Browser { .. } if self.model.error.is_some() => (
                 t!("login-browser-failed-title"),
@@ -1264,9 +1251,7 @@ impl Render for LoginView {
                 .browser_step(&server_name, (provider, methods.sso_name(provider)), cx)
                 .into_any_element(),
         };
-        // Side by side when there is room, stacked otherwise, like the
-        // official clients.
-        let wide = f32::from(window.viewport_size().width) >= f32::from(scaled(&theme, WIDE));
+        let narrow = window.viewport_size().width < scaled(&theme, 520.);
         let (title, hint) = self.hero_text();
         let brand = match &self.model.step {
             LoginStep::Methods { methods, .. } | LoginStep::Mfa { methods, .. } => {
@@ -1274,73 +1259,74 @@ impl Render for LoginView {
             }
             _ => None,
         };
-        let title_size = theme.text(if wide { 52. } else { 32. });
-        let title_line = theme.text(if wide { 58. } else { 38. });
-        let title_text = {
-            let theme = theme.clone();
-            move |title: SharedString| {
-                div()
-                    .text_size(title_size)
-                    .line_height(title_line)
-                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                    .text_color(theme.colors.foreground)
-                    .child(title)
-            }
+        let (image, description) = match brand {
+            Some(brand) => (brand.image, brand.text.unwrap_or(hint)),
+            None => (None, hint),
         };
-        let (title_element, hint) = match brand {
-            // As the official sign-in page: the brand image in place of the
-            // welcome, and the brand text, if any, in place of its hint.
-            Some(brand) => (
-                match brand.image {
-                    Some(image) => {
-                        use gpui_kit::StyledImage as _;
-                        gpui_kit::img(gpui_kit::ImageSource::Image(image.0))
-                            .max_w(scaled(&theme, 440.))
-                            .max_h(scaled(&theme, 160.))
-                            .object_fit(gpui_kit::ObjectFit::Contain)
-                            .into_any_element()
-                    }
-                    None => title_text(title).into_any_element(),
-                },
-                brand.text.unwrap_or_default(),
-            ),
-            None => (title_text(title).into_any_element(), hint),
-        };
-        let hero = div()
-            .flex()
-            .flex_col()
-            .gap(theme.space(4.))
-            .when(wide, |hero| hero.flex_1().min_w_0())
-            .when(!wide, |hero| {
-                hero.w_full().max_w(scaled(&theme, CARD_WIDTH))
-            })
-            .child(title_element)
-            .child(
-                div()
-                    .max_w(scaled(&theme, 440.))
-                    .text_size(theme.text(if wide { 18. } else { 15. }))
-                    .line_height(theme.text(if wide { 28. } else { 22. }))
-                    .text_color(theme.colors.muted_foreground)
-                    .child(hint),
-            );
-        let card = div()
-            .flex()
-            .flex_col()
-            .gap(theme.space(4.))
+        let form = div()
             .w_full()
-            .max_w(scaled(&theme, CARD_WIDTH))
-            .flex_shrink_0()
-            .child(
-                div()
-                    .w_full()
-                    .p(theme.space(10.))
+            .flex()
+            .flex_col()
+            .gap(theme.space(5.))
+            .when(!narrow, |card| {
+                card.p(theme.space(7.))
                     .rounded(theme.radius.xl)
                     .bg(theme.colors.card)
                     .border(style::hairline())
                     .border_color(theme.colors.border)
-                    .shadow_md()
-                    .child(body),
+            })
+            .children(image.map(|image| {
+                use gpui_kit::StyledImage as _;
+                gpui_kit::img(gpui_kit::ImageSource::Image(image.0))
+                    .max_w_full()
+                    .max_h(scaled(&theme, 116.))
+                    .object_fit(gpui_kit::ObjectFit::Contain)
+            }))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(theme.space(2.))
+                    .child(
+                        div()
+                            .text_size(theme.text(if narrow { 23. } else { 26. }))
+                            .line_height(theme.text(32.))
+                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                            .text_color(theme.colors.foreground)
+                            .child(title),
+                    )
+                    .when(!description.is_empty(), |heading| {
+                        heading.child(
+                            div()
+                                .type_style(style::BODY, &theme)
+                                .text_color(theme.colors.muted_foreground)
+                                .child(description),
+                        )
+                    }),
             )
+            .child(body);
+        let card = div()
+            .w_full()
+            .max_w(scaled(&theme, CARD_WIDTH))
+            .flex_shrink_0()
+            .flex()
+            .flex_col()
+            .gap(theme.space(5.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(theme.space(2.))
+                    .child(style::mark(theme.space(7.)))
+                    .child(
+                        div()
+                            .text_size(theme.text(18.))
+                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                            .text_color(theme.colors.foreground)
+                            .child("Matty"), // i18n-ignore: product name
+                    ),
+            )
+            .child(form)
             .when(self.model.adding, |column| {
                 column.child(
                     div().flex().justify_center().child(
@@ -1350,77 +1336,35 @@ impl Render for LoginView {
                             .on_click(cx.listener(|_, _, _, cx| cx.emit(LoginEvent::Cancel))),
                     ),
                 )
-            });
-        div()
-            .track_focus(&self.focus)
-            .size_full()
-            .flex()
-            .flex_col()
-            .bg(theme.colors.background)
+            })
             .child(
                 div()
-                    .flex()
-                    .items_center()
-                    .gap(theme.space(2.))
-                    .px(theme.space(10.))
-                    .pt(theme.space(8.))
-                    .child(style::mark(theme.space(7.)))
-                    .child(
-                        div()
-                            .text_size(theme.text(18.))
-                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                            .text_color(theme.colors.foreground)
-                            .child("Matty"), // i18n-ignore: the app's name
-                    ),
-            )
-            .child(
-                div()
-                    .id("login.page")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .child(
-                        div()
-                            .min_h_full()
-                            .flex()
-                            .flex_col()
-                            .items_center()
-                            .justify_center()
-                            .px(theme.space(10.))
-                            .py(theme.space(6.))
-                            .child(
-                                div()
-                                    .w_full()
-                                    .max_w(scaled(&theme, 1040.))
-                                    .flex()
-                                    .when(wide, |row| {
-                                        row.flex_row().items_center().gap(theme.space(16.))
-                                    })
-                                    .when(!wide, |col| {
-                                        col.flex_col().items_center().gap(theme.space(6.))
-                                    })
-                                    .child(hero)
-                                    .child(card),
-                            ),
-                    ),
-            )
-            .child(
-                div()
-                    .px(theme.space(10.))
-                    .pb(theme.space(6.))
                     .type_style(style::META, &theme)
                     .text_color(theme.colors.muted_foreground)
                     .child(t!("login-footer")),
+            );
+        // Keep the brand and footer in the same scroll area as the form.
+        // Short windows can then scroll all the way to the last provider.
+        div()
+            .id("login.page")
+            .track_focus(&self.focus)
+            .size_full()
+            .overflow_y_scroll()
+            .bg(theme.colors.background)
+            .child(
+                div()
+                    .min_h_full()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .p(theme.space(if narrow { 5. } else { 8. }))
+                    .child(card),
             )
     }
 }
 
-/// The card's width, as in the official desktop client's sign-in.
 const CARD_WIDTH: f32 = 460.;
-
-/// The window width, in unscaled pixels, from which the title sits beside
-/// the card instead of above it.
-const WIDE: f32 = 880.;
 
 #[cfg(test)]
 mod tests {
