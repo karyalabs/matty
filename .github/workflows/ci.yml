@@ -503,6 +503,12 @@ jobs:
           # step clears the rest.
           clean: ${{ runner.environment != 'self-hosted' }}
       - uses: karyalabs/.github/actions/self-hosted-prep@v1
+      # Multiple runners on the same Mac can install components concurrently.
+      - name: Keep a separate Rust toolchain per Mac runner
+        if: runner.environment == 'self-hosted'
+        run: |
+          mkdir -p "$HOME/.rustup-matty/$RUNNER_NAME"
+          echo "RUSTUP_HOME=$HOME/.rustup-matty/$RUNNER_NAME" >> "$GITHUB_ENV"
       - uses: karyalabs/.github/actions/rust-toolchain@v1
       # Self-hosted runners keep target/ instead.
       - if: runner.environment == 'github-hosted'
@@ -573,6 +579,12 @@ jobs:
           # step clears the rest.
           clean: ${{ runner.environment != 'self-hosted' }}
       - uses: karyalabs/.github/actions/self-hosted-prep@v1
+      # Multiple runners on the same Mac can install components concurrently.
+      - name: Keep a separate Rust toolchain per Mac runner
+        if: runner.environment == 'self-hosted'
+        run: |
+          mkdir -p "$HOME/.rustup-matty/$RUNNER_NAME"
+          echo "RUSTUP_HOME=$HOME/.rustup-matty/$RUNNER_NAME" >> "$GITHUB_ENV"
       - uses: karyalabs/.github/actions/rust-toolchain@v1
         with:
           targets: aarch64-apple-darwin, x86_64-apple-darwin
