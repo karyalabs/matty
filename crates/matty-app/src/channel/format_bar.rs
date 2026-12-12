@@ -1943,7 +1943,6 @@ pub(crate) fn compact_editor(
 /// Shared by the channel and reply composers. Keep the shortcut labels
 /// and the active states identical even when the formats move.
 pub(crate) fn toolbar(
-    composer: &Entity<ComposerState>,
     compact: bool,
     preview: bool,
     attach: impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut App) + 'static,
@@ -1987,7 +1986,6 @@ pub(crate) fn toolbar(
                 .on_click(attach),
             ))
         })
-        .when(!compact, |row| row.child(basic_formats(composer, theme)))
         .child(style::tipped(
             "composer.formatting.tip",
             crate::actions::tooltip_text(&label, "Formatting bar"), // i18n-ignore: keymap action name
@@ -2011,13 +2009,12 @@ pub(crate) fn toolbar(
         ))
 }
 
-/// The row of formats beyond bold, italic and code over `composer`, when
+/// The formatting controls above `composer`, when
 /// the user turned it on: the channel's and the thread's composers share
 /// it (#683).
 pub(crate) fn format_row(
     composer: &Entity<ComposerState>,
     heading: &Entity<MenuState>,
-    compact: bool,
     cx: &App,
 ) -> Option<impl IntoElement + use<>> {
     if !SettingsStore::global(cx).read(cx).get().format_bar {
@@ -2043,7 +2040,7 @@ pub(crate) fn format_row(
         div()
             .flex()
             .flex_wrap()
-            .when(compact, |row| row.child(basic_formats(composer, &theme)))
+            .child(basic_formats(composer, &theme))
             .items_center()
             .gap(theme.space(0.5))
             .pb(theme.space(1.))

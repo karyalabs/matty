@@ -133,6 +133,9 @@ fn the_new_surfaces_have_no_unnamed_controls(cx: &mut gpui_kit::TestAppContext) 
         ("Post menu", "More actions", "Copy link"),
     ];
     for (surface, opener, expected) in menus {
+        if opener == "Message priority" {
+            click(&mut cx, "More writing tools");
+        }
         if opener == "More actions" {
             // A post draws its actions while the mouse is over it.
             hover(&mut cx, "Acknowledge");
@@ -213,7 +216,9 @@ fn the_new_surfaces_have_no_unnamed_controls(cx: &mut gpui_kit::TestAppContext) 
 
     // Channel info's own surfaces (#208): Add members and its files.
     cx.dispatch_action(actions::ChannelInfo);
-    click(&mut cx, "Add members");
+    // The transcript introduction also offers Add members. Target Channel info.
+    let add = last_center_of(&mut cx, "Add members");
+    cx.simulate_click(add, gpui_kit::Modifiers::none());
     audit(&mut cx, "Add members", "Search people", &mut failures);
     close(&mut cx);
     // Escape closed the pane with the dialog.
@@ -239,7 +244,7 @@ fn the_new_surfaces_have_no_unnamed_controls(cx: &mut gpui_kit::TestAppContext) 
     close(&mut cx);
 
     cx.dispatch_action(actions::OpenInSplitView);
-    audit(&mut cx, "Split view", "Swap panes", &mut failures);
+    audit(&mut cx, "Split view", "Resize split view", &mut failures);
     cx.dispatch_action(actions::ClosePane);
     cx.run_until_parked();
 

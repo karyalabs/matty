@@ -137,6 +137,7 @@ pub struct ThreadsView {
     left_unread: bool,
     unread_only: bool,
     /// Only threads the user started (#1675).
+    filters_open: bool,
     mine: bool,
     /// Only threads that mention the user: in the root, or among the
     /// unread replies (#1675).
@@ -218,6 +219,7 @@ impl ThreadsView {
             selected: None,
             left_unread: false,
             unread_only: false,
+            filters_open: false,
             mine: false,
             mentions: false,
             no_bots: false,
@@ -578,47 +580,59 @@ impl ThreadsView {
                         .on_click(cx.listener(|this, _, _, cx| this.set_channel(None, cx))),
                 )
         });
+        let active = [self.mine, self.mentions, self.no_bots]
+            .into_iter()
+            .filter(|on| *on)
+            .count();
         let fields = div()
             .flex()
-            .flex_wrap()
             .items_center()
-            .gap(theme.space(1.))
+            .gap(theme.space(2.))
+            .child(div().flex_1().min_w_0().child(field))
             .child(
-                div()
-                    .flex_grow(1.)
-                    .flex_basis(theme.text(100.))
-                    .min_w_0()
-                    .child(field),
-            )
-            .child(self.narrow_toggle(
-                "threads.filter.mine",
-                t!("threads-filter-mine").into_any_element(),
-                t!("threads-filter-mine-label"),
-                self.mine,
-                |this, on| this.mine = on,
-                cx,
-            ))
-            .child(self.narrow_toggle(
-                "threads.filter.mentions",
-                t!("threads-filter-mentions").into_any_element(),
-                t!("threads-filter-mentions-label"),
-                self.mentions,
-                |this, on| this.mentions = on,
-                cx,
-            ))
-            .child(
-                self.narrow_toggle(
-                    "threads.filter.no-bots",
-                    lucide(LucideIcon::BotOff)
-                        .size(theme.text(14.))
-                        .text_color(theme.colors.foreground)
-                        .into_any_element(),
-                    t!("threads-filter-no-bots-label"),
-                    self.no_bots,
-                    |this, on| this.no_bots = on,
-                    cx,
+                style::filters("threads.filters", self.filters_open, active, &theme).on_change(
+                    cx.listener(|this, &open, _, cx| {
+                        this.filters_open = open;
+                        cx.notify();
+                    }),
                 ),
             );
+        let options = self.filters_open.then(|| {
+            div()
+                .flex()
+                .items_center()
+                .flex_wrap()
+                .gap(theme.space(1.))
+                .child(self.narrow_toggle(
+                    "threads.filter.mine",
+                    t!("threads-filter-mine").into_any_element(),
+                    t!("threads-filter-mine-label"),
+                    self.mine,
+                    |this, on| this.mine = on,
+                    cx,
+                ))
+                .child(self.narrow_toggle(
+                    "threads.filter.mentions",
+                    t!("threads-filter-mentions").into_any_element(),
+                    t!("threads-filter-mentions-label"),
+                    self.mentions,
+                    |this, on| this.mentions = on,
+                    cx,
+                ))
+                .child(
+                    self.narrow_toggle(
+                        "threads.filter.no-bots",
+                        lucide(LucideIcon::BotOff)
+                            .size(theme.text(14.))
+                            .text_color(theme.colors.foreground)
+                            .into_any_element(),
+                        t!("threads-filter-no-bots-label"),
+                        self.no_bots,
+                        |this, on| this.no_bots = on,
+                        cx,
+                    ),
+                )
+        });
         div()
             .flex_shrink_0()
             .px(scaled(&theme, metrics::GUTTER))
@@ -629,6 +643,7 @@ impl ThreadsView {
             .flex_col()
             .gap(theme.space(1.))
             .child(fields)
+            .children(options)
             .children(channel)
     }
 

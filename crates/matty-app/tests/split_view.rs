@@ -153,6 +153,11 @@ fn two_channels_side_by_side_follow_focus(cx: &mut gpui_kit::TestAppContext) {
 
     // The left header's Swap panes trades the channels; the click put
     // focus on the left, where it stays.
+    click(&mut cx, "Channel actions");
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(gpuicn::audit::unnamed_controls(window).is_empty());
+    });
     click(&mut cx, "Swap panes");
     assert_eq!(split(&mut cx).unwrap().0, "general");
     assert!(has(&mut cx, "Left pane, help-desk, focused"));

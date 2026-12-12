@@ -1324,6 +1324,7 @@ pub struct RightPaneView {
     search_channel: Option<SharedString>,
     /// Keep only loaded results with files, or with web links (#1750).
     search_with: SearchWith,
+    filters_open: bool,
     /// Which kinds of file the Files lists show (#1006).
     file_kind: Entity<crate::ui::select::SelectState>,
     /// Files lists show only this person's files (#1790), chosen from a
@@ -2388,6 +2389,7 @@ impl RightPaneView {
             search_files_tab: false,
             search_channel: None,
             search_with: SearchWith::default(),
+            filters_open: false,
             file_kind,
             file_author: None,
             mention_date,
@@ -3815,6 +3817,7 @@ impl RightPaneView {
             self.search_files_tab = false;
             self.search_channel = None;
             self.search_with = SearchWith::default();
+            self.filters_open = false;
         } else if model.results.is_empty() && !model.files.is_empty() {
             self.search_files_tab = true;
         }
@@ -6779,7 +6782,6 @@ impl RightPaneView {
                         .children(crate::channel::format_bar::format_row(
                             &self.composer,
                             &self.heading_menu,
-                            true,
                             cx,
                         ))
                         .children(crate::channel::format_bar::preview_box(
@@ -6800,7 +6802,6 @@ impl RightPaneView {
                                 .rounded(theme.radius.lg),
                             self.more_tools.then(|| {
                                 crate::channel::format_bar::toolbar(
-                                    &self.composer,
                                     true,
                                     self.previewing,
                                     cx.listener(|this, _, window, cx| {
@@ -6902,34 +6903,9 @@ impl RightPaneView {
         body.when(
             !model.results.is_empty() && model.files.is_empty(),
             |body| {
-                // The results as shown, each a titled link, for a stand-up
-                // note or a report (#1716).
-                let links: Vec<(SharedString, String)> = shown
-                    .iter()
-                    .map(|item| {
-                        let channel = model
-                            .channel_names
-                            .get(&item.channel_id)
-                            .unwrap_or(&item.channel_name);
-                        let text: String = plain_text(&item.post.body)
-                            .split_whitespace()
-                            .collect::<Vec<_>>()
-                            .join(" ");
-                        // The link's title keeps 80 characters: who and
-                        // where first, then as much of the text as fits.
-                        (
-                            item.post.id.clone(),
-                            t!(
-                                "pane-search-copy-line",
-                                author = item.post.author.to_string(),
-                                channel = channel.to_string(),
-                                text = text
-                            )
-                            .to_string(),
-                        )
-                    })
-                    .collect();
-                let saved = SavedResults {
+                // Both exports use the visible results in the same order.
+                // Parse and format the link titles only when Copy is chosen.
+                let saved = Rc::new(SavedResults {
                     query: model.query.clone(),
                     found: model.results.len(),
                     results: shown
@@ -6946,7 +6922,8 @@ impl RightPaneView {
                             body: item.post.body.clone(),
                         })
                         .collect(),
-                };
+                });
+                let copy = saved.clone();
                 body.child(
                     div()
                         .px(theme.space(4.))
@@ -6958,15 +6935,16 @@ impl RightPaneView {
                         .child(
                             div()
                                 .min_w_0()
+                                .truncate()
                                 .type_style(style::META, &theme)
                                 .text_color(theme.colors.muted_foreground)
                                 .child(t!(
                                     "pane-search-count",
-                                    count = model.results.len(),
+                                    count = shown.len(),
                                     query = model.query.to_string(),
                                 )),
                         )
-                        .when(!links.is_empty(), |row| {
+                        .when(!shown.is_empty(), |row| {
                             row.child(
                                 div()
                                     .flex()
@@ -6984,7 +6962,7 @@ impl RightPaneView {
                                                 ))
                                                 .on_click(cx.listener(move |_, _, _, cx| {
                                                     cx.emit(RightPaneEvent::SaveResults(
-                                                        saved.clone(),
+                                                        (*saved).clone(),
                                                     ))
                                                 })),
                                         )
@@ -6997,12 +6975,30 @@ impl RightPaneView {
                                             .label(t!("pane-search-copy"))
                                             .aria_label(t!(
                                                 "pane-search-copy-detail",
-                                                count = links.len()
+                                                count = copy.results.len()
                                             ))
                                             .on_click(cx.listener(move |_, _, _, cx| {
-                                                cx.emit(RightPaneEvent::CopyTitledLinks(
-                                                    links.clone(),
-                                                ))
+                                                let links = copy
+                                                    .results
+                                                    .iter()
+                                                    .map(|item| {
+                                                        let text = plain_text(&item.body)
+                                                            .split_whitespace()
+                                                            .collect::<Vec<_>>()
+                                                            .join(" ");
+                                                        (
+                                                            item.post_id.clone(),
+                                                            t!(
+                                                                "pane-search-copy-line",
+                                                                author = item.author.to_string(),
+                                                                channel = item.channel.to_string(),
+                                                                text = text
+                                                            )
+                                                            .to_string(),
+                                                        )
+                                                    })
+                                                    .collect();
+                                                cx.emit(RightPaneEvent::CopyTitledLinks(links))
                                             })),
                                     ),
                             )
@@ -7010,7 +7006,7 @@ impl RightPaneView {
                 )
             },
         )
-        .when(in_muted > 0, |body| {
+        .when(self.filters_open && in_muted > 0, |body| {
             body.child(
                 div()
                     .px(theme.space(4.))
@@ -7040,7 +7036,7 @@ impl RightPaneView {
                     ),
             )
         })
-        .when(channels.len() > 1, |body| {
+        .when(self.filters_open && channels.len() > 1, |body| {
             let handle = narrowed.as_ref().and_then(|id| {
                 let handle = model.channel_handles.get(id)?.clone();
                 let name = channels
@@ -7051,7 +7047,7 @@ impl RightPaneView {
             });
             body.child(self.channel_chips(&channels, total, narrowed.as_ref(), handle, cx))
         })
-        .when(!model.results.is_empty(), |body| {
+        .when(self.filters_open && !model.results.is_empty(), |body| {
             body.child(self.with_chips(hidden_by_with, model.more, cx))
         })
         .child(self.listing(
@@ -8293,16 +8289,62 @@ impl RightPaneView {
                     .capture_action(
                         cx.listener(|this, _: &MoveUp, _, cx| this.step_suggestion(false, cx)),
                     )
-                    .child(Input::new(&self.search).aria_label(t!("pane-search-placeholder")))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(theme.space(2.))
+                            .child(div().flex_1().min_w_0().child(
+                                Input::new(&self.search).aria_label(t!("pane-search-placeholder")),
+                            ))
+                            .when(
+                                !model.results.is_empty()
+                                    && (!self.search_files_tab || model.files.is_empty()),
+                                |row| {
+                                    let with = self.search_with;
+                                    let muted = !model.muted.is_empty()
+                                        && SettingsStore::try_global(cx)
+                                            .is_some_and(|s| s.read(cx).get().search_hide_muted);
+                                    let active = [
+                                        with.files,
+                                        with.links,
+                                        with.oldest,
+                                        with.no_bots,
+                                        with.per_thread,
+                                        self.search_channel.is_some(),
+                                        muted,
+                                    ]
+                                    .into_iter()
+                                    .filter(|on| *on)
+                                    .count();
+                                    row.child(
+                                        style::filters(
+                                            "search.filters",
+                                            self.filters_open,
+                                            active,
+                                            &theme,
+                                        )
+                                        .on_change(
+                                            cx.listener(|this, &open, _, cx| {
+                                                this.filters_open = open;
+                                                cx.notify();
+                                            }),
+                                        ),
+                                    )
+                                },
+                            ),
+                    )
                     .when(!self.suggestions.is_empty(), |field| {
                         field.child(self.suggestion_list(cx))
                     })
-                    .child(
-                        div()
-                            .type_style(style::META, &theme)
-                            .text_color(muted)
-                            .child(t!("pane-search-hint")),
-                    )
+                    .when(model.query.is_empty(), |row| {
+                        row.child(
+                            div()
+                                .type_style(style::META, &theme)
+                                .text_color(muted)
+                                .child(t!("pane-search-hint")),
+                        )
+                    })
                     .children(scope)
                     .children(presets),
             )

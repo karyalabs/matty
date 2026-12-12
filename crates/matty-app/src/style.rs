@@ -641,6 +641,39 @@ pub fn tipped_when(
         .child(child)
 }
 
+/// Search and Threads keep the filter count in sight when the choices close.
+pub(crate) fn filters(
+    id: &'static str,
+    open: bool,
+    active: usize,
+    theme: &UiTheme,
+) -> crate::ui::toggle::Toggle {
+    use crate::ui::toggle::{Toggle, ToggleSize};
+    let label = if active == 0 {
+        crate::t!("list-filters")
+    } else {
+        crate::t!("list-filters-active", count = active)
+    };
+    Toggle::new(id)
+        .size(ToggleSize::Sm)
+        .pressed(open)
+        .aria_label(label.clone())
+        .h(scaled(theme, 30.))
+        .when(open || active > 0, |t| t.bg(theme.colors.accent))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(theme.space(1.5))
+                .child(
+                    lucide(LucideIcon::ListFilter)
+                        .size(scaled(theme, metrics::ICON_SMALL))
+                        .text_color(theme.colors.foreground),
+                )
+                .child(label),
+        )
+}
+
 /// Editor and preview share the writing area. Bound both before either
 /// can push the toolbar below a short window or the on-screen keyboard.
 pub fn composer_cap(window: &gpui_kit::Window, preview: bool) -> gpui_kit::Pixels {

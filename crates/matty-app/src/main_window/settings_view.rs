@@ -215,6 +215,7 @@ pub(crate) struct SettingsView {
     main: WeakEntity<MainWindow>,
     host: Host,
     section: Section,
+    sections_open: bool,
     search: Entity<InputState>,
     focus: FocusHandle,
     pub(super) selects: PageSelects,
@@ -241,9 +242,9 @@ impl SettingsView {
             ),
             cx.subscribe_in(&search, window, |this, _, event: &InputEvent, _, cx| {
                 if matches!(event, InputEvent::Change) {
+                    this.sections_open = false;
                     cx.notify();
                 }
-                let _ = this;
             }),
         ];
         if host == Host::Window {
@@ -262,6 +263,7 @@ impl SettingsView {
             main: main.downgrade(),
             host,
             section,
+            sections_open: false,
             search,
             focus: cx.focus_handle(),
             selects: PageSelects::default(),
@@ -272,6 +274,7 @@ impl SettingsView {
 
     /// Shows `section`, clearing any search.
     pub(crate) fn show(&mut self, section: Section, window: &mut Window, cx: &mut Context<Self>) {
+        self.sections_open = false;
         self.section = section;
         if !self.query(cx).is_empty() {
             self.search
@@ -312,7 +315,10 @@ impl SettingsView {
     /// Esc clears a search, else closes Settings. Popovers and dialogs in
     /// the page take Esc first.
     fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.query(cx).is_empty() {
+        if self.sections_open {
+            self.sections_open = false;
+            cx.notify();
+        } else if self.query(cx).is_empty() {
             self.close(window, cx);
         } else {
             self.search
@@ -334,6 +340,7 @@ impl SettingsView {
             ),
         )
         .h(scaled(theme, 30.))
+        .bg(theme.colors.background)
     }
 
     fn footer(&self, theme: &UiTheme, cx: &App) -> impl IntoElement {
@@ -378,26 +385,32 @@ impl Render for SettingsView {
         let Some(main) = self.main.upgrade() else {
             return div().into_any_element();
         };
+        let compact = window.viewport_size().width < scaled(&theme, SECTION_LIST_WIDTH + 480.);
+        self.sections_open &= compact;
         let query = self.query(cx);
         let section = self.section;
         let selects = &mut self.selects;
-        let page = main.update(cx, |main, cx| {
-            if query.is_empty() {
-                main.settings_page(section, selects, window, cx)
-            } else {
-                main.settings_search(&query, selects, window, cx)
-            }
+        let page = (!self.sections_open).then(|| {
+            main.update(cx, |main, cx| {
+                if query.is_empty() {
+                    main.settings_page(section, selects, window, cx)
+                } else {
+                    main.settings_search(&query, selects, window, cx)
+                }
+            })
         });
         let view = cx.entity().downgrade();
-        let list = section_list(
-            section,
-            !query.is_empty(),
-            move |section, window, cx| {
-                view.update(cx, |this, cx| this.show(section, window, cx))
-                    .ok();
-            },
-            cx,
-        );
+        let list = (!compact || self.sections_open).then(|| {
+            section_list(
+                section,
+                !query.is_empty(),
+                move |section, window, cx| {
+                    view.update(cx, |this, cx| this.show(section, window, cx))
+                        .ok();
+                },
+                cx,
+            )
+        });
         let done = (self.host == Host::Overlay).then(|| {
             let view = cx.entity().downgrade();
             Button::new("settings.done")
@@ -408,37 +421,75 @@ impl Render for SettingsView {
                     view.update(cx, |this, cx| this.close(window, cx)).ok();
                 })
         });
+        let search = div()
+            .flex()
+            .items_center()
+            .gap(theme.space(2.))
+            .p(theme.space(3.))
+            .children(compact.then(|| {
+                style::tipped(
+                    "settings.sections.tip",
+                    t!("prefs-sections"),
+                    Button::new("settings.sections")
+                        .aria_label(t!("prefs-sections"))
+                        .size(ButtonSize::Icon)
+                        .variant(ButtonVariant::Ghost)
+                        .child(
+                            lucide(if self.sections_open {
+                                LucideIcon::X
+                            } else {
+                                LucideIcon::Menu
+                            })
+                            .size(scaled(&theme, metrics::ICON))
+                            .text_color(theme.colors.foreground),
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.sections_open = !this.sections_open;
+                            cx.notify();
+                        })),
+                )
+            }))
+            .child(div().flex_1().min_w_0().child(self.search_field(&theme)))
+            .children(done);
         let sidebar = div()
             .flex_shrink_0()
-            .w(scaled(&theme, SECTION_LIST_WIDTH))
-            .h_full()
             .flex()
             .flex_col()
             .bg(theme.colors.muted)
-            .border_r_1()
-            .border_color(theme.colors.border)
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(theme.space(2.))
-                    .p(theme.space(3.))
-                    .child(div().flex_1().min_w_0().child(self.search_field(&theme)))
-                    .children(done),
-            )
-            .child(div().flex_1().min_h_0().px(theme.space(1.)).child(list))
-            .child(self.footer(&theme, cx));
-        let body = div()
-            .flex_1()
-            .min_w_0()
-            .h_full()
-            .bg(theme.colors.background)
-            .child(
-                ScrollArea::new(("settings.page", section.index()))
-                    .aria_label(section.label())
-                    .size_full()
-                    .child(page),
-            );
+            .border_color(theme.colors.border);
+        let sidebar = if compact {
+            sidebar.w_full().border_b_1()
+        } else {
+            sidebar
+                .w(scaled(&theme, SECTION_LIST_WIDTH))
+                .h_full()
+                .border_r_1()
+        };
+        let sidebar = if let Some(list) = list {
+            sidebar
+                .h_full()
+                .child(search)
+                .child(div().flex_1().min_h_0().px(theme.space(1.)).child(list))
+                .child(self.footer(&theme, cx))
+        } else {
+            sidebar.child(search)
+        };
+        let body = page.map(|page| {
+            div()
+                .flex_1()
+                .min_w_0()
+                .min_h_0()
+                .bg(theme.colors.background)
+                .child(
+                    ScrollArea::new(("settings.page", section.index()))
+                        .aria_label(section.label())
+                        .size_full()
+                        .child(page),
+                )
+        });
+        let layout = div().flex_1().min_h_0().flex();
+        let layout = if compact { layout.flex_col() } else { layout };
+        let layout = layout.child(sidebar).children(body);
         let view = cx.entity().downgrade();
         let escape = view.clone();
         let root = div()
@@ -482,7 +533,7 @@ impl Render for SettingsView {
                                 .child(t!("prefs-title")),
                         ),
                 )
-                .child(div().flex_1().min_h_0().flex().child(sidebar).child(body))
+                .child(layout)
                 .child(self.toasts.clone())
                 .into_any_element(),
             // Over the whole page: signed in, the main window draws no title
@@ -492,7 +543,7 @@ impl Render for SettingsView {
                 .absolute()
                 .inset_0()
                 .occlude()
-                .child(div().flex_1().min_h_0().flex().child(sidebar).child(body))
+                .child(layout)
                 .child(self.toasts.clone())
                 .into_any_element(),
         }
