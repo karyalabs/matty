@@ -596,7 +596,7 @@ impl SidebarModel {
         })
     }
 
-    fn row(&self, id: &str) -> Option<&ChannelRow> {
+    pub(crate) fn row(&self, id: &str) -> Option<&ChannelRow> {
         self.rows().find(|row| row.id.as_ref() == id)
     }
 
@@ -792,7 +792,7 @@ const PEEK_CLOSE_DELAY: std::time::Duration = std::time::Duration::from_millis(2
 
 /// The sidebar header's height (spec §2.1).
 const SIDEBAR_HEADER: f32 = 46.;
-/// What the bottom of the tree keeps clear for the unread pill.
+/// Height of an unread button outside the scrollable tree.
 const PILL_ROOM: f32 = 30.;
 
 /// The unread rows painted out of view above and below the tree's
@@ -823,8 +823,7 @@ fn out_of_view(
                 None => OutOfView { count: 1, target },
             });
         } else if row.top >= bottom - 0.5 {
-            // The pill and the bottom padding sit over the last 30px.
-            let target = row.bottom + margin + PILL_ROOM - height;
+            let target = row.bottom + margin - height;
             below = Some(match below {
                 Some(seen) => OutOfView {
                     count: seen.count + 1,
@@ -2182,8 +2181,7 @@ impl SidebarView {
     /// then the team tabs when the server has more than one team (§7).
     fn header(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
-        let width = crate::settings::SettingsStore::try_global(cx)
-            .map_or(260., |store| store.read(cx).get().sidebar_width);
+        let width = f32::from(self.navigation.navigation_width);
         let (server, tabs) = match &self.switcher {
             Some(switcher) => {
                 let name = self.team_name.clone();
@@ -2197,6 +2195,25 @@ impl SidebarView {
             }
             None => (self.plain_team_button(&theme).into_any_element(), None),
         };
+        let loading = self.model.loading;
+        let button_theme = theme.clone();
+        let compose = Menu::new(&self.menu, t!("sidebar-new"))
+            .trigger(
+                lucide(LucideIcon::SquarePen)
+                    .size(scaled(&theme, metrics::ICON))
+                    .text_color(theme.colors.sidebar_muted_foreground()),
+            )
+            .trigger_style_with(move |button| {
+                style_button(
+                    button.aria_label(t!("sidebar-new-label")).disabled(loading),
+                    false,
+                    ButtonVariant::Sidebar,
+                    ButtonSize::IconSm,
+                    &button_theme,
+                )
+                .size(scaled(&button_theme, 30.))
+                .rounded(scaled(&button_theme, 7.))
+            });
         div()
             .flex()
             .flex_col()
@@ -2212,7 +2229,12 @@ impl SidebarView {
                             .min_w_0()
                             .flex()
                             .child(server),
-                    ),
+                    )
+                    .child(style::tipped(
+                        "sidebar.compose.tip",
+                        t!("sidebar-new-label"),
+                        compose,
+                    )),
             )
             .children(tabs.map(|tabs| {
                 crate::chrome::exclude_from_drag(div())
@@ -2233,6 +2255,9 @@ impl SidebarView {
         // page's mode, else a wash of the sidebar's own text color (#855).
         let palette = Palette::read(cx);
         let quiet = theme.colors.sidebar_muted_foreground();
+        // Two icon buttons, gaps and insets leave the rest for Jump and its shortcut.
+        let show_shortcut =
+            f32::from(self.navigation.navigation_width) >= 92. + 110. * theme.text_scale;
         let jump = Button::new("sidebar.jump")
             .variant(ButtonVariant::Sidebar)
             .border_color(theme.colors.sidebar_border)
@@ -2260,14 +2285,16 @@ impl SidebarView {
                     .text_left()
                     .child(t!("sidebar-jump")),
             )
-            .child(
-                crate::ui::kbd::Kbd::new(match platform {
-                    crate::actions::Platform::MacOs => "⌘K",     // i18n-ignore
-                    crate::actions::Platform::Other => "Ctrl K", // i18n-ignore
-                })
-                .bg(theme.colors.sidebar_accent)
-                .text_color(quiet),
-            );
+            .when(show_shortcut, |button| {
+                button.child(
+                    crate::ui::kbd::Kbd::new(match platform {
+                        crate::actions::Platform::MacOs => "⌘K",     // i18n-ignore
+                        crate::actions::Platform::Other => "Ctrl K", // i18n-ignore
+                    })
+                    .bg(theme.colors.sidebar_accent)
+                    .text_color(quiet),
+                )
+            });
         // The unread filter as a visible toggle (it was the Unreads row and
         // a section menu item; docs/specs/sidebar-places-and-switching.md §4).
         let on = self.unreads_only;
@@ -2281,7 +2308,6 @@ impl SidebarView {
             .w(height)
             .h(height)
             .rounded(scaled(&theme, 7.))
-            .border_1()
             .map(|toggle| {
                 if on {
                     toggle
@@ -2289,8 +2315,6 @@ impl SidebarView {
                         .border_color(theme.colors.sidebar_primary)
                 } else {
                     toggle
-                        .bg(palette.sidebar_field)
-                        .border_color(theme.colors.sidebar_border)
                 }
             })
             .on_change(|_, window, cx| {
@@ -2305,26 +2329,6 @@ impl SidebarView {
                         quiet
                     }),
             );
-        let button_theme = theme.clone();
-        let compose = Menu::new(&self.menu, t!("sidebar-new"))
-            .trigger(
-                lucide(LucideIcon::SquarePen)
-                    .size(scaled(&theme, metrics::ICON))
-                    .text_color(quiet),
-            )
-            .trigger_style_with(move |button| {
-                style_button(
-                    button.aria_label(t!("sidebar-new-label")).disabled(loading),
-                    false,
-                    ButtonVariant::Sidebar,
-                    ButtonSize::IconSm,
-                    &button_theme,
-                )
-                .size(scaled(&button_theme, 30.))
-                .rounded(scaled(&button_theme, 7.))
-                .border_color(button_theme.colors.sidebar_border)
-                .bg(palette.sidebar_field)
-            });
         div()
             .px(scaled(&theme, 10.))
             .pb(theme.space(2.))
@@ -2341,8 +2345,6 @@ impl SidebarView {
                     .w(height)
                     .h(height)
                     .rounded(scaled(&theme, 7.))
-                    .border_color(theme.colors.sidebar_border)
-                    .bg(palette.sidebar_field)
                     .disabled(loading)
                     .aria_label(t!("pane-search-placeholder"))
                     .on_click(|_, window, cx| {
@@ -2358,11 +2360,6 @@ impl SidebarView {
                 "sidebar.filter.tip",
                 crate::actions::tooltip_text(&t!("sidebar-show-unread-only"), "Unreads filter"),
                 filter,
-            ))
-            .child(style::tipped(
-                "sidebar.compose.tip",
-                t!("sidebar-new-label"),
-                compose,
             ))
     }
 
@@ -2456,15 +2453,12 @@ impl SidebarView {
             .text_color(theme.colors.primary_foreground),
         )
         .child(label);
-        let place = div().absolute().left_0().right_0().flex().justify_center();
-        // The pill takes the pointer, so a click on it never reaches the
-        // row it floats over.
-        let pill = div().occlude().child(pill);
-        if up {
-            place.top(px(2.)).child(pill)
-        } else {
-            place.bottom(px(2.)).child(pill)
-        }
+        div()
+            .flex()
+            .items_center()
+            .justify_center()
+            .h(scaled(&theme, PILL_ROOM))
+            .child(pill)
     }
 
     /// Records where an unread row painted, in the tree's content space.
@@ -3179,16 +3173,27 @@ impl SidebarView {
                 ),
             };
             if let Some(badge) = badge {
-                item = item.trailing(
-                    div().debug_selector(move || format!("{id}.count")).child(
-                        badge
-                            .h(theme.space(4.5))
-                            .min_w(theme.space(4.5))
-                            .px(theme.space(1.5))
-                            .text_size(theme.text(11.))
-                            .line_height(theme.text(11.)),
-                    ),
+                let chip = div().debug_selector(move || format!("{id}.count")).child(
+                    badge
+                        .h(theme.space(4.5))
+                        .min_w(theme.space(4.5))
+                        .px(theme.space(1.5))
+                        .text_size(theme.text(11.))
+                        .line_height(theme.text(11.)),
                 );
+                item = if id == THREADS_ID {
+                    let label = match count {
+                        EntryCount::Mentions(n) => t!("threads-mention-count", count = n),
+                        _ => t!("threads-unread-count", count = self.model.unread_threads),
+                    };
+                    item.trailing(
+                        style::tipped("sidebar.threads.count", label.clone(), chip)
+                            .role(gpui_kit::Role::Status)
+                            .aria_label(label),
+                    )
+                } else {
+                    item.trailing(chip)
+                };
             } else if !selected {
                 item = item.text_color(theme.colors.sidebar_muted_foreground());
             }
@@ -3631,8 +3636,12 @@ impl Render for SidebarView {
             .track_scroll(&self.scroll)
             .header_padding(px(0.))
             .footer_padding(px(0.))
-            .header(top)
-            .footer(self.footer(cx));
+            .header(top.children(above.map(|at| self.unread_pill(true, at, cx))))
+            .footer(
+                div()
+                    .children(below.map(|at| self.unread_pill(false, at, cx)))
+                    .child(self.footer(cx)),
+            );
         if self.model.loading {
             for (label, rows) in [
                 (t!("sidebar-favorites"), 2),
@@ -3703,8 +3712,7 @@ impl Render for SidebarView {
                 cx,
             )));
         }
-        // Room under the last row, so the pill never covers it.
-        // It paints after every row: when the rows just painted call for
+        // This sentinel paints after every row: when the rows just painted call for
         // other pills than this frame drew (the first frame, a resize, a
         // row turning unread), draw again.
         let (painted, scroll, pills, view) = (
@@ -3716,7 +3724,7 @@ impl Render for SidebarView {
         sidebar = sidebar.child(
             div()
                 .flex_shrink_0()
-                .h(scaled(&theme, PILL_ROOM))
+                .h(px(1.))
                 .on_prepaint(move |_, _, cx| {
                     let now = out_of_view(&painted.borrow(), &scroll);
                     if now != pills.get() {
@@ -3729,19 +3737,11 @@ impl Render for SidebarView {
                     }
                 }),
         );
-        let pills = div()
-            .absolute()
-            .inset_0()
-            .children(above.map(|at| self.unread_pill(true, at, cx).into_any_element()))
-            .children(below.map(|at| self.unread_pill(false, at, cx).into_any_element()));
-        let pills_shown = above.is_some() || below.is_some();
-        sidebar
-            .when(pills_shown, |sidebar| sidebar.overlay(pills))
-            .child(
-                Menu::new(&self.row_menu, t!("sidebar-channel-options"))
-                    .context_area(div())
-                    .disabled(true),
-            )
+        sidebar.child(
+            Menu::new(&self.row_menu, t!("sidebar-channel-options"))
+                .context_area(div())
+                .disabled(true),
+        )
     }
 }
 

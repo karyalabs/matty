@@ -13,7 +13,7 @@ use gpui_kit::{
     Window, div, prelude::FluentBuilder as _,
 };
 
-use super::{ChannelView, unwrap_selection};
+use super::unwrap_selection;
 use crate::settings::SettingsStore;
 use crate::style::{self, metrics, scaled};
 use crate::t;
@@ -1745,21 +1745,12 @@ where
     style::tipped(
         SharedString::from(format!("{id}.tip")),
         crate::actions::tooltip_text(&label, binding),
-        Button::new(id)
-            .variant(ButtonVariant::Ghost)
-            .size(ButtonSize::IconSm)
-            .aria_label(label)
-            .child(
-                lucide(glyph)
-                    .size(scaled(theme, metrics::ICON))
-                    .text_color(theme.colors.muted_foreground),
-            )
-            .on_click(move |_, window, cx| {
-                composer.update(cx, |composer, cx| {
-                    run(composer, window, cx);
-                    composer.focus(window, cx);
-                })
-            }),
+        tool(id, label, glyph, theme).on_click(move |_, window, cx| {
+            composer.update(cx, |composer, cx| {
+                run(composer, window, cx);
+                composer.focus(window, cx);
+            })
+        }),
     )
 }
 
@@ -1851,7 +1842,174 @@ impl RenderOnce for DateButton {
     }
 }
 
-/// The row of formats beyond bold, italic and code over `composer`, when
+/// The same buttons move into the expanded formatting row in a small pane.
+fn basic_formats(composer: &Entity<ComposerState>, theme: &UiTheme) -> impl IntoElement + use<> {
+    let mut row = div().flex().gap(theme.space(1.));
+    for (id, label, action, icon, mark) in [
+        (
+            "composer.bold",
+            t!("chan-bold"),
+            "Bold", // i18n-ignore: keymap action name
+            LucideIcon::LetterB,
+            "**",
+        ),
+        (
+            "composer.italic",
+            t!("chan-italic"),
+            "Italic", // i18n-ignore: keymap action name
+            LucideIcon::Italic,
+            "_",
+        ),
+        (
+            "composer.code",
+            t!("chan-code"),
+            "Inline code", // i18n-ignore: keymap action name
+            LucideIcon::Code,
+            "`",
+        ),
+    ] {
+        row = row.child(format_button(
+            id,
+            label,
+            action,
+            icon,
+            composer,
+            move |state, window, cx| toggle_format(state, mark, mark, window, cx),
+            theme,
+        ));
+    }
+    row
+}
+
+pub(crate) fn tool(
+    id: &'static str,
+    label: SharedString,
+    glyph: LucideIcon,
+    theme: &UiTheme,
+) -> Button {
+    Button::new(id)
+        .variant(ButtonVariant::Ghost)
+        .size(ButtonSize::IconSm)
+        .aria_label(label)
+        .child(
+            lucide(glyph)
+                .size(scaled(theme, metrics::ICON))
+                .text_color(theme.colors.muted_foreground),
+        )
+}
+
+/// Keep the same retained input and send gesture when a pane folds.
+/// Secondary tools open above it so the typing position stays put.
+pub(crate) fn compact_editor(
+    editor: crate::ui::composer::Composer,
+    tools: Option<gpui_kit::Div>,
+    toggle: impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut App) + 'static,
+    emoji: Option<impl IntoElement>,
+    send: impl IntoElement,
+    theme: &UiTheme,
+) -> gpui_kit::Div {
+    let open = tools.is_some();
+    let label = t!("chan-more-actions");
+    let button = tool(
+        "composer.more",
+        label.clone(),
+        if open {
+            LucideIcon::X
+        } else {
+            LucideIcon::Plus
+        },
+        theme,
+    )
+    .size(ButtonSize::Icon)
+    .rounded_full()
+    .on_click(toggle);
+    div()
+        .flex()
+        .flex_col()
+        .gap(theme.space(1.))
+        .children(tools.map(|row| row.flex_none().w_full()))
+        .child(
+            div()
+                .flex()
+                .items_end()
+                .gap(theme.space(1.))
+                .child(style::tipped("composer.more.tip", label, button))
+                .child(div().min_w_0().flex_1().child(editor))
+                .children(emoji.map(|item| div().pb(theme.space(1.)).child(item)))
+                .child(send),
+        )
+}
+
+/// Shared by the channel and reply composers. Keep the shortcut labels
+/// and the active states identical even when the formats move.
+pub(crate) fn toolbar(
+    compact: bool,
+    preview: bool,
+    attach: impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut App) + 'static,
+    cx: &App,
+) -> gpui_kit::Div {
+    let theme = UiTheme::read(cx);
+    let open = SettingsStore::global(cx).read(cx).get().format_bar;
+    let label = if open {
+        t!("chan-hide-formatting")
+    } else {
+        t!("chan-show-formatting")
+    };
+    let variant = |on| {
+        if on {
+            ButtonVariant::Secondary
+        } else {
+            ButtonVariant::Ghost
+        }
+    };
+    div()
+        .flex()
+        .flex_1()
+        .min_w_0()
+        .flex_wrap()
+        .items_center()
+        .gap(theme.space(1.))
+        .when(!crate::priority::Features::read(cx).no_attachments, |row| {
+            row.child(style::tipped(
+                "composer.attach.tip",
+                crate::actions::tooltip_text(&t!("chan-attach"), "Upload files"), // i18n-ignore: keymap action name
+                tool(
+                    "composer.attach",
+                    t!("chan-attach"),
+                    if compact {
+                        LucideIcon::Paperclip
+                    } else {
+                        LucideIcon::Plus
+                    },
+                    theme,
+                )
+                .on_click(attach),
+            ))
+        })
+        .child(style::tipped(
+            "composer.formatting.tip",
+            crate::actions::tooltip_text(&label, "Formatting bar"), // i18n-ignore: keymap action name
+            tool("composer.formatting", label, LucideIcon::Type, theme)
+                .variant(variant(open))
+                .on_click(|_, _, cx| toggle_format_bar(cx)),
+        ))
+        .child(style::tipped(
+            "composer.preview.tip",
+            crate::actions::tooltip_text(&t!("chan-preview"), "Preview message"),
+            tool(
+                "composer.preview",
+                t!("chan-preview"),
+                LucideIcon::Eye,
+                theme,
+            )
+            .variant(variant(preview))
+            .on_click(|_, window, cx| {
+                window.dispatch_action(Box::new(crate::actions::TogglePreview), cx)
+            }),
+        ))
+}
+
+/// The formatting controls above `composer`, when
 /// the user turned it on: the channel's and the thread's composers share
 /// it (#683).
 pub(crate) fn format_row(
@@ -1881,6 +2039,8 @@ pub(crate) fn format_row(
     Some(
         div()
             .flex()
+            .flex_wrap()
+            .child(basic_formats(composer, &theme))
             .items_center()
             .gap(theme.space(0.5))
             .pb(theme.space(1.))
@@ -2008,31 +2168,21 @@ pub(crate) fn format_row(
     )
 }
 
-impl ChannelView {
-    /// The formatting row over the channel's composer.
-    pub(super) fn format_bar(&self, cx: &App) -> Option<impl IntoElement + use<>> {
-        format_row(&self.composer, &self.heading_menu, cx)
-    }
-}
-
-impl ChannelView {
-    /// The channel composer's preview, see [`preview_box`].
-    pub(super) fn preview_box(&self, cx: &App) -> Option<impl IntoElement + use<>> {
-        preview_box("composer.preview", self.previewing, &self.composer, cx)
-    }
-}
-
 /// The message as it will post (#219), above a composer while its preview
 /// is on and it holds something: the same Markdown pipeline the transcript
 /// draws a sent post with. `id` names the box; its body is `<id>.body`.
 pub(crate) fn preview_box(
     id: &'static str,
+    height: gpui_kit::Pixels,
     previewing: bool,
     composer: &Entity<ComposerState>,
     cx: &App,
 ) -> Option<impl IntoElement + use<>> {
+    if !previewing {
+        return None;
+    }
     let text = composer.read(cx).value(cx);
-    if !previewing || text.is_empty() {
+    if text.is_empty() {
         return None;
     }
     let theme = UiTheme::read(cx).clone();
@@ -2043,7 +2193,7 @@ pub(crate) fn preview_box(
                 .mb(theme.space(2.))
                 .px(theme.space(3.))
                 .py(theme.space(2.))
-                .max_h(scaled(&theme, 240.))
+                .max_h(height.min(scaled(&theme, 240.)))
                 .overflow_y_scroll()
                 .rounded(theme.radius.lg)
                 .border_1()
@@ -2053,7 +2203,22 @@ pub(crate) fn preview_box(
                     div()
                         .pb(theme.space(1.))
                         .text_color(theme.colors.muted_foreground)
-                        .child(t!("format-preview")),
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .child(t!("format-preview"))
+                        .child(
+                            tool(
+                                "composer.close-preview",
+                                t!("chan-preview"),
+                                LucideIcon::X,
+                                &theme,
+                            )
+                            .size(ButtonSize::IconXs)
+                            .on_click(|_, window, cx| {
+                                window.dispatch_action(Box::new(crate::actions::TogglePreview), cx)
+                            }),
+                        ),
                 )
                 .child(crate::links::markdown_body(
                     format!("{id}.body"),

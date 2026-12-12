@@ -3,6 +3,14 @@
 threads-title = Threads
 threads-filter = Show
 threads-filter-all = All
+threads-unread-count = { $count ->
+    [one] 1 unread thread
+   *[other] { $count } unread threads
+}
+threads-mention-count = { $count ->
+    [one] 1 unread mention in Threads
+   *[other] { $count } unread mentions in Threads
+}
 threads-filter-unread = Unread
 threads-filter-unread-count = Unread { $count }
 threads-filter-mine = Mine
@@ -121,3 +129,5 @@ threads-snoozed-show = Show
 threads-snoozed-hide = Hide
 threads-pin = Pin to top
 threads-unpin = Unpin
+list-filters = Filters
+list-filters-active = Filters ({ $count })

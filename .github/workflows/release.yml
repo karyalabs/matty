@@ -333,6 +333,9 @@ jobs:
           clean: ${{ runner.environment != 'self-hosted' }}
           persist-credentials: false
       - uses: karyalabs/.github/actions/self-hosted-prep@v1
+        env:
+          # Git Bash must pass the literal /target/ exclusion to git clean.
+          MSYS2_ARG_CONV_EXCL: /target/
       - uses: karyalabs/.github/actions/rust-toolchain@v1
       # Self-hosted runners keep target/ instead.
       - if: runner.environment == 'github-hosted'

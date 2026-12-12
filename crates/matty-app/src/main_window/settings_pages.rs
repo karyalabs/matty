@@ -369,7 +369,12 @@ fn group_label(label: SharedString, tag: &GroupTag, theme: &UiTheme) -> Div {
 }
 
 /// One group: its label row, then its card.
-fn render_group(group: Group, theme: &UiTheme) -> Div {
+fn render_group(mut group: Group, narrow: bool, theme: &UiTheme) -> Div {
+    if narrow {
+        for row in &mut group.rows {
+            row.stacked |= row.control.is_some();
+        }
+    }
     let card = match group.reorder {
         Some(reorder) if group.rows.len() > 1 => Some(sortable_card(
             group.id,
@@ -464,6 +469,7 @@ fn render_page(
     title: SharedString,
     summary: Option<SharedString>,
     groups: impl IntoIterator<Item = Div>,
+    narrow: bool,
     theme: &UiTheme,
 ) -> Div {
     let page = div()
@@ -471,8 +477,8 @@ fn render_page(
         .max_w(scaled(theme, PAGE_MAX_WIDTH))
         .flex()
         .flex_col()
-        .px(theme.space(8.))
-        .py(theme.space(7.))
+        .px(theme.space(if narrow { 4. } else { 8. }))
+        .py(theme.space(if narrow { 4. } else { 7. }))
         .child(
             div()
                 .id("preferences.section-title")
@@ -1052,13 +1058,17 @@ impl MainWindow {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = UiTheme::read(cx).clone();
+        let narrow = window.viewport_size().width < scaled(&theme, 480.);
         let groups = self.settings_groups(section, selects, window, cx);
         let extra = self.settings_extra(section, window, cx);
         let dialogs = self.settings_dialogs(selects, window, cx);
         render_page(
             section.label(),
             Some(section.summary()),
-            groups.into_iter().map(|group| render_group(group, &theme)),
+            groups
+                .into_iter()
+                .map(|group| render_group(group, narrow, &theme)),
+            narrow,
             &theme,
         )
         .children(extra)
@@ -1066,8 +1076,7 @@ impl MainWindow {
         .into_any_element()
     }
 
-    /// Every row matching `query`, across the sections in order, each in a
-    /// card of its own under its section's name (§1.4).
+    /// Group matching rows by section so repeated matches share a heading.
     pub(super) fn settings_search(
         &mut self,
         query: &str,
@@ -1078,19 +1087,22 @@ impl MainWindow {
         let theme = UiTheme::read(cx).clone();
         let query = query.to_lowercase();
         let mut cards = Vec::new();
+        let narrow = window.viewport_size().width < scaled(&theme, 480.);
         for section in Section::ALL {
             let label = section.label();
             let whole = label.to_lowercase().contains(&query);
+            let mut results = Group::new(section.id(), label);
             for group in self.settings_groups(section, selects, window, cx) {
-                let group_hit = group.label.to_lowercase().contains(&query);
-                for row in group.rows {
-                    if whole || group_hit || row.matches(&query) {
-                        cards.push(render_group(
-                            Group::new(row.id.clone(), label.clone()).row(row),
-                            &theme,
-                        ));
-                    }
-                }
+                let group_hit = whole || group.label.to_lowercase().contains(&query);
+                results.rows.extend(
+                    group
+                        .rows
+                        .into_iter()
+                        .filter(|row| group_hit || row.matches(&query)),
+                );
+            }
+            if !results.rows.is_empty() {
+                cards.push(render_group(results, narrow, &theme));
             }
         }
         let dialogs = self.settings_dialogs(selects, window, cx);
@@ -1110,7 +1122,7 @@ impl MainWindow {
                 .child(dialogs)
                 .into_any_element();
         }
-        render_page(t!("settings-search-results"), None, cards, &theme)
+        render_page(t!("settings-search-results"), None, cards, narrow, &theme)
             .child(dialogs)
             .into_any_element()
     }

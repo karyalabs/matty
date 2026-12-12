@@ -1113,7 +1113,7 @@ impl NewMessageView {
                 "new-message-person",
                 name = profile.display_name.to_string()
             ))
-            .h(scaled(&theme, metrics::ROW_HEIGHT + 8.))
+            .min_h(scaled(&theme, metrics::ROW_HEIGHT + 8.))
             .px(theme.space(2.))
             .mx(theme.space(-2.))
             .rounded(theme.radius.md)
@@ -1175,24 +1175,36 @@ impl NewMessageView {
             )
             .child(
                 div()
+                    .flex()
+                    .flex_1()
                     .min_w_0()
-                    .truncate()
-                    .type_style(style::UI, &theme)
-                    .text_color(theme.colors.foreground)
-                    .child(profile.display_name.clone()),
-            )
-            .child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .type_style(style::META, &theme)
-                    .text_color(theme.colors.muted_foreground)
-                    .child(format!("@{username}")),
+                    .gap_x(theme.space(2.))
+                    .items_center()
+                    .when(theme.text_scale > 1., |identity| {
+                        identity.flex_col().items_start()
+                    })
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .type_style(style::UI, &theme)
+                            .text_color(theme.colors.foreground)
+                            .child(profile.display_name.clone()),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .type_style(style::META, &theme)
+                            .text_color(theme.colors.muted_foreground)
+                            .child(format!("@{username}")),
+                    ),
             )
             .children(profile.position.clone().map(|position| {
                 div()
                     .ml_auto()
-                    .flex_shrink_0()
+                    .max_w(gpui_kit::relative(0.35))
+                    .truncate()
                     .type_style(style::META, &theme)
                     .text_color(theme.colors.muted_foreground)
                     .child(position)

@@ -38,14 +38,14 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(live) = self.live.as_mut() else {
-            return;
-        };
         let current = DraftBook::get(cx, &key);
         let kept = match draft {
             None if current.is_none() => return,
             None => Kept::default(),
             Some(draft) => {
+                let Some(live) = self.live.as_mut() else {
+                    return;
+                };
                 let current = current.unwrap_or_default();
                 let tray: Vec<SharedString> = current
                     .uploads
@@ -517,12 +517,7 @@ impl MainWindow {
     pub(super) fn refresh_drafts(&mut self, cx: &mut Context<Self>) {
         let all = DraftBook::all(cx);
         let drafted = DraftBook::channels(cx);
-        // Preview keeps its fixture list.
-        let Some(live) = &self.live else {
-            let count = all.len();
-            self.set_draft_marks(drafted, count, cx);
-            return;
-        };
+        let sidebar = self.sidebar.read(cx).model();
         let clock = crate::settings::ClockFormat::current(cx);
         let zone = crate::clock::zone();
         let now = crate::clock::now();
@@ -531,7 +526,10 @@ impl MainWindow {
         let drafts = all
             .into_iter()
             .filter_map(|(key, kept)| {
-                let row = live.row(&key.channel_id)?;
+                let row = match &self.live {
+                    Some(live) => live.row(&key.channel_id)?,
+                    None => sidebar.row(&key.channel_id)?.clone(),
+                };
                 let direct = matches!(
                     row.kind,
                     crate::sidebar::ChannelKind::Direct { .. }
@@ -557,7 +555,9 @@ impl MainWindow {
             .collect::<Vec<_>>();
         let mut drafts = drafts;
         // Then the ones set aside on this computer (#1886), newest first.
-        if let Some(account) = self.nudge_account(cx) {
+        if let Some(live) = &self.live
+            && let Some(account) = self.nudge_account(cx)
+        {
             let aside = self.settings.read(cx).get().drafts_aside.clone();
             drafts.extend(
                 aside

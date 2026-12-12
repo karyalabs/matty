@@ -44,7 +44,7 @@ Rules → **Rulesets** → New ruleset → New branch ruleset:
   Require status checks to pass, with the check `ci` (source GitHub
   Actions) and "Require branches to be up to date" left off (the merge
   queue does that); **Require merge queue**: merge method Squash, build
-  concurrency 5, group size 1 to 5, wait 1 minute, "Only merge non-failing
+  concurrency 2 for Matty and 5 elsewhere, group size 1 to 5, wait 1 minute, "Only merge non-failing
   pull requests", status check timeout 60 minutes.
 
 Leave "Require a pull request before merging" off for now: the release

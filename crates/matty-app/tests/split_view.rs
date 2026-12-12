@@ -118,6 +118,20 @@ fn two_channels_side_by_side_follow_focus(cx: &mut gpui_kit::TestAppContext) {
     assert!(has(&mut cx, "Left pane, general"));
     assert!(!unread(&mut cx, "town-square"), "the focused pane reads it");
 
+    // Folding shows only the focused conversation. The pointer can still
+    // reach either channel and the split comes back with its focus intact.
+    let wide = cx.update(|window, _| window.viewport_size());
+    cx.simulate_resize(gpui_kit::size(gpui_kit::px(390.), gpui_kit::px(720.)));
+    cx.run_until_parked();
+    assert!(!has(&mut cx, "Resize split view"));
+    click(&mut cx, "Focus other pane");
+    assert!(!cx.update(|_, cx| matty_app::test_support::second_pane_focused(&main, cx)));
+    cx.simulate_keystrokes("f6");
+    cx.run_until_parked();
+    cx.simulate_resize(wide);
+    cx.run_until_parked();
+    assert!(has(&mut cx, "Right pane, town-square, focused"));
+
     // Its composer has focus and sends into its own channel.
     cx.simulate_input("hello from the split");
     cx.simulate_keystrokes("enter");
@@ -139,6 +153,11 @@ fn two_channels_side_by_side_follow_focus(cx: &mut gpui_kit::TestAppContext) {
 
     // The left header's Swap panes trades the channels; the click put
     // focus on the left, where it stays.
+    click(&mut cx, "Channel actions");
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(gpuicn::audit::unnamed_controls(window).is_empty());
+    });
     click(&mut cx, "Swap panes");
     assert_eq!(split(&mut cx).unwrap().0, "general");
     assert!(has(&mut cx, "Left pane, help-desk, focused"));

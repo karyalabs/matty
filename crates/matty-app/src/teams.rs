@@ -867,7 +867,11 @@ impl TeamsModel {
             return None;
         }
         let theme = UiTheme::read(cx).clone();
-        let (shown, hidden) = fit_tabs(&self.teams, self.current.as_ref(), width);
+        let (shown, hidden) = fit_tabs(
+            &self.teams,
+            self.current.as_ref(),
+            width / theme.text_scale.max(1.),
+        );
         if hidden != self.hidden {
             self.hidden = hidden.clone();
             self.refresh_more(cx);

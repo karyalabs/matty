@@ -32,6 +32,7 @@ What runs where with all three platforms configured:
 | CI `changes`, `deny`, `ci` | GitHub's Ubuntu (seconds to a minute each) |
 | CI `integration` (live Mattermost) | GitHub's Ubuntu: on the box the server could not reach the tests' integrations on the host, and four servers beside the builds broke timing-sensitive tests |
 | CI `windows`, `windows installer` | Organization Windows runner for master, maintainer PRs and trusted merge groups. Hosted otherwise. |
+| CI `windows-tray` | When the VPS runs the workspace, GitHub-hosted Windows runs the native window visibility test in parallel. Hosted workspace runs already include it. |
 | CI `windows installer smoke test` | GitHub-hosted Windows, using the MSI from `windows installer` |
 | Release `macos universal` (signing, notarization) | Mac mini |
 | Release `linux x86_64` | OVH box |
@@ -72,7 +73,13 @@ On a 50 GB work disk, set `KARYA_CI_TARGET_MAX_GB=32` and
 `KARYA_CI_MIN_FREE_GB=12` in the service environment. The shared
 `self-hosted-prep` action clears stale distributions and prunes the Rust
 build cache when either threshold is crossed. Keep Cargo and rustup homes
-outside the checkout. Limit Cargo to three build jobs on 8 GB of RAM.
+outside the checkout. The service defaults to three Cargo jobs on 8 GB of RAM.
+The Windows workspace test step uses one build job to keep the largest
+rustc processes from overlapping. Self-hosted Clippy and test builds omit
+debug symbols. Debug assertions and test execution stay enabled.
+Git Bash must pass the literal `/target/` pattern to Git during cleanup.
+Set `MSYS2_ARG_CONV_EXCL` on the prep step so the disk thresholds above
+control when the cache is evicted.
 
 The Windows service uses `ACTIONS_RUNNER_HOOK_JOB_STARTED` to run
 `C:\MattyPolicy\check.ps1` before job steps. Allow master pushes, scheduled and manual
