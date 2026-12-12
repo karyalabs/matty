@@ -123,6 +123,8 @@ gpui_kit::actions!(
         ToggleFocusMode,
         /// Close the right pane. (MM)
         CloseRightPane,
+        /// Return to the current server from Add server. (Matty)
+        CancelAddServer,
         /// Open again the thread last closed or replaced in the right
         /// pane. (Matty, from browsers' Reopen closed tab)
         ReopenThread,
@@ -584,6 +586,7 @@ pub const NOT_TYPING: &str = "MainWindow && !Input";
 /// instead of walking unreads.
 pub const SIDEBAR_SORTABLE: &str = "SidebarSortable";
 pub const CHANNEL_VIEW: &str = "ChannelView";
+pub const ADD_SERVER: &str = "AddServer";
 pub const RIGHT_PANE: &str = "RightPane";
 pub const COMPOSER: &str = "Composer";
 /// The quick switcher's field: deep as the toolkit's Combobox, whose
@@ -945,6 +948,13 @@ pub fn bindings() -> Vec<Binding> {
             "Close right pane",
             CloseRightPane,
             Some(RIGHT_PANE),
+            "escape",
+            "escape"
+        ),
+        row!(
+            "Cancel adding server",
+            CancelAddServer,
+            Some(ADD_SERVER),
             "escape",
             "escape"
         ),
@@ -1388,7 +1398,7 @@ mod tests {
         names.sort_unstable();
         names.dedup();
         assert_eq!(names.len(), count, "an action appears in two rows");
-        assert_eq!(count, 70);
+        assert_eq!(count, 71);
     }
 
     #[test]

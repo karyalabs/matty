@@ -687,7 +687,13 @@ impl LoginView {
                     .label(t!("login-address"))
                     .required(true),
             )
-            .children(self.error_line(cx))
+            // Keep Continue and Cancel in place for a one-line URL error.
+            // Longer errors still wrap and grow with the card.
+            .child(
+                div()
+                    .min_h(theme.text(style::META.line))
+                    .children(self.error_line(cx)),
+            )
             .child(self.primary("login.continue", t!("login-continue"), Submit::Server, cx))
             .when(!self.recent.is_empty(), |step| {
                 step.child(self.recent_servers(cx))
@@ -1348,6 +1354,14 @@ impl Render for LoginView {
         div()
             .id("login.page")
             .track_focus(&self.focus)
+            .when(self.model.adding, |page| {
+                page.key_context(crate::actions::ADD_SERVER)
+                    .on_action(
+                        cx.listener(|_, _: &crate::actions::CancelAddServer, _, cx| {
+                            cx.emit(LoginEvent::Cancel);
+                        }),
+                    )
+            })
             .size_full()
             .overflow_y_scroll()
             .bg(theme.colors.background)
@@ -1696,6 +1710,20 @@ mod tests {
         card.set_model(methods);
         card.set_model(waiting_for_gitlab());
         assert!(!card.shows("Use a personal access token instead"));
+    }
+
+    #[gpui_kit::test]
+    fn escape_cancels_only_when_adding_a_server(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(crate::actions::bind);
+        let mut card = Card::open(cx, LoginModel::default());
+        card.press("escape");
+        assert!(card.sent().is_empty());
+        card.set_model(LoginModel {
+            adding: true,
+            ..LoginModel::default()
+        });
+        card.press("enter escape");
+        assert_eq!(card.sent(), [LoginEvent::Cancel]);
     }
 
     #[gpui_kit::test]
