@@ -1898,6 +1898,48 @@ pub(crate) fn tool(
         )
 }
 
+/// Keep the same retained input and send gesture when a pane folds.
+/// Secondary tools open above it so the typing position stays put.
+pub(crate) fn compact_editor(
+    editor: crate::ui::composer::Composer,
+    tools: Option<gpui_kit::Div>,
+    toggle: impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut App) + 'static,
+    emoji: Option<impl IntoElement>,
+    send: impl IntoElement,
+    theme: &UiTheme,
+) -> gpui_kit::Div {
+    let open = tools.is_some();
+    let label = t!("chan-more-actions");
+    let button = tool(
+        "composer.more",
+        label.clone(),
+        if open {
+            LucideIcon::X
+        } else {
+            LucideIcon::Plus
+        },
+        theme,
+    )
+    .size(ButtonSize::Icon)
+    .rounded_full()
+    .on_click(toggle);
+    div()
+        .flex()
+        .flex_col()
+        .gap(theme.space(1.))
+        .children(tools.map(|row| row.flex_none().w_full()))
+        .child(
+            div()
+                .flex()
+                .items_end()
+                .gap(theme.space(1.))
+                .child(style::tipped("composer.more.tip", label, button))
+                .child(div().min_w_0().flex_1().child(editor))
+                .children(emoji.map(|item| div().pb(theme.space(1.)).child(item)))
+                .child(send),
+        )
+}
+
 /// Shared by the channel and reply composers. Keep the shortcut labels
 /// and the active states identical even when the formats move.
 pub(crate) fn toolbar(
@@ -1905,7 +1947,6 @@ pub(crate) fn toolbar(
     compact: bool,
     preview: bool,
     attach: impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut App) + 'static,
-    emoji: Option<impl IntoElement>,
     cx: &App,
 ) -> gpui_kit::Div {
     let theme = UiTheme::read(cx);
@@ -1936,7 +1977,11 @@ pub(crate) fn toolbar(
                 tool(
                     "composer.attach",
                     t!("chan-attach"),
-                    LucideIcon::Plus,
+                    if compact {
+                        LucideIcon::Paperclip
+                    } else {
+                        LucideIcon::Plus
+                    },
                     theme,
                 )
                 .on_click(attach),
@@ -1964,7 +2009,6 @@ pub(crate) fn toolbar(
                 window.dispatch_action(Box::new(crate::actions::TogglePreview), cx)
             }),
         ))
-        .children(emoji)
 }
 
 /// The row of formats beyond bold, italic and code over `composer`, when
@@ -2162,7 +2206,22 @@ pub(crate) fn preview_box(
                     div()
                         .pb(theme.space(1.))
                         .text_color(theme.colors.muted_foreground)
-                        .child(t!("format-preview")),
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .child(t!("format-preview"))
+                        .child(
+                            tool(
+                                "composer.close-preview",
+                                t!("chan-preview"),
+                                LucideIcon::X,
+                                &theme,
+                            )
+                            .size(ButtonSize::IconXs)
+                            .on_click(|_, window, cx| {
+                                window.dispatch_action(Box::new(crate::actions::TogglePreview), cx)
+                            }),
+                        ),
                 )
                 .child(crate::links::markdown_body(
                     format!("{id}.body"),

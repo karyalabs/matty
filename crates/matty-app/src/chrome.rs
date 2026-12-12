@@ -555,6 +555,34 @@ pub fn frame(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
+    frame_inner(id, chrome, header.into_any_element(), false, window, cx)
+}
+
+pub(crate) fn conversation_frame(
+    chrome: PaneChrome,
+    header: impl IntoElement,
+    compact: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    frame_inner(
+        "channel.header",
+        chrome,
+        header.into_any_element(),
+        compact,
+        window,
+        cx,
+    )
+}
+
+fn frame_inner(
+    id: &'static str,
+    chrome: PaneChrome,
+    header: AnyElement,
+    compact: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
     let theme = UiTheme::read(cx).clone();
     let edge = |part: gpui_kit::Div| {
         part.flex_shrink_0()
@@ -564,22 +592,30 @@ pub fn frame(
             .border_b(style::hairline())
             .border_color(theme.colors.border)
     };
-    let stacked = chrome.leading && chrome.sidebar_hidden && chrome.stacked;
+    let stacked = !compact && chrome.leading && chrome.sidebar_hidden && chrome.stacked;
     let leading = (chrome.leading && chrome.sidebar_hidden).then(|| {
-        edge(div())
-            .flex_shrink(1.)
-            .min_w_0()
-            .child(navigation(chrome, window, cx))
+        edge(div()).flex_shrink(1.).min_w_0().child(if compact {
+            exclude_from_drag(div())
+                .flex()
+                .pl(traffic_light_inset(window).max(theme.space(2.)))
+                .child(toggle(chrome, cx))
+        } else {
+            navigation(chrome, window, cx)
+        })
     });
     // Keep the destinations at the window edge, outside Expand and Close.
-    let panels = panels(chrome, matches!(id, "channel.header" | "pane.header"), cx)
-        .map(|group| edge(exclude_from_drag(div())).child(group));
+    let panels = if compact {
+        chrome.destinations.then(|| downloads(cx)).flatten()
+    } else {
+        panels(chrome, matches!(id, "channel.header" | "pane.header"), cx)
+    }
+    .map(|group| edge(exclude_from_drag(div())).child(group));
     let trailing =
         trailing(chrome, window).map(|controls| edge(exclude_from_drag(div())).child(controls));
     if leading.is_none() && panels.is_none() && trailing.is_none() && !chrome.drag {
-        return header.into_any_element();
+        return header;
     }
-    let mut title = Some(header.into_any_element());
+    let mut title = Some(header);
     let middle = if stacked {
         edge(div()).flex_1()
     } else {

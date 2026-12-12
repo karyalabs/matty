@@ -705,10 +705,16 @@ machine falls back to Plex, and Settings says so.
   when at least 320 px remain. Otherwise they overlay the conversation
   and fill narrow phone screens. Dismiss with Close, Escape or the
   backdrop. In a folded split, use Focus other pane or F6 to switch.
-- **Writing**. Keep Schedule and Send at the trailing edge. In a narrow
-  chat use More for secondary actions. Type opens formatting including
-  bold, italic and inline code. Replies use the same compact controls.
-  Keyboard shortcuts remain available while controls are folded.
+- **Compact conversation**. Below 640 scaled pixels per conversation, or
+  when hidden sidebar navigation would need another row, reserve one line
+  for the sidebar toggle, channel name, guest warning, folded split switch
+  and More. Select the name for channel settings and favorites. More lists
+  members, pins, files, bookmarks, apps and available navigation actions.
+  Keep only the reply count, faces and follow action in narrow thread footers.
+- **Writing**. Narrow channels and replies share one row with a tools
+  button, text field, emoji and Send. Open + for attachments, formatting,
+  preview and scheduling. Close Preview directly in its header. Keyboard
+  shortcuts remain available while controls are folded.
 - **Pop-out windows** (#222): "Open in new window" on a sidebar row, a
   post's menu ("Open thread in new window"), the thread pane's header, or
   Cmd/Ctrl+Shift+O opens the channel or thread alone in its own window:

@@ -1250,6 +1250,7 @@ pub struct RightPaneView {
     remind_send: Option<i64>,
     /// Whether the reply's preview shows above its composer (#906).
     previewing: bool,
+    more_tools: bool,
     /// Which thread's draft the composer holds, and what was saved of it.
     draft: crate::composer_draft::ComposerDraft,
     _draft_task: Option<gpui_kit::Task<()>>,
@@ -2354,6 +2355,7 @@ impl RightPaneView {
             remind_next: None,
             remind_send: None,
             previewing: false,
+            more_tools: false,
             draft: Default::default(),
             _draft_task: None,
             window: window.window_handle(),
@@ -6650,7 +6652,8 @@ impl RightPaneView {
         let send_on = SettingsStore::global(cx).read(cx).get().send_on;
         let send = Button::new("right-pane.send")
             .variant(ButtonVariant::Default)
-            .size(ButtonSize::IconSm)
+            .size(ButtonSize::Icon)
+            .rounded_full()
             .aria_label(t!("pane-reply"))
             .disabled(self.tray.gate(self.draft_len > 0) != SendGate::Now)
             .on_click(cx.listener(|this, _, window, cx| {
@@ -6791,45 +6794,48 @@ impl RightPaneView {
                             self.slash.error(),
                             cx,
                         ))
-                        .child(
+                        .child(crate::channel::format_bar::compact_editor(
                             Composer::new(&self.composer)
                                 .max_height(self.composer_cap)
-                                .rounded(theme.radius.lg)
-                                .child(
-                                    crate::channel::format_bar::toolbar(
-                                        &self.composer,
-                                        true,
-                                        self.previewing,
-                                        cx.listener(|this, _, window, cx| {
-                                            this.choose_files(window, cx)
-                                        }),
-                                        emoji,
-                                        cx,
-                                    )
-                                    .children(self.saved_replies_button(cx)),
+                                .rounded(theme.radius.lg),
+                            self.more_tools.then(|| {
+                                crate::channel::format_bar::toolbar(
+                                    &self.composer,
+                                    true,
+                                    self.previewing,
+                                    cx.listener(|this, _, window, cx| {
+                                        this.choose_files(window, cx)
+                                    }),
+                                    cx,
                                 )
+                                .children(self.saved_replies_button(cx))
                                 .children(self.schedule_button(cx))
-                                .child(
-                                    style::tipped(
-                                        "right-pane.send.tip",
-                                        actions::send_tooltip(&t!("pane-reply"), send_on),
-                                        send,
-                                    )
-                                    // Right-click: send and remind me if no reply.
-                                    .on_mouse_down(
-                                        gpui_kit::MouseButton::Right,
-                                        cx.listener(
-                                            |this, event: &gpui_kit::MouseDownEvent, window, cx| {
-                                                if this.draft_len == 0 {
-                                                    return;
-                                                }
-                                                let items = this.send_and_remind_items(true, cx);
-                                                this.open_menu(items, event.position, window, cx);
-                                            },
-                                        ),
-                                    ),
+                            }),
+                            cx.listener(|this, _, _, cx| {
+                                this.more_tools = !this.more_tools;
+                                cx.notify();
+                            }),
+                            emoji,
+                            style::tipped(
+                                "right-pane.send.tip",
+                                actions::send_tooltip(&t!("pane-reply"), send_on),
+                                send,
+                            )
+                            // Right-click: send and remind me if no reply.
+                            .on_mouse_down(
+                                gpui_kit::MouseButton::Right,
+                                cx.listener(
+                                    |this, event: &gpui_kit::MouseDownEvent, window, cx| {
+                                        if this.draft_len == 0 {
+                                            return;
+                                        }
+                                        let items = this.send_and_remind_items(true, cx);
+                                        this.open_menu(items, event.position, window, cx);
+                                    },
                                 ),
-                        ),
+                            ),
+                            &theme,
+                        )),
                 ),
             })
             .child(crate::channel::typing_line(&self.typing, cx))
