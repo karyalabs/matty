@@ -75,6 +75,13 @@ gpui_kit::actions!(
     ]
 );
 
+pub(crate) fn navigation_width(cx: &App) -> f32 {
+    crate::settings::SettingsStore::try_global(cx)
+        .map_or(crate::settings::SIDEBAR_DEFAULT, |store| {
+            store.read(cx).get().sidebar_width
+        })
+}
+
 /// Exactly one navigation group, anchored to the window even when the
 /// sidebar floats. Both hosts use the same inset and button geometry.
 pub(crate) fn navigation(chrome: PaneChrome, window: &Window, cx: &App) -> Div {
@@ -104,11 +111,7 @@ pub(crate) fn navigation(chrome: PaneChrome, window: &Window, cx: &App) -> Div {
             cx,
         ));
     let row = if chrome.sidebar_hidden {
-        let width = crate::settings::SettingsStore::try_global(cx)
-            .map_or(crate::settings::SIDEBAR_DEFAULT, |store| {
-                store.read(cx).get().sidebar_width
-            });
-        div().w(px(width))
+        div().w(px(navigation_width(cx)))
     } else {
         div().w_full()
     };

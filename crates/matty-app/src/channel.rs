@@ -4507,10 +4507,13 @@ impl ChannelView {
         let top = self.list.read(cx).logical_scroll_top().item_ix;
         let above = post_row(model, &self.rows, next).is_some_and(|row| row < top);
         let count = self.mention_hops.len();
+        // The message list centers its jump button along this same edge.
+        let stack = self.list_width.get() < 400. * theme.text_scale
+            && (!self.history.at_end || self.list.read(cx).is_scrolled_up());
         Some(
             div()
                 .absolute()
-                .bottom(theme.space(3.))
+                .bottom(theme.space(if stack { 12. } else { 3. }))
                 .right(theme.space(4.))
                 .child(
                     Button::new("channel.next-mention")
@@ -10053,19 +10056,27 @@ impl ChannelView {
             };
         div()
             .flex_shrink_0()
-            .h(scaled(&theme, metrics::HEADER_HEIGHT))
+            .min_h(scaled(&theme, metrics::HEADER_HEIGHT))
             .px(scaled(&theme, metrics::GUTTER) - theme.space(2.))
             .flex()
             .items_center()
+            .flex_wrap()
             .justify_between()
-            .gap(theme.space(2.))
+            .gap_x(theme.space(2.))
             .border_b(style::hairline())
             .border_color(theme.colors.border)
             .child(
                 crate::chrome::exclude_from_drag(div())
                     .flex()
                     .items_center()
+                    // Wrap the actions as a group before they crowd out the title.
+                    .flex_basis(scaled(
+                        &theme,
+                        if channel.person.is_some() { 310. } else { 184. },
+                    ))
+                    .flex_grow(1.)
                     .min_w_0()
+                    .overflow_hidden()
                     .gap(theme.space(1.))
                     .child(
                         Menu::new(&self.header_menu, t!("chan-menu"))
@@ -10101,7 +10112,7 @@ impl ChannelView {
                                                 }),
                                         )
                                     })
-                                    .child(channel.name.clone())
+                                    .child(div().min_w_0().truncate().child(channel.name.clone()))
                                     .children(person_tag)
                                     .child(
                                         lucide(LucideIcon::ChevronDown)
@@ -10218,7 +10229,8 @@ impl ChannelView {
                 crate::chrome::exclude_from_drag(div())
                     .flex()
                     .items_center()
-                    .flex_shrink_0()
+                    .max_w_full()
+                    .flex_wrap()
                     .gap(theme.space(0.5))
                     .when(
                         self.apps.channel_id == channel.id && !self.apps.channel_header.is_empty(),
@@ -11965,6 +11977,106 @@ impl ChannelView {
                         .get(model.id.as_ref())
                         .and_then(|name| crate::sidebar::ColorTag::from_name(name))
                 });
+                // Reserve the trailing edge for Schedule and Send. The tools
+                // wrap within the remaining width, including in split view.
+                let tools = div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(theme.space(1.))
+                    .when(
+                        !crate::priority::Features::read(cx).no_attachments,
+                        |composer| {
+                            composer.child(style::tipped(
+                                "composer.attach.tip",
+                                actions::tooltip_text(&t!("chan-attach"), "Upload files"),
+                                tool("composer.attach", t!("chan-attach"), LucideIcon::Plus)
+                                    .on_click(|_, window, cx| {
+                                        window.dispatch_action(Box::new(UploadFiles), cx)
+                                    }),
+                            ))
+                        },
+                    )
+                    .child(style::tipped(
+                        "composer.bold.tip",
+                        actions::tooltip_text(&t!("chan-bold"), "Bold"),
+                        tool("composer.bold", t!("chan-bold"), LucideIcon::LetterB).on_click(
+                            cx.listener(|this, _, window, cx| this.wrap("**", "**", window, cx)),
+                        ),
+                    ))
+                    .child(style::tipped(
+                        "composer.italic.tip",
+                        actions::tooltip_text(&t!("chan-italic"), "Italic"),
+                        tool("composer.italic", t!("chan-italic"), LucideIcon::Italic).on_click(
+                            cx.listener(|this, _, window, cx| this.wrap("_", "_", window, cx)),
+                        ),
+                    ))
+                    .child(style::tipped(
+                        "composer.code.tip",
+                        actions::tooltip_text(&t!("chan-code"), "Inline code"),
+                        tool("composer.code", t!("chan-code"), LucideIcon::Code).on_click(
+                            cx.listener(|this, _, window, cx| this.wrap("`", "`", window, cx)),
+                        ),
+                    ))
+                    .child(style::tipped(
+                        "composer.formatting.tip",
+                        actions::tooltip_text(
+                            &if format_bar {
+                                t!("chan-hide-formatting")
+                            } else {
+                                t!("chan-show-formatting")
+                            },
+                            "Formatting bar",
+                        ),
+                        tool(
+                            "composer.formatting",
+                            if format_bar {
+                                t!("chan-hide-formatting")
+                            } else {
+                                t!("chan-show-formatting")
+                            },
+                            LucideIcon::Type,
+                        )
+                        .variant(if format_bar {
+                            ButtonVariant::Secondary
+                        } else {
+                            ButtonVariant::Ghost
+                        })
+                        .on_click(|_, _, cx| format_bar::toggle_format_bar(cx)),
+                    ))
+                    .child(style::tipped(
+                        "composer.preview.tip",
+                        actions::tooltip_text(&t!("chan-preview"), "Preview message"),
+                        tool("composer.preview", t!("chan-preview"), LucideIcon::Eye)
+                            .variant(if self.previewing {
+                                ButtonVariant::Secondary
+                            } else {
+                                ButtonVariant::Ghost
+                            })
+                            .on_click(|_, window, cx| {
+                                window.dispatch_action(Box::new(actions::TogglePreview), cx)
+                            }),
+                    ))
+                    .when(show_emoji, |row| row.child(emoji_popover))
+                    .child(style::tipped(
+                        "composer.mention.tip",
+                        t!("chan-mention"),
+                        tool("composer.mention", t!("chan-mention"), LucideIcon::AtSign).on_click(
+                            cx.listener(|this, _, window, cx| {
+                                this.composer.update(cx, |composer, cx| {
+                                    composer.insert("@", window, cx);
+                                    composer.focus(window, cx);
+                                })
+                            }),
+                        ),
+                    ))
+                    .children(self.saved_replies_button(cx))
+                    .children(self.priority_button(cx))
+                    .children(self.burn_button(cx))
+                    .children(as_file)
+                    .children(counter);
                 div()
                     .flex()
                     .gap(theme.space(1.5))
@@ -11983,119 +12095,7 @@ impl ChannelView {
                             Composer::new(&self.composer)
                                 .max_height(self.composer_cap)
                                 .rounded(theme.radius.lg)
-                                .when(
-                                    !crate::priority::Features::read(cx).no_attachments,
-                                    |composer| {
-                                        composer.child(style::tipped(
-                                            "composer.attach.tip",
-                                            actions::tooltip_text(
-                                                &t!("chan-attach"),
-                                                "Upload files",
-                                            ),
-                                            tool(
-                                                "composer.attach",
-                                                t!("chan-attach"),
-                                                LucideIcon::Plus,
-                                            )
-                                            .on_click(
-                                                |_, window, cx| {
-                                                    window
-                                                        .dispatch_action(Box::new(UploadFiles), cx)
-                                                },
-                                            ),
-                                        ))
-                                    },
-                                )
-                                .child(style::tipped(
-                                    "composer.bold.tip",
-                                    actions::tooltip_text(&t!("chan-bold"), "Bold"),
-                                    tool("composer.bold", t!("chan-bold"), LucideIcon::LetterB)
-                                        .on_click(cx.listener(|this, _, window, cx| {
-                                            this.wrap("**", "**", window, cx)
-                                        })),
-                                ))
-                                .child(style::tipped(
-                                    "composer.italic.tip",
-                                    actions::tooltip_text(&t!("chan-italic"), "Italic"),
-                                    tool("composer.italic", t!("chan-italic"), LucideIcon::Italic)
-                                        .on_click(cx.listener(|this, _, window, cx| {
-                                            this.wrap("_", "_", window, cx)
-                                        })),
-                                ))
-                                .child(style::tipped(
-                                    "composer.code.tip",
-                                    actions::tooltip_text(&t!("chan-code"), "Inline code"),
-                                    tool("composer.code", t!("chan-code"), LucideIcon::Code)
-                                        .on_click(cx.listener(|this, _, window, cx| {
-                                            this.wrap("`", "`", window, cx)
-                                        })),
-                                ))
-                                .child(style::tipped(
-                                    "composer.formatting.tip",
-                                    actions::tooltip_text(
-                                        &if format_bar {
-                                            t!("chan-hide-formatting")
-                                        } else {
-                                            t!("chan-show-formatting")
-                                        },
-                                        "Formatting bar",
-                                    ),
-                                    tool(
-                                        "composer.formatting",
-                                        if format_bar {
-                                            t!("chan-hide-formatting")
-                                        } else {
-                                            t!("chan-show-formatting")
-                                        },
-                                        LucideIcon::Type,
-                                    )
-                                    .variant(if format_bar {
-                                        ButtonVariant::Secondary
-                                    } else {
-                                        ButtonVariant::Ghost
-                                    })
-                                    .on_click(|_, _, cx| format_bar::toggle_format_bar(cx)),
-                                ))
-                                .child(style::tipped(
-                                    "composer.preview.tip",
-                                    actions::tooltip_text(&t!("chan-preview"), "Preview message"),
-                                    tool("composer.preview", t!("chan-preview"), LucideIcon::Eye)
-                                        .variant(if self.previewing {
-                                            ButtonVariant::Secondary
-                                        } else {
-                                            ButtonVariant::Ghost
-                                        })
-                                        .on_click(|_, window, cx| {
-                                            window.dispatch_action(
-                                                Box::new(actions::TogglePreview),
-                                                cx,
-                                            )
-                                        }),
-                                ))
-                                .when(show_emoji, |row| row.child(emoji_popover))
-                                .child(style::tipped(
-                                    "composer.mention.tip",
-                                    t!("chan-mention"),
-                                    tool(
-                                        "composer.mention",
-                                        t!("chan-mention"),
-                                        LucideIcon::AtSign,
-                                    )
-                                    .on_click(cx.listener(
-                                        |this, _, window, cx| {
-                                            this.composer.update(cx, |composer, cx| {
-                                                composer.insert("@", window, cx);
-                                                composer.focus(window, cx);
-                                            })
-                                        },
-                                    )),
-                                ))
-                                .children(self.saved_replies_button(cx))
-                                .children(self.priority_button(cx))
-                                .children(self.burn_button(cx))
-                                .child(div().flex_1())
-                                .children(as_file)
-                                .children(counter)
+                                .child(tools)
                                 .children(self.schedule_button(cx))
                                 .child(
                                     style::tipped(
@@ -12390,13 +12390,46 @@ impl Render for ChannelView {
             crate::attachments::preview_drop(),
             cx,
         );
+        let width = self.list_width.clone();
+        let view = cx.entity().downgrade();
         root.relative()
+            .on_prepaint(move |bounds, _, cx| {
+                let painted = f32::from(bounds.size.width);
+                if (width.get() - painted).abs() >= 1. {
+                    width.set(painted);
+                    view.update(cx, |_, cx| cx.notify()).ok();
+                }
+            })
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
                 this.add_paths(paths.paths().iter().cloned(), cx)
             }))
             .child({
                 let header = self.header(&channel, cx);
-                crate::chrome::frame("channel.header", self.chrome, header, window, cx)
+                // A collapsed sidebar moves navigation into this pane. Keep
+                // the title below it when they cannot share the same row.
+                let width = self.list_width.get();
+                if self.chrome.leading
+                    && self.chrome.sidebar_hidden
+                    && width < crate::chrome::navigation_width(cx) + 520. * theme.text_scale
+                {
+                    let spacer = div()
+                        .h(scaled(&theme, metrics::HEADER_HEIGHT))
+                        .border_b(style::hairline())
+                        .border_color(theme.colors.border);
+                    div()
+                        .flex_none()
+                        .child(crate::chrome::frame(
+                            "channel.header",
+                            self.chrome,
+                            spacer,
+                            window,
+                            cx,
+                        ))
+                        .child(header)
+                        .into_any_element()
+                } else {
+                    crate::chrome::frame("channel.header", self.chrome, header, window, cx)
+                }
             })
             .children(Self::banner(&channel, cx))
             .when(self.bookmarks.read(cx).shows(&channel.id), |view| {
@@ -12675,19 +12708,10 @@ impl ChannelView {
             {
                 self.jumped_from = None;
             }
-            let width = self.list_width.clone();
             let transcript_bounds = self.transcript_bounds.clone();
-            let view = cx.entity().downgrade();
             div()
                 .size_full()
-                .on_prepaint(move |bounds, _, cx| {
-                    transcript_bounds.set(bounds);
-                    let painted = f32::from(bounds.size.width);
-                    if (width.get() - painted).abs() >= 1. {
-                        width.set(painted);
-                        view.update(cx, |_, cx| cx.notify()).ok();
-                    }
-                })
+                .on_prepaint(move |bounds, _, _| transcript_bounds.set(bounds))
                 .relative()
                 .child(self.transcript(&channel, cx))
                 .when_some(self.floating_day(cx), |list, day| list.child(day))

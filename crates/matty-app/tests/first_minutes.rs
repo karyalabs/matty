@@ -541,3 +541,17 @@ fn preview_drafts_include_new_messages_and_remove_deleted_ones(cx: &mut TestAppC
     click(&mut cx, "general");
     assert!(message(&mut cx).is_empty());
 }
+
+#[gpui_kit::test]
+fn send_stays_clickable_beside_saved_in_a_narrow_window(cx: &mut TestAppContext) {
+    let mut cx = open(cx);
+    cx.simulate_resize(gpui_kit::size(px(960.), px(680.)));
+    settle(&mut cx);
+    click(&mut cx, "Message");
+    cx.simulate_input("Check the layout");
+    settle(&mut cx);
+    click(&mut cx, "Saved messages");
+    assert_eq!(message(&mut cx), "Check the layout");
+    click(&mut cx, "Send");
+    assert_eq!(message(&mut cx), "");
+}

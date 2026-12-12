@@ -2232,6 +2232,8 @@ impl SidebarView {
         // page's mode, else a wash of the sidebar's own text color (#855).
         let palette = Palette::read(cx);
         let quiet = theme.colors.sidebar_muted_foreground();
+        // Three icon buttons, gaps and insets leave the rest for Jump and its shortcut.
+        let show_shortcut = crate::chrome::navigation_width(cx) >= 128. + 110. * theme.text_scale;
         let jump = Button::new("sidebar.jump")
             .variant(ButtonVariant::Sidebar)
             .border_color(theme.colors.sidebar_border)
@@ -2259,14 +2261,16 @@ impl SidebarView {
                     .text_left()
                     .child(t!("sidebar-jump")),
             )
-            .child(
-                crate::ui::kbd::Kbd::new(match platform {
-                    crate::actions::Platform::MacOs => "⌘K",     // i18n-ignore
-                    crate::actions::Platform::Other => "Ctrl K", // i18n-ignore
-                })
-                .bg(theme.colors.sidebar_accent)
-                .text_color(quiet),
-            );
+            .when(show_shortcut, |button| {
+                button.child(
+                    crate::ui::kbd::Kbd::new(match platform {
+                        crate::actions::Platform::MacOs => "⌘K",     // i18n-ignore
+                        crate::actions::Platform::Other => "Ctrl K", // i18n-ignore
+                    })
+                    .bg(theme.colors.sidebar_accent)
+                    .text_color(quiet),
+                )
+            });
         // The unread filter as a visible toggle (it was the Unreads row and
         // a section menu item; docs/specs/sidebar-places-and-switching.md §4).
         let on = self.unreads_only;
