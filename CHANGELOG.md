@@ -9,6 +9,51 @@ Fixed, Removed.
 
 ## [Unreleased]
 
+## [0.1.0-beta.36] - 2026-12-12
+
+Matty now makes room for the conversation when you narrow the window.
+You can switch between split panes without losing either draft, search
+from the sidebar, and open the command palette with Cmd/Ctrl+Shift+P.
+
+### Added
+
+- A first-run welcome, a user guide and a searchable command palette
+  (#1520, #1468).
+- Pin and name a search, filter results by date or thread, and save
+  results to a file (#1796, #1870, #1873, #1885).
+- Snooze a thread, set a reminder to reply, or mark a thread read up to
+  a particular reply (#1628, #1642, #1867).
+- Set a draft aside, retry all unsent messages at once, and schedule a
+  message even when the server lacks scheduling support (#1888, #1883,
+  #1891).
+- See why a message triggered a notification and mute a team or a word
+  (#1877, #1858, #1821).
+
+### Changed
+
+- Channel actions and writing tools take less space on desktop. Narrow
+  windows show one conversation at a time. Press F6 to switch panes or
+  widen the window to see both again (#1936, #1940).
+- Drafts keep Open and Send together. Search and Threads show the number
+  of active filters. Settings groups matches by section and sign-in fits
+  smaller windows (#1940).
+- The quick switcher reuses the server’s channel list as you type (#1935).
+- The demo keeps messages when you change channels and lets you reply
+  to incoming messages (#1932, #1937).
+
+### Fixed
+
+- Edits, reactions and deletions now reach open threads, search results
+  and message lists. Reply counts and unread indicators stay in sync
+  (#1911, #1916, #1922).
+- Discarded drafts stay deleted after restarting with draft sync off.
+  You can undo a draft deletion from another device (#1920, #1914).
+- Escape cancels Add Server. A one-line address error keeps the buttons
+  in place (#1929).
+- Windows single sign-on and window behavior improved. If you installed
+  beta.35 or earlier with the MSI, run the new installer once to enable
+  automatic updates (#1464, #1519).
+
 ## [0.1.0-beta.35] - 2026-12-07
 
 More parity with Mattermost's desktop and web apps: pop-out windows for
@@ -938,7 +983,8 @@ karyalabs organization.
 The beta 3 review fixes (#612). Earlier betas: see the
 [GitHub releases](https://github.com/karyalabs/matty/releases).
 
-[Unreleased]: https://github.com/karyalabs/matty/compare/v0.1.0-beta.35...HEAD
+[Unreleased]: https://github.com/karyalabs/matty/compare/v0.1.0-beta.36...HEAD
+[0.1.0-beta.36]: https://github.com/karyalabs/matty/releases/tag/v0.1.0-beta.36
 [0.1.0-beta.35]: https://github.com/karyalabs/matty/releases/tag/v0.1.0-beta.35
 [0.1.0-beta.34]: https://github.com/karyalabs/matty/releases/tag/v0.1.0-beta.34
 [0.1.0-beta.33]: https://github.com/karyalabs/matty/releases/tag/v0.1.0-beta.33
