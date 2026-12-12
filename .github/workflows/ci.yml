@@ -569,9 +569,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  # Windows (#215): clippy and the workspace tests on Windows. There is no
-  # self-hosted Windows machine, so it runs nightly, on master when Windows
-  # code changes, and on a pull request with the `windows` label.
+  # Windows (#215): clippy and workspace tests on the selected Windows runner.
   windows:
     needs: changes
     if: needs.changes.outputs.windows == 'true'
@@ -588,6 +586,9 @@ jobs:
           clean: ${{ runner.environment != 'self-hosted' }}
           persist-credentials: false
       - uses: karyalabs/.github/actions/self-hosted-prep@v1
+        env:
+          # Git Bash must pass the literal /target/ exclusion to git clean.
+          MSYS2_ARG_CONV_EXCL: /target/
       - uses: karyalabs/.github/actions/rust-toolchain@v1
       # Self-hosted runners keep target/ instead.
       - if: runner.environment == 'github-hosted'
@@ -595,12 +596,20 @@ jobs:
         with:
           shared-key: windows
           save-if: ${{ github.ref == 'refs/heads/master' }}
+      - name: Limit debug information on the 8 GiB Windows runner
+        if: runner.environment == 'self-hosted'
+        shell: pwsh
+        run: |
+          'CARGO_PROFILE_DEV_DEBUG=0' >> $env:GITHUB_ENV
+          'CARGO_PROFILE_TEST_DEBUG=0' >> $env:GITHUB_ENV
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Test the workspace
         shell: pwsh
         run: |
           $options = @()
           if ('${{ runner.environment }}' -eq 'self-hosted') {
+            # Avoid compiling the app library and its test harness together.
+            $options += '--jobs', '1'
             # Unoptimized nested Markdown parsing exceeds the timing budget
             # on the VPS. Keep debug assertions and the same test limits.
             $options += '--config', 'profile.test.package.pulldown-cmark.opt-level=1'
@@ -707,6 +716,9 @@ jobs:
           clean: ${{ runner.environment != 'self-hosted' }}
           persist-credentials: false
       - uses: karyalabs/.github/actions/self-hosted-prep@v1
+        env:
+          # Git Bash must pass the literal /target/ exclusion to git clean.
+          MSYS2_ARG_CONV_EXCL: /target/
       - uses: karyalabs/.github/actions/rust-toolchain@v1
       # Self-hosted runners keep target/ instead.
       - if: runner.environment == 'github-hosted'
