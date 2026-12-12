@@ -31,7 +31,11 @@ GitHub's runners, is the longest build; it restores CI's nightly cache.
 
 Every step skips work already done, so after a failure, fix master and run
 **Release** by hand with "Publish the release" ticked; it finishes the
-same version from the latest master. A version that is already released
+same version from the latest master. If the shared Mac or Windows
+runner caused the failure, tick
+"Use GitHub-hosted macOS and Windows runners for this run" to retry on
+clean machines without changing the runner settings for other jobs.
+A version that is already released
 never publishes again; bump the version instead.
 
 ## Dry runs
