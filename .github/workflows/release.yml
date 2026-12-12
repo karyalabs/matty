@@ -51,6 +51,10 @@ on:
         description: Publish the release (otherwise a dry run)
         type: boolean
         default: false
+      hosted_desktop:
+        description: Use GitHub-hosted macOS and Windows runners for this run
+        type: boolean
+        default: false
       web_only:
         description: Only deploy the web build (karyalabs.dev/matty/app), nothing else
         type: boolean
@@ -139,7 +143,7 @@ jobs:
     name: macos universal
     needs: plan
     if: needs.plan.outputs.build == 'true'
-    runs-on: ${{ fromJSON(vars.KARYA_MACOS_RUNNER || vars.MATTY_MACOS_RUNNER || '"macos-15"') }}
+    runs-on: ${{ inputs.hosted_desktop && 'macos-15' || fromJSON(vars.KARYA_MACOS_RUNNER || vars.MATTY_MACOS_RUNNER || '"macos-15"') }}
     timeout-minutes: 90
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -327,7 +331,7 @@ jobs:
     name: windows x86_64
     needs: plan
     if: needs.plan.outputs.build == 'true'
-    runs-on: ${{ fromJSON(github.ref == 'refs/heads/master' && vars.MATTY_WINDOWS_RUNNER || '"windows-latest"') }}
+    runs-on: ${{ inputs.hosted_desktop && 'windows-latest' || fromJSON(github.ref == 'refs/heads/master' && vars.MATTY_WINDOWS_RUNNER || '"windows-latest"') }}
     timeout-minutes: 120
     defaults:
       run:
