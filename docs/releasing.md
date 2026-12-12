@@ -38,6 +38,15 @@ clean machines without changing the runner settings for other jobs.
 A version that is already released
 never publishes again; bump the version instead.
 
+## Restoring missing checksums
+
+If only `SHA256SUMS` is missing, run **Release** on master with the
+original successful Release run ID in `restore_checksums`. Leave the
+other options off. This requires the original build artifacts and the
+current version’s tag. It checks each package against both the build
+and the published asset digest before uploading the missing list.
+It does not overwrite an existing file or republish the release.
+
 ## Dry runs
 
 Running **Release** by hand without ticking "Publish the release" builds,
