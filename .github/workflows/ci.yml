@@ -307,7 +307,6 @@ jobs:
                 has macos && macos_tests=true universal=true
                 has linux && linux_package=true
                 has windows && windows=true windows_package=true
-                if [[ "$GITHUB_HEAD_REF" == ci/windows-memory ]]; then windows=true; fi
                 has integration && integration='["12.0","10.5"]'
               fi ;;
             merge)
