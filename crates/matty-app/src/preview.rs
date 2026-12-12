@@ -23,8 +23,16 @@ fn value() -> Option<String> {
         .or_else(|| std::env::var("MATTY_PREVIEW").ok())
 }
 
+/// Simulated arrivals and perpetual typing belong to the activity demo.
+pub(crate) fn show_activity() -> bool {
+    value().as_deref() == Some("activity")
+}
+
 /// Who is typing where, for the sidebar's rows.
 pub fn sidebar_typing() -> std::collections::HashMap<SharedString, Vec<SharedString>> {
+    if !show_activity() {
+        return Default::default();
+    }
     std::collections::HashMap::from([
         (
             "design".into(),
@@ -36,7 +44,11 @@ pub fn sidebar_typing() -> std::collections::HashMap<SharedString, Vec<SharedStr
 
 /// Who is typing a reply in any preview thread.
 pub fn thread_typing() -> Vec<SharedString> {
-    vec!["Sam Okafor".into()]
+    if show_activity() {
+        vec!["Sam Okafor".into()]
+    } else {
+        Vec::new()
+    }
 }
 
 /// Two saved replies for the composer's saved replies menu.
@@ -227,12 +239,11 @@ pub fn queued() -> usize {
 /// The saved servers: `MATTY_PREVIEW=servers` has three, the
 /// first current (#206); the other previews have the one.
 pub fn servers() -> Vec<crate::teams::Server> {
-    let community = crate::teams::Server::new("Matty Community").host("community.matty.example");
     if value().as_deref() != Some("servers") {
-        return vec![community];
+        return vec![crate::teams::Server::new("Matty Demo").host("community.matty.example")];
     }
     vec![
-        community,
+        crate::teams::Server::new("Matty Community").host("community.matty.example"),
         crate::teams::Server::new("Acme Corp")
             .host("chat.acme.example")
             .mentions(4),
@@ -1481,6 +1492,7 @@ pub fn channel(id: &str) -> Option<ChannelModel> {
         "general" if long_posts().is_some() => {
             (repeat(&posts, long_posts().unwrap_or(0)), false, None)
         }
+        "general" if value().as_deref() == Some("1") => (posts, false, None),
         _ => (posts, false, Some(7)),
     };
     Some(ChannelModel {
@@ -1577,6 +1589,7 @@ pub fn channel(id: &str) -> Option<ChannelModel> {
             .collect(),
         notifications: Default::default(),
         typing: match id {
+            _ if !show_activity() => vec![],
             "general" => vec!["Priya Nair".into()],
             "design" => vec!["Sam Okafor".into(), "Lena Fischer".into()],
             _ => vec![],
@@ -2409,7 +2422,11 @@ pub fn threads() -> ThreadsModel {
 
 /// The selected post and any replies in its preview conversation.
 pub fn thread(channel_id: &str, post_id: &str) -> Option<ThreadModel> {
-    let channel = channel(channel_id)?;
+    thread_in(&channel(channel_id)?, post_id)
+}
+
+/// Use the displayed transcript for posts sent or received since launch.
+pub(crate) fn thread_in(channel: &ChannelModel, post_id: &str) -> Option<ThreadModel> {
     let root = channel
         .posts
         .iter()

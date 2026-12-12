@@ -582,12 +582,16 @@ impl MainWindow {
         root: SharedString,
         cx: &mut Context<Self>,
     ) {
-        let pane = pane.read(cx);
-        let channel_id = pane.channel_id().clone();
-        let profiles = pane
+        let channel = pane
+            .read(cx)
             .channel_view()
-            .and_then(|view| view.read(cx).model().map(|model| model.profiles.clone()))
+            .and_then(|view| view.read(cx).model());
+        let profiles = channel
+            .map(|model| model.profiles.clone())
             .unwrap_or_default();
+        let thread = channel
+            .filter(|_| self.live.is_none() && crate::preview::enabled())
+            .and_then(|model| crate::preview::thread_in(model, &root));
         self.right_pane.update(cx, |right, cx| {
             right.set_profiles(profiles, cx);
             right.set_typing(Vec::new(), cx);
@@ -597,9 +601,6 @@ impl MainWindow {
             self.right_pane
                 .update(cx, |right, cx| right.set_content(None, cx));
         } else {
-            let thread = crate::preview::enabled()
-                .then(|| crate::preview::thread(&channel_id, &root))
-                .flatten();
             self.right_pane.update(cx, |right, cx| {
                 right.set_content(
                     thread.map(|thread| RightPaneContent::Thread(Box::new(thread))),

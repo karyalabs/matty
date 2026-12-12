@@ -75,17 +75,8 @@ fn shows_conversation_with(cx: &mut VisualTestContext, name: &str) -> bool {
 #[gpui_kit::test]
 fn clicking_a_person_opens_their_direct_message(cx: &mut gpui_kit::TestAppContext) {
     let mut cx = open_new_message(cx);
-    // The person's avatar in the list, which draws after the search.
-    let drawn = labels(&mut cx);
-    let search = drawn
-        .iter()
-        .position(|(label, _)| label == "Search people")
-        .unwrap();
-    let (_, at) = drawn[search + 1..]
-        .iter()
-        .find(|(label, _)| label == "Lena Fischer")
-        .cloned()
-        .unwrap();
+    // The dialog avatar draws after the same name in the transcript.
+    let at = find(&mut cx, "Lena Fischer");
     cx.simulate_click(at, Modifiers::none());
     cx.run_until_parked();
     assert!(!drew(&mut cx, "Search people"), "the dialog closed");

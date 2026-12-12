@@ -251,6 +251,8 @@ To try the interface without a server, run it with the preview fixtures:
 MATTY_PREVIEW=1 cargo run -p matty
 ```
 
+The demo opens at the latest message in #general. Use
+`MATTY_PREVIEW=activity` to show the unread divider, simulated typing and new arrivals.
 Use `MATTY_PREVIEW=failures` to try Retry all in #general. Use
 `MATTY_PREVIEW=loading` to inspect loading states in #gpui and Threads.
 

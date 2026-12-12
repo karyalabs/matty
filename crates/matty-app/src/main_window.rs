@@ -6853,8 +6853,10 @@ impl MainWindow {
             return;
         }
         let thread = crate::preview::enabled()
-            .then(|| crate::preview::thread(&channel_id, &post_id))
-            .flatten();
+            .then(|| self.channel.read(cx).model())
+            .flatten()
+            .filter(|model| model.id == channel_id)
+            .and_then(|model| crate::preview::thread_in(model, &post_id));
         self.right_pane.update(cx, |pane, cx| {
             pane.set_content(
                 thread.map(|thread| RightPaneContent::Thread(Box::new(thread))),
