@@ -3618,7 +3618,7 @@ impl Render for SidebarView {
                     .items_center()
                     .border_b(style::hairline())
                     .border_color(theme.colors.sidebar_border)
-                    .child(crate::chrome::navigation(self.navigation, window, cx)),
+                    .child(crate::chrome::navigation(self.navigation, cx)),
                 window,
                 cx,
             )

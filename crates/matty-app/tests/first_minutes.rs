@@ -581,3 +581,18 @@ fn send_stays_clickable_beside_saved_in_a_narrow_window(cx: &mut TestAppContext)
     click(&mut cx, "Send");
     assert_eq!(message(&mut cx), "");
 }
+
+#[gpui_kit::test]
+fn hovering_my_message_keeps_the_transcript_still(cx: &mut TestAppContext) {
+    let mut cx = open(cx);
+    // Arya's saved post sits immediately above Priya's message.
+    let positions =
+        |cx: &mut VisualTestContext| ["Arya, online", "Priya Nair"].map(|label| center(cx, label));
+    let before = positions(&mut cx);
+    hover(&mut cx, before[0] + point(px(180.), px(0.)));
+    assert!(find(&mut cx, "Update your status").is_some());
+    assert_eq!(positions(&mut cx), before);
+    hover(&mut cx, AWAY);
+    assert!(find(&mut cx, "Update your status").is_none());
+    assert_eq!(positions(&mut cx), before);
+}

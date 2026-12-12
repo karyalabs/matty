@@ -876,7 +876,12 @@ impl MainWindow {
     /// the view that starts the top row leads with Toggle sidebar, Back and
     /// Forward, the one that ends it carries the window controls, and every
     /// header drags the window.
-    pub(super) fn sync_chrome(&mut self, layout: Layout, cx: &mut Context<Self>) {
+    pub(super) fn sync_chrome(
+        &mut self,
+        layout: Layout,
+        navigation_inset: Pixels,
+        cx: &mut Context<Self>,
+    ) {
         use crate::chrome::{PaneChrome, Panel};
         let full = self.threads_open || self.drafts_open;
         let right = layout.docked;
@@ -897,6 +902,7 @@ impl MainWindow {
         let nav = PaneChrome {
             leading: true,
             navigation_width: layout.sidebar.round() as u16,
+            navigation_inset,
             stacked: layout.channels < layout.sidebar + 520. * UiTheme::read(cx).text_scale
                 || layout.split
                 || self.threads_open,
