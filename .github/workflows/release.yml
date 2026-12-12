@@ -51,6 +51,10 @@ on:
         description: Publish the release (otherwise a dry run)
         type: boolean
         default: false
+      restore_checksums:
+        description: Only restore missing SHA256SUMS from this successful Release run ID
+        type: string
+        required: false
       hosted_desktop:
         description: Use GitHub-hosted macOS and Windows runners for this run
         type: boolean
@@ -94,6 +98,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           PUBLISH: ${{ inputs.publish }}
           WEB_ONLY: ${{ inputs.web_only }}
+          RESTORE: ${{ inputs.restore_checksums }}
           GH_TOKEN: ${{ github.token }}
         run: |
           version="$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')"
@@ -113,7 +118,10 @@ jobs:
                 publish=true
               fi ;;
             workflow_dispatch)
-              if [[ "$WEB_ONLY" == true ]]; then
+              if [[ -n "$RESTORE" ]]; then
+                [[ "$RESTORE" =~ ^[0-9]+$ && "$released" == true && "$GITHUB_REF" == refs/heads/master ]]
+                build=false
+              elif [[ "$WEB_ONLY" == true ]]; then
                 echo "Deploying only the web build of ${sha::7}"
                 build=false web_only=true
               elif [[ "$PUBLISH" == true ]]; then
@@ -138,6 +146,45 @@ jobs:
             echo "sha=$sha"
             echo "web_only=$web_only"
           } | tee -a "$GITHUB_OUTPUT"
+
+  restore-checksums:
+    needs: plan
+    if: github.event_name == 'workflow_dispatch' && inputs.restore_checksums != '' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Match the original build to the published tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.restore_checksums }}
+          TAG: ${{ needs.plan.outputs.tag }}
+        run: |
+          sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" |
+            jq -e --arg sha "$sha" '.head_sha == $sha and .path == ".github/workflows/release.yml" and .conclusion == "success"'
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.restore_checksums }}
+          pattern: matty-release*
+          path: artifacts
+      - name: Upload only if every published package matches the build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.plan.outputs.tag }}
+        run: |
+          set -eo pipefail
+          for dir in artifacts/*/; do
+            (cd "$dir" && sha256sum --check SHA256SUMS)
+          done
+          sed 's/~/./g' artifacts/*/SHA256SUMS | sort -k2 > SHA256SUMS
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" |
+            jq -r '.assets[] | select(.name != "matty-update.json" and .name != "matty-update.json.sig") | [(.digest | ltrimstr("sha256:")), .name] | @tsv' |
+            sort > published
+          awk '{sub(/^\*/, "", $2); print $1 "\t" $2}' SHA256SUMS | sort | diff -u published -
+          gh release upload "$TAG" SHA256SUMS --repo "$GITHUB_REPOSITORY"
 
   build:
     name: macos universal
@@ -431,7 +478,11 @@ jobs:
             rm "$dir/SHA256SUMS"
             mv "$dir"* release/
           done
-          sort -k2 release/SHA256SUMS.all >release/SHA256SUMS
+          # GitHub changes ~ to . in RPM asset names. Normalize before upload.
+          for rpm in release/*~*.rpm; do
+            [[ ! -f "$rpm" ]] || mv "$rpm" "${rpm//\~/.}"
+          done
+          sed 's/~/./g' release/SHA256SUMS.all | sort -k2 >release/SHA256SUMS
           rm release/SHA256SUMS.all
           cat release/SHA256SUMS
       - name: Sign the update manifest
