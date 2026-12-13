@@ -29,20 +29,17 @@ browse-join-channel = Join { $channel }
 browse-no-match = No channels match “{ $query }”
 
 new-message-title = New message
-new-message-description = Pick someone to message, or tick up to 7 people for a group message.
+new-message-description = Pick one person or check up to 7 for a group.
 new-message-person = Message { $name }
 new-message-add-to-group = Add { $name } to the group
-new-message-group-hint = Tick people to start a group message.
 new-message-group-room = { $count } more can join.
 new-message-group-full = The group is full.
 new-message-go = { $count ->
-        [0] Go
         [one] Message 1 person
        *[other] Message { $count } people
     }
 
 create-channel-title = Create channel
-create-channel-description = Channels are where the team talks about one thing.
 create-channel-name = Name
 create-channel-name-hint = The channel's URL follows the name.
 create-channel-url-needed = Give it a URL of letters or numbers.
@@ -50,10 +47,12 @@ create-channel-url = URL: { $url }
 create-channel-url-edit = Edit
 create-channel-purpose = Purpose
 create-channel-purpose-placeholder = What is this channel for?
-create-channel-purpose-hint = Optional. Shown in Browse channels and the empty state.
+create-channel-purpose-hint = Optional. Appears in Browse channels.
 create-channel-visibility = Visibility
-create-channel-public = Public: anyone in the team can find and join it
-create-channel-private = Private: only people you add can see it
+create-channel-public-label = Public
+create-channel-private-label = Private
+create-channel-public = Anyone in the team can find and join this channel.
+create-channel-private = Only people you add can see this channel.
 create-channel-create = Create
 create-channel-like = Purpose, header, visibility and sidebar category come from { $channel }. Members are not copied.
 

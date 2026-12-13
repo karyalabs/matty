@@ -403,6 +403,7 @@ impl BrowseView {
         &self,
         channel: &DirectoryChannel,
         picking: Option<&jiff::Zoned>,
+        compact: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
@@ -497,8 +498,10 @@ impl BrowseView {
                     .flex_1()
                     .min_w_0()
                     .flex()
-                    .flex_col()
-                    .gap(theme.space(0.5))
+                    .flex_wrap()
+                    .gap_x(theme.space(1.5))
+                    .gap_y(theme.space(0.5))
+                    .items_center()
                     .child(
                         div()
                             .flex()
@@ -517,6 +520,14 @@ impl BrowseView {
                                     .text_color(theme.colors.foreground)
                                     .child(channel.name.clone()),
                             )
+                            .when(compact, |row| row.w_full()),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .flex_wrap()
+                            .gap(theme.space(1.5))
                             // No count is known offline; every channel has
                             // at least one member.
                             .when(channel.members > 0, |row| {
@@ -565,6 +576,7 @@ impl BrowseView {
                     )
                     .children(detail.map(|purpose| {
                         div()
+                            .w_full()
                             .truncate()
                             .type_style(style::META, &theme)
                             .text_color(muted)
@@ -661,6 +673,35 @@ impl BrowseView {
     }
 }
 
+/// Keep room for the controls and let longer directories scroll independently.
+fn directory_results(
+    id: &'static str,
+    rows: Vec<gpui_kit::AnyElement>,
+    empty: impl FnOnce() -> SharedString,
+    window: &Window,
+    theme: &UiTheme,
+) -> gpui_kit::Stateful<gpui_kit::Div> {
+    div()
+        .id(id)
+        .overflow_y_scroll()
+        .max_h((window.viewport_size().height * 0.5).min(scaled(theme, metrics::ROW_HEIGHT * 12.)))
+        .flex()
+        .flex_col()
+        .gap(theme.space(0.5))
+        .when(rows.is_empty(), |list| {
+            list.child(
+                div()
+                    .w_full()
+                    .py(theme.space(6.))
+                    .text_center()
+                    .type_style(style::UI, theme)
+                    .text_color(theme.colors.muted_foreground)
+                    .child(empty()),
+            )
+        })
+        .children(rows)
+}
+
 impl Render for BrowseView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = UiTheme::read(cx).clone();
@@ -693,10 +734,12 @@ impl Render for BrowseView {
         } else {
             self.sort.sort(&mut matching);
         }
+        // Reserve room for the channel name before fitting metadata beside it.
+        let compact = window.viewport_size().width < scaled(&theme, 520. * theme.text_scale);
         let rows: Vec<_> = matching
             .iter()
             .map(|channel| {
-                self.row(channel, picking.then_some(&now), cx)
+                self.row(channel, picking.then_some(&now), compact, cx)
                     .into_any_element()
             })
             .collect();
@@ -786,66 +829,76 @@ impl Render for BrowseView {
             .child(
                 div()
                     .flex()
-                    .flex_col()
-                    .gap(theme.space(1.))
+                    .flex_wrap()
+                    .justify_between()
+                    .items_center()
+                    .gap(theme.space(2.))
                     .child(
-                        // As in Mattermost: making a channel is one step from
-                        // looking for one.
                         div()
                             .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap(theme.space(2.))
+                            .flex_col()
+                            .gap(theme.space(1.))
+                            .min_w_0()
                             .child(dialog_title("browse.title", cx).child(t!("browse-title")))
-                            .when(self.can_create, |row| {
-                                row.child(
-                                    Button::new("browse.create")
-                                        .variant(ButtonVariant::Outline)
-                                        .size(ButtonSize::Sm)
-                                        .label(t!("create-channel-title"))
-                                        .on_click(move |_, window, cx| {
-                                            create_view
-                                                .update(cx, |this, cx| {
-                                                    this.handle.close(window, cx);
-                                                    cx.emit(DirectoryEvent::OpenCreate);
-                                                })
-                                                .ok();
-                                        }),
-                                )
-                            }),
+                            .child(dialog_description("browse.description", cx).child(
+                                match kind {
+                                    BrowseKind::Archived => t!(
+                                        "browse-description-archived",
+                                        count = listed,
+                                        team = self.team_name.to_string()
+                                    ),
+                                    BrowseKind::Stale => {
+                                        t!("browse-description-stale", count = listed)
+                                    }
+                                    BrowseKind::Private => t!(
+                                        "browse-description-private",
+                                        count = listed,
+                                        team = self.team_name.to_string()
+                                    ),
+                                    BrowseKind::Public => t!(
+                                        "browse-description",
+                                        count = listed,
+                                        team = self.team_name.to_string()
+                                    ),
+                                },
+                            )),
                     )
-                    .child(
-                        dialog_description("browse.description", cx).child(match kind {
-                            BrowseKind::Archived => t!(
-                                "browse-description-archived",
-                                count = listed,
-                                team = self.team_name.to_string()
-                            ),
-                            BrowseKind::Stale => t!("browse-description-stale", count = listed),
-                            BrowseKind::Private => t!(
-                                "browse-description-private",
-                                count = listed,
-                                team = self.team_name.to_string()
-                            ),
-                            BrowseKind::Public => t!(
-                                "browse-description",
-                                count = listed,
-                                team = self.team_name.to_string()
-                            ),
-                        }),
-                    ),
+                    .when(self.can_create, |row| {
+                        row.child(
+                            Button::new("browse.create")
+                                .variant(ButtonVariant::Outline)
+                                .size(ButtonSize::Sm)
+                                .label(t!("create-channel-title"))
+                                .on_click(move |_, window, cx| {
+                                    create_view
+                                        .update(cx, |this, cx| {
+                                            this.handle.close(window, cx);
+                                            cx.emit(DirectoryEvent::OpenCreate);
+                                        })
+                                        .ok();
+                                }),
+                        )
+                    }),
             )
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap(theme.space(2.))
-                    .child(div().flex_1().min_w_0().child(
-                        Input::new(&self.search).aria_label(t!("directory-search-channels")),
-                    ))
+                    .flex_wrap()
+                    .child(
+                        div()
+                            .flex_grow(1.)
+                            .flex_basis(theme.text(180.))
+                            .min_w_0()
+                            .child(
+                                Input::new(&self.search)
+                                    .aria_label(t!("directory-search-channels")),
+                            ),
+                    )
                     .when(!picking, |row| {
                         row.child(
-                            div().w(scaled(&theme, 150.)).child(
+                            div().flex_grow(1.).flex_basis(theme.text(150.)).child(
                                 Select::new(&self.sort_select).aria_label(t!("browse-sort")),
                             ),
                         )
@@ -855,40 +908,35 @@ impl Render for BrowseView {
                 div()
                     .flex()
                     .items_center()
+                    .flex_wrap()
                     .justify_between()
                     .gap(theme.space(2.))
                     .when(any_private || any_archived || any_stale, |row| {
-                        row.child(filter)
+                        row.child(
+                            div()
+                                .id("browse.types")
+                                .max_w_full()
+                                .overflow_x_scroll()
+                                .child(filter),
+                        )
                     })
                     .when(!picking, |row| row.child(hide_joined_box)),
             )
-            .child(
-                div()
-                    .id("browse.list")
-                    .overflow_y_scroll()
-                    .max_h(scaled(&theme, metrics::ROW_HEIGHT * 8.))
-                    .flex()
-                    .flex_col()
-                    .gap(theme.space(0.5))
-                    .when(rows.is_empty(), |list| {
-                        list.child(
-                            div()
-                                .w_full()
-                                .py(theme.space(6.))
-                                .text_center()
-                                .type_style(style::UI, &theme)
-                                .text_color(theme.colors.muted_foreground)
-                                .child(if !query.is_empty() {
-                                    t!("browse-no-match", query = query.to_string())
-                                } else if hide_joined {
-                                    t!("browse-all-joined")
-                                } else {
-                                    t!("browse-none")
-                                }),
-                        )
-                    })
-                    .children(rows),
-            )
+            .child(directory_results(
+                "browse.list",
+                rows,
+                || {
+                    if !query.is_empty() {
+                        t!("browse-no-match", query = query.to_string())
+                    } else if hide_joined {
+                        t!("browse-all-joined")
+                    } else {
+                        t!("browse-none")
+                    }
+                },
+                window,
+                &theme,
+            ))
             .when(picking && !matching.is_empty(), |body| {
                 body.child(self.stale_footer(cx))
             })
@@ -1089,7 +1137,12 @@ impl NewMessageView {
         }
     }
 
-    fn row(&self, profile: &UserProfile, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn row(
+        &self,
+        profile: &UserProfile,
+        compact: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
         let palette = Palette::read(cx);
         let dot = match profile.presence {
@@ -1113,7 +1166,8 @@ impl NewMessageView {
                 "new-message-person",
                 name = profile.display_name.to_string()
             ))
-            .min_h(scaled(&theme, metrics::ROW_HEIGHT + 8.))
+            .py(theme.space(1.5))
+            .flex_shrink_0()
             .px(theme.space(2.))
             .mx(theme.space(-2.))
             .rounded(theme.radius.md)
@@ -1178,16 +1232,12 @@ impl NewMessageView {
                     .flex()
                     .flex_1()
                     .min_w_0()
-                    .gap_x(theme.space(2.))
-                    .items_center()
-                    .when(theme.text_scale > 1., |identity| {
-                        identity.flex_col().items_start()
-                    })
+                    .flex_col()
                     .child(
                         div()
                             .min_w_0()
                             .truncate()
-                            .type_style(style::UI, &theme)
+                            .type_style(style::UI_STRONG, &theme)
                             .text_color(theme.colors.foreground)
                             .child(profile.display_name.clone()),
                     )
@@ -1200,15 +1250,19 @@ impl NewMessageView {
                             .child(format!("@{username}")),
                     ),
             )
-            .children(profile.position.clone().map(|position| {
-                div()
-                    .ml_auto()
-                    .max_w(gpui_kit::relative(0.35))
-                    .truncate()
-                    .type_style(style::META, &theme)
-                    .text_color(theme.colors.muted_foreground)
-                    .child(position)
-            }))
+            .when(!compact, |row| {
+                row.when_some(profile.position.clone(), |row, position| {
+                    row.child(
+                        div()
+                            .ml_auto()
+                            .max_w(gpui_kit::relative(0.35))
+                            .truncate()
+                            .type_style(style::META, &theme)
+                            .text_color(theme.colors.muted_foreground)
+                            .child(position),
+                    )
+                })
+            })
     }
 
     /// The ticked people as removable tags above the list.
@@ -1245,16 +1299,17 @@ impl Render for NewMessageView {
             window.on_next_frame(move |window, cx| window.focus(&focus, cx));
         }
         let query = self.search.read(cx).value().trim().to_lowercase();
+        let compact = window.viewport_size().width < scaled(&theme, 420. * theme.text_scale);
         let rows: Vec<_> = self
             .matches(cx)
             .iter()
-            .map(|profile| self.row(profile, cx).into_any_element())
+            .map(|profile| self.row(profile, compact, cx).into_any_element())
             .collect();
         let count = self.selected.len();
-        let note = if self.is_full() {
+        let note = if count == 0 {
+            t!("new-message-description")
+        } else if self.is_full() {
             t!("new-message-group-full")
-        } else if count == 0 {
-            t!("new-message-group-hint")
         } else {
             t!("new-message-group-room", count = GROUP_MAX_OTHERS - count)
         };
@@ -1268,47 +1323,24 @@ impl Render for NewMessageView {
                     .flex_col()
                     .gap(theme.space(1.))
                     .child(dialog_title("new-message.title", cx).child(t!("new-message-title")))
-                    .child(
-                        dialog_description("new-message.description", cx)
-                            .child(t!("new-message-description")),
-                    ),
+                    .child(dialog_description("new-message.description", cx).child(note)),
             )
             .when(count > 0, |this| this.child(self.picked(cx)))
             .child(Input::new(&self.search).aria_label(t!("directory-search-people")))
-            .child(
-                div()
-                    .id("new-message.list")
-                    .overflow_y_scroll()
-                    .max_h(scaled(&theme, metrics::ROW_HEIGHT * 8.))
-                    .flex()
-                    .flex_col()
-                    .gap(theme.space(0.5))
-                    .when(rows.is_empty(), |list| {
-                        list.child(
-                            div()
-                                .w_full()
-                                .py(theme.space(6.))
-                                .text_center()
-                                .type_style(style::UI, &theme)
-                                .text_color(theme.colors.muted_foreground)
-                                .child(t!("directory-nobody-matches", query = query.to_string())),
-                        )
-                    })
-                    .children(rows),
-            )
+            .child(directory_results(
+                "new-message.list",
+                rows,
+                || t!("directory-nobody-matches", query = query.to_string()),
+                window,
+                &theme,
+            ))
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap(theme.space(2.))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .type_style(style::META, &theme)
-                            .text_color(theme.colors.muted_foreground)
-                            .child(note),
-                    )
+                    .flex_wrap()
+                    .justify_end()
                     .child(
                         Button::new("new-message.cancel")
                             .variant(ButtonVariant::Outline)
@@ -1317,13 +1349,14 @@ impl Render for NewMessageView {
                                 this.handle.close(window, cx);
                             })),
                     )
-                    .child(
-                        Button::new("new-message.go")
-                            .variant(ButtonVariant::Default)
-                            .disabled(count == 0)
-                            .label(t!("new-message-go", count = count))
-                            .on_click(cx.listener(|this, _, window, cx| this.go(window, cx))),
-                    ),
+                    .when(count > 0, |row| {
+                        row.child(
+                            Button::new("new-message.go")
+                                .variant(ButtonVariant::Default)
+                                .label(t!("new-message-go", count = count))
+                                .on_click(cx.listener(|this, _, window, cx| this.go(window, cx))),
+                        )
+                    }),
             )
     }
 }
@@ -1607,14 +1640,12 @@ impl Render for CreateChannelView {
                     .child(
                         dialog_title("create-channel.title", cx).child(t!("create-channel-title")),
                     )
-                    .child(dialog_description("create-channel.description", cx).child(
-                        match &self.like {
-                            Some(like) => {
-                                t!("create-channel-like", channel = like.name.to_string())
-                            }
-                            None => t!("create-channel-description"),
-                        },
-                    )),
+                    .when_some(self.like.as_ref(), |header, like| {
+                        header.child(
+                            dialog_description("create-channel.description", cx)
+                                .child(t!("create-channel-like", channel = like.name.to_string())),
+                        )
+                    }),
             )
             .child(
                 Field::new("create-channel.name", &self.name)
@@ -1647,12 +1678,12 @@ impl Render for CreateChannelView {
                             .value(if self.private { "private" } else { "public" })
                             .item(
                                 RadioItem::new("create-channel.public", "public")
-                                    .label(t!("create-channel-public"))
+                                    .label(t!("create-channel-public-label"))
                                     .disabled(!self.rights.create_public),
                             )
                             .item(
                                 RadioItem::new("create-channel.private", "private")
-                                    .label(t!("create-channel-private"))
+                                    .label(t!("create-channel-private-label"))
                                     .disabled(!self.rights.create_private),
                             )
                             .on_change(move |value, _, cx| {
@@ -1661,6 +1692,16 @@ impl Render for CreateChannelView {
                                     cx.notify();
                                 })
                                 .ok();
+                            }),
+                    )
+                    .child(
+                        div()
+                            .type_style(style::META, &theme)
+                            .text_color(theme.colors.muted_foreground)
+                            .child(if self.private {
+                                t!("create-channel-private")
+                            } else {
+                                t!("create-channel-public")
                             }),
                     ),
             )

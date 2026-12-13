@@ -11592,6 +11592,7 @@ impl MainWindow {
                 "new-message",
                 &message,
                 dialog_popup("new-message.popup", "New message", cx)
+                    .max_w(UiTheme::read(cx).space(120.))
                     .child(self.new_message.clone()),
                 window,
                 cx,
@@ -11599,9 +11600,8 @@ impl MainWindow {
             .child(dialog(
                 "create-channel",
                 &create,
-                // Taller than gpuicn's default so the form never scrolls.
                 dialog_popup("create-channel.popup", "Create channel", cx)
-                    .max_h(UiTheme::read(cx).space(140.))
+                    .max_w(UiTheme::read(cx).space(120.))
                     .child(self.create_channel.clone()),
                 window,
                 cx,
