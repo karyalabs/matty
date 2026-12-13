@@ -456,15 +456,35 @@ impl LoginView {
     /// Replaces the model; moving to the methods step focuses its first
     /// field, moving back focuses the URL. The code step starts empty, and
     /// a wrong code is cleared for the next one.
-    pub fn set_model(&mut self, model: LoginModel, window: &mut Window, cx: &mut Context<Self>) {
-        let step_changed = model.step != self.model.step;
-        if let (LoginStep::Server, LoginStep::Methods { server_name, .. }) =
-            (&self.model.step, &model.step)
+    pub fn set_model(
+        &mut self,
+        mut model: LoginModel,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.model.step == LoginStep::Server
+            && !model.busy
             && let Some(url) = self.checking.take()
         {
-            self.remember_server(&url, server_name, cx);
+            // The address stays editable during a check. Neither its methods
+            // nor its error apply if the person has since changed servers.
+            if normalize_server_url(&self.server_url(cx)).as_deref() != Ok(url.as_str()) {
+                model.step = LoginStep::Server;
+                model.error = None;
+            } else if let LoginStep::Methods { server_name, .. } = &model.step {
+                self.remember_server(&url, server_name, cx);
+            }
         }
+        let step_changed = model.step != self.model.step;
         self.model = model;
+        if step_changed && self.model.step == LoginStep::Server {
+            // Keep credentials for MFA retries, never across server changes.
+            // set_value also clears each field's undo history.
+            for field in [&self.login_id, &self.password, &self.token] {
+                field.update(cx, |input, cx| input.set_value("", window, cx));
+            }
+            self.picked_ldap = false;
+        }
         let on_code = matches!(self.model.step, LoginStep::Mfa { .. });
         if on_code && (step_changed || (self.model.error.is_some() && !self.model.busy)) {
             self.code
@@ -1782,6 +1802,50 @@ mod tests {
         // A second Enter waits for the first check.
         card.press("enter");
         assert_eq!(card.sent().len(), 1);
+        // The reply for the original address cannot advance the edited form.
+        card.set_model(LoginModel {
+            busy: false,
+            ..at_methods()
+        });
+        assert!(card.shows("Continue"));
+        let view = card.view.clone();
+        card.cx
+            .update(|_, cx| assert!(view.read(cx).recent.is_empty()));
+        card.press("enter");
+        assert_eq!(
+            card.sent().last(),
+            Some(&LoginEvent::CheckServer(
+                "https://chat.example.com/x".into()
+            ))
+        );
+    }
+
+    #[gpui_kit::test]
+    fn changing_servers_clears_credentials(cx: &mut gpui_kit::TestAppContext) {
+        let mut card = Card::open(
+            cx,
+            LoginModel {
+                busy: false,
+                ..at_methods()
+            },
+        );
+        let view = card.view.clone();
+        card.cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                for field in [&view.login_id, &view.password, &view.token] {
+                    field.update(cx, |input, cx| input.set_value("test", window, cx));
+                }
+                view.picked_ldap = true;
+            });
+        });
+        card.set_model(LoginModel::default());
+        card.cx.update(|_, cx| {
+            let view = view.read(cx);
+            for field in [&view.login_id, &view.password, &view.token] {
+                assert!(field.read(cx).value().is_empty());
+            }
+            assert!(!view.picked_ldap);
+        });
     }
 
     #[gpui_kit::test]
