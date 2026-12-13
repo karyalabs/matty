@@ -282,7 +282,9 @@ starts early.
 - Global search across servers, keyboard-only triage mode ("next unread" with
   Alt+Shift+Up/Down), unread digest view.
 - Spell check (OS spell checker where available).
-- Localization of the UI.
+- Localize the UI with Persian (فارسی, `fa-IR`) as a target locale for
+  [#225](https://github.com/karyalabs/matty/issues/225). Include Persian in
+  layout and text testing from the first RTL build.
 - Mattermost Apps framework bindings and channel bookmarks.
 
 ### Not planned, with a fallback
@@ -785,10 +787,17 @@ Settings is its own window with search, seven sections and one "Synced" or
 - Screen reader passes per platform: VoiceOver (M1 for macOS), NVDA and
   Narrator (M2), Orca (M2). Anything GPUI cannot expose is recorded as an
   upstream blocker, not hidden.
-- Strings go through a catalog from day one (Fluent or `rust-i18n`) even if
-  only English ships until M3. Dates and times use the user's locale and
-  Mattermost timezone setting. Right-to-left text renders correctly inside
-  messages from M1; full RTL layout is M3.
+- Use the [Fluent catalog](../crates/matty-app/locales/README.md) for UI
+  strings. Follow the Mattermost language preference by default and let
+  users override it in Settings. Format dates, numbers and plurals for the
+  selected locale and use the Mattermost time zone.
+- Mirror the entire interface for RTL locales, including navigation, panes,
+  the composer, dialogs and pop-outs. Determine paragraph direction from
+  message content independently of the interface language. Keep code, URLs
+  and paths left-to-right without changing the underlying text.
+- Run the [Persian and RTL checks](journeys/persian-rtl.md) with a Persian
+  speaker before marking `fa-IR` ready. Review RTL screenshots for every
+  screen as part of #225.
 
 ## 9. Performance budgets
 

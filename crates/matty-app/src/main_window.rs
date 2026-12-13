@@ -1140,6 +1140,7 @@ impl MainWindow {
                     sidebar.set_model(model, cx);
                 });
                 match event {
+                    ThreadsEvent::Search(query) => return this.search(query.clone(), window, cx),
                     ThreadsEvent::OpenInChannel { channel, root } => {
                         return this.open_permalink(channel.clone(), root.clone(), window, cx);
                     }
@@ -1159,7 +1160,8 @@ impl MainWindow {
                     return;
                 };
                 match event {
-                    ThreadsEvent::OpenInChannel { .. }
+                    ThreadsEvent::Search(_)
+                    | ThreadsEvent::OpenInChannel { .. }
                     | ThreadsEvent::OpenInWindow { .. }
                     | ThreadsEvent::CopyLink { .. } => {}
                     ThreadsEvent::Read(root) => live.read_thread(root),
@@ -7486,7 +7488,7 @@ impl MainWindow {
             files: Vec::new(),
             more: false,
             loading_more: false,
-            results: if preview && !offline {
+            results: if preview && !offline && !query.is_empty() {
                 crate::preview::search(&query)
             } else {
                 vec![]
@@ -7504,6 +7506,7 @@ impl MainWindow {
             .live
             .as_ref()
             .map(|live| live.search_hints())
+            .or_else(|| preview.then(crate::preview::search_hints))
             .unwrap_or_default();
         self.right_pane.update(cx, |pane, cx| {
             pane.set_search_hints(hints);
@@ -7646,6 +7649,10 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if crate::preview::enabled() && channel.is_none() {
+            self.find_messages_of(&crate::preview::account().username, None, window, cx);
+            return;
+        }
         let Some(live) = self.live.as_ref() else {
             return;
         };
@@ -11592,6 +11599,7 @@ impl MainWindow {
                 "new-message",
                 &message,
                 dialog_popup("new-message.popup", "New message", cx)
+                    .max_w(UiTheme::read(cx).space(120.))
                     .child(self.new_message.clone()),
                 window,
                 cx,
@@ -11599,9 +11607,8 @@ impl MainWindow {
             .child(dialog(
                 "create-channel",
                 &create,
-                // Taller than gpuicn's default so the form never scrolls.
                 dialog_popup("create-channel.popup", "Create channel", cx)
-                    .max_h(UiTheme::read(cx).space(140.))
+                    .max_w(UiTheme::read(cx).space(120.))
                     .child(self.create_channel.clone()),
                 window,
                 cx,

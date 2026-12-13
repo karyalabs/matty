@@ -95,16 +95,18 @@ pane-back-saved = Back to saved messages
 pane-back-pinned = Back to pinned messages
 pane-back-mentions = Back to recent mentions
 pane-back-files = Back to channel files
-pane-search-empty = Search messages
-pane-search-empty-detail = Words, “exact phrases”, from:someone, in:channel, on:, before: or after: a date, -word to leave a word out, -from: or -in: to leave a person or channel out, and depl* for words that start with depl.
-pane-search-hint = from:name  in:channel  on:date  -word  “exact phrase”
+pane-search-empty = Find a message
+pane-search-empty-detail = Search for words or an “exact phrase”. Choose a person or channel to narrow your search.
+pane-search-from = From
+pane-search-in = In channel
+pane-search-reset = Clear search
 pane-searching = Searching for “{ $query }”…
 pane-search-count = { $count ->
         [one] { $count } result for “{ $query }”
        *[other] { $count } results for “{ $query }”
     }
 pane-search-nothing = Nothing matched
-pane-search-nothing-detail = Try fewer words, or narrow with from: and in:.
+pane-search-nothing-detail = Try fewer words or remove a filter.
 pane-search-all-channels = All { $count }
 pane-search-in-channel = { $channel } { $count }
 pane-search-leave-out = Leave { $channel } out

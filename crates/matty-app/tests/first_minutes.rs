@@ -596,3 +596,27 @@ fn hovering_my_message_keeps_the_transcript_still(cx: &mut TestAppContext) {
     assert!(find(&mut cx, "Update your status").is_none());
     assert_eq!(positions(&mut cx), before);
 }
+
+#[gpui_kit::test]
+fn my_messages_runs_a_search_and_clear_returns_to_the_field(cx: &mut TestAppContext) {
+    let mut cx = open(cx);
+    cx.simulate_keystrokes(&primary("shift-f"));
+    settle(&mut cx);
+    click(&mut cx, "My messages");
+    assert_eq!(
+        find(&mut cx, "Search messages")
+            .and_then(|field| field.value().map(str::to_owned))
+            .as_deref(),
+        Some("from:arya")
+    );
+    click(&mut cx, "Clear search");
+    assert!(find(&mut cx, "My messages").is_some());
+    cx.simulate_input("design");
+    settle(&mut cx);
+    assert_eq!(
+        find(&mut cx, "Search messages")
+            .and_then(|field| field.value().map(str::to_owned))
+            .as_deref(),
+        Some("design")
+    );
+}
