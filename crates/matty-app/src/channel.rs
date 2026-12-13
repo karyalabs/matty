@@ -357,9 +357,11 @@ fn new_messages_label(channel: &ChannelModel, at_end: bool, names: bool, cx: &Ap
         format!("{count}+")
     };
     let time = ClockFormat::current(cx).format(post.time);
+    if !names {
+        return t!("chan-new-messages-since", count = count, time = time);
+    }
     // Who wrote them, most recent first (#1881).
-    let shown = if names { 2 } else { 0 };
-    let (names, others) = unread_authors(&channel.posts, first, shown, |author| {
+    let (names, others) = unread_authors(&channel.posts, first, 2, |author| {
         crate::hidden_users::hidden(author, cx)
     });
     match names.as_slice() {
@@ -397,21 +399,17 @@ fn unread_authors(
     shown: usize,
     hidden: impl Fn(&str) -> bool,
 ) -> (Vec<SharedString>, usize) {
-    let mut authors: Vec<(&SharedString, &SharedString)> = Vec::new();
+    let mut authors = HashSet::new();
+    let mut names = Vec::new();
     for post in posts.iter().skip(first).rev() {
         if post.mine || matches!(post.kind, PostKind::System { .. }) || hidden(&post.author_id) {
             continue;
         }
-        if !authors.iter().any(|(id, _)| **id == post.author_id) {
-            authors.push((&post.author_id, &post.author));
+        if authors.insert(&post.author_id) && names.len() < shown {
+            names.push(post.author.clone());
         }
     }
-    let others = authors.len().saturating_sub(shown);
-    let names = authors
-        .into_iter()
-        .take(shown)
-        .map(|(_, name)| name.clone())
-        .collect();
+    let others = authors.len() - names.len();
     (names, others)
 }
 
@@ -4488,12 +4486,22 @@ impl ChannelView {
             self.mention_hops.clear();
         } else if self.mention_hops_for != first_unread {
             self.mention_hops = unread_mentions(Some(model), &self.rows);
+        } else if !self.mention_hops.is_empty() {
+            // Only a previously gathered list can contain deleted mentions.
+            // Check all pending hops in one pass without restoring seen ones.
+            let mut missing: HashSet<_> = self.mention_hops.iter().cloned().collect();
+            for row in self.rows.iter() {
+                if let Row::Post(index) = row
+                    && let Some(post) = model.posts.get(*index)
+                    && missing.remove(&post.id)
+                    && missing.is_empty()
+                {
+                    return;
+                }
+            }
+            self.mention_hops.retain(|id| !missing.contains(id));
         }
         self.mention_hops_for = first_unread;
-        // A mention deleted since has no row to jump to.
-        let rows = &self.rows;
-        self.mention_hops
-            .retain(|post| post_row(model, rows, post).is_some());
     }
 
     fn next_mention(&mut self, cx: &mut Context<Self>) {
@@ -11375,7 +11383,8 @@ impl ChannelView {
         let centered = centered_width(cx);
         // A narrow column keeps the line to one row: no names (#1881).
         let compact = self.compact(&theme);
-        let new_messages = new_messages_label(&channel, self.history.at_end, !compact, cx);
+        let at_end = self.history.at_end;
+        let new_messages = std::cell::OnceCell::new();
         MessageList::new("channel.transcript", &self.list, move |index, _, cx| {
             centered_row(
                 centered,
@@ -11409,8 +11418,9 @@ impl ChannelView {
                         ))
                         .into_any_element(),
                     Some(Row::NewMessages) => {
-                        new_messages_divider("new-messages", new_messages.clone(), cx)
-                            .into_any_element()
+                        let label = new_messages
+                            .get_or_init(|| new_messages_label(&channel, at_end, !compact, cx));
+                        new_messages_divider("new-messages", label.clone(), cx).into_any_element()
                     }
                     Some(Row::System(post)) => {
                         let post = &channel.posts[*post];

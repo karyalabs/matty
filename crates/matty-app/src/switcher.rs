@@ -23,6 +23,7 @@ use crate::ui::{
 
 mod places;
 
+pub(crate) use places::RECENT;
 use places::{ALL_SERVERS, NO_SERVER_MATCH, SERVER_PREFIX, TEAM_PREFIX};
 pub use places::{Elsewhere, RecentThread, ServerChannels, TeamChannels};
 
@@ -141,16 +142,13 @@ fn send_target<'a>(
     if target.is_empty() || text.is_empty() || target.chars().count() > 64 {
         return None;
     }
-    let mut rows: Vec<&crate::sidebar::ChannelRow> = Vec::new();
-    for row in model
+    let mut seen = std::collections::HashSet::new();
+    let rows: Vec<_> = model
         .categories
         .iter()
         .flat_map(|category| category.rows.iter())
-    {
-        if !rows.iter().any(|seen| seen.id == row.id) {
-            rows.push(row);
-        }
-    }
+        .filter(|row| seen.insert(&row.id))
+        .collect();
     let names = |row: &crate::sidebar::ChannelRow| -> Vec<String> {
         [Some(&row.name), row.real_name.as_ref(), row.handle.as_ref()]
             .into_iter()
@@ -1037,17 +1035,21 @@ mod tests {
         )
         .handle("ada");
         let model = SidebarModel {
-            categories: vec![Category::new(
-                "channels",
-                "Channels",
-                vec![
-                    ChannelRow::new("c1", "Design", ChannelKind::Public).handle("design"),
-                    ChannelRow::new("c2", "Design Reviews", ChannelKind::Public)
-                        .handle("design-reviews"),
-                    ChannelRow::new("c3", "Town Square", ChannelKind::Public).handle("town-square"),
-                    ada,
-                ],
-            )],
+            categories: vec![
+                Category::new(
+                    "channels",
+                    "Channels",
+                    vec![
+                        ChannelRow::new("c1", "Design", ChannelKind::Public).handle("design"),
+                        ChannelRow::new("c2", "Design Reviews", ChannelKind::Public)
+                            .handle("design-reviews"),
+                        ChannelRow::new("c3", "Town Square", ChannelKind::Public)
+                            .handle("town-square"),
+                        ada.clone(),
+                    ],
+                ),
+                Category::new("favorites", "Favorites", vec![ada]),
+            ],
             ..SidebarModel::default()
         };
         let target = |query: &str| {

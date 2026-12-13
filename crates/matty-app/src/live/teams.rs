@@ -135,7 +135,7 @@ impl Live {
             .map(|team| crate::switcher::TeamChannels {
                 id: team.id.clone().into(),
                 name: team.display_name.clone().into(),
-                rows: self.switcher_rows(&team.id).to_vec(),
+                rows: self.switcher_rows(&team.id),
             })
             .collect()
     }
@@ -344,8 +344,8 @@ mod tests {
         let mut live = live();
         sidebars(&mut live);
         live.apply(&teams());
-        let first = live.switcher_rows("t2");
-        assert!(Arc::ptr_eq(&first, &live.switcher_rows("t2")));
+        let first = live.other_teams();
+        assert!(Arc::ptr_eq(&first[0].rows, &live.other_teams()[0].rows));
         live.apply(&ChangeSet::Sidebar {
             team_id: "t2".into(),
             sections: Arc::from(vec![section("c", vec![channel("motion", "O", 0, 0)])]),

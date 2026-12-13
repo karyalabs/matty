@@ -8,6 +8,8 @@
 //! better matches first and, among equal matches, unread then recent, the
 //! shown team's before other teams'.
 
+use std::sync::Arc;
+
 use gpui_icons::LucideIcon;
 use gpui_kit::SharedString;
 
@@ -26,7 +28,7 @@ pub(super) const ALL_SERVERS: &str = "~all-servers";
 pub(super) const NO_SERVER_MATCH: &str = "~no-server-match";
 
 /// At most this many channels opened lately lead the list.
-const RECENT: usize = 8;
+pub(crate) const RECENT: usize = 8;
 
 /// One of the user's other teams on the shown server.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -35,7 +37,7 @@ pub struct TeamChannels {
     pub name: SharedString,
     /// Its channels, in sidebar order; direct messages belong to every
     /// team and come with the shown one.
-    pub rows: Vec<ChannelRow>,
+    pub rows: Arc<[ChannelRow]>,
 }
 
 /// Another saved server and the channels its cache holds.
@@ -723,7 +725,8 @@ mod tests {
                             presence: Presence::Online,
                         },
                     ),
-                ],
+                ]
+                .into(),
             }],
             recent: vec!["motion".into(), "general".into(), "random".into()],
             servers: vec![ServerChannels {
