@@ -8,6 +8,26 @@
     location.replace("/matty/app/" + location.search + location.hash);
     return;
   }
+  // The only local preference is an explicit opt-out. Never store a visitor ID.
+  function updateCounting() {
+    let excluded = location.hash === "#exclude-me";
+    try {
+      if (excluded) localStorage.setItem("matty.excludeDownloads", "1");
+      if (location.hash === "#include-me") localStorage.removeItem("matty.excludeDownloads");
+      excluded = localStorage.getItem("matty.excludeDownloads") === "1";
+    } catch { /* Storage can be disabled. Still honor the current fragment. */ }
+    for (const link of document.querySelectorAll('a[href^="/matty/download/"]')) {
+      const url = new URL(link.href);
+      if (excluded) url.searchParams.set("count", "0");
+      else url.searchParams.delete("count");
+      link.href = url.href;
+    }
+  }
+  // Run after the hero button gets its platform-specific target.
+  queueMicrotask(updateCounting);
+  addEventListener("hashchange", updateCounting);
+  addEventListener("pageshow", updateCounting);
+
   const ua = navigator.userAgent;
   const platform = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || "";
   let os = null;
