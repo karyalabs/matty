@@ -7447,16 +7447,21 @@ impl MainWindow {
         }
     }
 
-    pub(super) fn show_listing(&mut self, content: RightPaneContent, cx: &mut Context<Self>) {
+    /// Search and listings open beside the last channel. Restore its row
+    /// without marking it read (docs/specs/sidebar-places-and-switching.md §1).
+    fn prepare_channel_panel(&mut self, cx: &mut Context<Self>) {
         self.leave_thread();
-        // A listing is a panel beside a channel: leaving Threads or Drafts
-        // for it goes back to the channel, and the sidebar selects that
-        // channel's row again (docs/specs/sidebar-places-and-switching.md §1).
-        if std::mem::take(&mut self.threads_open) | std::mem::take(&mut self.drafts_open) {
+        if self.threads_open || self.drafts_open {
+            self.threads_open = false;
+            self.drafts_open = false;
             let channel = self.selected_channel.clone();
             self.sidebar
-                .update(cx, |sidebar, cx| sidebar.select(channel, cx));
+                .update(cx, |sidebar, cx| sidebar.highlight(channel, cx));
         }
+    }
+
+    pub(super) fn show_listing(&mut self, content: RightPaneContent, cx: &mut Context<Self>) {
+        self.prepare_channel_panel(cx);
         self.right_pane
             .update(cx, |pane, cx| pane.set_content(Some(content), cx));
         self.right_pane_open = true;
@@ -7467,7 +7472,7 @@ impl MainWindow {
     /// preview answers from its fixtures and a live session shows the
     /// searching state.
     fn search(&mut self, query: SharedString, window: &mut Window, cx: &mut Context<Self>) {
-        self.leave_thread();
+        self.prepare_channel_panel(cx);
         if !query.trim().is_empty() {
             SettingsStore::global(cx).update(cx, |store, cx| {
                 store.update(cx, |settings| settings.remember_search(&query))
@@ -7500,8 +7505,6 @@ impl MainWindow {
             channel_names: Default::default(),
             channel_handles: Default::default(),
         };
-        self.threads_open = false;
-        self.drafts_open = false;
         let hints = self
             .live
             .as_ref()
