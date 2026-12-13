@@ -9,6 +9,16 @@ Fixed, Removed.
 
 ## [Unreleased]
 
+## [0.1.1-alpha.1] - 2026-12-13
+
+### Fixed
+
+- On macOS, the sidebar toggle now aligns with the left edge of the
+  toolbar when the connection banner sits above it. When the banner
+  closes, the toggle moves back beside the window controls (#1946).
+- Hovering over your own message no longer moves the text or timestamp.
+  Update your status is now in the floating message toolbar (#1946).
+
 ## [0.1.0-beta.36] - 2026-12-12
 
 Matty now makes room for the conversation when you narrow the window.
@@ -983,7 +993,8 @@ karyalabs organization.
 The beta 3 review fixes (#612). Earlier betas: see the
 [GitHub releases](https://github.com/karyalabs/matty/releases).
 
-[Unreleased]: https://github.com/karyalabs/matty/compare/v0.1.0-beta.36...HEAD
+[Unreleased]: https://github.com/karyalabs/matty/compare/v0.1.1-alpha.1...HEAD
+[0.1.1-alpha.1]: https://github.com/karyalabs/matty/releases/tag/v0.1.1-alpha.1
 [0.1.0-beta.36]: https://github.com/karyalabs/matty/releases/tag/v0.1.0-beta.36
 [0.1.0-beta.35]: https://github.com/karyalabs/matty/releases/tag/v0.1.0-beta.35
 [0.1.0-beta.34]: https://github.com/karyalabs/matty/releases/tag/v0.1.0-beta.34
