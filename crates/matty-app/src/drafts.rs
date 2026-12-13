@@ -16,6 +16,7 @@ use crate::ui::{
     button::{Button, ButtonSize, ButtonVariant},
     dialog::{DialogHandle, dialog_description, dialog_popup, dialog_title},
     input::{Input, InputEvent, InputState},
+    input_group::{InputGroup, InputGroupAddon, InputGroupAddonAlignment, InputGroupButton},
     markdown::markdown,
     menu::{Menu, MenuItem, MenuState},
     select::{Select, SelectEvent, SelectItem, SelectState},
@@ -542,7 +543,7 @@ impl DraftsView {
         )
     }
 
-    fn header(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn header(&self, filtering: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
         let count = self.model.drafts.len();
         let tabs = self.scheduled_tab(cx).map(|scheduled| {
@@ -605,7 +606,9 @@ impl DraftsView {
                     )
             })
             .children(tabs.map(|tabs| crate::chrome::exclude_from_drag(div()).child(tabs)))
-            .when(count > 0 && !self.scheduled_tab, |header| {
+            // Both bulk actions include hidden drafts. Keep individual card
+            // actions available, but require clearing the filter to manage all.
+            .when(count > 0 && !self.scheduled_tab && !filtering, |header| {
                 header.child(
                     crate::chrome::exclude_from_drag(div())
                         .ml_auto()
@@ -757,6 +760,13 @@ impl Render for DraftsView {
             .actions
             .get_or_insert_with(|| cx.new(|cx| MenuState::new([], cx)))
             .clone();
+        let scheduled = self.scheduled_tab(cx).filter(|_| self.scheduled_tab);
+        let filter = (scheduled.is_none() && self.model.drafts.len() > 1)
+            .then(|| self.filter_input(window, cx));
+        let query = filter
+            .as_ref()
+            .map(|input| input.read(cx).value().trim().to_lowercase())
+            .unwrap_or_default();
         let root = div()
             .size_full()
             .min_w_0()
@@ -771,24 +781,15 @@ impl Render for DraftsView {
             .child(self.confirm_dialog(window, cx))
             .children(self.schedule.as_ref().map(|(dialog, _)| dialog.clone()))
             .child({
-                let header = self.header(cx);
+                let header = self.header(!query.is_empty(), cx);
                 crate::chrome::frame("drafts.header", self.chrome, header, window, cx)
             });
-        if self.scheduled_tab
-            && let Some(scheduled) = self.scheduled_tab(cx)
-        {
+        if let Some(scheduled) = scheduled {
             return root.child(scheduled);
         }
-        let multiple = self.model.drafts.len() > 1;
         if self.model.drafts.is_empty() {
             return root.child(Self::empty(cx));
         }
-        let filter = multiple.then(|| self.filter_input(window, cx));
-        let sort_select = multiple.then(|| self.sort_select(window, cx));
-        let query = filter
-            .as_ref()
-            .map(|input| input.read(cx).value().trim().to_lowercase())
-            .unwrap_or_default();
         // Cards keep their place in the whole list as their id, so a
         // filtered card keeps its hover and focus.
         let mut shown: Vec<(usize, Draft)> = self
@@ -801,6 +802,36 @@ impl Render for DraftsView {
             .collect();
         self.sort.sort(&mut shown);
         let root = root.children(filter.map(|input| {
+            let select = self.sort_select(window, cx);
+            let field = InputGroup::new("drafts.filter", Input::new(&input))
+                .aria_label(t!("drafts-filter-placeholder"))
+                .when(!query.is_empty(), |field| {
+                    field.addon(
+                        InputGroupAddon::new("drafts.filter.status")
+                            .align(InputGroupAddonAlignment::InlineEnd)
+                            .child(div().type_style(style::META, &theme).child(t!(
+                                "drafts-filter-count",
+                                shown = shown.len(),
+                                total = self.model.drafts.len()
+                            )))
+                            .button(
+                                InputGroupButton::new("drafts.filter.clear")
+                                    .aria_label(t!("drafts-filter-clear"))
+                                    .child(
+                                        lucide(LucideIcon::X)
+                                            .size(scaled(&theme, metrics::ICON_SMALL))
+                                            .text_color(theme.colors.foreground),
+                                    )
+                                    .on_click(cx.listener(move |_, _, window, cx| {
+                                        input.update(cx, |input, cx| {
+                                            input.set_value("", window, cx);
+                                            input.focus(window, cx);
+                                        });
+                                        cx.notify();
+                                    })),
+                            ),
+                    )
+                });
             div()
                 .w_full()
                 .max_w(scaled(&theme, metrics::DRAFTS_MAX_WIDTH))
@@ -809,20 +840,23 @@ impl Render for DraftsView {
                 .px(scaled(&theme, metrics::GUTTER))
                 .pt(theme.space(4.))
                 .flex()
+                .flex_wrap()
                 .items_center()
                 .gap(theme.space(2.))
                 .child(
                     div()
-                        .flex_1()
+                        .flex_grow(3.)
+                        .flex_basis(theme.text(200.))
                         .min_w_0()
-                        .child(Input::new(&input).aria_label(t!("drafts-filter-placeholder"))),
+                        .child(field),
                 )
-                .children(sort_select.map(|select| {
+                .child(
                     div()
-                        .w(scaled(&theme, 150.))
-                        .max_w(gpui_kit::relative(0.47))
-                        .child(Select::new(&select).aria_label(t!("drafts-sort")))
-                }))
+                        .flex_grow(1.)
+                        .flex_basis(theme.text(150.))
+                        .min_w_0()
+                        .child(Select::new(&select).aria_label(t!("drafts-sort"))),
+                )
         }));
         if shown.is_empty() {
             return root.child(style::centered_empty(
