@@ -16,7 +16,7 @@ use crate::style::{self, TypeStyleExt as _, scaled};
 use crate::t;
 use crate::ui::{
     alert::{Alert, AlertVariant},
-    button::{Button, ButtonSize, ButtonVariant},
+    button::{Button, ButtonSize, ButtonVariant, style_button},
     field::{Field, field_title},
     input::{InputEvent, InputState},
     otp_field::{OtpEvent, OtpField, OtpState},
@@ -363,6 +363,7 @@ pub struct LoginView {
     /// The URL last sent to be checked, remembered once it goes through.
     checking: Option<String>,
     focus: FocusHandle,
+    first_provider: FocusHandle,
     _subscriptions: Vec<gpui_kit::Subscription>,
 }
 
@@ -422,16 +423,7 @@ impl LoginView {
         let recent = SettingsStore::try_global(cx)
             .map(|store| store.read(cx).get().recent_servers.clone())
             .unwrap_or_default();
-        // First launch lands with the cursor in the field it asks for.
-        let focus = cx.focus_handle();
-        let first = match &model.step {
-            LoginStep::Server => server.read(cx).focus_handle(cx),
-            LoginStep::Methods { .. } => login_id.read(cx).focus_handle(cx),
-            LoginStep::Mfa { .. } => code.read(cx).focus_handle(cx),
-            LoginStep::Browser { .. } => focus.clone(),
-        };
-        window.on_next_frame(move |window, cx| window.focus(&first, cx));
-        Self {
+        let view = Self {
             model,
             server,
             login_id,
@@ -444,9 +436,12 @@ impl LoginView {
             picked_ldap: false,
             recent,
             checking: None,
-            focus,
+            focus: cx.focus_handle(),
+            first_provider: cx.focus_handle(),
             _subscriptions: subscriptions,
-        }
+        };
+        view.focus_step(window, cx);
+        view
     }
 
     pub fn model(&self) -> &LoginModel {
@@ -454,7 +449,7 @@ impl LoginView {
     }
 
     /// Replaces the model; moving to the methods step focuses its first
-    /// field, moving back focuses the URL. The code step starts empty, and
+    /// control, moving back focuses the URL. The code step starts empty, and
     /// a wrong code is cleared for the next one.
     pub fn set_model(
         &mut self,
@@ -529,9 +524,14 @@ impl LoginView {
     fn step_focus(&self, cx: &App) -> FocusHandle {
         match &self.model.step {
             LoginStep::Server => self.server.read(cx).focus_handle(cx),
-            LoginStep::Methods { .. } => self.login_id.read(cx).focus_handle(cx),
+            LoginStep::Methods { methods, .. } if methods.password || methods.ldap => {
+                self.login_id.read(cx).focus_handle(cx)
+            }
+            LoginStep::Methods { methods, .. } if !methods.sso.is_empty() && !self.model.busy => {
+                self.first_provider.clone()
+            }
             LoginStep::Mfa { .. } => self.code.read(cx).focus_handle(cx),
-            LoginStep::Browser { .. } => self.focus.clone(),
+            LoginStep::Methods { .. } | LoginStep::Browser { .. } => self.focus.clone(),
         }
     }
 
@@ -874,7 +874,7 @@ impl LoginView {
             if password_form {
                 card = card.child(Self::or_rule(&theme));
             }
-            let buttons = methods.sso.iter().map(|provider| {
+            let buttons = methods.sso.iter().enumerate().map(|(index, provider)| {
                 let provider = *provider;
                 let name = methods.sso_name(provider).to_string();
                 Button::new(gpui_kit::ElementId::Name(
@@ -882,6 +882,20 @@ impl LoginView {
                 ))
                 .variant(ButtonVariant::Outline)
                 .size(ButtonSize::Lg)
+                .when(index == 0 && !password_form, |button| {
+                    let focus = self.first_provider.clone();
+                    let theme = theme.clone();
+                    let busy = self.model.busy;
+                    button.style_with(move |base| {
+                        style_button(
+                            base.track_focus(&focus),
+                            busy,
+                            ButtonVariant::Outline,
+                            ButtonSize::Lg,
+                            &theme,
+                        )
+                    })
+                })
                 .w_full()
                 .disabled(self.model.busy)
                 .aria_label(t!("login-continue-with", provider = name.clone()))
@@ -1755,6 +1769,22 @@ mod tests {
             card.sent(),
             [LoginEvent::CheckServer("https://chat.example.com".into())]
         );
+    }
+
+    #[gpui_kit::test]
+    fn enter_chooses_the_first_provider_on_an_sso_only_server(cx: &mut gpui_kit::TestAppContext) {
+        let mut card = Card::open(cx, LoginModel::default());
+        let mut sso = methods(false, false);
+        sso.sso = vec![SsoProvider::Google, SsoProvider::GitLab];
+        card.set_model(LoginModel {
+            step: LoginStep::Methods {
+                server_name: "chat.example.com".into(),
+                methods: sso,
+            },
+            ..LoginModel::default()
+        });
+        card.press("enter");
+        assert_eq!(card.sent(), [LoginEvent::Sso(SsoProvider::Google)]);
     }
 
     #[gpui_kit::test]

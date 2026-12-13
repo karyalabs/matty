@@ -138,7 +138,8 @@ pub fn scheduled_rows() -> Vec<crate::scheduled::Row> {
 /// `MATTY_PREVIEW=login` shows the sign-in card at its methods step over the
 /// fixtures, and `MATTY_PREVIEW=login-error` the same with a failed sign-in.
 /// `add-server` is the server step of adding a second server (#206).
-/// `login-ldap` offers AD/LDAP beside passwords, `login-mfa` and
+/// `login-sso` only offers browser providers. `login-ldap` offers AD/LDAP
+/// beside passwords, `login-mfa` and
 /// `login-mfa-error` show the code step, `login-server` the empty server
 /// step, and `login-version` the server step
 /// refusing a server below the version floor. `sso-waiting` shows the card
@@ -150,7 +151,7 @@ pub fn login() -> Option<LoginModel> {
         sso_names: Vec::new(),
         brand: None,
         title: None,
-        password: true,
+        password: value != "login-sso",
         ldap: value == "login-ldap",
         sso: vec![SsoProvider::GitLab, SsoProvider::Google],
         forgot_password: Some("https://chat.example.com/reset_password".into()),
@@ -159,7 +160,7 @@ pub fn login() -> Option<LoginModel> {
     let server_name: gpui_kit::SharedString = "chat.example.com".into();
     let wrong_code = "That code is not right. Enter the current code from your authenticator app.";
     let (step, error) = match value.as_str() {
-        "login" | "login-ldap" => (
+        "login" | "login-ldap" | "login-sso" => (
             LoginStep::Methods {
                 server_name,
                 methods,
