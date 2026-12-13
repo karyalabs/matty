@@ -7937,23 +7937,49 @@ impl RightPaneView {
             .flex()
             .items_center()
             .gap(theme.space(2.))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(Input::new(&self.list_filter).aria_label(t!("pane-filter-placeholder"))),
-            )
+            .child(div().flex_1().min_w_0().child(self.list_filter_input(cx)))
             .child(mentions)
     }
 
     /// The filter field over Saved, Pinned, Recent mentions (#1511) and
     /// Channel files (#1800).
-    fn list_filter_row(&self, cx: &App) -> impl IntoElement + use<> {
+    fn list_filter_row(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx);
         div()
             .px(theme.space(4.))
             .py(theme.space(1.))
-            .child(Input::new(&self.list_filter).aria_label(t!("pane-filter-placeholder")))
+            .child(self.list_filter_input(cx))
+    }
+
+    fn list_filter_input(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        use crate::ui::input_group::{
+            InputGroup, InputGroupAddon, InputGroupAddonAlignment, InputGroupButton,
+        };
+        let theme = UiTheme::read(cx);
+        InputGroup::new("right-pane.filter", Input::new(&self.list_filter))
+            .aria_label(t!("pane-filter-placeholder"))
+            .when(!self.list_filter.read(cx).value().is_empty(), |field| {
+                field.addon(
+                    InputGroupAddon::new("right-pane.filter.actions")
+                        .align(InputGroupAddonAlignment::InlineEnd)
+                        .button(
+                            InputGroupButton::new("right-pane.filter.clear")
+                                .aria_label(t!("pane-filter-clear"))
+                                .child(
+                                    lucide(LucideIcon::X)
+                                        .size(theme.space(3.5))
+                                        .text_color(theme.colors.foreground),
+                                )
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.list_filter.update(cx, |input, cx| {
+                                        input.set_value("", window, cx);
+                                        input.focus(window, cx);
+                                    });
+                                    cx.notify();
+                                })),
+                        ),
+                )
+            })
     }
 
     /// `posts` narrowed by the filter, and whether it narrowed them.
@@ -8358,6 +8384,7 @@ impl RightPaneView {
         &self,
         done_tab: bool,
         (to_do, done): (usize, usize),
+        can_copy: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx);
@@ -8398,6 +8425,7 @@ impl RightPaneView {
             .pt(theme.space(2.))
             .pb(theme.space(1.))
             .flex()
+            .flex_wrap()
             .items_center()
             .justify_between()
             .gap(theme.space(2.))
@@ -8422,6 +8450,7 @@ impl RightPaneView {
                     .child({
                         use crate::ui::tooltip::AnchoredTooltip as _;
                         Button::new("right-pane.saved.copy-checklist")
+                            .disabled(!can_copy)
                             .variant(ButtonVariant::Ghost)
                             .size(ButtonSize::IconSm)
                             .aria_label(t!("pane-saved-copy-checklist"))
@@ -8443,18 +8472,25 @@ impl RightPaneView {
             )
     }
 
-    /// Every saved message as a Markdown task list, To do before Done,
-    /// each with its note, for pasting into an issue or a doc.
-    fn copy_checklist(&mut self, cx: &mut Context<Self>) {
+    /// Both tabs, within the same channel and text filters as the list.
+    fn matching_saved(&self, cx: &App) -> (Vec<ListedPost>, bool) {
         let Some(RightPaneContent::Saved(posts)) = &self.content else {
-            return;
+            return (Vec::new(), false);
         };
-        let channel = self.saved_in.as_ref().map(|(id, _)| id);
-        let mut items: Vec<crate::channel::ChecklistItem> = posts
+        let (mut matches, filtered) = self.filtered_listing(posts, cx);
+        if let Some((channel, _)) = &self.saved_in {
+            matches.retain(|item| item.channel_id == *channel);
+        }
+        (matches, filtered)
+    }
+
+    /// Copy matching messages as a Markdown task list, To do before Done.
+    fn copy_checklist(&mut self, cx: &mut Context<Self>) {
+        let mut items: Vec<crate::channel::ChecklistItem> = self
+            .matching_saved(cx)
+            .0
             .iter()
             .filter(|item| item.post.status == PostStatus::Sent)
-            // Only the channel's when Saved here shows only its (#1730).
-            .filter(|item| channel.is_none_or(|id| item.channel_id == *id))
             .map(|item| crate::channel::ChecklistItem {
                 post: item.post.id.clone(),
                 text: plain_text(&item.post.body),
@@ -8468,22 +8504,15 @@ impl RightPaneView {
         }
     }
 
-    /// Unsaves every saved message marked done. Their marks go once the
-    /// saved list changes, so an unsave refused offline keeps them.
+    /// Marks go once the saved list changes, so an unsave refused offline keeps them.
     fn clear_done(&mut self, cx: &mut Context<Self>) {
-        let Some(RightPaneContent::Saved(posts)) = &self.content else {
-            return;
-        };
-        let done: Vec<String> = posts
-            .iter()
-            .filter(|item| crate::saved_done::done(&item.post.id, cx))
-            .map(|item| item.post.id.to_string())
-            .collect();
-        for post in done {
-            cx.emit(RightPaneEvent::SetSaved {
-                post: post.into(),
-                saved: false,
-            });
+        for item in self.matching_saved(cx).0 {
+            if crate::saved_done::done(&item.post.id, cx) {
+                cx.emit(RightPaneEvent::SetSaved {
+                    post: item.post.id,
+                    saved: false,
+                });
+            }
         }
     }
 
@@ -10977,11 +11006,12 @@ impl Render for RightPaneView {
                 .child(self.chromed_header(window, t!("pane-edit-history"), None, cx))
                 .child(self.edit_history(&versions, cx)),
             Some(RightPaneContent::Saved(posts)) => {
-                let channel = self.saved_in.as_ref().map(|(id, _)| id.clone());
-                let (done, to_do): (Vec<ListedPost>, Vec<ListedPost>) = posts
+                let (matches, filtered) = self.matching_saved(cx);
+                let can_copy = matches
                     .iter()
-                    .filter(|item| channel.as_ref().is_none_or(|id| item.channel_id == *id))
-                    .cloned()
+                    .any(|item| item.post.status == PostStatus::Sent);
+                let (done, to_do): (Vec<ListedPost>, Vec<ListedPost>) = matches
+                    .into_iter()
                     .partition(|item| crate::saved_done::done(&item.post.id, cx));
                 let done_tab = self.saved_done_tab;
                 let counts = (to_do.len(), done.len());
@@ -10992,15 +11022,14 @@ impl Render for RightPaneView {
                     crate::user_notes::due(&item.post.id, cx)
                         .map_or((1, None), |date| (0, Some(date)))
                 });
-                let tab = if done_tab { done } else { to_do };
+                let shown = if done_tab { done } else { to_do };
                 root.child(self.chromed_header(window, t!("pane-saved"), None, cx))
                     .children(self.saved_in_chip(cx))
                     .when(!posts.is_empty(), |root| {
-                        root.child(self.saved_tabs(done_tab, counts, cx))
+                        root.child(self.saved_tabs(done_tab, counts, can_copy, cx))
                             .child(self.list_filter_row(cx))
                     })
                     .child({
-                        let (shown, filtered) = self.filtered_listing(&tab, cx);
                         self.listing(
                             "right-pane.saved",
                             &shown,
@@ -12027,6 +12056,49 @@ mod tests {
 
     fn draw(cx: &mut gpui_kit::VisualTestContext) {
         cx.update(|window, cx| window.draw(cx).clear(cx));
+    }
+
+    #[gpui_kit::test]
+    fn saved_bulk_actions_respect_both_channel_and_text(cx: &mut gpui_kit::TestAppContext) {
+        let (view, events, mut cx) = pane(cx);
+        let saved = |channel: &'static str, id: &str| ListedPost {
+            channel_id: channel.into(),
+            channel_name: channel.into(),
+            plain_name: SharedString::default(),
+            post: post(id),
+        };
+        let posts = vec![
+            saved("design", "plan-a"),
+            saved("design", "notes"),
+            saved("general", "plan-b"),
+        ];
+        cx.update(|_, cx| {
+            cx.set_global(crate::saved_done::SavedDone::default());
+            crate::saved_done::set(
+                &["plan-a".into(), "notes".into(), "plan-b".into()],
+                true,
+                cx,
+            );
+            view.update(cx, |pane, cx| {
+                pane.set_content(Some(RightPaneContent::Saved(posts)), cx);
+                pane.set_saved_in(Some(("design".into(), "design".into())), cx);
+                pane.saved_done_tab = true;
+            });
+        });
+        draw(&mut cx);
+        cx.update(|window, cx| {
+            view.update(cx, |pane, cx| {
+                pane.list_filter
+                    .update(cx, |input, cx| input.set_value("plan", window, cx));
+                pane.copy_checklist(cx);
+                pane.clear_done(cx);
+            });
+        });
+        assert!(matches!(
+            events.borrow().as_slice(),
+            [RightPaneEvent::CopyChecklist(items), RightPaneEvent::SetSaved { post, saved: false }]
+                if items.len() == 1 && items[0].post.as_ref() == "plan-a" && post.as_ref() == "plan-a"
+        ));
     }
 
     /// A listing draws inside the pane's own render, where the pane cannot

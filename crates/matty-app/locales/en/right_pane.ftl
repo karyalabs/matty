@@ -329,6 +329,7 @@ pane-hide-changes = Hide changes
 pane-changes-too-long = This version is too long to compare.
 # Filtering Saved and Pinned messages (#1511).
 pane-filter-placeholder = Type to filter
+pane-filter-clear = Clear filter
 pane-filter-empty = No messages match
 pane-filter-empty-detail = Try other words, or clear the filter.
 pane-copy-thread = Copy thread
