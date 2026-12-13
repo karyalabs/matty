@@ -107,12 +107,8 @@ fn server_target(url: &str, server: &str, teams: Option<&[&str]>) -> Option<Link
     let [team, kind, value] = rest else {
         return None;
     };
-    let id_like = |value: &str| {
-        !value.is_empty()
-            && value
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
-    };
+    let id_char = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_');
+    let id_like = |value: &str| !value.is_empty() && value.chars().all(id_char);
     let known =
         teams.is_none_or(|teams| teams.iter().any(|known| known.eq_ignore_ascii_case(team)));
     match *kind {
@@ -128,7 +124,9 @@ fn server_target(url: &str, server: &str, teams: Option<&[&str]>) -> Option<Link
         }),
         "messages" if known => {
             let user = value.strip_prefix('@')?;
-            id_like(user).then(|| LinkTarget::User(user.to_owned()))
+            // Usernames, unlike channel names and post IDs, can contain dots.
+            (!user.is_empty() && user.chars().all(|c| id_char(c) || c == '.'))
+                .then(|| LinkTarget::User(user.to_owned()))
         }
         _ => None,
     }

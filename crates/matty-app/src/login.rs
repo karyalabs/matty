@@ -311,7 +311,11 @@ pub enum LoginEvent {
 /// Turns what someone typed into the server URL to check, assuming
 /// `https://` and dropping a trailing slash. `Err` is the sentence to show.
 pub fn normalize_server_url(input: &str) -> Result<String, SharedString> {
-    let trimmed = input.trim();
+    // Browser query parameters and fragments don't belong in recent servers.
+    let trimmed = input
+        .split_once(['?', '#'])
+        .map_or(input, |(base, _)| base)
+        .trim();
     if trimmed.is_empty() {
         return Err(t!("login-address-empty"));
     }
@@ -326,7 +330,7 @@ pub fn normalize_server_url(input: &str) -> Result<String, SharedString> {
     if scheme != "https" && scheme != "http" {
         return Err(t!("login-address-scheme"));
     }
-    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host = rest.split('/').next().unwrap_or("");
     let host_only = host.rsplit_once(':').map_or(host, |(h, _)| h);
     if host_only.is_empty()
         || host_only.contains(char::is_whitespace)
@@ -334,7 +338,15 @@ pub fn normalize_server_url(input: &str) -> Result<String, SharedString> {
     {
         return Err(t!("login-address-invalid"));
     }
-    Ok(with_scheme.trim_end_matches('/').to_string())
+    let address = with_scheme.trim_end_matches('/');
+    // Only strip a recognized /team/kind/value suffix. Everything before
+    // the team belongs to the installation, including any reverse-proxy path.
+    let base = address
+        .rsplitn(4, '/')
+        .nth(3)
+        .filter(|base| crate::links::opens_on(address, base))
+        .unwrap_or(address);
+    Ok(base.to_string())
 }
 
 /// `chat.example.com` from `https://chat.example.com/sub`.
@@ -1907,6 +1919,28 @@ mod tests {
         assert_eq!(
             normalize_server_url("https://mm.example.com/subpath/"),
             Ok("https://mm.example.com/subpath".to_string())
+        );
+    }
+
+    #[test]
+    fn copied_mattermost_pages_keep_the_server_mount() {
+        for page in [
+            "channels/town-square?from=chat#latest",
+            "pl/abc123/",
+            "messages/@ada.lovelace",
+        ] {
+            assert_eq!(
+                normalize_server_url(&format!("chat.example.com:8443/mm/tech/{page}")),
+                Ok("https://chat.example.com:8443/mm".into())
+            );
+        }
+        assert_eq!(
+            normalize_server_url("http://localhost:8065/tech/channels/general"),
+            Ok("http://localhost:8065".into())
+        );
+        assert_eq!(
+            normalize_server_url("chat.example.com/apps/messages/team?next=https://example.com"),
+            Ok("https://chat.example.com/apps/messages/team".into())
         );
     }
 
