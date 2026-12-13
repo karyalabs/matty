@@ -85,6 +85,8 @@ impl ThreadsModel {
 /// What the view asks the window to do.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ThreadsEvent {
+    /// Run the filter words against messages beyond the followed threads.
+    Search(SharedString),
     /// The user read every thread; sync marks them on the server.
     MarkAllRead,
     /// The user stopped following `root`.
@@ -136,8 +138,8 @@ pub struct ThreadsView {
     /// unread while it stays open, until the user picks it again.
     left_unread: bool,
     unread_only: bool,
-    /// Only threads the user started (#1675).
     filters_open: bool,
+    /// Only threads the user started (#1675).
     mine: bool,
     /// Only threads that mention the user: in the root, or among the
     /// unread replies (#1675).
@@ -381,11 +383,10 @@ impl ThreadsView {
     /// Asks for the next page when the list's end is in reach and nothing
     /// stops it (#122). Before the list is laid out its scroll is unknown,
     /// so the check waits a frame.
-    fn request_more(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn request_more(&mut self, filtered: bool, window: &mut Window, cx: &mut Context<Self>) {
         // A filtered list is short, so its end is always in reach: paging
         // waits for the user to ask (#1510).
-        if !self.model.more || self.model.failed || self.loading_more || !self.query(cx).is_empty()
-        {
+        if !self.model.more || self.model.failed || self.loading_more || filtered {
             return;
         }
         if self.scroll.bounds().size.height <= px(0.) {
@@ -647,9 +648,40 @@ impl ThreadsView {
             .children(channel)
     }
 
+    fn clear_filters(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.unread_only = false;
+        self.mine = false;
+        self.mentions = false;
+        self.no_bots = false;
+        self.channel = None;
+        self.filter.update(cx, |filter, cx| {
+            filter.set_value("", window, cx);
+            filter.focus(window, cx);
+        });
+        cx.notify();
+    }
+
+    fn search_button(cx: &mut Context<Self>) -> Button {
+        Button::new("threads.search")
+            .variant(ButtonVariant::Link)
+            .size(ButtonSize::Sm)
+            .label(t!("threads-search"))
+            .on_click(cx.listener(|this, _, _, cx| {
+                let query: SharedString = this.filter.read(cx).value().trim().to_owned().into();
+                cx.emit(ThreadsEvent::Search(query));
+            }))
+    }
+
     /// Under a filtered list: the filter sees only the threads loaded so
     /// far, so while the server has more it offers to load them (#1510).
-    fn filtered_end(&self, shown: usize, cx: &mut Context<Self>) -> Option<gpui_kit::AnyElement> {
+    fn filtered_end(
+        &self,
+        no_matches: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui_kit::AnyElement> {
+        if !self.model.more {
+            return None;
+        }
         if self.loading_more || self.model.failed {
             return self.more_row(cx);
         }
@@ -664,16 +696,13 @@ impl ThreadsView {
             .text_size(theme.text(12.))
             .text_color(theme.colors.muted_foreground)
             .debug_selector(|| "threads.filtered-end".into())
-            .when(shown == 0, |row| {
+            .when(no_matches, |row| {
                 row.child(
                     div()
                         .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                         .child(t!("threads-no-match")),
                 )
             });
-        if !self.model.more {
-            return (shown == 0).then(|| row.into_any_element());
-        }
         Some(
             row.child(t!(
                 "threads-filter-loaded",
@@ -705,11 +734,6 @@ impl ThreadsView {
             return None;
         }
         let theme = UiTheme::read(cx).clone();
-        let search = "Search"; // i18n-ignore: the action's name
-        let hint = match crate::actions::shortcut_for(search) {
-            Some(keys) => t!("threads-end-hint", keys = keys.to_string()),
-            None => t!("threads-end-search"),
-        };
         Some(
             div()
                 .flex()
@@ -726,7 +750,7 @@ impl ThreadsView {
                         .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                         .child(t!("threads-end")),
                 )
-                .child(hint)
+                .child(Self::search_button(cx))
                 .into_any_element(),
         )
     }
@@ -1040,50 +1064,51 @@ impl ThreadsView {
     /// What the detail side shows before a thread is picked: like the
     /// official client, it says how many threads have unread replies and
     /// offers to show only those.
-    fn pick_a_thread(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
-        let unread = self.model.unread();
-        if unread == 0 || self.unread_only {
-            // The pane is not a flex column, so the empty state is given
-            // the full height to center in.
-            return div()
-                .size_full()
-                .flex()
-                .flex_col()
-                .child(style::centered_empty(
-                    LucideIcon::MessageSquareText,
-                    t!("threads-pick"),
-                    t!("threads-pick-hint"),
-                    cx,
-                ))
-                .into_any_element();
-        }
-        let theme = UiTheme::read(cx).clone();
+    fn pick_a_thread(&self, rows: &[ThreadRow], cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+        let unread = rows.iter().filter(|row| row.summary.unread()).count();
+        let state = if rows.is_empty() {
+            style::empty_state(
+                LucideIcon::Search,
+                t!("threads-search-title"),
+                t!("threads-search-hint"),
+                cx,
+            )
+            .content(gpuicn::empty::EmptyContent::new().child(Self::search_button(cx)))
+        } else if unread == 0 || self.unread_only {
+            style::empty_state(
+                LucideIcon::MessageSquareText,
+                t!("threads-pick"),
+                t!("threads-pick-hint"),
+                cx,
+            )
+        } else {
+            style::empty_state(
+                LucideIcon::MessageSquareText,
+                t!("threads-catch-up"),
+                t!("threads-catch-up-hint", count = unread),
+                cx,
+            )
+            .content(
+                gpuicn::empty::EmptyContent::new().child(
+                    Button::new("threads.show-unread")
+                        .variant(ButtonVariant::Outline)
+                        .size(ButtonSize::Sm)
+                        .label(t!("threads-show-unread"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.unread_only = true;
+                            cx.notify();
+                        })),
+                ),
+            )
+        };
+        let theme = UiTheme::read(cx);
         div()
             .size_full()
             .flex()
             .items_center()
             .justify_center()
             .p(theme.space(6.))
-            .child(
-                style::empty_state(
-                    LucideIcon::MessageSquareText,
-                    t!("threads-catch-up"),
-                    t!("threads-catch-up-hint", count = unread),
-                    cx,
-                )
-                .content(
-                    gpuicn::empty::EmptyContent::new().child(
-                        Button::new("threads.show-unread")
-                            .variant(ButtonVariant::Outline)
-                            .size(ButtonSize::Sm)
-                            .label(t!("threads-show-unread"))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.unread_only = true;
-                                cx.notify();
-                            })),
-                    ),
-                ),
-            )
+            .child(state)
             .into_any_element()
     }
 
@@ -1542,20 +1567,54 @@ impl ThreadsView {
             })
     }
 
-    fn empty(&self, cx: &App) -> impl IntoElement + use<> {
-        let (title, description) = if self.mentions {
-            (
-                t!("threads-empty-mentions"),
-                t!("threads-empty-mentions-hint"),
+    fn empty(&self, filtered: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let (title, description) =
+            if !self.query(cx).is_empty() || self.channel.is_some() || self.no_bots {
+                (t!("threads-no-match"), t!("threads-no-match-hint"))
+            } else if self.mentions {
+                (
+                    t!("threads-empty-mentions"),
+                    t!("threads-empty-mentions-hint"),
+                )
+            } else if self.mine {
+                (t!("threads-empty-mine"), t!("threads-empty-mine-hint"))
+            } else if self.unread_only {
+                (t!("threads-empty-unread"), t!("threads-empty-unread-hint"))
+            } else {
+                (t!("threads-empty"), t!("threads-empty-hint"))
+            };
+        let theme = UiTheme::read(cx).clone();
+        let actions = gpuicn::empty::EmptyContent::new()
+            .when(filtered || self.unread_only, |actions| {
+                actions.child(
+                    Button::new("threads.reset")
+                        .variant(ButtonVariant::Outline)
+                        .size(ButtonSize::Sm)
+                        .label(t!("threads-clear-filters"))
+                        .on_click(
+                            cx.listener(|this, _, window, cx| this.clear_filters(window, cx)),
+                        ),
+                )
+            })
+            .when(self.compact || self.selected.is_some(), |actions| {
+                actions.child(Self::search_button(cx))
+            });
+        div()
+            .id("threads.empty")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .p(theme.space(4.))
+            .child(div().flex_1())
+            .child(
+                div().flex_shrink_0().child(
+                    style::empty_state(LucideIcon::MessagesSquare, title, description, cx)
+                        .content(actions),
+                ),
             )
-        } else if self.mine {
-            (t!("threads-empty-mine"), t!("threads-empty-mine-hint"))
-        } else if self.unread_only {
-            (t!("threads-empty-unread"), t!("threads-empty-unread-hint"))
-        } else {
-            (t!("threads-empty"), t!("threads-empty-hint"))
-        };
-        style::centered_empty(LucideIcon::MessagesSquare, title, description, cx)
+            .child(div().flex_1())
     }
 }
 
@@ -1737,11 +1796,12 @@ impl Render for ThreadsView {
         if single && show_detail {
             return div().size_full().child(self.detail.clone());
         }
-        self.request_more(window, cx);
         let theme = UiTheme::read(cx).clone();
         let query = self.query(cx);
         let filtering = !query.is_empty();
         let narrowed = self.mine || self.mentions || self.no_bots || self.channel.is_some();
+        let filtered = filtering || narrowed;
+        self.request_more(filtered, window, cx);
         let now_ms = jiff::Timestamp::now().as_millisecond();
         self.wake_for_snoozes(now_ms, cx);
         let mut snoozed = 0;
@@ -1789,22 +1849,8 @@ impl Render for ThreadsView {
             })
             .child(self.filter_row(filtering, cx))
             .child(
-                if rows.is_empty() && !filtering && snoozed == 0 && !(narrowed && self.model.more) {
-                    self.empty(cx).into_any_element()
-                } else if filtering || narrowed {
-                    div()
-                        .id("threads.list")
-                        .flex_1()
-                        .min_h_0()
-                        .overflow_y_scroll()
-                        .track_scroll(&self.scroll)
-                        .py(theme.space(2.))
-                        .flex()
-                        .flex_col()
-                        .gap(theme.space(0.5))
-                        .children(rows.iter().map(|row| self.row(row, cx)))
-                        .children(self.filtered_end(rows.len(), cx))
-                        .into_any_element()
+                if rows.is_empty() && snoozed == 0 && !(filtered && self.model.more) {
+                    self.empty(filtered, cx).into_any_element()
                 } else {
                     div()
                         .id("threads.list")
@@ -1817,10 +1863,14 @@ impl Render for ThreadsView {
                         .flex_col()
                         .gap(theme.space(0.5))
                         .children(snoozed_row)
-                        .children(self.quiet_row(cx))
+                        .when(!filtered, |list| list.children(self.quiet_row(cx)))
                         .children(rows.iter().map(|row| self.row(row, cx)))
-                        .children(self.more_row(cx))
-                        .children(self.end_row(cx))
+                        .when(filtered, |list| {
+                            list.children(self.filtered_end(rows.is_empty() && snoozed == 0, cx))
+                        })
+                        .when(!filtered, |list| {
+                            list.children(self.more_row(cx)).children(self.end_row(cx))
+                        })
                         .into_any_element()
                 },
             );
@@ -1839,7 +1889,7 @@ impl Render for ThreadsView {
                 row.child(div().flex_1().min_w_0().h_full().child(if show_detail {
                     self.detail.clone().into_any_element()
                 } else {
-                    self.pick_a_thread(cx)
+                    self.pick_a_thread(&rows, cx)
                 }))
             })
     }

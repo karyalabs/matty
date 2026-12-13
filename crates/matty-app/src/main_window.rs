@@ -1140,6 +1140,7 @@ impl MainWindow {
                     sidebar.set_model(model, cx);
                 });
                 match event {
+                    ThreadsEvent::Search(query) => return this.search(query.clone(), window, cx),
                     ThreadsEvent::OpenInChannel { channel, root } => {
                         return this.open_permalink(channel.clone(), root.clone(), window, cx);
                     }
@@ -1159,7 +1160,8 @@ impl MainWindow {
                     return;
                 };
                 match event {
-                    ThreadsEvent::OpenInChannel { .. }
+                    ThreadsEvent::Search(_)
+                    | ThreadsEvent::OpenInChannel { .. }
                     | ThreadsEvent::OpenInWindow { .. }
                     | ThreadsEvent::CopyLink { .. } => {}
                     ThreadsEvent::Read(root) => live.read_thread(root),

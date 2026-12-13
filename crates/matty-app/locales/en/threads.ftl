@@ -75,8 +75,9 @@ threads-catch-up-hint = { $count ->
 }
 threads-show-unread = Show unread threads
 threads-end = That's the end of the list
-threads-end-hint = Looking for older conversations? Search with { $keys }.
-threads-end-search = Looking for older conversations? Try searching.
+threads-search = Search messages
+threads-search-title = Looking for another conversation?
+threads-search-hint = Find replies and conversations outside your followed threads.
 # When a thread's newest reply came, as the list says it.
 threads-ago-now = now
 threads-ago-minutes = { $count ->
@@ -109,6 +110,8 @@ threads-filter-clear = Clear filter
 threads-channel-only = Only threads in { $channel }
 threads-channel-all = Show all
 threads-no-match = No threads match
+threads-no-match-hint = Try different words or clear your filters to see all threads.
+threads-clear-filters = Clear filters
 threads-filter-loaded = { $count ->
     [one] Only the thread loaded so far is filtered.
    *[other] Only the { $count } threads loaded so far are filtered.
