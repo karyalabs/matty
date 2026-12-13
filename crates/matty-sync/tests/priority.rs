@@ -265,6 +265,63 @@ async fn a_message_is_scheduled_then_cancelled() {
     .unwrap();
 }
 
+/// A row stays visible until cancellation succeeds. It must not send while
+/// that request is outstanding, and a refused cancellation can be retried.
+#[tokio::test(flavor = "multi_thread")]
+async fn send_now_cannot_overtake_a_pending_cancellation() {
+    let server = server().await;
+    Mock::given(method("DELETE"))
+        .and(path("/api/v4/posts/schedule/s1"))
+        .respond_with(
+            ResponseTemplate::new(403)
+                .set_body_json(json!({"id": "rejected", "message": "Denied", "status_code": 403}))
+                .set_delay(Duration::from_millis(150)),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/v4/posts"))
+        .respond_with(common::created())
+        .expect(0)
+        .mount(&server)
+        .await;
+    let (sync, changes) = connected(&server).await;
+    sync.send(Command::Event(Box::new(
+        matty_api::ws::WsEvent::ScheduledPostCreated(ScheduledPost {
+            id: "s1".into(),
+            user_id: ME.into(),
+            ..scheduled()
+        }),
+    )));
+    next(&changes, |c| listed(c) == Some(vec!["s1".to_owned()])).await;
+    sync.send(Command::DeleteScheduled { id: "s1".into() });
+    sync.send(Command::SendScheduledNow { id: "s1".into() });
+    next(&changes, |change| {
+        match change {
+            ChangeSet::Scheduled(posts) => assert!(posts.iter().any(|p| p.id == "s1")),
+            ChangeSet::Outbox { sends, .. } => assert!(sends.is_empty()),
+            ChangeSet::Failed(CommandError::Server {
+                action: "delete scheduled message",
+                ..
+            }) => return true,
+            _ => {}
+        }
+        false
+    })
+    .await;
+
+    Mock::given(method("DELETE"))
+        .and(path("/api/v4/posts/schedule/s1"))
+        .respond_with(ResponseTemplate::new(201).set_body_json(json!({"id": "s1"})))
+        .with_priority(1)
+        .expect(1)
+        .mount(&server)
+        .await;
+    sync.send(Command::DeleteScheduled { id: "s1".into() });
+    next(&changes, |c| listed(c) == Some(Vec::new())).await;
+}
+
 /// The server still owns the scheduled copy. A second copy in the offline
 /// outbox would post on reconnect even if the original had already fired.
 #[tokio::test]

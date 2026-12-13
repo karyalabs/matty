@@ -2294,6 +2294,8 @@ pub(crate) struct Engine {
     /// Held deletes on their way to the server (#1542), so a second wake
     /// does not send one twice.
     deleting: BTreeSet<String>,
+    /// Scheduled rows stay visible until the server confirms cancellation.
+    cancelling: BTreeSet<String>,
     /// Uploads still sending, by the caller's id; aborting one cancels it.
     uploads: std::collections::HashMap<String, JoinHandle<()>>,
     /// Where images are kept between runs; without it they are fetched
@@ -2352,6 +2354,7 @@ impl Engine {
             status_poll: 0,
             holds: std::collections::HashMap::new(),
             deleting: BTreeSet::new(),
+            cancelling: BTreeSet::new(),
             uploads: std::collections::HashMap::new(),
             media: None,
             fetching: BTreeSet::new(),
@@ -3831,12 +3834,20 @@ impl Engine {
                         acknowledged,
                     });
                 }
-                Message::Command(Command::Schedule(post)) => writes.push(Write::Schedule(post)),
+                Message::Command(Command::Schedule(post)) => {
+                    if !self.cancelling.contains(&post.id) {
+                        writes.push(Write::Schedule(post));
+                    }
+                }
                 Message::Command(Command::DeleteScheduled { id }) => {
-                    // Only the HTTP response or server event confirms cancellation.
-                    writes.push(Write::DeleteScheduled { id });
+                    if self.cancelling.insert(id.clone()) {
+                        writes.push(Write::DeleteScheduled { id });
+                    }
                 }
                 Message::Command(Command::SendScheduledNow { id }) => {
+                    if self.cancelling.contains(&id) {
+                        continue;
+                    }
                     // The outbox survives a disconnect, but cancellation of the
                     // server's scheduled copy does not. Never queue a second
                     // copy when we already know the server is unavailable.
@@ -3869,6 +3880,7 @@ impl Engine {
                     };
                     outbox::queue(&tx, &outgoing, &me, dirty)?;
                     sends.push(outgoing.channel_id);
+                    self.cancelling.insert(id.clone());
                     dirty
                         .scheduled
                         .push(crate::priority::ScheduledChange::Remove(id.clone()));
@@ -4649,8 +4661,11 @@ impl Engine {
         });
     }
 
-    fn write(&self, write: Write, dirty: &mut Dirty) {
+    fn write(&mut self, write: Write, dirty: &mut Dirty) {
         let Some(session) = self.session.as_ref().filter(|s| !s.user_id.is_empty()) else {
+            if let Write::DeleteScheduled { id } = &write {
+                self.cancelling.remove(id);
+            }
             dirty.direct.push(ChangeSet::Failed(CommandError::Offline {
                 action: write.action(),
             }));
@@ -6006,6 +6021,9 @@ impl Engine {
                 target,
                 error,
             } => {
+                if action == "delete scheduled message" {
+                    self.cancelling.remove(&target);
+                }
                 // A held delete the server refused is not tried again; one
                 // that did not reach it waits for the next connection
                 // (#1542).
@@ -6038,7 +6056,12 @@ impl Engine {
                     },
                 }));
             }
-            Loaded::Scheduled(change) => dirty.scheduled.push(change),
+            Loaded::Scheduled(change) => {
+                if let crate::priority::ScheduledChange::Remove(id) = &change {
+                    self.cancelling.remove(id);
+                }
+                dirty.scheduled.push(change);
+            }
             Loaded::Acknowledged { ack, acknowledged } => {
                 crate::priority::acknowledge_locally(self.store.conn(), &ack, acknowledged, dirty)?;
             }

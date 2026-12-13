@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use gpui_kit::{Context, SharedString, Window};
+use gpui_kit::{App, Context, SharedString, Window};
 
 use super::MainWindow;
 use crate::ui::toast::Notice;
@@ -14,6 +14,24 @@ use crate::ui::toast::Notice;
 const UNDO_DRAFTS: std::time::Duration = std::time::Duration::from_secs(8);
 use crate::composer_draft::{DraftBook, DraftKey, DraftSave, Kept};
 use crate::drafts::{Draft, DraftsModel};
+
+/// The book drops empty drafts, so even an entry with only files is newer work.
+fn restore_deleted_draft(key: DraftKey, kept: Kept, cx: &mut App) -> Option<DraftSave> {
+    if DraftBook::get(cx, &key).is_some() {
+        return None;
+    }
+    let save = DraftSave {
+        key: key.clone(),
+        text: kept.text.clone(),
+        files: kept
+            .uploads
+            .iter()
+            .map(|upload| upload.id.clone())
+            .collect(),
+    };
+    DraftBook::put(key, kept, cx);
+    Some(save)
+}
 
 impl MainWindow {
     /// A composer's draft changed: sync stores it and the sidebar follows.
@@ -184,8 +202,7 @@ impl MainWindow {
         }));
     }
 
-    /// Undo on "Draft deleted": each draft comes back, unless the user has
-    /// typed a new one in its place since.
+    /// Undo on "Draft deleted" restores each draft that hasn't been replaced.
     fn undo_drafts(
         &mut self,
         deleted: Vec<(DraftKey, Kept)>,
@@ -195,20 +212,10 @@ impl MainWindow {
         self._deleted_drafts_task = None;
         self.deleted_drafts.clear();
         for (key, kept) in deleted {
-            if DraftBook::get(cx, &key).is_some_and(|now| !now.text.trim().is_empty()) {
+            let Some(save) = restore_deleted_draft(key, kept, cx) else {
                 continue;
-            }
-            let save = DraftSave {
-                key: key.clone(),
-                text: kept.text.clone(),
-                files: kept
-                    .uploads
-                    .iter()
-                    .map(|upload| upload.id.clone())
-                    .collect(),
             };
-            DraftBook::put(key.clone(), kept, cx);
-            if key.is_thread() {
+            if save.key.is_thread() {
                 let detail = self.threads.read(cx).detail().clone();
                 for pane in [self.right_pane.clone(), detail] {
                     pane.update(cx, |pane, cx| pane.refresh_draft(window, cx));
@@ -658,6 +665,40 @@ impl MainWindow {
                 model.drafts = count;
                 sidebar.set_model(model, cx);
             }
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[gpui_kit::test]
+    fn undo_preserves_a_newer_file_only_draft(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| {
+            let key = DraftKey::channel("town-square");
+            let deleted = Kept {
+                text: "old message".into(),
+                ..Kept::default()
+            };
+            let file = crate::preview::bookmark_file();
+            DraftBook::put(
+                key.clone(),
+                Kept {
+                    uploads: vec![file.clone()],
+                    ..Kept::default()
+                },
+                cx,
+            );
+
+            assert!(restore_deleted_draft(key.clone(), deleted.clone(), cx).is_none());
+            let current = DraftBook::get(cx, &key).unwrap();
+            assert!(current.text.is_empty());
+            assert_eq!(current.uploads[0].id, file.id);
+
+            let other = DraftKey::thread("town-square", "root");
+            let save = restore_deleted_draft(other, deleted, cx).unwrap();
+            assert_eq!(save.text.as_ref(), "old message");
         });
     }
 }
