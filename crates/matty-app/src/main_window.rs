@@ -7486,7 +7486,7 @@ impl MainWindow {
             files: Vec::new(),
             more: false,
             loading_more: false,
-            results: if preview && !offline {
+            results: if preview && !offline && !query.is_empty() {
                 crate::preview::search(&query)
             } else {
                 vec![]
@@ -7504,6 +7504,7 @@ impl MainWindow {
             .live
             .as_ref()
             .map(|live| live.search_hints())
+            .or_else(|| preview.then(crate::preview::search_hints))
             .unwrap_or_default();
         self.right_pane.update(cx, |pane, cx| {
             pane.set_search_hints(hints);
@@ -7646,6 +7647,10 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if crate::preview::enabled() && channel.is_none() {
+            self.find_messages_of(&crate::preview::account().username, None, window, cx);
+            return;
+        }
         let Some(live) = self.live.as_ref() else {
             return;
         };

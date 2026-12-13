@@ -6930,6 +6930,7 @@ impl RightPaneView {
                         .pt(theme.space(2.))
                         .flex()
                         .items_center()
+                        .flex_wrap()
                         .justify_between()
                         .gap(theme.space(2.))
                         .child(
@@ -8206,28 +8207,53 @@ impl RightPaneView {
             .today
             .filter(|_| !model.query.trim().is_empty())
             .map(|today| self.date_presets(&model.query, today, cx));
-        // Searching for what you wrote means knowing `from:` and your own
-        // username; one button does it.
-        let mine = model.query.is_empty().then(|| {
-            div().flex().px(theme.space(4.)).pt(theme.space(3.)).child(
-                Button::new("right-pane.search-mine")
+        let shortcuts = (model.query.is_empty() && self.suggestions.is_empty()).then(|| {
+            let filter = |id: &'static str,
+                          label: SharedString,
+                          prefix: &'static str,
+                          cx: &mut Context<Self>| {
+                Button::new(id)
                     .variant(ButtonVariant::Outline)
                     .size(ButtonSize::Sm)
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(theme.space(1.5))
-                            .child(
-                                lucide(LucideIcon::UserRound)
-                                    .size(theme.space(3.5))
-                                    .text_color(muted),
-                            )
-                            .child(t!("pane-search-mine")),
-                    )
-                    .aria_label(t!("pane-search-mine"))
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(RightPaneEvent::SearchMine))),
-            )
+                    .label(label)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        let current = this.search.read(cx).value().trim_end().to_string();
+                        let text = if current.is_empty() {
+                            prefix.to_string()
+                        } else {
+                            format!("{current} {prefix}")
+                        };
+                        this.suggestions = suggestions(&text, &this.hints);
+                        this.suggestion_at = None;
+                        this.type_search(text.into(), window, cx);
+                        cx.notify();
+                    }))
+            };
+            div()
+                .flex()
+                .flex_wrap()
+                .gap(theme.space(2.))
+                .px(theme.space(4.))
+                .pt(theme.space(3.))
+                .child(filter(
+                    "right-pane.search-from",
+                    t!("pane-search-from"),
+                    "from:",
+                    cx,
+                ))
+                .child(filter(
+                    "right-pane.search-in",
+                    t!("pane-search-in"),
+                    "in:",
+                    cx,
+                ))
+                .child(
+                    Button::new("right-pane.search-mine")
+                        .variant(ButtonVariant::Outline)
+                        .size(ButtonSize::Sm)
+                        .label(t!("pane-search-mine"))
+                        .on_click(cx.listener(|_, _, _, cx| cx.emit(RightPaneEvent::SearchMine))),
+                )
         });
         let body = if model.query.is_empty() && !(recent.is_empty() && pinned.is_empty()) {
             self.recent_searches(&recent, &pinned, cx)
@@ -8297,6 +8323,28 @@ impl RightPaneView {
                             .child(div().flex_1().min_w_0().child(
                                 Input::new(&self.search).aria_label(t!("pane-search-placeholder")),
                             ))
+                            .when(!model.query.is_empty(), |row| {
+                                row.child(
+                                    Button::new("right-pane.search-reset")
+                                        .variant(ButtonVariant::Ghost)
+                                        .size(ButtonSize::IconSm)
+                                        .aria_label(t!("pane-search-reset"))
+                                        .child(
+                                            lucide(LucideIcon::X)
+                                                .size(theme.space(4.))
+                                                .text_color(muted),
+                                        )
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.search
+                                                .update(cx, |input, cx| input.focus(window, cx));
+                                            this.suggestions.clear();
+                                            this.suggestion_at = None;
+                                            cx.emit(
+                                                RightPaneEvent::Search(SharedString::default()),
+                                            );
+                                        })),
+                                )
+                            })
                             .when(
                                 !model.results.is_empty()
                                     && (!self.search_files_tab || model.files.is_empty()),
@@ -8337,18 +8385,10 @@ impl RightPaneView {
                     .when(!self.suggestions.is_empty(), |field| {
                         field.child(self.suggestion_list(cx))
                     })
-                    .when(model.query.is_empty(), |row| {
-                        row.child(
-                            div()
-                                .type_style(style::META, &theme)
-                                .text_color(muted)
-                                .child(t!("pane-search-hint")),
-                        )
-                    })
                     .children(scope)
                     .children(presets),
             )
-            .children(mine)
+            .children(shortcuts)
             .child(body)
     }
 

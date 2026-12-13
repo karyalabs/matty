@@ -1738,6 +1738,24 @@ fn listed(channel_id: &str, post_id: &str) -> Option<ListedPost> {
     })
 }
 
+pub fn search_hints() -> crate::right_pane::SearchHints {
+    crate::right_pane::SearchHints {
+        people: profiles()
+            .into_iter()
+            .map(|p| (p.username, p.display_name, p.user_id))
+            .collect(),
+        channels: sidebar()
+            .categories
+            .into_iter()
+            .flat_map(|c| c.rows)
+            .filter(|row| matches!(row.kind, ChannelKind::Public | ChannelKind::Private))
+            .map(|row| (row.name.clone(), row.name))
+            .collect(),
+        // Fixture posts have no timestamps.
+        today: None,
+    }
+}
+
 /// Message search over the fixtures: every word must appear in the body,
 /// `from:` matches the author and `in:` the channel, case-insensitively.
 /// Newest first, as the server returns them.
