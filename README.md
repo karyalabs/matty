@@ -23,8 +23,9 @@ UI framework behind Zed, with the
 process with no browser engine inside. It opens in a fraction of a second,
 switches channels without a spinner, and keeps working offline.
 
-> **Status: beta.** New betas ship about once a week for every platform, and
-> Matty on the web updates with each one. The plan of record is
+> **Status: pre-release.** For everyday use, pick the newest beta on
+> [Releases](https://github.com/karyalabs/matty/releases). An alpha may
+> appear above it if there's a newer build to try. The plan of record is
 > [docs/PLAN.md](docs/PLAN.md), and work is tracked in
 > [GitHub issues](https://github.com/karyalabs/matty/issues). Matty is an
 > unofficial client, not made or endorsed by Mattermost, Inc.
@@ -41,6 +42,9 @@ switches channels without a spinner, and keeps working offline.
 | **Just looking** | <https://demo.karyalabs.dev/matty/> opens a sample workspace in your browser. No account, no server. |
 
 More on each, including checksums, is under [Install](#install).
+The [getting started guide](https://karyalabs.dev/matty/guide/) walks you
+through signing in. Once you're in, try the
+[keyboard shortcuts](https://karyalabs.dev/matty/guide/keyboard/).
 
 ## A tour
 
@@ -122,6 +126,10 @@ move to the latest GPUI in beta.17 has since brought Matty's typing latency
 to 17 ms. This is one machine and one run, and the benchmark is in the
 repository so you can run it on yours.
 
+What happens if you send a message with no connection?
+[Building a native Mattermost client in Rust with GPUI](https://aryak.dev/blog/matty-native-mattermost-rust-gpui/)
+follows one message from the local queue to the server and back.
+
 ## What works today
 
 - **Sign in** with a password, MFA or single sign-on (GitLab, Google,
@@ -160,8 +168,7 @@ release is described in the [changelog](CHANGELOG.md).
 ## Install
 
 Every build is on
-[GitHub Releases](https://github.com/karyalabs/matty/releases). They are
-betas for now, so GitHub marks them as pre-releases. Each release lists its
+[GitHub Releases](https://github.com/karyalabs/matty/releases). Each release lists its
 files' SHA-256 checksums in `SHA256SUMS`:
 
 ```sh
@@ -173,7 +180,7 @@ Releases are signed and notarized, so macOS opens them without a warning,
 and Matty updates itself from signed releases. Your sign-in tokens stay in
 the keychain under "Matty" until you sign out. A Homebrew cask
 (`karyalabs/matty/matty`) arrives with the first stable release; it is not
-published for betas.
+published for pre-releases.
 
 **Linux.** Pick the package for your distribution:
 
