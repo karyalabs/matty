@@ -19,6 +19,7 @@ offline-acknowledge = Couldn't acknowledge the message.
 offline-remove-acknowledgement = Couldn't remove your acknowledgement.
 offline-schedule-message = Couldn't schedule the message.
 offline-change-scheduled-message = Couldn't change the scheduled message.
+offline-send-scheduled-now = Couldn't send now. The original schedule is unchanged.
 offline-delete-scheduled-message = Couldn't delete the scheduled message.
 offline-run-action = Couldn't send your choice to the integration.
 offline-run-command = Couldn't run the command.

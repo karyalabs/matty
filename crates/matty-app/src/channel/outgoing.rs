@@ -2488,7 +2488,7 @@ mod tests {
         );
         cx.update(|_, cx| assert_eq!(view.read(cx).composer.read(cx).value(cx).as_ref(), ""));
 
-        // The Scheduled tab lists it; Delete takes it away and cancels it.
+        // The row stays until the server confirms cancellation.
         let post = matty_api::models::ScheduledPost {
             id: "s1".into(),
             channel_id: "general".into(),
@@ -2518,6 +2518,8 @@ mod tests {
                     cx,
                 );
                 list.delete("s1", cx);
+                assert_eq!(list.rows().len(), 1);
+                list.set_rows(Vec::new(), cx);
                 assert!(list.rows().is_empty());
             });
         });

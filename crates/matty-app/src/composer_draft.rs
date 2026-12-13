@@ -175,6 +175,16 @@ impl ComposerDraft {
         self.key.as_ref()
     }
 
+    /// A tray can change before autosave, including uploads that aren't ready yet.
+    pub fn files_match(
+        &self,
+        key: &DraftKey,
+        tray: &UploadTray,
+        expected: &[SharedString],
+    ) -> bool {
+        self.key() != Some(key) || tray.uploads().iter().map(|upload| &upload.id).eq(expected)
+    }
+
     /// Whether `text` is what was last saved or restored, so a change
     /// event for it is not the user typing.
     pub fn is_saved(&self, text: &str) -> bool {

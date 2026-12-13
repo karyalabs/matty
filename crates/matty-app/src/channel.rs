@@ -6424,6 +6424,14 @@ impl ChannelView {
         }
     }
 
+    pub(crate) fn draft_files_match(
+        &self,
+        key: &crate::composer_draft::DraftKey,
+        expected: &[SharedString],
+    ) -> bool {
+        self.draft.files_match(key, &self.tray, expected)
+    }
+
     /// The channel's draft changed elsewhere; the composer follows unless
     /// the user has typed since it was saved.
     pub fn refresh_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {

@@ -1305,6 +1305,15 @@ impl Live {
         Some(files)
     }
 
+    /// Scheduling needs server file IDs. A regular post can also queue local files.
+    pub(crate) fn can_take_files(&self, ids: &[SharedString], scheduling: bool) -> bool {
+        ids.iter().all(|id| {
+            self.uploads
+                .get(id.as_ref())
+                .is_some_and(|job| job.file_id.is_some() || (!scheduling && job.queued.is_some()))
+        })
+    }
+
     /// The tray files a post carries, as server ids and, for files queued
     /// while offline, local paths for the outbox to upload (#194); they
     /// leave the tray with it.
@@ -9116,6 +9125,11 @@ mod tests {
         let mut live = live();
         let job = UploadJob::new("c1", "notes.txt", UploadSource::Path("notes.txt".into()));
         live.track_upload("upload-1", job);
+        let files = ["upload-1".into()];
+        assert!(!live.can_take_files(&files, false));
+        live.queue_upload("upload-1", "notes.txt".into());
+        assert!(live.can_take_files(&files, false));
+        assert!(!live.can_take_files(&files, true));
         let update = live.apply(&ChangeSet::Upload {
             upload_id: "upload-1".into(),
             state: UploadState::Sending(0.5),
@@ -9134,7 +9148,8 @@ mod tests {
             update.upload,
             Some(("upload-1".into(), AttachmentStatus::Ready))
         );
-        assert_eq!(live.take_files(&["upload-1".into()]).0, vec!["f1"]);
+        assert!(live.can_take_files(&files, true));
+        assert_eq!(live.take_files(&files).0, vec!["f1"]);
         // It left with the post; a late report changes nothing.
         let update = live.apply(&ChangeSet::Upload {
             upload_id: "upload-1".into(),

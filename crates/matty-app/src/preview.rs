@@ -87,10 +87,10 @@ pub fn composer_priority() -> crate::priority::Choice {
     }
 }
 
-/// The scheduled messages under `MATTY_PREVIEW=priority`: one in #general
+/// The scheduled messages under `MATTY_PREVIEW=priority` or `offline`: one in #general
 /// tomorrow, and a reply in Jonas's design doc thread on Monday morning.
 pub fn scheduled() -> std::sync::Arc<[matty_api::models::ScheduledPost]> {
-    if !priority() {
+    if !priority() && value().as_deref() != Some("offline") {
         return std::sync::Arc::from([]);
     }
     let now = crate::clock::now();

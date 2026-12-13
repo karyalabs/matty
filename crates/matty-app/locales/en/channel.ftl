@@ -675,6 +675,8 @@ source-title = Message source
 wide-title = Tables and code
 chan-send-when-online = Send when { $name } is online
 chan-set-draft-aside = Set draft aside
+chan-draft-files-pending = Attachments aren’t ready. Open the draft to check the uploads.
+chan-restore-aside-files = This channel has a draft with attachments. Send it or remove the files before opening the other draft.
 chan-held-for-online = { $count ->
     [one] Your message will send when { $name } is online.
    *[other] { $count } messages will send when { $name } is online.

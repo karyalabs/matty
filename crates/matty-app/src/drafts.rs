@@ -280,7 +280,6 @@ impl DraftsView {
                     |this: &mut Self, _, event: &crate::scheduled::ScheduleDialogEvent, cx| {
                         let crate::scheduled::ScheduleDialogEvent::Confirm { at, .. } = event;
                         if let Some(draft) = this.scheduling.take() {
-                            this.remove(&draft, cx);
                             cx.emit(DraftsEvent::Schedule { draft, at: *at });
                         }
                     },
@@ -300,7 +299,6 @@ impl DraftsView {
         };
         match confirm {
             Confirm::Send(draft) => {
-                self.remove(&draft, cx);
                 cx.emit(DraftsEvent::Send(draft));
             }
             Confirm::Delete(draft) => {

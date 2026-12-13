@@ -319,13 +319,14 @@ impl MainWindow {
         });
     }
 
-    /// The Drafts view's Send: the draft goes as a post, then away.
-    pub(super) fn send_draft(
+    /// Check every attachment before consuming any upload jobs. Only a normal
+    /// send can carry local files in the outbox until the connection returns.
+    fn draft_files(
         &mut self,
         draft: &Draft,
-        window: &mut Window,
+        scheduling: bool,
         cx: &mut Context<Self>,
-    ) {
+    ) -> Option<(DraftKey, Vec<SharedString>)> {
         let key = match &draft.thread_root {
             Some(root) => DraftKey::thread(draft.channel_id.clone(), root.clone()),
             None => DraftKey::channel(draft.channel_id.clone()),
@@ -338,6 +339,42 @@ impl MainWindow {
                     .collect()
             })
             .unwrap_or_default();
+        let matches = if key.is_thread() {
+            let detail = self.threads.read(cx).detail();
+            self.right_pane.read(cx).draft_files_match(&key, &files)
+                && detail.read(cx).draft_files_match(&key, &files)
+        } else {
+            self.channel.read(cx).draft_files_match(&key, &files)
+        };
+        if !matches
+            || self
+                .live
+                .as_ref()
+                .is_some_and(|live| !live.can_take_files(&files, scheduling))
+        {
+            self.toasts.update(cx, |toasts, cx| {
+                toasts.push(
+                    "draft-files",
+                    Notice::new(crate::t!("chan-draft-files-pending"))
+                        .timeout(std::time::Duration::from_secs(6)),
+                    cx,
+                );
+            });
+            return None;
+        }
+        Some((key, files))
+    }
+
+    /// The Drafts view's Send: the draft goes as a post, then away.
+    pub(super) fn send_draft(
+        &mut self,
+        draft: &Draft,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((key, files)) = self.draft_files(draft, false, cx) else {
+            return;
+        };
         if let Some(live) = self.live.as_mut() {
             let (file_ids, local_files) = live.take_files(&files);
             live.send(matty_sync::Command::SendPost {
@@ -364,18 +401,12 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let key = match &draft.thread_root {
-            Some(root) => DraftKey::thread(draft.channel_id.clone(), root.clone()),
-            None => DraftKey::channel(draft.channel_id.clone()),
+        if self.scheduling_unavailable("schedule message", cx) {
+            return;
+        }
+        let Some((key, files)) = self.draft_files(draft, true, cx) else {
+            return;
         };
-        let files: Vec<SharedString> = DraftBook::get(cx, &key)
-            .map(|kept| {
-                kept.uploads
-                    .iter()
-                    .map(|upload| upload.id.clone())
-                    .collect()
-            })
-            .unwrap_or_default();
         self.schedule_message(
             draft.channel_id.to_string(),
             key.root_id.to_string(),
@@ -452,6 +483,22 @@ impl MainWindow {
         let Some(at) = draft.aside else {
             return;
         };
+        // An aside stores only text. Refuse the swap before touching either
+        // draft if the current one would lose an attachment.
+        let key = DraftKey::channel(draft.channel_id.clone());
+        if !self.channel.read(cx).draft_files_match(&key, &[])
+            || DraftBook::get(cx, &key).is_some_and(|kept| !kept.uploads.is_empty())
+        {
+            self.toasts.update(cx, |toasts, cx| {
+                toasts.push(
+                    "restore-aside",
+                    Notice::new(crate::t!("chan-restore-aside-files"))
+                        .timeout(std::time::Duration::from_secs(6)),
+                    cx,
+                );
+            });
+            return;
+        }
         let mut taken = None;
         crate::settings::SettingsStore::global(cx).update(cx, |store, cx| {
             store.update(cx, |settings| {
@@ -463,7 +510,6 @@ impl MainWindow {
             return;
         };
         self.open_channel(draft.channel_id.clone(), window, cx);
-        let key = DraftKey::channel(draft.channel_id.clone());
         if let Some(current) = DraftBook::get(cx, &key)
             && !current.text.trim().is_empty()
         {

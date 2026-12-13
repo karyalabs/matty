@@ -122,7 +122,7 @@ impl MainWindow {
 
     fn scheduled_event(
         &mut self,
-        _: &gpui_kit::Entity<crate::scheduled::ScheduledView>,
+        view: &gpui_kit::Entity<crate::scheduled::ScheduledView>,
         event: &crate::scheduled::ScheduledEvent,
         window: &mut gpui_kit::Window,
         cx: &mut Context<Self>,
@@ -141,7 +141,7 @@ impl MainWindow {
                 matty_sync::Command::Schedule(Box::new(post.clone())),
             ),
             ScheduledEvent::SendNow(id) => (
-                "send",
+                "send scheduled message now",
                 matty_sync::Command::SendScheduledNow { id: id.clone() },
             ),
             ScheduledEvent::Delete(id) => (
@@ -149,12 +149,27 @@ impl MainWindow {
                 matty_sync::Command::DeleteScheduled { id: id.clone() },
             ),
         };
-        if action != "send" && self.refused_offline(action, cx) {
+        if self.scheduling_unavailable(action, cx) {
             return;
         }
         if let Some(live) = &self.live {
             live.send(command);
+        } else if let ScheduledEvent::Delete(id) | ScheduledEvent::SendNow(id) = event {
+            // The demo has no server to publish an updated list.
+            view.update(cx, |view, cx| view.remove(id, cx));
         }
+    }
+
+    pub(super) fn scheduling_unavailable(&mut self, action: &str, cx: &mut Context<Self>) -> bool {
+        if matches!(
+            self.connection,
+            super::ConnectionState::Offline | super::ConnectionState::Reconnecting { .. }
+        ) || self.live.as_ref().is_some_and(|live| live.is_offline())
+        {
+            self.say_offline(action, cx);
+            return true;
+        }
+        false
     }
 
     /// The composer scheduled a message (#220).

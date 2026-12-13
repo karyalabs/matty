@@ -4051,6 +4051,14 @@ impl RightPaneView {
     }
 
     /// Where the composer's draft belongs: the shown thread.
+    pub(crate) fn draft_files_match(
+        &self,
+        key: &crate::composer_draft::DraftKey,
+        expected: &[SharedString],
+    ) -> bool {
+        self.draft.files_match(key, &self.tray, expected)
+    }
+
     fn draft_key(&self) -> Option<crate::composer_draft::DraftKey> {
         match &self.content {
             Some(RightPaneContent::Thread(thread)) => {

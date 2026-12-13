@@ -742,13 +742,12 @@ impl ScheduledView {
         });
     }
 
-    /// Deletes the scheduled message `id`: gone from the list at once.
+    /// Ask sync to cancel the schedule. Keep the row until confirmation.
     pub fn delete(&mut self, id: &str, cx: &mut Context<Self>) {
-        self.remove(id, cx);
         cx.emit(ScheduledEvent::Delete(id.to_string()));
     }
 
-    fn remove(&mut self, id: &str, cx: &mut Context<Self>) {
+    pub(crate) fn remove(&mut self, id: &str, cx: &mut Context<Self>) {
         self.rows.retain(|row| row.post.id != id);
         cx.notify();
     }
@@ -766,7 +765,6 @@ impl ScheduledView {
         match confirm {
             Confirm::Delete => self.delete(&row.post.id, cx),
             Confirm::Send => {
-                self.remove(&row.post.id, cx);
                 cx.emit(ScheduledEvent::SendNow(row.post.id));
             }
         }

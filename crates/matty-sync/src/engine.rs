@@ -3833,12 +3833,23 @@ impl Engine {
                 }
                 Message::Command(Command::Schedule(post)) => writes.push(Write::Schedule(post)),
                 Message::Command(Command::DeleteScheduled { id }) => {
-                    dirty
-                        .scheduled
-                        .push(crate::priority::ScheduledChange::Remove(id.clone()));
+                    // Only the HTTP response or server event confirms cancellation.
                     writes.push(Write::DeleteScheduled { id });
                 }
                 Message::Command(Command::SendScheduledNow { id }) => {
+                    // The outbox survives a disconnect, but cancellation of the
+                    // server's scheduled copy does not. Never queue a second
+                    // copy when we already know the server is unavailable.
+                    if !self
+                        .session
+                        .as_ref()
+                        .is_some_and(|s| s.online && !s.user_id.is_empty())
+                    {
+                        dirty.direct.push(ChangeSet::Failed(CommandError::Offline {
+                            action: "send scheduled message now",
+                        }));
+                        continue;
+                    }
                     let (Some(me), Some(post)) =
                         (self.me.clone(), self.scheduled.get(&id).cloned())
                     else {
