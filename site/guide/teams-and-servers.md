@@ -1,5 +1,7 @@
 ---
 title: Teams and servers
+pageTitle: Use multiple Mattermost servers in Matty
+description: Connect Matty to multiple Mattermost servers, switch between teams, join channels and manage direct and group conversations.
 order: 7
 ---
 # Teams and servers

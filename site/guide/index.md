@@ -1,5 +1,7 @@
 ---
 title: Getting started
+pageTitle: Get started with Matty, a native Mattermost client
+description: Install Matty, sign in to your Mattermost server, and find your channels, messages and threads on desktop or the web.
 order: 1
 ---
 # Getting started with Matty

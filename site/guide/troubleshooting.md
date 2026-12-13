@@ -1,5 +1,7 @@
 ---
 title: Troubleshooting and reporting problems
+pageTitle: Troubleshoot Matty for Mattermost
+description: Find Matty logs, check for updates and report a crash or connection problem with the details needed to investigate it.
 order: 11
 ---
 # Troubleshooting and reporting problems

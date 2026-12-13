@@ -15,6 +15,11 @@ old address, `matty.karyalabs.dev`, redirects every path to the same one under
 | `worker.js` | Answers what no file matches: `/matty/download/<kind>`, `/matty/api/downloads`, the 404 page and the old host's redirect, plus the download counter. |
 | `wrangler.jsonc` | The Worker and its routes. |
 
+Each guide needs a short navigation `title`, a standalone `pageTitle`, a
+`description` and an `order`. The build uses the same paths for navigation,
+canonical links and `/matty/sitemap.xml`. The sitemap lists the landing page
+and all guides. The hub references it from the main sitemap index.
+
 Every link in `public/` is absolute under `/matty/`.
 
 ## Downloads and privacy

@@ -9,7 +9,7 @@
 import { cp, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { page as guidePage, pages as guidePages } from "./guide.mjs";
+import { canonical, page as guidePage, pages as guidePages } from "./guide.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 // The site is karyalabs.dev/matty/, so its files are in dist/matty; only
@@ -117,6 +117,14 @@ for (const entry of guide) {
   await writeFile(join(dist, file), guidePage(entry, guide));
   htmlFiles.push(file);
 }
+
+// Only the landing page and rendered guides belong in the public sitemap.
+const urls = ["https://karyalabs.dev/matty/", ...guide.map(canonical)];
+await writeFile(join(dist, "sitemap.xml"), `<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+${urls.map((url) => `  <url><loc>${url}</loc></url>`).join("\n")}
+</urlset>
+`);
 
 const images = new Set(["og.png"]);
 for (const name of htmlFiles) {

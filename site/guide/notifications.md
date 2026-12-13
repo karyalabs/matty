@@ -1,5 +1,7 @@
 ---
 title: Notifications and status
+pageTitle: Mattermost notifications and status in Matty
+description: Choose which Mattermost messages trigger desktop alerts, set a custom status and let your team know when you are away.
 order: 6
 ---
 # Notifications and status

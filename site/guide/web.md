@@ -1,5 +1,7 @@
 ---
 title: Matty on the web and offline
+pageTitle: Use Matty on the web and read Mattermost offline
+description: Learn how to use Matty in a browser, what the desktop app keeps offline and what happens when your connection returns.
 order: 10
 ---
 # Matty on the web and offline

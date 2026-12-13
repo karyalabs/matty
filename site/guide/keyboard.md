@@ -1,5 +1,7 @@
 ---
 title: Keyboard shortcuts
+pageTitle: Mattermost keyboard shortcuts in Matty
+description: Use keyboard shortcuts to switch Mattermost channels, navigate messages and reply in threads. See which shortcuts work in the browser.
 order: 9
 ---
 # Keyboard shortcuts

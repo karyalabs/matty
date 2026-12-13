@@ -1,7 +1,7 @@
 // Turns the user guide in site/guide/*.md into HTML pages (site/README.md).
 //
 // The Markdown is a small subset, enough for the guide: front matter with
-// `title` and `order`; #, ## and ### headings; paragraphs; - and 1. lists;
+// `title`, `pageTitle`, `description` and `order`; #, ## and ### headings; paragraphs; - and 1. lists;
 // pipe tables; and inline **bold**, `code`, [links](/url) and [[Ctrl+K]]
 // for keys. Anything else is an error, so a page never renders half-parsed.
 import { readdir, readFile } from "node:fs/promises";
@@ -110,24 +110,35 @@ function frontMatter(text, file) {
       return [key.trim(), rest.join(":").trim()];
     }),
   );
-  if (!fields.title || !fields.order) throw new Error(`${file}: front matter needs title and order`);
-  return { title: fields.title, order: Number(fields.order), body: text.slice(match[0].length) };
+  for (const key of ["title", "pageTitle", "description", "order"]) {
+    if (!fields[key]) throw new Error(`${file}: front matter needs ${key}`);
+  }
+  return { ...fields, order: Number(fields.order), body: text.slice(match[0].length) };
 }
 
-// The guide's pages, in order: { slug, title, html, headings }.
+const href = (page) => `/matty/guide/${page.slug ? page.slug + "/" : ""}`;
+export const canonical = (page) => `https://karyalabs.dev${href(page)}`;
+
+// The guide's pages in navigation order.
 export async function pages(dir) {
   const list = [];
   for (const file of (await readdir(dir)).filter((name) => name.endsWith(".md"))) {
-    const { title, order, body } = frontMatter(await readFile(join(dir, file), "utf8"), file);
+    const { body, ...metadata } = frontMatter(await readFile(join(dir, file), "utf8"), file);
     const slug = file === "index.md" ? "" : file.replace(/\.md$/, "");
+    if (slug && !/^[a-z0-9-]+$/.test(slug)) throw new Error(`${file}: invalid guide slug`);
     try {
-      list.push({ slug, title, order, ...render(body) });
+      list.push({ ...metadata, slug, ...render(body) });
     } catch (error) {
       throw new Error(`${file}: ${error.message}`);
     }
   }
   list.sort((a, b) => a.order - b.order);
-  const known = new Set(list.map((page) => `/matty/guide/${page.slug ? page.slug + "/" : ""}`));
+  for (const key of ["pageTitle", "description"]) {
+    if (new Set(list.map((page) => page[key])).size !== list.length) {
+      throw new Error(`Guide pages must have unique ${key} values`);
+    }
+  }
+  const known = new Set(list.map(href));
   for (const page of list) {
     for (const [, href] of page.html.matchAll(/href="(\/matty\/guide\/[^"#]*)/g)) {
       if (!known.has(href)) throw new Error(`${page.slug || "index"}: no guide page at ${href}`);
@@ -138,7 +149,6 @@ export async function pages(dir) {
 
 // One page of the guide, in the site's template.
 export function page(current, all) {
-  const href = (page) => `/matty/guide/${page.slug ? page.slug + "/" : ""}`;
   const nav = all
     .map((page) => {
       const here = page === current ? ' aria-current="page"' : "";
@@ -157,13 +167,23 @@ export function page(current, all) {
     previous ? `<a class="prev" href="${href(previous)}"><small>Previous</small>${escape(previous.title)}</a>` : "<span></span>",
     next ? `<a class="next" href="${href(next)}"><small>Next</small>${escape(next.title)}</a>` : "<span></span>",
   ].join("");
-  const title = current.slug ? `${current.title} · Matty guide` : "Matty guide";
+  const title = escape(current.pageTitle);
+  const description = escape(current.description);
+  const url = canonical(current);
   return `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${escape(title)}</title>
+<title>${title}</title>
+<meta name="description" content="${description}">
+<link rel="canonical" href="${url}">
+<meta property="og:type" content="article">
+<meta property="og:title" content="${title}">
+<meta property="og:description" content="${description}">
+<meta property="og:url" content="${url}">
+<meta property="og:image" content="https://karyalabs.dev/matty/og.png">
+<meta name="twitter:card" content="summary_large_image">
 <meta name="color-scheme" content="light dark">
 <link rel="icon" href="/matty/matty-icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/matty/styles.css?v={{BUILD}}">

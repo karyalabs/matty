@@ -1,5 +1,7 @@
 ---
 title: Moving around
+pageTitle: Navigate Mattermost channels in Matty
+description: Find channels and people with the quick switcher, organise your sidebar and use split view to follow two conversations at once.
 order: 4
 ---
 # Moving around

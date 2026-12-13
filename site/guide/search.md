@@ -1,5 +1,7 @@
 ---
 title: Search, mentions and saved messages
+pageTitle: Search Mattermost messages in Matty
+description: Find messages and files in Mattermost, review recent mentions and return to saved or pinned conversations in Matty.
 order: 5
 ---
 # Search, mentions and saved messages

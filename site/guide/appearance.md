@@ -1,5 +1,7 @@
 ---
 title: Making Matty yours
+pageTitle: Customise Matty’s theme and layout
+description: Choose a theme, change text size and spacing, and adjust how Matty opens and displays your Mattermost messages.
 order: 8
 ---
 # Making Matty yours

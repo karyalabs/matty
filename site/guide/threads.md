@@ -1,5 +1,7 @@
 ---
 title: Threads
+pageTitle: Follow Mattermost threads in Matty
+description: Reply to a Mattermost message in a thread, follow conversations in the Threads view and open a thread in its own window.
 order: 3
 ---
 # Threads

@@ -1,5 +1,7 @@
 ---
 title: Channels and messages
+pageTitle: Mattermost channels and messages in Matty
+description: Write, edit and schedule messages in Matty. Learn how to mention teammates, share files and use slash commands in Mattermost channels.
 order: 2
 ---
 # Channels and messages
