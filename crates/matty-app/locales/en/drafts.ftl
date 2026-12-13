@@ -9,11 +9,9 @@ drafts-unsent = { $count ->
     [one] 1 unsent message
    *[other] { $count } unsent messages
 }
-# Card headings, as Mattermost's Drafts writes them.
-drafts-in = In: { $channel }
-drafts-thread-in = Thread in: { $channel }
-drafts-to = To: { $channel }
-drafts-thread-to = Thread to: { $channel }
+drafts-resume = Resume draft
+drafts-thread-in = Thread in #{ $channel }
+drafts-thread-to = Thread with { $channel }
 drafts-delete = Delete
 drafts-open = Open
 drafts-send = Send
@@ -31,6 +29,7 @@ drafts-empty-hint = Anything you type and leave unsent waits here.
 drafts-filter-placeholder = Filter drafts
 drafts-filter-count = { $shown } of { $total }
 drafts-filter-clear = Clear draft filter
+drafts-filter-close = Close draft filter
 drafts-filter-empty = No drafts match
 drafts-filter-empty-detail = Try other words, or clear the filter.
 drafts-cancel = Cancel
@@ -65,7 +64,7 @@ drafts-delete-old-confirm = { $count ->
 drafts-send-title = Send message now
 drafts-send-text = Are you sure you want to send this message to { $name }?
 drafts-send-confirm = Yes, send now
-drafts-sort = Order
+drafts-sort = Sort drafts
 drafts-sort-newest = Newest first
 drafts-sort-oldest = Oldest first
 drafts-sort-channel = By channel

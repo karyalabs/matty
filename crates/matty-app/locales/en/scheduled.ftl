@@ -61,9 +61,13 @@ scheduled-error-unable = Unable to send
 scheduled-error-invalid = Invalid post
 scheduled-options = Scheduled message options
 scheduled-delete = Delete
-scheduled-open = Open
+scheduled-open = Open conversation
+scheduled-files = { $count ->
+    [one] 1 attachment
+   *[other] { $count } attachments
+}
 scheduled-copy = Copy text
-scheduled-edit = Edit
+scheduled-edit = Edit message or time
 scheduled-send-now = Send now
 scheduled-empty-title = No scheduled messages
 scheduled-empty-body = Schedule a message from the clock button beside Send, and it waits here until it posts.
