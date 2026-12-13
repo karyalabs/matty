@@ -59,6 +59,7 @@ scheduled-error-not-member = Not in channel
 scheduled-error-thread-deleted = Thread deleted
 scheduled-error-unable = Unable to send
 scheduled-error-invalid = Invalid post
+scheduled-options = Scheduled message options
 scheduled-delete = Delete
 scheduled-open = Open
 scheduled-copy = Copy text
