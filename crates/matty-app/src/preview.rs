@@ -1392,6 +1392,18 @@ pub fn channel(id: &str) -> Option<ChannelModel> {
             )
         });
     }
+    if id == "design" {
+        posts.push(Post {
+            mentions_me: true,
+            ..post(
+                "p4m",
+                "Lena Fischer",
+                "09:48",
+                "Today",
+                "@arya the icon set is in; can you check the dark variants before I close #72?",
+            )
+        });
+    }
     // Keep the retry journey available without starting every demo in error.
     if id == "general" && value().as_deref() == Some("failures") {
         posts.push(Post {
@@ -1862,20 +1874,24 @@ pub fn saved() -> Vec<ListedPost> {
 
 /// Posts that mention the user, newest first.
 pub fn mentions() -> Vec<ListedPost> {
-    let mut lena = listed("design", "p4");
-    if let Some(item) = lena.as_mut() {
-        item.post.id = "p4m".into();
-        item.post.time = hm("09:48");
-        item.post.day = "Today".into();
-        item.post.edited = false;
-        item.post.pinned = false;
-        item.post.mentions_me = true;
-        item.post.body =
-            "@arya the icon set is in; can you check the dark variants before I close #72?".into();
-    }
-    [lena, listed("general", "p6")]
+    // Jump needs the channel's actual post. The date filter compares
+    // timestamps with local midnight, even in the demo.
+    let now = crate::clock::now();
+    [listed("design", "p4m"), listed("general", "p6")]
         .into_iter()
         .flatten()
+        .map(|mut item| {
+            let minutes = item.post.time;
+            let at = now
+                .date()
+                .at((minutes / 60) as i8, (minutes % 60) as i8, 0, 0);
+            item.post.created_ms = at
+                .to_zoned(now.time_zone().clone())
+                .unwrap_or_else(|_| now.clone())
+                .timestamp()
+                .as_millisecond();
+            item
+        })
         .collect()
 }
 
@@ -2682,7 +2698,23 @@ mod tests {
             }
         }
         assert!(!saved().is_empty());
-        assert!(!mentions().is_empty());
+        let today = crate::clock::now()
+            .start_of_day()
+            .unwrap()
+            .timestamp()
+            .as_millisecond();
+        let mentions = mentions();
+        assert_eq!(mentions.len(), 2);
+        for item in mentions {
+            assert!(
+                channel(&item.channel_id)
+                    .unwrap()
+                    .posts
+                    .iter()
+                    .any(|post| post.id == item.post.id && post.mentions_me)
+            );
+            assert!(item.post.created_ms >= today);
+        }
         assert!(!profiles().is_empty());
         assert!(!drafts().drafts.is_empty());
         assert!(!threads().threads.is_empty());
