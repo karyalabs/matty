@@ -121,6 +121,7 @@ for (const entry of guide) {
 // Only the landing page and rendered guides belong in the public sitemap.
 const urls = ["https://karyalabs.dev/matty/", ...guide.map(canonical)];
 await writeFile(join(dist, "sitemap.xml"), `<?xml version="1.0" encoding="UTF-8"?>
+<?xml-stylesheet type="text/css" href="/matty/sitemap.css"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
 ${urls.map((url) => `  <url><loc>${url}</loc></url>`).join("\n")}
 </urlset>
