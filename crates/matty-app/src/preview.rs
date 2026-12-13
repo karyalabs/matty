@@ -550,7 +550,8 @@ fn repeat(posts: &[Post], count: usize) -> Vec<Post> {
 }
 
 /// An interactive message's buttons and menu, one of each state (#211):
-/// Approve waits for the server, Reject is turned off, Re-run is ready,
+/// Approve waits only in `MATTY_PREVIEW=activity` so the default demo
+/// can idle without animating a spinner. Reject is turned off, Re-run is ready,
 /// Promote has the integration's colour, and the region menu starts on its
 /// default.
 fn preview_actions() -> Vec<crate::interactive::ActionCard> {
@@ -566,7 +567,7 @@ fn preview_actions() -> Vec<crate::interactive::ActionCard> {
     };
     vec![
         ActionCard {
-            pending: true,
+            pending: show_activity(),
             ..button("approve", "Deploy", "primary")
         },
         ActionCard {
