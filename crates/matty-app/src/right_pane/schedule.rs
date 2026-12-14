@@ -54,6 +54,7 @@ impl RightPaneView {
         crate::scheduled::composer_button(
             "right-pane.schedule",
             self.draft_len > 0 && self.tray.gate(true) == SendGate::Now,
+            false,
             move |at, window, cx| {
                 let pick = view.clone();
                 let items = crate::scheduled::menu_items(
@@ -69,8 +70,61 @@ impl RightPaneView {
                     None,
                     cx,
                 );
-                view.update(cx, |this, cx| this.open_menu(items, at, window, cx))
-                    .ok();
+                view.update(cx, |this, cx| {
+                    let mut items = items;
+                    items.push(crate::ui::menu::MenuItem::separator());
+                    items.push(crate::ui::menu::MenuItem::submenu(
+                        "right-pane.send-remind",
+                        crate::t!("nudge-send-and-remind"),
+                        this.send_and_remind_items(false, cx),
+                    ));
+                    this.open_menu(items, at, window, cx)
+                })
+                .ok();
+            },
+            cx,
+        )
+    }
+
+    /// The reply box's saved replies button, as the channel composer's.
+    pub(super) fn saved_replies_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let view = cx.entity().downgrade();
+        crate::saved_replies::composer_button(
+            "right-pane.saved-replies",
+            move |at, window, cx| {
+                view.update(cx, |this, cx| {
+                    let draft = this.composer.read(cx).value(cx);
+                    let composer = this.composer.downgrade();
+                    let editor = this.reply_editor.downgrade();
+                    let place = match this.content.as_ref() {
+                        Some(RightPaneContent::Thread(thread)) => crate::saved_replies::Place {
+                            channel: thread.channel_id.to_string(),
+                            channel_name: thread.channel_name.to_string(),
+                            person: (!thread.root.mine).then(|| thread.root.author.to_string()),
+                        },
+                        _ => Default::default(),
+                    };
+                    let items = crate::saved_replies::menu_items(
+                        &draft,
+                        &place,
+                        move |text, window, cx| {
+                            composer
+                                .update(cx, |composer, cx| {
+                                    composer.insert(&text, window, cx);
+                                    composer.focus(window, cx);
+                                })
+                                .ok();
+                        },
+                        move |slot, window, cx| {
+                            editor
+                                .update(cx, |editor, cx| editor.open(slot, window, cx))
+                                .ok();
+                        },
+                        cx,
+                    );
+                    this.open_menu(items, at, window, cx);
+                })
+                .ok();
             },
             cx,
         )

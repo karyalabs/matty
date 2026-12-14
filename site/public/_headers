@@ -9,3 +9,8 @@
   Cache-Control: public, max-age=86400
 /matty/sw.js
   Cache-Control: no-cache
+
+# Let the browser format the XML tree. The sitemap needs no scripts or external resources.
+/matty/sitemap.xml
+  ! Content-Security-Policy
+  Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'

@@ -320,3 +320,7 @@ integrations-validating = Asking the token service…
 integrations-validated = The token service gave a token.
 integrations-validate-failed = The token service didn't give a token. Check the details.
 integrations-audiences-hint = Calls to these URLs use the connection's token. Separate URLs with spaces.
+teams-mute = Mute for me
+teams-unmute = Unmute for me
+teams-muted = { $team } is muted for you. Only mentions notify, and it shows no unread mark.
+teams-unmuted = { $team } is unmuted.

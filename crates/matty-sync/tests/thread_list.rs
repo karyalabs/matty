@@ -198,3 +198,57 @@ async fn the_thread_list_pages_until_a_short_page() {
     });
     tokio::time::sleep(std::time::Duration::from_millis(200)).await;
 }
+
+// #1917: a root can change without a separate thread_updated event.
+#[tokio::test(flavor = "multi_thread")]
+async fn editing_then_deleting_a_root_updates_the_open_thread_list() {
+    use matty_api::models::Post;
+    use matty_api::ws::WsEvent;
+
+    let server = common::server_with_config(json!({"CollapsedThreads":"always_on"})).await;
+    let mut root = Post {
+        id: "root".into(),
+        channel_id: "c1".into(),
+        message: "Plan?".into(),
+        ..Post::default()
+    };
+    common::get(
+        "users/me/teams/t1/threads",
+        json!({
+            "threads": [{"id": "root", "post": root, "unread_replies": 1, "unread_mentions": 1}],
+            "total": 1
+        }),
+    )
+    .mount(&server)
+    .await;
+    let (sync, changes) = connected(&server).await;
+    sync.send(Command::OpenThreadList {
+        team_id: "t1".into(),
+    });
+    let list = || next(&changes, |c| matches!(c, ChangeSet::ThreadList { .. }));
+    next(
+        &changes,
+        |c| matches!(c, ChangeSet::ThreadList { threads, .. } if threads.len() == 1),
+    )
+    .await;
+
+    root.message = "New plan".into();
+    sync.send(Command::Event(Box::new(WsEvent::PostEdited(Box::new(
+        root.clone(),
+    )))));
+    assert!(
+        matches!(list().await, ChangeSet::ThreadList { roots, .. } if roots[0].message == "New plan")
+    );
+
+    root.delete_at = 20;
+    sync.send(Command::Event(Box::new(WsEvent::PostDeleted(Box::new(
+        root,
+    )))));
+    let badges = next(&changes, |c| matches!(c, ChangeSet::Unreads { .. })).await;
+    assert!(
+        matches!(badges, ChangeSet::Unreads { teams } if teams[0].mentions == 0 && !teams[0].has_unreads)
+    );
+    assert!(
+        matches!(list().await, ChangeSet::ThreadList { threads, roots, .. } if threads.is_empty() && roots.is_empty())
+    );
+}

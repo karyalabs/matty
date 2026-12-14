@@ -409,6 +409,53 @@ async fn sends_in_a_channel_go_one_at_a_time_in_order() {
     assert_eq!(bodies, ["hello", "second"]);
 }
 
+/// Undo send (#1489): a held post waits, can be taken back, and goes on
+/// its own once the hold ends.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_held_send_waits_and_can_be_taken_back() {
+    let server = server().await;
+    Mock::given(method("POST"))
+        .and(path("/api/v4/posts"))
+        .respond_with(created())
+        .mount(&server)
+        .await;
+    let (sync, changes) = connected(&server).await;
+    sync.send(Command::HoldPost {
+        pending_post_id: "me:1".into(),
+        seconds: 1,
+    });
+    sync.send(send());
+    next(&changes, |c| window(c) == ["me:1"]).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(post_requests(&server).await, 0);
+    // Taken back: it never goes.
+    sync.send(Command::Discard {
+        pending_post_id: "me:1".into(),
+    });
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+    assert_eq!(post_requests(&server).await, 0);
+    // Held and left alone: it goes once the hold ends.
+    sync.send(Command::HoldPost {
+        pending_post_id: "me:2".into(),
+        seconds: 1,
+    });
+    sync.send(Command::SendPost {
+        pending_post_id: "me:2".into(),
+        channel_id: "c1".into(),
+        root_id: String::new(),
+        message: "second".into(),
+        file_ids: Vec::new(),
+        local_files: Vec::new(),
+        props: Default::default(),
+        kind: String::new(),
+        priority: None,
+    });
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(post_requests(&server).await, 0);
+    next(&changes, |c| window(c) == ["server1"]).await;
+    assert_eq!(post_requests(&server).await, 1);
+}
+
 async fn post_requests(server: &wiremock::MockServer) -> usize {
     server
         .received_requests()

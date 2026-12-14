@@ -29,20 +29,17 @@ browse-join-channel = Join { $channel }
 browse-no-match = No channels match “{ $query }”
 
 new-message-title = New message
-new-message-description = Pick someone to message, or tick up to 7 people for a group message.
+new-message-description = Pick one person or check up to 7 for a group.
 new-message-person = Message { $name }
 new-message-add-to-group = Add { $name } to the group
-new-message-group-hint = Tick people to start a group message.
 new-message-group-room = { $count } more can join.
 new-message-group-full = The group is full.
 new-message-go = { $count ->
-        [0] Go
         [one] Message 1 person
        *[other] Message { $count } people
     }
 
 create-channel-title = Create channel
-create-channel-description = Channels are where the team talks about one thing.
 create-channel-name = Name
 create-channel-name-hint = The channel's URL follows the name.
 create-channel-url-needed = Give it a URL of letters or numbers.
@@ -50,11 +47,14 @@ create-channel-url = URL: { $url }
 create-channel-url-edit = Edit
 create-channel-purpose = Purpose
 create-channel-purpose-placeholder = What is this channel for?
-create-channel-purpose-hint = Optional. Shown in Browse channels and the empty state.
+create-channel-purpose-hint = Optional. Appears in Browse channels.
 create-channel-visibility = Visibility
-create-channel-public = Public: anyone in the team can find and join it
-create-channel-private = Private: only people you add can see it
+create-channel-public-label = Public
+create-channel-private-label = Private
+create-channel-public = Anyone in the team can find and join this channel.
+create-channel-private = Only people you add can see this channel.
 create-channel-create = Create
+create-channel-like = Purpose, header, visibility and sidebar category come from { $channel }. Members are not copied.
 
 add-members-title = Add members
 add-members-already-in = Already in channel
@@ -66,6 +66,15 @@ add-members-everyone-here = Everyone on the team is already here
 add-members-description-synced = #{ $channel } follows its linked groups, so only their members can join.
 add-members-everyone-in-groups = Everyone in the linked groups is already here
 add-members-invite-to-team = Invite them to the team
+add-members-list-select = { $count ->
+    [0] Nobody listed can be added
+    [one] Select the 1 person listed
+   *[other] Select the { $count } people listed
+}
+add-members-list-missing = { $count ->
+    [one] Not found: { $names }
+   *[other] Not found ({ $count }): { $names }
+}
 invite-title = Invite people to { $team }
 invite-description = They join { $team } and can find its public channels.
 invite-everyone-here = Everyone on the server is already on this team
@@ -108,6 +117,11 @@ browse-filter-public = Public
 browse-filter-private = Private
 browse-filter-archived = Archived
 browse-hide-joined = Hide joined channels
+browse-sort = Sort channels
+browse-sort-name = A to Z
+browse-sort-members = Most members
+browse-sort-newest = Newest
+browse-sort-active = Latest activity
 browse-joined = Joined
 browse-all-joined = You're in every channel here.
 browse-none = No channels here.
@@ -124,3 +138,28 @@ invite-not-sent = { $count ->
 invite-partly-sent = { $sent } sent, { $count } not sent
 # Someone the server turned down whose name Matty doesn't know.
 invite-someone = Someone
+browse-filter-stale = Not opened lately
+browse-description-stale = { $count ->
+    [one] One channel you're in has not been opened in 60 days. Tick the ones to leave or mute.
+   *[other] { $count } channels you're in have not been opened in 60 days. Tick the ones to leave or mute.
+}
+browse-last-opened = Last opened { $date }
+browse-never-opened = Never opened
+browse-tick-channel = Select { $channel }
+browse-muted = Muted
+browse-selected = { $count ->
+    [0] None selected
+    [one] One selected
+   *[other] { $count } selected
+}
+browse-mute = Mute
+browse-leave = Leave
+browse-cancel = Cancel
+browse-leave-confirm = { $count ->
+    [one] Leave this channel? It goes from your sidebar.
+   *[other] Leave these { $count } channels? They go from your sidebar.
+}{ $private ->
+    [0] {""}
+    [one] {" "}A private channel needs an invite to rejoin.
+   *[other] {" "}{ $private } private channels need an invite to rejoin.
+}

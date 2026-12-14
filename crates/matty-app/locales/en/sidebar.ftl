@@ -13,6 +13,8 @@ sidebar-mark-read = Mark as read
 sidebar-mark-unread = Mark as unread
 sidebar-mark-category-read = Mark category as read
 sidebar-mute-category = Mute category
+sidebar-copy-channel-list = Copy channel list
+sidebar-search-category = Search in this category
 sidebar-unmute-category = Unmute category
 sidebar-favorite-remove = Remove from favorites
 sidebar-favorite-add = Add to favorites
@@ -23,6 +25,8 @@ sidebar-mute-channel = Mute channel
 sidebar-open-split = Open in split view
 sidebar-open-window = Open in new window
 sidebar-copy-link = Copy link
+sidebar-rename-for-me = Rename for me…
+sidebar-copy-id = Copy channel ID
 sidebar-add-members = Add members
 sidebar-close-conversation = Close conversation
 sidebar-leave-channel = Leave channel
@@ -34,6 +38,8 @@ sidebar-move-to = Move to
 sidebar-picked = { $count } selected
 sidebar-rename-category = Rename category
 sidebar-category-up = Move category up
+sidebar-collapse-all = Collapse all categories
+sidebar-expand-all = Expand all categories
 sidebar-category-down = Move category down
 sidebar-delete-category = Delete category
 sidebar-sort = Sort
@@ -54,10 +60,12 @@ sidebar-caught-up-hint = Nothing unread. Turn the filter off to see every channe
 sidebar-channel-options = Channel options
 sidebar-categories = Categories
 # The jump row: a field look-alike that opens the quick switcher.
-sidebar-jump = Jump to…
+sidebar-jump = Jump…
 sidebar-jump-label = Jump to a channel or person, or search messages, { $keys }
 # The rows above the tree.
 sidebar-unreads = Unreads
+sidebar-important = Mentions and messages
+taskbar-unread-messages = Unread messages
 sidebar-mentions = Mentions
 sidebar-saved = Saved
 # Section headers: the count a collapsed section shows, and its buttons.
@@ -94,3 +102,26 @@ mark-all-read-title = Mark all messages as read?
 mark-all-read-detail = { $shortcut } marks every message in this team's channels, direct messages and threads as read. Are you sure?
 mark-all-read-quiet = Don't ask me again
 mark-all-read-confirm = Mark all read
+sidebar-close-read = Close read conversations ({ $count })
+close-read-title = Close { $count ->
+    [one] 1 read conversation
+   *[other] { $count } read conversations
+}?
+close-read-detail = They leave the sidebar. Each comes back when someone writes, or from New message.
+close-read-confirm = Close
+sidebar-tag = Color tag
+sidebar-tag-none = No color
+sidebar-hide-row = Hide until I'm mentioned
+sidebar-hide-row-until-new = Hide until something new
+sidebar-show-row = Show in sidebar
+sidebar-tag-tip = Tagged { $color }
+sidebar-tag-red = Red
+sidebar-tag-orange = Orange
+sidebar-tag-yellow = Yellow
+sidebar-tag-green = Green
+sidebar-tag-blue = Blue
+sidebar-tag-purple = Purple
+# Last activity at a row's end: as short as possible.
+sidebar-ago-now = now
+sidebar-ago-minutes = { $count }m
+sidebar-ago-hours = { $count }h

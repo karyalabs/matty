@@ -905,6 +905,18 @@ impl NotifyDefaults {
 
 pub struct NotificationsView {
     channel: SharedString,
+    channel_id: SharedString,
+    /// The user's keywords don't notify here (#1672): kept on this
+    /// computer, not with the server's preferences.
+    keywords_ignored: bool,
+    /// At most one notification in a while (#1711), device-local.
+    spaced: bool,
+    /// What notifies here still does during Do not disturb (#1767),
+    /// synced as the people who get through are.
+    through_dnd: bool,
+    /// Words that notify here only (#1769), made when the dialog first
+    /// opens.
+    words: Option<Entity<InputState>>,
     muted: bool,
     prefs: ChannelNotifications,
     /// Mobile follows the desktop choices, as Mattermost's "Use the same
@@ -927,6 +939,11 @@ impl NotificationsView {
     pub fn new() -> Self {
         Self {
             channel: SharedString::default(),
+            channel_id: SharedString::default(),
+            keywords_ignored: false,
+            spaced: false,
+            through_dnd: false,
+            words: None,
             muted: false,
             prefs: ChannelNotifications::default(),
             mobile_same: true,
@@ -942,12 +959,43 @@ impl NotificationsView {
     pub fn open(
         &mut self,
         channel: SharedString,
+        channel_id: SharedString,
         muted: bool,
         prefs: ChannelNotifications,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.keywords_ignored = crate::settings::SettingsStore::global(cx)
+            .read(cx)
+            .get()
+            .keywords_ignored
+            .iter()
+            .any(|id| *id == *channel_id);
+        self.spaced = crate::settings::SettingsStore::global(cx)
+            .read(cx)
+            .get()
+            .notify_spaced
+            .iter()
+            .any(|id| *id == *channel_id);
+        self.through_dnd = crate::dnd_allow::allowed(&channel_id, cx);
+        let words = crate::settings::SettingsStore::global(cx)
+            .read(cx)
+            .get()
+            .channel_words(&channel_id)
+            .join(", ");
+        let field = self
+            .words
+            .get_or_insert_with(|| {
+                cx.new(|cx| {
+                    let mut input = InputState::new(window, cx);
+                    input.set_placeholder(t!("channel-notifications-words-hint"), window, cx);
+                    input
+                })
+            })
+            .clone();
+        field.update(cx, |input, cx| input.set_value(words, window, cx));
         self.channel = channel;
+        self.channel_id = channel_id;
         self.muted = muted;
         self.prefs = prefs;
         self.mobile_same = Self::mobile_matches(prefs);
@@ -1036,6 +1084,27 @@ impl NotificationsView {
 
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.handle.close(window, cx);
+        let (channel_id, ignore, spaced) =
+            (self.channel_id.clone(), self.keywords_ignored, self.spaced);
+        if !channel_id.is_empty() {
+            crate::settings::SettingsStore::global(cx).update(cx, |store, cx| {
+                store.update(cx, |settings| {
+                    settings.ignore_keywords(&channel_id, ignore);
+                    settings.space_notifications(&channel_id, spaced);
+                })
+            });
+            if let Some(field) = &self.words {
+                let typed = field.read(cx).value().to_string();
+                crate::settings::SettingsStore::global(cx).update(cx, |store, cx| {
+                    store.update(cx, |settings| {
+                        settings.set_channel_words(&channel_id, &typed)
+                    })
+                });
+            }
+            if self.through_dnd != crate::dnd_allow::allowed(&channel_id, cx) {
+                crate::dnd_allow::set(&channel_id, self.through_dnd, cx);
+            }
+        }
         cx.emit(NotificationsEvent::Save {
             muted: self.muted,
             notifications: self.saved_prefs(),
@@ -1294,6 +1363,61 @@ impl Render for NotificationsView {
                         |this, next| this.prefs.ignore_channel_mentions = next,
                         cx,
                     ))
+                    .child(self.switch_row(
+                        "channel.notifications.ignore-keywords",
+                        t!("channel-notifications-ignore-keywords"),
+                        t!("channel-notifications-ignore-keywords-detail"),
+                        self.keywords_ignored,
+                        muted,
+                        |this, next| this.keywords_ignored = next,
+                        cx,
+                    ))
+                    .children(self.words.clone().map(|field| {
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(theme.space(1.))
+                            .child(
+                                div()
+                                    .type_style(style::UI, &theme)
+                                    .text_color(theme.colors.foreground)
+                                    .child(t!("channel-notifications-words")),
+                            )
+                            .child(
+                                div()
+                                    .type_style(style::META, &theme)
+                                    .text_color(theme.colors.muted_foreground)
+                                    .child(t!("channel-notifications-words-detail")),
+                            )
+                            .child(
+                                Input::new(&field)
+                                    .disabled(muted)
+                                    .aria_label(t!("channel-notifications-words")),
+                            )
+                    }))
+                    .child(self.switch_row(
+                        "channel.notifications.spaced",
+                        t!("channel-notifications-spaced"),
+                        t!(
+                            "channel-notifications-spaced-detail",
+                            minutes = crate::main_window::NOTIFY_SPACING_MINUTES
+                        ),
+                        self.spaced,
+                        muted,
+                        |this, next| this.spaced = next,
+                        cx,
+                    ))
+                    .when(crate::dnd_allow::editable(cx), |body| {
+                        body.child(self.switch_row(
+                            "channel.notifications.through-dnd",
+                            t!("channel-notifications-through-dnd"),
+                            t!("channel-notifications-through-dnd-detail"),
+                            self.through_dnd,
+                            muted,
+                            |this, next| this.through_dnd = next,
+                            cx,
+                        ))
+                    })
                     .child(self.switch_row(
                         "channel.notifications.mentions-only",
                         t!("channel-notifications-mentions-only"),

@@ -6,9 +6,9 @@ resolver = "3"
 [workspace.package]
 # The version of the next or current release, pre-release suffix included;
 # a release PR bumps it (docs/releasing.md).
-version = "0.1.0-beta.35"
+version = "0.1.1-alpha.1"
 edition = "2024"
-rust-version = "1.98"
+rust-version = "1.100"
 license = "MIT"
 repository = "https://github.com/karyalabs/matty"
 publish = false
@@ -16,12 +16,12 @@ publish = false
 # Every shared dependency version lives here. Upstream UI pins are exact and
 # move together; see docs/PINS.md before changing any of them.
 [workspace.dependencies]
-gpuicn = "=0.13.25"
-gpui-kit = { version = "=0.10.0", default-features = false, features = ["component"] }
+gpuicn = "=0.14.2"
+gpui-kit = { version = "=0.13.0", default-features = false, features = ["gpui-pre", "x11", "component"] }
 # Compiles matty.exe's icon and version resource (crates/matty/build.rs).
 embed-resource = "=3.0.12"
-gpui_platform = { package = "gpui-pre-platform", version = "=0.3.12", features = ["font-kit"] }
-gpui-icons = "=0.7.0"
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.16", features = ["font-kit"] }
+gpui-icons = "=0.10.0"
 web-time = "1.1"
 fluent-bundle = "0.16"
 unic-langid = "0.9"
@@ -91,10 +91,10 @@ matty-spell = { path = "crates/matty-spell" }
 # Only the crates the fork changes are listed; the rest stay on crates.io. A
 # gpui-pre pin bump also moves this branch; see docs/PINS.md.
 [patch.crates-io]
-gpui-pre = { git = "https://github.com/karyalabs/zed", branch = "crates/gpui-pre-0.3.12-perf" }
-gpui-pre-apple = { git = "https://github.com/karyalabs/zed", branch = "crates/gpui-pre-0.3.12-perf" }
-gpui-pre-macos = { git = "https://github.com/karyalabs/zed", branch = "crates/gpui-pre-0.3.12-perf" }
-gpui-pre-wgpu = { git = "https://github.com/karyalabs/zed", branch = "crates/gpui-pre-0.3.12-perf" }
+gpui-pre = { git = "https://github.com/karyalabs/zed", branch = "crates/gpui-pre-0.3.16-perf" }
+gpui-pre-apple = { git = "https://github.com/karyalabs/zed", branch = "crates/gpui-pre-0.3.16-perf" }
+gpui-pre-macos = { git = "https://github.com/karyalabs/zed", branch = "crates/gpui-pre-0.3.16-perf" }
+gpui-pre-wgpu = { git = "https://github.com/karyalabs/zed", branch = "crates/gpui-pre-0.3.16-perf" }
 
 [workspace.lints.rust]
 missing_docs = "warn"
@@ -108,6 +108,11 @@ print_stdout = "deny"
 
 [profile.dev]
 debug = 1
+
+# Keep text shaping responsive when changing transcripts in a Linux dev build.
+[profile.dev.package]
+harfrust = { opt-level = 3 }
+cosmic-text = { opt-level = 3 }
 
 [profile.release]
 opt-level = "s"
@@ -151,3 +156,33 @@ taffy = { opt-level = "s" }
 harfrust = { opt-level = "s" }
 gpui-base = { opt-level = "s" }
 gpui-component = { opt-level = "s" }
+# Matty's own crates that no frame runs through (sync, the API client,
+# the store, Markdown parsing, spelling, notification rules, updates)
+# are built for size, keeping the download under Cloudflare's 25 MiB
+# file limit as features land (#1846).
+matty-sync = { opt-level = "z" }
+matty-api = { opt-level = "z" }
+matty-store = { opt-level = "z" }
+matty-markdown = { opt-level = "z" }
+matty-spell = { opt-level = "z" }
+matty-notify = { opt-level = "z" }
+matty-update = { opt-level = "z" }
+# Libraries those crates and the dialogs use, never in a frame: parsing
+# (Markdown, HTML, JSON, URLs, regular expressions, translations), dates,
+# diffs, HTTP and SVG drawing, whose pictures are cached.
+fluent-bundle = { opt-level = "z" }
+fluent-syntax = { opt-level = "z" }
+html5ever = { opt-level = "z" }
+markdown = { opt-level = "z" }
+pulldown-cmark = { opt-level = "z" }
+regex = { opt-level = "z" }
+regex-automata = { opt-level = "z" }
+regex-syntax = { opt-level = "z" }
+serde_json = { opt-level = "z" }
+similar = { opt-level = "z" }
+jiff = { opt-level = "z" }
+url = { opt-level = "z" }
+idna = { opt-level = "z" }
+reqwest = { opt-level = "z" }
+usvg = { opt-level = "z" }
+resvg = { opt-level = "z" }

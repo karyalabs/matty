@@ -169,6 +169,9 @@ pub struct Live {
     team_admins: HashMap<String, std::collections::HashSet<String>>,
     /// How people's names read (#156), from settings.
     names: crate::settings::NameFormat,
+    /// Words that notify in one channel only (#1769), highlighted in that
+    /// channel's messages and threads (#1770); from settings.
+    channel_words: Vec<(String, Vec<String>)>,
     /// Not connected: an open channel with no posts may just not be saved
     /// here yet (#163).
     offline: bool,
@@ -203,6 +206,9 @@ pub struct Live {
     typing: Vec<(String, Instant)>,
     /// Who is typing a reply in the open thread, and since when (#137).
     thread_typing: Vec<(String, Instant)>,
+    /// Who is typing a message in each channel, open or not, and since
+    /// when: the sidebar's rows show it.
+    channel_typing: HashMap<String, Vec<(String, Instant)>>,
     /// A channel sync made ready (joined, created, a new direct message)
     /// that the sidebar has yet to show.
     ready: Option<String>,
@@ -291,6 +297,9 @@ impl UploadJob {
     }
 }
 
+/// Who is typing in each channel, by name.
+pub type TypingByChannel = HashMap<SharedString, Vec<SharedString>>;
+
 /// How long a typing notice lasts without another.
 pub const TYPING_FOR: Duration = Duration::from_secs(5);
 
@@ -326,6 +335,35 @@ pub struct Details {
     pub apps: crate::apps::ChannelApps,
 }
 
+/// `posts` with `changed` in place of the post it edits, or without it
+/// once deleted; `None` when `posts` doesn't hold it. The listing's Follow
+/// state, which edits don't carry, stays.
+fn patched_posts(
+    posts: &[matty_api::models::Post],
+    changed: &matty_api::models::Post,
+) -> Option<Arc<[matty_api::models::Post]>> {
+    if !posts.iter().any(|post| post.id == changed.id) {
+        return None;
+    }
+    Some(
+        posts
+            .iter()
+            .filter_map(|post| {
+                if post.id != changed.id {
+                    Some(post.clone())
+                } else if changed.delete_at != 0 {
+                    None
+                } else {
+                    Some(matty_api::models::Post {
+                        is_following: post.is_following,
+                        ..changed.clone()
+                    })
+                }
+            })
+            .collect(),
+    )
+}
+
 /// How a batch of invites went, for the notice after Invite people.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct InviteReport {
@@ -349,9 +387,35 @@ pub type GroupsUpdate = (
     std::sync::Arc<[String]>,
 );
 
+/// A reaction to one of the user's posts, for the window to notify about.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReactionNotice {
+    /// Who reacted.
+    pub user_id: String,
+    /// Their name as the user shows names, if known.
+    pub name: Option<SharedString>,
+    /// The emoji, without colons.
+    pub emoji: String,
+    /// The post and where it is.
+    pub post_id: String,
+    pub channel_id: String,
+    pub root_id: String,
+    /// The post's text.
+    pub message: String,
+    /// The channel's name in the sidebar, if it is there.
+    pub channel_name: Option<SharedString>,
+    /// The channel is muted, desktop notifications are off for it or for
+    /// the account, or the user is out of office.
+    pub quiet: bool,
+    /// Collapsed reply threads are on: replies stay out of the channel.
+    pub collapsed_threads: bool,
+}
+
 /// What a change set means for the window.
 #[derive(Debug, Default, PartialEq)]
 pub struct Update {
+    /// The open channel's new name, after someone renamed it.
+    pub renamed: Option<SharedString>,
     /// The shown team's categories, to replace the sidebar's.
     pub categories: Option<Vec<Category>>,
     /// The shown team's display name, for the sidebar header.
@@ -396,6 +460,8 @@ pub struct Update {
     >,
     /// Someone else removed you from a channel: its id, its name and theirs.
     pub removed_from: Option<(SharedString, SharedString, SharedString)>,
+    /// A channel the user left from another device or session.
+    pub left_channel: Option<SharedString>,
     /// How a password change went: `Ok`, or the server's reason.
     pub password_changed: Option<Result<(), SharedString>>,
     /// How deactivating the account went: `Ok` (sign out now), or the
@@ -430,12 +496,18 @@ pub struct Update {
     pub typing: Option<Vec<SharedString>>,
     /// Who is typing a reply in the open thread now (#137).
     pub thread_typing: Option<Vec<SharedString>>,
+    /// Who is typing in each channel now, for the sidebar.
+    pub channel_typing: Option<TypingByChannel>,
     /// Messages waiting to send across every channel, failed ones left
     /// out, for the connection banner (#195).
     pub queued: Option<usize>,
     /// The user's own presence from the server, with when Do not disturb
     /// ends if the server said (#190).
     pub own_presence: Option<(Presence, Option<i64>)>,
+    /// People seen online in this change, for "Notify me when they're
+    /// online" (#1487). The minute's status poll repeats them, so an ask
+    /// held back by Do not disturb goes once it ends.
+    pub online: Vec<String>,
     /// A status the user set themselves is still on at sign-in.
     pub reset_status: Option<ResetStatus>,
     /// The user's own custom status and their recent ones, newest first,
@@ -468,6 +540,8 @@ pub struct Update {
     /// Someone else's post that just arrived, for the window to notify
     /// about if the policy says so (#141).
     pub arrived: Option<Arrival>,
+    /// Someone reacted to one of the user's posts (#1495).
+    pub reacted: Option<ReactionNotice>,
     /// The people in the open channel's posts, or its members once they
     /// loaded.
     pub profiles: Option<Vec<UserProfile>>,
@@ -484,6 +558,9 @@ pub struct Update {
     /// The teams the open group message may become a channel in, as
     /// (id, name).
     pub convert_teams: Option<Vec<(SharedString, SharedString)>>,
+    /// Jump to date's answer for the open channel: the post to go to, or
+    /// none when the days asked have no posts.
+    pub date_jump: Option<Option<SharedString>>,
     /// The files Channel files lists, when they came or changed (#208).
     pub channel_files: Option<Vec<crate::right_pane::FoundFile>>,
     /// The shown team's public channels, for Browse channels.
@@ -510,6 +587,10 @@ pub struct Update {
     /// The saved, pinned or mentions listing on screen, once loaded or
     /// changed.
     pub listing: Option<crate::right_pane::RightPaneContent>,
+    /// Every saved post's id, once that changed.
+    pub saved: Option<std::collections::HashSet<String>>,
+    /// The posts whose delete is held for Undo, once that changed (#1542).
+    pub deleting: Option<Arc<[String]>>,
     /// A file's full-size image, for the lightbox.
     pub full_image: Option<(SharedString, Arc<gpui_kit::Image>)>,
     /// A download's progress, where it was saved, or the failure, by file id.
@@ -561,7 +642,7 @@ pub struct Update {
 
 /// A post that just arrived, with the preferences that decide whether it
 /// notifies. Only the window knows what is on screen, so it decides.
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Arrival {
     pub me: String,
     pub event: matty_notify::Event,
@@ -572,6 +653,8 @@ pub struct Arrival {
     pub persistent: bool,
     /// The user is out of office: no notifications, as in Do not disturb.
     pub out_of_office: bool,
+    /// The channel's team; empty for direct and group messages.
+    pub team_id: String,
 }
 
 impl Arrival {
@@ -607,6 +690,7 @@ impl Arrival {
                     .props
                     .get("from_webhook")
                     .is_some_and(|value| value.as_str() == Some("true")),
+                from_bot: post.props.get("from_bot").is_some_and(truthy),
                 silent: post
                     .props
                     .get("silent_notification")
@@ -624,6 +708,7 @@ impl Arrival {
                 .as_ref()
                 .is_some_and(|priority| priority.is_urgent() && priority.persistent_notifications),
             out_of_office: false,
+            team_id: arrived.team_id.clone(),
         }
     }
 
@@ -636,6 +721,17 @@ impl Arrival {
             ..app
         };
         matty_notify::decide(&self.event, &self.user, &self.channel, &app)
+    }
+
+    /// Why it notifies or not, given what the window shows (#1875).
+    pub fn why(&self, app: matty_notify::AppState) -> matty_notify::Why {
+        let app = matty_notify::AppState {
+            me: self.me.clone(),
+            collapsed_threads: self.collapsed_threads,
+            dnd: app.dnd || self.out_of_office,
+            ..app
+        };
+        matty_notify::why(&self.event, &self.user, &self.channel, &app).0
     }
 }
 
@@ -1049,6 +1145,7 @@ impl Live {
                 guest_tags: true,
                 team_admins: HashMap::new(),
                 names: crate::settings::NameFormat::default(),
+                channel_words: Vec::new(),
                 offline: crate::offline(),
                 zone: crate::clock::zone(),
                 shown: None,
@@ -1063,6 +1160,7 @@ impl Live {
                 members: None,
                 typing: Vec::new(),
                 thread_typing: Vec::new(),
+                channel_typing: HashMap::new(),
                 ready: None,
                 search: None,
                 search_page: (0, false, false),
@@ -1105,6 +1203,25 @@ impl Live {
     /// Remembers a tray file so its progress reaches the tray.
     pub fn track_upload(&mut self, id: &str, job: UploadJob) {
         self.uploads.insert(id.to_owned(), job);
+    }
+
+    /// When the user last viewed `channel`, while it is unread: where an
+    /// undone "Mark as read" puts the unread line back (#1539).
+    pub fn unread_since(&self, channel: &str) -> Option<i64> {
+        self.sections
+            .values()
+            .flat_map(|sections| sections.iter())
+            .flat_map(|section| &section.channels)
+            .find(|candidate| candidate.id == channel)
+            .filter(|candidate| candidate.unreads.is_unread() && candidate.last_viewed_at > 0)
+            .map(|candidate| candidate.last_viewed_at)
+    }
+
+    /// The server's longest post, or Mattermost's default until its
+    /// config arrives.
+    pub fn max_post_size(&self) -> usize {
+        self.max_post_size
+            .unwrap_or(crate::channel::DEFAULT_MAX_POST_SIZE)
     }
 
     /// Whether sync is offline, so a new tray file waits on this computer
@@ -1429,9 +1546,10 @@ impl Live {
 
     fn channel_model(&self) -> Option<ChannelModel> {
         let row = self.open.as_ref()?;
+        let keys = self.keys_in(&row.id);
         let viewer = crate::transcript::Viewer {
             user_id: &self.me.0,
-            keys: &self.prefs.keys,
+            keys: &keys,
             saved: &self.saved,
             zone: &self.zone,
             now: jiff::Timestamp::now(),
@@ -1480,6 +1598,7 @@ impl Live {
         }
         model.profiles = self.profiles();
         model.admins = self.admins();
+        model.members_loaded = self.members.is_some();
         model.offline = self.offline;
         model.archived = self.channel.as_ref().map_or_else(
             || self.archived.contains_key(row.id.as_ref()),
@@ -1524,13 +1643,16 @@ impl Live {
     }
 
     /// The name a file was posted with, when its post is in the open
-    /// channel or the search results.
+    /// channel, the open thread or the search results.
     pub fn file_name(&self, file_id: &str) -> Option<String> {
         let searched = self.search.as_ref().and_then(|(_, posts)| posts.as_deref());
+        // A reply's files are in the open thread, not the channel (#1823).
+        let thread = self.thread.as_ref().and_then(|(_, posts)| posts.as_deref());
         self.posts
             .as_deref()
             .into_iter()
             .chain(searched)
+            .chain(thread)
             .flatten()
             .flat_map(|post| &post.metadata.files)
             .chain(self.search_files.iter())
@@ -2098,6 +2220,25 @@ impl Live {
         self.names_of(&self.thread_typing)
     }
 
+    /// Who is typing in each channel, by name.
+    fn channel_typing_names(&self) -> TypingByChannel {
+        self.channel_typing
+            .iter()
+            .map(|(channel, typing)| (channel.clone().into(), self.names_of(typing)))
+            .collect()
+    }
+
+    /// `user_id` started or kept typing in `channel_id`.
+    fn note_typing(&mut self, channel_id: &str, user_id: &str, update: &mut Update) {
+        let typing = self
+            .channel_typing
+            .entry(channel_id.to_string())
+            .or_default();
+        typing.retain(|(id, _)| id != user_id);
+        typing.push((user_id.to_string(), Instant::now()));
+        update.channel_typing = Some(self.channel_typing_names());
+    }
+
     fn names_of(&self, typing: &[(String, Instant)]) -> Vec<SharedString> {
         typing
             .iter()
@@ -2231,15 +2372,26 @@ impl Live {
     pub fn expire_typing(
         &mut self,
         now: Instant,
-    ) -> (Option<Vec<SharedString>>, Option<Vec<SharedString>>) {
+    ) -> (
+        Option<Vec<SharedString>>,
+        Option<Vec<SharedString>>,
+        Option<TypingByChannel>,
+    ) {
         let fresh =
             |(_, since): &(String, Instant)| now.saturating_duration_since(*since) < TYPING_FOR;
         let (channel, thread) = (self.typing.len(), self.thread_typing.len());
         self.typing.retain(fresh);
         self.thread_typing.retain(fresh);
+        let elsewhere: usize = self.channel_typing.values().map(Vec::len).sum();
+        for typing in self.channel_typing.values_mut() {
+            typing.retain(fresh);
+        }
+        self.channel_typing.retain(|_, typing| !typing.is_empty());
+        let left: usize = self.channel_typing.values().map(Vec::len).sum();
         (
             (self.typing.len() != channel).then(|| self.typing_names()),
             (self.thread_typing.len() != thread).then(|| self.thread_typing_names()),
+            (left != elsewhere).then(|| self.channel_typing_names()),
         )
     }
 
@@ -2514,6 +2666,7 @@ impl Live {
             .map(|post| crate::right_pane::ListedPost {
                 channel_id: post.channel_id.clone().into(),
                 channel_name: self.listed_place(post),
+                plain_name: self.channel_name(&post.channel_id).unwrap_or_default(),
                 post: crate::transcript::listed_with_replies(post, &self.users, &viewer),
             })
             .collect();
@@ -2531,6 +2684,7 @@ impl Live {
                     .into_iter()
                     .map(|listed| crate::right_pane::ListedPost {
                         channel_name: SharedString::default(),
+                        plain_name: SharedString::default(),
                         ..listed
                     })
                     .collect(),
@@ -2604,6 +2758,11 @@ impl Live {
         });
     }
 
+    /// Whether the user reads with collapsed reply threads.
+    pub fn threads_collapsed(&self) -> bool {
+        self.threads_on.unwrap_or(false)
+    }
+
     /// The right pane moved on from the thread.
     /// The channel of a post on screen: in the open thread, the channel or
     /// the listing.
@@ -2662,6 +2821,38 @@ impl Live {
             .map(|post| post.channel_id.clone())
     }
 
+    /// A loaded post's text and files as the server last sent them, for
+    /// Undo after an edit.
+    pub fn post_content(&self, post_id: &str) -> Option<(String, Vec<String>)> {
+        let thread = self.thread.as_ref().and_then(|(_, posts)| posts.as_deref());
+        let listing = self
+            .listing
+            .as_ref()
+            .and_then(|(_, posts)| posts.as_deref());
+        thread
+            .into_iter()
+            .chain(self.posts.as_deref())
+            .chain(listing)
+            .flat_map(|posts| posts.iter())
+            .find(|post| post.id == post_id)
+            .map(|post| (post.message.clone(), post.file_ids.clone()))
+    }
+
+    /// Whether a loaded post is the user's own.
+    pub fn post_is_mine(&self, post_id: &str) -> bool {
+        let thread = self.thread.as_ref().and_then(|(_, posts)| posts.as_deref());
+        let listing = self
+            .listing
+            .as_ref()
+            .and_then(|(_, posts)| posts.as_deref());
+        thread
+            .into_iter()
+            .chain(self.posts.as_deref())
+            .chain(listing)
+            .flat_map(|posts| posts.iter())
+            .any(|post| post.id == post_id && post.user_id == self.me.0)
+    }
+
     pub fn close_thread(&mut self) {
         self.thread_typing.clear();
         if let Some((root_id, _)) = self.thread.take() {
@@ -2685,12 +2876,47 @@ impl Live {
 
     /// Names people in `names` from now on (#156): the views on screen
     /// come back renamed.
+    /// Takes the words that notify in one channel only, so that channel's
+    /// messages highlight them (#1770).
+    pub fn set_channel_words(&mut self, words: &[(String, Vec<String>)]) -> Update {
+        let mut update = Update::default();
+        if words == self.channel_words.as_slice() {
+            return update;
+        }
+        self.channel_words = words.to_vec();
+        if self.posts.is_some() {
+            update.channel = self.channel_update();
+        }
+        update.thread = self.thread_model();
+        update
+    }
+
+    /// The user's mention keys in `channel_id`: their own, with that
+    /// channel's words highlighted (#1770).
+    fn keys_in(&self, channel_id: &str) -> std::borrow::Cow<'_, matty_notify::MentionKeys> {
+        match self
+            .channel_words
+            .iter()
+            .find(|(channel, _)| channel == channel_id)
+        {
+            Some((_, words)) => {
+                let mut keys = self.prefs.keys.clone();
+                keys.highlight.extend(words.iter().cloned());
+                std::borrow::Cow::Owned(keys)
+            }
+            None => std::borrow::Cow::Borrowed(&self.prefs.keys),
+        }
+    }
+
     pub fn set_names(&mut self, names: crate::settings::NameFormat) -> Update {
         let mut update = Update::default();
         if names == self.names {
             return update;
         }
         self.names = names;
+        // A direct message's header takes the new format with its row.
+        update.categories = self.shown_categories();
+        self.follow_open_name(&mut update);
         if self.posts.is_some() {
             update.channel = self.channel_update();
             update.profiles = Some(self.profiles());
@@ -2700,7 +2926,6 @@ impl Live {
             update.threads = Some(self.threads_model());
         }
         update.search = self.search_model();
-        update.categories = self.shown_categories();
         update
     }
 
@@ -2810,6 +3035,37 @@ impl Live {
         }
     }
 
+    /// The people `root` @mentions by username who have not replied in
+    /// `replies`: not the author, not `@channel`-style or group mentions
+    /// (no such user), not bots or deactivated people.
+    fn waiting_on(
+        &self,
+        root: &matty_api::models::Post,
+        replies: &[matty_api::models::Post],
+    ) -> Vec<SharedString> {
+        // Code notifies nobody.
+        let text = matty_notify::mention::without_code(&root.message);
+        let mut waiting: Vec<SharedString> = Vec::new();
+        for name in mention_names(&text) {
+            let Some(user) = self.users.values().find(|user| user.username == name) else {
+                continue;
+            };
+            let answered = replies
+                .iter()
+                .any(|reply| reply.user_id == user.id && reply.delete_at == 0);
+            if user.id == root.user_id
+                || user.is_bot
+                || user.delete_at != 0
+                || answered
+                || waiting.iter().any(|known| known.as_ref() == user.username)
+            {
+                continue;
+            }
+            waiting.push(user.username.clone().into());
+        }
+        waiting
+    }
+
     /// The open thread as the pane shows it.
     fn thread_model(&mut self) -> Option<crate::right_pane::ThreadModel> {
         let (_, Some(posts)) = self.thread.as_ref()? else {
@@ -2817,9 +3073,10 @@ impl Live {
         };
         let posts = crate::interactive::with_thread_ephemeral(posts, self.interactive.ephemeral());
         let (root, replies) = posts.split_first()?;
+        let keys = self.keys_in(&root.channel_id);
         let viewer = crate::transcript::Viewer {
             user_id: &self.me.0,
-            keys: &self.prefs.keys,
+            keys: &keys,
             saved: &self.saved,
             zone: &self.zone,
             now: jiff::Timestamp::now(),
@@ -2843,7 +3100,12 @@ impl Live {
         };
         if gone {
             root_shown.author = "System".into();
-            root_shown.body = crate::t!("pane-root-gone");
+            // Deleted while the thread was open, rather than by a policy.
+            root_shown.body = if root.delete_at != 0 {
+                crate::t!("pane-root-deleted")
+            } else {
+                crate::t!("pane-root-gone")
+            };
         }
         let mut model = crate::right_pane::ThreadModel {
             channel_name: self.channel_name(&channel_id).unwrap_or_default(),
@@ -2874,11 +3136,27 @@ impl Live {
             reply_count: usize::try_from(root.reply_count).unwrap_or(0),
             older: self.thread_pages.0,
             failed_older: self.thread_pages.1,
+            waiting_on: if self.thread_pages.0 || root.user_id != self.me.0 {
+                Vec::new()
+            } else {
+                self.waiting_on(root, replies)
+            },
             no_reactions: self
                 .open
                 .as_ref()
                 .is_some_and(|row| row.id == root.channel_id)
                 && self.rights().no_reactions,
+            people: {
+                let mut seen = std::collections::HashSet::new();
+                replies
+                    .iter()
+                    .rev()
+                    .chain(std::iter::once(root))
+                    .filter(|post| post.user_id != self.me.0 && seen.insert(post.user_id.clone()))
+                    .filter_map(|post| self.users.get(&post.user_id))
+                    .map(|user| self.profile(user))
+                    .collect()
+            },
         };
         // Under the "New messages" line the first unread reply shows its
         // author again.
@@ -3064,23 +3342,59 @@ impl Live {
                     crate::right_pane::ListedPost {
                         channel_id: post.channel_id.clone().into(),
                         channel_name: self.listed_place(post),
+                        plain_name: self.channel_name(&post.channel_id).unwrap_or_default(),
                         post: listed,
                     }
                 })
                 .collect(),
+            muted: Default::default(),
+            channel_names: Default::default(),
+            channel_handles: Default::default(),
         };
         self.fill_listed(&mut model.results);
+        model.muted = model
+            .results
+            .iter()
+            .map(|item| item.channel_id.clone())
+            .filter(|channel_id| {
+                self.row_on_any_team(channel_id)
+                    .0
+                    .is_some_and(|row| row.muted)
+            })
+            .collect();
+        model.channel_names = model
+            .results
+            .iter()
+            .filter_map(|item| {
+                let name = self.channel_name(&item.channel_id)?;
+                Some((item.channel_id.clone(), name))
+            })
+            .collect();
+        model.channel_handles = model
+            .results
+            .iter()
+            .filter_map(|item| {
+                let channel = self.sidebar_channel_anywhere(&item.channel_id)?;
+                matches!(channel.kind.as_str(), "O" | "P")
+                    .then(|| (item.channel_id.clone(), channel.name.clone().into()))
+            })
+            .collect();
         Some(model)
     }
 
     /// A channel's name in any team's sidebar.
     fn channel_name(&self, channel_id: &str) -> Option<SharedString> {
+        self.sidebar_channel_anywhere(channel_id)
+            .map(|channel| self.sidebar_name(channel).into())
+    }
+
+    /// A channel as any team's sidebar holds it.
+    fn sidebar_channel_anywhere(&self, channel_id: &str) -> Option<&SidebarChannel> {
         self.sections
             .values()
             .flat_map(|sections| sections.iter())
             .flat_map(|section| section.channels.iter())
             .find(|channel| channel.id == channel_id)
-            .map(|channel| self.sidebar_name(channel).into())
     }
 
     /// Why `channel_id` takes no new posts, as the note that stands in for
@@ -3252,6 +3566,23 @@ impl Live {
             .locks(self.me_user().map_or("", |me| me.auth_service.as_str()))
     }
 
+    /// The ids of the people `text` @mentions by username, outside code:
+    /// not the user, bots or deactivated people.
+    pub fn mentioned_people(&self, text: &str) -> Vec<String> {
+        let text = matty_notify::mention::without_code(text);
+        mention_names(&text)
+            .iter()
+            .filter_map(|name| self.users.values().find(|user| &user.username == name))
+            .filter(|user| user.id != self.me.0 && !user.is_bot && user.delete_at == 0)
+            .map(|user| user.id.clone())
+            .collect()
+    }
+
+    /// A person sync knows, by id.
+    pub fn user(&self, id: &str) -> Option<&User> {
+        self.users.get(id)
+    }
+
     pub fn me_user(&self) -> Option<&User> {
         self.users.get(&self.me.0)
     }
@@ -3284,6 +3615,16 @@ impl Live {
             .values()
             .find(|user| user.username.eq_ignore_ascii_case(username))
             .map(|user| self.profile(user))
+    }
+
+    /// Someone's presence, once sync has it.
+    pub fn presence_of(&self, user_id: &str) -> Option<Presence> {
+        self.presence.get(user_id).copied()
+    }
+
+    /// The profile of someone sync has, by id.
+    pub fn profile_by_id(&self, user_id: &str) -> Option<UserProfile> {
+        self.users.get(user_id).map(|user| self.profile(user))
     }
 
     /// The profile for a user sync found.
@@ -3390,9 +3731,10 @@ impl Live {
 
     /// Follows "Load remote images" (#159). Switching to Always fetches
     /// the cards on screen; inline images fetch as they redraw.
-    pub fn set_ask_remote_images(&mut self, ask_first: bool) -> Update {
+    pub fn set_ask_remote_images(&mut self, ask_first: bool, sites: &[String]) -> Update {
         let mut update = Update::default();
-        if self.remote_images.set_ask_first(ask_first) && self.posts.is_some() {
+        let trusted = self.remote_images.set_trusted(sites);
+        if (self.remote_images.set_ask_first(ask_first) | trusted) && self.posts.is_some() {
             update.channel = self.channel_update();
         }
         update
@@ -3429,7 +3771,7 @@ impl Live {
     }
 
     pub fn is_typing(&self) -> bool {
-        !self.typing.is_empty() || !self.thread_typing.is_empty()
+        !self.typing.is_empty() || !self.thread_typing.is_empty() || !self.channel_typing.is_empty()
     }
 
     fn is_open(&self, channel_id: &str) -> bool {
@@ -3447,6 +3789,21 @@ impl Live {
             .into_iter()
             .flat_map(|category| category.rows)
             .find(|row| row.id.as_ref() == channel_id)
+    }
+
+    /// The sidebar row for `channel_id` on any team, the shown one first;
+    /// with whether the teams' sidebars have arrived, so a missing row
+    /// can be told from one not loaded yet.
+    pub fn row_on_any_team(&self, channel_id: &str) -> (Option<ChannelRow>, bool) {
+        let row = self.row(channel_id).or_else(|| {
+            self.sections.values().find_map(|sections| {
+                self.categories_showing(sections, Some(channel_id))
+                    .into_iter()
+                    .flat_map(|category| category.rows)
+                    .find(|row| row.id.as_ref() == channel_id)
+            })
+        });
+        (row, !self.sections.is_empty())
     }
 
     /// The row to open `channel_id` by: its sidebar row, or an archived
@@ -3483,6 +3840,29 @@ impl Live {
     }
 
     pub fn apply(&mut self, change: &ChangeSet) -> Update {
+        let mut update = self.apply_change(change);
+        self.follow_open_name(&mut update);
+        update
+    }
+
+    /// The open channel's sidebar row took a new name (a direct message's
+    /// person renamed themselves, say): its header follows.
+    fn follow_open_name(&mut self, update: &mut Update) {
+        let (Some(categories), Some(open)) = (&update.categories, self.open.as_mut()) else {
+            return;
+        };
+        if let Some(row) = categories
+            .iter()
+            .flat_map(|category| category.rows.iter())
+            .find(|row| row.id == open.id)
+            && row.name != open.name
+        {
+            open.name = row.name.clone();
+            update.renamed = Some(row.name.clone());
+        }
+    }
+
+    fn apply_change(&mut self, change: &ChangeSet) -> Update {
         let mut update = Update::default();
         if self.keep_early(change) {
             return update;
@@ -3531,6 +3911,9 @@ impl Live {
                     if before.unwrap_or(Presence::Offline) != now {
                         changed.insert(status.user_id.as_str());
                     }
+                    if now == Presence::Online {
+                        update.online.push(status.user_id.clone());
+                    }
                     if status.user_id == self.me.0 {
                         self.out_of_office = status.status == "ooo";
                         let end = (status.dnd_end_time > 0).then_some(status.dnd_end_time);
@@ -3572,9 +3955,28 @@ impl Live {
                     .filter(|channel| channel.delete_at != 0)
                     .map(|channel| (channel.id.clone(), archived_row(channel)))
                     .collect();
+                // When the user last opened each channel they are in, for
+                // "Not opened lately" (#1514).
+                let viewed: std::collections::HashMap<&str, (i64, bool)> = self
+                    .sections
+                    .values()
+                    .flat_map(|sections| sections.iter())
+                    .flat_map(|section| &section.channels)
+                    .map(|channel| (channel.id.as_str(), (channel.last_viewed_at, channel.muted)))
+                    .collect();
                 let mut rows: Vec<_> = channels
                     .iter()
                     .map(|channel| crate::directory::DirectoryChannel {
+                        // Never opened counts only for a channel that has
+                        // been around as long as "lately" lasts.
+                        last_viewed_at: viewed.get(channel.id.as_str()).map(|seen| seen.0).filter(
+                            |&seen| {
+                                seen > 0
+                                    || crate::channel::now_ms() - channel.create_at
+                                        >= crate::directory::STALE_AFTER_MS
+                            },
+                        ),
+                        muted: viewed.get(channel.id.as_str()).is_some_and(|seen| seen.1),
                         id: channel.id.clone().into(),
                         name: channel.display_name.clone().into(),
                         purpose: (!channel.purpose.trim().is_empty())
@@ -3587,6 +3989,8 @@ impl Live {
                         handle: channel.name.clone().into(),
                         archived: channel.delete_at != 0,
                         private: channel.kind == "P",
+                        created_at: channel.create_at,
+                        last_post_at: channel.last_post_at,
                     })
                     .collect();
                 rows.sort_by_key(|row| row.name.to_lowercase());
@@ -4004,10 +4408,21 @@ impl Live {
                     }
                 }
             }
+            ChangeSet::Deleting(ids) => update.deleting = Some(ids.clone()),
+            ChangeSet::PinCount { channel_id, delta } => {
+                if self.is_open(channel_id)
+                    && let Some(stats) = self.stats.as_mut()
+                {
+                    let stats = Arc::make_mut(stats);
+                    stats.pinnedpost_count = (stats.pinnedpost_count + delta).max(0);
+                    update.details = self.shown_details();
+                }
+            }
             ChangeSet::Saved(ids) => {
                 let saved: std::collections::HashSet<String> = ids.iter().cloned().collect();
                 if saved != self.saved {
                     self.saved = saved;
+                    update.saved = Some(self.saved.clone());
                     if self.posts.is_some() {
                         update.channel = self.channel_update();
                     }
@@ -4096,6 +4511,66 @@ impl Live {
                 offset,
                 page,
             } => update.gifs = Some((query.clone(), *offset, page.clone())),
+            ChangeSet::ReactionChanged { reaction, added } => {
+                let react = |post: &matty_api::models::Post| {
+                    let mut post = post.clone();
+                    let reactions = &mut post.metadata.reactions;
+                    let same = |other: &matty_api::models::Reaction| {
+                        other.user_id == reaction.user_id && other.emoji_name == reaction.emoji_name
+                    };
+                    reactions.retain(|other| !same(other));
+                    if *added {
+                        reactions.push((**reaction).clone());
+                    }
+                    post
+                };
+                let listed = self
+                    .listing
+                    .as_ref()
+                    .and_then(|(_, posts)| posts.as_deref())
+                    .and_then(|posts| posts.iter().find(|post| post.id == reaction.post_id))
+                    .or_else(|| {
+                        self.search
+                            .as_ref()
+                            .and_then(|(_, posts)| posts.as_deref())
+                            .and_then(|posts| posts.iter().find(|post| post.id == reaction.post_id))
+                    })
+                    .map(react);
+                if let Some(post) = listed {
+                    return self.apply_change(&ChangeSet::PostChanged(Arc::new(post)));
+                }
+            }
+            // Edited or deleted in any channel: a listing or search results
+            // showing it follow, not only the open channel's pins.
+            ChangeSet::PostChanged(post) => {
+                if let Some((listing, Some(listed))) = self.listing.as_mut()
+                    && !matches!(listing, matty_sync::Listing::EditHistory { .. })
+                    && let Some(patched) = patched_posts(listed, post)
+                {
+                    *listed = patched;
+                    update.listing = self.listing_content();
+                }
+                if let Some((_, Some(found))) = self.search.as_mut()
+                    && let Some(patched) = patched_posts(found, post)
+                {
+                    *found = patched;
+                    update.search = self.search_model();
+                }
+            }
+            // Marked unread, here or on another device: the open channel's
+            // "New messages" line moves to where it now starts.
+            ChangeSet::MarkedUnread {
+                channel_id,
+                last_viewed_at,
+            } if self.is_open(channel_id) && *last_viewed_at > 0 => {
+                self.unread_since = Some(*last_viewed_at);
+                if self.posts.is_some() {
+                    update.channel = self.channel_update();
+                }
+            }
+            ChangeSet::LeftChannel { channel_id } => {
+                update.left_channel = Some(channel_id.clone().into());
+            }
             ChangeSet::RemovedFromChannel {
                 channel_id,
                 name,
@@ -4337,6 +4812,15 @@ impl Live {
                     }
                     _ => false,
                 };
+                // Renamed while open: the header, the window title and the
+                // composer's placeholder follow, as the sidebar does.
+                if matches!(channel.kind.as_str(), "O" | "P")
+                    && let Some(open) = self.open.as_mut()
+                    && open.name.as_ref() != channel.display_name
+                {
+                    open.name = channel.display_name.clone().into();
+                    update.renamed = Some(open.name.clone());
+                }
                 if archive_changed || kind_changed {
                     // A posts patch would leave the composer and header as
                     // they were.
@@ -4451,6 +4935,13 @@ impl Live {
                     group_synced: team.group_constrained,
                 });
             }
+            ChangeSet::DateJump {
+                channel_id,
+                post_id,
+                ..
+            } if self.is_open(channel_id) => {
+                update.date_jump = Some(post_id.as_deref().map(SharedString::from));
+            }
             ChangeSet::CommonTeams {
                 channel_id,
                 team_ids,
@@ -4490,6 +4981,7 @@ impl Live {
                 self.typing.retain(|(id, _)| id != user_id);
                 self.typing.push((user_id.clone(), Instant::now()));
                 update.typing = Some(self.typing_names());
+                self.note_typing(channel_id, user_id, &mut update);
             }
             ChangeSet::Typing {
                 user_id, parent_id, ..
@@ -4503,6 +4995,13 @@ impl Live {
                 self.thread_typing.retain(|(id, _)| id != user_id);
                 self.thread_typing.push((user_id.clone(), Instant::now()));
                 update.thread_typing = Some(self.thread_typing_names());
+            }
+            ChangeSet::Typing {
+                user_id,
+                channel_id,
+                parent_id,
+            } if parent_id.is_empty() && *user_id != self.me.0 => {
+                self.note_typing(channel_id, user_id, &mut update);
             }
             ChangeSet::Outbox { channel_id, sends } => {
                 let waiting = sends
@@ -4543,6 +5042,18 @@ impl Live {
                         channel_id: channel_id.clone(),
                     }));
                 }
+                // Someone who just posted has stopped typing.
+                if let (Some(newest), Some(typing)) = (
+                    posts.last(),
+                    self.channel_typing.get_mut(channel_id.as_str()),
+                ) {
+                    let before = typing.len();
+                    typing.retain(|(id, _)| *id != newest.user_id);
+                    if typing.len() != before {
+                        self.channel_typing.retain(|_, typing| !typing.is_empty());
+                        update.channel_typing = Some(self.channel_typing_names());
+                    }
+                }
                 if self
                     .open
                     .as_ref()
@@ -4573,6 +5084,28 @@ impl Live {
                 arrival.out_of_office = self.out_of_office;
                 update.arrived = Some(arrival);
             }
+            ChangeSet::Reacted(reacted) => {
+                let prefs = matty_notify::ChannelPrefs::from_props(&reacted.channel_props);
+                let post = &reacted.post;
+                update.reacted = Some(ReactionNotice {
+                    user_id: reacted.reaction.user_id.clone(),
+                    name: self
+                        .profile_by_id(&reacted.reaction.user_id)
+                        .map(|profile| profile.display_name),
+                    emoji: reacted.reaction.emoji_name.clone(),
+                    post_id: post.id.clone(),
+                    channel_id: post.channel_id.clone(),
+                    root_id: post.root_id.clone(),
+                    message: post.message.clone(),
+                    channel_name: self.channel_name(&post.channel_id),
+                    quiet: prefs.muted
+                        || prefs.desktop == Some(matty_notify::Level::None)
+                        || (prefs.desktop.is_none()
+                            && self.prefs.desktop == matty_notify::Level::None)
+                        || self.out_of_office,
+                    collapsed_threads: self.threads_on.unwrap_or(false),
+                });
+            }
             ChangeSet::Me(user) => {
                 self.avatars.learn(&user.id, user.last_picture_update);
                 self.take_me(user, &mut update);
@@ -4593,6 +5126,18 @@ impl Live {
                 {
                     *shown = Some(posts.clone());
                     self.thread_pages = (*older, *failed);
+                    // Someone whose reply just landed has stopped typing,
+                    // as in the channel.
+                    let newest = posts
+                        .iter()
+                        .max_by_key(|post| post.create_at)
+                        .map(|post| post.user_id.as_str());
+                    let typing = self.thread_typing.len();
+                    self.thread_typing
+                        .retain(|(id, _)| Some(id.as_str()) != newest);
+                    if self.thread_typing.len() != typing {
+                        update.thread_typing = Some(self.thread_typing_names());
+                    }
                     update.thread = self.thread_model();
                 }
             }
@@ -5104,6 +5649,10 @@ impl Live {
                                 crate::profile::AuthorTag::shown(person, self.guest_tags)
                             });
                             row.deactivated = person.is_some_and(|person| person.delete_at != 0);
+                            row.position = person
+                                .map(|person| person.position.trim())
+                                .filter(|position| !position.is_empty())
+                                .map(|position| position.to_owned().into());
                         }
                         if let Some(person) = &channel.dm_user {
                             row = row.handle(person.username.clone());
@@ -5112,9 +5661,14 @@ impl Live {
                             row = row.handle(channel.name.clone());
                         }
                         row.shared = channel.shared;
+                        row.active_at = channel.active_at;
+                        row.purpose = Some(channel.purpose.trim())
+                            .filter(|purpose| !purpose.is_empty())
+                            .map(|purpose| purpose.to_owned().into());
                         if channel.unreads.messages > 0 {
                             row = row.unread();
                         }
+                        row.unread_count = usize::try_from(channel.unreads.messages).unwrap_or(0);
                         let mentions = usize::try_from(channel.unreads.mentions).unwrap_or(0);
                         row = row.mentions(mentions);
                         row.urgent = mentions > 0 && channel.unreads.urgent_mentions > 0;
@@ -5646,8 +6200,43 @@ fn archived_row(channel: &Channel) -> ChannelRow {
         .handle(channel.name.clone())
 }
 
+/// The usernames `text` @mentions, lowercase, in order: a username's
+/// letters, digits, `.`, `_` and `-`, so "@ada's" and "@ada/@grace" find
+/// their names, without a sentence's closing full stop.
+fn mention_names(text: &str) -> Vec<String> {
+    let mut names = Vec::new();
+    let mut rest = text;
+    while let Some(at) = rest.find('@') {
+        let after = &rest[at + 1..];
+        let end = after
+            .find(|c: char| !(c.is_alphanumeric() || matches!(c, '.' | '_' | '-')))
+            .unwrap_or(after.len());
+        let name = after[..end]
+            .trim_end_matches(['.', '_', '-'])
+            .to_lowercase();
+        // An email address's @ follows a letter: not a mention.
+        let starts_word = rest[..at]
+            .chars()
+            .next_back()
+            .is_none_or(|c| !c.is_alphanumeric());
+        if starts_word && !name.is_empty() && !names.contains(&name) {
+            names.push(name);
+        }
+        rest = &after[end..];
+    }
+    names
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn mention_names_finds_usernames_in_text() {
+        assert_eq!(
+            super::mention_names("@ada's draft, cc @grace.hopper/@ken-t. Mail a@b.c"),
+            ["ada", "grace.hopper", "ken-t"]
+        );
+    }
+
     use super::*;
 
     #[test]
@@ -5718,6 +6307,7 @@ mod tests {
             active_at: 0,
             last_viewed_at: 0,
             shared: false,
+            purpose: String::new(),
         }
     }
 
@@ -6297,6 +6887,37 @@ mod tests {
         assert_eq!(live.channel_name("dm").as_deref(), Some("ada"));
     }
 
+    #[test]
+    fn an_open_dm_takes_its_persons_new_name() {
+        let mut live = live();
+        live.apply(&ChangeSet::Unreads {
+            teams: Arc::from(vec![team("t1")]),
+        });
+        let dm = |nickname: &str| {
+            let mut dm = channel("dm", "D", 0, 0);
+            dm.dm_user = Some(User {
+                id: "dm-user".into(),
+                username: "ada".into(),
+                nickname: nickname.into(),
+                ..User::default()
+            });
+            ChangeSet::Sidebar {
+                team_id: "t1".into(),
+                sections: Arc::from(vec![section("c", vec![dm])]),
+            }
+        };
+        let update = live.apply(&dm("Countess"));
+        let row = update.categories.unwrap()[0].rows[0].clone();
+        live.open(row);
+        assert_eq!(live.apply(&dm("Countess")).renamed, None);
+        assert_eq!(
+            live.apply(&dm("Enchantress")).renamed,
+            Some("Enchantress".into())
+        );
+        let update = live.set_names(crate::settings::NameFormat::Username);
+        assert_eq!(update.renamed, Some("ada".into()));
+    }
+
     /// #1052: a profile carries when someone was last active only while
     /// they are not online, are not a bot and share it.
     #[test]
@@ -6746,6 +7367,7 @@ mod tests {
             channel_display_name: "Town Square".into(),
             sender_name: "@sam".into(),
             team_display_name: String::new(),
+            team_id: String::new(),
             mentioned: false,
             followed: false,
             channel_props: channel_props
@@ -6814,6 +7436,22 @@ mod tests {
             ..Status::default()
         }])));
         assert_eq!(update.own_presence, None);
+    }
+
+    #[test]
+    fn being_online_is_reported_each_time() {
+        let mut live = live();
+        let status = |status: &str| {
+            ChangeSet::Presence(Arc::from(vec![Status {
+                user_id: "grace".into(),
+                status: status.into(),
+                ..Status::default()
+            }]))
+        };
+        assert!(live.apply(&status("away")).online.is_empty());
+        assert_eq!(live.apply(&status("online")).online, vec!["grace"]);
+        // The minute's poll repeats it.
+        assert_eq!(live.apply(&status("online")).online, vec!["grace"]);
     }
 
     #[test]
@@ -7763,6 +8401,27 @@ mod tests {
     }
 
     #[test]
+    fn a_rename_reaches_the_open_channel() {
+        let mut live = live();
+        opened(&mut live);
+        let renamed = |name: &str| ChangeSet::Channel {
+            channel: Arc::new(Channel {
+                id: "c1".into(),
+                kind: "O".into(),
+                display_name: name.into(),
+                ..Channel::default()
+            }),
+            member: None,
+        };
+        assert_eq!(live.apply(&renamed("town")).renamed, None);
+        assert_eq!(
+            live.apply(&renamed("Town Hall")).renamed,
+            Some("Town Hall".into())
+        );
+        assert_eq!(live.apply(&renamed("Town Hall")).renamed, None);
+    }
+
+    #[test]
     fn the_header_and_counts_follow_the_first_snapshot() {
         let mut live = live();
         opened(&mut live);
@@ -7829,11 +8488,20 @@ mod tests {
             Some(vec!["ada".into()])
         );
         assert_eq!(live.apply(&typing("me", "c1")).typing, None);
-        assert_eq!(live.apply(&typing("bob", "c2")).typing, None);
-        assert_eq!(live.expire_typing(Instant::now()), (None, None));
+        let elsewhere = live.apply(&typing("bob", "c2"));
+        assert_eq!(elsewhere.typing, None);
+        // The sidebar hears of every channel, the open one too.
+        assert_eq!(
+            elsewhere.channel_typing,
+            Some(HashMap::from([
+                ("c1".into(), vec!["ada".into()]),
+                ("c2".into(), vec!["Someone".into()]),
+            ]))
+        );
+        assert_eq!(live.expire_typing(Instant::now()), (None, None, None));
         assert_eq!(
             live.expire_typing(Instant::now() + TYPING_FOR),
-            (Some(Vec::new()), None)
+            (Some(Vec::new()), None, Some(HashMap::new()))
         );
         assert!(!live.is_typing());
     }
@@ -7858,9 +8526,32 @@ mod tests {
         assert_eq!(live.apply(&reply("me", "r1")).thread_typing, None);
         assert!(live.is_typing());
         assert_eq!(
-            live.expire_typing(Instant::now() + TYPING_FOR),
-            (None, Some(Vec::new()))
+            live.expire_typing(Instant::now() + TYPING_FOR).1,
+            Some(Vec::new())
         );
+        // Their reply landing ends it at once.
+        live.apply(&reply("ada", "r1"));
+        let landed = live.apply(&ChangeSet::Thread {
+            root_id: "r1".into(),
+            posts: Arc::from(vec![
+                matty_api::models::Post {
+                    id: "r1".into(),
+                    user_id: "bob".into(),
+                    create_at: 1,
+                    ..Default::default()
+                },
+                matty_api::models::Post {
+                    id: "r2".into(),
+                    root_id: "r1".into(),
+                    user_id: "ada".into(),
+                    create_at: 2,
+                    ..Default::default()
+                },
+            ]),
+            older: false,
+            failed: false,
+        });
+        assert_eq!(landed.thread_typing, Some(Vec::new()));
         live.apply(&reply("ada", "r1"));
         live.close_thread();
         assert!(!live.is_typing());
@@ -7941,6 +8632,41 @@ mod tests {
         assert_eq!(names, ["ada", "me", "zed"]);
         // The user can message themselves, named as the web app names them.
         assert_eq!(people[1].display_name.as_ref(), "me (you)");
+    }
+
+    /// Marked unread while open, here or on another device: the line moves
+    /// to the first message after the new mark.
+    #[test]
+    fn marking_the_open_channel_unread_draws_the_line() {
+        let mut live = live();
+        live.open(ChannelRow::new("c1", "town", ChannelKind::Public));
+        let post = |id: &str, at: i64| matty_api::models::Post {
+            id: id.into(),
+            channel_id: "c1".into(),
+            user_id: "bob".into(),
+            message: id.into(),
+            create_at: at,
+            ..Default::default()
+        };
+        let Some(ChannelUpdate::Replace(model)) = live
+            .apply(&ChangeSet::Posts {
+                channel_id: "c1".into(),
+                posts: Arc::from(vec![post("p1", 10), post("p2", 20), post("p3", 30)]),
+            })
+            .channel
+        else {
+            panic!("the channel shows");
+        };
+        assert_eq!(model.first_unread, None, "read when it opened");
+        let marked = |channel: &str| ChangeSet::MarkedUnread {
+            channel_id: channel.into(),
+            last_viewed_at: 19,
+        };
+        assert_eq!(live.apply(&marked("c2")).channel, None, "another channel");
+        let Some(ChannelUpdate::Replace(model)) = live.apply(&marked("c1")).channel else {
+            panic!("the line comes with a whole model");
+        };
+        assert_eq!(model.first_unread, Some(1));
     }
 
     /// The "New messages" line goes above the first message someone else
@@ -8031,6 +8757,65 @@ mod tests {
         };
         let ids: Vec<&str> = posts.iter().map(|item| item.post.id.as_ref()).collect();
         assert_eq!(ids, ["b1", "b2", "a1"]);
+    }
+
+    #[test]
+    fn a_listed_post_follows_its_edit_and_delete_from_any_channel() {
+        let mut live = live();
+        live.apply(&ChangeSet::Unreads {
+            teams: Arc::from(vec![team("t1")]),
+        });
+        let post = |id: &str, message: &str| matty_api::models::Post {
+            id: id.into(),
+            channel_id: "elsewhere".into(),
+            user_id: "bob".into(),
+            message: message.into(),
+            ..Default::default()
+        };
+        live.show_mentions();
+        let Some((listing, _)) = live.listing.clone() else {
+            panic!("the mentions listing is asked for");
+        };
+        live.apply(&ChangeSet::Listing {
+            listing,
+            posts: Arc::from(vec![post("p1", "@ada budget"), post("p2", "@ada lunch")]),
+        });
+        let bodies = |update: Update| match update.listing {
+            Some(crate::right_pane::RightPaneContent::Mentions(posts)) => posts
+                .iter()
+                .map(|listed| listed.post.body.to_string())
+                .collect::<Vec<_>>(),
+            other => panic!("expected the mentions listing, got {other:?}"),
+        };
+        let edited = live.apply(&ChangeSet::PostChanged(Arc::new(post(
+            "p1",
+            "@ada budget for Q3",
+        ))));
+        assert_eq!(bodies(edited), ["@ada budget for Q3", "@ada lunch"]);
+        let thumbs = |added: bool| ChangeSet::ReactionChanged {
+            reaction: Arc::new(matty_api::models::Reaction {
+                user_id: "bob".into(),
+                post_id: "p1".into(),
+                emoji_name: "+1".into(),
+                create_at: 5,
+            }),
+            added,
+        };
+        let reactions = |update: Update| match update.listing {
+            Some(crate::right_pane::RightPaneContent::Mentions(posts)) => {
+                posts[0].post.reactions.len()
+            }
+            other => panic!("expected the mentions listing, got {other:?}"),
+        };
+        assert_eq!(reactions(live.apply(&thumbs(true))), 1);
+        assert_eq!(reactions(live.apply(&thumbs(false))), 0);
+        let deleted = live.apply(&ChangeSet::PostChanged(Arc::new(matty_api::models::Post {
+            delete_at: 9,
+            ..post("p2", "")
+        })));
+        assert_eq!(bodies(deleted), ["@ada budget for Q3"]);
+        let unlisted = live.apply(&ChangeSet::PostChanged(Arc::new(post("p9", "other"))));
+        assert_eq!(unlisted.listing, None);
     }
 
     #[test]
@@ -8565,7 +9350,7 @@ mod tests {
     #[test]
     fn with_ask_on_a_link_previews_image_waits_for_a_click() {
         let mut live = live();
-        let _ = live.set_ask_remote_images(true);
+        let _ = live.set_ask_remote_images(true, &[]);
         live.open(ChannelRow::new("c1", "town", ChannelKind::Public));
         let mut post = matty_api::models::Post {
             id: "p1".into(),
@@ -8596,7 +9381,7 @@ mod tests {
         live.remote_images.load(url);
         assert!(live.remote_images.asked(url));
         // Back to Always: the next image on screen loads on its own.
-        let _ = live.set_ask_remote_images(false);
+        let _ = live.set_ask_remote_images(false, &[]);
         live.remote_images.want("https://example.com/other.png");
         assert!(live.remote_images.asked("https://example.com/other.png"));
     }

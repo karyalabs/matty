@@ -24,9 +24,13 @@ pub fn dock_badge(sidebar: &SidebarModel, teams: &[Team], current: Option<&Share
         .flat_map(|category| category.rows.iter());
     let mut mentions = sidebar.thread_mentions;
     let mut unread = sidebar.unread_threads > 0;
+    // A team the user muted for themself (#1855) counts its mentions alone.
+    let muted = teams
+        .iter()
+        .any(|team| Some(&team.id) == current && team.muted);
     for row in rows {
         mentions += row.mentions;
-        unread |= row.unread && !row.muted;
+        unread |= row.unread && !row.muted && !muted;
     }
     for team in teams.iter().filter(|team| Some(&team.id) != current) {
         mentions += team.mentions;
@@ -209,6 +213,33 @@ mod tests {
         assert_eq!(dock_badge(&threads, &[], None), Badge::Unread);
         let other = [Team::new("t2", "Two").unread()];
         assert_eq!(dock_badge(&sidebar(vec![]), &other, None), Badge::Unread);
+    }
+
+    #[test]
+    fn a_team_muted_for_me_shows_mentions_but_no_dot() {
+        let mut other = Team::new("t2", "Two").unread();
+        other.set_muted(true);
+        assert!(!other.unread);
+        assert_eq!(
+            dock_badge(&sidebar(vec![]), std::slice::from_ref(&other), None),
+            Badge::Clear
+        );
+        let mut mentioned = Team::new("t2", "Two").unread().mentions(2);
+        mentioned.set_muted(true);
+        assert_eq!(
+            dock_badge(&sidebar(vec![]), &[mentioned], None),
+            Badge::Mentions(2)
+        );
+        other.set_muted(false);
+        assert!(other.unread);
+        // The muted team on screen: its unread channels leave no dot.
+        let current: SharedString = "t1".into();
+        let mut shown = Team::new("t1", "One");
+        shown.set_muted(true);
+        assert_eq!(
+            dock_badge(&sidebar(vec![row("a").unread()]), &[shown], Some(&current)),
+            Badge::Clear
+        );
     }
 
     /// #141: mentions in followed threads' unread replies count, as the

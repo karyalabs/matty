@@ -44,7 +44,7 @@ Rules → **Rulesets** → New ruleset → New branch ruleset:
   Require status checks to pass, with the check `ci` (source GitHub
   Actions) and "Require branches to be up to date" left off (the merge
   queue does that); **Require merge queue**: merge method Squash, build
-  concurrency 5, group size 1 to 5, wait 1 minute, "Only merge non-failing
+  concurrency 2 for Matty and 5 elsewhere, group size 1 to 5, wait 1 minute, "Only merge non-failing
   pull requests", status check timeout 60 minutes.
 
 Leave "Require a pull request before merging" off for now: the release
@@ -119,9 +119,8 @@ under `<repo>/<PR number>/`, and matty's CI rejects new images under
   `APPLE_TEAM_ID`. Tell Claude when they exist; the workflows then read
   them first, and the per-repository copies can go after a release dry run
   passes. `MATTY_UPDATE_SIGNING_KEY` stays a matty secret.
-- **`HOMEBREW_TAP_TOKEN`** in matty, before the first stable release, or
-  install karya-karta on homebrew-matty (done in step 5) and Claude
-  switches the cask bump to it.
+- The Homebrew cask bump uses karya-karta, installed on homebrew-matty in
+  step 5, so no `HOMEBREW_TAP_TOKEN` is needed.
 - **Rename matty's `master` to `main`** (Settings → General → Default
   branch → rename) after Claude's PR that updates the workflows and docs
   merges; GitHub redirects the old name.

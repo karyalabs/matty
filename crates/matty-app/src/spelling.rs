@@ -95,12 +95,18 @@ pub(crate) fn check(composer: &Entity<ComposerState>, cx: &mut App) {
         cx.on_action(|action: &AddToDictionary, cx| add_to_dictionary(&action.word, cx));
         // Turning checking off clears the underlines; on, checks again.
         // Another language loads its dictionary and checks again.
+        // A word taken out of the dictionary in Settings (#1830) loads the
+        // checker again, since it can't forget one word.
         if let Some(store) = SettingsStore::try_global(cx) {
             let mut was = (enabled(cx), language(cx));
+            let mut words = dictionary(cx);
             cx.observe(&store, move |_, cx| {
                 let now = (enabled(cx), language(cx));
-                if now != was {
-                    if now.1 != was.1 {
+                let now_words = dictionary(cx);
+                let removed = words.iter().any(|word| !now_words.contains(word));
+                words = now_words;
+                if now != was || removed {
+                    if now.1 != was.1 || removed {
                         cx.default_global::<Spelling>().speller = None;
                     }
                     was = now;
@@ -210,6 +216,12 @@ fn ignore(word: &str, cx: &mut App) {
     };
     speller.borrow_mut().ignore(word);
     underline_all(cx);
+}
+
+fn dictionary(cx: &App) -> Vec<String> {
+    SettingsStore::try_global(cx)
+        .map(|store| store.read(cx).get().dictionary.clone())
+        .unwrap_or_default()
 }
 
 /// Ignores `word` from now on, and keeps it in the settings so it stays

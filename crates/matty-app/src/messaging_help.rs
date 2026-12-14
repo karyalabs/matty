@@ -34,15 +34,18 @@ pub enum Page {
     Mentions,
     Files,
     Commands,
+    /// What Matty adds over Mattermost (#1701), and where to find it.
+    Matty,
 }
 
 impl Page {
-    const ALL: [Page; 5] = [
+    const ALL: [Page; 6] = [
         Page::Messaging,
         Page::Formatting,
         Page::Mentions,
         Page::Files,
         Page::Commands,
+        Page::Matty,
     ];
 
     fn key(self) -> &'static str {
@@ -52,6 +55,7 @@ impl Page {
             Page::Mentions => "mentions",
             Page::Files => "files",
             Page::Commands => "commands",
+            Page::Matty => "matty",
         }
     }
 
@@ -62,6 +66,7 @@ impl Page {
             Page::Mentions => t!("help-page-mentions"),
             Page::Files => t!("help-page-files"),
             Page::Commands => t!("help-page-commands"),
+            Page::Matty => t!("help-page-matty"),
         }
     }
 
@@ -88,6 +93,10 @@ impl Page {
             Page::Mentions => t!("help-mentions"),
             Page::Files => t!("help-files", upload = key("Upload files")),
             Page::Commands => t!("help-commands"),
+            Page::Matty => t!(
+                "help-matty",
+                palette = key("Command palette"), // i18n-ignore: keymap row label
+            ),
         }
     }
 }
