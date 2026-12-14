@@ -94,7 +94,7 @@ impl MainWindow {
 
     /// Where the user is in the team on screen: a channel, Threads or
     /// Drafts, by its sidebar id.
-    fn place(&self) -> Option<SharedString> {
+    pub(super) fn place(&self) -> Option<SharedString> {
         if self.threads_open {
             Some(THREADS_ID.into())
         } else if self.drafts_open {
@@ -221,16 +221,37 @@ impl MainWindow {
     /// even before Matty closed ([`Self::recall_places`]), else at its town square or first channel, so the window
     /// does not sit empty while connected.
     pub(super) fn open_first_channel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let somewhere = self.selected_channel.is_some() || self.threads_open || self.drafts_open;
-        if somewhere || self.live.is_none() {
+        if self.selected_channel.is_some() || self.live.is_none() {
             return;
         }
-        let place = self
-            .teams_model
-            .read(cx)
-            .current()
-            .and_then(|team| self.team_places.get(team).cloned());
-        self.arrive_in_team(place, window, cx);
+        if !self.threads_open && !self.drafts_open {
+            let place = self
+                .teams_model
+                .read(cx)
+                .current()
+                .and_then(|team| self.team_places.get(team).cloned());
+            self.arrive_in_team(place, window, cx);
+        }
+        // Threads or Drafts can reopen before sync sends the team's rows.
+        // Once they arrive, load the channel a panel will return to, without
+        // visiting it or consuming its unread mark.
+        if (self.threads_open || self.drafts_open)
+            && !self.sidebar.read(cx).model().categories.is_empty()
+            && let Some(live) = &self.live
+        {
+            let settings = self.settings.read(cx).get();
+            let saved = settings.opens_on.get(&self.shown_server(cx));
+            if let Some(row) = saved
+                .and_then(|id| live.row(id))
+                .or_else(|| default_channel(&live.directory()).and_then(|id| live.row(&id)))
+            {
+                self.kept_unread =
+                    (row.unread || row.mentions > 0 || settings.keeps_unread(&row.id))
+                        .then(|| row.id.clone());
+                self.selected_channel = Some(row.id.clone());
+                self.load_live_channel(row, window, cx);
+            }
+        }
     }
 
     /// Notes where the user is, for this team when they come back to it
@@ -473,7 +494,7 @@ mod tests {
                     team_id: "t1".into(),
                     sections: Arc::from(vec![section(
                         "c1",
-                        vec![channel("town", "O", 0, 0), channel("general", "O", 0, 0)],
+                        vec![channel("town", "O", 0, 0), channel("general", "O", 1, 1)],
                     )]),
                 },
                 ChangeSet::Sidebar {
@@ -560,10 +581,26 @@ mod tests {
         cx: &mut gpui_kit::TestAppContext,
     ) {
         let (view, window) = launch(signed_in(), cx);
-        view.update(window, |this, cx| this.show_threads(cx));
+        view.update_in(window, |this, window, cx| {
+            this.open_channel("general".into(), window, cx);
+            this.show_threads(cx);
+        });
         let mut left = saved(&view, window);
         let (view, window) = launch(left.clone(), cx);
         assert_eq!(at(&view, window), ("t1".into(), super::THREADS_ID.into()));
+
+        view.update_in(window, |this, window, cx| {
+            assert_eq!(
+                this.sidebar.read(cx).model().selected.as_deref(),
+                Some(super::THREADS_ID)
+            );
+            assert!(this.sidebar.read(cx).is_unread("general"));
+            this.search("".into(), window, cx);
+            let sidebar = this.sidebar.read(cx);
+            assert_eq!(sidebar.model().selected.as_deref(), Some("general"));
+            assert!(sidebar.is_unread("general"));
+            assert_eq!(this.channel.read(cx).model().unwrap().id, "general");
+        });
 
         let last = left.last_places.get_mut(&account().data_key()).unwrap();
         last.team = "gone".into();

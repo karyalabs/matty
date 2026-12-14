@@ -4997,7 +4997,7 @@ impl MainWindow {
             }
             self.restore_split(window, cx);
             self.greet_once(window, cx);
-            let selected = self.selected_channel.clone();
+            let selected = self.place();
             let (changed, model) = self.sidebar.update(cx, |sidebar, cx| {
                 let mut model = sidebar.model().clone();
                 model.loading = false;
@@ -5917,23 +5917,8 @@ impl MainWindow {
                 .or_else(|| self.joined.iter().find(|c| c.id == id).cloned());
             self.channel
                 .update(cx, |view, cx| view.set_model(model, window, cx));
-        } else if let Some(live) = self.live.as_mut()
-            && let Some(row) = live.row_to_open(&id)
-        {
-            let model = live.open(row);
-            let hidden = !self
-                .sidebar
-                .read(cx)
-                .model()
-                .categories
-                .iter()
-                .any(|category| category.rows.iter().any(|row| row.id == id));
-            let sidebar = hidden.then(|| live.sidebar());
-            self.channel
-                .update(cx, |view, cx| view.set_model(Some(model), window, cx));
-            if let Some(sidebar) = sidebar {
-                self.apply_update(sidebar, window, cx);
-            }
+        } else if let Some(row) = self.live.as_ref().and_then(|live| live.row_to_open(&id)) {
+            self.load_live_channel(row, window, cx);
         }
         // Pinned messages and files follow the channel, as in the
         // official client.
@@ -5945,6 +5930,27 @@ impl MainWindow {
             }
         }
         cx.notify();
+    }
+
+    /// Load the transcript without sending a read receipt or changing the
+    /// sidebar selection. A restored place can cover the channel at launch.
+    fn load_live_channel(
+        &mut self,
+        row: crate::sidebar::ChannelRow,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(live) = self.live.as_mut() else {
+            return;
+        };
+        let hidden = !self.sidebar.read(cx).has_row(&row.id);
+        let model = live.open(row);
+        let sidebar = hidden.then(|| live.sidebar());
+        self.channel
+            .update(cx, |view, cx| view.set_model(Some(model), window, cx));
+        if let Some(sidebar) = sidebar {
+            self.apply_update(sidebar, window, cx);
+        }
     }
 
     fn on_directory_event<V>(
