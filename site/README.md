@@ -24,7 +24,8 @@ Every link in `public/` is absolute under `/matty/`.
 
 ## Downloads and privacy
 
-`/matty/download/<kind>` redirects to that file of the newest release on GitHub
+`/matty/download/<kind>` redirects to the corresponding file from the newest stable
+release on GitHub, or the newest published prerelease until the first stable release
 (`mac`, `mac-zip`, `windows`, `windows-zip`, `deb`, `rpm`, `appimage`,
 `linux-tar`, `checksums`). The build writes the addresses into
 `release.json`, so the Worker never calls GitHub at request time.
@@ -55,7 +56,7 @@ one, push the new file to assets and move `ASSETS_REF` in `build.mjs`.
 ## Build and run locally
 
 ```sh
-gh api 'repos/karyalabs/matty/releases?per_page=10' > /tmp/releases.json
+gh api --paginate 'repos/karyalabs/matty/releases?per_page=100' | jq -s 'add' > /tmp/releases.json
 node site/build.mjs --releases /tmp/releases.json [--assets ../assets]
 cd site && npx wrangler@4 dev   # http://localhost:8787/matty/
 ```

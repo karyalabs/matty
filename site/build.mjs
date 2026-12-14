@@ -37,7 +37,7 @@ const KINDS = {
 const args = process.argv.slice(2);
 const flag = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : null);
 // A local copy of the releases API answer, for building without network:
-// gh api 'repos/karyalabs/matty/releases?per_page=10' > releases.json
+// gh api --paginate 'repos/karyalabs/matty/releases?per_page=100' | jq -s 'add' > releases.json
 const localReleases = flag("--releases");
 const localAssets = flag("--assets");
 
@@ -66,9 +66,17 @@ async function latestRelease() {
 async function fetchReleases() {
   const headers = { Accept: "application/vnd.github+json", "User-Agent": "matty-site-build" };
   if (process.env.GITHUB_TOKEN) headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
-  const res = await fetch(`https://api.github.com/repos/${REPO}/releases?per_page=10`, { headers });
-  if (!res.ok) throw new Error(`GitHub releases: ${res.status} ${await res.text()}`);
-  return res.json();
+  // A long run of prereleases can push stable off the first page.
+  const releases = [];
+  const perPage = 30;
+  for (let page = 1; ; page++) {
+    const url = `https://api.github.com/repos/${REPO}/releases?per_page=${perPage}&page=${page}`;
+    const res = await fetch(url, { headers });
+    if (!res.ok) throw new Error(`GitHub releases: ${res.status} ${await res.text()}`);
+    const batch = await res.json();
+    releases.push(...batch);
+    if (batch.length < perPage || batch.some((r) => !r.draft && !r.prerelease)) return releases;
+  }
 }
 
 async function image(name) {
