@@ -9,6 +9,43 @@ Fixed, Removed.
 
 ## [Unreleased]
 
+## [0.1.1-alpha.2] - 2026-12-14
+
+### Added
+
+- Paste a Mattermost channel or message link at sign-in to fill in the
+  server address (#1958).
+- Start a search with a person or channel, or expand a thread search
+  to all messages (#1953, #1951).
+
+### Changed
+
+- Drafts and Scheduled now use compact lists. Select a draft to keep
+  writing, or a scheduled message to edit its text or delivery time.
+  Each row has one menu for other actions (#1954).
+- Matty does less work when switching channels in large workspaces,
+  finding the unread divider and keeping visible images cached
+  (#1965, #1969).
+
+### Fixed
+
+- On macOS, closing the main window with Cmd+W or the red button now
+  leaves full screen before hiding Matty. Sync and notifications stay
+  active (#1970).
+- Sending a scheduled message while offline no longer risks a duplicate.
+  Matty keeps your draft if scheduling would lose an attachment and
+  waits for the server to confirm a deletion (#1962).
+- Clearing drafts or completed bookmarks leaves hidden items alone
+  (#1952, #1956).
+- Switching servers clears the previous sign-in details. On servers
+  that require single sign-on, the first sign-in option gets keyboard
+  focus (#1950, #1955).
+- Names and actions stay readable in people and channel dialogs.
+  Leaving Drafts or Threads through search highlights the channel
+  you opened (#1949, #1964).
+- Today and Jump now work in the Recent mentions demo. The idle
+  demo no longer shows a spinning deployment indicator (#1968, #1963).
+
 ## [0.1.1-alpha.1] - 2026-12-13
 
 ### Fixed
@@ -993,7 +1030,8 @@ karyalabs organization.
 The beta 3 review fixes (#612). Earlier betas: see the
 [GitHub releases](https://github.com/karyalabs/matty/releases).
 
-[Unreleased]: https://github.com/karyalabs/matty/compare/v0.1.1-alpha.1...HEAD
+[Unreleased]: https://github.com/karyalabs/matty/compare/v0.1.1-alpha.2...HEAD
+[0.1.1-alpha.2]: https://github.com/karyalabs/matty/releases/tag/v0.1.1-alpha.2
 [0.1.1-alpha.1]: https://github.com/karyalabs/matty/releases/tag/v0.1.1-alpha.1
 [0.1.0-beta.36]: https://github.com/karyalabs/matty/releases/tag/v0.1.0-beta.36
 [0.1.0-beta.35]: https://github.com/karyalabs/matty/releases/tag/v0.1.0-beta.35
