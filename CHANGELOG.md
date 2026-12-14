@@ -9,6 +9,42 @@ Fixed, Removed.
 
 ## [Unreleased]
 
+## [1.0.0-rc.1] - 2026-12-14
+
+This is the first release candidate for Matty 1.0. Please report any
+problems with reconnecting, keyboard navigation or upgrades on GitHub.
+
+### Added
+
+- Reopen the last team and conversation, Threads or Drafts when Matty
+  starts. Search keeps the previous channel available without clearing
+  its unread mark (#1972, #1992).
+- Click an attachment before sending it to preview it or browse the tray.
+  Matty only checks dimensions for the current picture (#1973, #1993).
+
+### Changed
+
+- Distinguish online, away and do-not-disturb statuses by shape as well
+  as color. Bots no longer show a presence badge (#1974).
+
+### Fixed
+
+- Prevent reconnect loops in large workspaces by splitting presence
+  requests to stay below Mattermost's WebSocket limit (#1990, #1991).
+- Clear the reconnecting banner when the connection returns, even if Matty
+  can't save the next attempt to send a queued message (#1985).
+- Give the quick switcher and command palette names that screen readers
+  can announce, and report focus on the text editor (#1981, #1988).
+- Find stable updates even when the newest page of releases contains
+  only prereleases (#1977, #1980).
+- Let Debian users upgrade from this release candidate to the final
+  1.0.0 release without a downgrade warning (#1983).
+- Label alpha builds and release candidates correctly on the download
+  page (#1984).
+
+Thanks to @karniv00l for the launch, preview and presence improvements,
+and @ruttybob for diagnosing and fixing the reconnect loop.
+
 ## [0.1.1-alpha.2] - 2026-12-14
 
 ### Added
@@ -1030,7 +1066,8 @@ karyalabs organization.
 The beta 3 review fixes (#612). Earlier betas: see the
 [GitHub releases](https://github.com/karyalabs/matty/releases).
 
-[Unreleased]: https://github.com/karyalabs/matty/compare/v0.1.1-alpha.2...HEAD
+[Unreleased]: https://github.com/karyalabs/matty/compare/v1.0.0-rc.1...HEAD
+[1.0.0-rc.1]: https://github.com/karyalabs/matty/releases/tag/v1.0.0-rc.1
 [0.1.1-alpha.2]: https://github.com/karyalabs/matty/releases/tag/v0.1.1-alpha.2
 [0.1.1-alpha.1]: https://github.com/karyalabs/matty/releases/tag/v0.1.1-alpha.1
 [0.1.0-beta.36]: https://github.com/karyalabs/matty/releases/tag/v0.1.0-beta.36
