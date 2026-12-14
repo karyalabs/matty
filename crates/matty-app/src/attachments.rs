@@ -8,9 +8,9 @@ use std::sync::Arc;
 
 use gpui_icons::{LucideIcon, lucide};
 use gpui_kit::{
-    App, ElementId, ExternalPaths, Image, ImageFormat, ImageSource, InteractiveElement as _,
-    IntoElement as _, ParentElement as _, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, div,
+    App, Context, ElementId, Entity, ExternalPaths, Image, ImageFormat, ImageSource,
+    InteractiveElement as _, IntoElement as _, ParentElement as _, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, div,
 };
 
 use crate::style::{self, TypeStyleExt as _, scaled};
@@ -18,7 +18,7 @@ use crate::t;
 pub use crate::ui::attachment::AttachmentStatus;
 use crate::ui::{
     attachment::{Attachment, attachment_group},
-    lightbox::LightboxImage,
+    lightbox::{LightboxEvent, LightboxImage, LightboxState},
     spinner::Spinner,
     theme::UiTheme,
 };
@@ -254,8 +254,7 @@ impl Upload {
             .caption(self.meta())
     }
 
-    /// The whole picture, when the file is an image that reads and its
-    /// bytes are here.
+    /// The whole picture when the image source is available locally.
     fn lightbox_picture(&self) -> Option<LightboxImage> {
         use crate::decoded_images::{Fit, source};
         let full = match &self.source {
@@ -263,14 +262,55 @@ impl Upload {
             UploadSource::Picked(file) => source(file.image.as_ref()?, Fit::Full),
             UploadSource::Path(_) => self.image()?,
         };
-        // An SVG has no size to read here; anything else without one is
-        // broken and would draw nothing.
-        let (width, height) = match self.source.dimensions() {
-            Some(size) => size,
-            None if extension(&self.name) == "svg" => (0, 0),
-            None => return None,
-        };
-        Some(LightboxImage::new(full, self.name.clone()).dimensions(width, height))
+        Some(LightboxImage::new(full, self.name.clone()))
+    }
+
+    /// Only probe the picture on screen. Opening a path can block on a
+    /// network drive and some image decoders read more than the header.
+    fn measure_preview(
+        &self,
+        lightbox: &Entity<LightboxState>,
+        cx: &mut App,
+    ) -> Option<gpui_kit::Task<()>> {
+        let state = lightbox.read(cx);
+        let index = state.index();
+        // Cards and pictures visited earlier already have a size.
+        if state.current()?.size.is_some() || extension(&self.name) == "svg" {
+            return None;
+        }
+        let source = self.source.clone();
+        let icon = self.icon();
+        let read = cx
+            .background_executor()
+            .spawn(async move { source.dimensions() });
+        let lightbox = lightbox.downgrade();
+        Some(cx.spawn(async move |cx| {
+            let size = read.await;
+            lightbox
+                .update(cx, |state, cx| {
+                    if state.index() != index {
+                        return;
+                    }
+                    let mut images = state.images().to_vec();
+                    let Some(image) = images.get_mut(index) else {
+                        return;
+                    };
+                    *image = match size {
+                        Some((width, height)) => image.clone().dimensions(width, height),
+                        None => icon_card(icon, image.name.clone(), UiTheme::read(cx))
+                            .caption(image.caption.clone().unwrap_or_default()),
+                    };
+                    // set_images fits the picture again. Keep a zoom or pan
+                    // the user made while its dimensions were being read.
+                    let (zoom, pan) = (state.zoom(), state.pan());
+                    state.set_images(images, index, cx);
+                    if zoom > 1. {
+                        state.set_zoom(zoom, cx);
+                        state.pan_by(pan, cx);
+                    }
+                })
+                .ok();
+        }))
     }
 
     /// The chip's second line: "PDF · 2.4 MB", or "Queued · 2.4 MB" while
@@ -407,12 +447,48 @@ impl UploadTray {
         self.uploads.is_empty()
     }
 
-    /// The tray's files for the lightbox, in order.
-    pub fn lightbox_images(&self, theme: &UiTheme) -> Vec<LightboxImage> {
-        self.uploads
+    /// Open immediately. The subscription owns the current read, so
+    /// replacing this preview also cancels its pending lightbox update.
+    pub(crate) fn preview<V: 'static>(
+        &self,
+        index: usize,
+        lightbox: &Entity<LightboxState>,
+        tray: fn(&V) -> &Self,
+        cx: &mut Context<V>,
+    ) -> gpui_kit::Subscription {
+        let theme = UiTheme::read(cx);
+        let images: Vec<_> = self
+            .uploads
             .iter()
             .map(|upload| upload.lightbox_image(theme))
-            .collect()
+            .collect();
+        lightbox.update(cx, |state, cx| state.set_images(images, index, cx));
+        let mut pending = self
+            .uploads
+            .get(index)
+            .and_then(|upload| upload.measure_preview(lightbox, cx));
+        // The tray can change while the lightbox is open. Follow the
+        // original file ids without keeping every upload's bytes alive.
+        let ids: Vec<_> = self
+            .uploads
+            .iter()
+            .map(|upload| upload.id.clone())
+            .collect();
+        cx.subscribe(
+            lightbox,
+            move |view, lightbox, event: &LightboxEvent, cx| {
+                let LightboxEvent::Change(index) = event;
+                if *index != lightbox.read(cx).index() {
+                    return;
+                }
+                drop(pending.take());
+                pending = ids
+                    .get(*index)
+                    .and_then(|id| tray(view).uploads.iter().find(|upload| &upload.id == id))
+                    .and_then(|upload| upload.measure_preview(&lightbox, cx));
+                cx.notify();
+            },
+        )
     }
 
     /// The server's `MaxFileSize`.

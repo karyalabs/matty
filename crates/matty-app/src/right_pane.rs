@@ -1347,6 +1347,7 @@ pub struct RightPaneView {
     suggestion_at: Option<usize>,
     /// The image viewer over a post's images.
     lightbox: Entity<LightboxState>,
+    _tray_preview: Option<gpui_kit::Subscription>,
     lightbox_handle: DialogHandle,
     /// What each lightbox image is: a file id to download, or the URL of
     /// an image the message links to (#683).
@@ -2402,6 +2403,7 @@ impl RightPaneView {
             suggestions: Vec::new(),
             suggestion_at: None,
             lightbox: cx.new(|_| LightboxState::new([])),
+            _tray_preview: None,
             lightbox_handle: DialogHandle::new(false),
             lightbox_items: Vec::new(),
             leave: DialogHandle::new(false),
@@ -2598,6 +2600,7 @@ impl RightPaneView {
                 LightboxItem::Link(_) | LightboxItem::Upload(_) => None,
             })
             .collect();
+        self._tray_preview = None;
         self.lightbox_items = items;
         self.lightbox
             .update(cx, |lightbox, cx| lightbox.set_images(images, index, cx));
@@ -3229,8 +3232,13 @@ impl RightPaneView {
             .iter()
             .map(|upload| LightboxItem::Upload(upload.id.clone()))
             .collect();
-        let images = self.tray.lightbox_images(UiTheme::read(cx));
-        self.show_images(items, images, index, window, cx);
+        self.lightbox_items = items;
+        self._tray_preview = Some(
+            self.tray
+                .preview(index, &self.lightbox, |view| &view.tray, cx),
+        );
+        self.lightbox_handle.open(window, cx);
+        cx.notify();
     }
 
     /// Opens the rename dialog on the tray file `id` (#1497).

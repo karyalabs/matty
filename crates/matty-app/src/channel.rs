@@ -3342,6 +3342,7 @@ pub struct ChannelView {
     tray: UploadTray,
     /// The image viewer over the clicked post's images.
     lightbox: Entity<LightboxState>,
+    _tray_preview: Option<gpui_kit::Subscription>,
     lightbox_handle: DialogHandle,
     /// What is behind each of the lightbox's images, for its actions.
     lightbox_items: Vec<LightboxItem>,
@@ -4177,6 +4178,7 @@ impl ChannelView {
             tray: UploadTray::new("upload"),
             transcript: None,
             lightbox: cx.new(|_| LightboxState::new([])),
+            _tray_preview: None,
             lightbox_handle: DialogHandle::new(false),
             lightbox_items: Vec::new(),
             lightbox_post: None,
@@ -6117,6 +6119,7 @@ impl ChannelView {
         // Only this post's full-size images stay; the app still has the
         // others' bytes should their post open again.
         self.full_images.retain(|id, _| files.contains(id));
+        self._tray_preview = None;
         self.lightbox_items = items;
         self.lightbox_post = Some(post);
         self.lightbox
@@ -6396,11 +6399,12 @@ impl ChannelView {
             .iter()
             .map(|upload| LightboxItem::Upload(upload.id.clone()))
             .collect();
-        let images = self.tray.lightbox_images(UiTheme::read(cx));
         self.lightbox_items = items;
         self.lightbox_post = None;
-        self.lightbox
-            .update(cx, |lightbox, cx| lightbox.set_images(images, index, cx));
+        self._tray_preview = Some(
+            self.tray
+                .preview(index, &self.lightbox, |view| &view.tray, cx),
+        );
         self.lightbox_handle.open(window, cx);
         cx.notify();
     }
@@ -15965,9 +15969,15 @@ mod tests {
         press("Remove two.png", thumbnail, MouseButton::Left, cx);
         assert_eq!(shown(cx), (Some("two.png".into()), false));
         assert_eq!(size(cx), Some(mockup_size), "its own size");
+        assert_eq!(
+            cx.update(|_, cx| view.read(cx).lightbox.read(cx).images()[0].size),
+            None,
+            "the other picture has not been probed yet"
+        );
         // Every file, round the end and back.
         cx.simulate_keystrokes("right");
         assert_eq!(shown(cx), (Some("one.png".into()), false));
+        assert_eq!(size(cx), Some(mockup_size), "measured on first visit");
         cx.simulate_keystrokes("right");
         assert_eq!(shown(cx), (Some("demo.mp4".into()), false));
         assert_eq!(size(cx), Some(card_size));
