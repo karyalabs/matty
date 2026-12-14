@@ -9,3 +9,7 @@ link-join-cancel = Cancel
 # Hovering a phone or email link in a message.
 link-call = Call { $number }
 link-email = Email { $address }
+link-check-title = Open this link?
+link-check-description = The link reads { $shown } but goes to { $real }. Open it only if you trust where it goes.
+link-check-back = Cancel
+link-check-open = Open anyway

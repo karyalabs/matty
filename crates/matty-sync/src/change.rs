@@ -25,6 +25,14 @@ pub enum ChangeSet {
         /// The sidebar as it now stands.
         sections: Arc<[SidebarSection]>,
     },
+    /// A post in `channel_id` was pinned (`delta` 1) or unpinned or
+    /// deleted while pinned (-1), for the header's pinned count (#1904).
+    PinCount {
+        /// The channel.
+        channel_id: String,
+        /// How the count moves.
+        delta: i64,
+    },
     /// An open channel's posts changed.
     Posts {
         /// The channel.
@@ -86,6 +94,19 @@ pub enum ChangeSet {
         channel_id: String,
         /// Queued sends, oldest first.
         sends: Arc<[Outgoing]>,
+    },
+    /// The user wrote in a channel, from this app or any other (#1815).
+    Wrote {
+        /// The channel.
+        channel_id: String,
+    },
+    /// The server has a post the user sent: the pending id it went with
+    /// and the id the server gave it, whatever channel it is in.
+    Sent {
+        /// The id it was sent with.
+        pending_post_id: String,
+        /// The server's id for it.
+        post_id: String,
     },
     /// A command could not be carried out.
     Failed(CommandError),
@@ -161,6 +182,31 @@ pub enum ChangeSet {
     /// People whose posts are on screen, each once per subscriber as they
     /// become known: from the cache at once, from the server when missing.
     Users(Arc<[User]>),
+    /// Someone reacted to a post, or took a reaction back, in any
+    /// channel: a listing or search results showing it follow.
+    ReactionChanged {
+        /// The reaction.
+        reaction: Arc<matty_api::models::Reaction>,
+        /// Added, or taken back.
+        added: bool,
+    },
+    /// A post was edited or deleted (`delete_at` set), in any channel: a
+    /// listing or search results showing it follow.
+    PostChanged(Arc<Post>),
+    /// The user marked a channel unread, here or on another device: it is
+    /// unread after `last_viewed_at`.
+    MarkedUnread {
+        /// The channel.
+        channel_id: String,
+        /// When the user now last viewed it.
+        last_viewed_at: i64,
+    },
+    /// You left a channel from another device or session; it is gone from
+    /// the sidebar.
+    LeftChannel {
+        /// The channel.
+        channel_id: String,
+    },
     /// Someone else removed you from a channel, now gone from the sidebar.
     RemovedFromChannel {
         /// The channel.
@@ -390,6 +436,9 @@ pub enum ChangeSet {
     },
     /// The ids of the posts the user saved, whenever they may have changed.
     Saved(Arc<[String]>),
+    /// The posts whose delete is held for Undo (#1542), whenever that may
+    /// have changed: every one, so an empty list means none.
+    Deleting(Arc<[String]>),
     /// A team's active people: the answer to
     /// [`Command::FindPeople`](crate::Command::FindPeople).
     People {
@@ -516,6 +565,16 @@ pub enum ChangeSet {
         /// What a report asks; none when reporting is off there.
         config: Option<Arc<matty_api::models::FlagConfig>>,
     },
+    /// The answer to [`Command::JumpToDate`](crate::Command::JumpToDate):
+    /// the first post on `date` or a later day asked, if any.
+    DateJump {
+        /// The channel searched.
+        channel_id: String,
+        /// The day asked first.
+        date: String,
+        /// The post to jump to; none when those days have no posts.
+        post_id: Option<String>,
+    },
     /// The teams everyone in a group message is in: the answer to
     /// [`Command::CommonTeams`](crate::Command::CommonTeams).
     CommonTeams {
@@ -552,6 +611,9 @@ pub enum ChangeSet {
     /// notification policy needs (#141). Posts loaded by a fetch or a
     /// catch-up never come this way, so they never notify.
     Arrived(Arc<Arrived>),
+    /// Someone else reacted to one of the user's posts, over the socket
+    /// (#1495). Only for posts the cache holds.
+    Reacted(Arc<Reacted>),
     /// A channel the user asked to open ([`Command::OpenDirect`] or
     /// [`Command::JoinChannel`](crate::Command::JoinChannel)) is ready: it is
     /// in the sidebar, so the view can switch to it.
@@ -691,6 +753,8 @@ pub struct Arrived {
     pub sender_name: String,
     /// The team's display name; empty for direct and group messages.
     pub team_display_name: String,
+    /// The team's id; empty for direct and group messages.
+    pub team_id: String,
     /// The server listed the user among those the post mentions.
     pub mentioned: bool,
     /// The server listed the user among the thread's followers.
@@ -699,6 +763,17 @@ pub struct Arrived {
     pub channel_props: std::collections::HashMap<String, String>,
     /// Collapsed reply threads are on.
     pub collapsed_threads: bool,
+}
+
+/// A reaction someone else added to one of the user's posts.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Reacted {
+    /// The user's post.
+    pub post: Post,
+    /// Who reacted, and with what.
+    pub reaction: matty_api::models::Reaction,
+    /// The user's channel member `notify_props`, empty when not cached.
+    pub channel_props: std::collections::HashMap<String, String>,
 }
 
 /// Where syncing with the server stands.

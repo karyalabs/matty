@@ -23,8 +23,9 @@ UI framework behind Zed, with the
 process with no browser engine inside. It opens in a fraction of a second,
 switches channels without a spinner, and keeps working offline.
 
-> **Status: beta.** New betas ship about once a week for every platform, and
-> Matty on the web updates with each one. The plan of record is
+> **Status: pre-release.** For everyday use, pick the newest beta on
+> [Releases](https://github.com/karyalabs/matty/releases). An alpha may
+> appear above it if there's a newer build to try. The plan of record is
 > [docs/PLAN.md](docs/PLAN.md), and work is tracked in
 > [GitHub issues](https://github.com/karyalabs/matty/issues). Matty is an
 > unofficial client, not made or endorsed by Mattermost, Inc.
@@ -36,11 +37,14 @@ switches channels without a spinner, and keeps working offline.
 | **macOS** 13 or later, Apple silicon and Intel | `Matty-<version>.dmg` from [Releases](https://github.com/karyalabs/matty/releases). Signed and notarized, and it updates itself. |
 | **Linux** x86_64 | `.deb`, `.rpm`, AppImage or tarball from [Releases](https://github.com/karyalabs/matty/releases). |
 | **Nix, NixOS** x86_64 | `nix run github:karyalabs/matty`, or add the flake to your system ([docs/nix.md](docs/nix.md)). |
-| **Windows** x86_64 | The `.msi` from [Releases](https://github.com/karyalabs/matty/releases). It installs for you alone, with no administrator prompt. |
+| **Windows** x86_64 (preview) | The `.msi` from [Releases](https://github.com/karyalabs/matty/releases). It installs for you alone, with no administrator prompt. Windows is a preview: it is not code signed, and fewer people have tested it. |
 | **Web** | <https://karyalabs.dev/matty/app/> for your own server, after a one-time [server setting](docs/web.md#what-the-server-needs). |
 | **Just looking** | <https://demo.karyalabs.dev/matty/> opens a sample workspace in your browser. No account, no server. |
 
 More on each, including checksums, is under [Install](#install).
+The [getting started guide](https://karyalabs.dev/matty/guide/) walks you
+through signing in. Once you're in, try the
+[keyboard shortcuts](https://karyalabs.dev/matty/guide/keyboard/).
 
 ## A tour
 
@@ -122,6 +126,10 @@ move to the latest GPUI in beta.17 has since brought Matty's typing latency
 to 17 ms. This is one machine and one run, and the benchmark is in the
 repository so you can run it on yours.
 
+What happens if you send a message with no connection?
+[Building a native Mattermost client in Rust with GPUI](https://aryak.dev/blog/matty-native-mattermost-rust-gpui/)
+follows one message from the local queue to the server and back.
+
 ## What works today
 
 - **Sign in** with a password, MFA or single sign-on (GitLab, Google,
@@ -160,8 +168,7 @@ release is described in the [changelog](CHANGELOG.md).
 ## Install
 
 Every build is on
-[GitHub Releases](https://github.com/karyalabs/matty/releases). They are
-betas for now, so GitHub marks them as pre-releases. Each release lists its
+[GitHub Releases](https://github.com/karyalabs/matty/releases). Each release lists its
 files' SHA-256 checksums in `SHA256SUMS`:
 
 ```sh
@@ -173,7 +180,7 @@ Releases are signed and notarized, so macOS opens them without a warning,
 and Matty updates itself from signed releases. Your sign-in tokens stay in
 the keychain under "Matty" until you sign out. A Homebrew cask
 (`karyalabs/matty/matty`) arrives with the first stable release; it is not
-published for betas.
+published for pre-releases.
 
 **Linux.** Pick the package for your distribution:
 
@@ -195,9 +202,12 @@ It is maintained by the community at
 release; [docs/nix.md](docs/nix.md) covers installing it with
 `nix profile` or a NixOS or Home Manager flake, and how updates work there.
 
-**Windows.** Run `Matty-<version>-x86_64.msi`. It is not code signed yet,
-so SmartScreen may warn: choose **More info**, then **Run anyway**. To
-update, run the newer installer.
+**Windows (preview).** Run `Matty-<version>-x86_64.msi`. Windows builds are a
+preview: they are not code signed, so SmartScreen may warn (choose **More
+info**, then **Run anyway**), and they get less testing than macOS and Linux.
+Installed from the MSI, Matty updates itself like the Mac app does; from
+0.1.0-beta.35 or earlier, run the newer installer once. Please
+[report anything that breaks](https://github.com/karyalabs/matty/issues/new).
 
 **Web.** <https://karyalabs.dev/matty/app/> is the same app compiled to
 WebAssembly. A server admin has to allow that origin once, as
@@ -248,6 +258,11 @@ To try the interface without a server, run it with the preview fixtures:
 MATTY_PREVIEW=1 cargo run -p matty
 ```
 
+The demo opens at the latest message in #general. Use
+`MATTY_PREVIEW=activity` to show the unread divider, simulated typing and new arrivals.
+Use `MATTY_PREVIEW=failures` to try Retry all in #general. Use
+`MATTY_PREVIEW=loading` to inspect loading states in #gpui and Threads.
+
 On macOS, notifications only show from an app bundle. `scripts/dev-bundle`
 builds an ad-hoc signed `target/Matty Dev.app` with its own bundle id and
 URL schemes, so it can sit next to a release install:
@@ -274,6 +289,16 @@ The workspace is split into crates: `matty-api` (REST and WebSocket client),
 dependency), `matty-markdown`, `matty-notify` (notification policy and
 platform backends), `matty-update` (the updater), `matty-app` (the GPUI
 interface) and `matty-web` (the browser build). `matty` is the binary.
+
+## Star History
+
+<a href="https://www.star-history.com/?repos=karyalabs%2Fmatty&type=date&legend=top-left">
+ <picture>
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=karyalabs/matty&type=date&theme=dark&legend=top-left" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=karyalabs/matty&type=date&legend=top-left" />
+   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=karyalabs/matty&type=date&legend=top-left" />
+ </picture>
+</a>
 
 ## License
 

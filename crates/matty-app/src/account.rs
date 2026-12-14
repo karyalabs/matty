@@ -3,8 +3,8 @@
 //! status, Preferences, Add a server and Sign out, nothing else.
 
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, EventEmitter, Focusable as _, IntoElement,
-    ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div,
+    App, AppContext as _, Context, Entity, EventEmitter, Focusable as _, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div,
     prelude::FluentBuilder as _, px,
 };
 
@@ -142,6 +142,11 @@ pub struct AccountView {
     /// Set when the status dialog opens: the next frame moves the cursor
     /// into the field, after the dialog has taken focus for itself.
     focus_status_input: bool,
+    /// The dialog's "Pause notifications" tick (#1802).
+    status_pauses: bool,
+    /// Do not disturb was turned on with the status, so clearing the
+    /// status turns it off again.
+    paused_by_status: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -216,6 +221,8 @@ impl AccountView {
             custom_end,
             status_end,
             focus_status_input: false,
+            status_pauses: false,
+            paused_by_status: false,
             _subscriptions: subscriptions,
         };
         this.refresh_items(cx);
@@ -328,6 +335,13 @@ impl AccountView {
             .and_then(|status| StatusLine::from_server(status, jiff::Timestamp::now()));
         self.refresh_items(cx);
         cx.emit(AccountEvent::SetStatus(status));
+        // A status that paused notifications lets them back when it goes.
+        if self.account.status.is_none()
+            && std::mem::take(&mut self.paused_by_status)
+            && self.account.presence == Presence::Dnd
+        {
+            self.set_presence(Presence::Online, None, cx);
+        }
         cx.notify();
     }
 
@@ -359,6 +373,7 @@ impl AccountView {
             ClockFormat::current(cx),
             cx,
         );
+        self.status_pauses = self.paused_by_status && self.account.presence == Presence::Dnd;
         self.status.open(window, cx);
         self.focus_status_input = true;
         cx.notify();
@@ -381,6 +396,39 @@ impl AccountView {
         self.status_duration.update(cx, |select, cx| {
             select.set_value(Some(duration.server_name().into()), window, cx)
         });
+    }
+
+    /// Keeps the status in the dialog's fields as a preset (#1834). A picked
+    /// date means nothing next time, so it keeps as Today.
+    fn keep_preset(&mut self, cx: &mut Context<Self>) {
+        let text = self.status_input.read(cx).value().trim().to_string();
+        if text.is_empty() {
+            return;
+        }
+        let duration = match self
+            .status_duration
+            .read(cx)
+            .value()
+            .map(|name| Duration::from_server(name))
+            .unwrap_or_default()
+        {
+            Duration::DateAndTime => Duration::Today,
+            duration => duration,
+        };
+        let preset = crate::settings::StatusPreset {
+            emoji: self.status_emoji.to_string(),
+            text,
+            duration: duration.server_name().to_string(),
+            pauses: self.status_pauses,
+        };
+        update_status_presets(cx, move |presets| {
+            if presets.len() < crate::settings::STATUS_PRESETS_MAX
+                && !presets.iter().any(|kept| kept.text == preset.text)
+            {
+                presets.push(preset);
+            }
+        });
+        cx.notify();
     }
 
     fn close_status_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -411,8 +459,19 @@ impl AccountView {
         let status = (!text.is_empty())
             .then(|| custom_status::to_server(&self.status_emoji, &text, duration, picked, &now));
         // An emptied field clears the status, as Clear does.
+        let pauses = self.status_pauses && status.is_some();
         if status.is_some() || self.account.status.is_some() {
             self.set_status(status, cx);
+        }
+        // Do not disturb for as long as the status lasts (#1802).
+        if pauses {
+            let until = self.account.status.as_ref().and_then(|status| status.until);
+            self.paused_by_status = true;
+            self.set_presence(Presence::Dnd, until, cx);
+        } else if std::mem::take(&mut self.paused_by_status)
+            && self.account.presence == Presence::Dnd
+        {
+            self.set_presence(Presence::Online, None, cx);
         }
         self.status.close(window, cx);
     }
@@ -772,8 +831,13 @@ impl AccountView {
                 (status.emoji.clone(), status.text.clone(), duration)
             })
             .collect();
+        let presets = status_presets(cx);
+        offers.retain(|(_, text, _)| !presets.iter().any(|preset| preset.text == text.as_ref()));
         let recent_count = offers.len();
         for (emoji, text, duration) in custom_status::suggestions() {
+            if presets.iter().any(|preset| preset.text == text.as_ref()) {
+                continue;
+            }
             if !offers.iter().any(|(_, shown, _)| *shown == text) {
                 offers.push((emoji.into(), text, duration));
             }
@@ -821,6 +885,60 @@ impl AccountView {
                 .child(label.to_uppercase())
         };
         let mut suggestions = div().flex().flex_col();
+        if empty && !presets.is_empty() {
+            suggestions = suggestions.child(heading(t!("status-presets")));
+            for (index, preset) in presets.iter().enumerate() {
+                let duration = Duration::from_server(&preset.duration);
+                let item = (
+                    SharedString::from(preset.emoji.clone()),
+                    SharedString::from(preset.text.clone()),
+                    duration,
+                );
+                let pauses = preset.pauses;
+                let text = preset.text.clone();
+                suggestions = suggestions.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(theme.space(1.))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .on_any_mouse_down(cx.listener(
+                                    move |this, _: &gpui_kit::MouseDownEvent, _, cx| {
+                                        this.status_pauses = pauses;
+                                        cx.notify();
+                                    },
+                                ))
+                                .child(offer(PRESET_OFFSET + index, item, cx)),
+                        )
+                        .child(
+                            Button::new(gpui_kit::ElementId::NamedInteger(
+                                "account.status.preset.remove".into(),
+                                index as u64,
+                            ))
+                            .variant(ButtonVariant::Ghost)
+                            .size(ButtonSize::IconSm)
+                            .aria_label(t!("status-preset-remove", text = text.clone()))
+                            .child(
+                                lucide(LucideIcon::X)
+                                    .size(scaled(&theme, 14.))
+                                    .text_color(theme.colors.muted_foreground),
+                            )
+                            .on_click(cx.listener(
+                                move |_, _, _, cx| {
+                                    let text = text.clone();
+                                    update_status_presets(cx, move |presets| {
+                                        presets.retain(|preset| preset.text != text)
+                                    });
+                                    cx.notify();
+                                },
+                            )),
+                        ),
+                );
+            }
+        }
         if empty {
             for (index, item) in offers.into_iter().enumerate() {
                 if index == 0 && recent_count > 0 {
@@ -832,6 +950,10 @@ impl AccountView {
                 suggestions = suggestions.child(offer(index, item, cx));
             }
         }
+        let typed = self.status_input.read(cx).value().trim().to_string();
+        let can_keep = !typed.is_empty()
+            && !presets.iter().any(|preset| preset.text == typed)
+            && presets.len() < crate::settings::STATUS_PRESETS_MAX;
         let popup = dialog_popup("account.status.popup", t!("status-title"), cx)
             .child(dialog_title("account.status.title", cx).child(t!("status-title")))
             .child(dialog_description("account.status.description", cx).child(t!("status-hint")))
@@ -872,11 +994,57 @@ impl AccountView {
                 )
             })
             .child(
+                div().pt(theme.space(2.)).child(
+                    crate::ui::field::Field::from_control(
+                        "account.status.pause",
+                        crate::ui::checkbox::Checkbox::new("account.status.pause.box")
+                            .checked(self.status_pauses)
+                            .on_change(cx.listener(|this, &next: &bool, _, cx| {
+                                this.status_pauses = next;
+                                cx.notify();
+                            })),
+                    )
+                    .label(t!("status-pause"))
+                    .description(t!("status-pause-detail")),
+                ),
+            )
+            // With more than one server signed in (#1785).
+            .children(
+                crate::settings::SettingsStore::try_global(cx)
+                    .filter(|store| store.read(cx).get().servers.len() > 1)
+                    .map(|store| {
+                        let everywhere = store.read(cx).get().status_everywhere;
+                        div().pt(theme.space(2.)).child(
+                            crate::ui::field::Field::from_control(
+                                "account.status.everywhere",
+                                crate::ui::checkbox::Checkbox::new("account.status.everywhere.box")
+                                    .checked(everywhere)
+                                    .on_change(move |&next, _, cx| {
+                                        store.update(cx, |store, cx| {
+                                            store.update(cx, |s| s.status_everywhere = next)
+                                        });
+                                    }),
+                            )
+                            .label(t!("status-everywhere"))
+                            .description(t!("status-everywhere-detail")),
+                        )
+                    }),
+            )
+            .child(
                 div()
                     .flex()
                     .justify_end()
                     .gap(theme.space(2.))
                     .pt(theme.space(2.))
+                    .child(
+                        div().flex_1().child(
+                            Button::new("account.status.keep")
+                                .variant(ButtonVariant::Ghost)
+                                .label(t!("status-preset-keep"))
+                                .disabled(!can_keep)
+                                .on_click(cx.listener(|this, _, _, cx| this.keep_preset(cx))),
+                        ),
+                    )
                     .when(has_status, |row| {
                         row.child(
                             Button::new("account.status.clear-button")
@@ -1017,6 +1185,27 @@ impl Render for AccountView {
     }
 }
 
+/// Preset rows' ids follow the recent and suggested ones'.
+const PRESET_OFFSET: usize = 1000;
+
+/// The status presets kept on this computer (#1834).
+fn status_presets(cx: &App) -> Vec<crate::settings::StatusPreset> {
+    crate::settings::SettingsStore::try_global(cx)
+        .map(|store| store.read(cx).get().status_presets.clone())
+        .unwrap_or_default()
+}
+
+fn update_status_presets(
+    cx: &mut App,
+    change: impl FnOnce(&mut Vec<crate::settings::StatusPreset>) + 'static,
+) {
+    if let Some(store) = crate::settings::SettingsStore::try_global(cx) {
+        store.update(cx, |store, cx| {
+            store.update(cx, |settings| change(&mut settings.status_presets))
+        });
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1103,6 +1292,19 @@ fn help_item(cx: &App) -> MenuItem {
             window.dispatch_action(Box::new(crate::messaging_help::ShowMessagingHelp), cx);
         }),
         shortcuts("account.help.shortcuts", t!("account-help-shortcuts")),
+        MenuItem::new("account.help.welcome", t!("account-help-welcome")).on_click(
+            |_, window, cx| {
+                window.dispatch_action(Box::new(crate::welcome::ShowWelcome), cx);
+            },
+        ),
+        MenuItem::new("account.help.guide", t!("account-help-guide")).on_click(|_, _, cx| {
+            cx.open_url(crate::welcome::GUIDE_URL);
+        }),
+        MenuItem::new("account.help.report-matty", t!("account-help-report-matty")).on_click(
+            |_, window, cx| {
+                window.dispatch_action(Box::new(crate::menu::ReportProblem), cx);
+            },
+        ),
     ];
     if any_link {
         items.push(MenuItem::separator());

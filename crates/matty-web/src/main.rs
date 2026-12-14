@@ -46,13 +46,7 @@ fn main() {
         }
         let webgl = get("backend").as_deref() == Some("webgl");
         let threads = get("threads").as_deref() == Some("1");
-        matty_app::run_web(
-            include_bytes!("../assets/IBMPlexSans-Regular.ttf"),
-            webgl,
-            threads,
-            demo_snapshot(),
-            connect_url(),
-        );
+        matty_app::run_web(webgl, threads, demo_snapshot(), connect_url());
     }
 }
 

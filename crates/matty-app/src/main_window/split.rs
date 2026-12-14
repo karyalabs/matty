@@ -16,7 +16,7 @@ use gpui_kit::{
     Styled as _, Subscription, Window, div, px,
 };
 
-use super::{CONTENT_MIN, MainWindow, SPLIT_HANDLE, Seen};
+use super::{Layout, MainWindow, SPLIT_HANDLE, Seen};
 use crate::actions::{ClosePane, FocusOtherPane, OpenInSplitView, SwapPanes};
 use crate::live::Live;
 use crate::popout::{Ask, PaneEvent, PopOutView};
@@ -39,7 +39,7 @@ pub(super) enum Pane {
 
 /// The main window's split view state.
 pub(super) struct Split {
-    pane: Option<Entity<PopOutView>>,
+    pub(super) pane: Option<Entity<PopOutView>>,
     focused: Pane,
     main_focus: FocusHandle,
     second_focus: FocusHandle,
@@ -189,6 +189,22 @@ impl MainWindow {
             Pane::Main
         };
         self.focus_pane_composer(pane, window, cx);
+    }
+
+    /// Opens find in the focused pane's channel, unless Threads, Drafts
+    /// or the expanded right pane cover the channel.
+    pub(super) fn find_in_pane(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.threads_open || self.drafts_open || self.right_pane_expanded() {
+            return;
+        }
+        match self.split.pane.clone() {
+            Some(second) if self.second_focused() => {
+                second.update(cx, |second, cx| second.open_find(window, cx))
+            }
+            _ => self
+                .channel
+                .update(cx, |channel, cx| channel.open_find(window, cx)),
+        }
     }
 
     fn focus_pane_composer(&mut self, pane: Pane, window: &mut Window, cx: &mut Context<Self>) {
@@ -566,12 +582,16 @@ impl MainWindow {
         root: SharedString,
         cx: &mut Context<Self>,
     ) {
-        let pane = pane.read(cx);
-        let channel_id = pane.channel_id().clone();
-        let profiles = pane
+        let channel = pane
+            .read(cx)
             .channel_view()
-            .and_then(|view| view.read(cx).model().map(|model| model.profiles.clone()))
+            .and_then(|view| view.read(cx).model());
+        let profiles = channel
+            .map(|model| model.profiles.clone())
             .unwrap_or_default();
+        let thread = channel
+            .filter(|_| self.live.is_none() && crate::preview::enabled())
+            .and_then(|model| crate::preview::thread_in(model, &root));
         self.right_pane.update(cx, |right, cx| {
             right.set_profiles(profiles, cx);
             right.set_typing(Vec::new(), cx);
@@ -581,9 +601,6 @@ impl MainWindow {
             self.right_pane
                 .update(cx, |right, cx| right.set_content(None, cx));
         } else {
-            let thread = crate::preview::enabled()
-                .then(|| crate::preview::thread(&channel_id, &root))
-                .flatten();
             self.right_pane.update(cx, |right, cx| {
                 right.set_content(
                     thread.map(|thread| RightPaneContent::Thread(Box::new(thread))),
@@ -638,29 +655,25 @@ impl MainWindow {
     /// The channel view, or both panes side by side with gpuicn's
     /// Resizable between them. The divider's place is kept as the first
     /// pane's share, so it holds as the window changes size.
-    pub(super) fn channel_area(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn channel_area(&self, layout: Layout, cx: &mut Context<Self>) -> AnyElement {
         let Some(second) = self.shown_split().cloned() else {
             return super::channel_pane(&self.channel);
         };
-        let settings = self.settings.read(cx).get().clone();
+        if !layout.split {
+            return if self.second_focused() {
+                super::cached_pane(&second)
+            } else {
+                super::channel_pane(&self.channel)
+            };
+        }
+        let settings = self.settings.read(cx).get();
         let server = self.split_server();
         let ratio = settings
             .splits
             .iter()
             .find(|place| place.server == server)
             .map_or(0.5, |place| place.ratio);
-        let sidebar = if self.sidebar_visible && !Self::narrow_sidebar(window) {
-            settings.sidebar_width + SPLIT_HANDLE
-        } else {
-            0.
-        };
-        let right = if self.right_pane_open && !Self::narrow_right_pane(window) {
-            settings.right_pane_width + SPLIT_HANDLE
-        } else {
-            0.
-        };
-        let extent = (f32::from(window.viewport_size().width) - sidebar - right - SPLIT_HANDLE)
-            .max(2. * CONTENT_MIN);
+        let extent = layout.channels - SPLIT_HANDLE;
         let main_name = self
             .channel
             .read(cx)
@@ -685,8 +698,8 @@ impl MainWindow {
         )
         .first(main)
         .second(second)
-        .first_limits(PaneLimits::new(px(CONTENT_MIN), px(100_000.)))
-        .second_limits(PaneLimits::new(px(CONTENT_MIN), px(100_000.)))
+        .first_limits(PaneLimits::new(px(layout.minimum), px(100_000.)))
+        .second_limits(PaneLimits::new(px(layout.minimum), px(100_000.)))
         .on_resize(move |width: &Pixels, _, cx| {
             let ratio = (f32::from(*width) / extent).clamp(0.1, 0.9);
             let server = server.clone();
@@ -863,10 +876,15 @@ impl MainWindow {
     /// the view that starts the top row leads with Toggle sidebar, Back and
     /// Forward, the one that ends it carries the window controls, and every
     /// header drags the window.
-    pub(super) fn sync_chrome(&mut self, window: &Window, cx: &mut Context<Self>) {
+    pub(super) fn sync_chrome(
+        &mut self,
+        layout: Layout,
+        navigation_inset: Pixels,
+        cx: &mut Context<Self>,
+    ) {
         use crate::chrome::{PaneChrome, Panel};
         let full = self.threads_open || self.drafts_open;
-        let right = self.right_pane_open && !full && !Self::narrow_right_pane(window);
+        let right = layout.docked;
         // The Mentions, Saved, Pinned and Info buttons show pressed while
         // their pane is open beside the place, drawer or docked.
         let panel = if self.right_pane_open && !full {
@@ -883,9 +901,16 @@ impl MainWindow {
         };
         let nav = PaneChrome {
             leading: true,
+            navigation_width: layout.sidebar.round() as u16,
+            navigation_inset,
+            stacked: layout.channels < layout.sidebar + 520. * UiTheme::read(cx).text_scale
+                || layout.split
+                || self.threads_open,
+            folded_split: self.shown_split().is_some() && !layout.split,
+            destinations: !self.threads_open,
             back: self.history_at > 0,
             forward: self.history_at + 1 < self.history.len(),
-            sidebar_hidden: !self.sidebar_visible || Self::narrow_sidebar(window),
+            sidebar_hidden: !self.sidebar_visible || layout.sidebar_drawer,
             controls: false,
             drag: true,
             hidden_mentions: match self.badge {
@@ -895,6 +920,8 @@ impl MainWindow {
             hidden_unread: self.badge != matty_notify::Badge::Clear,
             panel,
         };
+        self.sidebar
+            .update(cx, |sidebar, cx| sidebar.set_navigation(nav, cx));
         let plain = PaneChrome {
             drag: true,
             ..PaneChrome::default()
@@ -910,16 +937,25 @@ impl MainWindow {
             pane = ends(nav);
         } else if !full {
             if right {
-                pane = ends(pane);
-            } else if split.is_some() {
+                main.destinations = false;
+                pane = ends(PaneChrome {
+                    destinations: true,
+                    panel,
+                    ..pane
+                });
+            } else if layout.split {
                 second = ends(second);
             } else {
                 main = ends(main);
             }
         }
         let view = ends(nav);
+        if !layout.split && self.second_focused() && !self.right_pane_expanded() {
+            second = main;
+        }
+        let width = px(layout.body);
         self.threads
-            .update(cx, |threads, cx| threads.set_chrome(view, cx));
+            .update(cx, |threads, cx| threads.set_chrome(view, width, cx));
         self.drafts
             .update(cx, |drafts, cx| drafts.set_chrome(view, cx));
         self.channel

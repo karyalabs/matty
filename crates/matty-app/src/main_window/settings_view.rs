@@ -69,6 +69,11 @@ pub(super) struct SettingsHost {
     pub(super) window: Option<WindowHandle<SettingsView>>,
     /// The open overlay, on the web.
     pub(super) overlay: Option<Entity<SettingsView>>,
+    /// The section to show in a window asked for that has not opened yet,
+    /// so a second quick request doesn't open a second window.
+    pub(super) opening: Option<Section>,
+    /// A search to show once a window asked for has opened (#1626).
+    pub(super) search_on_open: Option<SharedString>,
 }
 
 /// What a page select does with the value picked.
@@ -84,7 +89,10 @@ pub(super) struct PageSelect {
 }
 
 /// A saved server's place when its menu was built: index, count, shown.
-pub(super) type MenuPlace = (usize, usize, bool);
+/// A server's place, whether it is shown, and whether its notifications
+/// are paused (#1661).
+/// And the style chosen for the server (#1694).
+pub(super) type MenuPlace = (usize, usize, bool, bool, Option<String>);
 
 /// What the pages keep while Settings is open: the selects drawn, by id,
 /// and the confirmations Advanced opens.
@@ -207,6 +215,7 @@ pub(crate) struct SettingsView {
     main: WeakEntity<MainWindow>,
     host: Host,
     section: Section,
+    sections_open: bool,
     search: Entity<InputState>,
     focus: FocusHandle,
     pub(super) selects: PageSelects,
@@ -233,9 +242,9 @@ impl SettingsView {
             ),
             cx.subscribe_in(&search, window, |this, _, event: &InputEvent, _, cx| {
                 if matches!(event, InputEvent::Change) {
+                    this.sections_open = false;
                     cx.notify();
                 }
-                let _ = this;
             }),
         ];
         if host == Host::Window {
@@ -254,6 +263,7 @@ impl SettingsView {
             main: main.downgrade(),
             host,
             section,
+            sections_open: false,
             search,
             focus: cx.focus_handle(),
             selects: PageSelects::default(),
@@ -264,11 +274,25 @@ impl SettingsView {
 
     /// Shows `section`, clearing any search.
     pub(crate) fn show(&mut self, section: Section, window: &mut Window, cx: &mut Context<Self>) {
+        self.sections_open = false;
         self.section = section;
         if !self.query(cx).is_empty() {
             self.search
                 .update(cx, |search, cx| search.set_value("", window, cx));
         }
+        cx.notify();
+    }
+
+    /// Shows the rows matching `query`, as typed in the search field
+    /// (#1626).
+    pub(crate) fn search_for(
+        &mut self,
+        query: SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.search
+            .update(cx, |search, cx| search.set_value(query, window, cx));
         cx.notify();
     }
 
@@ -291,7 +315,10 @@ impl SettingsView {
     /// Esc clears a search, else closes Settings. Popovers and dialogs in
     /// the page take Esc first.
     fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.query(cx).is_empty() {
+        if self.sections_open {
+            self.sections_open = false;
+            cx.notify();
+        } else if self.query(cx).is_empty() {
             self.close(window, cx);
         } else {
             self.search
@@ -313,6 +340,7 @@ impl SettingsView {
             ),
         )
         .h(scaled(theme, 30.))
+        .bg(theme.colors.background)
     }
 
     fn footer(&self, theme: &UiTheme, cx: &App) -> impl IntoElement {
@@ -326,13 +354,11 @@ impl SettingsView {
             };
             t!("settings-signed-in-as", name = name, host = host)
         });
-        let version = match settings.update_channel {
-            crate::settings::UpdateChannel::Beta => {
-                t!("settings-version-beta", version = crate::VERSION)
-            }
-            crate::settings::UpdateChannel::Stable => {
-                t!("settings-version", version = crate::VERSION)
-            }
+        // The label names the build that is running; a stable build on the
+        // beta channel is still a stable build.
+        let version = match matty_update::Channel::default_for(crate::VERSION) {
+            matty_update::Channel::Beta => t!("settings-version-beta", version = crate::VERSION),
+            matty_update::Channel::Stable => t!("settings-version", version = crate::VERSION),
         };
         div()
             .flex()
@@ -359,26 +385,32 @@ impl Render for SettingsView {
         let Some(main) = self.main.upgrade() else {
             return div().into_any_element();
         };
+        let compact = window.viewport_size().width < scaled(&theme, SECTION_LIST_WIDTH + 480.);
+        self.sections_open &= compact;
         let query = self.query(cx);
         let section = self.section;
         let selects = &mut self.selects;
-        let page = main.update(cx, |main, cx| {
-            if query.is_empty() {
-                main.settings_page(section, selects, window, cx)
-            } else {
-                main.settings_search(&query, selects, window, cx)
-            }
+        let page = (!self.sections_open).then(|| {
+            main.update(cx, |main, cx| {
+                if query.is_empty() {
+                    main.settings_page(section, selects, window, cx)
+                } else {
+                    main.settings_search(&query, selects, window, cx)
+                }
+            })
         });
         let view = cx.entity().downgrade();
-        let list = section_list(
-            section,
-            !query.is_empty(),
-            move |section, window, cx| {
-                view.update(cx, |this, cx| this.show(section, window, cx))
-                    .ok();
-            },
-            cx,
-        );
+        let list = (!compact || self.sections_open).then(|| {
+            section_list(
+                section,
+                !query.is_empty(),
+                move |section, window, cx| {
+                    view.update(cx, |this, cx| this.show(section, window, cx))
+                        .ok();
+                },
+                cx,
+            )
+        });
         let done = (self.host == Host::Overlay).then(|| {
             let view = cx.entity().downgrade();
             Button::new("settings.done")
@@ -389,37 +421,75 @@ impl Render for SettingsView {
                     view.update(cx, |this, cx| this.close(window, cx)).ok();
                 })
         });
+        let search = div()
+            .flex()
+            .items_center()
+            .gap(theme.space(2.))
+            .p(theme.space(3.))
+            .children(compact.then(|| {
+                style::tipped(
+                    "settings.sections.tip",
+                    t!("prefs-sections"),
+                    Button::new("settings.sections")
+                        .aria_label(t!("prefs-sections"))
+                        .size(ButtonSize::Icon)
+                        .variant(ButtonVariant::Ghost)
+                        .child(
+                            lucide(if self.sections_open {
+                                LucideIcon::X
+                            } else {
+                                LucideIcon::Menu
+                            })
+                            .size(scaled(&theme, metrics::ICON))
+                            .text_color(theme.colors.foreground),
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.sections_open = !this.sections_open;
+                            cx.notify();
+                        })),
+                )
+            }))
+            .child(div().flex_1().min_w_0().child(self.search_field(&theme)))
+            .children(done);
         let sidebar = div()
             .flex_shrink_0()
-            .w(scaled(&theme, SECTION_LIST_WIDTH))
-            .h_full()
             .flex()
             .flex_col()
             .bg(theme.colors.muted)
-            .border_r_1()
-            .border_color(theme.colors.border)
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(theme.space(2.))
-                    .p(theme.space(3.))
-                    .child(div().flex_1().min_w_0().child(self.search_field(&theme)))
-                    .children(done),
-            )
-            .child(div().flex_1().min_h_0().px(theme.space(1.)).child(list))
-            .child(self.footer(&theme, cx));
-        let body = div()
-            .flex_1()
-            .min_w_0()
-            .h_full()
-            .bg(theme.colors.background)
-            .child(
-                ScrollArea::new(("settings.page", section.index()))
-                    .aria_label(section.label())
-                    .size_full()
-                    .child(page),
-            );
+            .border_color(theme.colors.border);
+        let sidebar = if compact {
+            sidebar.w_full().border_b_1()
+        } else {
+            sidebar
+                .w(scaled(&theme, SECTION_LIST_WIDTH))
+                .h_full()
+                .border_r_1()
+        };
+        let sidebar = if let Some(list) = list {
+            sidebar
+                .h_full()
+                .child(search)
+                .child(div().flex_1().min_h_0().px(theme.space(1.)).child(list))
+                .child(self.footer(&theme, cx))
+        } else {
+            sidebar.child(search)
+        };
+        let body = page.map(|page| {
+            div()
+                .flex_1()
+                .min_w_0()
+                .min_h_0()
+                .bg(theme.colors.background)
+                .child(
+                    ScrollArea::new(("settings.page", section.index()))
+                        .aria_label(section.label())
+                        .size_full()
+                        .child(page),
+                )
+        });
+        let layout = div().flex_1().min_h_0().flex();
+        let layout = if compact { layout.flex_col() } else { layout };
+        let layout = layout.child(sidebar).children(body);
         let view = cx.entity().downgrade();
         let escape = view.clone();
         let root = div()
@@ -463,7 +533,7 @@ impl Render for SettingsView {
                                 .child(t!("prefs-title")),
                         ),
                 )
-                .child(div().flex_1().min_h_0().flex().child(sidebar).child(body))
+                .child(layout)
                 .child(self.toasts.clone())
                 .into_any_element(),
             // Over the whole page: signed in, the main window draws no title
@@ -473,7 +543,7 @@ impl Render for SettingsView {
                 .absolute()
                 .inset_0()
                 .occlude()
-                .child(div().flex_1().min_h_0().flex().child(sidebar).child(body))
+                .child(layout)
                 .child(self.toasts.clone())
                 .into_any_element(),
         }
@@ -557,6 +627,10 @@ impl MainWindow {
             overlay.update(cx, |view, cx| view.show(section, window, cx));
             return;
         }
+        if let Some(opening) = self.settings_host.opening.as_mut() {
+            *opening = section;
+            return;
+        }
         let main = cx.entity();
         match Host::current() {
             Host::Overlay => {
@@ -570,24 +644,72 @@ impl MainWindow {
             Host::Window => {
                 let saved = self.settings.read(cx).get().settings_window;
                 let options = window_options(saved, cx);
+                self.settings_host.opening = Some(section);
                 cx.defer(move |cx| {
-                    let opened = cx.open_window(options, |window, cx| {
-                        crate::apply_theme(window, cx);
-                        let view = cx
-                            .new(|cx| SettingsView::new(&main, Host::Window, section, window, cx));
-                        let focus = view.read(cx).focus.clone();
-                        window.focus(&focus, cx);
-                        view
+                    let opened = cx.open_window(options, {
+                        let main = main.clone();
+                        move |window, cx| {
+                            crate::apply_theme(window, cx);
+                            let view = cx.new(|cx| {
+                                SettingsView::new(&main, Host::Window, section, window, cx)
+                            });
+                            let focus = view.read(cx).focus.clone();
+                            window.focus(&focus, cx);
+                            view
+                        }
                     });
-                    match opened {
-                        Ok(handle) => main.update(cx, |main, _| {
+                    cx.spawn(async move |cx| match opened.await {
+                        Ok(handle) => main.update(cx, |main, cx| {
+                            let asked = main.settings_host.opening.take();
                             main.settings_host.window = Some(handle);
+                            if let Some(query) = main.settings_host.search_on_open.take()
+                                && let Err(error) = handle.update(cx, |view, window, cx| {
+                                    view.search_for(query, window, cx)
+                                })
+                            {
+                                tracing::warn!(%error, "could not search Settings");
+                            }
+                            if let Some(asked) = asked.filter(|asked| *asked != section)
+                                && let Err(error) = handle
+                                    .update(cx, |view, window, cx| view.show(asked, window, cx))
+                            {
+                                tracing::warn!(%error, "could not show a Settings section");
+                            }
                         }),
-                        Err(error) => tracing::warn!(%error, "could not open Settings"),
-                    }
+                        Err(error) => {
+                            main.update(cx, |main, _| main.settings_host.opening = None);
+                            tracing::warn!(%error, "could not open Settings");
+                        }
+                    })
+                    .detach();
                 });
             }
         }
+    }
+
+    /// Opens Settings on the rows matching `query` (#1626): the search
+    /// shows a whole group when its title matches.
+    pub(crate) fn open_settings_search(
+        &mut self,
+        query: SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_settings(Section::Notifications, window, cx);
+        if let Some(handle) = self.settings_host.window {
+            let query = query.clone();
+            if handle
+                .update(cx, |view, window, cx| view.search_for(query, window, cx))
+                .is_ok()
+            {
+                return;
+            }
+        }
+        if let Some(overlay) = &self.settings_host.overlay {
+            overlay.update(cx, |view, cx| view.search_for(query, window, cx));
+            return;
+        }
+        self.settings_host.search_on_open = Some(query);
     }
 
     /// Closes Settings wherever it is open.

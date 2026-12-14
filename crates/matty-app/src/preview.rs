@@ -23,12 +23,46 @@ fn value() -> Option<String> {
         .or_else(|| std::env::var("MATTY_PREVIEW").ok())
 }
 
-/// Whether the preview fixtures are on for this process.
-/// Who is typing a reply in any preview thread.
-pub fn thread_typing() -> Vec<SharedString> {
-    vec!["Sam Okafor".into()]
+/// Simulated arrivals and perpetual typing belong to the activity demo.
+pub(crate) fn show_activity() -> bool {
+    value().as_deref() == Some("activity")
 }
 
+/// Who is typing where, for the sidebar's rows.
+pub fn sidebar_typing() -> std::collections::HashMap<SharedString, Vec<SharedString>> {
+    if !show_activity() {
+        return Default::default();
+    }
+    std::collections::HashMap::from([
+        (
+            "design".into(),
+            vec!["Sam Okafor".into(), "Lena Fischer".into()],
+        ),
+        ("sam".into(), vec!["Sam Okafor".into()]),
+    ])
+}
+
+/// Who is typing a reply in any preview thread.
+pub fn thread_typing() -> Vec<SharedString> {
+    if show_activity() {
+        vec!["Sam Okafor".into()]
+    } else {
+        Vec::new()
+    }
+}
+
+/// Two saved replies for the composer's saved replies menu.
+pub fn saved_replies() -> Vec<matty_api::models::Preference> {
+    vec![
+        crate::saved_replies::preference(0, "Thanks, I'm on it!"),
+        crate::saved_replies::preference(
+            1,
+            "**Standup**\n- Yesterday: \n- Today: \n- Blockers: none",
+        ),
+    ]
+}
+
+/// Whether the preview fixtures are on for this process.
 pub fn enabled() -> bool {
     value().is_some_and(|value| !value.is_empty() && value != "0")
 }
@@ -104,7 +138,8 @@ pub fn scheduled_rows() -> Vec<crate::scheduled::Row> {
 /// `MATTY_PREVIEW=login` shows the sign-in card at its methods step over the
 /// fixtures, and `MATTY_PREVIEW=login-error` the same with a failed sign-in.
 /// `add-server` is the server step of adding a second server (#206).
-/// `login-ldap` offers AD/LDAP beside passwords, `login-mfa` and
+/// `login-sso` only offers browser providers. `login-ldap` offers AD/LDAP
+/// beside passwords, `login-mfa` and
 /// `login-mfa-error` show the code step, `login-server` the empty server
 /// step, and `login-version` the server step
 /// refusing a server below the version floor. `sso-waiting` shows the card
@@ -116,7 +151,7 @@ pub fn login() -> Option<LoginModel> {
         sso_names: Vec::new(),
         brand: None,
         title: None,
-        password: true,
+        password: value != "login-sso",
         ldap: value == "login-ldap",
         sso: vec![SsoProvider::GitLab, SsoProvider::Google],
         forgot_password: Some("https://chat.example.com/reset_password".into()),
@@ -125,7 +160,7 @@ pub fn login() -> Option<LoginModel> {
     let server_name: gpui_kit::SharedString = "chat.example.com".into();
     let wrong_code = "That code is not right. Enter the current code from your authenticator app.";
     let (step, error) = match value.as_str() {
-        "login" | "login-ldap" => (
+        "login" | "login-ldap" | "login-sso" => (
             LoginStep::Methods {
                 server_name,
                 methods,
@@ -205,12 +240,11 @@ pub fn queued() -> usize {
 /// The saved servers: `MATTY_PREVIEW=servers` has three, the
 /// first current (#206); the other previews have the one.
 pub fn servers() -> Vec<crate::teams::Server> {
-    let community = crate::teams::Server::new("Matty Community").host("community.matty.example");
     if value().as_deref() != Some("servers") {
-        return vec![community];
+        return vec![crate::teams::Server::new("Matty Demo").host("community.matty.example")];
     }
     vec![
-        community,
+        crate::teams::Server::new("Matty Community").host("community.matty.example"),
         crate::teams::Server::new("Acme Corp")
             .host("chat.acme.example")
             .mentions(4),
@@ -1009,6 +1043,7 @@ pub fn channel(id: &str) -> Option<ChannelModel> {
         count,
         mine,
         users: users.iter().map(|user| user.to_string().into()).collect(),
+        usernames: vec![],
     };
     let posts = vec![
         post(
@@ -1321,6 +1356,7 @@ pub fn channel(id: &str) -> Option<ChannelModel> {
                 persistent: true,
                 acks: vec![ack("Sam Okafor"), ack("Lena Fischer")],
                 mine: None,
+                waiting: Vec::new(),
             }),
             ..post(
                 "p8d",
@@ -1343,32 +1379,131 @@ pub fn channel(id: &str) -> Option<ChannelModel> {
                 "Reminder: the code freeze starts at 17:00 today.",
             )
         });
+        // The author sees who has not acknowledged yet (#1756).
+        posts.push(Post {
+            mine: true,
+            priority: Some(crate::priority::Shown {
+                level: crate::priority::Level::Important,
+                requested_ack: true,
+                acks: vec![ack("Sam Okafor")],
+                waiting: vec!["Lena Fischer".into(), "Priya Nair".into()],
+                ..Default::default()
+            }),
+            ..post(
+                "p8f",
+                "Arya",
+                "08:39",
+                "Today",
+                "@sam @lena @priya please read the release plan before the freeze.",
+            )
+        });
     }
-    posts.push(Post {
-        mine: true,
-        status: PostStatus::Failed,
-        ..post(
-            "p9",
-            "Arya",
-            "08:40",
-            "Today",
-            "Also: who owns the Windows build this week?",
-        )
-    });
-    // Two channels show the states PLAN §4.5 asks for: one still loading,
-    // one with nothing posted yet.
+    // Keep the retry journey available without starting every demo in error.
+    if id == "general" && value().as_deref() == Some("failures") {
+        posts.push(Post {
+            mine: true,
+            status: PostStatus::Failed,
+            ..post(
+                "p9",
+                "Arya",
+                "08:40",
+                "Today",
+                "Also: who owns the Windows build this week?",
+            )
+        });
+        // A second one shows "Retry all" (#1882).
+        posts.push(Post {
+            mine: true,
+            status: PostStatus::Failed,
+            ..post(
+                "p9b",
+                "Arya",
+                "08:41",
+                "Today",
+                "And the release notes, once it's done.",
+            )
+        });
+    }
+    let direct = matches!(row.kind, ChannelKind::Direct { .. });
     // #town-square runs sync's own transcript over server posts, so it
     // shows what system and plugin posts become (#104).
     let (posts, loading, first_unread) = match id {
         "town-square" => (activity(&row), false, None),
-        "gpui" => (vec![], true, None),
+        "gpui" if value().as_deref() == Some("loading") => (vec![], true, None),
+        "gpui" => (
+            vec![post(
+                "gpui-intro",
+                "Sam Okafor",
+                "09:00",
+                "Today",
+                "The new GPUI examples are ready to try.",
+            )],
+            false,
+            None,
+        ),
+        "priya-sam" => (
+            vec![
+                post(
+                    "group-review",
+                    "Priya Nair",
+                    "09:05",
+                    "Today",
+                    "Can we review the release notes together?",
+                ),
+                post(
+                    "group-reply",
+                    "Sam Okafor",
+                    "09:06",
+                    "Today",
+                    "I'll bring the checklist.",
+                ),
+            ],
+            false,
+            None,
+        ),
+        _ if direct => {
+            let (question, answer) = match id {
+                "priya" => ("Can we move our check-in?", "Yes, I'm free after lunch."),
+                "jonas" => (
+                    "Did the support ticket come through?",
+                    "Yes, I'll follow up this afternoon.",
+                ),
+                "lena" => (
+                    "Are the icons ready?",
+                    "@arya I just sent the dark variants.",
+                ),
+                _ => (
+                    "Do you have time for a quick call?",
+                    "Sure, let's talk at ten.",
+                ),
+            };
+            let posts = vec![
+                Post {
+                    mine: true,
+                    ..post(
+                        &format!("{id}-question"),
+                        "Arya",
+                        "09:12",
+                        "Today",
+                        question,
+                    )
+                },
+                Post {
+                    mentions_me: row.mentions > 0,
+                    ..post(&format!("{id}-answer"), &row.name, "09:15", "Today", answer)
+                },
+            ];
+            (posts, false, row.unread.then_some(1))
+        }
         "release-2026-11" => (vec![], false, None),
         "general" if long_posts().is_some() => {
             (repeat(&posts, long_posts().unwrap_or(0)), false, None)
         }
+        "general" if value().as_deref() == Some("1") => (posts, false, None),
         _ => (posts, false, Some(7)),
     };
     Some(ChannelModel {
+        members_loaded: false,
         link: None,
         // `MATTY_PREVIEW=offline` shows the empty channel as not saved here.
         offline: connection() == crate::main_window::ConnectionState::Offline,
@@ -1395,8 +1530,12 @@ pub fn channel(id: &str) -> Option<ChannelModel> {
             "town-square" => Some("Company-wide chat. Be kind, stay on topic.".into()),
             _ => None,
         },
-        members: 42,
-        pinned: 3,
+        members: match row.kind {
+            ChannelKind::Direct { .. } => 2,
+            ChannelKind::Group { members } => members,
+            _ => 42,
+        },
+        pinned: posts.iter().filter(|post| post.pinned).count(),
         files: 0,
         // A channel with guests says so in its header.
         guests: if id == "general" { 2 } else { 0 },
@@ -1438,10 +1577,26 @@ pub fn channel(id: &str) -> Option<ChannelModel> {
             }
         },
         delete_others: true,
-        admins: vec!["u-priya".into()],
-        profiles: profiles(),
+        admins: if direct {
+            vec![]
+        } else {
+            vec!["u-priya".into()]
+        },
+        profiles: profiles()
+            .into_iter()
+            .filter(|profile| match row.kind {
+                ChannelKind::Direct { .. } => {
+                    profile.username == "arya" || row.person.as_ref() == Some(&profile.user_id)
+                }
+                ChannelKind::Group { .. } => {
+                    matches!(profile.username.as_ref(), "arya" | "priya" | "sam")
+                }
+                _ => true,
+            })
+            .collect(),
         notifications: Default::default(),
         typing: match id {
+            _ if !show_activity() => vec![],
             "general" => vec!["Priya Nair".into()],
             "design" => vec!["Sam Okafor".into(), "Lena Fischer".into()],
             _ => vec![],
@@ -1585,8 +1740,27 @@ fn listed(channel_id: &str, post_id: &str) -> Option<ListedPost> {
     Some(ListedPost {
         channel_id: channel.id.clone(),
         channel_name: channel.name.clone(),
+        plain_name: SharedString::default(),
         post: post.clone(),
     })
+}
+
+pub fn search_hints() -> crate::right_pane::SearchHints {
+    crate::right_pane::SearchHints {
+        people: profiles()
+            .into_iter()
+            .map(|p| (p.username, p.display_name, p.user_id))
+            .collect(),
+        channels: sidebar()
+            .categories
+            .into_iter()
+            .flat_map(|c| c.rows)
+            .filter(|row| matches!(row.kind, ChannelKind::Public | ChannelKind::Private))
+            .map(|row| (row.name.clone(), row.name))
+            .collect(),
+        // Fixture posts have no timestamps.
+        today: None,
+    }
 }
 
 /// Message search over the fixtures: every word must appear in the body,
@@ -1640,6 +1814,7 @@ pub fn search(query: &str) -> Vec<ListedPost> {
                 results.push(ListedPost {
                     channel_id: channel.id.clone(),
                     channel_name: channel.name.clone(),
+                    plain_name: SharedString::default(),
                     post: post.clone(),
                 });
             }
@@ -1658,6 +1833,7 @@ pub fn pinned(channel: &ChannelModel) -> Vec<ListedPost> {
         .map(|post| ListedPost {
             channel_id: channel.id.clone(),
             channel_name: channel.name.clone(),
+            plain_name: SharedString::default(),
             post: post.clone(),
         })
         .collect()
@@ -1795,6 +1971,10 @@ pub fn directory() -> Vec<DirectoryChannel> {
         handle: id.into(),
         archived: false,
         private: false,
+        last_viewed_at: None,
+        muted: false,
+        created_at: 0,
+        last_post_at: 0,
     };
     vec![
         entry(
@@ -1876,6 +2056,7 @@ pub fn empty_channel(
         _ => 1,
     };
     ChannelModel {
+        members_loaded: false,
         link: None,
         offline: false,
         archived: false,
@@ -2175,6 +2356,8 @@ pub fn drafts() -> DraftsModel {
                 thread_root: None,
                 body: "Proposal for the empty states: one icon in a tinted circle, a `title` line and **one** sentence, never a paragraph. Screens in the PR.".into(),
                 updated: "Today 10:12".into(),
+                stale: false,
+                aside: None,
             },
             Draft {
                 channel_id: "general".into(),
@@ -2183,6 +2366,8 @@ pub fn drafts() -> DraftsModel {
                 thread_root: Some("p5".into()),
                 body: "Also added it to the README so nobody has to ask again.".into(),
                 updated: "Yesterday 17:03".into(),
+                stale: false,
+                aside: None,
             },
         ],
     }
@@ -2205,6 +2390,7 @@ pub fn seed_theme(cx: &mut gpui_kit::App) -> bool {
 
 pub fn seed_drafts(cx: &mut gpui_kit::App) {
     use crate::composer_draft::{DraftBook, DraftKey, Kept};
+    let now = crate::clock::now().timestamp().as_millisecond();
     for draft in drafts().drafts {
         let key = match draft.thread_root {
             Some(root) => DraftKey::thread(draft.channel_id, root),
@@ -2212,6 +2398,7 @@ pub fn seed_drafts(cx: &mut gpui_kit::App) {
         };
         let kept = Kept {
             text: draft.body,
+            update_at: now - if key.is_thread() { 86_400_000 } else { 600_000 },
             ..Kept::default()
         };
         DraftBook::put(key, kept, cx);
@@ -2220,67 +2407,51 @@ pub fn seed_drafts(cx: &mut gpui_kit::App) {
 
 /// The threads the user follows, for the Threads view.
 pub fn threads() -> ThreadsModel {
-    let row = |channel_id: &str, post_id: &str, summary: ReplySummary| {
-        thread(channel_id, post_id).map(|thread| ThreadRow {
+    let row = |channel_id: &str,
+               post_id: &str,
+               participants: &[&str],
+               (unread_replies, unread_mentions)| {
+        let thread = thread(channel_id, post_id)?;
+        let last = thread.replies.last()?;
+        Some(ThreadRow {
             channel_id: channel_id.into(),
-            thread,
-            summary,
-        })
-    };
-    let summary = |count, last: &str, participants: &[&str], (unread_replies, unread_mentions)| {
-        ReplySummary {
-            count,
-            last_time: if last.contains(':') { hm(last) } else { 0 },
-            last_day: if last.contains(':') {
-                "Today".into()
-            } else {
-                last.into()
+            summary: ReplySummary {
+                count: thread.reply_count,
+                last_time: last.time,
+                last_day: last.day.clone(),
+                last_at: 0,
+                participants: participants.iter().map(|name| (*name).into()).collect(),
+                participant_ids: participants.iter().map(|name| person(name)).collect(),
+                following: true,
+                unread_replies,
+                unread_mentions,
             },
-            last_at: 0,
-            participants: participants.iter().map(|name| (*name).into()).collect(),
-            participant_ids: participants.iter().map(|name| person(name)).collect(),
-            following: true,
-            unread_replies,
-            unread_mentions,
-        }
+            thread,
+        })
     };
     ThreadsModel {
         threads: [
-            row(
-                "general",
-                "p2",
-                summary(1, "10:02", &["Lena Fischer"], (1, 0)),
-            ),
-            row(
-                "design",
-                "p6",
-                summary(2, "09:48", &["Priya Nair", "Sam Okafor"], (2, 1)),
-            ),
-            row(
-                "general",
-                "p5",
-                summary(12, "08:13", &["Arya", "Jonas Weber"], (3, 0)),
-            ),
-            row(
-                "help-desk",
-                "p8",
-                summary(3, "Yesterday", &["Arya", "Sam Okafor"], (0, 0)),
-            ),
+            row("general", "p2", &["Lena Fischer"], (1, 0)),
+            row("design", "p6", &["Priya Nair", "Sam Okafor"], (2, 1)),
+            row("general", "p5", &["Arya", "Jonas Weber"], (3, 0)),
+            row("help-desk", "p8", &["Arya", "Sam Okafor"], (0, 0)),
         ]
         .into_iter()
         .flatten()
         .collect(),
         loading: false,
-        // The list's last row shows the next page on its way (#122).
-        more: true,
+        more: value().as_deref() == Some("loading"),
         failed: false,
     }
 }
 
-/// The thread under `post_id` in `channel_id`: the post as root plus three
-/// replies, the last two from the same person.
+/// The selected post and any replies in its preview conversation.
 pub fn thread(channel_id: &str, post_id: &str) -> Option<ThreadModel> {
-    let channel = channel(channel_id)?;
+    thread_in(&channel(channel_id)?, post_id)
+}
+
+/// Use the displayed transcript for posts sent or received since launch.
+pub(crate) fn thread_in(channel: &ChannelModel, post_id: &str) -> Option<ThreadModel> {
     let root = channel
         .posts
         .iter()
@@ -2388,51 +2559,94 @@ pub fn thread(channel_id: &str, post_id: &str) -> Option<ThreadModel> {
             older: false,
             failed_older: false,
             no_reactions: false,
+            waiting_on: Vec::new(),
+            people: Vec::new(),
         });
     }
-    Some(ThreadModel {
-        channel_id: channel.id.clone(),
-        channel_name: channel.name.clone(),
-        direct: false,
-        closed: None,
-        replies: vec![
+    let direct = matches!(
+        channel.kind,
+        ChannelKind::Direct { .. } | ChannelKind::Group { .. }
+    );
+    let replies = match post_id {
+        "p2" => vec![reply(
+            "r1",
+            "Lena Fischer",
+            "10:02",
+            "Thanks, I found the checklist.",
+            false,
+        )],
+        "p5" => vec![
             reply(
                 "r1",
-                "Jonas Weber",
-                "08:09",
-                "Reproduced on Windows 11 at 480px. The switcher pill keeps its minimum width and pushes the controls.",
-                false,
-            ),
-            reply(
-                "r2",
                 "Arya",
-                "08:12",
-                "Thanks. The pill should give way first; I'll cap it at the remaining width and let it shrink to the icon.",
+                "08:09",
+                "Look under docs in the repository.",
                 false,
             ),
-            // Offline, Arya's last reply waits to send under the one
-            // before it (#195).
+            reply("r2", "Jonas Weber", "08:12", "Is it DESIGN.md?", false),
             Post {
                 status: if queued() > 0 {
                     PostStatus::Pending
                 } else {
                     PostStatus::Sent
                 },
-                ..reply("r3", "Arya", "08:13", "Tracking it in #79.", true)
+                ..reply("r3", "Arya", "08:13", "Yes, that's the one.", false)
             },
         ],
+        "p6" => vec![
+            reply(
+                "r1",
+                "Sam Okafor",
+                "08:09",
+                "Reproduced on Windows 11 at 480px. The switcher keeps its minimum width.",
+                false,
+            ),
+            reply(
+                "r2",
+                "Priya Nair",
+                "09:48",
+                "@arya could you check the fix in #79?",
+                false,
+            ),
+        ],
+        "p8" => vec![
+            reply(
+                "r1",
+                "Arya",
+                "08:34",
+                "Does highlighting work for Rust?",
+                false,
+            ),
+            reply(
+                "r2",
+                "Sam Okafor",
+                "08:35",
+                "Yes, use a fenced block with the language name.",
+                false,
+            ),
+            reply("r3", "Arya", "08:36", "That worked, thanks!", false),
+        ],
+        _ => vec![],
+    };
+    let older = post_id == "p5" && value().as_deref() == Some("loading");
+    Some(ThreadModel {
+        channel_id: channel.id.clone(),
+        channel_name: channel.name.clone(),
+        direct,
+        closed: None,
+        reply_count: if older { 12 } else { replies.len() },
+        replies,
         root: Post {
             continues: false,
             ..root
         },
         following: true,
         new_from: None,
-        // #5 is a long thread whose older replies are still on their way
-        // (#122).
-        reply_count: if post_id == "p5" { 12 } else { 3 },
-        older: post_id == "p5",
+        older,
         failed_older: false,
         no_reactions: false,
+        waiting_on: Vec::new(),
+        people: Vec::new(),
     })
 }
 
@@ -2462,7 +2676,12 @@ mod tests {
         assert!(incoming("design").is_empty());
         for id in &ids {
             if let Some(channel) = channel(id) {
-                pinned(&channel);
+                assert_eq!(channel.pinned, pinned(&channel).len());
+                if matches!(channel.kind, ChannelKind::Direct { .. }) {
+                    assert_eq!(channel.members, 2);
+                    assert!(channel.posts.iter().all(|post| post.mine
+                        || post.author_id == channel.person.as_ref().unwrap().user_id));
+                }
                 for post in &channel.posts {
                     thread(id, &post.id);
                 }

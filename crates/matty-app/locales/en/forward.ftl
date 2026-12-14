@@ -2,8 +2,10 @@
 
 forward-comment-placeholder = Add a comment (optional)
 forward-title = Forward to { $name }
+forward-title-many = Forward { $count } messages to { $name }
 forward-title-unknown = Forward to the channel
 forward-description = The message shows there as a quoted card, under your comment.
+forward-description-many = Each message shows there as its own quoted card, oldest first, under your comment.
 forward-comment = Comment
 forward-cancel = Cancel
 forward-send = Forward
@@ -37,3 +39,4 @@ flag-send = Submit
 flag-sent = Message sent to Content Reviewers.
 flag-offline = Couldn't report the message. Try again once you're connected.
 flag-unavailable = Reporting messages isn't available in this channel.
+forward-other-server = Goes to { $server } as a quote with a link back. Files stay here.

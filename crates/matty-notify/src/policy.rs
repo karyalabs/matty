@@ -149,6 +149,8 @@ pub struct Event {
     /// Posted through an incoming webhook: it notifies even when the
     /// webhook posts as the user.
     pub from_webhook: bool,
+    /// Posted by a bot account (`props.from_bot`).
+    pub from_bot: bool,
     /// `silent_notification`: the author asked for no notification.
     pub silent: bool,
     /// `force_notification`: it notifies through mute, Do not disturb, the
@@ -167,6 +169,9 @@ pub struct AppState {
     pub me: String,
     /// The user's status is Do not disturb or Out of office.
     pub dnd: bool,
+    /// People, and channels (#1767), whose messages notify even during
+    /// Do not disturb.
+    pub dnd_allowed: Vec<String>,
     /// A Matty window has focus.
     pub focused: bool,
     /// The channel the focused window shows.
@@ -177,6 +182,23 @@ pub struct AppState {
     pub collapsed_threads: bool,
     /// The "show message preview" preference.
     pub show_preview: bool,
+    /// Bots and webhooks notify only when they name the user or write to
+    /// them directly.
+    pub quiet_bots: bool,
+    /// Channels where the user's keywords don't notify (#1672); naming
+    /// them still does.
+    pub keywords_ignored: Vec<String>,
+    /// Words that count as a mention in one channel only (#1769), by
+    /// channel id; "ignore my keywords here" leaves them on.
+    pub channel_keywords: Vec<(String, Vec<String>)>,
+    /// The sound for a direct message, when not the user's usual one
+    /// (#1791). A channel's own sound wins over it.
+    pub direct_sound: Option<Sound>,
+    /// The sound for the people the user marked (`vips`), when not the
+    /// usual one (#1791). It wins over a channel's own sound.
+    pub vip_sound: Option<Sound>,
+    /// The people the user marked, by user id.
+    pub vips: Vec<String>,
 }
 
 /// A notification to show, laid out as the official Mattermost apps do:
@@ -211,23 +233,93 @@ pub fn dnd_active(end: Option<i64>, now: i64) -> bool {
     end.is_none_or(|end| now < end)
 }
 
-/// Whether `event` notifies, and how: the official web app's rules
-/// (`shouldSkipNotification` in its `notification_actions`), over the
-/// server's `mentions` and `followers` and the user's own mention keys.
-pub fn decide(
-    event: &Event,
-    user: &UserPrefs,
-    channel: &ChannelPrefs,
-    app: &AppState,
-) -> Option<Notification> {
-    if (event.author_id == app.me && !event.from_webhook)
-        || event.system
-        || (event.silent && !event.forced)
-    {
-        return None;
+/// Whether `message` in `channel_id` has one of the words the user set
+/// to notify them in that channel only (#1769).
+fn channel_keyword(message: &str, channel_id: &str, app: &AppState) -> bool {
+    let Some((_, words)) = app
+        .channel_keywords
+        .iter()
+        .find(|(channel, _)| channel == channel_id)
+    else {
+        return false;
+    };
+    let message = crate::mention::without_code(message);
+    words
+        .iter()
+        .any(|word| crate::mention::has_word(&message, word))
+}
+
+/// Why a post notified or stayed quiet (#1875), in the order [`decide`]
+/// weighs it: the first reason that holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Why {
+    /// The user wrote it.
+    Own,
+    /// A system message.
+    System,
+    /// The author sent it without a notification.
+    Silent,
+    /// The channel is muted.
+    Muted,
+    /// The user's status is Do not disturb or Out of office.
+    DoNotDisturb,
+    /// The user had the channel or thread on screen.
+    OnScreen,
+    /// A bot or webhook that didn't name the user, with bots quieted.
+    QuietBot,
+    /// The channel, or the user, notifies about nothing.
+    LevelNone,
+    /// A reply in a thread the user doesn't follow, or with thread
+    /// notifications off, and no mention.
+    ThreadQuiet,
+    /// Notifications are for mentions only, and this named no one the
+    /// user answers to.
+    NotMentioned,
+    /// The author made it notify through mute and Do not disturb.
+    Forced,
+    /// A direct message.
+    Direct,
+    /// It named the user, a keyword of theirs, or `@channel`.
+    Mentioned,
+    /// A reply in a thread the user follows.
+    FollowedThread,
+    /// The channel notifies about every message.
+    AllActivity,
+}
+
+impl Why {
+    /// Whether this reason shows a notification.
+    pub fn notifies(self) -> bool {
+        matches!(
+            self,
+            Why::Forced | Why::Direct | Why::Mentioned | Why::FollowedThread | Why::AllActivity
+        )
     }
-    if !event.forced && (channel.muted || app.dnd) {
-        return None;
+}
+
+/// Why `event` notifies or not, and whether it counts as a mention:
+/// the official web app's rules (`shouldSkipNotification` in its
+/// `notification_actions`), over the server's `mentions` and `followers`
+/// and the user's own mention keys.
+pub fn why(event: &Event, user: &UserPrefs, channel: &ChannelPrefs, app: &AppState) -> (Why, bool) {
+    if event.author_id == app.me && !event.from_webhook {
+        return (Why::Own, false);
+    }
+    if event.system {
+        return (Why::System, false);
+    }
+    if event.silent && !event.forced {
+        return (Why::Silent, false);
+    }
+    // A person, or a channel (#1767), the user lets through.
+    let held_by_dnd = app.dnd
+        && !app.dnd_allowed.contains(&event.author_id)
+        && !app.dnd_allowed.contains(&event.channel_id);
+    if !event.forced && channel.muted {
+        return (Why::Muted, false);
+    }
+    if !event.forced && held_by_dnd {
+        return (Why::DoNotDisturb, false);
     }
     let reply = !event.root_id.is_empty();
     if app.focused && !event.forced {
@@ -235,14 +327,30 @@ pub fn decide(
             && (!reply || !app.collapsed_threads);
         let in_thread = reply && app.visible_thread.as_deref() == Some(event.root_id.as_str());
         if in_channel || in_thread {
-            return None;
+            return (Why::OnScreen, false);
         }
     }
     let direct = event.channel_kind == ChannelKind::Direct;
-    let mentioned = event.server_mentioned
-        || user.keys.mentioned(&event.message)
-        || (!channel.ignore_channel_mentions && user.keys.channel_mentioned(&event.message));
+    // The server counts keywords in its mentions, so where they are
+    // ignored only Matty's own reading of the message says who is named.
+    let keywords_ignored = app.keywords_ignored.contains(&event.channel_id);
+    let mentioned = if keywords_ignored {
+        user.keys.named(&event.message)
+    } else {
+        event.server_mentioned || user.keys.mentioned(&event.message)
+    } || (!channel.ignore_channel_mentions
+        && user.keys.channel_mentioned(&event.message))
+        || channel_keyword(&event.message, &event.channel_id, app);
     let mention = direct || mentioned;
+    // A bot's @channel or "all" level is noise; naming the user is not.
+    if app.quiet_bots
+        && (event.from_bot || event.from_webhook)
+        && !event.forced
+        && !direct
+        && !user.keys.mentioned(&event.message)
+    {
+        return (Why::QuietBot, mention);
+    }
     // A group message follows the user's "mention" level as every message,
     // as a direct message would; set on the channel itself, "mention"
     // means a real mention.
@@ -252,21 +360,45 @@ pub fn decide(
         None if group && user.desktop == Level::Mention => Level::All,
         None => user.desktop,
     };
-    let notifies = if event.forced {
-        true
+    let why = if event.forced {
+        Why::Forced
     } else if level == Level::None {
-        false
+        Why::LevelNone
+    } else if direct {
+        Why::Direct
+    } else if mentioned {
+        Why::Mentioned
     } else if reply && app.collapsed_threads {
         // Replies stay in their thread: they notify on a mention, or in a
         // followed thread when thread notifications are all.
         let threads = channel.desktop_threads.unwrap_or(user.desktop_threads);
-        mention || (event.followed_thread && threads == Level::All)
+        if event.followed_thread && threads == Level::All {
+            Why::FollowedThread
+        } else {
+            Why::ThreadQuiet
+        }
+    } else if level == Level::All {
+        Why::AllActivity
     } else {
-        mention || level == Level::All
+        Why::NotMentioned
     };
-    if !notifies {
+    (why, mention)
+}
+
+/// Whether `event` notifies, and how: see [`why`].
+pub fn decide(
+    event: &Event,
+    user: &UserPrefs,
+    channel: &ChannelPrefs,
+    app: &AppState,
+) -> Option<Notification> {
+    let (why, mention) = why(event, user, channel, app);
+    if !why.notifies() {
         return None;
     }
+    let reply = !event.root_id.is_empty();
+    let direct = event.channel_kind == ChannelKind::Direct;
+    let group = event.channel_kind == ChannelKind::Group;
     // As the official apps lay it out: "Team: channel" over
     // "@author: message", and a direct message under the author's name.
     let place = if direct {
@@ -313,8 +445,21 @@ pub fn decide(
         sound: channel
             .desktop_sound
             .unwrap_or(user.desktop_sound)
-            .then_some(channel.sound.unwrap_or(user.sound)),
+            .then(|| sound_for(event, user, channel, app)),
     })
+}
+
+/// Which sound a notification plays: a marked person's, then the
+/// channel's own, then a direct message's, then the user's usual one
+/// (#1791).
+fn sound_for(event: &Event, user: &UserPrefs, channel: &ChannelPrefs, app: &AppState) -> Sound {
+    app.vip_sound
+        .filter(|_| app.vips.contains(&event.author_id))
+        .or(channel.sound)
+        .or(app
+            .direct_sound
+            .filter(|_| event.channel_kind == ChannelKind::Direct))
+        .unwrap_or(user.sound)
 }
 
 #[cfg(test)]
@@ -345,6 +490,7 @@ mod tests {
             preview: String::new(),
             system: false,
             from_webhook: false,
+            from_bot: false,
             silent: false,
             forced: false,
             server_mentioned: false,
@@ -374,6 +520,80 @@ mod tests {
             show_preview: true,
             ..AppState::default()
         }
+    }
+
+    #[test]
+    fn why_names_the_first_reason_that_holds() {
+        let quiet = ChannelPrefs::default();
+        let reason = |event: Event, user: UserPrefs, channel: &ChannelPrefs, app: AppState| {
+            why(&event, &user, channel, &app).0
+        };
+        assert_eq!(
+            reason(event("hi @arya"), user(Level::Mention), &quiet, app()),
+            Why::Mentioned
+        );
+        assert_eq!(
+            reason(event("lunch?"), user(Level::Mention), &quiet, app()),
+            Why::NotMentioned
+        );
+        assert_eq!(
+            reason(event("lunch?"), user(Level::All), &quiet, app()),
+            Why::AllActivity
+        );
+        let muted = ChannelPrefs {
+            muted: true,
+            ..ChannelPrefs::default()
+        };
+        assert_eq!(
+            reason(event("hi @arya"), user(Level::Mention), &muted, app()),
+            Why::Muted
+        );
+        let busy = AppState { dnd: true, ..app() };
+        assert_eq!(
+            reason(event("hi @arya"), user(Level::Mention), &quiet, busy),
+            Why::DoNotDisturb
+        );
+        let looking = AppState {
+            focused: true,
+            visible_channel: Some("town".into()),
+            ..app()
+        };
+        assert_eq!(
+            reason(event("hi @arya"), user(Level::Mention), &quiet, looking),
+            Why::OnScreen
+        );
+        let direct = Event {
+            channel_kind: ChannelKind::Direct,
+            ..event("lunch?")
+        };
+        assert_eq!(
+            reason(direct, user(Level::Mention), &quiet, app()),
+            Why::Direct
+        );
+        let threads = AppState {
+            collapsed_threads: true,
+            ..app()
+        };
+        let reply = Event {
+            root_id: "root".into(),
+            ..event("agreed")
+        };
+        assert_eq!(
+            reason(reply.clone(), user(Level::All), &quiet, threads.clone()),
+            Why::ThreadQuiet
+        );
+        let followed = Event {
+            followed_thread: true,
+            ..reply
+        };
+        assert_eq!(
+            reason(followed, user(Level::All), &quiet, threads),
+            Why::FollowedThread
+        );
+        assert_eq!(
+            reason(event("hi @arya"), user(Level::None), &quiet, app()),
+            Why::LevelNone
+        );
     }
 
     /// One row of the table: a description, the setup, and whether it
@@ -523,6 +743,62 @@ mod tests {
                 event: event("hi @arya"),
                 app: AppState { dnd: true, ..app() },
                 ..case("do not disturb", false)
+            },
+            Case {
+                event: event("hi @arya"),
+                app: AppState {
+                    dnd: true,
+                    dnd_allowed: vec![event("").author_id],
+                    ..app()
+                },
+                ..case("do not disturb, from someone let through", true)
+            },
+            Case {
+                event: event("hi @arya"),
+                app: AppState {
+                    dnd: true,
+                    dnd_allowed: vec!["someone-else".into()],
+                    ..app()
+                },
+                ..case("do not disturb, someone else let through", false)
+            },
+            Case {
+                event: event("hi @arya"),
+                app: AppState {
+                    dnd: true,
+                    dnd_allowed: vec![event("").channel_id],
+                    ..app()
+                },
+                ..case("do not disturb, in a channel let through", true)
+            },
+            Case {
+                event: event("the build failed again"),
+                app: AppState {
+                    channel_keywords: vec![(event("").channel_id, vec!["failed".into()])],
+                    ..app()
+                },
+                ..case("a word that notifies in this channel only", true)
+            },
+            Case {
+                event: event("the build failed again"),
+                app: AppState {
+                    channel_keywords: vec![("elsewhere".into(), vec!["failed".into()])],
+                    ..app()
+                },
+                ..case("a word set for another channel", false)
+            },
+            Case {
+                event: event("hi @arya"),
+                channel: ChannelPrefs {
+                    muted: true,
+                    ..Default::default()
+                },
+                app: AppState {
+                    dnd: true,
+                    dnd_allowed: vec![event("").author_id],
+                    ..app()
+                },
+                ..case("let through do not disturb, not a muted channel", false)
             },
             Case {
                 event: event("hi @arya"),
@@ -689,6 +965,78 @@ mod tests {
                 },
                 ..case("direct message, channel level mention", true)
             },
+            // Quiet bots: a bot or webhook notifies only when it names the
+            // user or writes to them directly.
+            Case {
+                event: Event {
+                    from_bot: true,
+                    ..event("build finished @channel")
+                },
+                app: AppState {
+                    quiet_bots: true,
+                    ..app()
+                },
+                ..case("quiet bot channel mention", false)
+            },
+            Case {
+                event: Event {
+                    from_webhook: true,
+                    ..event("build failed @arya")
+                },
+                app: AppState {
+                    quiet_bots: true,
+                    ..app()
+                },
+                ..case("quiet webhook naming the user", true)
+            },
+            Case {
+                event: Event {
+                    from_bot: true,
+                    channel_kind: ChannelKind::Direct,
+                    ..event("your report is ready")
+                },
+                app: AppState {
+                    quiet_bots: true,
+                    ..app()
+                },
+                ..case("quiet bot in a direct message", true)
+            },
+            Case {
+                event: Event {
+                    from_bot: true,
+                    ..event("build finished @channel")
+                },
+                ..case("bot channel mention, quiet off", true)
+            },
+            // Keywords ignored in one channel: naming the user still
+            // notifies, and so does the keyword elsewhere.
+            Case {
+                event: Event {
+                    server_mentioned: true,
+                    ..event("deploy is done")
+                },
+                app: AppState {
+                    keywords_ignored: vec!["town".into()],
+                    ..app()
+                },
+                ..case("keyword in a channel that ignores keywords", false)
+            },
+            Case {
+                event: event("deploy is done, @arya"),
+                app: AppState {
+                    keywords_ignored: vec!["town".into()],
+                    ..app()
+                },
+                ..case("named in a channel that ignores keywords", true)
+            },
+            Case {
+                event: event("deploy is done"),
+                app: AppState {
+                    keywords_ignored: vec!["other".into()],
+                    ..app()
+                },
+                ..case("keyword where another channel ignores them", true)
+            },
             // Webhooks, silent and forced posts.
             Case {
                 event: Event {
@@ -829,6 +1177,37 @@ mod tests {
         )
         .unwrap();
         assert_eq!(author_only.body, "Sam Okafor: hi @arya");
+    }
+
+    #[test]
+    fn marked_people_then_the_channel_then_direct_messages_pick_the_sound() {
+        let all = user(Level::All);
+        let sounds = AppState {
+            direct_sound: Some(Sound::Hello),
+            vip_sound: Some(Sound::Ripple),
+            ..app()
+        };
+        let direct = Event {
+            channel_kind: ChannelKind::Direct,
+            ..event("hi")
+        };
+        let plain = ChannelPrefs::default();
+        let sound = |event: &Event, channel: &ChannelPrefs, app: &AppState| {
+            decide(event, &all, channel, app).unwrap().sound
+        };
+        assert_eq!(sound(&event("hi"), &plain, &sounds), Some(Sound::Bing));
+        assert_eq!(sound(&direct, &plain, &sounds), Some(Sound::Hello));
+        let own = ChannelPrefs {
+            sound: Some(Sound::Down),
+            ..Default::default()
+        };
+        assert_eq!(sound(&direct, &own, &sounds), Some(Sound::Down));
+        let marked = AppState {
+            vips: vec!["sam".into()],
+            ..sounds.clone()
+        };
+        assert_eq!(sound(&event("hi"), &own, &marked), Some(Sound::Ripple));
+        assert_eq!(sound(&direct, &plain, &marked), Some(Sound::Ripple));
     }
 
     #[test]

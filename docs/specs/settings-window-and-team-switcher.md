@@ -230,9 +230,9 @@ Tags: **synced** = a server preference (`set_synced` / notify props), **local** 
 
 ### 1.4 Search
 
-- Typing in the search field filters across all sections: the page shows a flat list
-  of matching rows, each inside a one-row card with the section name as the group
-  label, in section order. Matching is case-insensitive substring on the row title,
+- Typing in the search field filters across all sections. Each section with
+  matches shows one labeled card containing its matching rows, in section
+  order. Matching is case-insensitive substring on the row title,
   description and the section name, over the English strings (`t!` values) so it works
   under the pseudo-locale too. The section list dims (keeps rendering) while a query
   is set; Esc clears the query and returns to the last section. No results: the

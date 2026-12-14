@@ -34,7 +34,7 @@ struct Running {
 }
 
 impl Watches {
-    fn get(&self, data_key: &str) -> Option<&ServerWatch> {
+    pub(super) fn get(&self, data_key: &str) -> Option<&ServerWatch> {
         self.running
             .iter()
             .map(|running| &running.watch)
@@ -236,10 +236,28 @@ impl MainWindow {
             return;
         };
         let app = matty_notify::AppState {
-            dnd: watch.dnd(jiff::Timestamp::now().as_second()),
-            show_preview: true,
+            dnd: watch.dnd(jiff::Timestamp::now().as_second())
+                || self.settings.read(cx).get().quiet_hours.holds_now()
+                || self
+                    .settings
+                    .read(cx)
+                    .get()
+                    .server_paused(data_key, jiff::Timestamp::now().as_millisecond()),
+            dnd_allowed: crate::dnd_allow::people(cx),
+            show_preview: self.settings.read(cx).get().notification_text
+                && !crate::user_notes::sharing(cx),
+            quiet_bots: self.settings.read(cx).get().quiet_bots,
+            keywords_ignored: self.settings.read(cx).get().keywords_ignored.clone(),
             ..matty_notify::AppState::default()
         };
+        let app = super::sounds::with_local_sounds(app, cx);
+        // Only quiet hours, which the summary watches for its end; this
+        // server's own Do not disturb isn't.
+        if self.settings.read(cx).get().quiet_hours.holds_now()
+            && let Some(held) = crate::paused_summary::held(arrival, &app, data_key)
+        {
+            self.paused.hold(held);
+        }
         let Some(mut notification) = arrival.decide(app) else {
             return;
         };
@@ -252,6 +270,7 @@ impl MainWindow {
             notification.title = server_title(&notification.title, server.label());
         }
         self.notifier.show(&notification);
+        self.remember_notification(&notification);
         let notified = &mut self.watches.notified;
         notified.push_back((notification.post_id, data_key.to_owned()));
         while notified.len() > NOTIFIED {
@@ -330,6 +349,20 @@ impl MainWindow {
         for running in &self.watches.running {
             if !self.is_shown(running.watch.data_key(), cx) {
                 running.watch.send(matty_sync::Command::Activity { active });
+            }
+        }
+    }
+
+    /// Sends what `command` makes to every signed-in server but the shown
+    /// one: "Use my status on all my servers" (#1785).
+    pub(super) fn tell_other_servers(
+        &self,
+        command: impl Fn() -> matty_sync::Command,
+        cx: &Context<Self>,
+    ) {
+        for running in &self.watches.running {
+            if !self.is_shown(running.watch.data_key(), cx) {
+                running.watch.send(command());
             }
         }
     }

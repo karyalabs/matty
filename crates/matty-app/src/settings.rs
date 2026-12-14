@@ -1,12 +1,14 @@
 //! Local app settings: the "Local to Matty" column of PLAN §7.
 //!
 //! Stored as JSON in the OS config directory. Writes are atomic (temporary
-//! file, then rename) and run on the background executor. Keys this version
-//! does not know are kept, so an older Matty never drops a newer one's
-//! settings. Server-synced preferences live in the store; the few that
+//! file, then rename) and normally run on the background executor. Unknown
+//! keys are kept, so an older Matty never drops a newer one's settings.
+//! Server-synced preferences live in the store; the few that
 //! Preferences shows (message display, clock, name format, send key) are
 //! mirrored here too, so they apply before sync connects (#156, #157).
 
+#[cfg(not(target_family = "wasm"))]
+use std::sync::{Arc, Mutex};
 use std::{
     io,
     path::{Path, PathBuf},
@@ -229,6 +231,69 @@ impl ClockFormat {
     }
 }
 
+/// The day weeks start on, in calendars and "This week" (#1752).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WeekStart {
+    /// As where the computer says it is: Sunday in the United States,
+    /// Monday in most of Europe.
+    #[default]
+    System,
+    Monday,
+    Sunday,
+}
+
+impl WeekStart {
+    /// The choice in force; System outside an app (in tests).
+    pub fn current(cx: &App) -> Self {
+        SettingsStore::try_global(cx).map_or(Self::System, |store| store.read(cx).get().week_start)
+    }
+
+    /// Days after Sunday the week starts: 0 Sunday, 1 Monday, 6 Saturday.
+    pub fn first_day(self) -> u8 {
+        match self {
+            Self::System => region_first_day(crate::i18n::requested().as_deref().unwrap_or("")),
+            Self::Monday => 1,
+            Self::Sunday => 0,
+        }
+    }
+
+    /// The first day for a gpuicn calendar.
+    pub fn calendar_weekday(self) -> crate::ui::calendar::Weekday {
+        use crate::ui::calendar::Weekday;
+        match self.first_day() {
+            0 => Weekday::Sunday,
+            6 => Weekday::Saturday,
+            _ => Weekday::Monday,
+        }
+    }
+}
+
+/// The first day of the week where a locale's region is, as Unicode's
+/// CLDR has it: Sunday or Saturday in the places listed, else Monday.
+pub fn region_first_day(locale: &str) -> u8 {
+    const SUNDAY: &[&str] = &[
+        "AG", "AS", "BD", "BR", "BS", "BT", "BW", "BZ", "CA", "CO", "DM", "DO", "ET", "GT", "GU",
+        "HK", "HN", "ID", "IL", "IN", "JM", "JP", "KE", "KH", "KR", "LA", "MH", "MM", "MO", "MT",
+        "MX", "MZ", "NI", "NP", "PA", "PE", "PH", "PK", "PR", "PY", "SA", "SG", "SV", "TH", "TT",
+        "TW", "UM", "US", "VE", "VI", "WS", "YE", "ZA", "ZW",
+    ];
+    const SATURDAY: &[&str] = &[
+        "AE", "AF", "BH", "DJ", "DZ", "EG", "IQ", "IR", "JO", "KW", "LY", "OM", "QA", "SD", "SY",
+    ];
+    let locale = locale.split(['.', '@']).next().unwrap_or("");
+    let region = locale
+        .split(['-', '_'])
+        .skip(1)
+        .find(|part| part.len() == 2 && part.chars().all(|c| c.is_ascii_alphabetic()))
+        .map(str::to_ascii_uppercase);
+    match region.as_deref() {
+        Some(region) if SUNDAY.contains(&region) => 0,
+        Some(region) if SATURDAY.contains(&region) => 6,
+        _ => 1,
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LogLevel {
@@ -314,6 +379,257 @@ pub struct RecentServer {
 /// How many servers the server step remembers.
 pub const RECENT_SERVERS: usize = 3;
 
+/// Whether `text` is one http(s) link with no spaces, for the meeting
+/// link setting (#1739).
+pub fn is_web_link(text: &str) -> bool {
+    let rest = text
+        .strip_prefix("https://")
+        .or_else(|| text.strip_prefix("http://"));
+    rest.is_some_and(|rest| !rest.is_empty() && !rest.contains(char::is_whitespace))
+}
+
+/// Issue keys as links (#1507): `prefix` then digits, as in `PROJ-123`,
+/// opens `url` with `{id}` the digits.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkRule {
+    pub prefix: String,
+    pub url: String,
+}
+
+/// Channels whose name starts with `prefix` go to the custom category
+/// named `category` as they appear in the sidebar's Channels (#1682).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CategoryRule {
+    pub prefix: String,
+    pub category: String,
+}
+
+/// How many category rules a computer keeps.
+pub const CATEGORY_RULES_MAX: usize = 20;
+
+/// How many channels the rules remember having filed.
+pub const CATEGORY_RULED_MAX: usize = 1000;
+
+impl CategoryRule {
+    /// A rule from what the settings field holds: the start of the
+    /// channel names, a space, and the category's name, as
+    /// `proj- Projects`.
+    pub fn parse(typed: &str) -> Option<Self> {
+        let typed = typed.trim();
+        let (prefix, category) = typed.split_once(char::is_whitespace)?;
+        let category = category.trim();
+        (!prefix.is_empty()
+            && prefix.chars().count() <= 64
+            && !category.is_empty()
+            && category.chars().count() <= 22)
+            .then(|| Self {
+                prefix: prefix.to_lowercase(),
+                category: category.to_string(),
+            })
+    }
+
+    /// What the settings show for the rule.
+    pub fn label(&self) -> String {
+        format!("{}… → {}", self.prefix, self.category) // i18n-ignore
+    }
+}
+
+/// A list of people of the user's own (#1693): typing `@name` offers
+/// it, and choosing it writes each person's `@username`, so the server
+/// notifies them as usual. Nothing is made on the server.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MentionList {
+    pub name: String,
+    pub people: Vec<String>,
+}
+
+/// How many mention lists a computer keeps.
+pub const MENTION_LISTS_MAX: usize = 20;
+
+/// How many people one mention list holds.
+pub const MENTION_LIST_PEOPLE_MAX: usize = 50;
+
+impl MentionList {
+    /// A list from what the settings field holds: its name, then the
+    /// people's usernames, as `oncall @ada @ken.thompson` (the `@` and
+    /// commas are optional).
+    pub fn parse(typed: &str) -> Option<Self> {
+        let handle = |word: &str| {
+            let word = word.trim().trim_start_matches('@').to_lowercase();
+            (!word.is_empty()
+                && word.chars().count() <= 64
+                && word
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-')))
+            .then_some(word)
+        };
+        let typed = typed.trim();
+        let (name, rest) = typed.split_once(|c: char| c.is_whitespace() || c == ':')?;
+        let name = handle(name).filter(|name| name.chars().count() <= 22)?;
+        let mut people: Vec<String> = Vec::new();
+        for word in rest.split(|c: char| c.is_whitespace() || c == ',') {
+            if word.trim().is_empty() {
+                continue;
+            }
+            let person = handle(word)?;
+            if !people.contains(&person) {
+                people.push(person);
+            }
+        }
+        (!people.is_empty() && people.len() <= MENTION_LIST_PEOPLE_MAX)
+            .then_some(Self { name, people })
+    }
+
+    /// What the settings show for the list.
+    pub fn label(&self) -> String {
+        format!("@{}: {}", self.name, self.mentions()) // i18n-ignore
+    }
+
+    /// Lists someone shared (#1799), one per line as Copy lists writes
+    /// them, that `kept` lacks: a name already kept stays as it is, and
+    /// the lists stop at the cap. None when no line reads as a list.
+    pub fn shared(text: &str, kept: &[MentionList]) -> Option<Vec<Self>> {
+        let lists: Vec<Self> = text.lines().filter_map(Self::parse).collect();
+        if lists.is_empty() {
+            return None;
+        }
+        let room = MENTION_LISTS_MAX.saturating_sub(kept.len());
+        let mut added: Vec<Self> = Vec::new();
+        for list in lists {
+            let known = kept.iter().chain(&added).any(|old| old.name == list.name);
+            if !known && added.len() < room {
+                added.push(list);
+            }
+        }
+        Some(added)
+    }
+
+    /// What choosing the list writes: each person's mention.
+    pub fn mentions(&self) -> String {
+        self.people
+            .iter()
+            .map(|person| format!("@{person}")) // i18n-ignore
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+}
+
+/// How many link rules a computer keeps.
+pub const LINK_RULES_MAX: usize = 20;
+
+/// At most this many sites without previews; the oldest goes first.
+pub const PREVIEW_MUTED_MAX: usize = 100;
+
+/// The lowercase host of a web link, without a leading `www.`, which
+/// names the site its previews are muted by.
+/// Whether `host` is `site` or one of its subdomains. Hosts compare whole
+/// labels, so `example.com` spares `notexample.com`.
+pub fn on_site(host: &str, site: &str) -> bool {
+    host == site
+        || host
+            .strip_suffix(site)
+            .is_some_and(|rest| rest.ends_with('.'))
+}
+
+pub fn preview_host(url: &str) -> Option<String> {
+    let url = url::Url::parse(url).ok()?;
+    if !matches!(url.scheme(), "http" | "https") {
+        return None;
+    }
+    let host = url.host_str()?.trim_end_matches('.').to_lowercase();
+    let host = host.strip_prefix("www.").unwrap_or(&host).to_string();
+    (!host.is_empty()).then_some(host)
+}
+
+impl LinkRule {
+    /// A rule from what the settings field holds: the prefix and the
+    /// address, apart by a space, as `PROJ- https://tracker.example/PROJ-{id}`.
+    /// The prefix starts with a letter and has no spaces; the address is a
+    /// web address with `{id}` in it.
+    pub fn parse(typed: &str) -> Option<Self> {
+        let mut parts = typed.split_whitespace();
+        let (prefix, url) = (parts.next()?, parts.next()?);
+        let prefix_ok = prefix.chars().next().is_some_and(char::is_alphabetic)
+            && prefix.len() <= 20
+            && prefix
+                .chars()
+                .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '#' | '/'))
+            && !prefix.ends_with(|c: char| c.is_ascii_digit());
+        let url_ok = (url.starts_with("https://") || url.starts_with("http://"))
+            && url.contains("{id}")
+            && !url.contains([')', '(', '<', '>']);
+        (parts.next().is_none() && prefix_ok && url_ok).then(|| Self {
+            prefix: prefix.to_string(),
+            url: url.to_string(),
+        })
+    }
+
+    /// Rules typed or pasted together (#1729): prefix and address pairs,
+    /// one after another, on lines or not. `None` unless every pair is a
+    /// rule.
+    pub fn parse_many(typed: &str) -> Option<Vec<Self>> {
+        let words: Vec<&str> = typed.split_whitespace().collect();
+        if words.is_empty() || !words.len().is_multiple_of(2) {
+            return None;
+        }
+        words
+            .chunks(2)
+            .map(|pair| Self::parse(&pair.join(" ")))
+            .collect()
+    }
+
+    /// The rule as it is typed, to copy and paste elsewhere (#1729).
+    pub fn text(&self) -> String {
+        format!("{} {}", self.prefix, self.url)
+    }
+
+    /// What the settings show for the rule.
+    pub fn label(&self) -> String {
+        format!("{}123 → {}", self.prefix, self.url.replace("{id}", "123"))
+    }
+}
+
+/// A status the user kept to set in one click (#1834): its emoji, text,
+/// how long it lasts by the server's name for it, and whether it pauses
+/// notifications.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StatusPreset {
+    pub emoji: String,
+    pub text: String,
+    pub duration: String,
+    pub pauses: bool,
+}
+
+/// How many status presets are kept.
+pub const STATUS_PRESETS_MAX: usize = 6;
+
+/// Which buttons a message's hover toolbar holds besides reactions and
+/// More (#1663). Each is still in the message menu either way.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HoverButtons {
+    pub reply: bool,
+    pub save: bool,
+    pub forward: bool,
+    pub copy_link: bool,
+    pub mark_unread: bool,
+    pub pin: bool,
+}
+
+impl Default for HoverButtons {
+    fn default() -> Self {
+        Self {
+            reply: true,
+            save: true,
+            forward: false,
+            copy_link: false,
+            mark_unread: false,
+            pin: false,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -363,6 +679,10 @@ pub struct Settings {
     /// Dock icon (macOS) or flashes its taskbar button (Windows), as the
     /// Mattermost desktop app does.
     pub get_attention: bool,
+    /// A notification when someone reacts to the user's message (#1495).
+    pub reaction_notifications: bool,
+    /// Desktop notifications pause on a schedule.
+    pub quiet_hours: crate::quiet_hours::QuietHours,
     /// The app icon's badge shows a dot for unread messages without a
     /// mention, as the Mattermost desktop app's "Show red badge … to
     /// indicate unread messages" does; off, it shows mention counts only.
@@ -371,20 +691,155 @@ pub struct Settings {
     /// official client's "Disable 'User is typing…' messages", it stays
     /// empty.
     pub show_typing: bool,
+    /// The user's own messages get a faint background (#1645), to find
+    /// their side of a long exchange at a glance.
+    pub tint_own: bool,
+    /// Each author's job title beside their name in a channel (#1705).
+    pub show_positions: bool,
+    /// Sidebar rows end with when the channel last had a message (#1699),
+    /// as mail lists do.
+    pub sidebar_times: bool,
+    /// Unread rows end with how many messages are new, in place of the
+    /// dot (#1879).
+    pub sidebar_unread_counts: bool,
+    /// A channel opened with more new messages than fit stays unread until
+    /// the user scrolls down to its newest message (#1897).
+    pub read_at_bottom: bool,
+    /// Once a day, read threads quiet for a month are unfollowed (#1899).
+    pub auto_unfollow_quiet: bool,
+    /// The day that last happened, as `YYYY-MM-DD`.
+    pub quiet_unfollowed_on: String,
+    /// Threads brought back with Undo, never unfollowed by themselves
+    /// again, newest last.
+    pub keep_followed: Vec<String>,
+    /// Search results leave out messages from muted channels.
+    pub search_hide_muted: bool,
+    /// Bots and webhooks notify only when they name the user or write to
+    /// them directly.
+    pub quiet_bots: bool,
+    /// Servers whose desktop notifications are paused on this computer,
+    /// by data key, each until a time in milliseconds ([`i64::MAX`] until
+    /// turned back on).
+    pub paused_servers: std::collections::BTreeMap<String, i64>,
+    /// The message hover toolbar's buttons (#1663).
+    pub hover_buttons: HoverButtons,
     /// Collapsing a sidebar category hides its unread channels too, as
     /// the official client's "Collapse category with unread channels".
     pub collapse_unreads: bool,
     pub cache_size_mb: u32,
     pub download_folder: Option<PathBuf>,
     pub update_channel: UpdateChannel,
+    /// The Matty version that last ran here, so an update can say what is
+    /// new once (#1775). `None` before the first launch that kept it.
+    pub last_version: Option<String>,
+    /// Status changes go to every signed-in server, not only the shown
+    /// one (#1785). On this computer.
+    pub status_everywhere: bool,
+    /// The sound for direct messages and for marked people, by Mattermost
+    /// sound name (#1791); `None` plays the usual one. On this computer.
+    pub direct_sound: Option<String>,
+    pub vip_sound: Option<String>,
     /// Checks for updates on its own every few hours, as the desktop
     /// app's "Automatically check for updates". Off, only Check now does.
     pub check_updates_automatically: bool,
     pub log_level: LogLevel,
     pub load_remote_images: RemoteImages,
     pub clock: ClockFormat,
+    /// The day weeks start on (#1752).
+    pub week_start: WeekStart,
     /// Enter sends by default; Ctrl+Enter for people who write in paragraphs.
     pub send_on: SendKey,
+    /// Seconds a sent message waits, with Undo, before it goes; 0 sends at
+    /// once (#1489).
+    pub undo_send: u8,
+    /// Asks before a message that mentions an attachment goes without
+    /// one (#1492).
+    pub attachment_check: bool,
+    /// Seconds a deleted message waits, dimmed with Undo, before it goes;
+    /// 0 deletes at once (#1542).
+    pub undo_delete: u8,
+    /// Asks before the same message goes twice in a row (#1537).
+    pub duplicate_check: bool,
+    /// Asks "Did you mean @…?" before a mention that nearly names a
+    /// member goes (#1853).
+    pub mention_check: bool,
+    /// Joining a meeting from a message offers "In a meeting" (#1861).
+    pub meeting_status_offer: bool,
+    /// Asks before a reply wakes a thread quiet for a month (#1810).
+    pub quiet_thread_check: bool,
+    /// Pasted links lose their tracking parameters (#1505).
+    pub clean_links: bool,
+    /// Pasted code goes in as a fenced code block (#1544).
+    pub paste_code_blocks: bool,
+    /// Issue keys such as `PROJ-123` that show as links (#1507).
+    pub link_rules: Vec<LinkRule>,
+    /// The user's own meeting room (Zoom, Meet, Teams…), for "Insert my
+    /// meeting link" (#1739); empty when not set.
+    pub meeting_link: String,
+    /// The tracker's new-issue address for "Open an issue" (#1876), with
+    /// `{title}`, `{text}` and `{link}`; empty when not set.
+    pub issue_link: String,
+    /// Rules that file new channels into categories by name (#1682).
+    pub category_rules: Vec<CategoryRule>,
+    /// The user's own lists of people to mention at once (#1693).
+    pub mention_lists: Vec<MentionList>,
+    /// A built-in style for one saved server, by its data key, over the
+    /// style chosen for every server (#1694).
+    pub server_styles: std::collections::BTreeMap<String, String>,
+    /// Channels the rules have filed, oldest first, so a channel the user
+    /// moves back is left where they put it (#1682).
+    pub category_ruled: Vec<String>,
+    /// Sites whose links show no preview card or image, lowercase hosts
+    /// (#1522).
+    pub preview_muted_sites: Vec<String>,
+    /// Sites whose pictures load even with "Load remote images: Ask",
+    /// lowercase hosts (#1774).
+    pub image_sites: Vec<String>,
+    /// The user's messages waiting for a reply (#1525).
+    pub nudges: Vec<crate::nudges::Nudge>,
+    /// "Remind me in a while" (#1700): lines to show when their time
+    /// comes, on this computer.
+    pub memos: Vec<crate::memos::Memo>,
+    /// Direct messages waiting for their reader to come online (#1641).
+    pub held_for_online: Vec<crate::send_online::HeldMessage>,
+    /// Drafts set aside from their composers (#1886), oldest first.
+    pub drafts_aside: Vec<crate::drafts::AsideDraft>,
+    /// When the W key's reply reminder comes due, by
+    /// [`crate::nudges::After::key`] (#1625).
+    pub nudge_default: String,
+    /// Hours after which a mention not yet handled is brought up again
+    /// once (#1691); 0 never does.
+    pub mention_reminder_hours: u32,
+    /// How long a newly muted word stays muted, in hours; 0 for good
+    /// (#1819).
+    pub muted_word_hours: u32,
+    /// Muted words that come off the list by themselves: the word and
+    /// when, in ms (#1819).
+    pub muted_word_ends: Vec<(String, i64)>,
+    /// The unanswered reminder covers direct and group messages too,
+    /// until the user writes back there (#1815).
+    pub direct_reminder: bool,
+    /// Asks before a message that looks like it holds a key or token
+    /// goes (#1504).
+    pub secret_check: bool,
+    /// One notification sums up what Do not disturb or quiet hours held
+    /// back, when they end (#1509).
+    pub paused_summary: bool,
+    /// One notification sums up what arrived while the computer sat idle
+    /// half an hour or more, when the user is back (#1795).
+    pub away_summary: bool,
+    /// Screen sharing mode holds notifications back, summed up when it
+    /// ends (#1813).
+    pub sharing_quiet: bool,
+    /// Screen sharing mode hides direct and group messages in the
+    /// sidebar (#1822).
+    pub sharing_hides_direct: bool,
+    /// Notifications quote the message; off, they say only who wrote
+    /// and where, for sharing a screen (#1600).
+    pub notification_text: bool,
+    /// Others see when the user is typing; off, Matty sends no typing
+    /// events, while still showing other people's.
+    pub send_typing: bool,
     /// The composer shows its formatting row: strikethrough, link,
     /// heading, quote and lists (#219).
     pub format_bar: bool,
@@ -396,6 +851,8 @@ pub struct Settings {
     pub spelling_language: Option<String>,
     /// Words added with "Add to Dictionary": never underlined.
     pub dictionary: Vec<String>,
+    /// The statuses kept as presets in the status dialog (#1834).
+    pub status_presets: Vec<StatusPreset>,
     pub display: MessageDisplay,
     /// How people's names read in messages, threads and profiles.
     pub name_format: NameFormat,
@@ -435,10 +892,16 @@ pub struct Settings {
     /// account's `display_settings/colorize_usernames`.
     #[serde(default = "yes")]
     pub colorize_names: bool,
+    /// A message from the last hour shows "12 min" for its time (#1805);
+    /// on this computer.
+    pub relative_times: bool,
     /// Shift+Esc asks before it marks the whole team read; off once the
     /// user ticks "Don't ask me again".
     #[serde(default = "yes")]
     pub ask_mark_all_read: bool,
+    /// Welcome to Matty has been shown on this computer.
+    #[serde(default)]
+    pub welcome_seen: bool,
     /// An unread channel opens at its newest message rather than at the
     /// "New messages" line: the account's
     /// `advanced_settings/unread_scroll_position` is `start_from_newest`.
@@ -480,6 +943,95 @@ pub struct Settings {
     pub opens_on: std::collections::BTreeMap<String, String>,
     /// The last searches, newest first, at most [`RECENT_SEARCHES`] (#129).
     pub recent_searches: Vec<String>,
+    /// Who the user mentioned lately, as (account, username), newest last,
+    /// at most [`RECENT_MENTIONS`] (#1892).
+    pub recent_mentions: Vec<(String, String)>,
+    /// The palette's last picks, newest first, by their stable value (a
+    /// keymap row's English label or a menu id), at most
+    /// [`crate::palette::RECENT`] (#1714).
+    pub recent_commands: Vec<String>,
+    /// Searches pinned above the recent ones, at most [`PINNED_SEARCHES`]
+    /// (#1590); they never rotate out, and a full list takes no more.
+    pub pinned_searches: Vec<String>,
+    /// The names the user gave pinned searches, as (query, name) (#1884).
+    pub search_names: Vec<(String, String)>,
+    /// Messages the user hid on this device, oldest first, at most
+    /// [`HIDDEN_POSTS`] (#1566).
+    pub hidden_posts: Vec<String>,
+    /// Channels where a message waits for "Send here?" before it goes,
+    /// by channel id (#1669).
+    pub guarded_channels: Vec<String>,
+    /// Asks before each message in a channel with guests or shared with
+    /// another organization (#1812).
+    pub guard_outside: bool,
+    /// Channels where the user turned that question off (#1812).
+    pub unguarded_channels: Vec<String>,
+    /// Channels that stay unread when opened, until marked read, by
+    /// channel id (#1852).
+    pub keep_unread: Vec<String>,
+    /// Teams muted for the user, by id (#1855): no unread mark, and only
+    /// mentions notify.
+    pub muted_teams: Vec<String>,
+    /// For a while only this channel notifies (#1898): its id, its name,
+    /// and when that ends, in Unix milliseconds.
+    pub notify_only: Option<(String, String, i64)>,
+    /// Channels where the user's keywords don't notify, by channel id
+    /// (#1672).
+    pub keywords_ignored: Vec<String>,
+    /// Channels that notify at most once every
+    /// [`crate::main_window::NOTIFY_SPACING_MINUTES`], by channel id
+    /// (#1711).
+    pub notify_spaced: Vec<String>,
+    /// Followed threads whose replies don't notify, by root post id,
+    /// newest last, at most [`MUTED_THREADS`] (#1720).
+    pub muted_threads: Vec<String>,
+    /// Channels whose bot and integration posts the user hid, by channel
+    /// id (#1678).
+    pub integrations_hidden: Vec<String>,
+    /// Channels whose join and leave messages the user hid, by channel
+    /// id (#1722).
+    pub activity_hidden: Vec<String>,
+    /// Channels whose header, purpose and name change notes the user hid,
+    /// by channel id (#1758); their own changes still show.
+    pub changes_hidden: Vec<String>,
+    /// Categories muted for a while on this computer (#1763): the
+    /// category id and when its mute ends, in Unix milliseconds.
+    pub category_mutes: Vec<(String, i64)>,
+    /// Words that notify the user in one channel only (#1769), by
+    /// channel id; on this computer.
+    pub channel_keywords: Vec<(String, Vec<String>)>,
+    /// Where an unread channel opens, by channel id, over
+    /// `open_at_newest` (#1773): true at the newest message, false where
+    /// the user left off. On this computer.
+    pub opens_at: Vec<(String, bool)>,
+    /// How messages show in one channel, by channel id, over `display`
+    /// (#1804). On this computer.
+    pub display_here: Vec<(String, MessageDisplay)>,
+    /// People whose channel messages don't notify on this computer, by
+    /// user id (#1740); their direct messages and mentions still do.
+    pub quiet_people: Vec<String>,
+    /// The day (`YYYY-MM-DD`) this computer last said which saved
+    /// messages were due (#1744), so it says so once a day.
+    pub due_told_on: String,
+    /// Since when Do not disturb with no end has been on, as (account,
+    /// ms), and the day it was last pointed out (#1893).
+    pub dnd_since: Option<(String, i64)>,
+    pub dnd_told_on: String,
+    /// Channels whose private note shows above the message box, by
+    /// channel id (#1732).
+    pub notes_on_composer: Vec<String>,
+    /// Channels whose link previews start collapsed, whatever
+    /// [`collapse_previews`](Self::collapse_previews) says, by channel id
+    /// (#1718).
+    pub previews_collapsed_in: Vec<String>,
+    /// Saved replies pinned to a channel, first in its picker: channel id
+    /// to the replies' slots, in the order pinned (#1681).
+    pub reply_pins: std::collections::BTreeMap<String, Vec<i64>>,
+    /// Threads whose "Waiting on" line the user put away, by root id,
+    /// oldest first, at most [`WAITING_DISMISSED`] (#1619). An edit that
+    /// names new people does not bring the line back: the user said the
+    /// thread needs no answer.
+    pub waiting_dismissed: Vec<String>,
     /// Emoji picked, most used first and the latest first among equals,
     /// at most [`EMOJI_USAGE`] (#209). Names are in the default tone.
     pub emoji_usage: Vec<EmojiUse>,
@@ -525,21 +1077,75 @@ impl Default for Settings {
             launch_minimized: false,
             close_to_tray: false,
             get_attention: true,
+            reaction_notifications: true,
+            quiet_hours: crate::quiet_hours::QuietHours::default(),
             unread_badge: true,
             show_typing: true,
+            tint_own: false,
+            show_positions: false,
+            sidebar_times: false,
+            sidebar_unread_counts: false,
+            read_at_bottom: false,
+            auto_unfollow_quiet: false,
+            quiet_unfollowed_on: String::new(),
+            keep_followed: Vec::new(),
+            search_hide_muted: false,
+            quiet_bots: false,
+            paused_servers: std::collections::BTreeMap::new(),
+            hover_buttons: HoverButtons::default(),
             collapse_unreads: false,
             cache_size_mb: 500,
             download_folder: None,
             update_channel: UpdateChannel::for_this_build(),
+            last_version: None,
+            status_everywhere: false,
+            direct_sound: None,
+            vip_sound: None,
             check_updates_automatically: true,
             log_level: LogLevel::Info,
             load_remote_images: RemoteImages::Always,
             clock: ClockFormat::TwentyFourHour,
+            week_start: WeekStart::System,
             send_on: SendKey::Enter,
             format_bar: false,
+            undo_send: 0,
+            attachment_check: true,
+            undo_delete: 0,
+            duplicate_check: true,
+            mention_check: true,
+            meeting_status_offer: true,
+            quiet_thread_check: true,
+            clean_links: true,
+            paste_code_blocks: true,
+            link_rules: Vec::new(),
+            meeting_link: String::new(),
+            issue_link: String::new(),
+            category_rules: Vec::new(),
+            mention_lists: Vec::new(),
+            server_styles: std::collections::BTreeMap::new(),
+            category_ruled: Vec::new(),
+            preview_muted_sites: Vec::new(),
+            image_sites: Vec::new(),
+            nudges: Vec::new(),
+            memos: Vec::new(),
+            held_for_online: Vec::new(),
+            drafts_aside: Vec::new(),
+            nudge_default: "tomorrow".into(),
+            mention_reminder_hours: 0,
+            muted_word_hours: 0,
+            muted_word_ends: Vec::new(),
+            direct_reminder: false,
+            secret_check: true,
+            paused_summary: true,
+            away_summary: true,
+            sharing_quiet: true,
+            sharing_hides_direct: true,
+            notification_text: true,
+            send_typing: true,
             check_spelling: true,
             spelling_language: None,
             dictionary: Vec::new(),
+            status_presets: Vec::new(),
             display: MessageDisplay::Standard,
             name_format: NameFormat::NicknameFullName,
             reduce_motion: false,
@@ -551,7 +1157,9 @@ impl Default for Settings {
             quick_reactions: true,
             avatar_status: true,
             colorize_names: true,
+            relative_times: false,
             ask_mark_all_read: true,
+            welcome_seen: false,
             open_at_newest: false,
             click_to_reply: true,
             centered: false,
@@ -565,6 +1173,35 @@ impl Default for Settings {
             recent_servers: Vec::new(),
             opens_on: Default::default(),
             recent_searches: Vec::new(),
+            recent_mentions: Vec::new(),
+            recent_commands: Vec::new(),
+            pinned_searches: Vec::new(),
+            search_names: Vec::new(),
+            hidden_posts: Vec::new(),
+            guarded_channels: Vec::new(),
+            guard_outside: false,
+            unguarded_channels: Vec::new(),
+            keep_unread: Vec::new(),
+            muted_teams: Vec::new(),
+            notify_only: None,
+            keywords_ignored: Vec::new(),
+            integrations_hidden: Vec::new(),
+            activity_hidden: Vec::new(),
+            changes_hidden: Vec::new(),
+            category_mutes: Vec::new(),
+            channel_keywords: Vec::new(),
+            opens_at: Vec::new(),
+            display_here: Vec::new(),
+            quiet_people: Vec::new(),
+            due_told_on: String::new(),
+            dnd_since: None,
+            dnd_told_on: String::new(),
+            notes_on_composer: Vec::new(),
+            notify_spaced: Vec::new(),
+            muted_threads: Vec::new(),
+            previews_collapsed_in: Vec::new(),
+            reply_pins: std::collections::BTreeMap::new(),
+            waiting_dismissed: Vec::new(),
             emoji_usage: Vec::new(),
             skin_tone: None,
             popouts: Vec::new(),
@@ -576,6 +1213,17 @@ impl Default for Settings {
 
 /// How many searches the Search pane offers again.
 pub const RECENT_SEARCHES: usize = 10;
+/// The longest name a pinned search takes, in characters (#1884).
+pub const SEARCH_NAME_MAX: usize = 60;
+
+/// How many searches [`Settings::pinned_searches`] keeps.
+pub const PINNED_SEARCHES: usize = 20;
+
+/// How many hidden messages [`Settings::hidden_posts`] keeps.
+pub const HIDDEN_POSTS: usize = 200;
+
+/// How many threads [`Settings::waiting_dismissed`] keeps.
+pub const WAITING_DISMISSED: usize = 200;
 
 /// How often an emoji was picked (#209).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -588,6 +1236,32 @@ pub struct EmojiUse {
 pub const EMOJI_USAGE: usize = 100;
 
 impl Settings {
+    /// Keeps `roots` followed from now on (#1899), the newest 200.
+    pub fn keep_followed(&mut self, roots: &[gpui_kit::SharedString]) {
+        for root in roots {
+            self.keep_followed.retain(|kept| kept != root.as_ref());
+            self.keep_followed.push(root.to_string());
+        }
+        let extra = self.keep_followed.len().saturating_sub(KEEP_FOLLOWED);
+        self.keep_followed.drain(..extra);
+    }
+
+    /// The channel that alone notifies right now (#1898), if any.
+    pub fn notify_only_from(&self, now_ms: i64) -> Option<&str> {
+        self.notify_only
+            .as_ref()
+            .filter(|(_, _, until)| *until > now_ms)
+            .map(|(channel, _, _)| channel.as_str())
+    }
+
+    /// Whether the server `data_key` names has its notifications paused
+    /// at `now_ms`.
+    pub fn server_paused(&self, data_key: &str, now_ms: i64) -> bool {
+        self.paused_servers
+            .get(data_key)
+            .is_some_and(|until| *until > now_ms)
+    }
+
     /// Counts a pick of `name`: it moves ahead of every emoji picked as
     /// often or less, so ties go to the latest.
     pub fn count_emoji(&mut self, name: &str) {
@@ -610,6 +1284,207 @@ impl Settings {
         self.emoji_usage.truncate(EMOJI_USAGE);
     }
 
+    /// Puts away the "Waiting on" line of the thread `root_id`; past
+    /// [`WAITING_DISMISSED`] the oldest comes back.
+    pub fn dismiss_waiting(&mut self, root_id: &str) {
+        if self.waiting_dismissed.iter().any(|id| id == root_id) {
+            return;
+        }
+        self.waiting_dismissed.push(root_id.to_owned());
+        let over = self
+            .waiting_dismissed
+            .len()
+            .saturating_sub(WAITING_DISMISSED);
+        self.waiting_dismissed.drain(..over);
+    }
+
+    /// Shows the "Waiting on" line of the thread `root_id` again (#1624).
+    pub fn show_waiting(&mut self, root_id: &str) {
+        self.waiting_dismissed.retain(|id| id != root_id);
+    }
+
+    /// Hides the message `post_id` on this device, or shows it again;
+    /// past [`HIDDEN_POSTS`] the oldest comes back.
+    pub fn hide_post(&mut self, post_id: &str, hide: bool) {
+        self.hidden_posts.retain(|id| id != post_id);
+        if hide {
+            self.hidden_posts.push(post_id.to_owned());
+            let over = self.hidden_posts.len().saturating_sub(HIDDEN_POSTS);
+            self.hidden_posts.drain(..over);
+        }
+    }
+
+    /// When the category `id`'s mute ends, if it was muted for a while
+    /// (#1763).
+    pub fn category_mute_end(&self, id: &str) -> Option<i64> {
+        self.category_mutes
+            .iter()
+            .find(|(category, _)| category == id)
+            .map(|(_, until)| *until)
+    }
+
+    /// Whether a message to `channel_id` asks before it goes (#1669).
+    pub fn guards(&self, channel_id: &str) -> bool {
+        self.guarded_channels.iter().any(|id| id == channel_id)
+    }
+
+    /// Whether a message to `channel_id` asks before it goes, counting
+    /// the rule for channels others can read (#1812): `outside` when
+    /// it has guests or is shared with another organization.
+    pub fn guards_in(&self, channel_id: &str, outside: bool) -> bool {
+        self.guards(channel_id)
+            || (self.guard_outside
+                && outside
+                && !self.unguarded_channels.iter().any(|id| id == channel_id))
+    }
+
+    /// Asks before sending to `channel_id`, or stops asking; stopping
+    /// also overrides the rule for channels others can read (#1812).
+    pub fn guard_channel(&mut self, channel_id: &str, guard: bool) {
+        self.guarded_channels.retain(|id| id != channel_id);
+        self.unguarded_channels.retain(|id| id != channel_id);
+        if guard {
+            self.guarded_channels.push(channel_id.to_owned());
+        } else {
+            self.unguarded_channels.push(channel_id.to_owned());
+        }
+    }
+
+    /// Whether opening `channel_id` leaves it unread (#1852).
+    pub fn keeps_unread(&self, channel_id: &str) -> bool {
+        self.keep_unread.iter().any(|id| id == channel_id)
+    }
+
+    /// Keeps `channel_id` unread when opened, or stops (#1852).
+    pub fn set_keep_unread(&mut self, channel_id: &str, keep: bool) {
+        self.keep_unread.retain(|id| id != channel_id);
+        if keep {
+            self.keep_unread.push(channel_id.to_owned());
+        }
+    }
+
+    /// The saved replies pinned to `channel_id`, in the order pinned.
+    pub fn reply_pins(&self, channel_id: &str) -> &[i64] {
+        self.reply_pins
+            .get(channel_id)
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+    }
+
+    /// Pins the reply in `slot` to `channel_id`, or unpins it.
+    pub fn pin_reply(&mut self, channel_id: &str, slot: i64, pin: bool) {
+        let pins = self.reply_pins.entry(channel_id.to_owned()).or_default();
+        pins.retain(|pinned| *pinned != slot);
+        if pin {
+            pins.push(slot);
+        }
+        if pins.is_empty() {
+            self.reply_pins.remove(channel_id);
+        }
+    }
+
+    /// Forgets the deleted reply in `slot` wherever it was pinned.
+    pub fn drop_reply_pins(&mut self, slot: i64) {
+        for pins in self.reply_pins.values_mut() {
+            pins.retain(|pinned| *pinned != slot);
+        }
+        self.reply_pins.retain(|_, pins| !pins.is_empty());
+    }
+
+    /// Mutes or unmutes the thread under `root_id`; the oldest mutes go
+    /// first past [`MUTED_THREADS`].
+    pub fn mute_thread(&mut self, root_id: &str, muted: bool) {
+        self.muted_threads.retain(|id| id != root_id);
+        if muted {
+            self.muted_threads.push(root_id.to_owned());
+            let extra = self.muted_threads.len().saturating_sub(MUTED_THREADS);
+            self.muted_threads.drain(..extra);
+        }
+    }
+
+    /// `channel_id` notifies at most once in a while, or for every message
+    /// again.
+    pub fn space_notifications(&mut self, channel_id: &str, on: bool) {
+        self.notify_spaced.retain(|id| id != channel_id);
+        if on {
+            self.notify_spaced.push(channel_id.to_owned());
+        }
+    }
+
+    /// Keywords stop notifying in `channel_id`, or notify there again.
+    /// Where `channel_id` opens when unread (#1773): `Some(true)` at the
+    /// newest message, `Some(false)` where the user left off, `None` as
+    /// `open_at_newest` says.
+    pub fn opens_at_newest(&self, channel_id: &str) -> Option<bool> {
+        self.opens_at
+            .iter()
+            .find(|(channel, _)| channel == channel_id)
+            .map(|(_, newest)| *newest)
+    }
+
+    /// Sets where `channel_id` opens; `None` follows the default again.
+    pub fn set_opens_at(&mut self, channel_id: &str, newest: Option<bool>) {
+        self.opens_at.retain(|(channel, _)| channel != channel_id);
+        if let Some(newest) = newest {
+            self.opens_at.push((channel_id.to_owned(), newest));
+        }
+    }
+
+    /// How messages show in `channel_id` (#1804); `None` follows
+    /// `display`.
+    pub fn display_in(&self, channel_id: &str) -> Option<MessageDisplay> {
+        self.display_here
+            .iter()
+            .find(|(channel, _)| channel == channel_id)
+            .map(|(_, display)| *display)
+    }
+
+    /// Sets how messages show in `channel_id`; `None` follows `display`.
+    pub fn set_display_in(&mut self, channel_id: &str, display: Option<MessageDisplay>) {
+        self.display_here
+            .retain(|(channel, _)| channel != channel_id);
+        if let Some(display) = display {
+            self.display_here.push((channel_id.to_owned(), display));
+        }
+    }
+
+    /// The words that notify the user in `channel_id` only (#1769).
+    pub fn channel_words(&self, channel_id: &str) -> Vec<String> {
+        self.channel_keywords
+            .iter()
+            .find(|(channel, _)| channel == channel_id)
+            .map(|(_, words)| words.clone())
+            .unwrap_or_default()
+    }
+
+    /// Sets the words that notify the user in `channel_id` only, from
+    /// what the field holds: separated by commas, blanks and repeats
+    /// left out.
+    pub fn set_channel_words(&mut self, channel_id: &str, typed: &str) {
+        let mut words: Vec<String> = Vec::new();
+        for word in typed
+            .split(',')
+            .map(str::trim)
+            .filter(|word| !word.is_empty())
+        {
+            if !words.iter().any(|kept| kept.eq_ignore_ascii_case(word)) {
+                words.push(word.to_owned());
+            }
+        }
+        self.channel_keywords
+            .retain(|(channel, _)| channel != channel_id);
+        if !words.is_empty() {
+            self.channel_keywords.push((channel_id.to_owned(), words));
+        }
+    }
+
+    pub fn ignore_keywords(&mut self, channel_id: &str, ignore: bool) {
+        self.keywords_ignored.retain(|id| id != channel_id);
+        if ignore {
+            self.keywords_ignored.push(channel_id.to_owned());
+        }
+    }
+
     /// Puts `query` first among the recent searches, once, ignoring case.
     pub fn remember_search(&mut self, query: &str) {
         let query = query.trim();
@@ -618,8 +1493,59 @@ impl Settings {
         }
         self.recent_searches
             .retain(|seen| !seen.eq_ignore_ascii_case(query));
+        // A pinned search already has its place.
+        if self
+            .pinned_searches
+            .iter()
+            .any(|pinned| pinned.eq_ignore_ascii_case(query))
+        {
+            return;
+        }
         self.recent_searches.insert(0, query.to_owned());
         self.recent_searches.truncate(RECENT_SEARCHES);
+    }
+
+    /// Pins `query` above the recent searches, or puts it back among them.
+    pub fn pin_search(&mut self, query: &str, pin: bool) {
+        let query = query.trim();
+        if query.is_empty() {
+            return;
+        }
+        if pin && self.pinned_searches.len() >= PINNED_SEARCHES {
+            return;
+        }
+        self.pinned_searches
+            .retain(|seen| !seen.eq_ignore_ascii_case(query));
+        if !pin {
+            self.name_search(query, "");
+        }
+        if pin {
+            self.recent_searches
+                .retain(|seen| !seen.eq_ignore_ascii_case(query));
+            self.pinned_searches.push(query.to_owned());
+        } else {
+            self.remember_search(query);
+        }
+    }
+
+    /// The name the user gave the pinned search `query`, if any (#1884).
+    pub fn search_name(&self, query: &str) -> Option<&str> {
+        self.search_names
+            .iter()
+            .find(|(named, _)| named.eq_ignore_ascii_case(query.trim()))
+            .map(|(_, name)| name.as_str())
+    }
+
+    /// Names the search `query`, or takes its name away when `name` is
+    /// empty.
+    pub fn name_search(&mut self, query: &str, name: &str) {
+        let (query, name) = (query.trim(), name.trim());
+        self.search_names
+            .retain(|(named, _)| !named.eq_ignore_ascii_case(query));
+        if !query.is_empty() && !name.is_empty() {
+            let name: String = name.chars().take(SEARCH_NAME_MAX).collect();
+            self.search_names.push((query.to_owned(), name));
+        }
     }
 
     /// Puts `url` first among the recent servers under `name`, dropping
@@ -635,6 +1561,99 @@ impl Settings {
             },
         );
         self.recent_servers.truncate(RECENT_SERVERS);
+    }
+
+    /// The settings another computer can take (#1587): everything but
+    /// what [`take_local`](Self::take_local) keeps to this one.
+    pub fn portable(&self) -> Self {
+        let mut portable = self.clone();
+        portable.take_local(&Settings::default());
+        portable
+    }
+
+    /// `imported`, with what stays on this computer taken from `self`.
+    pub fn with_imported(&self, mut imported: Self) -> Self {
+        imported.take_local(self);
+        imported.sanitize()
+    }
+
+    /// Copies from `from` what belongs to one computer: its windows,
+    /// folders and login item, its servers and accounts, what it keeps
+    /// about their messages and places, and the copies of account
+    /// preferences, which the server owns and sends back on sign-in.
+    fn take_local(&mut self, from: &Self) {
+        self.welcome_seen = from.welcome_seen;
+        self.graphite_default_restored = from.graphite_default_restored;
+        self.window = from.window;
+        self.settings_window = from.settings_window;
+        self.download_folder = from.download_folder.clone();
+        self.launch_at_login = from.launch_at_login;
+        self.launch_minimized = from.launch_minimized;
+        self.close_to_tray = from.close_to_tray;
+        self.account = from.account.clone();
+        self.servers = from.servers.clone();
+        self.recent_servers = from.recent_servers.clone();
+        self.opens_on = from.opens_on.clone();
+        self.recent_searches = from.recent_searches.clone();
+        self.recent_mentions = from.recent_mentions.clone();
+        self.paused_servers = from.paused_servers.clone();
+        self.pinned_searches = from.pinned_searches.clone();
+        self.search_names = from.search_names.clone();
+        self.hidden_posts = from.hidden_posts.clone();
+        self.guarded_channels = from.guarded_channels.clone();
+        self.guard_outside = from.guard_outside;
+        self.unguarded_channels = from.unguarded_channels.clone();
+        self.keywords_ignored = from.keywords_ignored.clone();
+        self.integrations_hidden = from.integrations_hidden.clone();
+        self.activity_hidden = from.activity_hidden.clone();
+        self.changes_hidden = from.changes_hidden.clone();
+        self.category_mutes = from.category_mutes.clone();
+        self.channel_keywords = from.channel_keywords.clone();
+        self.opens_at = from.opens_at.clone();
+        self.display_here = from.display_here.clone();
+        self.last_version = from.last_version.clone();
+        self.status_everywhere = from.status_everywhere;
+        self.direct_sound = from.direct_sound.clone();
+        self.vip_sound = from.vip_sound.clone();
+        self.quiet_people = from.quiet_people.clone();
+        self.due_told_on = from.due_told_on.clone();
+        self.dnd_since = from.dnd_since.clone();
+        self.dnd_told_on = from.dnd_told_on.clone();
+        self.notes_on_composer = from.notes_on_composer.clone();
+        self.reply_pins = from.reply_pins.clone();
+        self.server_styles = from.server_styles.clone();
+        self.category_ruled = from.category_ruled.clone();
+        self.waiting_dismissed = from.waiting_dismissed.clone();
+        self.preview_choices = from.preview_choices.clone();
+        self.emoji_usage = from.emoji_usage.clone();
+        self.nudges = from.nudges.clone();
+        self.held_for_online = from.held_for_online.clone();
+        self.drafts_aside = from.drafts_aside.clone();
+        self.popouts = from.popouts.clone();
+        self.splits = from.splits.clone();
+        self.unknown = from.unknown.clone();
+        self.mattermost_theme = from.mattermost_theme.clone();
+        self.name_format = from.name_format;
+        self.collapse_previews = from.collapse_previews;
+        self.link_previews = from.link_previews;
+        self.join_leave = from.join_leave;
+        self.email_interval = from.email_interval;
+        self.visible_dms = from.visible_dms;
+        self.unread_section = from.unread_section;
+        self.quick_reactions = from.quick_reactions;
+        self.avatar_status = from.avatar_status;
+        self.colorize_names = from.colorize_names;
+        self.relative_times = from.relative_times;
+        self.open_at_newest = from.open_at_newest;
+        self.click_to_reply = from.click_to_reply;
+        self.centered = from.centered;
+        self.formatting = from.formatting;
+        self.emoticons = from.emoticons;
+        self.sync_drafts = from.sync_drafts;
+        // Hidden for screen sharing here; another computer's file must not
+        // show it again.
+        self.notification_text = from.notification_text;
+        self.send_typing = from.send_typing;
     }
 
     /// Clamps values a hand-edited file could put out of range.
@@ -676,20 +1695,69 @@ impl Settings {
         self
     }
 
-    /// Whether `post_id`'s link previews show collapsed.
-    pub fn previews_collapsed(&self, post_id: &str) -> bool {
+    /// Whether `post_id`'s link previews show collapsed, in `channel_id`
+    /// when it is known: the post's own choice, else the channel's, else
+    /// the account's default.
+    pub fn previews_collapsed(&self, post_id: &str, channel_id: Option<&str>) -> bool {
         self.preview_choices
             .iter()
             .find(|choice| choice.post_id == post_id)
-            .map_or(self.collapse_previews, |choice| choice.collapsed)
+            .map_or(self.previews_collapsed_by_default(channel_id), |choice| {
+                choice.collapsed
+            })
+    }
+
+    /// Whether previews in `channel_id` start collapsed (#1718).
+    pub fn previews_collapsed_by_default(&self, channel_id: Option<&str>) -> bool {
+        self.collapse_previews
+            || channel_id
+                .is_some_and(|id| self.previews_collapsed_in.iter().any(|other| other == id))
+    }
+
+    /// Whether links to `url`'s site show no preview: its host, or one it
+    /// is a subdomain of, is muted. Hosts compare whole labels, so
+    /// muting `example.com` spares `notexample.com`.
+    pub fn preview_muted(&self, url: &str) -> bool {
+        let Some(host) = preview_host(url) else {
+            return false;
+        };
+        self.preview_muted_sites
+            .iter()
+            .any(|site| on_site(&host, site))
+    }
+
+    /// Always loads, or again asks before loading, pictures from `host`'s
+    /// site (#1774).
+    pub fn trust_images(&mut self, host: &str, trusted: bool) {
+        let host = host.to_lowercase();
+        self.image_sites.retain(|site| *site != host);
+        if trusted && !host.is_empty() {
+            self.image_sites.push(host);
+            let extra = self.image_sites.len().saturating_sub(PREVIEW_MUTED_MAX);
+            self.image_sites.drain(..extra);
+        }
+    }
+
+    /// Stops or restarts previews of links to `host`'s site.
+    pub fn mute_previews(&mut self, host: &str, muted: bool) {
+        let host = host.to_lowercase();
+        self.preview_muted_sites.retain(|site| *site != host);
+        if muted && !host.is_empty() {
+            self.preview_muted_sites.push(host);
+            let extra = self
+                .preview_muted_sites
+                .len()
+                .saturating_sub(PREVIEW_MUTED_MAX);
+            self.preview_muted_sites.drain(..extra);
+        }
     }
 
     /// Remembers that the user collapsed or expanded `post_id`'s previews.
     /// A choice that matches the default is forgotten.
-    pub fn choose_previews(&mut self, post_id: &str, collapsed: bool) {
+    pub fn choose_previews(&mut self, post_id: &str, channel_id: Option<&str>, collapsed: bool) {
         self.preview_choices
             .retain(|choice| choice.post_id != post_id);
-        if collapsed != self.collapse_previews {
+        if collapsed != self.previews_collapsed_by_default(channel_id) {
             self.preview_choices.push(PreviewChoice {
                 post_id: post_id.to_string(),
                 collapsed,
@@ -699,6 +1767,9 @@ impl Settings {
         self.preview_choices.drain(..extra);
     }
 }
+
+/// How many muted threads are kept (#1720); the oldest go first.
+pub const MUTED_THREADS: usize = 200;
 
 /// How many posts' preview choices are kept; the oldest go first.
 pub const PREVIEW_CHOICES: usize = 500;
@@ -728,6 +1799,23 @@ pub fn default_path() -> Option<PathBuf> {
     return Some(PathBuf::from("Matty/settings.json"));
     #[cfg(not(target_family = "wasm"))]
     dirs::config_dir().map(|dir| dir.join("Matty").join("settings.json"))
+}
+
+/// The key a settings export file carries, so a style or any other JSON
+/// is not taken for one (a `Settings` reads any object, filling defaults).
+const EXPORT_KEY: &str = "matty_settings";
+
+/// A settings export file's text.
+pub fn export_text(settings: &Settings) -> String {
+    let file = serde_json::json!({ EXPORT_KEY: 1, "settings": settings.portable() });
+    serde_json::to_string_pretty(&file).unwrap_or_default()
+}
+
+/// The settings in an export file's `text`; `None` for anything else.
+pub fn import_text(text: &str) -> Option<Settings> {
+    let mut file: serde_json::Value = serde_json::from_str(text).ok()?;
+    file.get(EXPORT_KEY)?;
+    serde_json::from_value(file.get_mut("settings")?.take()).ok()
 }
 
 /// Reads settings from `path`. A file that does not parse is renamed to
@@ -801,6 +1889,30 @@ fn save_file(path: &Path, settings: &Settings) -> io::Result<()> {
     std::fs::rename(&temporary, path)
 }
 
+#[cfg(not(target_family = "wasm"))]
+#[derive(Default)]
+struct NativeSave {
+    revision: u64,
+    written: Arc<Mutex<u64>>,
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn write_revision(
+    written: &Mutex<u64>,
+    revision: u64,
+    path: &Path,
+    settings: &Settings,
+) -> io::Result<()> {
+    // The mutex covers the shared temporary file as well as the revision.
+    // A background write already in flight must not overwrite a newer save.
+    let mut written = written.lock().unwrap_or_else(|error| error.into_inner());
+    if revision > *written {
+        save(path, settings)?;
+        *written = revision;
+    }
+    Ok(())
+}
+
 /// Emitted once per change, after the in-memory settings are updated.
 #[derive(Clone, Debug)]
 pub struct SettingsChanged;
@@ -812,6 +1924,8 @@ pub struct SettingsStore {
     /// The pending write. Replacing it cancels the previous one, so a window
     /// drag produces one write when it settles, not one per frame.
     save: Option<Task<()>>,
+    #[cfg(not(target_family = "wasm"))]
+    native_save: NativeSave,
     /// In the preview, the pop-outs and splits as the file had them. The
     /// preview's own, under no server, last for the run: every write puts
     /// these back in their place.
@@ -845,11 +1959,23 @@ impl SettingsStore {
                 std::mem::take(&mut settings.splits),
             )
         });
-        let store = cx.new(|_| Self {
-            settings,
-            path,
-            save: None,
-            kept_places,
+        let store = cx.new(|cx| {
+            #[cfg(target_family = "wasm")]
+            let _ = cx;
+            #[cfg(not(target_family = "wasm"))]
+            cx.on_app_quit(|store: &mut Self, _| {
+                store.flush_on_quit();
+                std::future::ready(())
+            })
+            .detach();
+            Self {
+                settings,
+                path,
+                save: None,
+                #[cfg(not(target_family = "wasm"))]
+                native_save: NativeSave::default(),
+                kept_places,
+            }
         });
         cx.set_global(GlobalSettings(store.clone()));
         store
@@ -888,11 +2014,7 @@ impl SettingsStore {
         let Some(path) = self.path.clone() else {
             return;
         };
-        let mut settings = self.settings.clone();
-        if let Some((popouts, splits)) = &self.kept_places {
-            settings.popouts = popouts.clone();
-            settings.splits = splits.clone();
-        }
+        let settings = self.disk_snapshot();
         #[cfg(target_family = "wasm")]
         {
             // localStorage lives on the page, not in a worker, and a page
@@ -911,17 +2033,48 @@ impl SettingsStore {
         }
         #[cfg(not(target_family = "wasm"))]
         {
+            self.native_save.revision += 1;
+            let revision = self.native_save.revision;
+            let written = Arc::clone(&self.native_save.written);
             self.save = Some(cx.spawn(async move |_, cx| {
                 if !at_once {
                     cx.background_executor().timer(SAVE_DELAY).await;
                 }
-                let written = cx
-                    .background_spawn(async move { save(&path, &settings).map_err(|e| (path, e)) })
+                let result = cx
+                    .background_spawn(async move {
+                        write_revision(&written, revision, &path, &settings).map_err(|e| (path, e))
+                    })
                     .await;
-                if let Err((path, error)) = written {
+                if let Err((path, error)) = result {
                     tracing::warn!(path = %path.display(), %error, "could not save settings");
                 }
             }));
+        }
+    }
+
+    fn disk_snapshot(&self) -> Settings {
+        let mut settings = self.settings.clone();
+        if let Some((popouts, splits)) = &self.kept_places {
+            settings.popouts = popouts.clone();
+            settings.splits = splits.clone();
+        }
+        settings
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    fn flush_on_quit(&mut self) {
+        // Quit can precede the debounce timer. Cancel it and write the
+        // latest revision before GPUI shuts down its executors.
+        self.save = None;
+        if let Some(path) = &self.path
+            && let Err(error) = write_revision(
+                &self.native_save.written,
+                self.native_save.revision,
+                path,
+                &self.disk_snapshot(),
+            )
+        {
+            tracing::warn!(path = %path.display(), %error, "could not save settings on quit");
         }
     }
 }
@@ -974,9 +2127,147 @@ pub fn flush_on_page_hide() {
     flush.forget();
 }
 
+/// How many mentions [`Settings::recent_mentions`] keeps, over all
+/// accounts.
+pub const RECENT_MENTIONS: usize = 60;
+
+/// How many threads brought back with Undo stay followed for good (#1899).
+const KEEP_FOLLOWED: usize = 200;
+
+impl Settings {
+    /// Notes the people `text` mentions on `account` as the newest (#1892).
+    pub fn note_mentions(&mut self, account: &str, text: &str) {
+        for name in crate::priority::mentioned_usernames(text) {
+            if matches!(name.as_str(), "here" | "channel" | "all") {
+                continue;
+            }
+            self.recent_mentions
+                .retain(|(owner, other)| !(owner == account && *other == name));
+            self.recent_mentions.push((account.to_string(), name));
+        }
+        let over = self.recent_mentions.len().saturating_sub(RECENT_MENTIONS);
+        self.recent_mentions.drain(..over);
+    }
+
+    /// Who the user mentioned lately on `account`, newest first.
+    pub fn mentioned_lately(&self, account: &str) -> Vec<String> {
+        self.recent_mentions
+            .iter()
+            .rev()
+            .filter(|(owner, _)| owner == account)
+            .map(|(_, name)| name.clone())
+            .collect()
+    }
+}
+
+/// Notes who a message the user sends mentions (#1892).
+pub fn note_mentions(text: &str, cx: &mut gpui_kit::App) {
+    if !text.contains('@') {
+        return;
+    }
+    let Some(store) = SettingsStore::try_global(cx) else {
+        return;
+    };
+    let Some(account) = store
+        .read(cx)
+        .get()
+        .account
+        .as_ref()
+        .map(|account| account.data_key())
+    else {
+        return;
+    };
+    let text = text.to_string();
+    store.update(cx, |store, cx| {
+        store.update(cx, |settings| settings.note_mentions(&account, &text))
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_one_channel_notifies_until_its_time_is_up() {
+        let mut settings = Settings::default();
+        assert_eq!(settings.notify_only_from(1_000), None);
+        settings.notify_only = Some(("c1".into(), "Incident".into(), 5_000));
+        assert_eq!(settings.notify_only_from(1_000), Some("c1"));
+        assert_eq!(settings.notify_only_from(5_000), None);
+    }
+
+    #[test]
+    fn a_channel_kept_unread_is_kept_once_and_can_be_let_go() {
+        let mut settings = Settings::default();
+        assert!(!settings.keeps_unread("c1"));
+        settings.set_keep_unread("c1", true);
+        settings.set_keep_unread("c1", true);
+        assert!(settings.keeps_unread("c1"));
+        assert_eq!(settings.keep_unread, vec!["c1".to_owned()]);
+        settings.set_keep_unread("c1", false);
+        assert!(!settings.keeps_unread("c1"));
+    }
+
+    #[test]
+    fn link_rules_paste_together_and_copy_back_as_typed() {
+        let text = "PROJ- https://t.example/browse/PROJ-{id}\nOPS# https://o.example/{id}";
+        let rules = LinkRule::parse_many(text).expect("two rules");
+        assert_eq!(rules.len(), 2);
+        assert_eq!(
+            rules
+                .iter()
+                .map(LinkRule::text)
+                .collect::<Vec<_>>()
+                .join("\n"),
+            text
+        );
+        assert!(LinkRule::parse_many("PROJ- https://t.example/{id} OPS#").is_none());
+        assert!(LinkRule::parse_many("PROJ- https://t.example/{id} 9X https://x/{id}").is_none());
+        assert!(LinkRule::parse_many("  ").is_none());
+    }
+
+    #[test]
+    fn mention_lists_read_a_name_then_usernames() {
+        let list = MentionList::parse("@OnCall: @ada, ken.thompson ada").expect("a list");
+        assert_eq!(list.name, "oncall");
+        assert_eq!(list.people, vec!["ada", "ken.thompson"]);
+        assert_eq!(list.mentions(), "@ada @ken.thompson");
+        assert_eq!(list.label(), "@oncall: @ada @ken.thompson");
+        assert!(MentionList::parse("oncall").is_none());
+        assert!(MentionList::parse("oncall ada bad/name").is_none());
+    }
+
+    #[test]
+    fn shared_mention_lists_skip_names_already_kept() {
+        let kept = vec![MentionList::parse("oncall @ada").expect("a list")];
+        let text = "@oncall: @ken\n@design: @grace @ada\nhello, this/that\n@design: @linus\n";
+        let added = MentionList::shared(text, &kept).expect("lists");
+        assert_eq!(added.len(), 1);
+        assert_eq!(added[0].label(), "@design: @grace @ada");
+        let copied: Vec<String> = added.iter().map(MentionList::label).collect();
+        assert_eq!(
+            MentionList::shared(&copied.join("\n"), &[]).expect("lists"),
+            added
+        );
+        let full: Vec<MentionList> = (0..MENTION_LISTS_MAX)
+            .map(|n| MentionList::parse(&format!("list{n} @ada")).expect("a list"))
+            .collect();
+        assert_eq!(MentionList::shared(text, &full), Some(Vec::new()));
+        assert_eq!(MentionList::shared("hello", &kept), None);
+    }
+
+    #[test]
+    fn a_server_stays_paused_until_its_time() {
+        let mut settings = Settings::default();
+        settings.paused_servers.insert("work".into(), 2_000);
+        settings.paused_servers.insert("club".into(), i64::MAX);
+        assert!(settings.server_paused("work", 1_999));
+        assert!(!settings.server_paused("work", 2_000));
+        assert!(settings.server_paused("club", 9_000_000_000_000));
+        assert!(!settings.server_paused("other", 0));
+        // Paused on this computer only: an imported file keeps this one's.
+        assert!(settings.portable().paused_servers.is_empty());
+    }
 
     #[test]
     fn typing_shows_unless_switched_off() -> serde_json::Result<()> {
@@ -1013,6 +2304,140 @@ mod tests {
             names(&settings),
             [("b".into(), 2), ("a".into(), 2), ("c".into(), 1)]
         );
+    }
+
+    #[test]
+    fn an_export_carries_preferences_but_not_this_computers_accounts() {
+        let mine = Settings {
+            text_scale: 1.2,
+            send_on: SendKey::ModEnter,
+            recent_searches: vec!["deploy".into()],
+            hidden_posts: vec!["p1".into()],
+            servers: vec![SavedAccount {
+                server: "https://chat.example.com".into(),
+                ..SavedAccount::default()
+            }],
+            ..Settings::default()
+        };
+        let text = export_text(&mine);
+        assert!(!text.contains("chat.example.com"));
+        assert!(!text.contains("deploy"));
+        let imported = import_text(&text).expect("an export reads back");
+        assert_eq!(imported.send_on, SendKey::ModEnter);
+        // Another computer keeps its own servers and takes the rest.
+        let other = Settings {
+            recent_searches: vec!["lunch".into()],
+            ..Settings::default()
+        };
+        let merged = other.with_imported(imported);
+        assert_eq!(merged.text_scale, 1.2);
+        assert_eq!(merged.recent_searches, vec!["lunch".to_string()]);
+        assert!(merged.servers.is_empty());
+        // Per-computer and server-owned choices never travel.
+        let set_up = Settings {
+            launch_at_login: true,
+            click_to_reply: false,
+            emoji_usage: vec![EmojiUse {
+                name: "partyparrot".into(),
+                count: 3,
+            }],
+            ..Settings::default()
+        };
+        let carried = import_text(&export_text(&set_up)).expect("reads back");
+        let taken = Settings::default().with_imported(carried);
+        assert!(!taken.launch_at_login);
+        assert!(taken.click_to_reply);
+        assert!(taken.emoji_usage.is_empty());
+        // A style file, or any other JSON, is not an export.
+        assert!(import_text("{}").is_none());
+        assert!(import_text("{\"name\": \"Dusk\"}").is_none());
+    }
+
+    #[test]
+    fn a_guarded_channel_asks_until_turned_off() {
+        let mut settings = Settings::default();
+        settings.guard_channel("c1", true);
+        settings.guard_channel("c1", true);
+        assert!(settings.guards("c1"));
+        assert!(!settings.guards("c2"));
+        assert_eq!(settings.guarded_channels.len(), 1);
+        settings.guard_channel("c1", false);
+        assert!(!settings.guards("c1"));
+    }
+
+    #[test]
+    fn channels_others_read_ask_unless_turned_off_there() {
+        let mut settings = Settings::default();
+        assert!(!settings.guards_in("guests", true));
+        settings.guard_outside = true;
+        assert!(settings.guards_in("guests", true));
+        assert!(!settings.guards_in("inside", false));
+        settings.guard_channel("guests", false);
+        assert!(!settings.guards_in("guests", true));
+        settings.guard_channel("guests", true);
+        assert!(settings.guards_in("guests", true));
+        assert!(settings.unguarded_channels.is_empty());
+    }
+
+    #[test]
+    fn hidden_messages_keep_the_newest_two_hundred() {
+        let mut settings = Settings::default();
+        for n in 0..=HIDDEN_POSTS {
+            settings.hide_post(&format!("p{n}"), true);
+        }
+        assert_eq!(settings.hidden_posts.len(), HIDDEN_POSTS);
+        for n in 0..=WAITING_DISMISSED {
+            settings.dismiss_waiting(&format!("r{n}"));
+        }
+        settings.dismiss_waiting("r200");
+        assert_eq!(settings.waiting_dismissed.len(), WAITING_DISMISSED);
+        assert_eq!(settings.waiting_dismissed[0], "r1");
+        assert_eq!(settings.hidden_posts[0], "p1");
+        settings.hide_post("p1", true);
+        assert_eq!(settings.hidden_posts.last().map(String::as_str), Some("p1"));
+        settings.hide_post("p1", false);
+        assert!(!settings.hidden_posts.iter().any(|id| id == "p1"));
+    }
+
+    #[test]
+    fn a_pinned_search_keeps_its_name_until_unpinned() {
+        let mut settings = Settings::default();
+        settings.pin_search("in:ops failed", true);
+        settings.name_search("in:ops failed", "  Failed deploys ");
+        assert_eq!(
+            settings.search_name("IN:OPS FAILED"),
+            Some("Failed deploys")
+        );
+        settings.name_search("in:ops failed", "Broken builds");
+        assert_eq!(settings.search_names.len(), 1);
+        assert_eq!(settings.search_name("in:ops failed"), Some("Broken builds"));
+        settings.name_search("in:ops failed", "");
+        assert_eq!(settings.search_name("in:ops failed"), None);
+        settings.name_search("in:ops failed", "Again");
+        settings.pin_search("in:ops failed", false);
+        assert_eq!(settings.search_name("in:ops failed"), None);
+    }
+
+    #[test]
+    fn a_pinned_search_stays_out_of_the_recent_ones() {
+        let mut settings = Settings::default();
+        settings.remember_search("deploy");
+        settings.remember_search("lunch");
+        settings.pin_search("Deploy", true);
+        assert_eq!(settings.pinned_searches, ["Deploy"]);
+        assert_eq!(settings.recent_searches, ["lunch"]);
+        // Running it again leaves it pinned and out of the recent list.
+        settings.remember_search("deploy");
+        assert_eq!(settings.recent_searches, ["lunch"]);
+        settings.pin_search("deploy", false);
+        assert!(settings.pinned_searches.is_empty());
+        assert_eq!(settings.recent_searches, ["deploy", "lunch"]);
+        // A full list takes no more rather than drop the oldest pin.
+        for n in 0..=PINNED_SEARCHES {
+            settings.pin_search(&format!("q{n}"), true);
+        }
+        assert_eq!(settings.pinned_searches.len(), PINNED_SEARCHES);
+        assert_eq!(settings.pinned_searches[0], "q0");
     }
 
     #[test]
@@ -1087,6 +2512,43 @@ mod tests {
         assert_eq!(splits[1].ratio, 0.5, "a split without a ratio halves");
         let old: Settings = serde_json::from_str(r#"{"zoom": 1.0}"#).unwrap();
         assert!(old.splits.is_empty());
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[gpui_kit::test]
+    fn quitting_before_the_save_timer_keeps_the_window_geometry(cx: &mut gpui_kit::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let store = cx.update(|cx| SettingsStore::init_for(Some(path.clone()), false, cx));
+        let geometry = WindowGeometry {
+            x: 143.,
+            y: 157.,
+            width: 1057.,
+            height: 713.,
+            maximized: false,
+            fullscreen: false,
+        };
+        store.update(cx, |store, cx| {
+            store.update(cx, |settings| settings.window = Some(geometry))
+        });
+        assert_eq!(load(&path).0.window, None, "the save timer has not fired");
+        cx.update(|cx| cx.shutdown());
+        assert_eq!(load(&path).0.window, Some(geometry));
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn a_stale_background_save_cannot_replace_the_final_revision() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let written = Mutex::new(0);
+        let latest = Settings {
+            zoom: 1.25,
+            ..Default::default()
+        };
+        write_revision(&written, 2, &path, &latest).unwrap();
+        write_revision(&written, 1, &path, &Settings::default()).unwrap();
+        assert_eq!(load(&path).0.zoom, latest.zoom);
     }
 
     #[gpui_kit::test]
@@ -1178,29 +2640,55 @@ mod tests {
     }
 
     #[test]
+    fn muted_threads_keep_the_newest() {
+        let mut settings = Settings::default();
+        for n in 0..MUTED_THREADS + 3 {
+            settings.mute_thread(&format!("t{n}"), true);
+        }
+        assert_eq!(settings.muted_threads.len(), MUTED_THREADS);
+        assert_eq!(settings.muted_threads[0], "t3");
+        settings.mute_thread("t3", false);
+        assert!(!settings.muted_threads.contains(&"t3".to_string()));
+    }
+
+    #[test]
+    fn a_channel_can_collapse_its_previews_alone() {
+        let mut settings = Settings::default();
+        settings.previews_collapsed_in.push("busy".into());
+        assert!(settings.previews_collapsed("p1", Some("busy")));
+        assert!(!settings.previews_collapsed("p1", Some("quiet")));
+        // Opening one post there is remembered against the channel's
+        // default, and wins over it.
+        settings.choose_previews("p1", Some("busy"), false);
+        assert!(!settings.previews_collapsed("p1", Some("busy")));
+        settings.choose_previews("p2", Some("busy"), true);
+        assert_eq!(settings.preview_choices.len(), 1);
+    }
+
+    #[test]
     fn a_post_remembers_its_previews_against_the_default() {
         let mut settings = Settings::default();
-        assert!(!settings.previews_collapsed("p1"));
-        settings.choose_previews("p1", true);
-        assert!(settings.previews_collapsed("p1"));
-        assert!(!settings.previews_collapsed("p2"));
+        assert!(!settings.previews_collapsed("p1", None));
+        settings.choose_previews("p1", None, true);
+        assert!(settings.previews_collapsed("p1", None));
+        assert!(!settings.previews_collapsed("p2", None));
         // Collapsing everything by default keeps p1's choice and leaves
         // the rest closed; opening p2 is remembered.
         settings.collapse_previews = true;
-        settings.choose_previews("p2", false);
-        assert!(!settings.previews_collapsed("p2"));
-        assert!(settings.previews_collapsed("p3"));
+        settings.choose_previews("p2", None, false);
+        assert!(!settings.previews_collapsed("p2", None));
+        assert!(settings.previews_collapsed("p3", None));
         // A choice that matches the default is forgotten.
-        settings.choose_previews("p1", true);
+        settings.choose_previews("p1", None, true);
         assert_eq!(settings.preview_choices.len(), 1);
         // The oldest choices go first.
         settings.collapse_previews = false;
         for n in 0..PREVIEW_CHOICES + 5 {
-            settings.choose_previews(&format!("q{n}"), true);
+            settings.choose_previews(&format!("q{n}"), None, true);
         }
         assert_eq!(settings.preview_choices.len(), PREVIEW_CHOICES);
-        assert!(!settings.previews_collapsed("q0"));
-        assert!(settings.previews_collapsed(&format!("q{}", PREVIEW_CHOICES + 4)));
+        assert!(!settings.previews_collapsed("q0", None));
+        assert!(settings.previews_collapsed(&format!("q{}", PREVIEW_CHOICES + 4), None));
         // They survive a restart.
         let json = serde_json::to_string(&settings).unwrap();
         let back: Settings = serde_json::from_str(&json).unwrap();
@@ -1237,6 +2725,17 @@ mod tests {
     }
 
     #[test]
+    fn weeks_start_where_the_region_says() {
+        assert_eq!(region_first_day("en_US.UTF-8"), 0);
+        assert_eq!(region_first_day("en-GB"), 1);
+        assert_eq!(region_first_day("de_DE@euro"), 1);
+        assert_eq!(region_first_day("ar-EG"), 6);
+        assert_eq!(region_first_day("zh-Hant-TW"), 0);
+        assert_eq!(region_first_day("C"), 1);
+        assert_eq!(region_first_day(""), 1);
+    }
+
+    #[test]
     fn clock_formats_both_ways() {
         assert_eq!(ClockFormat::TwentyFourHour.format(8 * 60 + 2), "08:02");
         assert_eq!(ClockFormat::TwentyFourHour.format(0), "00:00");
@@ -1266,6 +2765,25 @@ mod tests {
         };
         assert!(!path.exists());
         assert_eq!(std::fs::read(aside).unwrap(), b"{ not json");
+    }
+
+    #[test]
+    fn muted_sites_match_whole_hosts() {
+        let mut settings = Settings::default();
+        settings.mute_previews("Grafana.Example.com", true);
+        assert!(settings.preview_muted("https://grafana.example.com/d/1"));
+        assert!(settings.preview_muted("https://eu.grafana.example.com/"));
+        assert!(!settings.preview_muted("https://notgrafana.example.com/"));
+        assert!(!settings.preview_muted("https://example.com/"));
+        assert!(!settings.preview_muted("mailto:a@grafana.example.com"));
+        assert_eq!(
+            crate::settings::preview_host("https://WWW.Example.com./x").as_deref(),
+            Some("example.com")
+        );
+        settings.mute_previews("example.com", true);
+        assert!(settings.preview_muted("https://www.example.com/"));
+        settings.mute_previews("grafana.example.com", false);
+        assert_eq!(settings.preview_muted_sites, ["example.com"]);
     }
 
     #[test]
