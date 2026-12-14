@@ -257,7 +257,10 @@ impl Global for PopOuts {}
 
 fn pop_outs(cx: &mut App) -> &mut PopOuts {
     if !cx.has_global::<PopOuts>() {
-        let closed = cx.on_window_closed(|cx, _| close_with_main_window(cx));
+        let closed = cx.on_window_closed(|cx, id| {
+            crate::decoded_images::window_closed(id, cx);
+            close_with_main_window(cx);
+        });
         cx.set_global(PopOuts {
             _closed: Some(closed),
             ..PopOuts::default()
@@ -2342,8 +2345,11 @@ impl PopOutView {
 }
 
 impl Render for PopOutView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        crate::decoded_images::frame_drawn();
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Split panes share the main window's frame.
+        if self.host != Host::Split {
+            crate::decoded_images::frame_drawn(window, cx);
+        }
         let theme = UiTheme::read(cx).clone();
         if self.host == Host::Split {
             // The main window's selection root and toasts are around it.

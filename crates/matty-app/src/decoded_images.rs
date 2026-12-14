@@ -36,7 +36,7 @@ use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use gpui_kit::{
-    App, EntityId, Image, ImageCacheError, ImageFormat, ImageSource, RenderImage, Window,
+    App, EntityId, Image, ImageCacheError, ImageFormat, ImageSource, RenderImage, Window, WindowId,
 };
 use image::{AnimationDecoder as _, DynamicImage, Frame, ImageDecoder as _, RgbaImage, imageops};
 use web_time::Instant;
@@ -131,6 +131,7 @@ pub fn source(image: &Arc<Image>, fit: Fit) -> ImageSource {
             loader: ImageSource::Custom(Arc::new(move |window, cx| load(key, window, cx))),
             image: Weak::new(),
             state: State::Idle,
+            window: None,
             touched: Instant::now(),
             waiting: HashSet::new(),
         });
@@ -267,17 +268,24 @@ struct Store {
     /// The system is short of memory: the next pass lets go of every
     /// picture off screen, whatever the budget.
     pressed: bool,
-    /// When a window that shows pictures last drew a frame.
-    drawn: Option<Instant>,
-    /// When the last pass finished.
-    passed: Option<Instant>,
+    /// Start of each window's latest frame, before it lays out images.
+    drawn: HashMap<WindowId, Instant>,
 }
 
-/// A window that shows pictures drew a frame. Until one does, what is on
-/// screen is what the last pass saw, so an idle pass has nothing to learn
-/// and does not redraw every window to find out (#795).
-pub fn frame_drawn() {
-    STORE.with(|store| store.borrow_mut().drawn = Some(Instant::now()));
+/// A new frame can move a picture off screen, so resume checking (#795).
+pub fn frame_drawn(window: &Window, cx: &mut App) {
+    STORE.with(|store| {
+        store
+            .borrow_mut()
+            .drawn
+            .insert(window.window_handle().window_id(), Instant::now());
+    });
+    start_idling(cx);
+}
+
+pub fn window_closed(window: WindowId, cx: &mut App) {
+    STORE.with(|store| store.borrow_mut().drawn.remove(&window));
+    start_idling(cx);
 }
 
 impl Store {
@@ -329,7 +337,8 @@ struct Entry {
     /// The encoded bytes, held by whoever showed the picture.
     image: Weak<Image>,
     state: State,
-    /// When a window last laid the picture out.
+    /// Where and when a window last laid the picture out.
+    window: Option<WindowId>,
     touched: Instant,
     /// The views to redraw when the decode lands.
     waiting: HashSet<EntityId>,
@@ -354,6 +363,7 @@ fn load(
     let start = STORE.with(|store| {
         let mut store = store.borrow_mut();
         let entry = store.entries.get_mut(&key)?;
+        entry.window = Some(window.window_handle().window_id());
         entry.touched = Instant::now();
         match &entry.state {
             State::Ready(image, _) => return Some(Ok(Ok(image.clone()))),
@@ -547,7 +557,6 @@ fn finish_pass(mark: Instant, cx: &mut App) {
         let mut store = store.borrow_mut();
         store.passing = false;
         let now = Instant::now();
-        store.passed = Some(now);
         let dropped = evict(&mut store, mark, now);
         store.pressed = false;
         dropped
@@ -600,51 +609,45 @@ fn evict(store: &mut Store, mark: Instant, now: Instant) -> Vec<Arc<RenderImage>
     dropped
 }
 
-/// Whether a frame was drawn after the last pass finished: only then can a
-/// picture the pass kept have left the screen.
-fn redrawn_since_pass(store: &Store) -> bool {
-    match (store.passed, store.drawn) {
-        (Some(passed), Some(drawn)) => drawn > passed,
-        (Some(_), None) => false,
-        (None, _) => true,
-    }
+/// An image used in its window's latest frame cannot have scrolled away.
+/// A different window may still show a candidate, so only the full pass
+/// can evict it. A closed window has no frame and its images qualify too.
+fn oldest_candidate(store: &Store) -> Option<Instant> {
+    store
+        .entries
+        .values()
+        .filter(|entry| {
+            matches!(entry.state, State::Ready(..))
+                && entry
+                    .window
+                    .and_then(|id| store.drawn.get(&id))
+                    .is_none_or(|frame| entry.touched < *frame)
+        })
+        .map(|entry| entry.touched)
+        .min()
 }
 
-/// Runs a pass every [`IDLE_PASS`] while any picture is kept.
+/// Sleep between checks only while some image could be off screen.
 fn start_idling(cx: &mut App) {
-    let already = STORE.with(|store| std::mem::replace(&mut store.borrow_mut().idling, true));
-    if already {
+    let start = STORE.with(|store| {
+        let mut store = store.borrow_mut();
+        store.kept > 0 && !std::mem::replace(&mut store.idling, true)
+    });
+    if !start {
         return;
     }
     cx.spawn(async move |cx| {
         loop {
             cx.background_executor().timer(IDLE_PASS).await;
-            let go_on = cx.update(|cx| {
-                let (any, due) = STORE.with(|store| {
-                    let store = store.borrow();
-                    let now = Instant::now();
-                    let ready = store
-                        .entries
-                        .values()
-                        .filter(|entry| matches!(entry.state, State::Ready(..)));
-                    let mut any = false;
-                    let mut due = false;
-                    for entry in ready {
-                        any = true;
-                        due |= now.saturating_duration_since(entry.touched) >= IDLE;
-                    }
-                    (any, due && redrawn_since_pass(&store))
-                });
-                if due {
-                    start_pass(cx);
-                }
-                if !any {
-                    STORE.with(|store| store.borrow_mut().idling = false);
-                }
-                any
+            let oldest = STORE.with(|store| {
+                let mut store = store.borrow_mut();
+                let oldest = oldest_candidate(&store);
+                store.idling = oldest.is_some();
+                oldest
             });
-            if !go_on {
-                break;
+            let Some(oldest) = oldest else { break };
+            if oldest.elapsed() >= IDLE {
+                cx.update(start_pass);
             }
         }
     })
@@ -818,6 +821,7 @@ mod tests {
                 loader: ImageSource::Render(Arc::new(RenderImage::new(Vec::new()))),
                 image: Arc::downgrade(image),
                 state: State::Ready(Arc::new(RenderImage::new(Vec::new())), bytes),
+                window: None,
                 touched,
                 waiting: HashSet::new(),
             },
@@ -961,18 +965,21 @@ mod tests {
         assert!(store.entries.is_empty());
     }
 
-    /// #795: with nothing drawn since the last pass, an idle pass would only
-    /// redraw what is already known to be on screen.
     #[test]
-    fn an_idle_pass_waits_for_a_frame() {
+    fn idle_checks_sleep_until_a_picture_leaves_its_window() {
         let mut store = Store::default();
-        assert!(redrawn_since_pass(&store), "no pass yet");
+        let image = png(1, 1);
         let start = Instant::now();
-        store.passed = Some(start);
-        assert!(!redrawn_since_pass(&store), "nothing drawn at all");
-        store.drawn = Some(start - Duration::from_secs(1));
-        assert!(!redrawn_since_pass(&store), "drawn before the pass");
-        store.drawn = Some(start + Duration::from_secs(1));
-        assert!(redrawn_since_pass(&store), "drawn after it");
+        let main = WindowId::from(1);
+        let popout = WindowId::from(2);
+        ready(&mut store, 1, 100, start, &image);
+        store.entries.get_mut(&(1, Fit::Tile)).unwrap().window = Some(main);
+        store.drawn.insert(main, start);
+        store.drawn.insert(popout, start + IDLE);
+        assert_eq!(oldest_candidate(&store), None, "another window redrew");
+        store.drawn.insert(main, start + IDLE);
+        assert_eq!(oldest_candidate(&store), Some(start), "scrolled away");
+        store.drawn.remove(&main);
+        assert_eq!(oldest_candidate(&store), Some(start), "window closed");
     }
 }
