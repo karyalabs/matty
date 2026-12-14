@@ -58,7 +58,8 @@ phones = plain or phones
 print(phones[-1]["udid"] if phones else "")
 print(phones[-1]["name"] if phones else "", file=sys.stderr)
 ')"
-if [[ -z "$device" ]]; then
+# Screenshots must never include apps or accounts from a reused device.
+if [[ "$mode" == screenshot || -z "$device" ]]; then
 	runtime="$(xcrun simctl list runtimes --json | python3 -c '
 import json, sys
 runtimes = [r for r in json.load(sys.stdin)["runtimes"] if r["platform"] == "iOS" and r["isAvailable"]]
@@ -69,6 +70,9 @@ print(runtimes[-1]["identifier"] if runtimes else "")
 		exit 1
 	fi
 	device="$(xcrun simctl create "Matty iPhone" com.apple.CoreSimulator.SimDeviceType.iPhone-16 "$runtime")"
+fi
+if [[ "$mode" == screenshot ]]; then
+	trap 'xcrun simctl delete "$device" || true' EXIT
 fi
 echo "Simulator: $device"
 xcrun simctl bootstatus "$device" -b >/dev/null

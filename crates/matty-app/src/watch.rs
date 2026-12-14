@@ -341,6 +341,7 @@ mod tests {
             active_at: 0,
             last_viewed_at: 0,
             shared: false,
+            purpose: String::new(),
         }
     }
 
@@ -520,6 +521,7 @@ mod tests {
             channel_display_name: "sam".into(),
             sender_name: "@sam".into(),
             team_display_name: String::new(),
+            team_id: String::new(),
             mentioned: false,
             followed: false,
             channel_props: HashMap::new(),

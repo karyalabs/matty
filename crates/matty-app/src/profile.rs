@@ -157,6 +157,30 @@ pub fn ai_mark(tooltip: SharedString, cx: &App) -> gpui_kit::AnyElement {
         .into_any_element()
 }
 
+/// The mark beside a person's name when the user keeps a private note
+/// about them (#1717): hovered, it shows the note. `None` without a
+/// note, and while sharing the screen, which [`crate::user_notes::note`]
+/// already hides.
+pub fn note_mark(user_id: &str, cx: &App) -> Option<gpui_kit::AnyElement> {
+    use crate::ui::tooltip::AnchoredTooltip as _;
+    let note = crate::user_notes::note(user_id, cx).filter(|note| !note.trim().is_empty())?;
+    let theme = UiTheme::read(cx);
+    let tip = t!("profile-note-mark", note = note);
+    Some(
+        div()
+            .id("author.note")
+            .flex_shrink_0()
+            .flex()
+            .child(
+                lucide(LucideIcon::StickyNote)
+                    .size(scaled(theme, metrics::ICON_SMALL))
+                    .text_color(theme.colors.muted_foreground),
+            )
+            .anchored_tooltip(move |_, cx| crate::ui::tooltip::text_tooltip(tip.clone(), cx))
+            .into_any_element(),
+    )
+}
+
 fn tag_chip(label: SharedString, cx: &App) -> gpui_kit::Div {
     let theme = UiTheme::read(cx);
     div()
@@ -176,6 +200,23 @@ pub fn local_time(zone: &str, clock: crate::settings::ClockFormat) -> Option<Str
     let zone = jiff::tz::TimeZone::get(zone).ok()?;
     let now = jiff::Timestamp::now().to_zoned(zone);
     Some(clock.format(now.hour() as u16 * 60 + now.minute() as u16))
+}
+
+/// The clock in `zone` at `at`, when it reads differently from `viewer`'s
+/// then: a message's time "for them" (#1786). `None` for an unknown zone or
+/// one keeping the viewer's time. Their zone today, not where they were.
+pub fn their_clock(
+    zone: &str,
+    viewer: &jiff::tz::TimeZone,
+    at: jiff::Timestamp,
+    clock: crate::settings::ClockFormat,
+) -> Option<String> {
+    let zone = jiff::tz::TimeZone::get(zone).ok()?;
+    if zone.to_offset(at) == viewer.to_offset(at) {
+        return None;
+    }
+    let there = at.to_zoned(zone);
+    Some(clock.format(there.hour() as u16 * 60 + there.minute() as u16))
 }
 
 /// How far `zone`'s clock runs from the viewer's, as Mattermost's profile
@@ -203,6 +244,143 @@ pub fn time_apart(
     } else {
         t!("profile-time-behind", hours = hours)
     })
+}
+
+/// One clock among a channel's members (#1532): minutes since midnight
+/// there, how many share it, and whether it is night there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LocalTime {
+    pub minutes: u16,
+    pub people: usize,
+    pub late: bool,
+}
+
+/// `people`'s clocks at `at`, people grouped by their zone's offset (so
+/// Berlin and Paris are one), most people first. Bots and people with no
+/// zone are left out.
+pub fn local_times(people: &[UserProfile], at: jiff::Timestamp) -> Vec<LocalTime> {
+    let mut by_offset: Vec<(i32, LocalTime)> = Vec::new();
+    for person in people {
+        if person.tag == Some(AuthorTag::Bot) {
+            continue;
+        }
+        let Some(zone) = person
+            .time_zone
+            .as_deref()
+            .and_then(|zone| jiff::tz::TimeZone::get(zone).ok())
+        else {
+            continue;
+        };
+        let offset = zone.to_offset(at).seconds();
+        match by_offset.iter_mut().find(|(seen, _)| *seen == offset) {
+            Some((_, time)) => time.people += 1,
+            None => {
+                let there = at.to_zoned(zone);
+                by_offset.push((
+                    offset,
+                    LocalTime {
+                        minutes: there.hour() as u16 * 60 + there.minute() as u16,
+                        people: 1,
+                        late: crate::channel::late_hour(there.hour()),
+                    },
+                ));
+            }
+        }
+    }
+    by_offset.sort_by(|(a_offset, a), (b_offset, b)| {
+        b.people.cmp(&a.people).then(a_offset.cmp(b_offset))
+    });
+    by_offset.into_iter().map(|(_, time)| time).collect()
+}
+
+/// The hours everyone in `people` is at work (#1803), taking work as
+/// 09:00 to 17:00 on their own clock: the longest stretch, as start and
+/// end minutes on `viewer`'s clock. `None` when they share one clock or
+/// fewer; `Some(None)` when no hour suits them all.
+pub fn shared_work_hours(
+    people: &[UserProfile],
+    at: jiff::Timestamp,
+    viewer: &jiff::tz::TimeZone,
+) -> Option<Option<(u16, u16)>> {
+    let mut offsets: Vec<i32> = Vec::new();
+    for person in people {
+        if person.tag == Some(AuthorTag::Bot) {
+            continue;
+        }
+        let Some(zone) = person
+            .time_zone
+            .as_deref()
+            .and_then(|zone| jiff::tz::TimeZone::get(zone).ok())
+        else {
+            continue;
+        };
+        let offset = zone.to_offset(at).seconds() / 60;
+        if !offsets.contains(&offset) {
+            offsets.push(offset);
+        }
+    }
+    if offsets.len() < 2 {
+        return None;
+    }
+    Some(work_overlap(&offsets, viewer.to_offset(at).seconds() / 60))
+}
+
+/// [`shared_work_hours`] on offsets in minutes, by quarter hours around
+/// the UTC day, so a stretch may run past midnight.
+fn work_overlap(offsets: &[i32], viewer: i32) -> Option<(u16, u16)> {
+    const STEP: i32 = 15;
+    const DAY: i32 = 24 * 60;
+    let at_work = |utc: i32| {
+        offsets.iter().all(|offset| {
+            let local = (utc + offset).rem_euclid(DAY);
+            (9 * 60..17 * 60).contains(&local)
+        })
+    };
+    let slots: Vec<bool> = (0..DAY / STEP).map(|slot| at_work(slot * STEP)).collect();
+    if slots.iter().all(|&on| on) || !slots.iter().any(|&on| on) {
+        return None;
+    }
+    // Start counting after a slot that is off, so a stretch over UTC
+    // midnight stays whole.
+    let count = slots.len();
+    let first_off = slots.iter().position(|&on| !on)?;
+    let (mut best, mut run_start, mut run) = ((0, 0), 0, 0);
+    for step in 1..=count {
+        let slot = (first_off + step) % count;
+        if slots[slot] {
+            if run == 0 {
+                run_start = slot;
+            }
+            run += 1;
+            if run > best.1 {
+                best = (run_start, run);
+            }
+        } else {
+            run = 0;
+        }
+    }
+    let clock = |utc: i32| (utc + viewer).rem_euclid(DAY) as u16;
+    let start = best.0 as i32 * STEP;
+    Some((clock(start), clock(start + best.1 * STEP)))
+}
+
+/// `zone`'s clock at `at` when it differs from `viewer`'s (#1713):
+/// minutes since midnight there, and whether it is night there; `None`
+/// for the viewer's own offset or an unknown zone.
+pub fn clock_elsewhere(
+    zone: &str,
+    viewer: &jiff::tz::TimeZone,
+    at: jiff::Timestamp,
+) -> Option<(u16, bool)> {
+    let zone = jiff::tz::TimeZone::get(zone).ok()?;
+    if zone.to_offset(at) == viewer.to_offset(at) {
+        return None;
+    }
+    let there = at.to_zoned(zone);
+    Some((
+        there.hour() as u16 * 60 + there.minute() as u16,
+        crate::channel::late_hour(there.hour()),
+    ))
 }
 
 /// The zone this device is set to, by its IANA name.
@@ -305,6 +483,9 @@ pub fn last_online(at: i64, now: &jiff::Zoned) -> Option<SharedString> {
 /// A card action: the view that opens the card decides what it does.
 pub type ProfileAction = Box<dyn Fn(&mut Window, &mut App)>;
 
+/// A [`ProfileAction`] the card hands to more than one of its buttons.
+type SharedAction = std::rc::Rc<dyn Fn(&mut Window, &mut App)>;
+
 /// The card's actions, wired by the view that opens it.
 pub struct ProfileActions {
     pub on_message: ProfileAction,
@@ -320,6 +501,99 @@ pub struct ProfileActions {
     /// "Set a status" on the user's own card while they have none, which
     /// callers do by closing the card and dispatching [`SetStatus`].
     pub on_set_status: Option<ProfileAction>,
+    /// Closes the card, before an action the card does itself, such as
+    /// opening the note editor.
+    pub on_close: ProfileAction,
+    /// The channel the card was opened in, which "Find their messages"
+    /// searches (#1528); `None` searches everywhere.
+    pub channel: Option<ChannelOfCard>,
+}
+
+/// Reads, when the card's button is pressed, which channel its view shows.
+pub type ChannelOfCard = Box<dyn Fn(&App) -> Option<SharedString>>;
+
+/// Runs a search for a person's messages in the window that searches:
+/// their username and the channel's id, if any (#1528).
+pub type Find = std::rc::Rc<dyn Fn(SharedString, Option<SharedString>, &mut App)>;
+
+/// How the signed-in window runs "Find their messages"; None while signed
+/// out.
+#[derive(Clone, Default)]
+pub struct FindMessages(pub Option<Find>);
+
+impl gpui_kit::Global for FindMessages {}
+
+/// When the user's direct message with each person last had a message,
+/// by their user id (#1860), from the sidebar; the profile card says it.
+#[derive(Default)]
+pub struct TalkedAt(pub std::collections::HashMap<SharedString, i64>);
+
+impl gpui_kit::Global for TalkedAt {}
+
+impl TalkedAt {
+    /// Keeps the direct messages' last activity from the sidebar's rows.
+    pub fn set(rows: std::collections::HashMap<SharedString, i64>, cx: &mut App) {
+        if cx.try_global::<Self>().is_none_or(|known| known.0 != rows) {
+            cx.set_global(Self(rows));
+        }
+    }
+
+    /// "Last message together: Mon", while not sharing the screen.
+    fn line(user_id: &str, cx: &App) -> Option<SharedString> {
+        if crate::user_notes::sharing(cx) {
+            return None;
+        }
+        let at = *cx.try_global::<Self>()?.0.get(user_id)?;
+        let when = crate::sidebar::short_ago(at, &crate::clock::now())?;
+        Some(t!("profile-talked", when = when.to_string()))
+    }
+}
+
+/// The search for `username`'s messages, in the channel with the URL name
+/// `channel` when there is one.
+pub fn find_query(username: &str, channel: Option<&str>) -> String {
+    match channel {
+        Some(channel) => format!("from:{username} in:{channel}"),
+        None => format!("from:{username}"),
+    }
+}
+
+/// "Find their messages" (#1528): a quiet button that searches for what
+/// the person wrote, in the card's channel when it has one.
+fn find_messages(
+    id: &SharedString,
+    profile: &UserProfile,
+    on_close: Option<ProfileAction>,
+    channel: Option<ChannelOfCard>,
+    cx: &App,
+) -> Option<Button> {
+    if profile.own || profile.username.is_empty() {
+        return None;
+    }
+    let find = cx.try_global::<FindMessages>()?.0.clone()?;
+    let theme = UiTheme::read(cx).clone();
+    let username = profile.username.clone();
+    Some(
+        Button::new(gpui_kit::ElementId::Name(
+            format!("profile.{id}.find").into(),
+        ))
+        .variant(ButtonVariant::Ghost)
+        .size(ButtonSize::Sm)
+        .aria_label(t!("profile-find-messages"))
+        .child(
+            lucide(LucideIcon::Search)
+                .size(scaled(&theme, metrics::ICON))
+                .text_color(theme.colors.foreground),
+        )
+        .child(t!("profile-find-messages"))
+        .on_click(move |_, window, cx| {
+            let channel = channel.as_ref().and_then(|channel| channel(cx));
+            if let Some(on_close) = &on_close {
+                on_close(window, cx);
+            }
+            find(username.clone(), channel, cx)
+        }),
+    )
 }
 
 gpui_kit::actions!(
@@ -357,6 +631,82 @@ fn presence_color(profile: &UserProfile, theme: &UiTheme, palette: &Palette) -> 
         Presence::Dnd => palette.dnd,
         Presence::Offline | Presence::OutOfOffice => theme.colors.muted_foreground,
     }
+}
+
+/// The copy button that last copied, for a moment: it shows a check. A
+/// global rather than view state, as the card is a free function shown in
+/// any window.
+#[derive(Default)]
+struct JustCopied(Option<SharedString>, u64);
+
+impl gpui_kit::Global for JustCopied {}
+
+/// A small button that puts `text` on the clipboard (#1515).
+fn copy_button(
+    id: String,
+    text: String,
+    label: SharedString,
+    cx: &App,
+) -> impl IntoElement + use<> {
+    let theme = UiTheme::read(cx).clone();
+    let id = SharedString::from(id);
+    let copied = cx
+        .try_global::<JustCopied>()
+        .is_some_and(|just| just.0.as_ref() == Some(&id));
+    // Each copy gets a number, so an earlier copy's timer leaves a later
+    // check alone.
+    let tip = if copied {
+        t!("profile-copied")
+    } else {
+        label.clone()
+    };
+    let key = id.clone();
+    style::tipped(
+        SharedString::from(format!("{id}.tip")),
+        tip,
+        Button::new(gpui_kit::ElementId::Name(id))
+            .variant(ButtonVariant::Ghost)
+            .size(ButtonSize::IconSm)
+            .aria_label(label)
+            .on_click(move |_, window, cx| {
+                cx.stop_propagation();
+                cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text.clone()));
+                let copy = cx
+                    .try_global::<JustCopied>()
+                    .map_or(0, |just| just.1)
+                    .wrapping_add(1);
+                cx.set_global(JustCopied(Some(key.clone()), copy));
+                window.refresh();
+                cx.spawn(async move |cx| {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_millis(1500))
+                        .await;
+                    cx.update(|cx| {
+                        if cx
+                            .try_global::<JustCopied>()
+                            .is_some_and(|just| just.1 == copy)
+                        {
+                            cx.set_global(JustCopied(None, copy));
+                            cx.refresh_windows();
+                        }
+                    })
+                })
+                .detach();
+            })
+            .child(
+                lucide(if copied {
+                    LucideIcon::Check
+                } else {
+                    LucideIcon::Copy
+                })
+                .size(scaled(&theme, metrics::ICON_SMALL))
+                .text_color(if copied {
+                    theme.colors.success
+                } else {
+                    theme.colors.muted_foreground
+                }),
+            ),
+    )
 }
 
 /// The avatar with its presence dot, the name, the username and, when
@@ -428,6 +778,14 @@ fn identity(
                         .type_style(style::META, &theme)
                         .text_color(theme.colors.muted_foreground)
                         .child(format!("@{}", profile.username))
+                        .when(!profile.username.is_empty(), |row| {
+                            row.child(copy_button(
+                                format!("profile.{}.copy-username", profile.user_id),
+                                format!("@{}", profile.username),
+                                t!("profile-copy-username"),
+                                cx,
+                            ))
+                        })
                         .children(profile.tag.map(|tag| author_tag(tag, cx)))
                         .children(profile.role.map(|role| tag_chip(role.label(), cx))),
                 )
@@ -575,18 +933,32 @@ fn details(profile: &UserProfile, on_set_status: Option<ProfileAction>, cx: &App
         )
         .children(profile.email.clone().map(|email| {
             let address = email.clone();
+            // The copy button sits beside the link, not in it, so a copy
+            // does not also open the mail app.
             div()
-                .id("profile.email")
-                .role(gpui_kit::Role::Link)
-                .aria_label(t!("profile-email-send", email = email.to_string()))
-                .cursor_pointer()
-                .on_click(move |_, _, cx| cx.open_url(&format!("mailto:{address}")))
-                .child(detail(
-                    lucide(LucideIcon::Mail)
-                        .size(scaled(&theme, metrics::ICON_SMALL))
-                        .text_color(theme.colors.muted_foreground)
-                        .into_any_element(),
+                .flex()
+                .items_center()
+                .gap(theme.space(1.))
+                .child(
+                    div()
+                        .id("profile.email")
+                        .role(gpui_kit::Role::Link)
+                        .aria_label(t!("profile-email-send", email = email.to_string()))
+                        .cursor_pointer()
+                        .on_click(move |_, _, cx| cx.open_url(&format!("mailto:{address}")))
+                        .child(detail(
+                            lucide(LucideIcon::Mail)
+                                .size(scaled(&theme, metrics::ICON_SMALL))
+                                .text_color(theme.colors.muted_foreground)
+                                .into_any_element(),
+                            email.to_string(),
+                        )),
+                )
+                .child(copy_button(
+                    format!("profile.{}.copy-email", profile.user_id),
                     email.to_string(),
+                    t!("profile-copy-email"),
+                    cx,
                 ))
         }))
         .children(
@@ -613,6 +985,20 @@ fn details(profile: &UserProfile, on_set_status: Option<ProfileAction>, cx: &App
                             .text_color(theme.colors.muted_foreground)
                             .into_any_element(),
                         time.to_string(),
+                    )
+                }),
+        )
+        .children(
+            (!profile.own)
+                .then(|| TalkedAt::line(&profile.user_id, cx))
+                .flatten()
+                .map(|line| {
+                    detail(
+                        lucide(LucideIcon::MessagesSquare)
+                            .size(scaled(&theme, metrics::ICON_SMALL))
+                            .text_color(theme.colors.muted_foreground)
+                            .into_any_element(),
+                        line.to_string(),
                     )
                 }),
         )
@@ -704,6 +1090,360 @@ fn buttons(
         )
 }
 
+/// A switch about this person, with its icon and label, as the profile
+/// card's last rows.
+fn profile_switch(
+    id: SharedString,
+    icon: LucideIcon,
+    label: SharedString,
+    checked: bool,
+    on_change: impl Fn(bool, &mut App) + 'static,
+    cx: &App,
+) -> impl IntoElement {
+    let theme = UiTheme::read(cx).clone();
+    div()
+        .flex()
+        .items_center()
+        .gap(theme.space(2.))
+        .child(
+            lucide(icon)
+                .size(scaled(&theme, metrics::ICON))
+                .text_color(theme.colors.muted_foreground),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .type_style(style::META, &theme)
+                .text_color(theme.colors.muted_foreground)
+                .child(label.clone()),
+        )
+        .child(
+            crate::ui::switch::Switch::new(gpui_kit::ElementId::Name(id))
+                .checked(checked)
+                .aria_label(label)
+                .on_change(move |&next, window, cx| {
+                    on_change(next, cx);
+                    window.refresh();
+                }),
+        )
+}
+
+/// "Notify me during Do not disturb" for this person (see
+/// [`crate::dnd_allow`]).
+fn dnd_allow_switch(id: &SharedString, user_id: &SharedString, cx: &App) -> impl IntoElement {
+    let user_id = user_id.clone();
+    profile_switch(
+        format!("profile.{id}.dnd-allow").into(),
+        LucideIcon::BellRing,
+        t!("profile-dnd-allow"),
+        crate::dnd_allow::allowed(&user_id, cx),
+        move |allow, cx| crate::dnd_allow::set(&user_id, allow, cx),
+        cx,
+    )
+}
+
+/// "Notify me about all their messages" for this person (see
+/// [`crate::vip`]).
+fn vip_switch(id: &SharedString, user_id: &SharedString, cx: &App) -> impl IntoElement {
+    let user_id = user_id.clone();
+    profile_switch(
+        format!("profile.{id}.vip").into(),
+        LucideIcon::Star,
+        t!("profile-vip"),
+        crate::vip::is_vip(&user_id, cx),
+        move |vip, cx| {
+            if vip {
+                set_quiet(&user_id, false, cx);
+            }
+            crate::vip::set(&user_id, vip, cx)
+        },
+        cx,
+    )
+}
+
+/// The user's mention lists (#1761), each a chip pressed when `username`
+/// is on it: a click adds or takes them off. `None` without lists.
+fn mention_lists_row(
+    id: &SharedString,
+    username: &SharedString,
+    cx: &App,
+) -> Option<gpui_kit::Div> {
+    let username = username.trim().to_lowercase();
+    if username.is_empty() {
+        return None;
+    }
+    let lists = crate::settings::SettingsStore::try_global(cx)?
+        .read(cx)
+        .get()
+        .mention_lists
+        .clone();
+    if lists.is_empty() {
+        return None;
+    }
+    let theme = UiTheme::read(cx).clone();
+    Some(
+        div()
+            .flex()
+            .flex_col()
+            .gap(theme.space(1.5))
+            .child(
+                div()
+                    .type_style(style::META, &theme)
+                    .text_color(theme.colors.muted_foreground)
+                    .child(t!("profile-mention-lists")),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(theme.space(1.))
+                    .children(lists.into_iter().map(|list| {
+                        let on = list.people.contains(&username);
+                        let full =
+                            !on && list.people.len() >= crate::settings::MENTION_LIST_PEOPLE_MAX;
+                        let (name, username) = (list.name.clone(), username.clone());
+                        crate::ui::toggle::Toggle::new(gpui_kit::ElementId::Name(
+                            format!("profile.{id}.mention-list.{}", list.name).into(),
+                        ))
+                        .variant(crate::ui::toggle::ToggleVariant::Outline)
+                        .size(crate::ui::toggle::ToggleSize::Sm)
+                        .pressed(on)
+                        .disabled(full)
+                        .aria_label(t!("profile-mention-list", name = list.name.clone()))
+                        .on_change(move |_, _, cx| set_in_list(&name, &username, !on, cx))
+                        .child(format!("@{}", list.name))
+                    })),
+            ),
+    )
+}
+
+/// Puts `username` on the mention list called `name`, or takes them off.
+fn set_in_list(name: &str, username: &str, on: bool, cx: &mut App) {
+    let Some(store) = crate::settings::SettingsStore::try_global(cx) else {
+        return;
+    };
+    store.update(cx, |store, cx| {
+        store.update(cx, |settings| {
+            if let Some(list) = settings
+                .mention_lists
+                .iter_mut()
+                .find(|list| list.name == name)
+            {
+                list.people.retain(|person| person != username);
+                if on && list.people.len() < crate::settings::MENTION_LIST_PEOPLE_MAX {
+                    list.people.push(username.to_string());
+                }
+            }
+        })
+    });
+}
+
+/// One choice the user made about one person (#1887): what it is, and
+/// how to take it back.
+pub struct PersonChoice {
+    pub label: SharedString,
+    pub undo: std::rc::Rc<dyn Fn(&mut App)>,
+}
+
+/// The people the user made a choice of their own about (#1887).
+pub fn people_with_own_choices(cx: &App) -> Vec<String> {
+    let mut people: Vec<String> = crate::vip::people(cx);
+    people.extend(crate::dnd_allow::people(cx));
+    people.extend(crate::online_watch::people(cx));
+    people.extend(crate::hidden_users::people(cx));
+    people.extend(crate::user_notes::person_notes(cx).into_keys());
+    if let Some(store) = crate::settings::SettingsStore::try_global(cx) {
+        people.extend(store.read(cx).get().quiet_people.iter().cloned());
+    }
+    people.sort();
+    people.dedup();
+    people
+}
+
+/// What the user chose about `user_id`, in the order the card offers it.
+pub fn person_choices(user_id: &str, cx: &App) -> Vec<PersonChoice> {
+    let id = user_id.to_string();
+    let choice = |label: SharedString, undo: fn(&str, &mut App)| {
+        let id = id.clone();
+        PersonChoice {
+            label,
+            undo: std::rc::Rc::new(move |cx: &mut App| undo(&id, cx)),
+        }
+    };
+    let mut choices = Vec::new();
+    if crate::vip::is_vip(user_id, cx) {
+        choices.push(choice(t!("prefs-people-vip"), |id, cx| {
+            crate::vip::set(id, false, cx)
+        }));
+    }
+    if crate::dnd_allow::allowed(user_id, cx) {
+        choices.push(choice(t!("prefs-people-dnd"), |id, cx| {
+            crate::dnd_allow::set(id, false, cx)
+        }));
+    }
+    if crate::online_watch::watched(user_id, cx) {
+        choices.push(choice(t!("prefs-people-online"), |id, cx| {
+            crate::online_watch::set(id, false, cx)
+        }));
+    }
+    if quiet(user_id, cx) {
+        choices.push(choice(t!("prefs-people-quiet"), |id, cx| {
+            set_quiet(id, false, cx)
+        }));
+    }
+    if crate::hidden_users::people(cx)
+        .iter()
+        .any(|other| other == user_id)
+    {
+        choices.push(choice(t!("prefs-people-hidden"), |id, cx| {
+            crate::hidden_users::set(id, false, cx)
+        }));
+    }
+    if crate::user_notes::person_notes(cx).contains_key(user_id) {
+        choices.push(choice(t!("prefs-people-note"), |id, cx| {
+            crate::user_notes::set(id, "", cx)
+        }));
+    }
+    choices
+}
+
+/// Whether `user_id`'s channel messages don't notify on this computer
+/// (#1740).
+pub fn quiet(user_id: &str, cx: &App) -> bool {
+    crate::settings::SettingsStore::try_global(cx).is_some_and(|store| {
+        store
+            .read(cx)
+            .get()
+            .quiet_people
+            .iter()
+            .any(|id| id == user_id)
+    })
+}
+
+/// Quiets `user_id` in channels, or not. Quieted and VIP exclude each
+/// other, so quieting takes them off the VIP list.
+fn set_quiet(user_id: &str, on: bool, cx: &mut App) {
+    if on && crate::vip::is_vip(user_id, cx) {
+        crate::vip::set(user_id, false, cx);
+    }
+    let Some(store) = crate::settings::SettingsStore::try_global(cx) else {
+        return;
+    };
+    let id = user_id.to_string();
+    store.update(cx, |store, cx| {
+        store.update(cx, |settings| {
+            settings.quiet_people.retain(|other| *other != id);
+            if on {
+                settings.quiet_people.push(id);
+            }
+        })
+    });
+}
+
+/// "Don't notify me for their channel messages" (#1740).
+fn quiet_switch(id: &SharedString, user_id: &SharedString, cx: &App) -> impl IntoElement {
+    let user_id = user_id.clone();
+    profile_switch(
+        format!("profile.{id}.quiet").into(),
+        LucideIcon::BellMinus,
+        t!("profile-quiet"),
+        quiet(&user_id, cx),
+        move |on, cx| set_quiet(&user_id, on, cx),
+        cx,
+    )
+}
+
+/// "Notify me when they're online" for this person (see
+/// [`crate::online_watch`]).
+fn online_watch_switch(id: &SharedString, user_id: &SharedString, cx: &App) -> impl IntoElement {
+    let user_id = user_id.clone();
+    profile_switch(
+        format!("profile.{id}.online-watch").into(),
+        LucideIcon::Eye,
+        t!("profile-online-watch"),
+        crate::online_watch::watched(&user_id, cx),
+        move |watch, cx| crate::online_watch::set(&user_id, watch, cx),
+        cx,
+    )
+}
+
+/// "Hide their messages" for this person (see [`crate::hidden_users`]).
+fn hide_switch(id: &SharedString, user_id: &SharedString, cx: &App) -> impl IntoElement {
+    let user_id = user_id.clone();
+    profile_switch(
+        format!("profile.{id}.hide").into(),
+        LucideIcon::EyeOff,
+        t!("profile-hide"),
+        crate::hidden_users::hidden(&user_id, cx),
+        move |hide, cx| crate::hidden_users::set(&user_id, hide, cx),
+        cx,
+    )
+}
+
+/// The user's private note about this person, or a way to add one (see
+/// [`crate::user_notes`]).
+fn note_row(
+    id: &SharedString,
+    profile: &UserProfile,
+    on_close: ProfileAction,
+    cx: &App,
+) -> impl IntoElement {
+    let theme = UiTheme::read(cx).clone();
+    let note = crate::user_notes::note(&profile.user_id, cx);
+    let user_id = profile.user_id.clone();
+    let name = profile.display_name.clone();
+    let label = if note.is_some() {
+        t!("profile-note-edit")
+    } else {
+        t!("profile-note-add")
+    };
+    let has_note = note.is_some();
+    div()
+        .flex()
+        .when(has_note, |row| row.items_start())
+        .when(!has_note, |row| row.items_center())
+        .gap(theme.space(2.))
+        .child(
+            lucide(LucideIcon::StickyNote)
+                .size(scaled(&theme, metrics::ICON))
+                .text_color(theme.colors.muted_foreground),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(theme.space(0.5))
+                .children(note.map(|note| {
+                    div()
+                        .whitespace_normal()
+                        .line_clamp(8)
+                        .type_style(style::META, &theme)
+                        .text_color(theme.colors.popover_foreground)
+                        .child(note)
+                }))
+                .child(
+                    div().flex().child(
+                        Button::new(gpui_kit::ElementId::Name(
+                            format!("profile.{id}.note").into(),
+                        ))
+                        .variant(ButtonVariant::Link)
+                        .size(ButtonSize::Sm)
+                        .h_auto()
+                        .px_0()
+                        .aria_label(label.clone())
+                        .child(label)
+                        .on_click(move |_, window, cx| {
+                            on_close(window, cx);
+                            crate::user_notes::edit(user_id.clone(), name.clone(), window, cx)
+                        }),
+                    ),
+                ),
+        )
+}
+
 /// The popover body for `profile`.
 pub fn profile_card(
     id: &SharedString,
@@ -718,7 +1458,15 @@ pub fn profile_card(
         on_view,
         on_add_to_channel,
         on_set_status,
+        on_close,
+        channel,
     } = actions;
+    let on_close: SharedAction = on_close.into();
+    let close = || -> ProfileAction {
+        let on_close = on_close.clone();
+        Box::new(move |window, cx| on_close(window, cx))
+    };
+    let find = find_messages(id, profile, Some(close()), channel, cx);
     popover_popup(
         gpui_kit::ElementId::Name(format!("profile.{id}").into()),
         t!(
@@ -739,24 +1487,60 @@ pub fn profile_card(
     .child(details(profile, on_set_status, cx))
     .children(attributes(id, profile, cx))
     .child(buttons(id, profile.own, on_message, on_mention, cx))
-    .when(on_view.is_some() || on_add_to_channel.is_some(), |card| {
-        card.child(
-            div()
-                .flex()
-                .gap(theme.space(2.))
-                .children(on_view.map(|on_view| {
-                    Button::new(gpui_kit::ElementId::Name(
-                        format!("profile.{id}.view").into(),
-                    ))
-                    .variant(ButtonVariant::Ghost)
-                    .size(ButtonSize::Sm)
-                    .aria_label(t!("profile-view"))
-                    .child(t!("profile-view"))
-                    .on_click(move |_, window, cx| on_view(window, cx))
-                }))
-                .children(on_add_to_channel.map(|on_add| add_to_channel(id, on_add, cx))),
-        )
+    .when(
+        !profile.own && !profile.user_id.is_empty() && crate::user_notes::editable(cx),
+        |card| card.child(note_row(id, profile, close(), cx)),
+    )
+    .when(
+        !profile.own && !profile.user_id.is_empty() && crate::vip::editable(cx),
+        |card| card.child(vip_switch(id, &profile.user_id, cx)),
+    )
+    .when(!profile.own && !profile.user_id.is_empty(), |card| {
+        card.child(quiet_switch(id, &profile.user_id, cx))
     })
+    .when(
+        !profile.own && !profile.user_id.is_empty() && crate::dnd_allow::editable(cx),
+        |card| card.child(dnd_allow_switch(id, &profile.user_id, cx)),
+    )
+    // Asked of someone not online now, or still waiting for them.
+    .when(
+        !profile.own
+            && !profile.user_id.is_empty()
+            && crate::online_watch::editable(cx)
+            && (profile.presence != Presence::Online
+                || crate::online_watch::watched(&profile.user_id, cx)),
+        |card| card.child(online_watch_switch(id, &profile.user_id, cx)),
+    )
+    .when(
+        !profile.own && !profile.user_id.is_empty() && crate::hidden_users::editable(cx),
+        |card| card.child(hide_switch(id, &profile.user_id, cx)),
+    )
+    .when(!profile.own, |card| {
+        card.children(mention_lists_row(id, &profile.username, cx))
+    })
+    .when(
+        on_view.is_some() || on_add_to_channel.is_some() || find.is_some(),
+        |card| {
+            card.child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(theme.space(2.))
+                    .children(on_view.map(|on_view| {
+                        Button::new(gpui_kit::ElementId::Name(
+                            format!("profile.{id}.view").into(),
+                        ))
+                        .variant(ButtonVariant::Ghost)
+                        .size(ButtonSize::Sm)
+                        .aria_label(t!("profile-view"))
+                        .child(t!("profile-view"))
+                        .on_click(move |_, window, cx| on_view(window, cx))
+                    }))
+                    .children(on_add_to_channel.map(|on_add| add_to_channel(id, on_add, cx)))
+                    .children(find),
+            )
+        },
+    )
 }
 
 /// The custom profile attributes an admin defined, each its label over its
@@ -866,9 +1650,16 @@ pub fn profile_pane(
             cx,
         ))
         .child(buttons(&id, profile.own, on_message, on_mention, cx))
-        .children(
-            on_add_to_channel.map(|on_add| div().flex().child(add_to_channel(&id, on_add, cx))),
-        )
+        .when(on_add_to_channel.is_some() || !profile.own, |pane| {
+            pane.child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(theme.space(2.))
+                    .children(on_add_to_channel.map(|on_add| add_to_channel(&id, on_add, cx)))
+                    .children(find_messages(&id, profile, None, None, cx)),
+            )
+        })
         .child(details(
             profile,
             Some(Box::new(|window, cx| {
@@ -904,6 +1695,91 @@ pub fn profile_pane(
 mod tests {
     use super::*;
     use std::collections::HashMap;
+
+    #[test]
+    fn a_members_clock_shows_only_where_it_differs() {
+        let at: jiff::Timestamp = "2026-12-10T04:00:00Z".parse().unwrap_or_default();
+        let utc = jiff::tz::TimeZone::UTC;
+        assert_eq!(clock_elsewhere("Etc/UTC", &utc, at), None);
+        // 09:30 in Kolkata, a working hour.
+        assert_eq!(
+            clock_elsewhere("Asia/Kolkata", &utc, at),
+            Some((9 * 60 + 30, false))
+        );
+        // 20:00 the evening before in Los Angeles.
+        assert_eq!(
+            clock_elsewhere("America/Los_Angeles", &utc, at).map(|(minutes, _)| minutes),
+            Some(20 * 60)
+        );
+        assert_eq!(clock_elsewhere("Nowhere/Atlantis", &utc, at), None);
+    }
+
+    #[test]
+    fn work_hours_overlap_on_the_viewers_clock() {
+        // Berlin (+60) and Kolkata (+330): 09:00 to 12:30 in Berlin.
+        assert_eq!(work_overlap(&[60, 330], 60), Some((9 * 60, 12 * 60 + 30)));
+        // The same on a UTC clock.
+        assert_eq!(work_overlap(&[60, 330], 0), Some((8 * 60, 11 * 60 + 30)));
+        // New York (-300) and Tokyo (+540) never share a working hour.
+        assert_eq!(work_overlap(&[-300, 540], 0), None);
+        // Los Angeles (-480) and Sydney (+660): 14:00 to 17:00 in LA,
+        // across UTC midnight.
+        assert_eq!(work_overlap(&[-480, 660], -480), Some((14 * 60, 17 * 60)));
+    }
+
+    #[test]
+    fn local_times_group_people_by_clock() {
+        let person = |zone: Option<&str>, tag| UserProfile {
+            attributes: None,
+            user_id: "u".into(),
+            username: "u".into(),
+            display_name: "u".into(),
+            position: None,
+            presence: crate::sidebar::Presence::Offline,
+            status: None,
+            time_zone: zone.map(Into::into),
+            tag,
+            email: None,
+            last_active: None,
+            full_name: None,
+            role: None,
+            own: false,
+        };
+        let people = [
+            person(Some("Europe/Berlin"), None),
+            person(Some("Europe/Paris"), None),
+            person(Some("Asia/Kolkata"), None),
+            person(Some("Asia/Kolkata"), Some(AuthorTag::Bot)),
+            person(None, None),
+        ];
+        // 12:00 UTC on a winter day: 13:00 in Berlin and Paris, 17:30 in
+        // Kolkata.
+        let at: jiff::Timestamp = "2026-12-09T12:00:00Z".parse().unwrap_or_default();
+        assert_eq!(
+            local_times(&people, at),
+            vec![
+                LocalTime {
+                    minutes: 13 * 60,
+                    people: 2,
+                    late: false
+                },
+                LocalTime {
+                    minutes: 17 * 60 + 30,
+                    people: 1,
+                    late: false
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn finding_messages_names_the_person_and_channel() {
+        assert_eq!(
+            find_query("ada", Some("town-square")),
+            "from:ada in:town-square"
+        );
+        assert_eq!(find_query("ada", None), "from:ada");
+    }
 
     #[test]
     fn bots_guests_and_remote_people_are_tagged() {
@@ -998,6 +1874,26 @@ mod tests {
         assert_eq!(
             label(400 * 24 * 60).as_deref(),
             Some("Last online October 19, 2025")
+        );
+    }
+
+    #[test]
+    fn their_clock_shows_only_a_different_time() {
+        use crate::settings::ClockFormat;
+        let at: jiff::Timestamp = "2026-07-01T09:05:00Z".parse().unwrap();
+        let viewer = jiff::tz::TimeZone::get("Europe/London").unwrap();
+        assert_eq!(
+            their_clock("America/New_York", &viewer, at, ClockFormat::TwentyFourHour).as_deref(),
+            Some("05:05")
+        );
+        // Lisbon keeps London's summer time.
+        assert_eq!(
+            their_clock("Europe/Lisbon", &viewer, at, ClockFormat::TwentyFourHour),
+            None
+        );
+        assert_eq!(
+            their_clock("Nowhere/Else", &viewer, at, ClockFormat::TwentyFourHour),
+            None
         );
     }
 

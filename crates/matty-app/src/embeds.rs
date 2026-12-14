@@ -455,7 +455,12 @@ pub fn link_card(url: &str, graph: &matty_api::models::OpenGraph) -> LinkCard {
 /// punctuation that closes a sentence or wraps the link.
 pub fn first_link(text: &str) -> Option<String> {
     text.split_whitespace().find_map(|word| {
-        let word = word.trim_start_matches(['(', '<', '"', '\'', '[']);
+        // A titled link, `[title](https://…)`, previews its address.
+        let word = [word.find("http://"), word.find("https://")]
+            .into_iter()
+            .flatten()
+            .min()
+            .map_or(word, |at| &word[at..]);
         let link = word.trim_end_matches(['.', ',', ';', ':', '!', '?', ')', '>', '"', '\'', ']']);
         let host = link
             .strip_prefix("https://")
@@ -497,6 +502,27 @@ pub type Interactive<'a> = (
 /// The cards under the post `id`. `collapsed` hides their images, as the
 /// web app's per-post preview toggle does; `on_toggle` flips it.
 /// `on_image` opens a linked image in the lightbox (#152).
+/// Whether the user stopped previews from `embed`'s site (#1522): a
+/// link card or a linked image; quoted posts and attachments always show.
+pub fn preview_muted(embed: &Embed, cx: &gpui_kit::App) -> bool {
+    let url = match embed {
+        Embed::Link(link) => &link.url,
+        Embed::Image(image) => &image.url,
+        Embed::Attachment(_) | Embed::Permalink(_) => return false,
+    };
+    crate::settings::SettingsStore::try_global(cx)
+        .is_some_and(|store| store.read(cx).get().preview_muted(url))
+}
+
+/// `post`'s embeds the user still wants to see.
+pub fn shown_embeds(embeds: &[Embed], cx: &gpui_kit::App) -> Vec<Embed> {
+    embeds
+        .iter()
+        .filter(|embed| !preview_muted(embed, cx))
+        .cloned()
+        .collect()
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn post_embeds(
     id: &str,
@@ -949,6 +975,11 @@ mod tests {
         );
         assert_eq!(first_link("no link, https:// alone, or ftp://a.b"), None);
         assert_eq!(first_link("https://localhost"), None);
+        assert_eq!(
+            first_link("at [Plan](https://example.com/plan) now").as_deref(),
+            Some("https://example.com/plan"),
+            "a titled link"
+        );
     }
 
     #[test]

@@ -672,7 +672,7 @@ pub fn error_line(id: &'static str, error: Option<&SharedString>, cx: &App) -> O
             .type_style(style::META, &theme)
             .text_color(theme.colors.destructive)
             .child(
-                lucide(LucideIcon::CircleAlert)
+                lucide(LucideIcon::CircleExclamationPoint)
                     .size(theme.space(3.5))
                     .flex_shrink_0()
                     .text_color(theme.colors.destructive),

@@ -33,6 +33,8 @@ struct Store {
     asked: HashSet<String>,
     /// "Load remote images: Ask": only a click fetches.
     ask_first: bool,
+    /// Sites loaded even so (#1774).
+    trusted: Vec<String>,
     fetch: Option<Fetch>,
 }
 
@@ -55,13 +57,13 @@ impl RemoteImages {
     /// image is neither here nor asked for.
     pub fn waiting(&self, url: &str) -> bool {
         let store = self.0.borrow();
-        store.ask_first && !store.images.contains_key(url) && !store.asked.contains(url)
+        store.asks_for(url) && !store.images.contains_key(url) && !store.asked.contains(url)
     }
 
     /// A view shows `url`: fetch it unless it is here, already asked for,
     /// or waiting for a click.
     pub fn want(&self, url: &str) {
-        if !self.0.borrow().ask_first {
+        if !self.0.borrow().asks_for(url) {
             self.fetch(url);
         }
     }
@@ -99,12 +101,33 @@ impl RemoteImages {
         self.0.borrow_mut().images.insert(url.to_owned(), image);
     }
 
+    /// The sites loaded under Ask (#1774). Returns whether they changed.
+    pub fn set_trusted(&self, sites: &[String]) -> bool {
+        let mut store = self.0.borrow_mut();
+        let changed = store.trusted != sites;
+        store.trusted = sites.to_vec();
+        changed
+    }
+
     /// Follows the Preferences setting. Returns whether it changed.
     pub fn set_ask_first(&self, ask_first: bool) -> bool {
         let mut store = self.0.borrow_mut();
         let changed = store.ask_first != ask_first;
         store.ask_first = ask_first;
         changed
+    }
+}
+
+impl Store {
+    /// Whether `url` waits for a click: Ask is on and its site is not
+    /// one the person always loads.
+    fn asks_for(&self, url: &str) -> bool {
+        self.ask_first
+            && !crate::settings::preview_host(url).is_some_and(|host| {
+                self.trusted
+                    .iter()
+                    .any(|site| crate::settings::on_site(&host, site))
+            })
     }
 }
 
@@ -215,6 +238,17 @@ mod tests {
         assert!(!images.waiting(url), "loading, so no placeholder");
         images.landed(url, png());
         assert!(!images.waiting(url));
+    }
+
+    #[test]
+    fn trusted_sites_load_under_ask() {
+        let (images, sent) = store(true);
+        assert!(images.set_trusted(&["example.com".to_owned()]));
+        assert!(!images.waiting("https://cdn.example.com/x.png"));
+        images.want("https://cdn.example.com/x.png");
+        images.want("https://notexample.com/y.png");
+        assert_eq!(*sent.borrow(), ["https://cdn.example.com/x.png"]);
+        assert!(images.waiting("https://notexample.com/y.png"));
     }
 
     #[test]

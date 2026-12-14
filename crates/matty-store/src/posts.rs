@@ -186,6 +186,27 @@ pub fn replace_pending(conn: &Connection, pending_post_id: &str, post: &Post) ->
     insert_posts(conn, &[post])
 }
 
+/// Marks a deleted root's cached replies deleted too, as the server deletes
+/// them with it.
+pub fn mark_replies_deleted(conn: &Connection, root_id: &str, delete_at: i64) -> Result<()> {
+    conn.execute(
+        "DELETE FROM reactions WHERE post_id IN
+         (SELECT id FROM posts WHERE root_id = ?1 AND delete_at = 0)",
+        [root_id],
+    )?;
+    conn.execute(
+        "DELETE FROM files WHERE post_id IN
+         (SELECT id FROM posts WHERE root_id = ?1 AND delete_at = 0)",
+        [root_id],
+    )?;
+    conn.execute(
+        "UPDATE posts SET delete_at = ?2, message = '', props = '{}', metadata = '{}'
+         WHERE root_id = ?1 AND delete_at = 0",
+        params![root_id, delete_at.max(1)],
+    )?;
+    Ok(())
+}
+
 /// Marks a post deleted (`post_deleted`), clearing its text, reactions and
 /// files. It stays so a `since` catch-up does not bring it back.
 pub fn mark_deleted(conn: &Connection, post_id: &str, delete_at: i64) -> Result<()> {
@@ -199,6 +220,12 @@ pub fn mark_deleted(conn: &Connection, post_id: &str, delete_at: i64) -> Result<
     conn.execute(
         "UPDATE posts SET delete_at = ?2, message = '', props = '{}', metadata = '{}'
          WHERE id = ?1",
+        params![post_id, delete_at.max(1)],
+    )?;
+    // Thread IDs are root post IDs. The list and team badges both filter
+    // on the thread's own deletion time, even after its post was evicted.
+    conn.execute(
+        "UPDATE threads SET delete_at = ?2 WHERE id = ?1 AND delete_at = 0",
         params![post_id, delete_at.max(1)],
     )?;
     conn.execute("DELETE FROM reactions WHERE post_id = ?1", [post_id])?;
@@ -535,20 +562,21 @@ fn mentions(text: &str, term: &str) -> bool {
 }
 
 /// Records a reaction (`reaction_added`); repeating it changes nothing.
-/// Ignored when the post is not cached.
-pub fn add_reaction(conn: &Connection, reaction: &Reaction) -> Result<()> {
-    conn.prepare_cached(
-        "INSERT INTO reactions (post_id, user_id, emoji_name, create_at)
+/// Ignored when the post is not cached. True when it was new.
+pub fn add_reaction(conn: &Connection, reaction: &Reaction) -> Result<bool> {
+    let added = conn
+        .prepare_cached(
+            "INSERT INTO reactions (post_id, user_id, emoji_name, create_at)
          SELECT ?1, ?2, ?3, ?4 WHERE EXISTS (SELECT 1 FROM posts WHERE id = ?1)
          ON CONFLICT (post_id, user_id, emoji_name) DO NOTHING",
-    )?
-    .execute(params![
-        reaction.post_id,
-        reaction.user_id,
-        reaction.emoji_name,
-        reaction.create_at
-    ])?;
-    Ok(())
+        )?
+        .execute(params![
+            reaction.post_id,
+            reaction.user_id,
+            reaction.emoji_name,
+            reaction.create_at
+        ])?;
+    Ok(added == 1)
 }
 
 /// Adds or removes an acknowledgement in the post's stored metadata
@@ -802,13 +830,17 @@ pub fn upsert_threads(conn: &Connection, team_id: &str, threads: &[UserThread]) 
         if !thread.post.id.is_empty() {
             // The threads API sends its roots without metadata: a cached
             // root keeps its files, reactions and previews.
-            let root = match post(conn, &thread.post.id)? {
+            let mut root = match post(conn, &thread.post.id)? {
                 Some(cached) if thread.post.metadata == PostMetadata::default() => Post {
                     metadata: cached.metadata,
                     ..thread.post.clone()
                 },
                 _ => thread.post.clone(),
             };
+            // Its root comes with no reply count (`thread_updated` after the
+            // user's own reply, or a Threads page); the thread's own count
+            // keeps the channel's "N replies" footer.
+            root.reply_count = root.reply_count.max(thread.reply_count);
             insert_posts(conn, std::slice::from_ref(&root))?;
         }
     }

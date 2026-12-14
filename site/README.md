@@ -10,9 +10,15 @@ old address, `matty.karyalabs.dev`, redirects every path to the same one under
 | Path | What |
 | --- | --- |
 | `public/` | The pages, styles, script and fonts. `{{NAME}}` placeholders are filled by the build. |
-| `build.mjs` | Writes `dist/`: copies `public/` into `dist/matty/`, fills in the newest release, and fetches the screenshots. |
+| `build.mjs` | Writes `dist/`: copies `public/` into `dist/matty/`, renders the guide, fills in the newest release, and fetches the screenshots. |
+| `guide/` | The user guide, one Markdown page per area, served at `/matty/guide/<page>/`. `guide.mjs` renders it; its Markdown subset is in that file's header, and the build fails on anything outside it or a link to a guide page that doesn't exist. Update the guide in the same pull request as a change people would look up. |
 | `worker.js` | Answers what no file matches: `/matty/download/<kind>`, `/matty/api/downloads`, the 404 page and the old host's redirect, plus the download counter. |
 | `wrangler.jsonc` | The Worker and its routes. |
+
+Each guide needs a short navigation `title`, a standalone `pageTitle`, a
+`description` and an `order`. The build uses the same paths for navigation,
+canonical links and `/matty/sitemap.xml`. The sitemap lists the landing page
+and all guides. The hub references it from the main sitemap index.
 
 Every link in `public/` is absolute under `/matty/`.
 
@@ -23,12 +29,17 @@ Every link in `public/` is absolute under `/matty/`.
 `linux-tar`, `checksums`). The build writes the addresses into
 `release.json`, so the Worker never calls GitHub at request time.
 
-Each GET of `/matty/download/<kind>` adds one to a row in the `DownloadCounter`
+By default each GET of `/matty/download/<kind>` adds one to a row in the `DownloadCounter`
 Durable Object (SQLite): day, kind, version, and whether the User-Agent
 looked automated. Nothing else about the request is read or stored.
 `/matty/api/downloads` returns the rows, and `/matty/stats` shows them next to GitHub's
 per-file counters. GitHub's counters alone overstate real use: every file of
 every release gets about one automated download soon after publishing.
+
+Open /matty/#exclude-me to skip the site counter on this browser. This sets
+one local preference and adds `?count=0` to download links. Open /matty/#include-me
+to reset it. Storage-disabled browsers honor the fragment on the current page.
+GitHub and Cloudflare keep their own counts.
 
 The site has no cookies, no analytics and no third-party requests (`/matty/stats`
 also reads the public GitHub releases API from the browser).

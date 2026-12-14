@@ -8,7 +8,8 @@
 
 use gpui_icons::{LucideIcon, lucide};
 use gpui_kit::{
-    AnyElement, App, IntoElement, ParentElement as _, SharedString, Styled as _, Window, div, px,
+    AnyElement, App, Div, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
+    Styled as _, Window, div, px,
 };
 
 use crate::actions::{self, HistoryBack, HistoryForward, ToggleSidebar};
@@ -16,15 +17,20 @@ use crate::style::{self, metrics, scaled};
 use crate::ui::{
     button::{Button, ButtonSize, ButtonVariant},
     theme::UiTheme,
-    title_bar::{WindowControls, draws_window_controls, traffic_light_inset, window_drag_area},
+    title_bar::{WindowControls, draws_window_controls, window_drag_area},
 };
 
 /// A pane header's part in the window's chrome.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PaneChrome {
-    /// The header starts the window's top row: Toggle sidebar, Back and
-    /// Forward lead it.
+    /// The first content pane hosts navigation when the sidebar is hidden.
     pub leading: bool,
+    /// Put navigation above the title when the two cannot share a row.
+    pub stacked: bool,
+    pub navigation_width: u16,
+    /// Space for macOS controls only when navigation shares their row.
+    pub navigation_inset: gpui_kit::Pixels,
+    pub folded_split: bool,
     /// History has somewhere to go back or forward to.
     pub back: bool,
     pub forward: bool,
@@ -44,6 +50,8 @@ pub struct PaneChrome {
     /// and Saved buttons that end a leading header and of the channel
     /// header's Pinned and Info buttons.
     pub panel: Option<Panel>,
+    /// This header owns the window's Mentions and Saved buttons.
+    pub destinations: bool,
 }
 
 /// A panel the leading header's buttons open beside a place
@@ -73,54 +81,47 @@ gpui_kit::actions!(
     ]
 );
 
-/// Toggle sidebar, Back and Forward, for a header that starts the top row.
-pub fn leading(chrome: PaneChrome, window: &Window, cx: &App) -> Option<AnyElement> {
-    use gpui_kit::prelude::FluentBuilder as _;
-    if !chrome.leading {
-        return None;
-    }
+/// Exactly one navigation group, anchored to the window even when the
+/// sidebar floats. Both hosts use the same inset and button geometry.
+pub(crate) fn navigation(chrome: PaneChrome, cx: &App) -> Div {
     let theme = UiTheme::read(cx);
-    let inset = if chrome.sidebar_hidden {
-        // The traffic lights sit over the header's left end.
-        (traffic_light_inset(window) - theme.space(2.)).max(px(0.))
+    // Keep the gap draggable, including on Windows where the controls
+    // themselves must occlude the caption hitbox.
+    let history = exclude_from_drag(div())
+        .flex()
+        .items_center()
+        .gap(px(2.))
+        .child(nav_button(
+            "chrome.back",
+            "Back",
+            LucideIcon::ChevronLeft,
+            Box::new(HistoryBack),
+            chrome.back,
+            chrome.sidebar_hidden,
+            cx,
+        ))
+        .child(nav_button(
+            "chrome.forward",
+            "Forward",
+            LucideIcon::ChevronRight,
+            Box::new(HistoryForward),
+            chrome.forward,
+            chrome.sidebar_hidden,
+            cx,
+        ));
+    let row = if chrome.sidebar_hidden {
+        div().w(px(f32::from(chrome.navigation_width))).max_w_full()
     } else {
-        px(0.)
+        div().w_full()
     };
-    Some(
-        div()
-            .flex()
-            .flex_shrink_0()
-            .items_center()
-            .gap(px(2.))
-            .pl(inset)
-            // Docked, the sidebar's own header carries the toggle, so the
-            // button that pins a peeked sidebar stays under the pointer.
-            .when(chrome.sidebar_hidden, |group| {
-                group.child(toggle(chrome, cx))
-            })
-            // A phone header has no room for history buttons, and no
-            // pointer or keyboard that goes back and forward.
-            .when(!gpui_kit::is_mobile(), |group| {
-                group
-                    .child(nav_button(
-                        "chrome.back",
-                        "Back",
-                        LucideIcon::ChevronLeft,
-                        Box::new(HistoryBack),
-                        chrome.back,
-                        cx,
-                    ))
-                    .child(nav_button(
-                        "chrome.forward",
-                        "Forward",
-                        LucideIcon::ChevronRight,
-                        Box::new(HistoryForward),
-                        chrome.forward,
-                        cx,
-                    ))
-            })
-            .into_any_element(),
-    )
+    row.flex()
+        .flex_shrink_0()
+        .items_center()
+        .justify_between()
+        .pl(chrome.navigation_inset.max(theme.space(2.)))
+        .pr(theme.space(2.))
+        .child(exclude_from_drag(div()).flex().child(toggle(chrome, cx)))
+        .children((!gpui_kit::is_mobile()).then_some(history))
 }
 
 /// Recent mentions and Saved messages, for a header that starts the top
@@ -128,7 +129,7 @@ pub fn leading(chrome: PaneChrome, window: &Window, cx: &App) -> Option<AnyEleme
 /// while it is open; pressed, a click closes the right pane (spec §3).
 pub fn panels(chrome: PaneChrome, separated: bool, cx: &App) -> Option<AnyElement> {
     use gpui_kit::prelude::FluentBuilder as _;
-    if !chrome.leading {
+    if !chrome.destinations {
         return None;
     }
     let theme = UiTheme::read(cx);
@@ -407,6 +408,19 @@ pub fn has_controls(chrome: PaneChrome, window: &Window) -> bool {
     chrome.controls && draws_window_controls(window)
 }
 
+/// Keeps a group of controls out of its parent's native drag hitbox.
+///
+/// On Windows GPUI checks the parent's caption hitbox before the child's
+/// window-control hitbox. Occluding the caption behind the controls lets
+/// native caption buttons and ordinary client clicks reach their targets.
+pub(crate) fn exclude_from_drag(group: Div) -> Div {
+    if cfg!(windows) {
+        group.occlude()
+    } else {
+        group
+    }
+}
+
 /// Makes a header drag the window when it is in the main window.
 pub fn drag<E>(
     id: impl Into<gpui_kit::ElementId>,
@@ -423,12 +437,6 @@ where
     } else {
         header
     }
-}
-
-/// Toggle sidebar for the docked sidebar's own header, at the spot where
-/// the hidden sidebar's toggle leads the pane header.
-pub fn docked_toggle(cx: &App) -> impl IntoElement {
-    toggle(PaneChrome::default(), cx)
 }
 
 /// Toggle sidebar; while the sidebar is hidden it carries what waits there
@@ -492,6 +500,7 @@ fn toggle(chrome: PaneChrome, cx: &App) -> impl IntoElement {
             LucideIcon::PanelLeft,
             Box::new(ToggleSidebar),
             true,
+            hidden,
             cx,
         ))
         .children(mark)
@@ -505,11 +514,16 @@ fn nav_button(
     glyph: LucideIcon,
     action: Box<dyn gpui_kit::Action>,
     enabled: bool,
+    on_page: bool,
     cx: &App,
 ) -> impl IntoElement {
     let theme = UiTheme::read(cx);
     let button = Button::new(id)
-        .variant(ButtonVariant::Ghost)
+        .variant(if on_page {
+            ButtonVariant::Ghost
+        } else {
+            ButtonVariant::Sidebar
+        })
         .size(ButtonSize::IconSm)
         .w(scaled(theme, 28.))
         .h(scaled(theme, 28.))
@@ -519,7 +533,11 @@ fn nav_button(
         .child(
             lucide(glyph)
                 .size(scaled(theme, metrics::ICON))
-                .text_color(theme.colors.muted_foreground),
+                .text_color(if on_page {
+                    theme.colors.muted_foreground
+                } else {
+                    theme.colors.sidebar_muted_foreground()
+                }),
         );
     style::tipped(
         SharedString::from(format!("{id}.tooltip")),
@@ -539,6 +557,34 @@ pub fn frame(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
+    frame_inner(id, chrome, header.into_any_element(), false, window, cx)
+}
+
+pub(crate) fn conversation_frame(
+    chrome: PaneChrome,
+    header: impl IntoElement,
+    compact: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    frame_inner(
+        "channel.header",
+        chrome,
+        header.into_any_element(),
+        compact,
+        window,
+        cx,
+    )
+}
+
+fn frame_inner(
+    id: &'static str,
+    chrome: PaneChrome,
+    header: AnyElement,
+    compact: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
     let theme = UiTheme::read(cx).clone();
     let edge = |part: gpui_kit::Div| {
         part.flex_shrink_0()
@@ -548,40 +594,53 @@ pub fn frame(
             .border_b(style::hairline())
             .border_color(theme.colors.border)
     };
-    let leading = leading(chrome, window, cx).map(|group| {
-        edge(div())
-            .pl(theme.space(2.))
-            .child(group)
-            .into_any_element()
+    let stacked = !compact && chrome.leading && chrome.sidebar_hidden && chrome.stacked;
+    let leading = (chrome.leading && chrome.sidebar_hidden).then(|| {
+        edge(div()).flex_shrink(1.).min_w_0().child(if compact {
+            exclude_from_drag(div())
+                .flex()
+                .pl(chrome.navigation_inset.max(theme.space(2.)))
+                .child(toggle(chrome, cx))
+        } else {
+            navigation(chrome, cx)
+        })
     });
-    // The channel header's own buttons come first; a hairline parts them.
-    // The Threads list header is too narrow for them, and leaving Threads
-    // is what a panel does anyway; their shortcuts still work there. The
-    // right pane leads the row only while expanded, and with them at its
-    // end Collapse would not be where Expand was clicked.
-    let panels = (id != "threads.header" && id != "pane.header")
-        .then(|| panels(chrome, id == "channel.header", cx))
-        .flatten()
-        .map(|group| edge(div()).child(group));
-    let trailing = trailing(chrome, window).map(|controls| edge(div()).child(controls));
-    if leading.is_none() && panels.is_none() && trailing.is_none() && !chrome.drag {
-        return header.into_any_element();
+    // Keep the destinations at the window edge, outside Expand and Close.
+    let panels = if compact {
+        chrome.destinations.then(|| downloads(cx)).flatten()
+    } else {
+        panels(chrome, matches!(id, "channel.header" | "pane.header"), cx)
     }
+    .map(|group| edge(exclude_from_drag(div())).child(group));
+    let trailing =
+        trailing(chrome, window).map(|controls| edge(exclude_from_drag(div())).child(controls));
+    if leading.is_none() && panels.is_none() && trailing.is_none() && !chrome.drag {
+        return header;
+    }
+    let mut title = Some(header);
+    let middle = if stacked {
+        edge(div()).flex_1()
+    } else {
+        div().flex_1().min_w_0().children(title.take())
+    };
     let row = gpui_kit::InteractiveElement::id(div(), id)
         .flex()
         .flex_shrink_0()
         .w_full()
         .min_w_0()
         .children(leading)
-        .child(div().flex_1().min_w_0().child(header))
+        .child(middle)
         .children(panels)
         .children(trailing);
-    drag(
+    let row = drag(
         gpui_kit::ElementId::Name(format!("{id}.drag").into()),
         row,
         chrome,
         window,
         cx,
-    )
-    .into_any_element()
+    );
+    match title {
+        Some(title) => div().flex_none().child(row).child(title).into_any_element(),
+        None => row.into_any_element(),
+    }
 }

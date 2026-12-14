@@ -19,8 +19,57 @@ popout-pinned-in = Pinned messages in { $place }
 popout-search = Search results for “{ $query }”
 
 notice-link-copied = Link copied
+notice-links-copied = Links copied
+notice-search-saved = Saved { $count ->
+    [one] 1 result
+   *[other] { $count } results
+} as { $file }.
+notice-search-save-failed = Could not save the results. Try another folder.
+notice-checklist-copied = Checklist copied
+notice-id-copied = Channel ID copied
+notice-saved-due = { $count ->
+    [one] 1 saved message is due today
+   *[other] { $count } saved messages are due today
+}
+notice-saved-due-show = Show
+notice-search-category-cut = { $count ->
+    [one] Searching the first 20 channels; 1 more is left out.
+   *[other] Searching the first 20 channels; { $count } more are left out.
+}
+notice-channel-list-copied = { $count ->
+    [one] 1 channel copied as a list
+   *[other] { $count } channels copied as a list
+}
+notice-no-own-message = You haven't posted in this channel
+notice-no-own-message-loaded = None of your messages are loaded here yet. Scroll up to load older ones.
+notice-no-new-messages = No new messages line in this channel
+notice-no-own-reply = You haven't posted in this thread
+notice-no-new-replies = No new messages line in this thread
+notice-read-to-here-load = Newer messages aren't loaded yet. Scroll down to them first.
+notice-quote-copied = Quote copied
+notice-quote-too-long = Too long to quote in one message. Pick fewer messages.
+notice-saved-picked = { $count ->
+    [0] Already saved
+    [one] Saved 1 message
+   *[other] Saved { $count } messages
+}
+notice-mention-loaded = Mentioned the people in the loaded replies. Older replies may have more.
+notice-mention-list-loaded = The list has the people in the loaded replies. Older replies may have more.
+notice-mention-nobody = No one else to mention in this thread.
+notice-thread-emails = { $count ->
+    [one] Copied 1 e-mail address.
+   *[other] Copied { $count } e-mail addresses.
+}
+notice-thread-emails-some = Copied { $count } e-mail addresses; { $hidden } hidden by the server.
+notice-thread-emails-loaded = Copied { $count } e-mail addresses from the loaded replies.
+notice-thread-emails-none = No e-mail addresses to copy in this thread.
+notice-mention-cut = Mentioned the first 20 people. Add others by hand.
+notice-mention-list-cut = The list keeps the first 50 people.
 notice-version-restored = Message restored
 notice-undo = Undo
+notice-conversation-closed = Conversation closed
+notice-channel-left = Left { $name }
+notice-waiting-put-away = Waiting on line hidden for this thread
 notice-link-failed = Couldn't copy the link. Try again once you're connected.
 notice-integration-refused = The integration couldn't take that: { $error }
 # An integration dialog's empty date field, its empty date and time field, and its empty
@@ -39,3 +88,21 @@ notice-reminder-at = { $day ->
     [tomorrow] Reminder set for tomorrow at { $time }
    *[other] Reminder set for { $date } at { $time }
 }
+# The notification when Do not disturb or quiet hours end (#1509).
+paused-summary-title = While notifications were paused
+away-summary-title = While you were away
+paused-summary-mentions = { $count ->
+    [one] 1 mention
+   *[other] { $count } mentions
+}
+paused-summary-direct = { $count ->
+    [one] 1 direct message
+   *[other] { $count } direct messages
+}
+paused-summary-other = { $count ->
+    [one] 1 other message
+   *[other] { $count } other messages
+}
+paused-summary-two = { $first } and { $second }
+paused-summary-three = { $first }, { $second } and { $third }
+paused-summary-in = { $what } in { $count } channels

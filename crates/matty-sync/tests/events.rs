@@ -116,7 +116,9 @@ async fn run(commands: Vec<Command>) -> (Vec<ChangeSet>, Store, tempfile::TempDi
     // The engine drains its queue before it stops and closes the stream.
     drop(sync);
     let mut seen = Vec::new();
-    tokio::time::timeout(Duration::from_secs(5), async {
+    // Only a guard against a hung engine: on a busy Windows runner, SQLite
+    // writes alone took longer than 5 s (merge queue run 48190448046).
+    tokio::time::timeout(Duration::from_secs(60), async {
         while let Ok(change) = changes.recv().await {
             seen.push(change);
         }
@@ -267,6 +269,42 @@ async fn an_edit_before_its_post_counts_once_and_keeps_the_edit() {
     assert_eq!(unreads(&store, "c1", UnreadMode::AllPosts), (1, 0));
 }
 
+/// #1904: pinning, unpinning and deleting a pinned post move the
+/// header's pinned count; an edit that leaves the pin alone doesn't.
+#[tokio::test]
+async fn pins_move_the_pinned_count() {
+    let original = post("p2", "c1", "", "u2", 20);
+    let pinned = Post {
+        is_pinned: true,
+        update_at: 21,
+        ..original.clone()
+    };
+    let reworded = Post {
+        message: "edited".into(),
+        update_at: 22,
+        ..pinned.clone()
+    };
+    let deleted = Post {
+        delete_at: 23,
+        ..reworded.clone()
+    };
+    let (seen, _store, _dir) = run(vec![
+        posted(original, &[]),
+        event(WsEvent::PostEdited(Box::new(pinned))),
+        event(WsEvent::PostEdited(Box::new(reworded))),
+        event(WsEvent::PostDeleted(Box::new(deleted))),
+    ])
+    .await;
+    let moves: Vec<i64> = seen
+        .iter()
+        .filter_map(|c| match c {
+            ChangeSet::PinCount { channel_id, delta } if channel_id == "c1" => Some(*delta),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(moves, [1, -1]);
+}
+
 #[tokio::test]
 async fn edits_and_deletes_change_the_window() {
     let edited = Post {
@@ -295,6 +333,23 @@ async fn edits_and_deletes_change_the_window() {
 }
 
 #[tokio::test]
+async fn a_deleted_root_takes_its_replies() {
+    let (_, store, _dir) = run(vec![
+        open("c1"),
+        posted(post("root", "c1", "", "u2", 50), &[]),
+        posted(post("answer", "c1", "root", "u2", 60), &[]),
+        event(WsEvent::PostDeleted(Box::new(Post {
+            delete_at: 70,
+            ..post("root", "c1", "", "u2", 50)
+        }))),
+    ])
+    .await;
+    let answer = posts::post(store.conn(), "answer").unwrap().unwrap();
+    assert_ne!(answer.delete_at, 0, "the server deleted it with its root");
+    assert!(posts::thread(store.conn(), "root").unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn reactions_follow_their_post() {
     let thumbs = Reaction {
         user_id: "u2".into(),
@@ -320,6 +375,35 @@ async fn reactions_follow_their_post() {
     );
     let (_, store, _dir) = run(vec![event(WsEvent::ReactionRemoved(thumbs))]).await;
     assert!(posts::reactions(store.conn(), "r1").unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn only_others_reacting_to_my_posts_notify() {
+    let reaction = |user: &str, post: &str| Reaction {
+        user_id: user.into(),
+        post_id: post.into(),
+        emoji_name: "tada".into(),
+        create_at: 5,
+    };
+    let (seen, _, _dir) = run(vec![
+        posted(post("mine", "c1", "", ME, 20), &[]),
+        event(WsEvent::ReactionAdded(reaction("u2", "mine"))),
+        // A repeat of the same reaction doesn't notify again.
+        event(WsEvent::ReactionAdded(reaction("u2", "mine"))),
+        event(WsEvent::ReactionAdded(reaction(ME, "mine"))),
+        event(WsEvent::ReactionAdded(reaction("u3", "r1"))),
+    ])
+    .await;
+    let reacted: Vec<_> = seen
+        .iter()
+        .filter_map(|change| match change {
+            ChangeSet::Reacted(reacted) => Some(reacted),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(reacted.len(), 1);
+    assert_eq!(reacted[0].post.id, "mine");
+    assert_eq!(reacted[0].reaction.user_id, "u2");
 }
 
 #[tokio::test]
@@ -418,6 +502,13 @@ async fn channel_changes() {
             .any(|c| matches!(c, ChangeSet::RemovedFromChannel { .. }))
     };
     assert!(!removed(&seen), "leaving yourself is no news");
+    assert!(
+        seen.iter().any(|c| matches!(
+            c,
+            ChangeSet::LeftChannel { channel_id } if channel_id == "c1"
+        )),
+        "but a window showing it moves on"
+    );
 
     // Removed by someone else: the app hears the channel's name and who.
     let (seen, _, _dir) = run(vec![event(WsEvent::UserRemoved {

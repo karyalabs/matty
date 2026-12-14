@@ -3,21 +3,43 @@
 //! On macOS the archive is a zip of `Matty.app`. [`stage`] unpacks it with
 //! `ditto` next to the download and checks its code signature;
 //! [`install_and_relaunch`] swaps it for the running bundle and starts it
-//! once this process has quit. Other platforms update through their package
-//! managers, so both refuse there.
+//! once this process has quit.
+//!
+//! On Windows the archive is the MSI, whose SHA-256 the signed manifest
+//! names. [`install_and_relaunch`] starts a hidden PowerShell that waits for
+//! this process to quit, runs the MSI with `msiexec /passive` (a progress bar
+//! and no questions) and starts the installed `matty.exe` again. Only an MSI
+//! install updates itself: the portable zip has nothing to upgrade.
+//!
+//! Linux packages update through their package managers, so both refuse
+//! there.
 
 use std::path::{Path, PathBuf};
 
 use crate::UpdateError;
 
-/// The `.app` bundle this process runs from, or `None` for a binary outside
-/// one (a `cargo run` build), which has nothing to replace.
+/// What an update replaces: on macOS the `.app` bundle this process runs
+/// from, on Windows `matty.exe` where the MSI installed it. `None` for a
+/// binary anywhere else (a `cargo run` build, the portable zip), which has
+/// nothing to replace.
 pub fn current_bundle() -> Option<PathBuf> {
-    if !cfg!(target_os = "macos") {
-        return None;
+    let exe = std::env::current_exe().ok()?;
+    if cfg!(target_os = "macos") {
+        bundle_of(&exe.canonicalize().ok()?)
+    } else if cfg!(target_os = "windows") {
+        let programs = dirs::data_local_dir()?.join("Programs");
+        msi_installed(&exe, &programs).then_some(exe)
+    } else {
+        None
     }
-    let exe = std::env::current_exe().ok()?.canonicalize().ok()?;
-    bundle_of(&exe)
+}
+
+/// Whether `exe` is the MSI's `Programs\Matty\matty.exe` under `programs`
+/// (`%LOCALAPPDATA%\Programs`). Windows paths compare without case.
+fn msi_installed(exe: &Path, programs: &Path) -> bool {
+    let normal = |path: &Path| path.to_string_lossy().replace('/', "\\");
+    let expected = normal(&programs.join("Matty").join("matty.exe"));
+    normal(exe).eq_ignore_ascii_case(&expected)
 }
 
 /// The bundle that holds `exe` at `Name.app/Contents/MacOS/exe`.
@@ -58,10 +80,28 @@ pub fn stage(archive: &Path) -> Result<PathBuf, UpdateError> {
     Ok(app)
 }
 
+/// The MSI installs as it is: the manifest's checksum already vouched for
+/// it, so staging only checks that it is one.
+#[cfg(target_os = "windows")]
+pub fn stage(archive: &Path) -> Result<PathBuf, UpdateError> {
+    use std::io::Read as _;
+
+    // Every MSI is an OLE compound file, which starts with these bytes.
+    const COMPOUND_FILE: [u8; 8] = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
+    let mut magic = [0u8; 8];
+    std::fs::File::open(archive)?.read_exact(&mut magic)?;
+    if magic != COMPOUND_FILE {
+        return Err(UpdateError::Malformed("the download is not an MSI".into()));
+    }
+    Ok(archive.to_path_buf())
+}
+
 /// Not on this platform.
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 pub fn stage(_archive: &Path) -> Result<PathBuf, UpdateError> {
-    Err(UpdateError::Unsupported("updates install on macOS only"))
+    Err(UpdateError::Unsupported(
+        "updates install on macOS and Windows only",
+    ))
 }
 
 /// Moves `staged` over `bundle`, keeping the old bundle until the new one is
@@ -98,10 +138,50 @@ pub fn install_and_relaunch(staged: &Path, bundle: &Path) -> Result<(), UpdateEr
     Ok(())
 }
 
+/// Starts a hidden PowerShell that waits for this process to exit, runs the
+/// MSI at `staged` over the install and starts `exe` again. The caller
+/// quits the app next. The paths travel in environment variables, so no
+/// quoting can break them.
+#[cfg(target_os = "windows")]
+pub fn install_and_relaunch(staged: &Path, exe: &Path) -> Result<(), UpdateError> {
+    use std::os::windows::process::CommandExt as _;
+    use std::process::Command;
+
+    const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let script = concat!(
+        "Wait-Process -Id $env:MATTY_UPDATE_PID -ErrorAction SilentlyContinue; ",
+        "$msi = Start-Process -FilePath msiexec.exe -Wait -PassThru -ArgumentList ",
+        "('/i \"' + $env:MATTY_UPDATE_MSI + '\" /passive /norestart'); ",
+        "if ($msi.ExitCode -ne 0 -and $msi.ExitCode -ne 3010) { ",
+        "Write-Error ('msiexec exited with ' + $msi.ExitCode) }; ",
+        "Start-Process -FilePath $env:MATTY_UPDATE_EXE",
+    );
+    Command::new("powershell.exe")
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-WindowStyle",
+            "Hidden",
+            "-Command",
+            script,
+        ])
+        .env("MATTY_UPDATE_PID", std::process::id().to_string())
+        .env("MATTY_UPDATE_MSI", staged)
+        .env("MATTY_UPDATE_EXE", exe)
+        .creation_flags(CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW)
+        .spawn()?;
+    Ok(())
+}
+
 /// Not on this platform.
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 pub fn install_and_relaunch(_staged: &Path, _bundle: &Path) -> Result<(), UpdateError> {
-    Err(UpdateError::Unsupported("updates install on macOS only"))
+    Err(UpdateError::Unsupported(
+        "updates install on macOS and Windows only",
+    ))
 }
 
 #[cfg(target_os = "macos")]
@@ -133,5 +213,22 @@ mod tests {
             None
         );
         assert_eq!(bundle_of(Path::new("/matty")), None);
+    }
+
+    #[test]
+    fn only_the_msi_install_updates_itself_on_windows() {
+        let programs = Path::new(r"C:\Users\ada\AppData\Local\Programs");
+        assert!(msi_installed(
+            Path::new(r"C:\Users\ada\AppData\Local\Programs\Matty\matty.exe"),
+            programs
+        ));
+        assert!(msi_installed(
+            Path::new(r"C:\Users\ada\AppData\Local\Programs\Matty\MATTY.EXE"),
+            programs
+        ));
+        assert!(!msi_installed(
+            Path::new(r"C:\Users\ada\Downloads\matty.exe"),
+            programs
+        ));
     }
 }

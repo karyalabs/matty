@@ -8,7 +8,7 @@ cask "matty" do
   url "https://github.com/karyalabs/matty/releases/download/v#{version}/Matty-#{version}.dmg"
   name "Matty"
   desc "Unofficial native desktop client for Mattermost"
-  homepage "https://github.com/karyalabs/matty"
+  homepage "https://karyalabs.dev/matty/"
 
   livecheck do
     url :url

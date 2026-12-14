@@ -57,7 +57,7 @@ fn strings(pseudo: bool) -> Strings {
 }
 
 /// The locale asked for: `MATTY_LOCALE`, else the system's.
-fn requested() -> Option<String> {
+pub(crate) fn requested() -> Option<String> {
     if let Ok(tag) = std::env::var("MATTY_LOCALE")
         && !tag.is_empty()
     {

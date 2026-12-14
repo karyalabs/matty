@@ -16,7 +16,7 @@ cd "$root"
 
 # gpuicn's release-pins.toml [wasm]: GPUI's web platform shares memory with
 # worker threads, which needs a nightly std rebuilt with atomics.
-toolchain=nightly-2026-08-17
+toolchain=nightly-2026-11-28
 crate=crates/matty-web
 dist="$crate/dist"
 # The app lives at /matty/app/ on karyalabs.dev (Matty's website has
@@ -144,6 +144,8 @@ build() {
     cp "$crate/assets/IBMPlexSans-LICENSE.txt" "$app/"
     find "$app" -maxdepth 1 -type f -exec cp {} "$demo/" \;
 
+    # The download's size against the limit, in every build's log.
+    echo "wasm: $(wc -c < "$app"/matty-web_bg*.wasm) bytes of $((25 * 1024 * 1024)) allowed"
     local largest
     largest="$(find "$dist" -type f -size +25M)"
     if [[ -n "$largest" ]]; then
