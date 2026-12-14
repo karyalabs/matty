@@ -16,7 +16,7 @@ use crate::style::{self, TypeStyleExt as _, scaled};
 use crate::t;
 use crate::ui::{
     alert::{Alert, AlertVariant},
-    button::{Button, ButtonSize, ButtonVariant},
+    button::{Button, ButtonSize, ButtonVariant, style_button},
     field::{Field, field_title},
     input::{InputEvent, InputState},
     otp_field::{OtpEvent, OtpField, OtpState},
@@ -311,7 +311,11 @@ pub enum LoginEvent {
 /// Turns what someone typed into the server URL to check, assuming
 /// `https://` and dropping a trailing slash. `Err` is the sentence to show.
 pub fn normalize_server_url(input: &str) -> Result<String, SharedString> {
-    let trimmed = input.trim();
+    // Browser query parameters and fragments don't belong in recent servers.
+    let trimmed = input
+        .split_once(['?', '#'])
+        .map_or(input, |(base, _)| base)
+        .trim();
     if trimmed.is_empty() {
         return Err(t!("login-address-empty"));
     }
@@ -326,7 +330,7 @@ pub fn normalize_server_url(input: &str) -> Result<String, SharedString> {
     if scheme != "https" && scheme != "http" {
         return Err(t!("login-address-scheme"));
     }
-    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host = rest.split('/').next().unwrap_or("");
     let host_only = host.rsplit_once(':').map_or(host, |(h, _)| h);
     if host_only.is_empty()
         || host_only.contains(char::is_whitespace)
@@ -334,7 +338,15 @@ pub fn normalize_server_url(input: &str) -> Result<String, SharedString> {
     {
         return Err(t!("login-address-invalid"));
     }
-    Ok(with_scheme.trim_end_matches('/').to_string())
+    let address = with_scheme.trim_end_matches('/');
+    // Only strip a recognized /team/kind/value suffix. Everything before
+    // the team belongs to the installation, including any reverse-proxy path.
+    let base = address
+        .rsplitn(4, '/')
+        .nth(3)
+        .filter(|base| crate::links::opens_on(address, base))
+        .unwrap_or(address);
+    Ok(base.to_string())
 }
 
 /// `chat.example.com` from `https://chat.example.com/sub`.
@@ -363,6 +375,7 @@ pub struct LoginView {
     /// The URL last sent to be checked, remembered once it goes through.
     checking: Option<String>,
     focus: FocusHandle,
+    first_provider: FocusHandle,
     _subscriptions: Vec<gpui_kit::Subscription>,
 }
 
@@ -422,16 +435,7 @@ impl LoginView {
         let recent = SettingsStore::try_global(cx)
             .map(|store| store.read(cx).get().recent_servers.clone())
             .unwrap_or_default();
-        // First launch lands with the cursor in the field it asks for.
-        let focus = cx.focus_handle();
-        let first = match &model.step {
-            LoginStep::Server => server.read(cx).focus_handle(cx),
-            LoginStep::Methods { .. } => login_id.read(cx).focus_handle(cx),
-            LoginStep::Mfa { .. } => code.read(cx).focus_handle(cx),
-            LoginStep::Browser { .. } => focus.clone(),
-        };
-        window.on_next_frame(move |window, cx| window.focus(&first, cx));
-        Self {
+        let view = Self {
             model,
             server,
             login_id,
@@ -444,9 +448,12 @@ impl LoginView {
             picked_ldap: false,
             recent,
             checking: None,
-            focus,
+            focus: cx.focus_handle(),
+            first_provider: cx.focus_handle(),
             _subscriptions: subscriptions,
-        }
+        };
+        view.focus_step(window, cx);
+        view
     }
 
     pub fn model(&self) -> &LoginModel {
@@ -454,17 +461,37 @@ impl LoginView {
     }
 
     /// Replaces the model; moving to the methods step focuses its first
-    /// field, moving back focuses the URL. The code step starts empty, and
+    /// control, moving back focuses the URL. The code step starts empty, and
     /// a wrong code is cleared for the next one.
-    pub fn set_model(&mut self, model: LoginModel, window: &mut Window, cx: &mut Context<Self>) {
-        let step_changed = model.step != self.model.step;
-        if let (LoginStep::Server, LoginStep::Methods { server_name, .. }) =
-            (&self.model.step, &model.step)
+    pub fn set_model(
+        &mut self,
+        mut model: LoginModel,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.model.step == LoginStep::Server
+            && !model.busy
             && let Some(url) = self.checking.take()
         {
-            self.remember_server(&url, server_name, cx);
+            // The address stays editable during a check. Neither its methods
+            // nor its error apply if the person has since changed servers.
+            if normalize_server_url(&self.server_url(cx)).as_deref() != Ok(url.as_str()) {
+                model.step = LoginStep::Server;
+                model.error = None;
+            } else if let LoginStep::Methods { server_name, .. } = &model.step {
+                self.remember_server(&url, server_name, cx);
+            }
         }
+        let step_changed = model.step != self.model.step;
         self.model = model;
+        if step_changed && self.model.step == LoginStep::Server {
+            // Keep credentials for MFA retries, never across server changes.
+            // set_value also clears each field's undo history.
+            for field in [&self.login_id, &self.password, &self.token] {
+                field.update(cx, |input, cx| input.set_value("", window, cx));
+            }
+            self.picked_ldap = false;
+        }
         let on_code = matches!(self.model.step, LoginStep::Mfa { .. });
         if on_code && (step_changed || (self.model.error.is_some() && !self.model.busy)) {
             self.code
@@ -509,9 +536,14 @@ impl LoginView {
     fn step_focus(&self, cx: &App) -> FocusHandle {
         match &self.model.step {
             LoginStep::Server => self.server.read(cx).focus_handle(cx),
-            LoginStep::Methods { .. } => self.login_id.read(cx).focus_handle(cx),
+            LoginStep::Methods { methods, .. } if methods.password || methods.ldap => {
+                self.login_id.read(cx).focus_handle(cx)
+            }
+            LoginStep::Methods { methods, .. } if !methods.sso.is_empty() && !self.model.busy => {
+                self.first_provider.clone()
+            }
             LoginStep::Mfa { .. } => self.code.read(cx).focus_handle(cx),
-            LoginStep::Browser { .. } => self.focus.clone(),
+            LoginStep::Methods { .. } | LoginStep::Browser { .. } => self.focus.clone(),
         }
     }
 
@@ -665,7 +697,7 @@ impl LoginView {
                 .type_style(style::META, &theme)
                 .text_color(theme.colors.destructive)
                 .child(
-                    lucide(LucideIcon::CircleAlert)
+                    lucide(LucideIcon::CircleExclamationPoint)
                         .size(scaled(&theme, 14.))
                         .text_color(theme.colors.destructive)
                         .flex_shrink_0()
@@ -682,13 +714,18 @@ impl LoginView {
             .flex()
             .flex_col()
             .gap(theme.space(4.))
-            .child(Self::card_title(t!("login-server-card-title"), &theme))
             .child(
                 Field::new("login.server", &self.server)
                     .label(t!("login-address"))
                     .required(true),
             )
-            .children(self.error_line(cx))
+            // Keep Continue and Cancel in place for a one-line URL error.
+            // Longer errors still wrap and grow with the card.
+            .child(
+                div()
+                    .min_h(theme.text(style::META.line))
+                    .children(self.error_line(cx)),
+            )
             .child(self.primary("login.continue", t!("login-continue"), Submit::Server, cx))
             .when(!self.recent.is_empty(), |step| {
                 step.child(self.recent_servers(cx))
@@ -808,13 +845,6 @@ impl LoginView {
             .flex()
             .flex_col()
             .gap(theme.space(4.))
-            .child(Self::card_title(
-                methods
-                    .title
-                    .clone()
-                    .unwrap_or_else(|| t!("login-sign-in-title")),
-                &theme,
-            ))
             .child(server_row);
         if password_form {
             card = card
@@ -856,7 +886,7 @@ impl LoginView {
             if password_form {
                 card = card.child(Self::or_rule(&theme));
             }
-            let buttons = methods.sso.iter().map(|provider| {
+            let buttons = methods.sso.iter().enumerate().map(|(index, provider)| {
                 let provider = *provider;
                 let name = methods.sso_name(provider).to_string();
                 Button::new(gpui_kit::ElementId::Name(
@@ -864,6 +894,20 @@ impl LoginView {
                 ))
                 .variant(ButtonVariant::Outline)
                 .size(ButtonSize::Lg)
+                .when(index == 0 && !password_form, |button| {
+                    let focus = self.first_provider.clone();
+                    let theme = theme.clone();
+                    let busy = self.model.busy;
+                    button.style_with(move |base| {
+                        style_button(
+                            base.track_focus(&focus),
+                            busy,
+                            ButtonVariant::Outline,
+                            ButtonSize::Lg,
+                            &theme,
+                        )
+                    })
+                })
                 .w_full()
                 .disabled(self.model.busy)
                 .aria_label(t!("login-continue-with", provider = name.clone()))
@@ -893,6 +937,7 @@ impl LoginView {
                     .text_size(theme.text(13.))
                     .text_color(muted)
                     .child(t!("login-no-account"))
+                    .flex_wrap()
                     .child(
                         Button::new("login.sign-up")
                             .variant(ButtonVariant::Link)
@@ -1185,26 +1230,20 @@ impl LoginView {
         )
     }
 
-    /// The small title at the top of the card, like the official
-    /// clients' "Log in" over their form.
-    fn card_title(title: SharedString, theme: &UiTheme) -> impl IntoElement + use<> {
-        div()
-            .text_size(theme.text(22.))
-            .line_height(theme.text(28.))
-            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-            .text_color(theme.colors.foreground)
-            .child(title)
-    }
-
-    /// The step's large title and the line under it, beside the card the
-    /// way the official desktop and web clients lay out their sign-in.
+    /// A single heading for the current step, including a server-provided title.
     fn hero_text(&self) -> (SharedString, SharedString) {
         match &self.model.step {
             LoginStep::Server if self.model.adding => {
                 (t!("login-add-title"), t!("login-address-hint"))
             }
             LoginStep::Server => (t!("login-connect-title"), t!("login-address-hint")),
-            LoginStep::Methods { .. } => (t!("login-sign-in-hero"), t!("login-sign-in-hint")),
+            LoginStep::Methods { methods, .. } => (
+                methods
+                    .title
+                    .clone()
+                    .unwrap_or_else(|| t!("login-sign-in-title")),
+                SharedString::default(),
+            ),
             LoginStep::Mfa { .. } => (t!("login-mfa-title"), t!("login-mfa-hint")),
             LoginStep::Browser { .. } if self.model.error.is_some() => (
                 t!("login-browser-failed-title"),
@@ -1264,9 +1303,7 @@ impl Render for LoginView {
                 .browser_step(&server_name, (provider, methods.sso_name(provider)), cx)
                 .into_any_element(),
         };
-        // Side by side when there is room, stacked otherwise, like the
-        // official clients.
-        let wide = f32::from(window.viewport_size().width) >= f32::from(scaled(&theme, WIDE));
+        let narrow = window.viewport_size().width < scaled(&theme, 520.);
         let (title, hint) = self.hero_text();
         let brand = match &self.model.step {
             LoginStep::Methods { methods, .. } | LoginStep::Mfa { methods, .. } => {
@@ -1274,73 +1311,74 @@ impl Render for LoginView {
             }
             _ => None,
         };
-        let title_size = theme.text(if wide { 52. } else { 32. });
-        let title_line = theme.text(if wide { 58. } else { 38. });
-        let title_text = {
-            let theme = theme.clone();
-            move |title: SharedString| {
-                div()
-                    .text_size(title_size)
-                    .line_height(title_line)
-                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                    .text_color(theme.colors.foreground)
-                    .child(title)
-            }
+        let (image, description) = match brand {
+            Some(brand) => (brand.image, brand.text.unwrap_or(hint)),
+            None => (None, hint),
         };
-        let (title_element, hint) = match brand {
-            // As the official sign-in page: the brand image in place of the
-            // welcome, and the brand text, if any, in place of its hint.
-            Some(brand) => (
-                match brand.image {
-                    Some(image) => {
-                        use gpui_kit::StyledImage as _;
-                        gpui_kit::img(gpui_kit::ImageSource::Image(image.0))
-                            .max_w(scaled(&theme, 440.))
-                            .max_h(scaled(&theme, 160.))
-                            .object_fit(gpui_kit::ObjectFit::Contain)
-                            .into_any_element()
-                    }
-                    None => title_text(title).into_any_element(),
-                },
-                brand.text.unwrap_or_default(),
-            ),
-            None => (title_text(title).into_any_element(), hint),
-        };
-        let hero = div()
-            .flex()
-            .flex_col()
-            .gap(theme.space(4.))
-            .when(wide, |hero| hero.flex_1().min_w_0())
-            .when(!wide, |hero| {
-                hero.w_full().max_w(scaled(&theme, CARD_WIDTH))
-            })
-            .child(title_element)
-            .child(
-                div()
-                    .max_w(scaled(&theme, 440.))
-                    .text_size(theme.text(if wide { 18. } else { 15. }))
-                    .line_height(theme.text(if wide { 28. } else { 22. }))
-                    .text_color(theme.colors.muted_foreground)
-                    .child(hint),
-            );
-        let card = div()
-            .flex()
-            .flex_col()
-            .gap(theme.space(4.))
+        let form = div()
             .w_full()
-            .max_w(scaled(&theme, CARD_WIDTH))
-            .flex_shrink_0()
-            .child(
-                div()
-                    .w_full()
-                    .p(theme.space(10.))
+            .flex()
+            .flex_col()
+            .gap(theme.space(5.))
+            .when(!narrow, |card| {
+                card.p(theme.space(7.))
                     .rounded(theme.radius.xl)
                     .bg(theme.colors.card)
                     .border(style::hairline())
                     .border_color(theme.colors.border)
-                    .shadow_md()
-                    .child(body),
+            })
+            .children(image.map(|image| {
+                use gpui_kit::StyledImage as _;
+                gpui_kit::img(gpui_kit::ImageSource::Image(image.0))
+                    .max_w_full()
+                    .max_h(scaled(&theme, 116.))
+                    .object_fit(gpui_kit::ObjectFit::Contain)
+            }))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(theme.space(2.))
+                    .child(
+                        div()
+                            .text_size(theme.text(if narrow { 23. } else { 26. }))
+                            .line_height(theme.text(32.))
+                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                            .text_color(theme.colors.foreground)
+                            .child(title),
+                    )
+                    .when(!description.is_empty(), |heading| {
+                        heading.child(
+                            div()
+                                .type_style(style::BODY, &theme)
+                                .text_color(theme.colors.muted_foreground)
+                                .child(description),
+                        )
+                    }),
             )
+            .child(body);
+        let card = div()
+            .w_full()
+            .max_w(scaled(&theme, CARD_WIDTH))
+            .flex_shrink_0()
+            .flex()
+            .flex_col()
+            .gap(theme.space(5.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(theme.space(2.))
+                    .child(style::mark(theme.space(7.)))
+                    .child(
+                        div()
+                            .text_size(theme.text(18.))
+                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                            .text_color(theme.colors.foreground)
+                            .child("Matty"), // i18n-ignore: product name
+                    ),
+            )
+            .child(form)
             .when(self.model.adding, |column| {
                 column.child(
                     div().flex().justify_center().child(
@@ -1350,77 +1388,43 @@ impl Render for LoginView {
                             .on_click(cx.listener(|_, _, _, cx| cx.emit(LoginEvent::Cancel))),
                     ),
                 )
-            });
-        div()
-            .track_focus(&self.focus)
-            .size_full()
-            .flex()
-            .flex_col()
-            .bg(theme.colors.background)
+            })
             .child(
                 div()
-                    .flex()
-                    .items_center()
-                    .gap(theme.space(2.))
-                    .px(theme.space(10.))
-                    .pt(theme.space(8.))
-                    .child(style::mark(theme.space(7.)))
-                    .child(
-                        div()
-                            .text_size(theme.text(18.))
-                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                            .text_color(theme.colors.foreground)
-                            .child("Matty"), // i18n-ignore: the app's name
-                    ),
-            )
-            .child(
-                div()
-                    .id("login.page")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .child(
-                        div()
-                            .min_h_full()
-                            .flex()
-                            .flex_col()
-                            .items_center()
-                            .justify_center()
-                            .px(theme.space(10.))
-                            .py(theme.space(6.))
-                            .child(
-                                div()
-                                    .w_full()
-                                    .max_w(scaled(&theme, 1040.))
-                                    .flex()
-                                    .when(wide, |row| {
-                                        row.flex_row().items_center().gap(theme.space(16.))
-                                    })
-                                    .when(!wide, |col| {
-                                        col.flex_col().items_center().gap(theme.space(6.))
-                                    })
-                                    .child(hero)
-                                    .child(card),
-                            ),
-                    ),
-            )
-            .child(
-                div()
-                    .px(theme.space(10.))
-                    .pb(theme.space(6.))
                     .type_style(style::META, &theme)
                     .text_color(theme.colors.muted_foreground)
                     .child(t!("login-footer")),
+            );
+        // Keep the brand and footer in the same scroll area as the form.
+        // Short windows can then scroll all the way to the last provider.
+        div()
+            .id("login.page")
+            .track_focus(&self.focus)
+            .when(self.model.adding, |page| {
+                page.key_context(crate::actions::ADD_SERVER)
+                    .on_action(
+                        cx.listener(|_, _: &crate::actions::CancelAddServer, _, cx| {
+                            cx.emit(LoginEvent::Cancel);
+                        }),
+                    )
+            })
+            .size_full()
+            .overflow_y_scroll()
+            .bg(theme.colors.background)
+            .child(
+                div()
+                    .min_h_full()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .p(theme.space(if narrow { 5. } else { 8. }))
+                    .child(card),
             )
     }
 }
 
-/// The card's width, as in the official desktop client's sign-in.
 const CARD_WIDTH: f32 = 460.;
-
-/// The window width, in unscaled pixels, from which the title sits beside
-/// the card instead of above it.
-const WIDE: f32 = 880.;
 
 #[cfg(test)]
 mod tests {
@@ -1755,6 +1759,20 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn escape_cancels_only_when_adding_a_server(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(crate::actions::bind);
+        let mut card = Card::open(cx, LoginModel::default());
+        card.press("escape");
+        assert!(card.sent().is_empty());
+        card.set_model(LoginModel {
+            adding: true,
+            ..LoginModel::default()
+        });
+        card.press("enter escape");
+        assert_eq!(card.sent(), [LoginEvent::Cancel]);
+    }
+
+    #[gpui_kit::test]
     fn enter_in_the_address_checks_it_with_https(cx: &mut gpui_kit::TestAppContext) {
         let mut card = Card::open(cx, LoginModel::default());
         card.type_text("chat.example.com");
@@ -1763,6 +1781,22 @@ mod tests {
             card.sent(),
             [LoginEvent::CheckServer("https://chat.example.com".into())]
         );
+    }
+
+    #[gpui_kit::test]
+    fn enter_chooses_the_first_provider_on_an_sso_only_server(cx: &mut gpui_kit::TestAppContext) {
+        let mut card = Card::open(cx, LoginModel::default());
+        let mut sso = methods(false, false);
+        sso.sso = vec![SsoProvider::Google, SsoProvider::GitLab];
+        card.set_model(LoginModel {
+            step: LoginStep::Methods {
+                server_name: "chat.example.com".into(),
+                methods: sso,
+            },
+            ..LoginModel::default()
+        });
+        card.press("enter");
+        assert_eq!(card.sent(), [LoginEvent::Sso(SsoProvider::Google)]);
     }
 
     #[gpui_kit::test]
@@ -1810,6 +1844,50 @@ mod tests {
         // A second Enter waits for the first check.
         card.press("enter");
         assert_eq!(card.sent().len(), 1);
+        // The reply for the original address cannot advance the edited form.
+        card.set_model(LoginModel {
+            busy: false,
+            ..at_methods()
+        });
+        assert!(card.shows("Continue"));
+        let view = card.view.clone();
+        card.cx
+            .update(|_, cx| assert!(view.read(cx).recent.is_empty()));
+        card.press("enter");
+        assert_eq!(
+            card.sent().last(),
+            Some(&LoginEvent::CheckServer(
+                "https://chat.example.com/x".into()
+            ))
+        );
+    }
+
+    #[gpui_kit::test]
+    fn changing_servers_clears_credentials(cx: &mut gpui_kit::TestAppContext) {
+        let mut card = Card::open(
+            cx,
+            LoginModel {
+                busy: false,
+                ..at_methods()
+            },
+        );
+        let view = card.view.clone();
+        card.cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                for field in [&view.login_id, &view.password, &view.token] {
+                    field.update(cx, |input, cx| input.set_value("test", window, cx));
+                }
+                view.picked_ldap = true;
+            });
+        });
+        card.set_model(LoginModel::default());
+        card.cx.update(|_, cx| {
+            let view = view.read(cx);
+            for field in [&view.login_id, &view.password, &view.token] {
+                assert!(field.read(cx).value().is_empty());
+            }
+            assert!(!view.picked_ldap);
+        });
     }
 
     #[gpui_kit::test]
@@ -1871,6 +1949,28 @@ mod tests {
         assert_eq!(
             normalize_server_url("https://mm.example.com/subpath/"),
             Ok("https://mm.example.com/subpath".to_string())
+        );
+    }
+
+    #[test]
+    fn copied_mattermost_pages_keep_the_server_mount() {
+        for page in [
+            "channels/town-square?from=chat#latest",
+            "pl/abc123/",
+            "messages/@ada.lovelace",
+        ] {
+            assert_eq!(
+                normalize_server_url(&format!("chat.example.com:8443/mm/tech/{page}")),
+                Ok("https://chat.example.com:8443/mm".into())
+            );
+        }
+        assert_eq!(
+            normalize_server_url("http://localhost:8065/tech/channels/general"),
+            Ok("http://localhost:8065".into())
+        );
+        assert_eq!(
+            normalize_server_url("chat.example.com/apps/messages/team?next=https://example.com"),
+            Ok("https://chat.example.com/apps/messages/team".into())
         );
     }
 

@@ -8,6 +8,26 @@
     location.replace("/matty/app/" + location.search + location.hash);
     return;
   }
+  // The only local preference is an explicit opt-out. Never store a visitor ID.
+  function updateCounting() {
+    let excluded = location.hash === "#exclude-me";
+    try {
+      if (excluded) localStorage.setItem("matty.excludeDownloads", "1");
+      if (location.hash === "#include-me") localStorage.removeItem("matty.excludeDownloads");
+      excluded = localStorage.getItem("matty.excludeDownloads") === "1";
+    } catch { /* Storage can be disabled. Still honor the current fragment. */ }
+    for (const link of document.querySelectorAll('a[href^="/matty/download/"]')) {
+      const url = new URL(link.href);
+      if (excluded) url.searchParams.set("count", "0");
+      else url.searchParams.delete("count");
+      link.href = url.href;
+    }
+  }
+  // Run after the hero button gets its platform-specific target.
+  queueMicrotask(updateCounting);
+  addEventListener("hashchange", updateCounting);
+  addEventListener("pageshow", updateCounting);
+
   const ua = navigator.userAgent;
   const platform = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || "";
   let os = null;
@@ -29,7 +49,7 @@
   if (card) card.classList.add("detected");
   const choices = {
     mac: ["/matty/download/mac", "Download for macOS", "macOS 13 or later, Apple silicon and Intel."],
-    windows: ["/matty/download/windows", "Download for Windows", "For Windows on x86_64. It installs without an administrator prompt."],
+    windows: ["/matty/download/windows", "Download for Windows (preview)", "A preview for Windows on x86_64. It installs without an administrator prompt."],
     linux: ["/matty/download/deb", "Download .deb for Linux", "Debian and Ubuntu. Fedora, AppImage and more are below."],
     web: ["/matty/app/", "Open Matty in your browser", "Matty runs on desktops and in the browser."],
   };

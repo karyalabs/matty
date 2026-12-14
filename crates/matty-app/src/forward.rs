@@ -20,6 +20,12 @@ pub struct ForwardEvent {
     pub post: SharedString,
     pub to: SharedString,
     pub comment: String,
+    /// Another saved server's key, when the forward goes there as a
+    /// quote (#1679).
+    pub server: Option<SharedString>,
+    /// More messages picked with `post`, oldest first, each forwarded as
+    /// its own post after it (#1783).
+    pub more: Vec<SharedString>,
 }
 
 /// Where a forward goes, while the dialog asks for a comment.
@@ -30,6 +36,8 @@ struct Target {
     /// Why the forward stays where the message is, for one from a private
     /// channel or conversation.
     note: Option<SharedString>,
+    server: Option<SharedString>,
+    more: Vec<SharedString>,
 }
 
 /// The forward dialog's body; the window wraps it in `dialog`.
@@ -87,6 +95,8 @@ impl ForwardView {
             to,
             name,
             note,
+            server: None,
+            more: Vec::new(),
         });
         self.comment
             .update(cx, |comment, cx| comment.set_value("", window, cx));
@@ -95,13 +105,61 @@ impl ForwardView {
         cx.notify();
     }
 
+    /// Opens the dialog for forwarding `post` to `to` on the saved server
+    /// `server`, where it goes as a quote: a link to it would open
+    /// nothing there.
+    #[allow(clippy::too_many_arguments)]
+    pub fn open_on_server(
+        &mut self,
+        post: SharedString,
+        to: SharedString,
+        name: SharedString,
+        server: SharedString,
+        server_name: SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open(
+            post,
+            to,
+            name,
+            Some(t!("forward-other-server", server = server_name.to_string())),
+            window,
+            cx,
+        );
+        if let Some(target) = self.target.as_mut() {
+            target.server = Some(server);
+        }
+    }
+
+    /// Forwards these picked messages too, after the first (#1783).
+    pub fn set_more(&mut self, more: Vec<SharedString>, cx: &mut Context<Self>) {
+        if let Some(target) = self.target.as_mut() {
+            target.more = more;
+        }
+        cx.notify();
+    }
+
     fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(Target { post, to, .. }) = self.target.take() else {
+        let Some(Target {
+            post,
+            to,
+            server,
+            more,
+            ..
+        }) = self.target.take()
+        else {
             return;
         };
         let comment = self.comment.read(cx).value().trim().to_owned();
         self.handle.close(window, cx);
-        cx.emit(ForwardEvent { post, to, comment });
+        cx.emit(ForwardEvent {
+            post,
+            to,
+            comment,
+            server,
+            more,
+        });
     }
 }
 
@@ -126,7 +184,14 @@ impl Render for ForwardView {
         }
         let title = self.target.as_ref().map_or_else(
             || t!("forward-title-unknown"),
-            |target| t!("forward-title", name = target.name.to_string()),
+            |target| match target.more.len() {
+                0 => t!("forward-title", name = target.name.to_string()),
+                more => t!(
+                    "forward-title-many",
+                    count = more + 1,
+                    name = target.name.to_string()
+                ),
+            },
         );
         div()
             .flex()
@@ -138,7 +203,17 @@ impl Render for ForwardView {
                     self.target
                         .as_ref()
                         .and_then(|target| target.note.clone())
-                        .unwrap_or_else(|| t!("forward-description")),
+                        .unwrap_or_else(|| {
+                            if self
+                                .target
+                                .as_ref()
+                                .is_some_and(|target| !target.more.is_empty())
+                            {
+                                t!("forward-description-many")
+                            } else {
+                                t!("forward-description")
+                            }
+                        }),
                 ),
             )
             .child(Input::new(&self.comment).aria_label(t!("forward-comment")))

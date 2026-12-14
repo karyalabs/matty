@@ -43,7 +43,11 @@ tree="$work/tree"
 install -Dm755 "$binary" "$tree/usr/bin/matty"
 install -Dm644 "$linux/$id.desktop" "$tree/usr/share/applications/$id.desktop"
 install -Dm644 "$linux/$id.svg" "$tree/usr/share/icons/hicolor/scalable/apps/$id.svg"
-install -Dm644 "$linux/$id.metainfo.xml" "$tree/usr/share/metainfo/$id.metainfo.xml"
+# Software centres show the release from the metainfo, so it names this one.
+install -d "$tree/usr/share/metainfo"
+sed -E "s|<release version=\"[^\"]*\" date=\"[^\"]*\"/>|<release version=\"$version\" date=\"$(date -u +%F)\"/>|" \
+	"$linux/$id.metainfo.xml" >"$tree/usr/share/metainfo/$id.metainfo.xml"
+grep -qF "<release version=\"$version\"" "$tree/usr/share/metainfo/$id.metainfo.xml"
 install -Dm644 LICENSE "$tree/usr/share/doc/matty/copyright"
 
 tarball="$out/Matty-$version-linux-$arch.tar.gz"

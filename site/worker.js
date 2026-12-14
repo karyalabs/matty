@@ -55,7 +55,7 @@ export default {
       const kind = match[1];
       const file = release.files[kind];
       if (!file) return Response.redirect(new URL("/matty/#download", url), 302);
-      if (request.method === "GET") {
+      if (request.method === "GET" && url.searchParams.get("count") !== "0") {
         const automated = AUTOMATED.test(request.headers.get("User-Agent") || "bot");
         const day = new Date().toISOString().slice(0, 10);
         ctx.waitUntil(counter(env).add(day, kind, release.version, automated));

@@ -194,6 +194,16 @@ impl Settings {
         self.servers[index].name = name;
     }
 
+    /// The style the signed-in server shows in, when the user chose one
+    /// for it (#1694).
+    pub fn server_style(&self) -> Option<crate::style::Preset> {
+        let key = self.account.as_ref()?.data_key();
+        let id = self.server_styles.get(&key)?;
+        crate::style::Preset::ALL
+            .into_iter()
+            .find(|preset| preset.id() == id)
+    }
+
     /// Where the current server sits on the rail.
     pub fn current_server(&self) -> Option<usize> {
         let current = self.account.as_ref()?.data_key();
@@ -229,6 +239,27 @@ mod tests {
             display_name: user_id.to_uppercase(),
             ..SavedAccount::default()
         }
+    }
+
+    #[test]
+    fn only_the_server_shown_takes_its_own_style() {
+        let work = account("https://work.example.com", "u1");
+        let club = account("https://club.example.com", "u2");
+        let mut settings = Settings {
+            account: Some(work.clone()),
+            ..Settings::default()
+        };
+        settings
+            .server_styles
+            .insert(work.data_key(), "harbor".into());
+        assert_eq!(settings.server_style(), Some(crate::style::Preset::Harbor));
+        settings.account = Some(club);
+        assert_eq!(settings.server_style(), None);
+        settings.account = Some(work.clone());
+        settings
+            .server_styles
+            .insert(work.data_key(), "gone".into());
+        assert_eq!(settings.server_style(), None, "an unknown style is ignored");
     }
 
     /// A settings file from before #206: one account and no servers.

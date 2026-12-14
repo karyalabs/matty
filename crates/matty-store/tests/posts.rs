@@ -377,6 +377,28 @@ fn a_threads_page_keeps_its_cached_roots_files_and_reactions() {
     assert_eq!(cached.metadata.reactions.len(), 1);
 }
 
+/// A `thread_updated` after the user's own reply sends its root with no
+/// reply count; the cached root keeps the thread's count, so the channel's
+/// "N replies" footer stays.
+#[test]
+fn a_thread_update_keeps_its_roots_reply_count() {
+    let store = Store::open_in_memory().unwrap();
+    let conn = store.conn();
+    let mut root = post("root", "c", 1);
+    root.reply_count = 1;
+    posts::insert_posts(conn, &[root]).unwrap();
+
+    let thread = UserThread {
+        id: "root".into(),
+        reply_count: 2,
+        post: post("root", "c", 1),
+        ..UserThread::default()
+    };
+    posts::upsert_threads(conn, "t", &[thread]).unwrap();
+
+    assert_eq!(posts::post(conn, "root").unwrap().unwrap().reply_count, 2);
+}
+
 #[test]
 fn threads_list_with_unread_replies() {
     let store = Store::open_in_memory().unwrap();

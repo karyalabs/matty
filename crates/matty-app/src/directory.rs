@@ -21,6 +21,7 @@ use crate::ui::{
     input::{Input, InputEvent, InputState, Textarea, TextareaState},
     input_group::{InputGroup, InputGroupAddon, InputGroupText},
     radio_group::{RadioGroup, RadioItem},
+    select::{Select, SelectEvent, SelectItem, SelectState},
     tag::Tag,
     theme::UiTheme,
 };
@@ -40,6 +41,103 @@ pub struct DirectoryChannel {
     pub archived: bool,
     /// Private: listed only when the user is in it, or was (archived).
     pub private: bool,
+    /// When the user last opened it, in Unix milliseconds, for a channel
+    /// they are in; 0 for one they never opened (#1514).
+    pub last_viewed_at: Option<i64>,
+    /// Muted, for a channel the user is in.
+    pub muted: bool,
+    /// When it was made, and its newest message, in Unix milliseconds,
+    /// for sorting (#1832); 0 when unknown.
+    pub created_at: i64,
+    pub last_post_at: i64,
+}
+
+/// How Browse channels orders its list (#1832), for this dialog only.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum BrowseSort {
+    #[default]
+    Name,
+    Members,
+    Newest,
+    Active,
+}
+
+impl BrowseSort {
+    const ALL: [Self; 4] = [Self::Name, Self::Members, Self::Newest, Self::Active];
+
+    fn id(self) -> &'static str {
+        match self {
+            Self::Name => "name",
+            Self::Members => "members",
+            Self::Newest => "newest",
+            Self::Active => "active",
+        }
+    }
+
+    fn label(self) -> SharedString {
+        match self {
+            Self::Name => t!("browse-sort-name"),
+            Self::Members => t!("browse-sort-members"),
+            Self::Newest => t!("browse-sort-newest"),
+            Self::Active => t!("browse-sort-active"),
+        }
+    }
+
+    /// Puts `channels` in this order; ties keep their order by name.
+    fn sort(self, channels: &mut [&DirectoryChannel]) {
+        match self {
+            Self::Name => {}
+            Self::Members => channels.sort_by_key(|channel| std::cmp::Reverse(channel.members)),
+            Self::Newest => channels.sort_by_key(|channel| std::cmp::Reverse(channel.created_at)),
+            Self::Active => channels.sort_by_key(|channel| std::cmp::Reverse(channel.last_post_at)),
+        }
+    }
+}
+
+/// How long a channel goes unopened before "Not opened lately" lists it.
+pub(crate) const STALE_AFTER_MS: i64 = 60 * 24 * 60 * 60 * 1000;
+
+/// Whether "Not opened lately" lists `channel` at `now` (Unix ms): one the
+/// user is in and has not opened for [`STALE_AFTER_MS`], leaving out the
+/// channels everyone is in and a private one they alone hold, which leaving
+/// would strand.
+fn stale(channel: &DirectoryChannel, now: i64) -> bool {
+    channel.joined
+        && !channel.archived
+        && !matches!(channel.handle.as_ref(), "town-square" | "off-topic")
+        && !(channel.private && channel.members == 1)
+        && channel
+            .last_viewed_at
+            .is_some_and(|seen| now - seen >= STALE_AFTER_MS)
+}
+
+/// Whether the browse search (lowercased) finds `channel`.
+fn matches_query(channel: &DirectoryChannel, query: &str) -> bool {
+    channel.name.to_lowercase().contains(query)
+        || channel
+            .purpose
+            .as_ref()
+            .is_some_and(|purpose| purpose.to_lowercase().contains(query))
+}
+
+/// "Last opened August 3", or "Never opened" (#1514).
+fn last_opened(at: i64, now: &jiff::Zoned) -> SharedString {
+    let Some(then) = (at > 0)
+        .then(|| jiff::Timestamp::from_millisecond(at).ok())
+        .flatten()
+        .map(|then| then.to_zoned(now.time_zone().clone()))
+    else {
+        return t!("browse-never-opened");
+    };
+    let format = if then.year() == now.year() {
+        "%B %-d"
+    } else {
+        "%B %-d, %Y"
+    };
+    t!(
+        "browse-last-opened",
+        date = then.strftime(format).to_string()
+    )
 }
 
 /// Which channels Browse lists, as the official client's channel type
@@ -52,6 +150,9 @@ enum BrowseKind {
     Private,
     /// Archived channels (#965).
     Archived,
+    /// Channels the user is in but has not opened lately, to leave or mute
+    /// several at once (#1514).
+    Stale,
 }
 
 impl BrowseKind {
@@ -60,6 +161,7 @@ impl BrowseKind {
             Self::Public => "public",
             Self::Private => "private",
             Self::Archived => "archived",
+            Self::Stale => "stale",
         }
     }
 
@@ -67,15 +169,17 @@ impl BrowseKind {
         match id {
             "private" => Self::Private,
             "archived" => Self::Archived,
+            "stale" => Self::Stale,
             _ => Self::Public,
         }
     }
 
-    fn lists(self, channel: &DirectoryChannel) -> bool {
+    fn lists(self, channel: &DirectoryChannel, now: i64) -> bool {
         match self {
             Self::Public => !channel.archived && !channel.private,
             Self::Private => !channel.archived && channel.private,
             Self::Archived => channel.archived,
+            Self::Stale => stale(channel, now),
         }
     }
 }
@@ -87,6 +191,10 @@ pub enum DirectoryEvent {
     Join(SharedString),
     /// Open a channel the user is already in.
     Open(SharedString),
+    /// Leave these channels (#1514); the dialog already shows them left.
+    Leave(Vec<SharedString>),
+    /// Mute these channels (#1514).
+    Mute(Vec<SharedString>),
     /// Start or open a direct message with this person.
     Message(Box<UserProfile>),
     /// Start or open the group message with these people (2 to
@@ -100,6 +208,8 @@ pub enum DirectoryEvent {
         url: SharedString,
         purpose: Option<SharedString>,
         private: bool,
+        /// The channel it was started from, if any (#1688).
+        like: Option<Like>,
     },
     /// "Create channel" in Browse channels: the create dialog instead.
     OpenCreate,
@@ -118,9 +228,16 @@ pub struct BrowseView {
     hide_joined: bool,
     /// The user may make a channel here (#1282), so Create shows.
     can_create: bool,
+    /// The channels ticked under "Not opened lately".
+    ticked: Vec<SharedString>,
+    /// Leave was pressed: the footer asks once for the whole batch.
+    confirm_leave: bool,
     handle: DialogHandle,
     focus_search: bool,
+    sort: BrowseSort,
+    sort_select: Entity<SelectState>,
     _subscription: gpui_kit::Subscription,
+    _sort_subscription: gpui_kit::Subscription,
 }
 
 impl EventEmitter<DirectoryEvent> for BrowseView {}
@@ -134,6 +251,23 @@ impl BrowseView {
         let search =
             cx.new(|cx| InputState::new(window, cx).placeholder(t!("directory-search-channels")));
         let subscription = cx.subscribe(&search, |_, _, _: &InputEvent, cx| cx.notify());
+        let sort_select = cx.new(|cx| {
+            let items = BrowseSort::ALL
+                .iter()
+                .map(|sort| SelectItem::new(sort.id(), sort.label()));
+            let mut state = SelectState::new(items, window, cx);
+            state.set_value(Some(BrowseSort::Name.id().into()), window, cx);
+            state
+        });
+        let sort_subscription = cx.subscribe(&sort_select, |this, _, event: &SelectEvent, cx| {
+            if let SelectEvent::Change(Some(value)) = event {
+                this.sort = BrowseSort::ALL
+                    .into_iter()
+                    .find(|sort| sort.id() == value.as_ref())
+                    .unwrap_or_default();
+                cx.notify();
+            }
+        });
         Self {
             channels: Vec::new(),
             team_name: team_name.into(),
@@ -141,9 +275,14 @@ impl BrowseView {
             kind: BrowseKind::default(),
             hide_joined: false,
             can_create: true,
+            ticked: Vec::new(),
+            confirm_leave: false,
             handle: DialogHandle::new(false),
             focus_search: false,
+            sort: BrowseSort::default(),
+            sort_select,
             _subscription: subscription,
+            _sort_subscription: sort_subscription,
         }
     }
 
@@ -159,6 +298,7 @@ impl BrowseView {
 
     pub fn set_channels(&mut self, channels: Vec<DirectoryChannel>, cx: &mut Context<Self>) {
         self.channels = channels;
+        self.ticked = self.ticked_shown(cx);
         cx.notify();
     }
 
@@ -172,6 +312,8 @@ impl BrowseView {
         self.search
             .update(cx, |search, cx| search.set_value("", window, cx));
         self.kind = BrowseKind::default();
+        self.ticked.clear();
+        self.confirm_leave = false;
         self.handle.open(window, cx);
         self.focus_search = true;
         cx.notify();
@@ -191,16 +333,90 @@ impl BrowseView {
         cx.emit(DirectoryEvent::Join(id));
     }
 
+    fn tick(&mut self, id: SharedString, ticked: bool, cx: &mut Context<Self>) {
+        self.ticked.retain(|other| *other != id);
+        if ticked {
+            self.ticked.push(id);
+        }
+        self.confirm_leave = false;
+        cx.notify();
+    }
+
+    /// The ticked channels still listed under "Not opened lately" and the
+    /// search: what Mute and Leave act on.
+    fn ticked_shown(&self, cx: &App) -> Vec<SharedString> {
+        let now = crate::clock::now().timestamp().as_millisecond();
+        let query = self.search.read(cx).value().trim().to_lowercase();
+        self.ticked
+            .iter()
+            .filter(|id| {
+                self.channels.iter().any(|channel| {
+                    channel.id == **id
+                        && stale(channel, now)
+                        && (query.is_empty() || matches_query(channel, &query))
+                })
+            })
+            .cloned()
+            .collect()
+    }
+
+    /// Leaves the ticked channels; they drop off the list at once.
+    fn leave_ticked(&mut self, cx: &mut Context<Self>) {
+        let ids = self.ticked_shown(cx);
+        self.ticked.clear();
+        self.confirm_leave = false;
+        for channel in self.channels.iter_mut() {
+            if ids.contains(&channel.id) {
+                channel.joined = false;
+                channel.last_viewed_at = None;
+            }
+        }
+        if !ids.is_empty() {
+            cx.emit(DirectoryEvent::Leave(ids));
+        }
+        cx.notify();
+    }
+
+    fn mute_ticked(&mut self, cx: &mut Context<Self>) {
+        let ids = self.ticked_shown(cx);
+        self.ticked.clear();
+        self.confirm_leave = false;
+        for channel in self.channels.iter_mut() {
+            if ids.contains(&channel.id) {
+                channel.muted = true;
+            }
+        }
+        if !ids.is_empty() {
+            cx.emit(DirectoryEvent::Mute(ids));
+        }
+        cx.notify();
+    }
+
     fn open_channel(&mut self, id: SharedString, window: &mut Window, cx: &mut Context<Self>) {
         self.handle.close(window, cx);
         cx.emit(DirectoryEvent::Open(id));
     }
 
-    fn row(&self, channel: &DirectoryChannel, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    /// A channel's row; `picking` (now) under "Not opened lately", where the
+    /// row ticks the channel and says when it was last opened.
+    fn row(
+        &self,
+        channel: &DirectoryChannel,
+        picking: Option<&jiff::Zoned>,
+        compact: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
         let muted = theme.colors.muted_foreground;
         let id = channel.id.clone();
-        let (row_id, button_id) = (id.clone(), id.clone());
+        let (row_id, button_id, tick_id) = (id.clone(), id.clone(), id.clone());
+        let picking_row = picking.is_some();
+        let ticked = picking_row && self.ticked.contains(&id);
+        let tick_view = cx.entity().downgrade();
+        let detail = match picking {
+            Some(now) => channel.last_viewed_at.map(|at| last_opened(at, now)),
+            None => channel.purpose.clone(),
+        };
         // An archived channel opens to read, as a joined one does.
         let joined = channel.joined || channel.archived;
         let members = t!("browse-members", count = channel.members);
@@ -235,7 +451,9 @@ impl BrowseView {
         div()
             .id(gpui_kit::ElementId::Name(format!("browse.{id}").into()))
             .role(gpui_kit::Role::Button)
-            .aria_label(if joined {
+            .aria_label(if picking.is_some() {
+                t!("browse-tick-channel", channel = channel.name.to_string())
+            } else if joined {
                 t!("browse-open-channel", channel = channel.name.to_string())
             } else {
                 t!("browse-join-channel", channel = channel.name.to_string())
@@ -250,19 +468,40 @@ impl BrowseView {
             .cursor_pointer()
             .hover(|style| style.bg(theme.colors.accent))
             .on_click(cx.listener(move |this, _, window, cx| {
-                if joined {
+                if picking_row {
+                    this.tick(row_id.clone(), !ticked, cx)
+                } else if joined {
                     this.open_channel(row_id.clone(), window, cx)
                 } else {
                     this.join(row_id.clone(), window, cx)
                 }
             }))
+            .when(picking_row, |row| {
+                row.child(
+                    Checkbox::new(gpui_kit::ElementId::Name(
+                        format!("browse.{id}.tick").into(),
+                    ))
+                    .checked(ticked)
+                    .aria_label(t!(
+                        "browse-tick-channel",
+                        channel = channel.name.to_string()
+                    ))
+                    .on_change(move |&next, _, cx| {
+                        tick_view
+                            .update(cx, |this, cx| this.tick(tick_id.clone(), next, cx))
+                            .ok();
+                    }),
+                )
+            })
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
                     .flex()
-                    .flex_col()
-                    .gap(theme.space(0.5))
+                    .flex_wrap()
+                    .gap_x(theme.space(1.5))
+                    .gap_y(theme.space(0.5))
+                    .items_center()
                     .child(
                         div()
                             .flex()
@@ -281,6 +520,14 @@ impl BrowseView {
                                     .text_color(theme.colors.foreground)
                                     .child(channel.name.clone()),
                             )
+                            .when(compact, |row| row.w_full()),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .flex_wrap()
+                            .gap(theme.space(1.5))
                             // No count is known offline; every channel has
                             // at least one member.
                             .when(channel.members > 0, |row| {
@@ -292,7 +539,24 @@ impl BrowseView {
                                         .child(members),
                                 )
                             })
-                            .when(channel.joined && !channel.archived, |row| {
+                            .when(picking_row && channel.muted, |row| {
+                                row.child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .flex()
+                                        .items_center()
+                                        .gap(theme.space(0.5))
+                                        .type_style(style::META, &theme)
+                                        .text_color(muted)
+                                        .child(
+                                            lucide(LucideIcon::BellOff)
+                                                .size(scaled(&theme, metrics::ICON_SMALL))
+                                                .text_color(muted),
+                                        )
+                                        .child(t!("browse-muted")),
+                                )
+                            })
+                            .when(channel.joined && !channel.archived && !picking_row, |row| {
                                 row.child(
                                     div()
                                         .flex_shrink_0()
@@ -310,8 +574,9 @@ impl BrowseView {
                                 )
                             }),
                     )
-                    .children(channel.purpose.clone().map(|purpose| {
+                    .children(detail.map(|purpose| {
                         div()
+                            .w_full()
                             .truncate()
                             .type_style(style::META, &theme)
                             .text_color(muted)
@@ -320,6 +585,121 @@ impl BrowseView {
             )
             .child(button)
     }
+}
+
+impl BrowseView {
+    /// "3 selected · Mute · Leave", and Leave asks once for the batch.
+    fn stale_footer(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let theme = UiTheme::read(cx).clone();
+        let shown = self.ticked_shown(cx);
+        let count = shown.len();
+        let private = self
+            .channels
+            .iter()
+            .filter(|channel| channel.private && shown.contains(&channel.id))
+            .count();
+        let none = count == 0;
+        let row = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(theme.space(2.))
+            .pt(theme.space(3.))
+            .border_t_1()
+            .border_color(theme.colors.border);
+        if self.confirm_leave {
+            return row
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .type_style(style::UI, &theme)
+                        .text_color(theme.colors.foreground)
+                        .child(t!("browse-leave-confirm", count = count, private = private)),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .gap(theme.space(2.))
+                        .child(
+                            Button::new("browse.stale.cancel")
+                                .variant(ButtonVariant::Outline)
+                                .size(ButtonSize::Sm)
+                                .label(t!("browse-cancel"))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.confirm_leave = false;
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            Button::new("browse.stale.leave-confirm")
+                                .variant(ButtonVariant::Destructive)
+                                .size(ButtonSize::Sm)
+                                .label(t!("browse-leave", count = count))
+                                .on_click(cx.listener(|this, _, _, cx| this.leave_ticked(cx))),
+                        ),
+                );
+        }
+        row.child(
+            div()
+                .type_style(style::META, &theme)
+                .text_color(theme.colors.muted_foreground)
+                .child(t!("browse-selected", count = count)),
+        )
+        .child(
+            div()
+                .flex()
+                .gap(theme.space(2.))
+                .child(
+                    Button::new("browse.stale.mute")
+                        .variant(ButtonVariant::Outline)
+                        .size(ButtonSize::Sm)
+                        .label(t!("browse-mute", count = count))
+                        .disabled(none)
+                        .on_click(cx.listener(|this, _, _, cx| this.mute_ticked(cx))),
+                )
+                .child(
+                    Button::new("browse.stale.leave")
+                        .variant(ButtonVariant::Destructive)
+                        .size(ButtonSize::Sm)
+                        .label(t!("browse-leave", count = count))
+                        .disabled(none)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.confirm_leave = true;
+                            cx.notify();
+                        })),
+                ),
+        )
+    }
+}
+
+/// Keep room for the controls and let longer directories scroll independently.
+fn directory_results(
+    id: &'static str,
+    rows: Vec<gpui_kit::AnyElement>,
+    empty: impl FnOnce() -> SharedString,
+    window: &Window,
+    theme: &UiTheme,
+) -> gpui_kit::Stateful<gpui_kit::Div> {
+    div()
+        .id(id)
+        .overflow_y_scroll()
+        .max_h((window.viewport_size().height * 0.5).min(scaled(theme, metrics::ROW_HEIGHT * 12.)))
+        .flex()
+        .flex_col()
+        .gap(theme.space(0.5))
+        .when(rows.is_empty(), |list| {
+            list.child(
+                div()
+                    .w_full()
+                    .py(theme.space(6.))
+                    .text_center()
+                    .type_style(style::UI, theme)
+                    .text_color(theme.colors.muted_foreground)
+                    .child(empty()),
+            )
+        })
+        .children(rows)
 }
 
 impl Render for BrowseView {
@@ -336,30 +716,39 @@ impl Render for BrowseView {
             BrowseKind::Archived if !archived_shown => BrowseKind::Public,
             kind => kind,
         };
-        let hide_joined = self.hide_joined && kind != BrowseKind::Archived;
-        let matching: Vec<&DirectoryChannel> = self
+        let now = crate::clock::now();
+        let now_ms = now.timestamp().as_millisecond();
+        let picking = kind == BrowseKind::Stale;
+        let hide_joined =
+            self.hide_joined && !matches!(kind, BrowseKind::Archived | BrowseKind::Stale);
+        let mut matching: Vec<&DirectoryChannel> = self
             .channels
             .iter()
-            .filter(|channel| kind.lists(channel))
+            .filter(|channel| kind.lists(channel, now_ms))
             .filter(|channel| !(hide_joined && channel.joined))
-            .filter(|channel| {
-                query.is_empty()
-                    || channel.name.to_lowercase().contains(&query)
-                    || channel
-                        .purpose
-                        .as_ref()
-                        .is_some_and(|purpose| purpose.to_lowercase().contains(&query))
-            })
+            .filter(|channel| query.is_empty() || matches_query(channel, &query))
             .collect();
+        // Longest unopened first; never opened before all.
+        if picking {
+            matching.sort_by_key(|channel| channel.last_viewed_at);
+        } else {
+            self.sort.sort(&mut matching);
+        }
+        // Reserve room for the channel name before fitting metadata beside it.
+        let compact = window.viewport_size().width < scaled(&theme, 520. * theme.text_scale);
         let rows: Vec<_> = matching
             .iter()
-            .map(|channel| self.row(channel, cx).into_any_element())
+            .map(|channel| {
+                self.row(channel, picking.then_some(&now), compact, cx)
+                    .into_any_element()
+            })
             .collect();
         let listed = self
             .channels
             .iter()
-            .filter(|channel| kind.lists(channel))
+            .filter(|channel| kind.lists(channel, now_ms))
             .count();
+        let any_stale = self.channels.iter().any(|c| stale(c, now_ms));
         let any_private = self.channels.iter().any(|c| !c.archived && c.private);
         let any_archived = archived_shown && self.channels.iter().any(|c| c.archived);
         let view = cx.entity().downgrade();
@@ -389,12 +778,20 @@ impl Render for BrowseView {
                     .child(t!("browse-filter-archived")),
                 )
             })
+            .when(any_stale, |group| {
+                group.item(
+                    crate::ui::toggle_group::ToggleGroupItem::new("browse.filter.stale", "stale")
+                        .child(t!("browse-filter-stale")),
+                )
+            })
             .on_change(move |next, _, cx| {
                 let kind = next
                     .first()
                     .map_or(BrowseKind::Public, |value| BrowseKind::of_id(value));
                 view.update(cx, |this, cx| {
                     this.kind = kind;
+                    this.ticked.clear();
+                    this.confirm_leave = false;
                     cx.notify();
                 })
                 .ok();
@@ -407,7 +804,7 @@ impl Render for BrowseView {
             .child(
                 Checkbox::new("browse.hide-joined")
                     .checked(self.hide_joined)
-                    .disabled(kind == BrowseKind::Archived)
+                    .disabled(matches!(kind, BrowseKind::Archived | BrowseKind::Stale))
                     .aria_label(t!("browse-hide-joined"))
                     .on_change(move |&next, _, cx| {
                         hide_view
@@ -432,97 +829,126 @@ impl Render for BrowseView {
             .child(
                 div()
                     .flex()
-                    .flex_col()
-                    .gap(theme.space(1.))
+                    .flex_wrap()
+                    .justify_between()
+                    .items_center()
+                    .gap(theme.space(2.))
                     .child(
-                        // As in Mattermost: making a channel is one step from
-                        // looking for one.
                         div()
                             .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap(theme.space(2.))
+                            .flex_col()
+                            .gap(theme.space(1.))
+                            .min_w_0()
                             .child(dialog_title("browse.title", cx).child(t!("browse-title")))
-                            .when(self.can_create, |row| {
-                                row.child(
-                                    Button::new("browse.create")
-                                        .variant(ButtonVariant::Outline)
-                                        .size(ButtonSize::Sm)
-                                        .label(t!("create-channel-title"))
-                                        .on_click(move |_, window, cx| {
-                                            create_view
-                                                .update(cx, |this, cx| {
-                                                    this.handle.close(window, cx);
-                                                    cx.emit(DirectoryEvent::OpenCreate);
-                                                })
-                                                .ok();
-                                        }),
-                                )
-                            }),
+                            .child(dialog_description("browse.description", cx).child(
+                                match kind {
+                                    BrowseKind::Archived => t!(
+                                        "browse-description-archived",
+                                        count = listed,
+                                        team = self.team_name.to_string()
+                                    ),
+                                    BrowseKind::Stale => {
+                                        t!("browse-description-stale", count = listed)
+                                    }
+                                    BrowseKind::Private => t!(
+                                        "browse-description-private",
+                                        count = listed,
+                                        team = self.team_name.to_string()
+                                    ),
+                                    BrowseKind::Public => t!(
+                                        "browse-description",
+                                        count = listed,
+                                        team = self.team_name.to_string()
+                                    ),
+                                },
+                            )),
                     )
-                    .child(
-                        dialog_description("browse.description", cx).child(match kind {
-                            BrowseKind::Archived => t!(
-                                "browse-description-archived",
-                                count = listed,
-                                team = self.team_name.to_string()
-                            ),
-                            BrowseKind::Private => t!(
-                                "browse-description-private",
-                                count = listed,
-                                team = self.team_name.to_string()
-                            ),
-                            BrowseKind::Public => t!(
-                                "browse-description",
-                                count = listed,
-                                team = self.team_name.to_string()
-                            ),
-                        }),
-                    ),
+                    .when(self.can_create, |row| {
+                        row.child(
+                            Button::new("browse.create")
+                                .variant(ButtonVariant::Outline)
+                                .size(ButtonSize::Sm)
+                                .label(t!("create-channel-title"))
+                                .on_click(move |_, window, cx| {
+                                    create_view
+                                        .update(cx, |this, cx| {
+                                            this.handle.close(window, cx);
+                                            cx.emit(DirectoryEvent::OpenCreate);
+                                        })
+                                        .ok();
+                                }),
+                        )
+                    }),
             )
-            .child(Input::new(&self.search).aria_label(t!("directory-search-channels")))
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .justify_between()
                     .gap(theme.space(2.))
-                    .when(any_private || any_archived, |row| row.child(filter))
-                    .child(hide_joined_box),
+                    .flex_wrap()
+                    .child(
+                        div()
+                            .flex_grow(1.)
+                            .flex_basis(theme.text(180.))
+                            .min_w_0()
+                            .child(
+                                Input::new(&self.search)
+                                    .aria_label(t!("directory-search-channels")),
+                            ),
+                    )
+                    .when(!picking, |row| {
+                        row.child(
+                            div().flex_grow(1.).flex_basis(theme.text(150.)).child(
+                                Select::new(&self.sort_select).aria_label(t!("browse-sort")),
+                            ),
+                        )
+                    }),
             )
             .child(
                 div()
-                    .id("browse.list")
-                    .overflow_y_scroll()
-                    .max_h(scaled(&theme, metrics::ROW_HEIGHT * 8.))
                     .flex()
-                    .flex_col()
-                    .gap(theme.space(0.5))
-                    .when(rows.is_empty(), |list| {
-                        list.child(
+                    .items_center()
+                    .flex_wrap()
+                    .justify_between()
+                    .gap(theme.space(2.))
+                    .when(any_private || any_archived || any_stale, |row| {
+                        row.child(
                             div()
-                                .w_full()
-                                .py(theme.space(6.))
-                                .text_center()
-                                .type_style(style::UI, &theme)
-                                .text_color(theme.colors.muted_foreground)
-                                .child(if !query.is_empty() {
-                                    t!("browse-no-match", query = query.to_string())
-                                } else if hide_joined {
-                                    t!("browse-all-joined")
-                                } else {
-                                    t!("browse-none")
-                                }),
+                                .id("browse.types")
+                                .max_w_full()
+                                .overflow_x_scroll()
+                                .child(filter),
                         )
                     })
-                    .children(rows),
+                    .when(!picking, |row| row.child(hide_joined_box)),
             )
+            .child(directory_results(
+                "browse.list",
+                rows,
+                || {
+                    if !query.is_empty() {
+                        t!("browse-no-match", query = query.to_string())
+                    } else if hide_joined {
+                        t!("browse-all-joined")
+                    } else {
+                        t!("browse-none")
+                    }
+                },
+                window,
+                &theme,
+            ))
+            .when(picking && !matching.is_empty(), |body| {
+                body.child(self.stale_footer(cx))
+            })
     }
 }
 
 /// The most people a group message holds besides the user: Mattermost
 /// groups have 3 to 8 members.
 pub const GROUP_MAX_OTHERS: usize = 7;
+
+/// The longest channel name the server takes.
+pub const CHANNEL_NAME_MAX: usize = 64;
 
 /// The "New message" dialog: pick a person to message, or tick several
 /// for a group message.
@@ -711,7 +1137,12 @@ impl NewMessageView {
         }
     }
 
-    fn row(&self, profile: &UserProfile, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn row(
+        &self,
+        profile: &UserProfile,
+        compact: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
         let palette = Palette::read(cx);
         let dot = match profile.presence {
@@ -735,7 +1166,8 @@ impl NewMessageView {
                 "new-message-person",
                 name = profile.display_name.to_string()
             ))
-            .h(scaled(&theme, metrics::ROW_HEIGHT + 8.))
+            .py(theme.space(1.5))
+            .flex_shrink_0()
             .px(theme.space(2.))
             .mx(theme.space(-2.))
             .rounded(theme.radius.md)
@@ -797,28 +1229,40 @@ impl NewMessageView {
             )
             .child(
                 div()
+                    .flex()
+                    .flex_1()
                     .min_w_0()
-                    .truncate()
-                    .type_style(style::UI, &theme)
-                    .text_color(theme.colors.foreground)
-                    .child(profile.display_name.clone()),
+                    .flex_col()
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .type_style(style::UI_STRONG, &theme)
+                            .text_color(theme.colors.foreground)
+                            .child(profile.display_name.clone()),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .type_style(style::META, &theme)
+                            .text_color(theme.colors.muted_foreground)
+                            .child(format!("@{username}")),
+                    ),
             )
-            .child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .type_style(style::META, &theme)
-                    .text_color(theme.colors.muted_foreground)
-                    .child(format!("@{username}")),
-            )
-            .children(profile.position.clone().map(|position| {
-                div()
-                    .ml_auto()
-                    .flex_shrink_0()
-                    .type_style(style::META, &theme)
-                    .text_color(theme.colors.muted_foreground)
-                    .child(position)
-            }))
+            .when(!compact, |row| {
+                row.when_some(profile.position.clone(), |row, position| {
+                    row.child(
+                        div()
+                            .ml_auto()
+                            .max_w(gpui_kit::relative(0.35))
+                            .truncate()
+                            .type_style(style::META, &theme)
+                            .text_color(theme.colors.muted_foreground)
+                            .child(position),
+                    )
+                })
+            })
     }
 
     /// The ticked people as removable tags above the list.
@@ -855,16 +1299,17 @@ impl Render for NewMessageView {
             window.on_next_frame(move |window, cx| window.focus(&focus, cx));
         }
         let query = self.search.read(cx).value().trim().to_lowercase();
+        let compact = window.viewport_size().width < scaled(&theme, 420. * theme.text_scale);
         let rows: Vec<_> = self
             .matches(cx)
             .iter()
-            .map(|profile| self.row(profile, cx).into_any_element())
+            .map(|profile| self.row(profile, compact, cx).into_any_element())
             .collect();
         let count = self.selected.len();
-        let note = if self.is_full() {
+        let note = if count == 0 {
+            t!("new-message-description")
+        } else if self.is_full() {
             t!("new-message-group-full")
-        } else if count == 0 {
-            t!("new-message-group-hint")
         } else {
             t!("new-message-group-room", count = GROUP_MAX_OTHERS - count)
         };
@@ -878,47 +1323,24 @@ impl Render for NewMessageView {
                     .flex_col()
                     .gap(theme.space(1.))
                     .child(dialog_title("new-message.title", cx).child(t!("new-message-title")))
-                    .child(
-                        dialog_description("new-message.description", cx)
-                            .child(t!("new-message-description")),
-                    ),
+                    .child(dialog_description("new-message.description", cx).child(note)),
             )
             .when(count > 0, |this| this.child(self.picked(cx)))
             .child(Input::new(&self.search).aria_label(t!("directory-search-people")))
-            .child(
-                div()
-                    .id("new-message.list")
-                    .overflow_y_scroll()
-                    .max_h(scaled(&theme, metrics::ROW_HEIGHT * 8.))
-                    .flex()
-                    .flex_col()
-                    .gap(theme.space(0.5))
-                    .when(rows.is_empty(), |list| {
-                        list.child(
-                            div()
-                                .w_full()
-                                .py(theme.space(6.))
-                                .text_center()
-                                .type_style(style::UI, &theme)
-                                .text_color(theme.colors.muted_foreground)
-                                .child(t!("directory-nobody-matches", query = query.to_string())),
-                        )
-                    })
-                    .children(rows),
-            )
+            .child(directory_results(
+                "new-message.list",
+                rows,
+                || t!("directory-nobody-matches", query = query.to_string()),
+                window,
+                &theme,
+            ))
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap(theme.space(2.))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .type_style(style::META, &theme)
-                            .text_color(theme.colors.muted_foreground)
-                            .child(note),
-                    )
+                    .flex_wrap()
+                    .justify_end()
                     .child(
                         Button::new("new-message.cancel")
                             .variant(ButtonVariant::Outline)
@@ -927,13 +1349,14 @@ impl Render for NewMessageView {
                                 this.handle.close(window, cx);
                             })),
                     )
-                    .child(
-                        Button::new("new-message.go")
-                            .variant(ButtonVariant::Default)
-                            .disabled(count == 0)
-                            .label(t!("new-message-go", count = count))
-                            .on_click(cx.listener(|this, _, window, cx| this.go(window, cx))),
-                    ),
+                    .when(count > 0, |row| {
+                        row.child(
+                            Button::new("new-message.go")
+                                .variant(ButtonVariant::Default)
+                                .label(t!("new-message-go", count = count))
+                                .on_click(cx.listener(|this, _, window, cx| this.go(window, cx))),
+                        )
+                    }),
             )
     }
 }
@@ -958,8 +1381,24 @@ pub fn channel_handle(name: &str) -> String {
     handle.trim_end_matches(['-', '_']).to_owned()
 }
 
+/// What "New channel like this" (#1688) carries over that the dialog
+/// has no field for: the header, and the sidebar category to file the
+/// new channel in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Like {
+    /// The channel's name, for the line that says where things come from.
+    pub name: SharedString,
+    pub header: Option<SharedString>,
+    pub purpose: Option<SharedString>,
+    pub private: bool,
+    /// A custom or favorites category; the default Channels needs no move.
+    pub category: Option<SharedString>,
+}
+
 /// The "Create channel" dialog: name, purpose, public or private.
 pub struct CreateChannelView {
+    /// Started from another channel (#1688).
+    like: Option<Like>,
     name: Entity<InputState>,
     /// The end of the address, once the user chose Edit: it stops
     /// following the name, as in Mattermost.
@@ -991,6 +1430,7 @@ impl CreateChannelView {
             cx.subscribe(&purpose, |_, _, _: &InputEvent, cx| cx.notify()),
         ];
         Self {
+            like: None,
             name,
             url,
             editing_url: false,
@@ -1014,20 +1454,45 @@ impl CreateChannelView {
         &mut self,
         prefix: Option<SharedString>,
         rights: crate::teams::TeamRights,
+        name: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.prefix = prefix;
         self.rights = rights;
+        self.like = None;
         self.editing_url = false;
         self.name
-            .update(cx, |name, cx| name.set_value("", window, cx));
+            .update(cx, |field, cx| field.set_value(name, window, cx));
         self.purpose
             .update(cx, |purpose, cx| purpose.set_value("", window, cx));
         // Public unless only private channels are allowed.
         self.private = !rights.create_public && rights.create_private;
         self.handle.open(window, cx);
         self.focus_name = true;
+        cx.notify();
+    }
+
+    /// The dialog filled in from another channel (#1688): its purpose
+    /// and visibility where the team allows that kind, with the rest kept
+    /// for when the channel exists.
+    pub fn open_like(
+        &mut self,
+        prefix: Option<SharedString>,
+        rights: crate::teams::TeamRights,
+        like: Like,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open(prefix, rights, "", window, cx);
+        if let Some(purpose) = like.purpose.clone() {
+            self.purpose
+                .update(cx, |field, cx| field.set_value(purpose, window, cx));
+        }
+        if (like.private && rights.create_private) || (!like.private && rights.create_public) {
+            self.private = like.private;
+        }
+        self.like = Some(like);
         cx.notify();
     }
 
@@ -1147,6 +1612,7 @@ impl CreateChannelView {
             url,
             purpose,
             private: self.private,
+            like: self.like.take(),
         });
     }
 }
@@ -1174,10 +1640,12 @@ impl Render for CreateChannelView {
                     .child(
                         dialog_title("create-channel.title", cx).child(t!("create-channel-title")),
                     )
-                    .child(
-                        dialog_description("create-channel.description", cx)
-                            .child(t!("create-channel-description")),
-                    ),
+                    .when_some(self.like.as_ref(), |header, like| {
+                        header.child(
+                            dialog_description("create-channel.description", cx)
+                                .child(t!("create-channel-like", channel = like.name.to_string())),
+                        )
+                    }),
             )
             .child(
                 Field::new("create-channel.name", &self.name)
@@ -1210,12 +1678,12 @@ impl Render for CreateChannelView {
                             .value(if self.private { "private" } else { "public" })
                             .item(
                                 RadioItem::new("create-channel.public", "public")
-                                    .label(t!("create-channel-public"))
+                                    .label(t!("create-channel-public-label"))
                                     .disabled(!self.rights.create_public),
                             )
                             .item(
                                 RadioItem::new("create-channel.private", "private")
-                                    .label(t!("create-channel-private"))
+                                    .label(t!("create-channel-private-label"))
                                     .disabled(!self.rights.create_private),
                             )
                             .on_change(move |value, _, cx| {
@@ -1224,6 +1692,16 @@ impl Render for CreateChannelView {
                                     cx.notify();
                                 })
                                 .ok();
+                            }),
+                    )
+                    .child(
+                        div()
+                            .type_style(style::META, &theme)
+                            .text_color(theme.colors.muted_foreground)
+                            .child(if self.private {
+                                t!("create-channel-private")
+                            } else {
+                                t!("create-channel-public")
                             }),
                     ),
             )
@@ -1340,6 +1818,50 @@ fn email_list(text: &str) -> Vec<String> {
         })
         .map(str::to_owned)
         .collect()
+}
+
+/// A pasted list of people such as `@ada, @grace bob` (#1862): the ids of
+/// the `profiles` it names, in the list's order, and the names nobody
+/// matches. A search is a list only when it names two or more people by
+/// their exact username, so "ada lovelace" stays a plain search.
+fn handle_list(
+    query: &str,
+    profiles: &[UserProfile],
+    members: &[UserProfile],
+) -> Option<(Vec<SharedString>, Vec<String>)> {
+    let names: Vec<&str> = query
+        .split(|c: char| c == ',' || c == ';' || c.is_whitespace())
+        .map(|name| name.trim().trim_start_matches('@'))
+        .filter(|name| !name.is_empty())
+        .collect();
+    if names.len() < 2 {
+        return None;
+    }
+    let find = |people: &[UserProfile], name: &str| {
+        people
+            .iter()
+            .find(|person| person.username.eq_ignore_ascii_case(name))
+            .map(|person| person.user_id.clone())
+    };
+    let mut found = Vec::new();
+    let mut missing = Vec::new();
+    let mut known = 0;
+    for name in names {
+        if let Some(id) = find(profiles, name) {
+            known += 1;
+            if !found.contains(&id) {
+                found.push(id);
+            }
+        } else if find(members, name).is_some() {
+            known += 1;
+        } else if !missing
+            .iter()
+            .any(|missed: &String| missed.eq_ignore_ascii_case(name))
+        {
+            missing.push(name.to_owned());
+        }
+    }
+    (known >= 2).then_some((found, missing))
 }
 
 impl AddMembersView {
@@ -1648,6 +2170,105 @@ impl AddMembersView {
         self.group_pending = Some(group_id.clone());
         cx.emit(AddMembersEvent::GroupMembers(group_id));
         cx.notify();
+    }
+
+    /// Ticks everyone a pasted list names (#1862) and clears the search.
+    fn select_listed(
+        &mut self,
+        ids: Vec<SharedString>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        for id in ids {
+            if !self.selected.contains(&id) {
+                self.selected.push(id);
+            }
+        }
+        self.search
+            .update(cx, |search, cx| search.set_value("", window, cx));
+        self.focus_search = true;
+        cx.notify();
+    }
+
+    /// The row over a pasted list's people (#1862): one click ticks them
+    /// all; the names nobody matched are listed under it.
+    fn list_row(
+        &self,
+        ids: &[SharedString],
+        missing: &[String],
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::AnyElement {
+        let theme = UiTheme::read(cx).clone();
+        let ids = ids.to_vec();
+        let count = ids.len();
+        let label = t!("add-members-list-select", count = count);
+        div()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .id("add-members.list-select")
+                    .role(gpui_kit::Role::Button)
+                    .aria_label(label.clone())
+                    .h(scaled(&theme, metrics::ROW_HEIGHT + 8.))
+                    .px(theme.space(2.))
+                    .mx(theme.space(-2.))
+                    .rounded(theme.radius.md)
+                    .flex()
+                    .items_center()
+                    .gap(theme.space(3.))
+                    .when(count > 0, |row| {
+                        row.cursor_pointer()
+                            .hover(|style| style.bg(theme.colors.accent))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.select_listed(ids.clone(), window, cx)
+                            }))
+                    })
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .size(scaled(&theme, 24.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(
+                                lucide(LucideIcon::ListChecks)
+                                    .size(scaled(&theme, 14.))
+                                    .text_color(theme.colors.muted_foreground),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .type_style(style::UI, &theme)
+                            .text_color(if count > 0 {
+                                theme.colors.foreground
+                            } else {
+                                theme.colors.muted_foreground
+                            })
+                            .child(label),
+                    ),
+            )
+            .when(!missing.is_empty(), |list| {
+                list.child(
+                    div()
+                        .px(theme.space(2.))
+                        .pb(theme.space(1.))
+                        .type_style(style::META, &theme)
+                        .text_color(theme.colors.muted_foreground)
+                        .child(t!(
+                            "add-members-list-missing",
+                            count = missing.len(),
+                            names = missing
+                                .iter()
+                                .map(|name| format!("@{name}"))
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        )),
+                )
+            })
+            .into_any_element()
     }
 
     fn group_row(
@@ -2019,21 +2640,32 @@ impl Render for AddMembersView {
                 .map(|channel| self.guest_channel_row(channel, cx).into_any_element())
                 .collect()
         } else {
-            let mut rows: Vec<_> = self
-                .profiles
-                .iter()
-                .filter(|profile| {
-                    query.is_empty()
-                        || profile.display_name.to_lowercase().contains(&query)
-                        || profile.username.to_lowercase().contains(&query)
-                })
-                .map(|profile| self.row(profile, cx).into_any_element())
-                .collect();
-            rows.extend(
-                self.already_in(&query)
-                    .map(|profile| self.member_row(profile, cx).into_any_element()),
-            );
-            rows
+            if let Some((ids, missing)) = handle_list(&query, &self.profiles, &self.members) {
+                let mut rows = vec![self.list_row(&ids, &missing, cx)];
+                rows.extend(ids.iter().filter_map(|id| {
+                    self.profiles
+                        .iter()
+                        .find(|profile| profile.user_id == *id)
+                        .map(|profile| self.row(profile, cx).into_any_element())
+                }));
+                rows
+            } else {
+                let mut rows: Vec<_> = self
+                    .profiles
+                    .iter()
+                    .filter(|profile| {
+                        query.is_empty()
+                            || profile.display_name.to_lowercase().contains(&query)
+                            || profile.username.to_lowercase().contains(&query)
+                    })
+                    .map(|profile| self.row(profile, cx).into_any_element())
+                    .collect();
+                rows.extend(
+                    self.already_in(&query)
+                        .map(|profile| self.member_row(profile, cx).into_any_element()),
+                );
+                rows
+            }
         };
         let emails = self.typed_emails(cx).len();
         let guest_channels = team.as_ref().map_or(0, |team| team.guest_channels.len());
@@ -2731,6 +3363,116 @@ impl Render for JoinTeamView {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_pasted_list_picks_the_people_it_names() {
+        use super::handle_list;
+        use crate::{profile::UserProfile, sidebar::Presence};
+        let person = |name: &str| UserProfile {
+            user_id: format!("id-{name}").into(),
+            username: name.to_string().into(),
+            display_name: name.to_string().into(),
+            position: None,
+            presence: Presence::Offline,
+            status: None,
+            time_zone: None,
+            tag: None,
+            email: None,
+            last_active: None,
+            full_name: None,
+            role: None,
+            own: false,
+            attributes: None,
+        };
+        let profiles = [person("ada"), person("grace"), person("alan")];
+        let members = [person("linus")];
+        assert_eq!(handle_list("ada", &profiles, &members), None);
+        // A name search with a space is not a list.
+        assert_eq!(handle_list("ada lovelace", &profiles, &members), None);
+        assert_eq!(
+            handle_list("@Grace, @ada  ada;@linus @bob", &profiles, &members),
+            Some((
+                vec!["id-grace".into(), "id-ada".into()],
+                vec!["bob".to_string()]
+            ))
+        );
+    }
+
+    #[test]
+    fn browse_sorts_by_members_newest_and_activity() {
+        use super::{BrowseSort, DirectoryChannel};
+        let channel =
+            |name: &str, members: usize, created_at: i64, last_post_at: i64| DirectoryChannel {
+                id: name.to_string().into(),
+                name: name.to_string().into(),
+                purpose: None,
+                members,
+                joined: false,
+                handle: name.to_string().into(),
+                archived: false,
+                private: false,
+                last_viewed_at: None,
+                muted: false,
+                created_at,
+                last_post_at,
+            };
+        let all = [
+            channel("art", 3, 10, 300),
+            channel("books", 9, 30, 100),
+            channel("cycling", 5, 20, 200),
+        ];
+        let order = |sort: BrowseSort| {
+            let mut rows: Vec<&DirectoryChannel> = all.iter().collect();
+            sort.sort(&mut rows);
+            rows.iter()
+                .map(|row| row.name.to_string())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(order(BrowseSort::Name), ["art", "books", "cycling"]);
+        assert_eq!(order(BrowseSort::Members), ["books", "cycling", "art"]);
+        assert_eq!(order(BrowseSort::Newest), ["books", "cycling", "art"]);
+        assert_eq!(order(BrowseSort::Active), ["art", "cycling", "books"]);
+    }
+
+    #[test]
+    fn not_opened_lately_lists_old_channels_and_spares_the_rest() {
+        use super::{BrowseKind, DirectoryChannel, STALE_AFTER_MS, stale};
+        let now = 1_800_000_000_000;
+        let channel = |handle: &str, seen: Option<i64>| DirectoryChannel {
+            id: handle.to_string().into(),
+            name: handle.to_string().into(),
+            purpose: None,
+            members: 5,
+            joined: seen.is_some(),
+            handle: handle.to_string().into(),
+            archived: false,
+            private: false,
+            last_viewed_at: seen,
+            muted: false,
+            created_at: 0,
+            last_post_at: 0,
+        };
+        let old = now - STALE_AFTER_MS;
+        assert!(stale(&channel("book-swap", Some(old)), now));
+        assert!(stale(&channel("never", Some(0)), now));
+        assert!(!stale(&channel("recent", Some(old + 1)), now));
+        assert!(!stale(&channel("not-in", None), now));
+        assert!(!stale(&channel("town-square", Some(0)), now));
+        assert!(!stale(&channel("off-topic", Some(0)), now));
+        let alone = DirectoryChannel {
+            private: true,
+            members: 1,
+            ..channel("mine", Some(0))
+        };
+        assert!(!stale(&alone, now));
+        let archived = DirectoryChannel {
+            archived: true,
+            ..channel("gone", Some(0))
+        };
+        assert!(!stale(&archived, now));
+        assert!(BrowseKind::Stale.lists(&channel("book-swap", Some(old)), now));
+        assert_eq!(BrowseKind::of_id(BrowseKind::Stale.id()), BrowseKind::Stale);
+    }
+
     #[test]
     fn email_invites_take_only_addresses() {
         assert_eq!(

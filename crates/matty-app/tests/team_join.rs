@@ -256,11 +256,12 @@ fn a_team_tabs_menu_answers_the_keyboard(cx: &mut gpui_kit::TestAppContext) {
     cx.simulate_mouse_down(tab, MouseButton::Right, Modifiers::none());
     cx.simulate_mouse_up(tab, MouseButton::Right, Modifiers::none());
     cx.run_until_parked();
-    cx.simulate_keystrokes("down down enter");
+    // View members, Mute for me (#1855), then Leave team.
+    cx.simulate_keystrokes("down down down enter");
     cx.run_until_parked();
     assert!(
         drew(&mut cx, "Leave team"),
-        "Down twice and Enter pick Leave team"
+        "Down three times and Enter pick Leave team"
     );
 }
 
