@@ -347,6 +347,43 @@ impl Render for CrashPrompt {
 mod tests {
     use super::*;
 
+    // A separate process keeps the global hook, logger and log folder out
+    // of the other tests. Linux honors XDG_STATE_HOME for the whole run.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_injected_panic_is_reported_once() {
+        const INJECT: &str = "MATTY_TEST_CRASH";
+        if std::env::var_os(INJECT).is_some() {
+            let _logs =
+                crate::logging::init(crate::logging::default_dir().as_deref(), Default::default());
+            install();
+            tracing::info!("before the injected panic");
+            panic!("injected failure on `private message` at https://chat.example.org");
+        }
+
+        let state = tempfile::tempdir().unwrap();
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .arg("--exact")
+            .arg("crash::tests::an_injected_panic_is_reported_once")
+            .env(INJECT, "1")
+            .env("XDG_STATE_HOME", state.path())
+            .output()
+            .unwrap();
+        assert!(!child.status.success());
+        let logs = state.path().join("matty/logs");
+        let pending = take_pending_in(&logs).expect("the panic hook should save a report");
+        assert!(pending.summary.contains("injected failure"));
+        assert!(!pending.summary.contains("private message"));
+        assert!(!pending.summary.contains("chat.example.org"));
+        assert!(
+            pending
+                .log
+                .iter()
+                .any(|line| line.contains("before the injected panic"))
+        );
+        assert!(take_pending_in(&logs).is_none());
+    }
+
     #[test]
     fn redacts_content_but_keeps_code_in_a_message() {
         let message =
