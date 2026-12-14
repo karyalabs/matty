@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/karyalabs/matty/releases"><b>Download</b></a> ·
+  <a href="https://github.com/karyalabs/matty/releases/latest"><b>Download</b></a> ·
   <a href="https://karyalabs.dev/matty/app/"><b>Open in your browser</b></a> ·
   <a href="https://demo.karyalabs.dev/matty/"><b>Try the demo</b></a> ·
   <a href="CHANGELOG.md">Changelog</a>
@@ -23,21 +23,21 @@ UI framework behind Zed, with the
 process with no browser engine inside. It opens in a fraction of a second,
 switches channels without a spinner, and keeps working offline.
 
-> **Status: pre-release.** For everyday use, pick the newest beta on
-> [Releases](https://github.com/karyalabs/matty/releases). An alpha may
-> appear above it if there's a newer build to try. The plan of record is
-> [docs/PLAN.md](docs/PLAN.md), and work is tracked in
-> [GitHub issues](https://github.com/karyalabs/matty/issues). Matty is an
-> unofficial client, not made or endorsed by Mattermost, Inc.
+Download the [latest stable release](https://github.com/karyalabs/matty/releases/latest)
+for everyday use. You can also [try a preview](https://github.com/karyalabs/matty/releases)
+or follow development in the [project plan](docs/PLAN.md) and
+[GitHub issues](https://github.com/karyalabs/matty/issues).
+
+Matty is an unofficial client. Mattermost, Inc. does not make or endorse it.
 
 ## Get Matty
 
 | Platform | How |
 | --- | --- |
-| **macOS** 13 or later, Apple silicon and Intel | `Matty-<version>.dmg` from [Releases](https://github.com/karyalabs/matty/releases). Signed and notarized, and it updates itself. |
-| **Linux** x86_64 | `.deb`, `.rpm`, AppImage or tarball from [Releases](https://github.com/karyalabs/matty/releases). |
+| **macOS** 13 or later, Apple silicon and Intel | `Matty-<version>.dmg` from [Releases](https://github.com/karyalabs/matty/releases/latest). Or run `brew install --cask karyalabs/matty/matty`. |
+| **Linux** x86_64 | `.deb`, `.rpm`, AppImage or tarball from [Releases](https://github.com/karyalabs/matty/releases/latest). |
 | **Nix, NixOS** x86_64 | `nix run github:karyalabs/matty`, or add the flake to your system ([docs/nix.md](docs/nix.md)). |
-| **Windows** x86_64 (preview) | The `.msi` from [Releases](https://github.com/karyalabs/matty/releases). It installs for you alone, with no administrator prompt. Windows is a preview: it is not code signed, and fewer people have tested it. |
+| **Windows** x86_64 (preview) | The `.msi` from [Releases](https://github.com/karyalabs/matty/releases/latest). It installs for you alone, with no administrator prompt. Windows is a preview: it is not code signed, and fewer people have tested it. |
 | **Web** | <https://karyalabs.dev/matty/app/> for your own server, after a one-time [server setting](docs/web.md#what-the-server-needs). |
 | **Just looking** | <https://demo.karyalabs.dev/matty/> opens a sample workspace in your browser. No account, no server. |
 
@@ -178,9 +178,9 @@ shasum -a 256 -c SHA256SUMS --ignore-missing
 **macOS.** Open `Matty-<version>.dmg` and drag Matty to Applications.
 Releases are signed and notarized, so macOS opens them without a warning,
 and Matty updates itself from signed releases. Your sign-in tokens stay in
-the keychain under "Matty" until you sign out. A Homebrew cask
-(`karyalabs/matty/matty`) arrives with the first stable release; it is not
-published for pre-releases.
+the keychain under "Matty" until you sign out. To install with Homebrew,
+run `brew install --cask karyalabs/matty/matty`. Matty handles updates
+for both installation methods.
 
 **Linux.** Pick the package for your distribution:
 
@@ -193,13 +193,13 @@ chmod +x Matty-<version>-x86_64.AppImage && ./Matty-<version>-x86_64.AppImage
 There is a plain tarball too. To update, install the newer package.
 
 **Arch Linux.** [`matty-bin`](https://aur.archlinux.org/packages/matty-bin) in
-the AUR repackages the release tarball, checks it against `SHA256SUMS`, and
-follows new betas within a day (`paru -S matty-bin` or `yay -S matty-bin`).
+the AUR repackages the release tarball and checks it against `SHA256SUMS`.
+Install with `paru -S matty-bin` or `yay -S matty-bin`.
 It is maintained by the community at
 [adriadam10/matty-bin](https://github.com/adriadam10/matty-bin).
 
 **Nix and NixOS.** `nix run github:karyalabs/matty` runs the latest
-release; [docs/nix.md](docs/nix.md) covers installing it with
+stable release. [docs/nix.md](docs/nix.md) covers installing it with
 `nix profile` or a NixOS or Home Manager flake, and how updates work there.
 
 **Windows (preview).** Run `Matty-<version>-x86_64.msi`. Windows builds are a

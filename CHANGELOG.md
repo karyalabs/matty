@@ -9,6 +9,28 @@ Fixed, Removed.
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-14
+
+Matty’s first stable release brings channels, direct messages and threads
+from your Mattermost servers into one workspace. Open the quick switcher
+with Cmd+K on Mac or Ctrl+K on Windows and Linux.
+
+### Added
+
+- A stable update channel for new installs. If you chose the beta channel,
+  you can also receive stable releases. Change your preference under
+  Settings → Advanced.
+- A Homebrew cask for macOS. The Nix flake also follows stable releases.
+
+### Upgrading from preview builds
+
+- Keep your existing profile. You can install the stable build over the
+  preview. Windows users on 0.1.0-beta.35 or earlier should run the MSI
+  once. Windows remains an unsigned preview.
+- See the [getting started guide](https://karyalabs.dev/matty/guide/) for
+  sign-in and the [known limitations](https://github.com/karyalabs/matty/blob/v1.0.0/README.md#known-limitations)
+  for calls, plugins and administration.
+
 ## [0.1.1-alpha.2] - 2026-12-14
 
 ### Added
@@ -1030,7 +1052,8 @@ karyalabs organization.
 The beta 3 review fixes (#612). Earlier betas: see the
 [GitHub releases](https://github.com/karyalabs/matty/releases).
 
-[Unreleased]: https://github.com/karyalabs/matty/compare/v0.1.1-alpha.2...HEAD
+[Unreleased]: https://github.com/karyalabs/matty/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/karyalabs/matty/releases/tag/v1.0.0
 [0.1.1-alpha.2]: https://github.com/karyalabs/matty/releases/tag/v0.1.1-alpha.2
 [0.1.1-alpha.1]: https://github.com/karyalabs/matty/releases/tag/v0.1.1-alpha.1
 [0.1.0-beta.36]: https://github.com/karyalabs/matty/releases/tag/v0.1.0-beta.36
