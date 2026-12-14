@@ -60,6 +60,8 @@ pub mod live;
 pub mod logging;
 pub mod login;
 pub mod login_item;
+#[cfg(target_os = "macos")]
+mod macos_close;
 mod main_window;
 pub mod mattermost_theme;
 pub mod meetings;
@@ -386,6 +388,52 @@ fn close_hides(cx: &App) -> bool {
     cfg!(target_os = "macos") || cx.has_global::<CloseHides>()
 }
 
+struct ClosingFullscreen;
+impl gpui_kit::Global for ClosingFullscreen {}
+
+/// AppKit can ignore a hide while the window owns a full-screen Space.
+/// Keep repeated close requests from toggling the window back into it.
+fn exit_fullscreen_for_close(window: &Window, cx: &mut App) {
+    cx.set_global(ClosingFullscreen);
+    let (done, exited) = async_channel::bounded(1);
+    #[cfg(target_os = "macos")]
+    let observer = if cx.has_global::<CloseHides>() {
+        None
+    } else {
+        macos_close::observe_exit(window, done.clone())
+    };
+    window.toggle_fullscreen();
+    // The test platform completes the transition synchronously.
+    if !window.is_fullscreen() {
+        let _ = done.try_send(());
+    }
+
+    // Release the observer and allow another attempt if AppKit cancels.
+    let timeout = cx
+        .background_executor()
+        .timer(std::time::Duration::from_secs(5));
+    let watchdog = cx.spawn(async move |_| {
+        timeout.await;
+        done.close();
+    });
+    let handle = window.window_handle();
+    cx.spawn(async move |cx| {
+        let _ = exited.recv().await;
+        drop(watchdog);
+        #[cfg(target_os = "macos")]
+        drop(observer);
+        cx.update(|cx| {
+            cx.remove_global::<ClosingFullscreen>();
+            let _ = handle.update(cx, |_, window, cx| {
+                if !window.is_fullscreen() {
+                    hide_for_close(cx);
+                }
+            });
+        });
+    })
+    .detach();
+}
+
 /// Hides the app in place of closing the main window, once the close
 /// event is over: AppKit sends deactivation events while it hides, and
 /// they must not arrive while the app is borrowed.
@@ -666,7 +714,14 @@ impl gpui_kit::Global for TrayClose {}
 /// keep running. The window owns sync and notifications (#929, #932).
 pub(crate) fn keep_running_on_close(window: &mut Window, cx: &mut App) -> bool {
     if close_hides(cx) {
-        hide_for_close(cx);
+        if cx.has_global::<ClosingFullscreen>() {
+            return true;
+        }
+        if window.is_fullscreen() {
+            exit_fullscreen_for_close(window, cx);
+        } else {
+            hide_for_close(cx);
+        }
         return true;
     }
     if !tray_up(cx) {
