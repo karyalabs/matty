@@ -407,9 +407,37 @@ impl WsConnection {
     }
 
     /// Asks for the statuses of `user_ids`; the reply's `data` maps user id
-    /// to status.
+    /// to status. Large requests return the first reply with the combined
+    /// status map, or the first failure if a batch was refused.
     pub async fn get_statuses_by_ids(&self, user_ids: &[&str]) -> Result<WsReply, ApiError> {
-        self.send("get_statuses_by_ids", json!({ "user_ids": user_ids }))
+        // Mattermost closes the socket (1009) above 8 KiB. 100 26-character
+        // ids plus the JSON envelope take about 3 KiB. Keep an empty query
+        // as a real request too, as callers use it to check the connection.
+        const BATCH: usize = 100;
+        let (first, rest) = user_ids.split_at(user_ids.len().min(BATCH));
+        let mut reply = self.status_batch(first).await?;
+        if rest.is_empty() || !reply.is_ok() {
+            return Ok(reply);
+        }
+        let mut statuses = serde_json::Map::new();
+        if let Some(Value::Object(data)) = reply.data.take() {
+            statuses.extend(data);
+        }
+        for ids in rest.chunks(BATCH) {
+            let batch = self.status_batch(ids).await?;
+            if !batch.is_ok() {
+                return Ok(batch);
+            }
+            if let Some(Value::Object(data)) = batch.data {
+                statuses.extend(data);
+            }
+        }
+        reply.data = Some(Value::Object(statuses));
+        Ok(reply)
+    }
+
+    async fn status_batch(&self, ids: &[&str]) -> Result<WsReply, ApiError> {
+        self.send("get_statuses_by_ids", json!({ "user_ids": ids }))
             .await
     }
 
