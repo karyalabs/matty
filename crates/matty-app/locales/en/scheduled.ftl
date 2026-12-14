@@ -2,6 +2,8 @@
 # Scheduled tab of the Drafts view.
 
 schedule-message = Schedule message
+schedule-preset-hour = In 1 hour ({ $time })
+schedule-preset-today = Today at { $time }
 schedule-preset-tomorrow = Tomorrow at { $time }
 schedule-preset-monday = Monday at { $time }
 # Offered on a Monday, for the Monday a week away.
@@ -21,6 +23,9 @@ schedule-edit-title = Edit scheduled message
 schedule-description = It posts at the time you pick, in your time zone, even while Matty is closed.
 schedule-posts-at = Posts at
 schedule-time-passed = Pick a time that is still ahead.
+schedule-repeat = Repeat
+schedule-repeat-once = Once
+schedule-repeat-weeks = Every week, { $weeks } times
 schedule-cancel = Cancel
 schedule-save = Save
 schedule-confirm = Schedule
@@ -54,13 +59,18 @@ scheduled-error-not-member = Not in channel
 scheduled-error-thread-deleted = Thread deleted
 scheduled-error-unable = Unable to send
 scheduled-error-invalid = Invalid post
+scheduled-options = Scheduled message options
 scheduled-delete = Delete
-scheduled-open = Open
+scheduled-open = Open conversation
+scheduled-files = { $count ->
+    [one] 1 attachment
+   *[other] { $count } attachments
+}
 scheduled-copy = Copy text
-scheduled-edit = Edit
+scheduled-edit = Edit message or time
 scheduled-send-now = Send now
 scheduled-empty-title = No scheduled messages
-scheduled-empty-body = Schedule a message from the arrow beside Send, and it waits here until it posts.
+scheduled-empty-body = Schedule a message from the clock button beside Send, and it waits here until it posts.
 
 # "Remind me → Custom…" on a message reuses the schedule dialog.
 remind-title = Set a reminder
@@ -73,3 +83,37 @@ scheduled-delete-confirm = Yes, delete
 scheduled-send-title = Send message now
 scheduled-send-text = Are you sure you want to send this message to { $name }?
 scheduled-send-confirm = Yes, send now
+# "Remind me in a while": a line of text shown when a wait is over.
+memo-title = Remind me in a while
+memo-description = Matty shows this as a notification on this computer when the time comes.
+memo-placeholder = What to remind you about
+memo-in-minutes = { $count } min
+memo-in-hours = { $count ->
+        [one] 1 hour
+       *[other] { $count } hours
+    }
+memo-set = Remind me
+memo-channel-text = Come back to { $name }
+memo-open-channel = Open channel
+memo-at-time = At a time…
+memo-at-past = Pick a time still ahead.
+memo-repeat-once = Once
+memo-repeat-weekdays = Every weekday
+memo-repeat-weekly = Every week
+memo-repeats-weekdays = every weekday
+memo-repeats-weekly = every week
+memo-close = Close
+memo-remove = Remove
+memo-change = Change
+memo-change-cancel = Keep as it was
+memo-save = Save reminder
+memo-waiting = Waiting on this computer
+memo-due-title = Reminder
+memo-snooze = In 10 minutes
+memo-dismiss = Dismiss
+memo-snoozed = I will remind you again in 10 minutes.
+palette-memo = Remind me in a while…
+palette-memo-waiting = { $count ->
+        [one] Remind me in a while… (1 waiting)
+       *[other] Remind me in a while… ({ $count } waiting)
+    }

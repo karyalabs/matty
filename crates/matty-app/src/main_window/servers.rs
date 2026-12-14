@@ -246,6 +246,31 @@ impl MainWindow {
 
     /// Saves the servers' new order after a move or a drag; the preview
     /// saves none, so it reorders its own list.
+    /// Pauses desktop notifications from the server `data_key` names
+    /// until `until` (milliseconds), or resumes them with `None` (#1661).
+    pub(super) fn pause_server(
+        &mut self,
+        data_key: &str,
+        until: Option<i64>,
+        cx: &mut Context<Self>,
+    ) {
+        let now = jiff::Timestamp::now().as_millisecond();
+        self.settings.update(cx, |store, cx| {
+            store.update(cx, |settings| {
+                settings.paused_servers.retain(|_, at| *at > now);
+                match until {
+                    Some(until) => {
+                        settings.paused_servers.insert(data_key.to_owned(), until);
+                    }
+                    None => {
+                        settings.paused_servers.remove(data_key);
+                    }
+                }
+            })
+        });
+        cx.notify();
+    }
+
     pub(super) fn move_server(&mut self, from: usize, to: usize, cx: &mut Context<Self>) {
         if crate::preview::enabled() {
             self.teams_model.update(cx, |model, cx| {
@@ -379,6 +404,22 @@ impl MainWindow {
             }
             TeamsEvent::ManageServers => {
                 self.open_settings(super::settings_pages::Section::Servers, window, cx)
+            }
+            TeamsEvent::Muted { name, muted } => {
+                let text = if *muted {
+                    crate::t!("teams-muted", team = name.to_string())
+                } else {
+                    crate::t!("teams-unmuted", team = name.to_string())
+                };
+                self.toasts.update(cx, |toasts, cx| {
+                    toasts.push(
+                        "team-muted",
+                        crate::ui::toast::Notice::new(text)
+                            .timeout(std::time::Duration::from_secs(4)),
+                        cx,
+                    );
+                });
+                self.update_badge(cx);
             }
         }
     }

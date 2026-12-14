@@ -181,12 +181,24 @@ pub fn verify_manifest(
 }
 
 /// The archive key for this platform, or `None` where Matty does not update
-/// itself yet (Linux and Windows packages update through their stores).
+/// itself (Linux packages update through their package managers).
 pub fn platform() -> Option<&'static str> {
     if cfg!(target_os = "macos") {
         Some("macos-universal")
+    } else if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
+        Some("windows-x86_64")
     } else {
         None
+    }
+}
+
+/// The file extension of a platform's archive: the macOS zip of
+/// `Matty.app`, or the Windows MSI.
+fn archive_extension(platform: &str) -> &'static str {
+    if platform.starts_with("windows") {
+        "msi"
+    } else {
+        "zip"
     }
 }
 
@@ -420,8 +432,9 @@ impl Updater {
             return Err(UpdateError::TooLarge("the archive"));
         }
         std::fs::create_dir_all(dir)?;
-        let path = dir.join(format!("Matty-{}.zip", update.version));
-        let partial = dir.join(format!("Matty-{}.zip.part", update.version));
+        let extension = archive_extension(&self.platform);
+        let path = dir.join(format!("Matty-{}.{extension}", update.version));
+        let partial = dir.join(format!("Matty-{}.{extension}.part", update.version));
         let result = async {
             let mut response = self
                 .http

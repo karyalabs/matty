@@ -21,6 +21,9 @@ mod windows;
 /// Idle this long and the user is away: the official desktop app's five
 /// minutes.
 pub const AWAY_AFTER: Duration = Duration::from_secs(5 * 60);
+/// Idle this long and what notifies meanwhile is summed up on return
+/// (#1795): a coffee break says nothing.
+pub const SUMMARY_AFTER: Duration = Duration::from_secs(30 * 60);
 /// How often the idle time is read.
 pub const CHECK_EVERY: Duration = Duration::from_secs(30);
 /// How often the server hears the same answer again. Active, it keeps the

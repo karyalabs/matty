@@ -118,6 +118,38 @@ fn primary(key: &str) -> String {
 /// The pointer far from the sidebar, its edge and the header.
 const AWAY: Point<Pixels> = point(px(1200.), px(600.));
 
+/// History stays at the opposite edge from the toggle across a peek. Click
+/// their original positions to exercise the history state in both hosts.
+#[gpui_kit::test]
+fn navigation_stays_at_both_edges_when_the_sidebar_moves(cx: &mut TestAppContext) {
+    let mut cx = open(cx);
+    let positions = |cx: &mut VisualTestContext| {
+        ["Toggle sidebar", "Back", "Forward"].map(|label| center(cx, label))
+    };
+    let pinned_positions = positions(&mut cx);
+    let [toggle, back, forward] = pinned_positions;
+    assert_eq!(toggle.y, back.y);
+    assert_eq!(back.y, forward.y);
+    assert_eq!(forward.x - back.x, px(30.));
+    // macOS reserves space for the traffic lights only on the left.
+    let right = px(matty_app::settings::SIDEBAR_DEFAULT);
+    let arrow = find(&mut cx, "Forward").unwrap();
+    assert_eq!(right - arrow.bounds().right(), px(8.));
+    click(&mut cx, "random");
+    click_at(&mut cx, back);
+    assert!(listed(&mut cx));
+    click_at(&mut cx, toggle);
+    hover(&mut cx, AWAY);
+    assert_eq!(positions(&mut cx), pinned_positions);
+    click_at(&mut cx, forward);
+    hover(&mut cx, toggle);
+    assert_eq!(positions(&mut cx), pinned_positions);
+    assert!(find(&mut cx, "random, current destination").is_some());
+    click_at(&mut cx, toggle);
+    assert!(pinned(&mut cx));
+    assert_eq!(positions(&mut cx), pinned_positions);
+}
+
 /// Hiding the sidebar with its button left no way back with the pointer:
 /// resting on the button peeked the sidebar over the button itself, so the
 /// click that should pin it landed on the sidebar.
@@ -293,8 +325,13 @@ fn typing_after_a_click_on_the_right_pane_goes_to_the_composer_in_reach(cx: &mut
 #[gpui_kit::test]
 fn the_right_pane_expands_over_the_channel_and_back(cx: &mut TestAppContext) {
     let mut cx = open(cx);
+    let destinations = |cx: &mut VisualTestContext| {
+        ["Recent mentions", "Saved messages"].map(|label| center(cx, label))
+    };
+    let original = destinations(&mut cx);
     click(&mut cx, "Channel info");
     assert!(find(&mut cx, "Message").is_some());
+    assert_eq!(destinations(&mut cx), original);
 
     let expand = center(&mut cx, "Expand");
     click_at(&mut cx, expand);
@@ -307,6 +344,7 @@ fn the_right_pane_expands_over_the_channel_and_back(cx: &mut TestAppContext) {
         expand,
         "Collapse is where Expand was, so a second click undoes the first"
     );
+    assert_eq!(destinations(&mut cx), original);
     click(&mut cx, "Collapse");
     assert!(find(&mut cx, "Message").is_some(), "and gives it back");
 
@@ -330,6 +368,10 @@ fn the_right_pane_expands_over_the_channel_and_back(cx: &mut TestAppContext) {
 fn opening_a_thread_to_reply_focuses_the_reply_box(cx: &mut TestAppContext) {
     let mut cx = open(cx);
     cx.dispatch_action(matty_app::actions::FocusComposer);
+    settle(&mut cx);
+    // A post added after startup is absent from the original fixtures.
+    cx.simulate_input("A new conversation");
+    cx.simulate_keystrokes("enter");
     settle(&mut cx);
     cx.simulate_keystrokes("shift-up");
     settle(&mut cx);
@@ -393,4 +435,188 @@ fn a_reply_previews_like_a_message(cx: &mut TestAppContext) {
     });
     click_at(&mut cx, button);
     assert!(!shown(&mut cx), "the button turns it off");
+}
+
+/// Cmd/Ctrl+Shift+P from the composer runs the command picked by name and
+/// hands focus back to the composer, also after a second press of the
+/// keys while the palette is open.
+#[gpui_kit::test]
+fn the_command_palette_runs_a_command_and_returns_to_the_composer(cx: &mut TestAppContext) {
+    let mut cx = open(cx);
+    cx.simulate_input("hi");
+    settle(&mut cx);
+    assert!(pinned(&mut cx));
+
+    let palette = primary("shift-p");
+    cx.simulate_keystrokes(&palette);
+    settle(&mut cx);
+    cx.simulate_keystrokes(&palette);
+    settle(&mut cx);
+    // The field takes focus on a frame a test window never asks for.
+    click(&mut cx, "Search commands");
+    assert!(
+        find(&mut cx, "Mark channel read").is_none(),
+        "Escape's rows stay out"
+    );
+    cx.simulate_input("toggle side");
+    settle(&mut cx);
+    cx.simulate_keystrokes("enter");
+    settle(&mut cx);
+    assert!(!pinned(&mut cx), "the sidebar is hidden");
+    assert!(
+        find(&mut cx, "Search commands").is_none(),
+        "the palette closed"
+    );
+
+    cx.simulate_input("!");
+    settle(&mut cx);
+    assert_eq!(message(&mut cx), "hi!");
+}
+
+/// Cmd/Ctrl+Alt+F opens find in channel; typing finds, Enter steps to the
+/// next older match, and Escape closes it and hands focus back to the
+/// composer.
+#[gpui_kit::test]
+fn find_in_channel_opens_finds_and_closes_with_the_keyboard(cx: &mut TestAppContext) {
+    let mut cx = open(cx);
+    let keys = match Platform::current() {
+        Platform::MacOs => "cmd-alt-f",
+        Platform::Other => "ctrl-alt-f",
+    };
+    cx.simulate_keystrokes(keys);
+    settle(&mut cx);
+    assert!(find_open(&mut cx), "the find bar opened");
+    // The field takes focus on a frame a test window never asks for.
+    click(&mut cx, "Find in this channel");
+    cx.simulate_input("design");
+    settle(&mut cx);
+    assert!(
+        find(&mut cx, "1 of 2").is_some(),
+        "two matches, the newest shown"
+    );
+    cx.simulate_keystrokes("enter");
+    settle(&mut cx);
+    assert!(
+        find(&mut cx, "2 of 2").is_some(),
+        "Enter went to the older one"
+    );
+    cx.simulate_keystrokes("escape");
+    settle(&mut cx);
+    assert!(!find_open(&mut cx), "Escape closed it");
+    cx.simulate_input("hi");
+    settle(&mut cx);
+    assert_eq!(message(&mut cx), "hi");
+}
+
+fn find_open(cx: &mut VisualTestContext) -> bool {
+    find(cx, "Find in this channel").is_some()
+}
+
+/// The composer's saved replies menu puts a reply at the cursor, and
+/// saves what the composer holds as a new one.
+#[gpui_kit::test]
+fn a_saved_reply_goes_into_the_composer_and_a_draft_can_be_saved(cx: &mut TestAppContext) {
+    let mut cx = open(cx);
+    click(&mut cx, "Saved replies");
+    click(&mut cx, "Thanks, I'm on it!");
+    assert_eq!(message(&mut cx), "Thanks, I'm on it!");
+
+    cx.simulate_input(" Back at 3.");
+    settle(&mut cx);
+    click(&mut cx, "Saved replies");
+    click(&mut cx, "Save message as a reply");
+    click(&mut cx, "Saved replies");
+    assert!(
+        find(&mut cx, "Thanks, I'm on it! Back at 3.").is_some(),
+        "the draft is a saved reply now"
+    );
+}
+
+#[gpui_kit::test]
+fn a_sent_preview_message_survives_a_channel_switch(cx: &mut TestAppContext) {
+    let mut cx = open(cx);
+    click(&mut cx, "Message");
+    cx.simulate_input("Review the mockups today");
+    settle(&mut cx);
+    click(&mut cx, "Send");
+    assert!(message(&mut cx).is_empty());
+    click(&mut cx, "random");
+    click(&mut cx, "general");
+    cx.simulate_keystrokes(match Platform::current() {
+        Platform::MacOs => "cmd-alt-f",
+        Platform::Other => "ctrl-alt-f",
+    });
+    settle(&mut cx);
+    click(&mut cx, "Find in this channel");
+    cx.simulate_input("Review the mockups today");
+    settle(&mut cx);
+    assert!(find(&mut cx, "1 of 1").is_some());
+}
+
+#[gpui_kit::test]
+fn preview_drafts_include_new_messages_and_remove_deleted_ones(cx: &mut TestAppContext) {
+    let mut cx = open(cx);
+    click(&mut cx, "Message");
+    cx.simulate_input("An unsent message");
+    settle(&mut cx);
+    click(&mut cx, "Drafts");
+    assert!(find(&mut cx, "Drafts (3)").is_some());
+    click(&mut cx, "Draft options");
+    click(&mut cx, "Delete");
+    click(&mut cx, "Yes, delete");
+    click(&mut cx, "general");
+    assert!(message(&mut cx).is_empty());
+}
+
+#[gpui_kit::test]
+fn send_stays_clickable_beside_saved_in_a_narrow_window(cx: &mut TestAppContext) {
+    let mut cx = open(cx);
+    cx.simulate_resize(gpui_kit::size(px(960.), px(680.)));
+    settle(&mut cx);
+    click(&mut cx, "Message");
+    cx.simulate_input("Check the layout");
+    settle(&mut cx);
+    click(&mut cx, "Saved messages");
+    assert_eq!(message(&mut cx), "Check the layout");
+    click(&mut cx, "Send");
+    assert_eq!(message(&mut cx), "");
+}
+
+#[gpui_kit::test]
+fn hovering_my_message_keeps_the_transcript_still(cx: &mut TestAppContext) {
+    let mut cx = open(cx);
+    // Arya's saved post sits immediately above Priya's message.
+    let positions =
+        |cx: &mut VisualTestContext| ["Arya, online", "Priya Nair"].map(|label| center(cx, label));
+    let before = positions(&mut cx);
+    hover(&mut cx, before[0] + point(px(180.), px(0.)));
+    assert!(find(&mut cx, "Update your status").is_some());
+    assert_eq!(positions(&mut cx), before);
+    hover(&mut cx, AWAY);
+    assert!(find(&mut cx, "Update your status").is_none());
+    assert_eq!(positions(&mut cx), before);
+}
+
+#[gpui_kit::test]
+fn my_messages_runs_a_search_and_clear_returns_to_the_field(cx: &mut TestAppContext) {
+    let mut cx = open(cx);
+    cx.simulate_keystrokes(&primary("shift-f"));
+    settle(&mut cx);
+    click(&mut cx, "My messages");
+    assert_eq!(
+        find(&mut cx, "Search messages")
+            .and_then(|field| field.value().map(str::to_owned))
+            .as_deref(),
+        Some("from:arya")
+    );
+    click(&mut cx, "Clear search");
+    assert!(find(&mut cx, "My messages").is_some());
+    cx.simulate_input("design");
+    settle(&mut cx);
+    assert_eq!(
+        find(&mut cx, "Search messages")
+            .and_then(|field| field.value().map(str::to_owned))
+            .as_deref(),
+        Some("design")
+    );
 }

@@ -11,7 +11,7 @@ use matty_store::sidebar::{self, NewPost, ReadState};
 use matty_store::{StoreError, outbox, posts};
 use rusqlite::Connection;
 
-use crate::change::{Arrived, ChangeSet};
+use crate::change::{Arrived, ChangeSet, Reacted};
 use crate::engine::Dirty;
 
 /// What an event needs from the server before the cache is right again.
@@ -27,6 +27,18 @@ pub(crate) enum Fetch {
     Capabilities,
     /// The user groups `@name` mentions and those the user is in.
     Groups,
+    /// A channel's counts, after someone else joined or left it; only an
+    /// open channel's are asked for.
+    Stats(String),
+}
+
+/// Asks once for a channel's new counts after someone else joined or left
+/// it, so an open channel's header shows the new member count.
+fn stats_change(channel_id: String, fetches: &mut Vec<Fetch>) {
+    let fetch = Fetch::Stats(channel_id);
+    if !fetches.contains(&fetch) {
+        fetches.push(fetch);
+    }
 }
 
 /// Applies one event. `me` is the signed-in user's id, once known.
@@ -53,6 +65,11 @@ pub(crate) fn apply(
                 .props
                 .get("from_webhook")
                 .is_some_and(|value| value.as_str() == Some("true"));
+            if me.is_some_and(|me| post.user_id == me) && !from_webhook {
+                dirty.direct.push(ChangeSet::Wrote {
+                    channel_id: post.channel_id.clone(),
+                });
+            }
             if let Some(me) = me.filter(|me| post.user_id != *me || from_webhook) {
                 let channel_props = sidebar::channel_member(conn, &post.channel_id, me)?
                     .map(|member| member.notify_props)
@@ -64,6 +81,7 @@ pub(crate) fn apply(
                 };
                 dirty.direct.push(ChangeSet::Arrived(Arc::new(Arrived {
                     team_display_name,
+                    team_id: posted.team_id.clone(),
                     followed: posted.followers.iter().any(|id| id == me),
                     post,
                     channel_type: posted.channel_type,
@@ -81,21 +99,50 @@ pub(crate) fn apply(
             dirty.direct.push(ChangeSet::Ephemeral(Arc::from(post)));
         }
         WsEvent::PostEdited(post) => {
-            let known = posts::post(conn, &post.id)?.is_some();
-            if !known {
+            touch_thread_list(conn, &post.id, &post.root_id, dirty)?;
+            dirty
+                .direct
+                .push(ChangeSet::PostChanged(Arc::new((*post).clone())));
+            let Some(stored) = posts::post(conn, &post.id)? else {
                 // The edit outran `posted`: count it now, so the late
                 // `posted` is a no-op and nothing counts twice.
                 return new_post(conn, &post, me, false, dirty, fetches);
+            };
+            if stored.is_pinned != post.is_pinned {
+                dirty.direct.push(ChangeSet::PinCount {
+                    channel_id: post.channel_id.clone(),
+                    delta: if post.is_pinned { 1 } else { -1 },
+                });
             }
             posts::insert_posts(conn, std::slice::from_ref(&*post))?;
             touch_posts(&post, dirty);
         }
         WsEvent::PostDeleted(post) => {
-            let Some(stored) = posts::post(conn, &post.id)? else {
+            touch_thread_list(conn, &post.id, &post.root_id, dirty)?;
+            // Deleted elsewhere while its delete was held here: nothing
+            // is left to send (#1542).
+            if matty_store::outbox::release_delete(conn, &post.id)? {
+                crate::engine::publish_held_deletes(conn, dirty)?;
+            }
+            dirty.direct.push(ChangeSet::PostChanged(Arc::new(Post {
+                delete_at: post.delete_at.max(1),
+                ..(*post).clone()
+            })));
+            let stored = posts::post(conn, &post.id)?;
+            posts::mark_deleted(conn, &post.id, post.delete_at)?;
+            let Some(stored) = stored else {
                 return Ok(());
             };
-            posts::mark_deleted(conn, &post.id, post.delete_at)?;
-            if !stored.root_id.is_empty() {
+            if stored.is_pinned && stored.delete_at == 0 {
+                dirty.direct.push(ChangeSet::PinCount {
+                    channel_id: stored.channel_id.clone(),
+                    delta: -1,
+                });
+            }
+            if stored.root_id.is_empty() {
+                // The server deleted its replies with it.
+                posts::mark_replies_deleted(conn, &post.id, post.delete_at)?;
+            } else {
                 posts::add_replies(conn, &stored.root_id, -1)?;
             }
             touch_posts(&stored, dirty);
@@ -107,12 +154,33 @@ pub(crate) fn apply(
             dirty.direct.push(ChangeSet::OpenDialog(Arc::from(dialog)));
         }
         WsEvent::ReactionAdded(reaction) => {
+            dirty.direct.push(ChangeSet::ReactionChanged {
+                reaction: Arc::new(reaction.clone()),
+                added: true,
+            });
             if let Some(post) = posts::post(conn, &reaction.post_id)? {
-                posts::add_reaction(conn, &reaction)?;
+                // A repeat of a reaction already cached doesn't notify again.
+                let added = posts::add_reaction(conn, &reaction)?;
                 touch_posts(&post, dirty);
+                if let Some(me) =
+                    me.filter(|me| added && post.user_id == *me && reaction.user_id != *me)
+                {
+                    let channel_props = sidebar::channel_member(conn, &post.channel_id, me)?
+                        .map(|member| member.notify_props)
+                        .unwrap_or_default();
+                    dirty.direct.push(ChangeSet::Reacted(Arc::new(Reacted {
+                        post,
+                        reaction,
+                        channel_props,
+                    })));
+                }
             }
         }
         WsEvent::ReactionRemoved(reaction) => {
+            dirty.direct.push(ChangeSet::ReactionChanged {
+                reaction: Arc::new(reaction.clone()),
+                added: false,
+            });
             if let Some(post) = posts::post(conn, &reaction.post_id)? {
                 posts::remove_reaction(conn, &reaction)?;
                 touch_posts(&post, dirty);
@@ -130,6 +198,10 @@ pub(crate) fn apply(
                 };
                 sidebar::set_read_state(conn, &channel_id, me, &state)?;
                 touch_channel(conn, &channel_id, dirty)?;
+                dirty.direct.push(ChangeSet::MarkedUnread {
+                    channel_id,
+                    last_viewed_at: unread.last_viewed_at,
+                });
             }
         }
         WsEvent::ChannelViewed { channel_id } => {
@@ -186,6 +258,8 @@ pub(crate) fn apply(
         } => {
             if me_is(&user_id) {
                 fetches.push(Fetch::Channel(channel_id));
+            } else {
+                stats_change(channel_id, fetches);
             }
         }
         WsEvent::UserRemoved {
@@ -204,9 +278,16 @@ pub(crate) fn apply(
                         name: channel.display_name,
                         remover_id,
                     });
+                } else if sidebar::channel(conn, &channel_id)?.is_some() {
+                    // Left elsewhere: a window showing it moves on.
+                    dirty.direct.push(ChangeSet::LeftChannel {
+                        channel_id: channel_id.clone(),
+                    });
                 }
                 touch_channel(conn, &channel_id, dirty)?;
                 sidebar::delete_channel(conn, &channel_id)?;
+            } else {
+                stats_change(channel_id, fetches);
             }
         }
         WsEvent::UserUpdated(user) => {
@@ -402,6 +483,10 @@ fn new_post(
     // Our own send, echoed before the REST response: it is delivered.
     if !post.pending_post_id.is_empty() && outbox::remove(conn, &post.pending_post_id)? {
         dirty.outbox.insert(post.channel_id.clone());
+        dirty.direct.push(ChangeSet::Sent {
+            pending_post_id: post.pending_post_id.clone(),
+            post_id: post.id.clone(),
+        });
     }
     let is_root = post.root_id.is_empty();
     if !is_root {
@@ -432,6 +517,21 @@ fn new_post(
     }
     touch_channel(conn, &post.channel_id, dirty)?;
     touch_posts(post, dirty);
+    Ok(())
+}
+
+/// A root edit or deletion need not come with a thread_updated event.
+pub(crate) fn touch_thread_list(
+    conn: &Connection,
+    id: &str,
+    root_id: &str,
+    dirty: &mut Dirty,
+) -> Result<(), StoreError> {
+    if root_id.is_empty()
+        && let Some(team) = posts::thread_team(conn, id)?
+    {
+        dirty.thread_lists.insert(team);
+    }
     Ok(())
 }
 

@@ -2,27 +2,34 @@
 
 `.github/workflows/ci.yml` runs the tiers of
 [engineering-process.md](engineering-process.md) (section 5.2): pull
-requests lint (T1), the merge queue runs the tests and one live server
+requests lint (T1), the merge queue tests Linux and affected platforms
 (T2), and the slow release builds, Windows and every supported
 Mattermost run once a night (T3), only when master moved since the last
 good nightly. A manual run (`workflow_dispatch`) runs the nightly set.
 
 | Job | Pull request (T1) | merge queue (T2) | nightly (T3) |
 | --- | --- | --- | --- |
-| `linux`: fmt, clippy, plain-Rust checks | always (skipped for docs-only changes) | always | no |
-| `linux` workspace tests | `tests` label | always | no |
+| `linux`: fmt, clippy, plain-Rust checks | always (skipped for docs-only changes) | always | always |
+| `linux` workspace tests | `tests` label | always | always |
 | `macos`: clippy | always (skipped for docs-only changes) | always | always |
-| `macos` workspace tests | `macos` label | always | no |
+| `macos` workspace tests | `macos` label | native app or macOS inputs | always |
 | `macos` release build, `matty --version`, dev bundle, artifact | no | no | always |
 | `deny` | when a `Cargo.toml`, `Cargo.lock` or `deny.toml` changes | same | always |
-| `web` build | `web` label | always | no |
-| `integration` (live Mattermost) | `integration` label: 12.0, 10.5 | 12.0 | 12.0, 11.7, 10.11, 10.5 |
+| `web` build | `web` label | browser or shared build inputs | always |
+| `integration` (live Mattermost) | `integration` label: 12.0, 10.5 | 12.0 for API, store, sync or server setup | 12.0, 11.7, 10.11, 10.5 |
 | `ios`: simulator build, then open it in a simulator and save a screenshot (that step may fail without failing the job yet) | `ios` or `macos` label, or when a `Cargo.toml` or `Cargo.lock` changes | when a `Cargo.toml` or `Cargo.lock` changes | always |
 | `macos universal bundle` | `macos` label | when the packaging changes | always |
 | `linux packages` (#216) | `linux` label | when the packaging changes | always |
 | `windows`: clippy, tests (#215) | `windows` label | when Windows code changes | always |
-| `windows installer` (#215) | `windows` label | when `packaging/windows/` or `scripts/windows-package` change | always |
+| `windows installer` and installer smoke test (#215) | `windows` label | when `packaging/windows/` or `scripts/windows-package` change | always |
 | `ci` | the one check to wait on | | |
+
+The queue checks the combined diff. Changes to dependencies, toolchains,
+Cargo configuration or CI infrastructure run all three conditional suites.
+The web build includes shared app code, locales, assets and WASM dependencies.
+macOS clippy still runs on every code change. A direct push outside the queue
+also runs all three suites. Keep the path lists in `ci.yml` aligned with
+`matty-web` and the live test command as dependencies change.
 
 "The packaging changes" means `packaging/`, `scripts/*-package`,
 `scripts/release-*`, `scripts/dev-bundle`, `Cargo.lock`,
@@ -78,8 +85,8 @@ run either, since the draft's own pushes already checked that commit.
 The jobs on GitHub's runners save their Rust cache only from master, which
 is now the nightly run (and the rare push outside the queue); every other
 run restores the newest master cache.
-The Release workflow's Windows build restores the `windows installer` job's
-cache (shared key `windows-release`) and saves nothing itself.
+The Release workflow can restore the `windows-release` cache saved by
+hosted installer builds. It saves nothing itself.
 
 ## Runners
 
@@ -95,9 +102,14 @@ always run on GitHub's runners.
 seconds to a minute, and `changes` decides where the rest run. `integration`
 stays there too (see self-hosted-runners.md).
 
-There is no self-hosted Windows machine, and Windows minutes cost double,
-so the two Windows jobs run nightly (02:23 UTC, with the rest of T3) and on
-master only when Windows code or packaging changes. Use the `windows` label
-to run them on a pull request. A release still builds
-the Windows installer ([releasing.md](releasing.md)).
+Windows CI runs nightly and on relevant code or packaging changes.
+The installer smoke test downloads the MSI from the packaging job and
+installs, runs and uninstalls it on a fresh GitHub-hosted Windows machine.
+This keeps the build service unprivileged.
 
+Set the repository variable `MATTY_WINDOWS_RUNNER` to
+`["self-hosted","Windows","X64","matty-win"]` to use the organization Windows runner
+for master CI and release builds, the maintainer’s same-repository PRs to
+master and merge groups containing only those PRs. A missing queue snapshot,
+forks and other contributors use hosted Windows. Delete the variable to
+restore `windows-latest`. The MSI smoke test always runs on hosted Windows.
