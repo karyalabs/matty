@@ -17,6 +17,16 @@ mkdir -p "$out"
 partial="$(mktemp -t matty-icon).plist"
 trap 'rm -f "$partial"' EXIT
 
+# Hosted macos-15 defaults to Xcode 16, which silently skips .icon files.
+# Select the installed Xcode 26 for this step only.
+if [[ "${GITHUB_ACTIONS:-}" == true && -z "${DEVELOPER_DIR:-}" ]] && [[ "$(xcodebuild -version)" == "Xcode 16."* ]]; then
+	for xcode in /Applications/Xcode_26.*.app; do
+		if [[ -d "$xcode/Contents/Developer" ]]; then
+			export DEVELOPER_DIR="$xcode/Contents/Developer"
+		fi
+	done
+fi
+
 xcrun actool "$root/packaging/macos/AppIcon.icon" \
 	--compile "$out" \
 	--app-icon AppIcon \
