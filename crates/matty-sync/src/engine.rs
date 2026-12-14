@@ -5817,6 +5817,11 @@ impl Engine {
                     {
                         session.online = online;
                     }
+                    // A failed outbox write must not leave the UI reconnecting
+                    // after the socket has already come back.
+                    dirty
+                        .direct
+                        .push(ChangeSet::Connection(Connection::Socket(state)));
                     if online && let Some(session) = &mut self.session {
                         // Even a resumed stream can miss channel events, so
                         // every reconnect catches up (WsSignal docs).
@@ -5833,9 +5838,6 @@ impl Engine {
                         }
                         self.send_held_deletes(dirty)?;
                     }
-                    dirty
-                        .direct
-                        .push(ChangeSet::Connection(Connection::Socket(state)));
                 }
                 WsSignal::Gap { .. } | WsSignal::ResyncRequired => dirty.resync = true,
                 WsSignal::Event(raw) => self.apply_events(vec![WsEvent::decode(&raw)], dirty)?,
@@ -7376,4 +7378,63 @@ const PEEK_POSTS: usize = 3;
 fn peek_posts(conn: &Db, channel_id: &str) -> Result<Vec<matty_api::models::Post>, StoreError> {
     let roots_only = cached_crt(conn)?;
     posts::posts_window(conn, channel_id, Window::Latest, PEEK_POSTS, roots_only)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_failed_outbox_write_cannot_hide_a_reconnected_socket() {
+        use ConnectionState::{Connected, Reconnecting};
+
+        let mut engine = Engine::new(Store::open_in_memory().unwrap());
+        let client = Client::new("http://localhost:8065").unwrap();
+        let connect = Message::Command(Command::Connect { client });
+        engine
+            .apply(std::iter::once(connect), &mut Dirty::default())
+            .unwrap();
+
+        // Drive the socket signals directly, without yielding to the network.
+        let socket = |state| Loaded::Ws(WsSignal::State(state));
+        let connected = Connected {
+            connection_id: "session".into(),
+        };
+        let lost = Reconnecting {
+            attempt: 1,
+            reason: "network changed".into(),
+        };
+        let mut dirty = Dirty::default();
+        engine.write_all(
+            [socket(connected.clone()), socket(lost)].into_iter(),
+            &mut dirty,
+        );
+
+        // An offline send cannot record its next attempt in a read-only cache.
+        let db = engine.store.conn();
+        let send = Outgoing {
+            channel_id: "town".into(),
+            pending_post_id: "me:1".into(),
+            ..Outgoing::default()
+        };
+        queue::push(db, &send).unwrap();
+        db.pragma_update(None, "query_only", true).unwrap();
+        assert!(engine.write_loaded(socket(connected), &mut dirty).is_err());
+
+        let states: Vec<_> = dirty
+            .direct
+            .iter()
+            .filter_map(|change| match change {
+                ChangeSet::Connection(Connection::Socket(state)) => Some(state),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            matches!(
+                states.as_slice(),
+                [Connected { .. }, Reconnecting { .. }, Connected { .. }]
+            ),
+            "{states:?}"
+        );
+    }
 }
