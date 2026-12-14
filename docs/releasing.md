@@ -38,6 +38,12 @@ clean machines without changing the runner settings for other jobs.
 A version that is already released
 never publishes again; bump the version instead.
 
+Before creating a stable tag, the workflow requires successful Linux and
+Windows jobs, a notarized Mac build, all eight desktop downloads, checksums
+and a signed update manifest with its public key configured. A missing
+download would break the website build. If this check fails, fix the
+reported problem and retry the same version as described above.
+
 ## Restoring missing checksums
 
 If only `SHA256SUMS` is missing, run **Release** on master with the

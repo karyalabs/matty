@@ -9,8 +9,8 @@ name: Release
 # zip and the unsigned Linux (#216) and Windows (#215) packages. A manual
 # run, and the Monday run, are dry runs: everything but publishing.
 #
-# Optional repository secrets. Without them the app is ad hoc signed and the
-# release notes say so:
+# Stable releases require signing, notarization and signed updates.
+# Pre-releases can use ad hoc signing when credentials are unavailable.
 #   MACOS_CERTIFICATE_P12       base64 of the Developer ID Application .p12
 #   MACOS_CERTIFICATE_PASSWORD  its export password
 #   APPLE_NOTARY_KEY_P8         contents of an App Store Connect API key (.p8)
@@ -428,8 +428,8 @@ jobs:
   publish:
     name: GitHub Release
     needs: [plan, build, linux, windows]
-    # A failed Linux or Windows build leaves that platform out rather than
-    # holding back the release; macOS is the one the release needs.
+    # Pre-releases can omit Linux or Windows. For stable versions the
+    # check below reports missing packages before we create a public tag.
     if: always() && needs.build.result == 'success' && needs.plan.outputs.publish == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 40
@@ -504,6 +504,36 @@ jobs:
             "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$TAG" || status=$?
           rm -f "$MATTY_UPDATE_SIGNING_KEY_FILE"
           exit "$status"
+      - name: Check stable downloads before creating the tag
+        if: needs.plan.outputs.prerelease != 'true'
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+          LINUX: ${{ needs.linux.result }}
+          WINDOWS: ${{ needs.windows.result }}
+          NOTARIZED: ${{ needs.build.outputs.notarized }}
+          UPDATE_PUBLIC_KEY: ${{ vars.MATTY_UPDATE_PUBLIC_KEY }}
+        run: |
+          if [[ "$LINUX" != success || "$WINDOWS" != success ]]; then
+            echo "::error::Stable releases need both builds (Linux $LINUX, Windows $WINDOWS)"
+            exit 1
+          fi
+          if [[ "$NOTARIZED" != true || -z "${UPDATE_PUBLIC_KEY//[[:space:]]/}" ]]; then
+            echo "::error::Stable releases require macOS notarization and MATTY_UPDATE_PUBLIC_KEY"
+            exit 1
+          fi
+          # The download page needs every format, including the optional
+          # Linux packages. Both desktop updaters need the signed manifest.
+          cd release
+          for file in "Matty-$VERSION.dmg" "Matty-$VERSION-macos-universal.zip" \
+            "Matty-$VERSION-x86_64.msi" "Matty-$VERSION-windows-x86_64.zip" \
+            "matty_${VERSION}_amd64.deb" "matty-$VERSION-1.x86_64.rpm" \
+            "Matty-$VERSION-x86_64.AppImage" "Matty-$VERSION-linux-x86_64.tar.gz" \
+            SHA256SUMS matty-update.json matty-update.json.sig; do
+            if [[ ! -s "$file" ]]; then
+              echo "::error::Missing or empty stable release file: $file"
+              exit 1
+            fi
+          done
       # The `v*` tag ruleset lets only karya-karta (the Karya bot GitHub App,
       # docs/org-settings.md step 4) create tags; GitHub Actions can't be a
       # bypass actor, so the tag and release are made with karya-karta's token.
