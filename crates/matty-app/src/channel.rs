@@ -5926,7 +5926,9 @@ impl ChannelView {
             cx.notify();
             return;
         }
-        crate::attachments::pick_files(window, cx, |this, files, cx| this.add_sources(files, cx));
+        crate::attachments::pick_files(window, cx, |this, files, cx| {
+            this.add_sources(files, cx);
+        });
     }
 
     /// Adds files to the tray and asks sync to upload them.
