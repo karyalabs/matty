@@ -8,7 +8,7 @@ silently**: a pin change is its own pull request that updates this table.
 | Dependency | Pin | Source of truth | Checked |
 | --- | --- | --- | --- |
 | Rust toolchain | 1.100.1 (`rust-toolchain.toml`; MSRV 1.100) | gpuicn `release-pins.toml` `[rust]` | 2026-12-09, Claude for Arya |
-| gpuicn | `=0.14.2` (tag `v0.14.2`), crate mode, `syntect` on native | crates.io `gpuicn` | 2026-12-09, Claude for Arya |
+| gpuicn | `=0.14.3` (tag `v0.14.3`), crate mode, `syntect` on native | crates.io `gpuicn` | 2026-12-14, Codex for Arya |
 | GPUI Kit | `gpui-kit =0.13.0` (`24bbe05`), features `gpui-pre`, `x11` and `component` | gpuicn `release-pins.toml` `[gpui_kit]` | 2026-12-09, Claude for Arya |
 | GPUI runtime | `gpui-pre-platform =0.3.16` (`gpui-pre` `344bcda`) | gpuicn `release-pins.toml` `[gpui]` | 2026-12-09, Claude for Arya |
 | GPUI fork | `gpui-pre`, `gpui-pre-apple`, `gpui-pre-macos` and `gpui-pre-wgpu` from `karyalabs/zed` branch `crates/gpui-pre-0.3.16-perf` (`ccda7dc`, from `7714165`), through `[patch.crates-io]` in `Cargo.toml` | `karyalabs/zed` `karya/README.md`; gpui-av `docs/spec.md` 4.3 | 2026-12-09, Claude for Arya |
