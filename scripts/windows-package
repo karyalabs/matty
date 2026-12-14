@@ -23,8 +23,24 @@ out="target/dist/windows"
 rm -rf "$out"
 mkdir -p "$out"
 
-# An MSI version is three numbers, so a pre-release suffix is dropped.
-msi_version="${version%%-*}"
+# An MSI version is three numbers, and Windows Installer only upgrades to a
+# higher one, so the third carries the pre-release too: patch * 1000 plus
+# alpha.N = N, beta.N = 300 + N, rc.N = 600 + N, the release = 999 (the same
+# rank crates/matty/build.rs gives matty.exe). 0.1.0-beta.36 is 0.1.336 and
+# 1.0.0 is 1.0.999.
+release="${version%%-*}"
+pre=""
+[[ "$version" == *-* ]] && pre="${version#*-}"
+IFS=. read -r major minor patch <<<"$release"
+case "$pre" in
+	"") rank=999 ;;
+	alpha.*) rank="${pre#alpha.}" ;;
+	beta.*) rank=$((300 + ${pre#beta.})) ;;
+	rc.*) rank=$((600 + ${pre#rc.})) ;;
+	*) rank=0 ;;
+esac
+msi_version="$major.$minor.$((patch * 1000 + rank))"
+echo "MSI version $msi_version"
 wix build packaging/windows/matty.wxs \
 	-d "Version=$msi_version" -d "Binary=$binary" \
 	-o "$out/Matty-$version-x86_64.msi"

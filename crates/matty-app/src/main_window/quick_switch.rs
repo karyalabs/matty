@@ -5,8 +5,12 @@
 
 use gpui_kit::{Context, SharedString, Window};
 
-use super::MainWindow;
+use super::{ConnectionState, MainWindow};
 use crate::switcher::{Elsewhere, SwitcherEvent, TeamChannels};
+use crate::ui::toast::Notice;
+
+/// How many closed conversations the switcher offers again.
+const CLOSED_KEPT: usize = 8;
 
 impl MainWindow {
     /// Cmd/Ctrl+K: the switcher, with what it lists beyond the shown team.
@@ -18,7 +22,7 @@ impl MainWindow {
         });
     }
 
-    fn elsewhere(&self, cx: &Context<Self>) -> Elsewhere {
+    pub(super) fn elsewhere(&self, cx: &Context<Self>) -> Elsewhere {
         // Back's history, latest first, each channel once.
         let mut recent: Vec<SharedString> = Vec::new();
         let visited = self.history.get(..=self.history_at).unwrap_or_default();
@@ -58,11 +62,135 @@ impl MainWindow {
             }
             None => Default::default(),
         };
+        // Recent threads, named by where they are (#1636).
+        let threads = self
+            .recent_threads
+            .iter()
+            .filter_map(|thread| {
+                let name = match &self.live {
+                    Some(live) => live.row(&thread.channel)?.name,
+                    None => SharedString::default(),
+                };
+                (!thread.excerpt.is_empty()).then(|| crate::switcher::RecentThread {
+                    channel_name: name,
+                    ..thread.clone()
+                })
+            })
+            .collect();
         Elsewhere {
             teams,
             recent,
             servers,
+            threads,
+            closed: self.reopenable(cx),
+            can_create: self.team_rights(cx).create(),
         }
+    }
+
+    /// Direct messages closed this session that are still closed, the
+    /// latest first (#1736).
+    fn reopenable(&self, cx: &Context<Self>) -> Vec<(SharedString, SharedString)> {
+        let model = self.sidebar.read(cx).model();
+        let open: std::collections::HashSet<&SharedString> = model
+            .categories
+            .iter()
+            .flat_map(|category| category.rows.iter())
+            .filter_map(|row| row.person.as_ref())
+            .collect();
+        self.recently_closed
+            .iter()
+            .rev()
+            .filter(|(user, _)| !open.contains(user))
+            .cloned()
+            .collect()
+    }
+
+    /// Keeps the direct messages among `rows` for "Recently closed" in
+    /// the switcher (#1736): this session only, at most a few.
+    pub(super) fn remember_closed<'a>(
+        &mut self,
+        rows: impl IntoIterator<Item = &'a crate::sidebar::ChannelRow>,
+    ) {
+        for row in rows {
+            let (crate::sidebar::ChannelKind::Direct { .. }, Some(user)) = (&row.kind, &row.person)
+            else {
+                continue;
+            };
+            self.recently_closed.retain(|(other, _)| other != user);
+            let name = row.real_name.clone().unwrap_or_else(|| row.name.clone());
+            self.recently_closed.push((user.clone(), name));
+        }
+        let extra = self.recently_closed.len().saturating_sub(CLOSED_KEPT);
+        self.recently_closed.drain(..extra);
+    }
+
+    /// The copy of a message just sent, for "Send here and to…" (#1737):
+    /// posted as text, saying when its files stayed behind.
+    pub(super) fn send_also_to(
+        &mut self,
+        channel: SharedString,
+        name: SharedString,
+        text: String,
+        files: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if text.trim().is_empty() {
+            return;
+        }
+        self.send_from_switcher(channel, name, text, cx);
+        if files {
+            self.push_error(crate::t!("chan-also-send-no-files").to_string(), cx);
+        }
+    }
+
+    /// "Send to …" from the quick switcher (#1702): posts `text` in
+    /// `channel` and leaves the user where they were, with a notice that
+    /// opens it.
+    fn send_from_switcher(
+        &mut self,
+        channel: SharedString,
+        name: SharedString,
+        text: String,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(live) = &self.live else {
+            return;
+        };
+        if self.connection == ConnectionState::Offline || live.is_offline() {
+            self.push_error(crate::t!("switcher-send-offline").to_string(), cx);
+            return;
+        }
+        if text.chars().count() > live.max_post_size() {
+            self.push_error(crate::t!("switcher-send-too-long").to_string(), cx);
+            return;
+        }
+        live.send(matty_sync::Command::SendPost {
+            pending_post_id: String::new(),
+            channel_id: channel.to_string(),
+            root_id: String::new(),
+            message: text,
+            file_ids: Vec::new(),
+            local_files: Vec::new(),
+            props: crate::embeds::send_props(true),
+            kind: String::new(),
+            priority: None,
+        });
+        let view = cx.weak_entity();
+        self.toasts.update(cx, |toasts, cx| {
+            toasts.push(
+                "switcher-sent",
+                Notice::new(crate::t!("switcher-sent", name = name.to_string()))
+                    .action(crate::t!("switcher-sent-open"), move |window, cx| {
+                        let channel = channel.clone();
+                        view.update(cx, |this, cx| {
+                            this.open_in_focused_pane(channel, window, cx)
+                        })
+                        .ok();
+                    })
+                    .timeout(std::time::Duration::from_secs(8)),
+                cx,
+            );
+        });
     }
 
     pub(super) fn on_switcher_event(
@@ -82,16 +210,56 @@ impl MainWindow {
                 self.focus_composer_in_pane(window, cx);
             }
             SwitcherEvent::Team(team) => self.switch_team(team.clone(), window, cx),
+            SwitcherEvent::CreateChannel(name) => self.open_create_channel_named(name, window, cx),
+            SwitcherEvent::PopOut(id) => self.pop_out_channel(id.clone(), cx),
+            SwitcherEvent::OpenInSplit(id) => self.open_in_split(id.clone(), window, cx),
+            SwitcherEvent::AlsoSend {
+                from,
+                channel,
+                name,
+            } => {
+                if self.selected_channel.as_ref() == Some(from) {
+                    let (channel, name) = (channel.clone(), name.clone());
+                    self.channel
+                        .update(cx, |view, cx| view.send_also(channel, name, window, cx));
+                }
+            }
+            SwitcherEvent::Reopen(user) => self.open_direct(user.clone(), window, cx),
+            SwitcherEvent::OpenThread { channel, root } => {
+                self.open_recent_thread(channel.clone(), root.clone(), window, cx)
+            }
             SwitcherEvent::OpenOnServer { server, channel } => {
                 self.open_on_server(server, channel.clone(), window, cx);
                 self.focus_composer_in_pane(window, cx);
             }
             SwitcherEvent::Search(query) => self.search(query.clone(), window, cx),
+            SwitcherEvent::SendTo {
+                channel,
+                name,
+                text,
+            } => self.send_from_switcher(channel.clone(), name.clone(), text.to_string(), cx),
             SwitcherEvent::Forward { post, channel } => {
                 self.ask_forward(post.clone(), channel.clone(), None, window, cx)
             }
+            SwitcherEvent::ForwardToServer {
+                post,
+                server,
+                channel,
+            } => self.ask_forward_to_server(
+                post.clone(),
+                server.clone(),
+                channel.clone(),
+                window,
+                cx,
+            ),
             SwitcherEvent::MoveThread { post, channel } => {
                 self.ask_move_thread(post.clone(), channel.clone(), window, cx)
+            }
+            SwitcherEvent::MoveMine { post, channel } => {
+                self.move_mine(post.clone(), channel.clone(), cx)
+            }
+            SwitcherEvent::MoveDraft { from, channel } => {
+                self.move_draft(from.clone(), channel.clone(), window, cx)
             }
             SwitcherEvent::AddTo { user, channel } => self.add_to_channel(user, channel, cx),
             SwitcherEvent::OpenLink(url) => self.open_message_link(url.clone(), window, cx),

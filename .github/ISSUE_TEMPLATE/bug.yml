@@ -1,0 +1,62 @@
+name: Report a problem
+description: Something in Matty is broken, crashed or behaves differently from the official Mattermost client.
+labels: ["type:bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time. Matty's **Help → Report a problem** fills in the details below for you.
+
+        **This tracker is public.** Leave out message text, channel and team names, people's names and your server's address. Describe them instead ("a channel with 2,000 members", "a message with a code block").
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what Matty did instead.
+      placeholder: |
+        1. Opened a thread from the Threads view
+        2. Pressed Escape
+        3. Expected the thread to close; the whole window lost focus instead
+    validations:
+      required: true
+  - type: dropdown
+    id: how-often
+    attributes:
+      label: How often does it happen?
+      options:
+        - Every time
+        - Sometimes
+        - Once so far
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Where do you use Matty?
+      options:
+        - macOS
+        - Linux
+        - Windows
+        - Web
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Matty version
+      description: Shown in Help → About, or by `matty --version`.
+      placeholder: 0.1.0-beta.35
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics
+      description: |
+        Filled in by Help → Report a problem: versions, system, and the last log lines with tokens, message text, names and addresses removed. Read it before you submit and delete anything you'd rather not share.
+      render: text
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else?
+      description: Screenshots (with private details blurred), a screen recording, or a log file from Help → Open logs folder. Read a log before attaching it.

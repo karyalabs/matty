@@ -163,6 +163,13 @@ switching and scrolling, and how many frames it drew while idle with events.
 They have no official-app column; every comparison still comes from the video
 and the OS.
 
+For `switch`, the video measures from Enter. The log separately measures
+Cmd+K to popup paint and channel selection to the first message paint.
+Each includes time before the frame starts. Compare each sample with its
+own frame duration in `results.json` under `switch.popup.samples` and
+`switch.channel.samples`. A full run should have 20 opens. An empty channel
+may have no message sample. The setup switch occurs outside this interval.
+
 **Caveats.** The screen recorder runs during the whole journey and costs both
 apps the same. ProMotion displays draw at up to 120 Hz; at the default 60 fps
 capture "60 fps" means at least 60, so use `--fps 120` there (the analysis

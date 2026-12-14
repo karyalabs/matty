@@ -61,6 +61,10 @@ pub(crate) fn confirm(
     let counted = posts::post(conn, &post.id)?.is_some();
     posts::replace_pending(conn, pending_post_id, post)?;
     outbox::remove(conn, pending_post_id)?;
+    dirty.direct.push(crate::ChangeSet::Sent {
+        pending_post_id: pending_post_id.to_owned(),
+        post_id: post.id.clone(),
+    });
     if !counted {
         if !post.root_id.is_empty() {
             posts::add_replies(conn, &post.root_id, 1)?;

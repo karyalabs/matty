@@ -11,7 +11,7 @@ use gpui_kit::{
 };
 
 use crate::channel::ReplySummary;
-use crate::right_pane::{RightPaneContent, RightPaneView, ThreadModel};
+use crate::right_pane::{RightPaneContent, RightPaneEvent, RightPaneView, ThreadModel};
 use crate::settings::{ClockFormat, SettingsChanged, SettingsStore};
 use crate::style::{self, TypeStyleExt as _, metrics, scaled};
 use crate::t;
@@ -19,9 +19,12 @@ use crate::ui::{
     avatar::{Avatar, AvatarSize},
     badge::Badge,
     button::{Button, ButtonSize, ButtonVariant},
+    input::{Input, InputEvent, InputState},
+    input_group::{InputGroup, InputGroupAddon, InputGroupAddonAlignment, InputGroupButton},
     menu::{Menu, MenuItem, MenuState},
     spinner::Spinner,
     theme::UiTheme,
+    toggle::{Toggle, ToggleSize},
     toggle_group::{ToggleGroup, ToggleGroupItem},
 };
 
@@ -37,6 +40,16 @@ impl ThreadRow {
     fn id(&self) -> &SharedString {
         &self.thread.root.id
     }
+}
+
+/// How long a read thread goes without a reply before "Unfollow quiet
+/// threads" offers to let it go.
+pub const QUIET_DAYS: i64 = 30;
+
+/// Whether a thread whose last reply came at `last_at` (ms) is quiet at
+/// `now` (ms). A thread with no time is never quiet.
+pub fn is_quiet(last_at: i64, now: i64) -> bool {
+    last_at > 0 && now - last_at >= QUIET_DAYS * 24 * 60 * 60 * 1000
 }
 
 /// The user's followed threads, newest reply first.
@@ -72,10 +85,14 @@ impl ThreadsModel {
 /// What the view asks the window to do.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ThreadsEvent {
+    /// Run the filter words against messages beyond the followed threads.
+    Search(SharedString),
     /// The user read every thread; sync marks them on the server.
     MarkAllRead,
     /// The user stopped following `root`.
     Unfollow(SharedString),
+    /// "Unfollow quiet threads": the user stopped following these.
+    UnfollowMany(Vec<SharedString>),
     /// The thread under `root` opened beside the list; `unread` when it
     /// had replies the user had not read, which opening reads.
     Open { root: SharedString, unread: bool },
@@ -117,17 +134,53 @@ pub struct ThreadsView {
     chrome: crate::chrome::PaneChrome,
     model: ThreadsModel,
     selected: Option<SharedString>,
+    /// The open thread was marked unread from inside it (#1869): keep it
+    /// unread while it stays open, until the user picks it again.
+    left_unread: bool,
     unread_only: bool,
+    filters_open: bool,
+    /// Only threads the user started (#1675).
+    mine: bool,
+    /// Only threads that mention the user: in the root, or among the
+    /// unread replies (#1675).
+    mentions: bool,
+    /// Leaves out threads a bot or webhook started, unless they mention
+    /// the user (#1787).
+    no_bots: bool,
+    /// The signed-in user's id, for `mine`.
+    my_id: SharedString,
     /// The open thread, drawn by the same view as the right pane.
     detail: Entity<RightPaneView>,
+    /// A narrow view shows the list or the thread. Explicit expansion is
+    /// separate so widening the window restores the split automatically.
+    compact: bool,
+    expanded: bool,
     /// Where the list is scrolled, to ask for more threads near its end.
     scroll: gpui_kit::ScrollHandle,
     /// A page of threads is on its way (#122).
     loading_more: bool,
     /// A row's options, from its ⋯ button or a right click (#1014).
     row_menu: Entity<MenuState>,
+    /// The row the middle button went down on (#1565).
+    middle_down: Option<SharedString>,
     /// Whether the user saved a post, for a row menu's Save or Unsave.
     is_saved: Option<SavedLookup>,
+    /// Narrows the list to threads whose channel, people or root message
+    /// hold the words typed (#1510).
+    filter: Entity<InputState>,
+    /// Each thread's searchable text, lowercased, built with the model so
+    /// filtering doesn't parse every root on every frame.
+    haystacks: Vec<String>,
+    /// The rows Unfollow took out and where they were, for Undo (#1571).
+    unfollowed: Vec<(usize, ThreadRow)>,
+    /// Snoozed threads show in the list, each saying when it comes back
+    /// (#1640).
+    show_snoozed: bool,
+    /// Redraws the list when the next snoozed thread comes back.
+    snooze_wake: Option<(i64, gpui_kit::Task<()>)>,
+    /// "Threads here" (#1696): only this channel's threads, by id, with
+    /// its name for the line that says so.
+    channel: Option<(SharedString, SharedString)>,
 }
 
 /// Answers whether the user saved the post with this id.
@@ -148,17 +201,48 @@ impl ThreadsView {
         )
         .detach();
         let detail = cx.new(|cx| RightPaneView::new(me, window, cx));
+        cx.subscribe(&detail, |this, _, event: &RightPaneEvent, _| {
+            if matches!(event, RightPaneEvent::MarkUnread(_)) {
+                this.left_unread = true;
+            }
+        })
+        .detach();
+        let filter =
+            cx.new(|cx| InputState::new(window, cx).placeholder(t!("threads-filter-placeholder")));
+        cx.subscribe(&filter, |_, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                cx.notify();
+            }
+        })
+        .detach();
         let mut this = Self {
             chrome: Default::default(),
             model: ThreadsModel::default(),
             selected: None,
+            left_unread: false,
             unread_only: false,
+            filters_open: false,
+            mine: false,
+            mentions: false,
+            no_bots: false,
+            my_id: SharedString::default(),
             detail,
+            compact: false,
+            expanded: false,
             scroll: gpui_kit::ScrollHandle::new(),
             loading_more: false,
             row_menu: cx.new(|cx| MenuState::new([], cx)),
+            middle_down: None,
             is_saved: None,
+            filter,
+            haystacks: Vec::new(),
+            unfollowed: Vec::new(),
+            show_snoozed: false,
+            snooze_wake: None,
+            channel: None,
         };
+        cx.observe_global::<crate::thread_snooze::ThreadSnooze>(|_, cx| cx.notify())
+            .detach();
         this.set_model(model, cx);
         this
     }
@@ -178,6 +262,7 @@ impl ThreadsView {
     /// (docs/specs/sidebar-places-and-switching.md §1).
     pub fn set_model(&mut self, model: ThreadsModel, cx: &mut Context<Self>) {
         self.model = model;
+        self.haystacks = self.model.threads.iter().map(haystack).collect();
         self.loading_more = false;
         let keep = self
             .selected
@@ -185,6 +270,56 @@ impl ThreadsView {
             .filter(|id| self.model.threads.iter().any(|row| row.id() == *id))
             .cloned();
         self.select(keep, cx);
+        self.unfollow_quiet_by_themselves(cx);
+    }
+
+    /// With "Unfollow quiet threads by themselves" (#1899), once a day:
+    /// the quiet threads go, except those the user brought back before.
+    fn unfollow_quiet_by_themselves(&mut self, cx: &mut Context<Self>) {
+        if crate::offline() || self.model.threads.is_empty() {
+            return;
+        }
+        let Some(store) = SettingsStore::try_global(cx) else {
+            return;
+        };
+        let today = crate::clock::now().date().to_string();
+        let (on, done, kept) = {
+            let settings = store.read(cx).get();
+            (
+                settings.auto_unfollow_quiet,
+                settings.quiet_unfollowed_on == today,
+                settings.keep_followed.clone(),
+            )
+        };
+        if !on || done {
+            return;
+        }
+        store.update(cx, |store, cx| {
+            store.update(cx, |settings| settings.quiet_unfollowed_on = today)
+        });
+        let quiet: Vec<SharedString> = self
+            .quiet(cx)
+            .into_iter()
+            .filter(|root| !kept.iter().any(|kept| kept == root.as_ref()))
+            .collect();
+        self.unfollow(quiet, cx);
+    }
+
+    /// Undo on "Unfollowed thread" (#1571): the row is back where it was
+    /// until the server's list follows.
+    pub fn restore(&mut self, root: &str, cx: &mut Context<Self>) {
+        let Some(at) = self.unfollowed.iter().position(|(_, row)| row.id() == root) else {
+            return;
+        };
+        let (index, row) = self.unfollowed.remove(at);
+        if self.model.threads.iter().any(|shown| shown.id() == root) {
+            return;
+        }
+        let index = index.min(self.model.threads.len());
+        self.haystacks
+            .insert(index.min(self.haystacks.len()), haystack(&row));
+        self.model.threads.insert(index, row);
+        cx.notify();
     }
 
     /// Arriving at Threads starts with no thread open, so nothing is read
@@ -195,17 +330,24 @@ impl ThreadsView {
 
     fn select(&mut self, id: Option<SharedString>, cx: &mut Context<Self>) {
         let changed = self.selected != id;
+        if changed {
+            self.left_unread = false;
+        }
         self.selected = id.clone();
         let row = id.and_then(|id| self.model.threads.iter_mut().find(|row| *row.id() == id));
         let Some(row) = row else {
+            self.expanded = false;
             self.detail
                 .update(cx, |pane, cx| pane.set_content(None, cx));
             cx.notify();
             return;
         };
-        // Opening a thread reads its replies.
-        let unread = row.summary.unread();
-        row.summary.mark_read();
+        // Opening a thread reads its replies, unless the user just marked
+        // it unread from inside (#1869).
+        let unread = row.summary.unread() && !self.left_unread;
+        if unread {
+            row.summary.mark_read();
+        }
         let root = row.id().clone();
         if changed {
             let content = Some(RightPaneContent::Thread(Box::new(row.thread.clone())));
@@ -241,8 +383,10 @@ impl ThreadsView {
     /// Asks for the next page when the list's end is in reach and nothing
     /// stops it (#122). Before the list is laid out its scroll is unknown,
     /// so the check waits a frame.
-    fn request_more(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.model.more || self.model.failed || self.loading_more {
+    fn request_more(&mut self, filtered: bool, window: &mut Window, cx: &mut Context<Self>) {
+        // A filtered list is short, so its end is always in reach: paging
+        // waits for the user to ask (#1510).
+        if !self.model.more || self.model.failed || self.loading_more || filtered {
             return;
         }
         if self.scroll.bounds().size.height <= px(0.) {
@@ -302,6 +446,287 @@ impl ThreadsView {
         })
     }
 
+    /// The filter's words, lowercased (#1510).
+    fn query(&self, cx: &App) -> String {
+        self.filter.read(cx).value().trim().to_lowercase()
+    }
+
+    /// Who is signed in, for Mine.
+    pub fn set_my_id(&mut self, id: SharedString) {
+        self.my_id = id;
+    }
+
+    /// Shows only `channel`'s threads (#1696), or every channel's again
+    /// with `None`.
+    pub fn set_channel(
+        &mut self,
+        channel: Option<(SharedString, SharedString)>,
+        cx: &mut Context<Self>,
+    ) {
+        self.channel = channel;
+        cx.notify();
+    }
+
+    /// Whether `row` passes the Mine and Mentions switches and the channel
+    /// "Threads here" chose.
+    fn narrows_to(&self, row: &ThreadRow) -> bool {
+        self.channel
+            .as_ref()
+            .is_none_or(|(id, _)| row.thread.channel_id == *id)
+            && (!self.mine || row.thread.root.author_id == self.my_id)
+            && (!self.mentions || row.summary.unread_mentions > 0 || row.thread.root.mentions_me)
+            && (!self.no_bots
+                || !crate::right_pane::by_bot(&row.thread.root)
+                || row.summary.unread_mentions > 0
+                || row.thread.root.mentions_me)
+    }
+
+    /// One of the switches beside the filter field.
+    fn narrow_toggle(
+        &self,
+        id: &'static str,
+        text: gpui_kit::AnyElement,
+        label: SharedString,
+        on: bool,
+        set: fn(&mut Self, bool),
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        use crate::ui::tooltip::AnchoredTooltip as _;
+        let theme = UiTheme::read(cx).clone();
+        let tip = label.clone();
+        let view = cx.entity().downgrade();
+        Toggle::new(id)
+            .size(ToggleSize::Sm)
+            .h(scaled(&theme, 30.))
+            .px(theme.space(2.5))
+            .aria_label(label)
+            .pressed(on)
+            .when(on, |toggle| toggle.bg(theme.colors.accent))
+            .on_change(move |&pressed, _, cx| {
+                view.update(cx, |this, cx| {
+                    set(this, pressed);
+                    cx.notify();
+                })
+                .ok();
+            })
+            .child(text)
+            .anchored_tooltip(move |_, cx| crate::ui::tooltip::text_tooltip(tip.clone(), cx))
+    }
+
+    /// The filter field under the header, with a button that clears it.
+    fn filter_row(&self, filtering: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let theme = UiTheme::read(cx).clone();
+        let label = t!("threads-filter-placeholder");
+        let mut field = InputGroup::new(
+            "threads.filter-text",
+            Input::new(&self.filter).aria_label(label),
+        )
+        .addon(
+            InputGroupAddon::new("threads.filter-text.icon").child(
+                lucide(LucideIcon::Search)
+                    .size(scaled(&theme, metrics::ICON_SMALL))
+                    .text_color(theme.colors.muted_foreground),
+            ),
+        )
+        .h(scaled(&theme, 30.));
+        if filtering {
+            let clear = t!("threads-filter-clear");
+            field = field.addon(
+                InputGroupAddon::new("threads.filter-text.clear")
+                    .align(InputGroupAddonAlignment::InlineEnd)
+                    .button(
+                        InputGroupButton::new("threads.filter-text.clear")
+                            .aria_label(clear)
+                            .child(
+                                lucide(LucideIcon::X)
+                                    .size(scaled(&theme, metrics::ICON_SMALL))
+                                    .text_color(theme.colors.muted_foreground),
+                            )
+                            .on_click({
+                                let view = cx.entity().downgrade();
+                                move |_, window, cx| {
+                                    view.update(cx, |this, cx| {
+                                        this.filter.update(cx, |filter, cx| {
+                                            filter.set_value("", window, cx)
+                                        });
+                                        cx.notify();
+                                    })
+                                    .ok();
+                                }
+                            }),
+                    ),
+            );
+        }
+        // "Threads here" (#1696): which channel, and a way back to all.
+        let channel = self.channel.as_ref().map(|(_, name)| {
+            div()
+                .flex()
+                .items_center()
+                .gap(theme.space(1.))
+                .min_w_0()
+                .text_size(theme.text(12.))
+                .text_color(theme.colors.muted_foreground)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .child(t!("threads-channel-only", channel = name.to_string())),
+                )
+                .child(
+                    Button::new("threads.channel.all")
+                        .variant(ButtonVariant::Link)
+                        .size(ButtonSize::Sm)
+                        .label(t!("threads-channel-all"))
+                        .on_click(cx.listener(|this, _, _, cx| this.set_channel(None, cx))),
+                )
+        });
+        let active = [self.mine, self.mentions, self.no_bots]
+            .into_iter()
+            .filter(|on| *on)
+            .count();
+        let fields = div()
+            .flex()
+            .items_center()
+            .gap(theme.space(2.))
+            .child(div().flex_1().min_w_0().child(field))
+            .child(
+                style::filters("threads.filters", self.filters_open, active, &theme).on_change(
+                    cx.listener(|this, &open, _, cx| {
+                        this.filters_open = open;
+                        cx.notify();
+                    }),
+                ),
+            );
+        let options = self.filters_open.then(|| {
+            div()
+                .flex()
+                .items_center()
+                .flex_wrap()
+                .gap(theme.space(1.))
+                .child(self.narrow_toggle(
+                    "threads.filter.mine",
+                    t!("threads-filter-mine").into_any_element(),
+                    t!("threads-filter-mine-label"),
+                    self.mine,
+                    |this, on| this.mine = on,
+                    cx,
+                ))
+                .child(self.narrow_toggle(
+                    "threads.filter.mentions",
+                    t!("threads-filter-mentions").into_any_element(),
+                    t!("threads-filter-mentions-label"),
+                    self.mentions,
+                    |this, on| this.mentions = on,
+                    cx,
+                ))
+                .child(
+                    self.narrow_toggle(
+                        "threads.filter.no-bots",
+                        lucide(LucideIcon::BotOff)
+                            .size(theme.text(14.))
+                            .text_color(theme.colors.foreground)
+                            .into_any_element(),
+                        t!("threads-filter-no-bots-label"),
+                        self.no_bots,
+                        |this, on| this.no_bots = on,
+                        cx,
+                    ),
+                )
+        });
+        div()
+            .flex_shrink_0()
+            .px(scaled(&theme, metrics::GUTTER))
+            .py(theme.space(2.))
+            .border_b(style::hairline())
+            .border_color(theme.colors.border)
+            .flex()
+            .flex_col()
+            .gap(theme.space(1.))
+            .child(fields)
+            .children(options)
+            .children(channel)
+    }
+
+    fn clear_filters(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.unread_only = false;
+        self.mine = false;
+        self.mentions = false;
+        self.no_bots = false;
+        self.channel = None;
+        self.filter.update(cx, |filter, cx| {
+            filter.set_value("", window, cx);
+            filter.focus(window, cx);
+        });
+        cx.notify();
+    }
+
+    fn search_button(cx: &mut Context<Self>) -> Button {
+        Button::new("threads.search")
+            .variant(ButtonVariant::Link)
+            .size(ButtonSize::Sm)
+            .label(t!("threads-search"))
+            .on_click(cx.listener(|this, _, _, cx| {
+                let query: SharedString = this.filter.read(cx).value().trim().to_owned().into();
+                cx.emit(ThreadsEvent::Search(query));
+            }))
+    }
+
+    /// Under a filtered list: the filter sees only the threads loaded so
+    /// far, so while the server has more it offers to load them (#1510).
+    fn filtered_end(
+        &self,
+        no_matches: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui_kit::AnyElement> {
+        if !self.model.more {
+            return None;
+        }
+        if self.loading_more || self.model.failed {
+            return self.more_row(cx);
+        }
+        let theme = UiTheme::read(cx).clone();
+        let row = div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(theme.space(1.))
+            .px(theme.space(3.))
+            .py(theme.space(4.))
+            .text_size(theme.text(12.))
+            .text_color(theme.colors.muted_foreground)
+            .debug_selector(|| "threads.filtered-end".into())
+            .when(no_matches, |row| {
+                row.child(
+                    div()
+                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                        .child(t!("threads-no-match")),
+                )
+            });
+        Some(
+            row.child(t!(
+                "threads-filter-loaded",
+                count = self.model.threads.len()
+            ))
+            .child(
+                div()
+                    .debug_selector(|| "threads.filter.load-more".into())
+                    .child(
+                        Button::new("threads.filter.load-more")
+                            .variant(ButtonVariant::Ghost)
+                            .size(ButtonSize::Sm)
+                            .label(t!("threads-filter-load-more"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.loading_more = true;
+                                cx.emit(ThreadsEvent::LoadMore);
+                                cx.notify();
+                            })),
+                    ),
+            )
+            .into_any_element(),
+        )
+    }
+
     /// Under the last thread once none are left to load: where older
     /// conversations are, as the web app's Threads list ends.
     fn end_row(&self, cx: &mut Context<Self>) -> Option<gpui_kit::AnyElement> {
@@ -309,11 +734,6 @@ impl ThreadsView {
             return None;
         }
         let theme = UiTheme::read(cx).clone();
-        let search = "Search"; // i18n-ignore: the action's name
-        let hint = match crate::actions::shortcut_for(search) {
-            Some(keys) => t!("threads-end-hint", keys = keys.to_string()),
-            None => t!("threads-end-search"),
-        };
         Some(
             div()
                 .flex()
@@ -330,12 +750,174 @@ impl ThreadsView {
                         .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                         .child(t!("threads-end")),
                 )
-                .child(hint)
+                .child(Self::search_button(cx))
                 .into_any_element(),
         )
     }
 
+    /// Atop the list while some read threads have had no reply in
+    /// [`QUIET_DAYS`]: how many, and Unfollow, which lets them all go with
+    /// one Undo. Offline it waits, rather than half-finish.
+    fn quiet_row(&self, cx: &mut Context<Self>) -> Option<gpui_kit::AnyElement> {
+        if crate::offline() {
+            return None;
+        }
+        let count = self.quiet(cx).len();
+        if count == 0 {
+            return None;
+        }
+        let theme = UiTheme::read(cx).clone();
+        Some(
+            div()
+                .flex()
+                .items_center()
+                .gap(theme.space(1.5))
+                .px(theme.space(5.))
+                .pb(theme.space(1.))
+                .type_style(style::META, &theme)
+                .text_color(theme.colors.muted_foreground)
+                .child(
+                    lucide(LucideIcon::BellMinus)
+                        .size(scaled(&theme, metrics::ICON_SMALL))
+                        .text_color(theme.colors.muted_foreground),
+                )
+                .child(div().min_w_0().truncate().child(t!(
+                    "threads-quiet-count",
+                    count = count,
+                    days = QUIET_DAYS
+                )))
+                .child(
+                    Button::new("threads.unfollow-quiet")
+                        .variant(ButtonVariant::Link)
+                        .size(ButtonSize::Xs)
+                        .label(t!("threads-unfollow-quiet"))
+                        .on_click(cx.listener(|this, _, _, cx| this.unfollow_quiet(cx))),
+                )
+                .into_any_element(),
+        )
+    }
+
+    /// Atop the list while threads are snoozed: how many, and a button
+    /// that shows or hides them (#1640).
+    fn snoozed_row(&self, count: usize, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+        let theme = UiTheme::read(cx).clone();
+        div()
+            .flex()
+            .items_center()
+            .gap(theme.space(1.5))
+            .px(theme.space(5.))
+            .pb(theme.space(1.))
+            .type_style(style::META, &theme)
+            .text_color(theme.colors.muted_foreground)
+            .child(
+                lucide(LucideIcon::AlarmClock)
+                    .size(scaled(&theme, metrics::ICON_SMALL))
+                    .text_color(theme.colors.muted_foreground),
+            )
+            .child(t!("threads-snoozed-count", count = count))
+            .child(
+                Button::new("threads.snoozed.toggle")
+                    .variant(ButtonVariant::Link)
+                    .size(ButtonSize::Xs)
+                    .label(if self.show_snoozed {
+                        t!("threads-snoozed-hide")
+                    } else {
+                        t!("threads-snoozed-show")
+                    })
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.show_snoozed = !this.show_snoozed;
+                        cx.notify();
+                    })),
+            )
+            .into_any_element()
+    }
+
+    /// Redraws the list when the next snoozed thread comes back.
+    fn wake_for_snoozes(&mut self, now_ms: i64, cx: &mut Context<Self>) {
+        let Some(next) = crate::thread_snooze::next_wake(now_ms, cx) else {
+            self.snooze_wake = None;
+            return;
+        };
+        if self.snooze_wake.as_ref().is_some_and(|(at, _)| *at == next) {
+            return;
+        }
+        let wait = std::time::Duration::from_millis((next - now_ms).max(0) as u64 + 500);
+        let timer = cx.background_executor().timer(wait);
+        let task = cx.spawn(async move |this, cx| {
+            timer.await;
+            this.update(cx, |this, cx| {
+                this.snooze_wake = None;
+                cx.notify();
+            })
+            .ok();
+        });
+        self.snooze_wake = Some((next, task));
+    }
+
+    /// The loaded threads with no reply in [`QUIET_DAYS`]: read, and
+    /// neither pinned nor snoozed.
+    fn quiet(&self, cx: &App) -> Vec<SharedString> {
+        let now = crate::clock::now().timestamp().as_millisecond();
+        self.model
+            .threads
+            .iter()
+            .filter(|row| {
+                let root = row.id().as_ref();
+                !row.summary.unread()
+                    && is_quiet(row.summary.last_at, now)
+                    && crate::thread_snooze::pinned_at(root, cx).is_none()
+                    && crate::thread_snooze::until(root, now, cx).is_none()
+            })
+            .map(|row| row.id().clone())
+            .collect()
+    }
+
+    /// Unfollows every quiet thread at once, with one Undo for them all.
+    fn unfollow_quiet(&mut self, cx: &mut Context<Self>) {
+        let quiet = self.quiet(cx);
+        self.unfollow(quiet, cx);
+    }
+
+    /// Unfollows `quiet`, with one Undo for them all.
+    fn unfollow(&mut self, quiet: Vec<SharedString>, cx: &mut Context<Self>) {
+        if quiet.is_empty() {
+            return;
+        }
+        let mut unfollowed = Vec::new();
+        let mut index = 0;
+        while index < self.model.threads.len() {
+            if quiet.contains(self.model.threads[index].id()) {
+                let row = self.model.threads.remove(index);
+                if index < self.haystacks.len() {
+                    self.haystacks.remove(index);
+                }
+                // Where it sat in the full list, so Undo, restoring in
+                // this order, puts each back in place.
+                unfollowed.push((index + unfollowed.len(), row));
+            } else {
+                index += 1;
+            }
+        }
+        self.unfollowed = unfollowed;
+        if self.selected.as_ref().is_some_and(|id| quiet.contains(id)) {
+            self.selected = None;
+        }
+        cx.emit(ThreadsEvent::UnfollowMany(quiet));
+        cx.notify();
+    }
+
     fn mark_all_read(&mut self, cx: &mut Context<Self>) {
+        // "Threads here" marks that channel's threads only (#1807).
+        if let Some((channel, _)) = self.channel.clone() {
+            for row in &mut self.model.threads {
+                if row.thread.channel_id == channel && row.summary.unread() {
+                    row.summary.mark_read();
+                    cx.emit(ThreadsEvent::Read(row.id().clone()));
+                }
+            }
+            cx.notify();
+            return;
+        }
         for row in &mut self.model.threads {
             row.summary.mark_read();
         }
@@ -343,17 +925,50 @@ impl ThreadsView {
         cx.notify();
     }
 
+    /// Unread threads the header's button would mark: all of them, or
+    /// with "Threads here" on, that channel's.
+    fn markable(&self) -> usize {
+        match &self.channel {
+            Some((channel, _)) => self
+                .model
+                .threads
+                .iter()
+                .filter(|row| row.thread.channel_id == *channel && row.summary.unread())
+                .count(),
+            None => self.model.unread(),
+        }
+    }
+
     /// Gives the view its part in the window's chrome.
-    pub fn set_chrome(&mut self, chrome: crate::chrome::PaneChrome, cx: &mut Context<Self>) {
-        if self.chrome != chrome {
+    pub fn set_chrome(
+        &mut self,
+        chrome: crate::chrome::PaneChrome,
+        width: gpui_kit::Pixels,
+        cx: &mut Context<Self>,
+    ) {
+        let compact = width
+            < scaled(
+                UiTheme::read(cx),
+                metrics::THREADS_LIST_WIDTH + crate::settings::RIGHT_PANE_MIN,
+            );
+        if self.chrome != chrome || self.compact != compact {
             self.chrome = chrome;
+            self.compact = compact;
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn toggle_expanded(&mut self, cx: &mut Context<Self>) {
+        if self.selected.is_some() && !self.compact {
+            self.expanded = !self.expanded;
             cx.notify();
         }
     }
 
     fn header(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
-        let unread = self.model.unread();
+        let unread = self.markable();
+        let here = self.channel.as_ref().map(|(_, name)| name.to_string());
         let filter: SharedString = if self.unread_only { "unread" } else { "all" }.into();
         let item = |id: &'static str, value: &'static str, text: SharedString| {
             ToggleGroupItem::new(id, value)
@@ -363,17 +978,19 @@ impl ThreadsView {
         };
         div()
             .flex_shrink_0()
-            .h(scaled(&theme, metrics::HEADER_HEIGHT))
+            .min_h(scaled(&theme, metrics::HEADER_HEIGHT))
             .px(scaled(&theme, metrics::GUTTER))
             .flex()
+            .flex_wrap()
             .items_center()
             .justify_between()
             .gap(theme.space(3.))
             .border_b(style::hairline())
             .border_color(theme.colors.border)
             .child(
-                div()
+                crate::chrome::exclude_from_drag(div())
                     .flex()
+                    .flex_wrap()
                     .items_center()
                     .gap(theme.space(3.))
                     .child(
@@ -388,15 +1005,23 @@ impl ThreadsView {
                             .segmented(true)
                             .value([filter])
                             .item(item("threads.filter.all", "all", t!("threads-filter-all")))
-                            .item(item(
-                                "threads.filter.unread",
-                                "unread",
-                                if unread > 0 {
-                                    t!("threads-filter-unread-count", count = unread)
-                                } else {
-                                    t!("threads-filter-unread")
-                                },
-                            ))
+                            .item(if unread > 0 {
+                                let label = t!("threads-unread-count", count = unread);
+                                ToggleGroupItem::new("threads.filter.unread", "unread")
+                                    .aria_label(label.clone())
+                                    .px(theme.space(2.5))
+                                    .child(style::tipped(
+                                        "threads.filter.unread.tip",
+                                        label,
+                                        t!("threads-filter-unread-count", count = unread),
+                                    ))
+                            } else {
+                                item(
+                                    "threads.filter.unread",
+                                    "unread",
+                                    t!("threads-filter-unread"),
+                                )
+                            })
                             .on_change({
                                 let view = cx.entity().downgrade();
                                 move |values: &[SharedString], _, cx| {
@@ -414,8 +1039,11 @@ impl ThreadsView {
             .when(unread > 0, |this| {
                 // An icon, so the header fits beside a thread in longer
                 // languages (#568); the words are in its tooltip and name.
-                let label = t!("threads-mark-all-read");
-                this.child(style::tipped(
+                let label = match here {
+                    Some(channel) => t!("threads-mark-here-read", channel = channel),
+                    None => t!("threads-mark-all-read"),
+                };
+                let button = style::tipped(
                     "threads.mark-all-read.tip",
                     label.clone(),
                     Button::new("threads.mark-all-read")
@@ -428,57 +1056,59 @@ impl ThreadsView {
                                 .text_color(theme.colors.muted_foreground),
                         )
                         .on_click(cx.listener(|this, _, _, cx| this.mark_all_read(cx))),
-                ))
+                );
+                this.child(crate::chrome::exclude_from_drag(div()).child(button))
             })
     }
 
     /// What the detail side shows before a thread is picked: like the
     /// official client, it says how many threads have unread replies and
     /// offers to show only those.
-    fn pick_a_thread(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
-        let unread = self.model.unread();
-        if unread == 0 || self.unread_only {
-            // The pane is not a flex column, so the empty state is given
-            // the full height to center in.
-            return div()
-                .size_full()
-                .flex()
-                .flex_col()
-                .child(style::centered_empty(
-                    LucideIcon::MessageSquareText,
-                    t!("threads-pick"),
-                    t!("threads-pick-hint"),
-                    cx,
-                ))
-                .into_any_element();
-        }
-        let theme = UiTheme::read(cx).clone();
+    fn pick_a_thread(&self, rows: &[ThreadRow], cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+        let unread = rows.iter().filter(|row| row.summary.unread()).count();
+        let state = if rows.is_empty() {
+            style::empty_state(
+                LucideIcon::Search,
+                t!("threads-search-title"),
+                t!("threads-search-hint"),
+                cx,
+            )
+            .content(gpuicn::empty::EmptyContent::new().child(Self::search_button(cx)))
+        } else if unread == 0 || self.unread_only {
+            style::empty_state(
+                LucideIcon::MessageSquareText,
+                t!("threads-pick"),
+                t!("threads-pick-hint"),
+                cx,
+            )
+        } else {
+            style::empty_state(
+                LucideIcon::MessageSquareText,
+                t!("threads-catch-up"),
+                t!("threads-catch-up-hint", count = unread),
+                cx,
+            )
+            .content(
+                gpuicn::empty::EmptyContent::new().child(
+                    Button::new("threads.show-unread")
+                        .variant(ButtonVariant::Outline)
+                        .size(ButtonSize::Sm)
+                        .label(t!("threads-show-unread"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.unread_only = true;
+                            cx.notify();
+                        })),
+                ),
+            )
+        };
+        let theme = UiTheme::read(cx);
         div()
             .size_full()
             .flex()
             .items_center()
             .justify_center()
             .p(theme.space(6.))
-            .child(
-                style::empty_state(
-                    LucideIcon::MessageSquareText,
-                    t!("threads-catch-up"),
-                    t!("threads-catch-up-hint", count = unread),
-                    cx,
-                )
-                .content(
-                    gpuicn::empty::EmptyContent::new().child(
-                        Button::new("threads.show-unread")
-                            .variant(ButtonVariant::Outline)
-                            .size(ButtonSize::Sm)
-                            .label(t!("threads-show-unread"))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.unread_only = true;
-                                cx.notify();
-                            })),
-                    ),
-                ),
-            )
+            .child(state)
             .into_any_element()
     }
 
@@ -557,6 +1187,45 @@ impl ThreadsView {
                 saved: !saved,
             },
         ));
+        if crate::thread_snooze::editable(cx) {
+            let pin_root = root.to_string();
+            items.push(if crate::thread_snooze::pinned_at(&root, cx).is_some() {
+                MenuItem::new("threads.row.unpin", t!("threads-unpin"))
+                    .on_click(move |_, _, cx| crate::thread_snooze::set_pin(&pin_root, None, cx))
+            } else {
+                MenuItem::new("threads.row.pin", t!("threads-pin")).on_click(move |_, _, cx| {
+                    let now = jiff::Timestamp::now().as_millisecond();
+                    crate::thread_snooze::set_pin(&pin_root, Some(now), cx)
+                })
+            });
+            let now = crate::clock::now();
+            items.push(
+                if crate::thread_snooze::until(&root, now.timestamp().as_millisecond(), cx)
+                    .is_some()
+                {
+                    let root = root.to_string();
+                    MenuItem::new("threads.row.unsnooze", t!("threads-unsnooze"))
+                        .on_click(move |_, _, cx| crate::thread_snooze::set(&root, None, cx))
+                } else {
+                    let choices = crate::nudges::After::offered(&now)
+                        .into_iter()
+                        .map(|after| {
+                            let (root, until) = (root.to_string(), after.due_ms(&now));
+                            MenuItem::new(
+                                gpui_kit::ElementId::Name(
+                                    format!("threads.row.snooze.{}", after.key()).into(),
+                                ),
+                                after.label(&now),
+                            )
+                            .on_click(move |_, _, cx| {
+                                crate::thread_snooze::set(&root, Some(until), cx)
+                            })
+                        })
+                        .collect::<Vec<_>>();
+                    MenuItem::submenu("threads.row.snooze", t!("threads-snooze"), choices)
+                },
+            );
+        }
         items.push(MenuItem::separator());
         items.push(emit(
             "threads.row.unfollow",
@@ -583,7 +1252,14 @@ impl ThreadsView {
                 }
             }
             ThreadsEvent::Unfollow(root) => {
-                self.model.threads.retain(|row| row.id() != root);
+                if let Some(index) = self.model.threads.iter().position(|row| row.id() == root) {
+                    let row = self.model.threads.remove(index);
+                    if index < self.haystacks.len() {
+                        self.haystacks.remove(index);
+                    }
+                    // Only the latest has an Undo.
+                    self.unfollowed = vec![(index, row)];
+                }
                 if self.selected.as_ref() == Some(root) {
                     self.selected = None;
                 }
@@ -602,11 +1278,34 @@ impl ThreadsView {
         let id = row.id().clone();
         let id_for_badge = id.clone();
         let (menu_id, context_id) = (id.clone(), id.clone());
+        let (press_id, release_id) = (id.clone(), id.clone());
+        let thread_channel = row.channel_id.clone();
         let initial: String = root.author.chars().take(1).collect();
-        let channel = row.thread.place().to_string();
+        // The row's own name and color tag, as the sidebar shows them
+        // (#1845).
+        let channel =
+            crate::user_notes::own_name(&row.channel_id, row.thread.place(), cx).to_string();
+        let tag_dot = crate::user_notes::tag_dot(&row.channel_id, cx);
         let replies = replies_label(&row.summary);
         let unread = row.summary.unread();
         let mentions = row.summary.unread_mentions;
+        let pinned = crate::thread_snooze::pinned_at(id.as_ref(), cx).is_some();
+        let now = crate::clock::now();
+        let snoozed =
+            crate::thread_snooze::until(id.as_ref(), now.timestamp().as_millisecond(), cx)
+                .and_then(|until| crate::scheduled::when(until, &now, clock))
+                .map(|(day, date, time)| {
+                    t!("threads-snoozed-until", day = day, date = date, time = time)
+                });
+        let id_for_waiting = id.clone();
+        let waiting = crate::nudges::due(id.as_ref(), cx).map(|due_ms| {
+            if due_ms <= now.timestamp().as_millisecond() {
+                t!("nudge-marker-due")
+            } else {
+                let when = crate::scheduled::when_label(due_ms, &now, clock);
+                t!("nudge-marker-tip", when = when.to_string())
+            }
+        });
         div()
             .id(gpui_kit::ElementId::Name(format!("threads.{id}").into()))
             .role(gpui_kit::Role::Button)
@@ -636,7 +1335,33 @@ impl ThreadsView {
                     this.open_row_menu(&context_id, event.position, window, cx)
                 }),
             )
-            .on_click(cx.listener(move |this, _, _, cx| this.select(Some(id.clone()), cx)))
+            // A middle click opens the thread in a window of its own
+            // (#1565), as one on a sidebar row or a thread footer does;
+            // the list stays as it was and nothing is read.
+            .on_mouse_down(
+                gpui_kit::MouseButton::Middle,
+                cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.middle_down = Some(press_id.clone());
+                }),
+            )
+            .on_mouse_up(
+                gpui_kit::MouseButton::Middle,
+                cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    if this.middle_down.take().as_ref() == Some(&release_id) {
+                        cx.emit(ThreadsEvent::OpenInWindow {
+                            channel: thread_channel.clone(),
+                            root: release_id.clone(),
+                        });
+                    }
+                }),
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.left_unread = false;
+                this.select(Some(id.clone()), cx);
+                this.detail.update(cx, |detail, cx| detail.focus_reply(cx));
+            }))
             .child(
                 div()
                     .absolute()
@@ -686,12 +1411,26 @@ impl ThreadsView {
                             .flex()
                             .items_baseline()
                             .gap(theme.space(1.5))
+                            .when(pinned, |line| {
+                                line.child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .self_center()
+                                        .debug_selector(|| "threads.row.pinned".into())
+                                        .child(
+                                            lucide(LucideIcon::Pin)
+                                                .size(scaled(&theme, metrics::ICON_TINY))
+                                                .text_color(theme.colors.muted_foreground),
+                                        ),
+                                )
+                            })
                             .child(
                                 div()
                                     .type_style(style::UI_STRONG, &theme)
                                     .text_color(theme.colors.foreground)
                                     .child(root.author.clone()),
                             )
+                            .children(tag_dot.map(|dot| dot.self_center()))
                             .child(
                                 div()
                                     .flex_1()
@@ -758,8 +1497,44 @@ impl ThreadsView {
                                         theme.colors.muted_foreground
                                     })
                                     .child(replies),
-                            ),
-                    ),
+                            )
+                            // A reply reminder on the root (#1746), as its
+                            // message shows it.
+                            .children(waiting.map(|tip| {
+                                style::tipped(
+                                    gpui_kit::ElementId::Name(
+                                        format!("threads.{id_for_waiting}.waiting").into(),
+                                    ),
+                                    tip,
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(theme.space(1.))
+                                        .type_style(style::META, &theme)
+                                        .text_color(theme.colors.muted_foreground)
+                                        .child(
+                                            lucide(LucideIcon::AlarmClock)
+                                                .size(scaled(&theme, metrics::ICON_TINY))
+                                                .text_color(theme.colors.muted_foreground),
+                                        )
+                                        .child(t!("nudge-marker")),
+                                )
+                            })),
+                    )
+                    .children(snoozed.map(|snoozed| {
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(theme.space(1.))
+                            .type_style(style::META, &theme)
+                            .text_color(theme.colors.muted_foreground)
+                            .child(
+                                lucide(LucideIcon::AlarmClock)
+                                    .size(scaled(&theme, metrics::ICON_SMALL))
+                                    .text_color(theme.colors.muted_foreground),
+                            )
+                            .child(snoozed)
+                    })),
             )
             .when(mentions > 0, |this| {
                 // Mentions show as a channel row shows them: a count pill
@@ -792,13 +1567,54 @@ impl ThreadsView {
             })
     }
 
-    fn empty(&self, cx: &App) -> impl IntoElement + use<> {
-        let (title, description) = if self.unread_only {
-            (t!("threads-empty-unread"), t!("threads-empty-unread-hint"))
-        } else {
-            (t!("threads-empty"), t!("threads-empty-hint"))
-        };
-        style::centered_empty(LucideIcon::MessagesSquare, title, description, cx)
+    fn empty(&self, filtered: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let (title, description) =
+            if !self.query(cx).is_empty() || self.channel.is_some() || self.no_bots {
+                (t!("threads-no-match"), t!("threads-no-match-hint"))
+            } else if self.mentions {
+                (
+                    t!("threads-empty-mentions"),
+                    t!("threads-empty-mentions-hint"),
+                )
+            } else if self.mine {
+                (t!("threads-empty-mine"), t!("threads-empty-mine-hint"))
+            } else if self.unread_only {
+                (t!("threads-empty-unread"), t!("threads-empty-unread-hint"))
+            } else {
+                (t!("threads-empty"), t!("threads-empty-hint"))
+            };
+        let theme = UiTheme::read(cx).clone();
+        let actions = gpuicn::empty::EmptyContent::new()
+            .when(filtered || self.unread_only, |actions| {
+                actions.child(
+                    Button::new("threads.reset")
+                        .variant(ButtonVariant::Outline)
+                        .size(ButtonSize::Sm)
+                        .label(t!("threads-clear-filters"))
+                        .on_click(
+                            cx.listener(|this, _, window, cx| this.clear_filters(window, cx)),
+                        ),
+                )
+            })
+            .when(self.compact || self.selected.is_some(), |actions| {
+                actions.child(Self::search_button(cx))
+            });
+        div()
+            .id("threads.empty")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .p(theme.space(4.))
+            .child(div().flex_1())
+            .child(
+                div().flex_shrink_0().child(
+                    style::empty_state(LucideIcon::MessagesSquare, title, description, cx)
+                        .content(actions),
+                ),
+            )
+            .child(div().flex_1())
     }
 }
 
@@ -923,6 +1739,31 @@ fn root_preview(root: &crate::channel::Post, theme: &UiTheme) -> gpui_kit::AnyEl
         .into_any_element()
 }
 
+/// What the filter searches in `row`, lowercased: its channel's name, its
+/// people's names and its root message (#1510). A concealed burn-on-read
+/// root's text stays out, as in Find.
+fn haystack(row: &ThreadRow) -> String {
+    let root = &row.thread.root;
+    let body = if root.burn == Some(crate::channel::Burn::Concealed) {
+        String::new()
+    } else {
+        crate::channel::plain_text(&root.body)
+    };
+    format!(
+        "{}\n{}\n{}\n{}",
+        row.thread.channel_name,
+        root.author,
+        row.summary.participants.join("\n"),
+        body
+    )
+    .to_lowercase()
+}
+
+/// Whether `haystack` holds every word of `query` (lowercased).
+fn matches_filter(haystack: &str, query: &str) -> bool {
+    query.split_whitespace().all(|word| haystack.contains(word))
+}
+
 /// The first line of a Markdown body as plain text, for a list row.
 fn snippet(body: &str) -> String {
     let line = body
@@ -937,17 +1778,61 @@ fn snippet(body: &str) -> String {
 
 impl Render for ThreadsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.request_more(window, cx);
+        let single = self.compact || self.expanded;
+        let show_detail = self.selected.is_some();
+        let detail_chrome = if single {
+            self.chrome
+        } else {
+            crate::chrome::PaneChrome {
+                controls: self.chrome.controls && show_detail,
+                drag: self.chrome.drag,
+                ..Default::default()
+            }
+        };
+        self.detail.update(cx, |detail, cx| {
+            detail.set_chrome(detail_chrome, cx);
+            detail.set_expanded(self.expanded && !self.compact, cx);
+        });
+        if single && show_detail {
+            return div().size_full().child(self.detail.clone());
+        }
         let theme = UiTheme::read(cx).clone();
+        let query = self.query(cx);
+        let filtering = !query.is_empty();
+        let narrowed = self.mine || self.mentions || self.no_bots || self.channel.is_some();
+        let filtered = filtering || narrowed;
+        self.request_more(filtered, window, cx);
+        let now_ms = jiff::Timestamp::now().as_millisecond();
+        self.wake_for_snoozes(now_ms, cx);
+        let mut snoozed = 0;
         let rows: Vec<ThreadRow> = self
             .model
             .threads
             .iter()
-            .filter(|row| !self.unread_only || row.summary.unread())
-            .cloned()
+            .zip(&self.haystacks)
+            .filter(|(row, _)| !self.unread_only || row.summary.unread())
+            .filter(|(row, _)| self.narrows_to(row))
+            .filter(|(_, haystack)| matches_filter(haystack, &query))
+            // A filter finds snoozed threads too, as it is a search.
+            .filter(|(row, _)| {
+                let away = crate::thread_snooze::until(row.id(), now_ms, cx).is_some();
+                snoozed += usize::from(away);
+                !away || self.show_snoozed || filtering
+            })
+            .map(|(row, _)| row.clone())
             .collect();
+        // Pinned threads first, the latest pinned on top (#1646); the
+        // rest keep the server's order, newest reply first.
+        let mut rows = rows;
+        rows.sort_by_key(|row| {
+            std::cmp::Reverse(crate::thread_snooze::pinned_at(row.id(), cx).unwrap_or(i64::MIN))
+        });
+        let snoozed_row = (snoozed > 0 && !filtering).then(|| self.snoozed_row(snoozed, cx));
         let list = div()
-            .w(scaled(&theme, metrics::THREADS_LIST_WIDTH))
+            .when(self.compact, |list| list.w_full())
+            .when(!self.compact, |list| {
+                list.w(scaled(&theme, metrics::THREADS_LIST_WIDTH))
+            })
             .flex_shrink_0()
             .h_full()
             .flex()
@@ -956,26 +1841,39 @@ impl Render for ThreadsView {
             .border_color(theme.colors.border)
             .child({
                 let header = self.header(cx);
-                crate::chrome::frame("threads.header", self.chrome, header, window, cx)
+                let mut chrome = self.chrome;
+                if show_detail {
+                    chrome.controls = false;
+                }
+                crate::chrome::frame("threads.header", chrome, header, window, cx)
             })
-            .child(if rows.is_empty() {
-                self.empty(cx).into_any_element()
-            } else {
-                div()
-                    .id("threads.list")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.scroll)
-                    .py(theme.space(2.))
-                    .flex()
-                    .flex_col()
-                    .gap(theme.space(0.5))
-                    .children(rows.iter().map(|row| self.row(row, cx)))
-                    .children(self.more_row(cx))
-                    .children(self.end_row(cx))
-                    .into_any_element()
-            });
+            .child(self.filter_row(filtering, cx))
+            .child(
+                if rows.is_empty() && snoozed == 0 && !(filtered && self.model.more) {
+                    self.empty(filtered, cx).into_any_element()
+                } else {
+                    div()
+                        .id("threads.list")
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .track_scroll(&self.scroll)
+                        .py(theme.space(2.))
+                        .flex()
+                        .flex_col()
+                        .gap(theme.space(0.5))
+                        .children(snoozed_row)
+                        .when(!filtered, |list| list.children(self.quiet_row(cx)))
+                        .children(rows.iter().map(|row| self.row(row, cx)))
+                        .when(filtered, |list| {
+                            list.children(self.filtered_end(rows.is_empty() && snoozed == 0, cx))
+                        })
+                        .when(!filtered, |list| {
+                            list.children(self.more_row(cx)).children(self.end_row(cx))
+                        })
+                        .into_any_element()
+                },
+            );
         div()
             .size_full()
             .min_w_0()
@@ -987,17 +1885,13 @@ impl Render for ThreadsView {
                     .context_area(div())
                     .disabled(true),
             )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .child(if self.selected.is_some() {
-                        self.detail.clone().into_any_element()
-                    } else {
-                        self.pick_a_thread(cx)
-                    }),
-            )
+            .when(!self.compact, |row| {
+                row.child(div().flex_1().min_w_0().h_full().child(if show_detail {
+                    self.detail.clone().into_any_element()
+                } else {
+                    self.pick_a_thread(&rows, cx)
+                }))
+            })
     }
 }
 
@@ -1006,6 +1900,15 @@ mod tests {
     use super::*;
     use std::cell::RefCell;
     use std::rc::Rc;
+
+    #[test]
+    fn a_thread_is_quiet_after_thirty_days_without_a_reply() {
+        let day = 24 * 60 * 60 * 1000;
+        let now = 1_000 * day;
+        assert!(is_quiet(now - 30 * day, now));
+        assert!(!is_quiet(now - 29 * day, now));
+        assert!(!is_quiet(0, now));
+    }
 
     #[test]
     fn rows_say_how_long_ago_the_thread_moved() {
@@ -1038,6 +1941,54 @@ mod tests {
     /// #122: a list that ends short of the server's threads asks for the
     /// next page once, shows its progress, and after a failure waits for
     /// Retry.
+    /// #1899: with the setting on, quiet read threads go once a day,
+    /// except one the user brought back before.
+    #[gpui_kit::test]
+    fn quiet_threads_are_unfollowed_by_themselves_once_a_day(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| {
+            crate::ui::theme::init(cx);
+            crate::settings::SettingsStore::init(None, cx);
+        });
+        let long_ago = crate::clock::now().timestamp().as_millisecond() - 40 * 24 * 60 * 60 * 1000;
+        let mut model = crate::preview::threads();
+        for row in &mut model.threads {
+            row.summary.last_at = long_ago;
+            row.summary.unread_replies = 0;
+            row.summary.unread_mentions = 0;
+        }
+        let roots: Vec<SharedString> = model.threads.iter().map(|row| row.id().clone()).collect();
+        assert!(roots.len() >= 2);
+        let kept = roots[0].clone();
+        cx.update(|cx| {
+            SettingsStore::global(cx).update(cx, |store, cx| {
+                store.update(cx, |settings| {
+                    settings.auto_unfollow_quiet = true;
+                    settings.keep_followed(std::slice::from_ref(&kept));
+                })
+            })
+        });
+        let window =
+            cx.add_window(|window, cx| ThreadsView::new(ThreadsModel::default(), "me", window, cx));
+        let view = window.root(cx).unwrap();
+        let unfollowed = Rc::new(RefCell::new(Vec::new()));
+        cx.update(|cx| {
+            let unfollowed = unfollowed.clone();
+            cx.subscribe(&view, move |_, event: &ThreadsEvent, _| {
+                if let ThreadsEvent::UnfollowMany(roots) = event {
+                    unfollowed.borrow_mut().push(roots.clone());
+                }
+            })
+            .detach();
+        });
+        cx.update(|cx| view.update(cx, |view, cx| view.set_model(model.clone(), cx)));
+        cx.run_until_parked();
+        cx.update(|cx| view.update(cx, |view, cx| view.set_model(model.clone(), cx)));
+        cx.run_until_parked();
+        let unfollowed = unfollowed.borrow();
+        assert_eq!(unfollowed.len(), 1, "once a day");
+        assert_eq!(unfollowed[0], roots[1..].to_vec());
+    }
+
     #[gpui_kit::test]
     fn the_end_of_the_list_asks_for_more_threads(cx: &mut gpui_kit::TestAppContext) {
         cx.update(|cx| {
@@ -1089,6 +2040,79 @@ mod tests {
         assert!(cx.debug_bounds("threads.end").is_some(), "the end says so");
     }
 
+    /// #1510: a filter narrows the loaded threads and waits for the user
+    /// to load more instead of paging on its own.
+    #[gpui_kit::test]
+    fn a_filter_narrows_the_list_and_pages_only_when_asked(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| {
+            crate::ui::theme::init(cx);
+            crate::settings::SettingsStore::init(None, cx);
+        });
+        let model = ThreadsModel {
+            more: true,
+            ..crate::preview::threads()
+        };
+        let window = cx.add_window(|window, cx| ThreadsView::new(model, "me", window, cx));
+        let view = window.root(cx).unwrap();
+        let events = Rc::new(RefCell::new(0));
+        cx.update(|cx| {
+            let events = events.clone();
+            cx.subscribe(&view, move |_, event: &ThreadsEvent, _| {
+                if matches!(event, ThreadsEvent::LoadMore) {
+                    *events.borrow_mut() += 1;
+                }
+            })
+            .detach();
+        });
+        let mut cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+        cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.filter.update(cx, |filter, cx| {
+                    filter.set_value("nothing matches this", window, cx)
+                })
+            })
+        });
+        for _ in 0..3 {
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.run_until_parked();
+        }
+        assert_eq!(
+            *events.borrow(),
+            0,
+            "a filtered list does not page by itself"
+        );
+        assert!(cx.debug_bounds("threads.filtered-end").is_some());
+        let more = cx
+            .debug_bounds("threads.filter.load-more")
+            .expect("Load more shows");
+        cx.simulate_click(more.center(), Default::default());
+        cx.run_until_parked();
+        assert_eq!(*events.borrow(), 1);
+    }
+
+    #[test]
+    fn the_filter_matches_every_word_anywhere_in_a_row() {
+        let row = crate::preview::threads().threads.remove(0);
+        let channel = row.thread.channel_name.to_lowercase();
+        let author = row.thread.root.author.to_lowercase();
+        let text = haystack(&row);
+        assert!(matches_filter(&text, ""));
+        assert!(matches_filter(&text, &format!("{channel} {author}")));
+        assert!(!matches_filter(&text, &format!("{author} zzzqqq")));
+        let concealed = ThreadRow {
+            thread: ThreadModel {
+                root: crate::channel::Post {
+                    body: "secret plans".into(),
+                    burn: Some(crate::channel::Burn::Concealed),
+                    ..row.thread.root.clone()
+                },
+                ..row.thread.clone()
+            },
+            ..row.clone()
+        };
+        assert!(!matches_filter(&haystack(&concealed), "secret"));
+    }
+
     /// #124: a row counts its unread replies, not all of them, and shows
     /// its mentions as a badge.
     #[gpui_kit::test]
@@ -1106,7 +2130,6 @@ mod tests {
                 .map(|row| row.summary.clone())
                 .unwrap()
         };
-        // 12 replies, 3 of them unread.
         assert_eq!(replies_label(&summary("p5")), "3 new replies");
         assert_eq!(replies_label(&summary("p2")), "1 new reply");
         assert_eq!(replies_label(&summary("p8")), "3 replies");
@@ -1131,10 +2154,30 @@ mod tests {
         assert!(cx.debug_bounds("threads.p5.mentions").is_none());
 
         // Opening the mentioned thread reads its mentions too.
-        cx.update(|_, cx| view.update(cx, |view, cx| view.select(Some("p6".into()), cx)));
+        let mut target = cx.debug_bounds("threads.p6.mentions").unwrap().center();
+        target.x -= px(80.); // Stay clear of Options, which replaces the badge on hover.
+        cx.simulate_click(target, Default::default());
         draw(&mut cx);
+        assert!(cx.update(|window, cx| view.read(cx).detail.read(cx).reply_focused(window, cx)));
         assert!(cx.debug_bounds("threads.p6.mentions").is_none());
         assert_eq!(view.read_with(&cx, |view, _| view.model().mentions()), 0);
+
+        // The reply keeps the full content width once both panes cannot fit.
+        cx.update(|_, cx| {
+            view.update(cx, |view, cx| {
+                view.set_chrome(Default::default(), px(540.), cx)
+            })
+        });
+        draw(&mut cx);
+        use gpui_kit::test::TestQueryExt as _;
+        cx.update(|window, _| {
+            let elements = window.elements();
+            assert!(!elements.iter().any(|el| {
+                el.label()
+                    .is_some_and(|label| label.starts_with("Sam Okafor,"))
+            }));
+            assert!(elements.iter().any(|el| el.label() == Some("Reply")));
+        });
     }
 
     #[test]

@@ -481,6 +481,46 @@ impl UploadTray {
         self.uploads.iter().any(|upload| upload.queued)
     }
 
+    /// Whether the file `id` can be renamed: one added here, not a file
+    /// already on the server that a saved draft brought back.
+    pub fn renamable(&self, id: &str) -> bool {
+        id.strip_prefix(self.prefix)
+            .is_some_and(|rest| rest.starts_with('-'))
+    }
+
+    /// Gives the file `id` a new name, in its place, as a new upload of the
+    /// same file (the server names a file when it is uploaded). Returns it
+    /// to upload.
+    pub fn rename(&mut self, id: &str, name: SharedString) -> Option<Upload> {
+        let upload = self.uploads.iter_mut().find(|upload| upload.id == id)?;
+        self.seq += 1;
+        upload.id = format!("{}-{}", self.prefix, self.seq).into();
+        upload.name = name;
+        upload.status = AttachmentStatus::Uploading(0.);
+        upload.queued = false;
+        Some(upload.clone())
+    }
+
+    /// Where the file `id` is among the files: its index and how many
+    /// there are.
+    pub fn place(&self, id: &str) -> Option<(usize, usize)> {
+        let at = self.uploads.iter().position(|upload| upload.id == id)?;
+        Some((at, self.uploads.len()))
+    }
+
+    /// Moves the file `id` one place earlier or later (#1766), so files
+    /// go in the order the user wants; returns where it is now.
+    pub fn move_upload(&mut self, id: &str, earlier: bool) -> Option<(usize, usize)> {
+        let (at, count) = self.place(id)?;
+        let to = if earlier {
+            at.checked_sub(1)?
+        } else {
+            Some(at + 1).filter(|to| *to < count)?
+        };
+        self.uploads.swap(at, to);
+        Some((to, count))
+    }
+
     /// Takes a file out of the tray. True when a waiting send is now due.
     pub fn remove(&mut self, id: &str) -> bool {
         self.uploads.retain(|upload| upload.id != id);
@@ -705,7 +745,7 @@ impl FileDownload {
         match self {
             Self::Downloading { .. } => icon_for(name),
             Self::Saved(_) => LucideIcon::CircleCheck,
-            Self::Failed => LucideIcon::CircleAlert,
+            Self::Failed => LucideIcon::CircleExclamationPoint,
         }
     }
 }
@@ -978,11 +1018,16 @@ pub fn post_files_with_menu(
         .flex_col()
         .gap(theme.space(2.))
         .children((!images.is_empty()).then(|| {
+            // Leave room for the gap between a pair of thumbnails.
+            let fraction = if images.len() > 1 { 0.47 } else { 1. };
             attachment_group(
                 ElementId::Name(format!("{prefix}.images").into()),
-                images,
+                images
+                    .into_iter()
+                    .map(|image| image.max_w(gpui_kit::relative(fraction))),
                 cx,
             )
+            .flex_wrap()
             .restrict_scroll_to_axis()
             // The strip has scrolled by now; a sideways swipe stops here
             // rather than also nudging the message list (#623).
@@ -1025,7 +1070,7 @@ pub fn upload_tray(
     };
     let notice = tray.notice().cloned().map(|notice| {
         line(
-            lucide(LucideIcon::CircleAlert)
+            lucide(LucideIcon::CircleExclamationPoint)
                 .size(scaled(&theme, 14.))
                 .text_color(theme.colors.destructive)
                 .into_any_element(),
@@ -1248,6 +1293,36 @@ mod tests {
         assert_eq!(tray.gate(false), SendGate::Wait);
     }
 
+    #[test]
+    fn a_renamed_file_keeps_its_place_and_uploads_again() {
+        let mut tray = UploadTray::new("t");
+        let added = tray.admit(vec![file("a.png", 10), file("b.png", 20)]);
+        tray.set_status(&added[0].id, AttachmentStatus::Ready);
+        let renamed = tray.rename(&added[0].id, "diagram.png".into()).unwrap();
+        assert_ne!(renamed.id, added[0].id);
+        assert_eq!(renamed.status, AttachmentStatus::Uploading(0.));
+        let names: Vec<_> = tray.uploads().iter().map(|u| u.name.to_string()).collect();
+        assert_eq!(names, ["diagram.png", "b.png"]);
+        assert!(tray.rename("gone", "x".into()).is_none());
+        assert!(tray.renamable(&renamed.id));
+        assert!(!tray.renamable("kq3x9file"));
+    }
+
+    #[test]
+    fn a_file_moves_one_place_at_a_time() {
+        let mut tray = UploadTray::new("t");
+        let added = tray.admit(vec![file("a.png", 1), file("b.png", 2), file("c.png", 3)]);
+        let names = |tray: &UploadTray| -> Vec<String> {
+            tray.uploads().iter().map(|u| u.name.to_string()).collect()
+        };
+        assert_eq!(tray.move_upload(&added[2].id, true), Some((1, 3)));
+        assert_eq!(names(&tray), ["a.png", "c.png", "b.png"]);
+        assert_eq!(tray.move_upload(&added[0].id, true), None);
+        assert_eq!(tray.move_upload(&added[1].id, false), None);
+        assert_eq!(tray.move_upload(&added[0].id, false), Some((1, 3)));
+        assert_eq!(names(&tray), ["c.png", "a.png", "b.png"]);
+    }
+
     type Seen = std::rc::Rc<std::cell::Cell<Option<gpui_kit::Bounds<gpui_kit::Pixels>>>>;
 
     /// A post's files in an 800px column, recording their laid-out bounds.
@@ -1416,7 +1491,7 @@ mod tests {
         assert_eq!(saved.icon(&notes.name), LucideIcon::CircleCheck);
         assert_eq!(
             FileDownload::Failed.icon(&notes.name),
-            LucideIcon::CircleAlert
+            LucideIcon::CircleExclamationPoint
         );
     }
 
