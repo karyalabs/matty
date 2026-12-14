@@ -256,6 +256,11 @@ impl Palette {
             .max_w(style::scaled(&theme, style::metrics::SWITCHER_MAX_WIDTH))
             .type_style(style::UI, &theme);
         let element = dialog("palette", &self.handle, popup, window, cx);
+        let element = if self.handle.is_open() {
+            element.accessibility_label(t!("keymap-command-palette"))
+        } else {
+            element
+        };
         if std::mem::take(&mut self.focus_field) && self.handle.is_open() {
             let field = gpui_kit::Focusable::focus_handle(self.command.read(cx), cx);
             window.focus(&field, cx);

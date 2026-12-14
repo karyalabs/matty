@@ -1011,6 +1011,11 @@ impl Switcher {
         // Building the dialog moves focus onto it as it opens; the field
         // takes it from there in the same frame.
         let element = dialog("switcher", &self.handle, popup, window, cx);
+        let element = if self.handle.is_open() {
+            element.accessibility_label(t!("keymap-quick-switcher"))
+        } else {
+            element
+        };
         if std::mem::take(&mut self.focus_field) && self.handle.is_open() {
             let field = gpui_kit::Focusable::focus_handle(self.command.read(cx), cx);
             window.focus(&field, cx);
