@@ -57,12 +57,16 @@ tar -C "$tree" -czf "$tarball" usr
 deb_depends="libc6 (>= 2.35), libxcb1, libxkbcommon0, libxkbcommon-x11-0, libx11-xcb1, libwayland-client0, libfontconfig1, libvulkan1"
 rpm_requires="libxcb, libxkbcommon, libxkbcommon-x11, libX11-xcb, libwayland-client, fontconfig, vulkan-loader"
 
+# Both package managers sort 1.0.0~rc.1 before 1.0.0. Debian treats
+# 1.0.0-rc.1 as a later revision, making the stable release a downgrade.
+# Keep the original version for download names and AppStream.
+package_version="${version//-/\~}"
 deb="$work/deb"
 cp -a "$tree" "$deb"
 mkdir -p "$deb/DEBIAN"
 cat >"$deb/DEBIAN/control" <<EOF
 Package: matty
-Version: $version
+Version: $package_version
 Architecture: $deb_arch
 Maintainer: Matty <https://github.com/karyalabs/matty>
 Depends: $deb_depends
@@ -76,12 +80,11 @@ EOF
 dpkg-deb --root-owner-group -Zxz --build "$deb" "$out/matty_${version}_${deb_arch}.deb" >/dev/null
 
 if command -v rpmbuild >/dev/null; then
-	rpm_version="${version//-/\~}"
 	rpmtop="$work/rpm"
 	mkdir -p "$rpmtop/SPECS"
 	cat >"$rpmtop/SPECS/matty.spec" <<EOF
 Name: matty
-Version: $rpm_version
+Version: $package_version
 Release: 1
 Summary: Unofficial native desktop client for Mattermost
 License: MIT
