@@ -224,62 +224,75 @@ pub fn task_marker(done: usize, total: usize, theme: &UiTheme) -> gpui_kit::AnyE
         .into_any_element()
 }
 
-/// Mattermost's "✎ Edited" marker, muted. On the user's own post it is a
-/// button that opens the edit history, as in the webapp. Edited since
-/// the user last read the channel, it says so in the link color
-/// (#2038).
-pub fn edited_marker(
+/// Opens a post's edit history from its Edited hint.
+pub type OpenEditHistory = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// Mattermost's "✎ Edited" hint, quieter than muted text: in the header
+/// of a post with no text, and after a post's words (`links::EditedMark`).
+/// On the user's own post it is a button that opens the edit history, as
+/// in the webapp, and right after their edit Undo follows it
+/// (`edit_undo`). Edited since the user last read the channel, it says
+/// so in the link color (#2038). It is one text line tall with Undo or
+/// without, so the line doesn't move when Undo comes and goes.
+pub fn edited_hint(
     id: impl Into<gpui_kit::ElementId>,
-    mine: bool,
+    open_history: Option<OpenEditHistory>,
     since_read: bool,
     undo: Option<SharedString>,
     theme: &UiTheme,
-    open_history: impl Fn(&mut Window, &mut App) + 'static,
 ) -> gpui_kit::AnyElement {
     let id = id.into();
-    let undo = undo.map(|post| undo_edit_button((id.clone(), "undo"), post, theme));
-    let muted = if since_read {
+    let line = theme.text(style::META.line);
+    // A hint, not a reading: below muted text, still about 3:1 or more,
+    // unless it is news since the last read.
+    let quiet = if since_read {
         theme.colors.link()
     } else {
-        theme.colors.muted_foreground
+        theme.colors.muted_foreground.opacity(0.7)
     };
     let marker = div()
         .flex()
         .items_center()
         .gap(theme.space(1.))
+        .h(line)
         .type_style(style::META, theme)
-        .text_color(muted)
+        .text_color(quiet)
         .child(
             lucide(LucideIcon::Pencil)
                 .size(scaled(theme, metrics::ICON_TINY))
-                .text_color(muted),
+                .text_color(quiet),
         )
         .child(if since_read {
             t!("chan-edited-since-read")
         } else {
             t!("chan-edited")
         });
-    if !mine {
-        return marker.into_any_element();
-    }
-    let hover = theme.colors.foreground;
-    let marker = style::tipped(id, t!("chan-edit-history"), marker)
-        .cursor_pointer()
-        .hover(move |this| this.text_color(hover))
-        .on_click(move |_, window, cx| {
-            // The row under it opens the thread on a click.
-            cx.stop_propagation();
-            open_history(window, cx)
-        });
-    match undo {
-        Some(undo) => div()
-            .flex()
-            .items_center()
-            .child(marker)
-            .child(undo)
-            .into_any_element(),
+    let marker = match open_history {
         None => marker.into_any_element(),
-    }
+        Some(open_history) => {
+            let hover = theme.colors.foreground;
+            style::tipped(id.clone(), t!("chan-edit-history"), marker)
+                .cursor_pointer()
+                .hover(move |this| this.text_color(hover))
+                // A press here starts no text selection in the message.
+                .on_mouse_down(gpui_kit::MouseButton::Left, |_, _, cx| {
+                    cx.stop_propagation()
+                })
+                .on_click(move |_, window, cx| {
+                    // The row under it opens the thread on a click.
+                    cx.stop_propagation();
+                    open_history(window, cx)
+                })
+                .into_any_element()
+        }
+    };
+    div()
+        .flex()
+        .items_center()
+        .h(line)
+        .child(marker)
+        .children(undo.map(|post| undo_edit_button((id, "undo"), post, theme)))
+        .into_any_element()
 }
 
 /// Undo after the Edited marker of the user's message for a few seconds
@@ -305,6 +318,9 @@ pub fn undo_edit_button(
                 Button::new(id)
                     .variant(ButtonVariant::Link)
                     .size(ButtonSize::Sm)
+                    // The hint's line, so Undo coming moves nothing.
+                    .h(theme.text(style::META.line))
+                    .text_size(theme.text(style::META.size))
                     .label(t!("chan-edit-undo"))
                     .aria_label(t!("chan-edit-undo-label"))
                     .on_click(move |_, _, cx| {

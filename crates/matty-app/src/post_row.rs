@@ -506,17 +506,19 @@ pub(crate) fn post_message<H: PostHost>(
     }
     if post.edited && !edited_in_text(post, cx) && parts.editor.is_none() {
         let (history, history_id) = (view.clone(), id.clone());
-        row = row.header_child(crate::channel::edited_marker(
-            element_id::<H>(&id, "edited"),
-            post.mine,
-            post.edited_since_read,
-            undo_offered(post, cx).then(|| id.clone()),
-            &theme,
-            move |_, cx| {
+        let open_history = post.mine.then(|| {
+            Rc::new(move |_: &mut Window, cx: &mut App| {
                 with(&history, cx, |this, cx| {
                     this.open_edit_history(history_id.clone(), cx)
                 })
-            },
+            }) as crate::channel::OpenEditHistory
+        });
+        row = row.header_child(crate::channel::edited_hint(
+            element_id::<H>(&id, "edited"),
+            open_history,
+            post.edited_since_read,
+            undo_offered(post, cx).then(|| id.clone()),
+            &theme,
         ));
     }
     let ack_view = view.clone();

@@ -414,62 +414,24 @@ impl EditedMark {
     }
 
     fn element(&self, cx: &App) -> gpui_kit::AnyElement {
-        use crate::style::TypeStyleExt as _;
-        use gpui_kit::{InteractiveElement as _, StatefulInteractiveElement as _};
+        use gpui_kit::Styled as _;
         let theme = UiTheme::read(cx).clone();
-        let muted = if self.since_read {
-            theme.colors.link()
-        } else {
-            theme.colors.muted_foreground
-        };
-        let marker = div()
+        let open = self.on_click.clone().map(|on_click| {
+            std::rc::Rc::new(move |window: &mut Window, cx: &mut App| on_click(window, cx))
+                as crate::channel::OpenEditHistory
+        });
+        // More than a word's gap from the words, as in Mattermost.
+        div()
             .flex()
-            .items_center()
-            .gap(theme.space(1.))
-            .ml(theme.space(1.))
-            .type_style(crate::style::META, &theme)
-            .text_color(muted)
-            .child(
-                gpui_icons::lucide(gpui_icons::LucideIcon::Pencil)
-                    .size(crate::style::scaled(
-                        &theme,
-                        crate::style::metrics::ICON_TINY,
-                    ))
-                    .text_color(muted),
-            )
-            .child(if self.since_read {
-                crate::t!("chan-edited-since-read")
-            } else {
-                crate::t!("chan-edited")
-            });
-        let undo = self
-            .undo
-            .clone()
-            .map(|post| crate::channel::undo_edit_button("edited.undo", post, &theme));
-        let Some(on_click) = self.on_click.clone() else {
-            return marker.children(undo).into_any_element();
-        };
-        let hover = theme.colors.foreground;
-        let marker = crate::style::tipped("edited.mark", crate::t!("chan-edit-history"), marker)
-            .cursor_pointer()
-            .hover(move |this| this.text_color(hover))
-            .on_mouse_down(gpui_kit::MouseButton::Left, |_, _, cx| {
-                cx.stop_propagation()
-            })
-            .on_click(move |_, window, cx| {
-                // The row under it opens the thread on a click.
-                cx.stop_propagation();
-                on_click(window, cx)
-            });
-        match undo {
-            Some(undo) => div()
-                .flex()
-                .items_center()
-                .child(marker)
-                .child(undo)
-                .into_any_element(),
-            None => marker.into_any_element(),
-        }
+            .pl(theme.space(2.))
+            .child(crate::channel::edited_hint(
+                "edited.mark",
+                open,
+                self.since_read,
+                self.undo.clone(),
+                &theme,
+            ))
+            .into_any_element()
     }
 }
 
@@ -508,12 +470,25 @@ impl gpui_kit::component::text::MarkdownPlugin for EditedMark {
         &self,
         _node: &gpui_kit::component::text::MarkdownNode,
         _context: &gpui_kit::component::text::InlineRenderContext,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut App,
     ) -> Option<gpui_kit::component::text::InlineElement> {
-        Some(gpui_kit::component::text::InlineElement::new(
-            self.element(cx),
-        ))
+        // Its baseline on the line's, though its text is smaller: by
+        // default the box would sit on the line's descent, below it.
+        let theme = UiTheme::read(cx).clone();
+        let font = gpui_kit::font(theme.fonts.body.clone());
+        let text = window.text_system();
+        let (id, size) = (
+            text.resolve_font(&font),
+            theme.text(crate::style::META.size),
+        );
+        // As GPUI places a line's glyphs in its box; font metrics give the
+        // descent below the baseline as a negative number.
+        let (ascent, descent) = (text.ascent(id, size), text.descent(id, size).abs());
+        let baseline = (theme.text(crate::style::META.line) - ascent - descent) / 2. + ascent;
+        Some(
+            gpui_kit::component::text::InlineElement::new(self.element(cx)).with_baseline(baseline),
+        )
     }
 }
 
