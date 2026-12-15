@@ -2525,6 +2525,16 @@ impl MainWindow {
                     )),
             )
             .row(
+                Row::new("preferences.next-unread", t!("prefs-next-unread"))
+                    .description(t!("prefs-next-unread-detail"))
+                    .control(self.local_switch(
+                        "preferences.next-unread.switch",
+                        t!("prefs-next-unread"),
+                        settings.next_unread_link,
+                        |s, v| s.next_unread_link = v,
+                    )),
+            )
+            .row(
                 Row::new("preferences.week-start", t!("prefs-week-start"))
                     .description(t!("prefs-week-start-detail"))
                     .control(week_start),

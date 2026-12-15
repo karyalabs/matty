@@ -5043,9 +5043,12 @@ impl ChannelView {
         let theme = UiTheme::read(cx).clone();
         if self.history.at_end {
             // Read to the end: the next unread channel, one click on
-            // (#1857).
-            let Some((id, name, mentions)) = self.next_unread.clone() else {
-                return div().into_any_element();
+            // (#1857), unless the reader turned the link off.
+            let shown = SettingsStore::try_global(cx)
+                .is_none_or(|store| store.read(cx).get().next_unread_link);
+            let end = div().debug_selector(|| "channel.end".into());
+            let Some((id, name, mentions)) = self.next_unread.clone().filter(|_| shown) else {
+                return end.into_any_element();
             };
             let label = if mentions > 0 {
                 t!(
@@ -5056,7 +5059,7 @@ impl ChannelView {
             } else {
                 t!("chan-next-unread", channel = name.to_string())
             };
-            return div()
+            return end
                 .flex()
                 .justify_center()
                 .px(scaled(&theme, metrics::GUTTER))
@@ -13764,6 +13767,56 @@ mod tests {
             window.draw(cx).clear(cx);
             assert!(!view.read(cx).read_positions.contains_key("general"));
         });
+    }
+
+    /// #1857: read to the end, a channel offers the next unread one; with
+    /// the setting off it ends at the newest message, keeping no room.
+    #[gpui_kit::test]
+    fn next_unread_shows_at_the_end_unless_turned_off(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| {
+            crate::ui::theme::init(cx);
+            crate::settings::SettingsStore::init(None, cx);
+        });
+        let mut general = crate::preview::channel("general").unwrap();
+        general.first_unread = None;
+        let (view, cx) = cx.add_window_view(|window, cx| ChannelView::new(None, "me", window, cx));
+        cx.update(|window, cx| {
+            view.update(cx, |view, cx| view.set_model(Some(general), window, cx));
+            window.draw(cx).clear(cx);
+            view.read(cx)
+                .list
+                .clone()
+                .update(cx, |list, cx| list.scroll_to_end(cx));
+        });
+        let end = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                window.draw(cx).clear(cx);
+            });
+            cx.debug_bounds("channel.end")
+                .expect("the transcript drawn to its end")
+                .size
+                .height
+        };
+        assert_eq!(end(cx), px(0.), "nothing unread, nothing offered");
+        cx.update(|_, cx| {
+            view.update(cx, |view, cx| {
+                view.set_next_unread(Some(("random".into(), "random".into(), 0)), cx)
+            })
+        });
+        assert!(end(cx) > px(20.), "the link");
+        let set = |on: bool, cx: &mut gpui_kit::VisualTestContext| {
+            cx.update(|_, cx| {
+                SettingsStore::global(cx).update(cx, |store, cx| {
+                    store.update(cx, |s| s.next_unread_link = on)
+                })
+            })
+        };
+        set(false, cx);
+        assert_eq!(end(cx), px(0.), "turned off, it takes no room");
+        set(true, cx);
+        assert!(end(cx) > px(20.), "and comes back");
     }
 
     #[test]

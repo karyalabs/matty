@@ -715,6 +715,9 @@ pub struct Settings {
     /// A channel opened with more new messages than fit stays unread until
     /// the user scrolls down to its newest message (#1897).
     pub read_at_bottom: bool,
+    /// The end of a channel offers the next unread one (#1857); off, it
+    /// ends at the newest message, and only the shortcut goes on.
+    pub next_unread_link: bool,
     /// Once a day, read threads quiet for a month are unfollowed (#1899).
     pub auto_unfollow_quiet: bool,
     /// The day that last happened, as `YYYY-MM-DD`.
@@ -1099,6 +1102,7 @@ impl Default for Settings {
             sidebar_times: false,
             sidebar_unread_counts: false,
             read_at_bottom: false,
+            next_unread_link: true,
             auto_unfollow_quiet: false,
             quiet_unfollowed_on: String::new(),
             keep_followed: Vec::new(),
@@ -2309,6 +2313,20 @@ mod tests {
         };
         let saved: Settings = serde_json::from_str(&serde_json::to_string(&off)?)?;
         assert!(!saved.show_typing);
+        Ok(())
+    }
+
+    /// #1857: older files show Next unread, as before the setting.
+    #[test]
+    fn next_unread_shows_unless_switched_off() -> serde_json::Result<()> {
+        let older: Settings = serde_json::from_str("{}")?;
+        assert!(older.next_unread_link);
+        let off = Settings {
+            next_unread_link: false,
+            ..Settings::default()
+        };
+        let saved: Settings = serde_json::from_str(&serde_json::to_string(&off)?)?;
+        assert!(!saved.next_unread_link);
         Ok(())
     }
 
