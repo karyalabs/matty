@@ -224,7 +224,7 @@ mod servers;
 mod settings_pages;
 mod settings_view;
 mod slash;
-mod sounds;
+pub(crate) mod sounds;
 mod split;
 mod sso;
 mod style_editor;
@@ -593,6 +593,8 @@ impl MainWindow {
                 this.send_cache_limit(cx);
                 this.refresh_servers(cx);
                 this.update_badge(cx);
+                this.notifier
+                    .set_sound_style(store.read(cx).get().sound_style());
                 let names = store.read(cx).get().name_format;
                 let ask_images = store.read(cx).get().load_remote_images == RemoteImages::Ask;
                 let words = store.read(cx).get().channel_keywords.clone();
@@ -2428,6 +2430,8 @@ impl MainWindow {
             split: split::Split::new(window, cx),
             interactive_dialog: cx.new(|_| crate::interactive_dialog::InteractiveDialogView::new()),
         };
+        this.notifier
+            .set_sound_style(this.settings.read(cx).get().sound_style());
         cx.subscribe_in(
             &this.interactive_dialog,
             window,

@@ -3939,6 +3939,30 @@ impl MainWindow {
                         )),
                 ),
         );
+        // The browser plays its own chimes; the Mattermost files are for the
+        // desktop apps.
+        let desktop_group = if cfg!(target_family = "wasm") {
+            desktop_group
+        } else {
+            let view = view.clone();
+            desktop_group.row(
+                Row::new(
+                    "preferences.mattermost-sounds",
+                    t!("prefs-mattermost-sounds"),
+                )
+                .description(t!("prefs-mattermost-sounds-detail"))
+                .control(
+                    Switch::new("preferences.mattermost-sounds.switch")
+                        .checked(self.settings.read(cx).get().mattermost_sounds)
+                        .disabled(!user.desktop_sound)
+                        .aria_label(t!("prefs-mattermost-sounds"))
+                        .on_change(move |&next, _, cx| {
+                            view.update(cx, |this, cx| this.choose_sound_style(next, cx))
+                                .ok();
+                        }),
+                ),
+            )
+        };
         let first_name = self.account.read(cx).account().display_name.clone();
         let first_name = first_name
             .split_whitespace()

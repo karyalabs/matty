@@ -752,6 +752,9 @@ pub struct Settings {
     /// sound name (#1791); `None` plays the usual one. On this computer.
     pub direct_sound: Option<String>,
     pub vip_sound: Option<String>,
+    /// Notifications play the Mattermost apps' own sound files instead of
+    /// the computer's sounds, for ears trained on them. On this computer.
+    pub mattermost_sounds: bool,
     /// Checks for updates on its own every few hours, as the desktop
     /// app's "Automatically check for updates". Off, only Check now does.
     pub check_updates_automatically: bool,
@@ -1118,6 +1121,7 @@ impl Default for Settings {
             status_everywhere: false,
             direct_sound: None,
             vip_sound: None,
+            mattermost_sounds: false,
             check_updates_automatically: true,
             log_level: LogLevel::Info,
             load_remote_images: RemoteImages::Always,
@@ -1581,6 +1585,15 @@ impl Settings {
         self.recent_servers.truncate(RECENT_SERVERS);
     }
 
+    /// The sounds notifications play here.
+    pub fn sound_style(&self) -> matty_notify::SoundStyle {
+        if self.mattermost_sounds {
+            matty_notify::SoundStyle::Mattermost
+        } else {
+            matty_notify::SoundStyle::System
+        }
+    }
+
     /// The settings another computer can take (#1587): everything but
     /// what [`take_local`](Self::take_local) keeps to this one.
     pub fn portable(&self) -> Self {
@@ -1634,6 +1647,7 @@ impl Settings {
         self.status_everywhere = from.status_everywhere;
         self.direct_sound = from.direct_sound.clone();
         self.vip_sound = from.vip_sound.clone();
+        self.mattermost_sounds = from.mattermost_sounds;
         self.quiet_people = from.quiet_people.clone();
         self.due_told_on = from.due_told_on.clone();
         self.dnd_since = from.dnd_since.clone();
@@ -2327,6 +2341,23 @@ mod tests {
         };
         let saved: Settings = serde_json::from_str(&serde_json::to_string(&off)?)?;
         assert!(!saved.next_unread_link);
+        Ok(())
+    }
+
+    /// The system's sounds until the person picks Mattermost's, on this
+    /// computer only.
+    #[test]
+    fn mattermost_sounds_are_chosen_on_each_computer() -> serde_json::Result<()> {
+        let older: Settings = serde_json::from_str("{}")?;
+        assert_eq!(older.sound_style(), matty_notify::SoundStyle::System);
+        let chosen = Settings {
+            mattermost_sounds: true,
+            ..Settings::default()
+        };
+        assert_eq!(chosen.sound_style(), matty_notify::SoundStyle::Mattermost);
+        let saved: Settings = serde_json::from_str(&serde_json::to_string(&chosen)?)?;
+        assert!(saved.mattermost_sounds);
+        assert!(!chosen.portable().mattermost_sounds);
         Ok(())
     }
 

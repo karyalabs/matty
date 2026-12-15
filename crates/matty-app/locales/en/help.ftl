@@ -159,6 +159,7 @@ help-matty =
     - **Quiet hours**: Settings › Notifications. Notifications wait on a schedule, with days off.
     - **Recent notifications**: in the command palette, with Mark read and Clear.
     - **Unanswered mentions**: Settings › Notifications. A reminder about mentions you haven't answered.
+    - **Mattermost's own sounds**: Settings › Notifications. Bing and the others sound just as in the Mattermost apps.
     - **Pause notifications**: for one server, in its menu in Settings › Servers.
 
     ## People

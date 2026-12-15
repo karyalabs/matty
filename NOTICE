@@ -28,3 +28,17 @@ crates/matty-app/assets/fonts/IBMPlex*.ttf
   IBMPlexSans-LICENSE.txt (crates/matty-web/assets/).
   Copyright (c) 2017 IBM Corp., with Reserved Font Name "Plex". Licensed
   under the SIL Open Font License 1.1 (crates/matty-app/assets/fonts/OFL.txt).
+
+crates/matty-notify/assets/sounds/*.ogg, *.wav
+  The notification sounds of the Mattermost desktop app
+  (https://github.com/mattermost/desktop, src/assets/sounds/, commit
+  32e6ecf939dc148a385478677924bd5411471a28), which the Mattermost webapp
+  ships too: Bing, Crackle, Down, Hello, Ripple and Upstairs. Converted
+  from MP3 by scripts/import-mattermost-sounds.sh to mono Ogg Vorbis
+  (ffmpeg -c:a libvorbis -q:a 8) and mono 44.1 kHz 16-bit PCM WAV
+  (ffmpeg -c:a pcm_s16le), a stereo source averaged to mono
+  (-af "pan=mono|c0=0.5*c0+0.5*c1"), with their metadata removed and
+  their levels within 0.3 dB of the originals.
+  Copyright (c) 2015-2016 Yuya Ochiai, Copyright (c) 2016-present
+  Mattermost, Inc. Licensed under the Apache License, Version 2.0:
+  https://www.apache.org/licenses/LICENSE-2.0
