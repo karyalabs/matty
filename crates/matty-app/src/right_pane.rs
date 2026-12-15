@@ -5338,6 +5338,11 @@ impl RightPaneView {
                     }),
             );
         }
+        // As the channel's menu, after Mattermost's: the common actions,
+        // then copying, then editing; the rest waits under More.
+        let mut more = Vec::new();
+        let mut copy_more = Vec::new();
+        let mut copy_link = None;
         if sent {
             let emit = |name: &str, label: SharedString, event: RightPaneEvent| {
                 // Remind me's times stay in its submenu.
@@ -5378,7 +5383,7 @@ impl RightPaneView {
             )]);
             if quote && crate::channel::quotable(post) {
                 let (view, id) = (view.clone(), id.clone());
-                items.push(
+                more.push(
                     rec(
                         "quote",
                         t!("chan-quote"),
@@ -5396,7 +5401,7 @@ impl RightPaneView {
                 && crate::channel::quotable(post)
             {
                 let (view, id) = (view.clone(), id.clone());
-                items.push(rec(
+                more.push(rec(
                     "reply-privately",
                     t!("chan-reply-privately"),
                     Rc::new(move |window, cx| {
@@ -5414,7 +5419,7 @@ impl RightPaneView {
                 let channel = channel.clone();
                 let (continue_view, quote) =
                     (view.clone(), crate::channel::QuoteCopy::new(post, cx));
-                items.push(rec(
+                more.push(rec(
                     "continue-in-channel",
                     t!("pane-continue-in-channel"),
                     Rc::new(move |_, cx| {
@@ -5429,7 +5434,7 @@ impl RightPaneView {
             if !post.root_id.is_empty() && !post.author_id.is_empty() {
                 let (only_view, person) =
                     (view.clone(), (post.author_id.clone(), post.author.clone()));
-                items.push(rec(
+                more.push(rec(
                     "only-their-replies",
                     t!("pane-thread-only-show"),
                     Rc::new(move |_, cx| {
@@ -5443,7 +5448,7 @@ impl RightPaneView {
             }
             {
                 let (view, id) = (view.clone(), id.clone());
-                items.push(rec(
+                more.push(rec(
                     "select-messages",
                     t!("chan-select-messages"),
                     Rc::new(move |window, cx| {
@@ -5459,7 +5464,7 @@ impl RightPaneView {
             )]);
             {
                 let (view, id) = (view.clone(), id.clone());
-                items.push(rec(
+                more.push(rec(
                     "read-to-here",
                     t!("chan-mark-read-to-here"),
                     Rc::new(move |_, cx| {
@@ -5469,7 +5474,7 @@ impl RightPaneView {
             }
             if crate::channel::hideable(post) {
                 let id = id.clone();
-                items.push(
+                more.push(
                     rec(
                         "hide",
                         t!("chan-hide-message"),
@@ -5479,7 +5484,7 @@ impl RightPaneView {
                 );
             }
             if post.mine && post.edited {
-                items.push(emit(
+                more.push(emit(
                     "history",
                     t!("chan-edit-history"),
                     RightPaneEvent::OpenEditHistory(id.clone()),
@@ -5516,7 +5521,7 @@ impl RightPaneView {
                     }]),
             )
             .icon(LucideIcon::Clock)]);
-            items.extend(crate::nudges::menu_item(
+            more.extend(crate::nudges::menu_item(
                 "thread.context",
                 post,
                 &channel,
@@ -5549,19 +5554,22 @@ impl RightPaneView {
                     },
                 )
                 .icon(crate::channel::pin_icon(post.pinned)),
-                emit(
-                    "copy-link",
-                    t!("pane-copy-link"),
-                    RightPaneEvent::CopyLink(id.clone()),
-                ),
-                emit(
-                    "copy-titled-link",
-                    t!("chan-copy-titled-link"),
-                    RightPaneEvent::CopyTitledLink {
-                        post: id.clone(),
-                        text: plain_text(&post.body),
-                    },
-                ),
+            ]);
+            copy_link = Some(emit(
+                "copy-link",
+                t!("pane-copy-link"),
+                RightPaneEvent::CopyLink(id.clone()),
+            ));
+            copy_more.push(emit(
+                "copy-titled-link",
+                t!("chan-copy-titled-link"),
+                RightPaneEvent::CopyTitledLink {
+                    post: id.clone(),
+                    text: plain_text(&post.body),
+                },
+            ));
+            more.push(MenuItem::separator());
+            more.push(
                 MenuItem::submenu(
                     "thread.context.copy-thread",
                     t!("pane-copy-thread"),
@@ -5609,8 +5617,7 @@ impl RightPaneView {
                     }),
                 )
                 .icon(LucideIcon::ClipboardCopy),
-                MenuItem::separator(),
-            ]);
+            );
             // Save thread as a file (#1780), after Copy thread.
             #[cfg(not(target_family = "wasm"))]
             {
@@ -5623,8 +5630,7 @@ impl RightPaneView {
                     }),
                 );
                 let view = view.clone();
-                items.insert(
-                    items.len().saturating_sub(1),
+                more.push(
                     MenuItem::new("thread.context.save-thread", t!("pane-save-thread"))
                         .icon(LucideIcon::BookmarkPlus)
                         .on_click(move |_, _, cx| {
@@ -5641,67 +5647,52 @@ impl RightPaneView {
                 })
             {
                 let root = post.id.clone();
-                items.insert(
-                    items.len() - 1,
-                    rec(
-                        "show-waiting",
-                        t!("pane-waiting-show"),
-                        Rc::new(move |_, cx| set_waiting_shown(&root, true, cx)),
-                    ),
-                );
+                more.push(rec(
+                    "show-waiting",
+                    t!("pane-waiting-show"),
+                    Rc::new(move |_, cx| set_waiting_shown(&root, true, cx)),
+                ));
             }
             {
                 let view = view.clone();
-                items.insert(
-                    items.len() - 1,
-                    rec(
-                        "links",
-                        t!("pane-links-thread"),
-                        Rc::new(move |window, cx| {
-                            view.update(cx, |this, cx| this.open_links(window, cx)).ok();
-                        }),
-                    ),
-                );
+                more.push(rec(
+                    "links",
+                    t!("pane-links-thread"),
+                    Rc::new(move |window, cx| {
+                        view.update(cx, |this, cx| this.open_links(window, cx)).ok();
+                    }),
+                ));
             }
             // Only where the reply box shows: the names go into it.
             if quote {
                 let view = view.clone();
-                items.insert(
-                    items.len() - 1,
-                    rec(
-                        "mention-thread",
-                        t!("pane-mention-thread"),
-                        Rc::new(move |_, cx| {
-                            view.update(cx, |this, cx| this.mention_everyone(cx)).ok();
-                        }),
-                    ),
-                );
+                more.push(rec(
+                    "mention-thread",
+                    t!("pane-mention-thread"),
+                    Rc::new(move |_, cx| {
+                        view.update(cx, |this, cx| this.mention_everyone(cx)).ok();
+                    }),
+                ));
             }
             {
                 let view = view.clone();
-                items.insert(
-                    items.len() - 1,
-                    rec(
-                        "thread-mention-list",
-                        t!("pane-save-mention-list"),
-                        Rc::new(move |_, cx| {
-                            view.update(cx, |this, cx| this.save_thread_people(cx)).ok();
-                        }),
-                    ),
-                );
+                more.push(rec(
+                    "thread-mention-list",
+                    t!("pane-save-mention-list"),
+                    Rc::new(move |_, cx| {
+                        view.update(cx, |this, cx| this.save_thread_people(cx)).ok();
+                    }),
+                ));
             }
             {
                 let view = view.clone();
-                items.insert(
-                    items.len() - 1,
-                    rec(
-                        "thread-emails",
-                        t!("pane-thread-emails"),
-                        Rc::new(move |_, cx| {
-                            view.update(cx, |this, cx| this.copy_thread_emails(cx)).ok();
-                        }),
-                    ),
-                );
+                more.push(rec(
+                    "thread-emails",
+                    t!("pane-thread-emails"),
+                    Rc::new(move |_, cx| {
+                        view.update(cx, |this, cx| this.copy_thread_emails(cx)).ok();
+                    }),
+                ));
             }
         }
         if post.status == PostStatus::Failed {
@@ -5720,6 +5711,31 @@ impl RightPaneView {
         // the channel (#117, #118); the root is the channel's to change.
         let own_sent =
             reply && post.mine && post.kind == PostKind::Regular && post.status == PostStatus::Sent;
+        if sent {
+            let mut copy = copy_items.into_iter();
+            items.push(MenuItem::separator());
+            items.extend(copy.next());
+            items.extend(copy_link);
+            copy_more.extend(copy);
+        }
+        if crate::channel::quotable(post) {
+            let (quote_view, quote) = (view.clone(), crate::channel::QuoteCopy::new(post, cx));
+            if sent { &mut copy_more } else { &mut items }.push(rec(
+                "copy-quote",
+                t!("pane-copy-quote"),
+                Rc::new(move |_, cx| {
+                    let event = RightPaneEvent::CopyQuote(quote.clone());
+                    quote_view.update(cx, |_, cx| cx.emit(event)).ok();
+                }),
+            ));
+        }
+        if sent {
+            items.push(
+                MenuItem::submenu("thread.context.copy-more", t!("chan-copy-more"), copy_more)
+                    .icon(LucideIcon::Files),
+            );
+            items.push(MenuItem::separator());
+        }
         if own_sent
             && crate::channel::editable(post, features.edit_limit_secs, crate::channel::now_ms())
         {
@@ -5737,19 +5753,11 @@ impl RightPaneView {
                 .shortcut("e"),
             );
         }
-        if sent {
-            items.extend(copy_items);
-        }
-        if crate::channel::quotable(post) {
-            let (quote_view, quote) = (view.clone(), crate::channel::QuoteCopy::new(post, cx));
-            items.push(rec(
-                "copy-quote",
-                t!("pane-copy-quote"),
-                Rc::new(move |_, cx| {
-                    let event = RightPaneEvent::CopyQuote(quote.clone());
-                    quote_view.update(cx, |_, cx| cx.emit(event)).ok();
-                }),
-            ));
+        if !more.is_empty() {
+            items.push(
+                MenuItem::submenu("thread.context.more", t!("chan-more-menu"), more)
+                    .icon(LucideIcon::Ellipsis),
+            );
         }
         if own_sent {
             let (delete_view, delete_id) = (view.clone(), post.id.clone());

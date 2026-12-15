@@ -94,8 +94,7 @@ chan-remind-custom = Custom…
 
 ## A message's menus and hover toolbar
 
-chan-share-menu = Share and reply
-chan-organize-menu = Organize
+chan-more-menu = More
 chan-copy-more = Copy and view options
 chan-copy-text = Copy text
 chan-copy-links = Copy links
@@ -275,6 +274,9 @@ chan-download-all = Download all { $count } files
 
 chan-menu = Channel menu
 chan-menu-notifications = Notification preferences…
+chan-menu-find = Find in here
+chan-menu-alerts = Alerts and reminders
+chan-menu-shown = View options
 chan-menu-mute-channel = Mute channel
 chan-menu-unmute-channel = Unmute channel
 chan-menu-mute-conversation = Mute conversation
