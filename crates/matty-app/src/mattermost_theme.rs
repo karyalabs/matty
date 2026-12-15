@@ -318,7 +318,7 @@ impl Theme {
             sidebar_online: m.online_indicator,
             sidebar_away: m.away_indicator,
             sidebar_dnd: m.dnd_indicator,
-            sidebar_faint: readable(on_side(m.sidebar_text.opacity(0.5)), &[side], 3.2),
+            sidebar_faint: readable(on_side(m.sidebar_text.opacity(0.4)), &[side], 3.),
             sidebar_field: if sidebar_contrasts {
                 on_side(m.sidebar_text.opacity(0.1))
             } else {

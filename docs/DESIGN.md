@@ -92,9 +92,9 @@ below hold for both.
    with a link or a button.
 8. *Things that are not text reach 3:1*: presence dots (solved apart for
    the page and for the sidebar), the focus ring, badges, and in High
-   contrast the outline of fields and switches. A muted channel's name is
-   dimmed to no less than 3:1; it used to be 60% opacity, which fell to
-   about 2.5:1.
+   contrast the outline of fields and switches. A muted channel's name and
+   icon are dimmed, well below a read channel but to no less than 3:1; it
+   used to be 60% opacity, which fell to about 2.5:1.
 9. *A color a person picks is kept when it can be.* When an accent cannot
    carry a label or be seen on the page it moves in lightness only, and
    Settings says so.
@@ -150,7 +150,7 @@ the same rules:
 | --- | --- |
 | `online`, `away`, `dnd` | Presence dots on the page |
 | `sidebar_online`, `sidebar_away`, `sidebar_dnd` | The same dots on the sidebar |
-| `sidebar_faint` | A muted channel's name |
+| `sidebar_faint` | A muted channel's name and icon |
 | `sidebar_field` | The fill behind Jump to and the compose button on the sidebar |
 | `sidebar_selected` | The selected sidebar row |
 

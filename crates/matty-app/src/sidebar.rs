@@ -2560,7 +2560,7 @@ impl SidebarView {
             .flex()
             .items_center()
             .gap(theme.space(2.))
-            .child(Self::row_icon(row, &theme, theme.colors.popover, cx))
+            .child(Self::row_icon(row, &theme, theme.colors.popover, false, cx))
             .child(
                 div()
                     .flex_1()
@@ -2763,16 +2763,22 @@ impl SidebarView {
 
     /// The icon slot: `#` and lock for channels, an avatar with a presence
     /// badge for people, a member count for group messages. `surface` is
-    /// the row's fill, which the badge is cut out of.
+    /// the row's fill, which the badge is cut out of. A `faint` icon is
+    /// dimmed with its muted channel's name.
     fn row_icon(
         row: &ChannelRow,
         theme: &UiTheme,
         surface: gpui_kit::Rgba,
+        faint: bool,
         cx: &App,
     ) -> impl IntoElement + use<> {
         let icon_size = scaled(theme, metrics::ICON);
         let slot = scaled(theme, metrics::ROW_SLOT);
-        let color = theme.colors.sidebar_muted_foreground();
+        let color = if faint {
+            Palette::read(cx).sidebar_faint
+        } else {
+            theme.colors.sidebar_muted_foreground()
+        };
         let boxed = |inner: gpui_kit::AnyElement| {
             div()
                 .size(slot)
@@ -2827,6 +2833,8 @@ impl SidebarView {
                 div()
                     .relative()
                     .size(slot)
+                    // A picture can't take the faint color; it fades instead.
+                    .when(faint, |slot| slot.opacity(0.5))
                     .child(crate::style::with_sidebar_presence(
                         crate::avatars::with_picture(
                             Avatar::new(element_id("sidebar.avatar", &row.id))
@@ -2900,7 +2908,7 @@ impl SidebarView {
                 } else {
                     theme.colors.sidebar
                 };
-                Self::row_icon(row, &theme, surface, cx).into_any_element()
+                Self::row_icon(row, &theme, surface, row.muted && !selected, cx).into_any_element()
             })
             .type_style(if strong { style::UI_STRONG } else { style::UI }, &theme)
             .on_activate(

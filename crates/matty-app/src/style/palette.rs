@@ -466,15 +466,16 @@ pub fn tokens(colors: &StyleColors, mode: ThemeMode) -> Tokens {
     );
     let side_quiet = solve(side_quiet, &side_surfaces, text_minimum, Toward::Away);
     // Muted channels: the one text below 4.5:1, since a person asked not
-    // to see them; still 3:1, or 4.5:1 with high contrast.
+    // to see them, and clearly quieter than a read channel; still 3:1, or
+    // 4.5:1 with high contrast.
     let side_faint = solve(
         lch(
-            if side_dark { 0.60 } else { 0.62 },
+            if side_dark { 0.50 } else { 0.66 },
             (side.c * 1.5).min(0.03),
             side.h,
         ),
         &[side_rgb],
-        pick(3.2, 4.5),
+        pick(3., 4.5),
         Toward::Away,
     );
     let sidebar_field = if sidebar_contrasts {
