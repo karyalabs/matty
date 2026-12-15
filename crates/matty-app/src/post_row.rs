@@ -373,6 +373,8 @@ pub(crate) fn post_message<H: PostHost>(
 ) -> Message {
     let theme = UiTheme::read(cx).clone();
     let id = post.id.clone();
+    // What a copy of the whole message takes (`Message::copy_source`).
+    crate::channel::remember_copy_source(post);
     let away = parts.away;
     let status = if parts.settling {
         PostStatus::Sent
@@ -423,6 +425,7 @@ pub(crate) fn post_message<H: PostHost>(
     // draws the hidden markers as dots in the gutter.
     .when(!gpui_kit::is_mobile(), |row| {
         row.copy_prefix(copy_prefix(post, cx))
+            .copy_source(id.clone())
     })
     .when(
         matches!(status, PostStatus::Sent | PostStatus::Ephemeral) && !post.date.is_empty(),
