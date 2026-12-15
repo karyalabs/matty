@@ -306,6 +306,12 @@ impl RenderOnce for ComposerBox {
             .read(cx)
             .clone();
         let ringed = focus.contains_focused(window, cx);
+        // The placeholder recedes well behind typed text, as Mattermost's
+        // does, further than a form field's muted hint.
+        let hint = theme.colors.foreground.opacity(0.4);
+        self.composer.update(cx, |composer, cx| {
+            composer.set_placeholder_color(Some(hint), cx)
+        });
         let tool = scaled(&theme, 28.);
         let inset = theme.space(2.);
         // Room above the text, on top of the editor's own inset, and above
