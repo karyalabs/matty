@@ -1499,7 +1499,8 @@ pub struct ReplySummary {
     /// When the newest reply was posted, in Unix milliseconds; 0 when
     /// unknown.
     pub last_at: i64,
-    /// Display names of the people who replied, newest first, at most three.
+    /// Display names of the people who replied, newest first; the footer
+    /// shows a few and counts the rest.
     pub participants: Vec<SharedString>,
     /// Their user ids, in the same order, for their pictures.
     pub participant_ids: Vec<SharedString>,
@@ -1509,6 +1510,10 @@ pub struct ReplySummary {
     /// Mentions of the user among them.
     pub unread_mentions: usize,
 }
+
+/// How many faces a thread's reply footer shows; more people show three
+/// and a "+N", as in Mattermost.
+const THREAD_FACES: usize = 4;
 
 /// What the user may do to a channel, from the permissions their channel,
 /// team and system roles grant (#208). Each is true until the roles are
@@ -10919,18 +10924,7 @@ impl ChannelView {
             picking,
             density,
             spotlight,
-            compact,
-        ): (
-            bool,
-            bool,
-            usize,
-            bool,
-            f32,
-            bool,
-            MessageDensity,
-            bool,
-            bool,
-        ),
+        ): (bool, bool, usize, bool, f32, bool, MessageDensity, bool),
         menus: &crate::interactive::Menus,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
@@ -11019,7 +11013,7 @@ impl ChannelView {
         .px(scaled(&theme, metrics::GUTTER));
         if let Some(summary) = &post.replies {
             // Under the reactions, as in Mattermost.
-            row = row.footer(Self::reply_footer(&id, summary, compact, cx));
+            row = row.footer(Self::reply_footer(&id, summary, cx));
         }
         // Right-click selects the row and opens the same actions as the
         // toolbar's "More" button, plus reply and react (PLAN §4.2). It
@@ -11357,13 +11351,15 @@ impl ChannelView {
     fn reply_footer(
         id: &SharedString,
         summary: &ReplySummary,
-        compact: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
         let label = t!("chan-replies", count = summary.count);
         let open_id = id.clone();
         let follow_id = id.clone();
+        let quiet = theme.colors.muted_foreground;
+        let following = summary.following;
+        let follow_theme = theme.clone();
         let (press_id, window_id) = (id.clone(), id.clone());
         div()
             .id(gpui_kit::ElementId::Name(
@@ -11407,6 +11403,8 @@ impl ChannelView {
                 cx.stop_propagation();
                 cx.emit(ChannelEvent::OpenThread(open_id.clone()))
             }))
+            // As in Mattermost: three faces and a "+N" for the rest, whose
+            // pictures are never drawn, so never fetched.
             .child(
                 crate::avatars::group(
                     &format!("post.{id}.thread.people"),
@@ -11415,16 +11413,28 @@ impl ChannelView {
                             .participant_ids
                             .iter()
                             .map(SharedString::as_ref)
-                            .chain(std::iter::repeat("")),
+                            .chain(std::iter::repeat(""))
+                            .enumerate()
+                            .map(|(at, user)| if at < THREAD_FACES { user } else { "" }),
                     ),
                     cx,
                 )
-                .max(3),
+                .max(THREAD_FACES),
             )
+            // The count is quiet, with Mattermost's reply arrow: the row
+            // is the button, not a link.
             .child(
                 div()
+                    .flex()
+                    .items_center()
+                    .gap(theme.space(1.5))
                     .type_style(style::UI_STRONG, &theme)
-                    .text_color(theme.colors.link())
+                    .text_color(quiet)
+                    .child(
+                        lucide(LucideIcon::Reply)
+                            .size(scaled(&theme, metrics::ICON_SMALL))
+                            .text_color(quiet),
+                    )
                     .child(label),
             )
             .when(summary.unread(), |this| {
@@ -11435,28 +11445,36 @@ impl ChannelView {
                         .bg(theme.colors.primary),
                 )
             })
-            .when(!compact, |row| {
-                row.child(
-                    div()
-                        .type_style(style::META, &theme)
-                        .text_color(theme.colors.muted_foreground)
-                        .child(t!(
-                            "chan-last-reply",
-                            // "Last reply last week", as Mattermost says it.
-                            when = crate::threads::ago(summary.last_at, &crate::clock::now())
-                                .unwrap_or_else(
-                                    || summary.last_reply_label(ClockFormat::current(cx))
-                                )
-                                .to_string()
-                        )),
-                )
-            })
+            .child(div().w(px(1.)).h(theme.space(4.)).bg(theme.colors.border))
+            // Follow in the text color; Following in the link color on a
+            // tint of it, as in Mattermost.
             .child(
                 Button::new(gpui_kit::ElementId::Name(
                     format!("post.{id}.thread.follow").into(),
                 ))
-                .variant(ButtonVariant::Ghost)
                 .size(ButtonSize::Xs)
+                .style_with(move |base| {
+                    let colors = follow_theme.colors;
+                    let ghost = style_button(
+                        base,
+                        false,
+                        ButtonVariant::Ghost,
+                        ButtonSize::Xs,
+                        &follow_theme,
+                    );
+                    if following {
+                        let link = colors.link();
+                        ghost
+                            .text_color(link)
+                            .bg(link.opacity(0.12))
+                            .hover(move |style| style.bg(link.opacity(0.2)))
+                    } else {
+                        let text = colors.foreground;
+                        ghost
+                            .text_color(text)
+                            .hover(move |style| style.bg(text.opacity(0.08)))
+                    }
+                })
                 .label(if summary.following {
                     t!("chan-following")
                 } else {
@@ -11636,7 +11654,6 @@ impl ChannelView {
                                     this.spotlight
                                         .as_ref()
                                         .is_some_and(|(id, _)| *id == post.author_id),
-                                    compact,
                                 ),
                                 &this.action_menus,
                                 cx,

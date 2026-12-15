@@ -269,13 +269,12 @@ fn reply_summary(
 ) -> crate::channel::ReplySummary {
     let (last_time, last_day, _) = when(root.last_reply_at.max(root.create_at), viewer.zone, today);
     // The server lists who replied oldest first; the footer shows the
-    // newest three.
+    // newest few and counts the rest.
     let people: Vec<&User> = root
         .participants
         .iter()
         .rev()
         .filter_map(|user| users.get(&user.id))
-        .take(3)
         .collect();
     crate::channel::ReplySummary {
         count: usize::try_from(root.reply_count).unwrap_or(0),
@@ -1722,8 +1721,9 @@ mod tests {
         assert_eq!(ids, ["root", "plain", "e1"]);
         let footer = model.posts[0].replies.as_ref().expect("a footer");
         assert_eq!(footer.count, 3);
-        assert_eq!(footer.participants, ["Sam", "Jonas", "Lena"]);
-        assert_eq!(footer.participant_ids, ["sam", "jonas", "lena"]);
+        // Everyone, newest first: the footer shows a few and counts the rest.
+        assert_eq!(footer.participants, ["Sam", "Jonas", "Lena", "Ada"]);
+        assert_eq!(footer.participant_ids, ["sam", "jonas", "lena", "ada"]);
         assert_eq!(
             (footer.last_time, footer.last_day.as_ref()),
             (12 * 60 + 13, "Today")
