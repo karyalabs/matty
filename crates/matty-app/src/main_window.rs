@@ -1337,9 +1337,6 @@ impl MainWindow {
                         this.search_day(&id, day, window, cx);
                     }
                 }
-                ChannelEvent::SetCustomStatus => this
-                    .account
-                    .update(cx, |account, cx| account.open_status(window, cx)),
                 ChannelEvent::ManageMembers => {
                     this.show_channel_info(cx);
                     if let Some(id) = this.selected_channel.clone() {

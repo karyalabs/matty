@@ -590,10 +590,10 @@ fn hovering_my_message_keeps_the_transcript_still(cx: &mut TestAppContext) {
         |cx: &mut VisualTestContext| ["Arya, online", "Priya Nair"].map(|label| center(cx, label));
     let before = positions(&mut cx);
     hover(&mut cx, before[0] + point(px(180.), px(0.)));
-    assert!(find(&mut cx, "Update your status").is_some());
+    assert!(find(&mut cx, "Unsave").is_some());
     assert_eq!(positions(&mut cx), before);
     hover(&mut cx, AWAY);
-    assert!(find(&mut cx, "Update your status").is_none());
+    assert!(find(&mut cx, "Unsave").is_none());
     assert_eq!(positions(&mut cx), before);
 }
 

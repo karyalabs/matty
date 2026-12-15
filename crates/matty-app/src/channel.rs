@@ -3122,8 +3122,6 @@ pub enum ChannelEvent {
     /// The user picked "Manage members": the info pane opens with its
     /// members list in manage mode, as Mattermost's does.
     ManageMembers,
-    /// The user picked "Update your status" on one of their posts.
-    SetCustomStatus,
     /// The user starred or unstarred the channel; the header shows it.
     ToggleFavorite(bool),
     /// Mute or unmute the channel from its name's menu (#1020).
@@ -11633,18 +11631,6 @@ impl ChannelView {
                     t!("chan-save")
                 },
                 move |this, _, cx| this.toggle_save(save.clone(), cx),
-                cx,
-            ));
-        }
-        // The floating toolbar never changes the author line or row height.
-        if post.mine && !post.continues && post.author_status.is_none() && post.webhook.is_none() {
-            extra.push(extra_action(
-                view,
-                &id,
-                "update-status",
-                LucideIcon::UserRoundPen,
-                t!("chan-update-status"),
-                |_, _, cx| cx.emit(ChannelEvent::SetCustomStatus),
                 cx,
             ));
         }
