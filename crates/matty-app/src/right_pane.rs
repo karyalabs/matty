@@ -1460,6 +1460,13 @@ impl Focusable for RightPaneView {
     }
 }
 
+/// The thread's list of `rows`: a thread too short to fill the pane sits at
+/// its bottom, above the reply box, as a conversation does, with the space
+/// above the root post. A longer one scrolls the same either way.
+fn thread_list(rows: usize, cx: &mut Context<MessageListState>) -> MessageListState {
+    MessageListState::new(rows, cx).with_alignment(gpui_kit::ListAlignment::Bottom)
+}
+
 impl RightPaneView {
     /// The widest an inline image shows in a post here: docked, the pane's
     /// width less the row's avatar and padding.
@@ -2025,7 +2032,7 @@ impl RightPaneView {
         )
         .detach();
         let send_on = SettingsStore::global(cx).read(cx).get().send_on;
-        let list = cx.new(|cx| MessageListState::new(0, cx));
+        let list = cx.new(|cx| thread_list(0, cx));
         let keys = cx.weak_entity();
         let paste = cx.weak_entity();
         let composer = cx.new(|cx| {
@@ -4041,7 +4048,7 @@ impl RightPaneView {
             Some(RightPaneContent::Thread(thread)) => thread.replies.len() + THREAD_HEAD,
             _ => 0,
         };
-        self.list = cx.new(|cx| MessageListState::new(rows, cx));
+        self.list = cx.new(|cx| thread_list(rows, cx));
         let same_thread = match (&self.content, &content) {
             (Some(RightPaneContent::Thread(a)), Some(RightPaneContent::Thread(b))) => {
                 a.root.id == b.root.id
@@ -12326,6 +12333,42 @@ mod tests {
                 .and_then(|(presence, _)| presence)),
             Some(Presence::Online)
         );
+    }
+
+    /// A thread too short to fill the pane sits at its bottom, its last
+    /// reply right above the reply box, from the first frame; a long one
+    /// opens at its newest reply, as before.
+    #[gpui_kit::test]
+    fn a_short_thread_sits_above_the_reply_box(cx: &mut gpui_kit::TestAppContext) {
+        let (view, _, mut cx) = pane(cx);
+        cx.simulate_resize(gpui_kit::size(gpui_kit::px(400.), gpui_kit::px(800.)));
+        let reply_box = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.update(|window, _| {
+                use gpui_kit::test::TestQueryExt as _;
+                window
+                    .elements()
+                    .into_iter()
+                    .find(|element| element.label().is_some_and(|label| label == "Message"))
+                    .expect("the reply box is drawn")
+                    .bounds()
+            })
+        };
+        for (replies, last) in [(0..2, "thread.r1"), (0..60, "thread.r59")] {
+            cx.update(|_, cx| {
+                view.update(cx, |pane, cx| {
+                    pane.set_thread(thread(replies.clone(), false, false), cx)
+                })
+            });
+            // The first frame the thread shows in.
+            draw(&mut cx);
+            let row = cx.debug_bounds(last).expect("the last reply is drawn");
+            let gap = reply_box(&mut cx).top() - row.bottom();
+            assert!(
+                gap >= gpui_kit::px(0.) && gap < gpui_kit::px(120.),
+                "{} replies: {gap:?} between the last one and the reply box",
+                replies.len()
+            );
+        }
     }
 
     /// #620, #680: a thread post shows the channel's hover toolbar, and
