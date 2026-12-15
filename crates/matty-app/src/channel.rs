@@ -733,8 +733,13 @@ pub(crate) fn minutes_ago(created_ms: i64, now_ms: i64) -> Option<i64> {
 
 /// A sent post's time as the header shows it: "now" or "12 min" for a
 /// recent one when Preferences ask (#1805), else its clock time.
-pub(crate) fn shown_time(post: &Post, clock: &SharedString, cx: &App) -> SharedString {
-    let relative = post.status == PostStatus::Sent
+pub(crate) fn shown_time(
+    post: &Post,
+    status: PostStatus,
+    clock: &SharedString,
+    cx: &App,
+) -> SharedString {
+    let relative = status == PostStatus::Sent
         && SettingsStore::try_global(cx).is_some_and(|store| store.read(cx).get().relative_times);
     match relative
         .then(|| {
@@ -751,8 +756,10 @@ pub(crate) fn shown_time(post: &Post, clock: &SharedString, cx: &App) -> SharedS
     }
 }
 
-pub(crate) fn post_time(post: &Post, away: bool, cx: &App) -> SharedString {
-    match post.status {
+/// The time a row shows for `post`, drawn as `status` (see
+/// [`crate::post_row::SendGrace`]).
+pub(crate) fn post_time(post: &Post, status: PostStatus, away: bool, cx: &App) -> SharedString {
+    match status {
         PostStatus::Sent | PostStatus::Ephemeral => {
             ClockFormat::current(cx).format(post.time).into()
         }
@@ -1179,6 +1186,31 @@ impl PostStatus {
             Self::Pending
         }
     }
+}
+
+/// The time, day and date of the composer's own row for a send made at
+/// `now` (ms), and whether it joins the run of `posts` above it, as sync's
+/// copy of the send and then the server's will have them: each takes the
+/// row's place without changing it.
+pub(crate) fn outgoing_stamp(posts: &[Post], now: i64) -> (u16, SharedString, SharedString, bool) {
+    let zone = crate::clock::zone();
+    let today = jiff::Timestamp::from_millisecond(now)
+        .map(|at| at.to_zoned(zone.clone()).date())
+        .unwrap_or_default();
+    let (time, day, date) = crate::transcript::when(now, &zone, today);
+    // As the transcript groups a run: the same author, under their own
+    // name, the same day and a few minutes apart.
+    let continues = posts.last().is_some_and(|last| {
+        last.mine
+            && last.kind == PostKind::Regular
+            && last.status != PostStatus::Ephemeral
+            && last.webhook.is_none()
+            && last.ai_generated.is_none()
+            && last.created_ms > 0
+            && now - last.created_ms < crate::transcript::GROUP_MS
+            && last.day == day
+    });
+    (time, day, date, continues)
 }
 
 /// Mattermost's default `MaxPostSize`, until the server's config arrives.
@@ -3402,6 +3434,8 @@ pub struct ChannelView {
     /// Whether the window is the active one: a post that lands while it is
     /// and the newest messages show has been seen.
     window_active: bool,
+    /// Which of the user's sends still look sent while on their way.
+    send_grace: crate::post_row::SendGrace,
     /// Words in the composer, counted once the draft is long (#1781).
     draft_words: usize,
     /// The message shows as it will post, above the composer (#219).
@@ -4220,6 +4254,7 @@ impl ChannelView {
             draft_len: 0,
             writing_seen: None,
             window_active: window.is_window_active(),
+            send_grace: Default::default(),
             draft_words: 0,
             previewing: false,
             more_tools: false,
@@ -7108,13 +7143,15 @@ impl ChannelView {
             .map(PostFile::from_upload)
             .collect();
         let file_ids: Vec<SharedString> = files.iter().map(|file| file.id.clone()).collect();
-        let Some(mut model) = self.model.as_deref().cloned() else {
+        let Some(model) = self.model.as_deref() else {
             return;
         };
+        let now = now_ms();
+        let (time, day, date, continues) = outgoing_stamp(&model.posts, now);
+        let author_id = own_id(&model.posts);
         let priority = self.take_priority(cx);
         let burn = std::mem::take(&mut self.burn) && self.may_burn(cx);
         self.pending_seq += 1;
-        let last = model.posts.last();
         let post = Post {
             ai_generated: None,
             burn: burn.then_some(Burn::Mine),
@@ -7122,21 +7159,20 @@ impl ChannelView {
             webhook: None,
             tag: None,
             author_status: None,
-            created_ms: 0,
+            created_ms: now,
             id: format!("pending-{}", self.pending_seq).into(),
             author: self.me.clone(),
-            author_id: own_id(&model.posts),
+            author_id,
             kind: PostKind::Regular,
-            time: last.map_or(0, |post| post.time),
-            day: last.map_or_else(|| TODAY.into(), |post| post.day.clone()),
-            date: SharedString::default(),
+            time,
+            day,
+            date,
             body: body.clone(),
             reactions: vec![],
             mentions_me: false,
             own_mentions: Default::default(),
             edited: false,
-            // Keep the delivery status visible on the new row.
-            continues: false,
+            continues,
             mine: true,
             saved: false,
             pinned: false,
@@ -7150,8 +7186,9 @@ impl ChannelView {
             image_sizes: Vec::new(),
             priority: Self::shown_priority(priority.as_ref()),
         };
-        model.posts.push(post);
-        self.set_model(Some(model), window, cx);
+        // Only the new row joins the list: rebuilding it would measure every
+        // row again in the frame that should only add this one.
+        self.append_posts(vec![post], cx);
         // Your own message always shows, as in Mattermost, even when the
         // list was scrolled up (#678).
         self.unseen = 0;
@@ -7197,6 +7234,27 @@ impl ChannelView {
         if changed {
             cx.emit(ChannelEvent::Retry(id));
         }
+    }
+
+    /// The user's name as sync writes it on their posts, for the rows of
+    /// their sends.
+    pub fn set_my_name(&mut self, name: SharedString) {
+        self.me = name;
+    }
+
+    /// Times the user's sends that still look sent ([`SendGrace`]).
+    ///
+    /// [`SendGrace`]: crate::post_row::SendGrace
+    fn watch_sends(&mut self, cx: &mut Context<Self>) {
+        let posts = self
+            .model
+            .as_ref()
+            .map(|model| &model.posts[..])
+            .unwrap_or_default();
+        // Unsent posts sit at the bottom.
+        let recent = &posts[posts.len().saturating_sub(50)..];
+        self.send_grace
+            .watch(recent, cx, |this| &mut this.send_grace, Self::watch_sends);
     }
 
     fn last_own_post(&self) -> Option<SharedString> {
@@ -10849,7 +10907,7 @@ impl ChannelView {
         editor: Option<&crate::post_row::EditBox>,
         highlight: MessageHighlight,
         (
-            away,
+            (away, settling),
             previews_collapsed,
             profile_card,
             no_reactions,
@@ -10859,7 +10917,7 @@ impl ChannelView {
             spotlight,
             compact,
         ): (
-            bool,
+            (bool, bool),
             bool,
             usize,
             bool,
@@ -10897,6 +10955,7 @@ impl ChannelView {
                 reactable: !no_reactions,
                 image_width,
                 author_zone: profile.and_then(|profile| profile.time_zone.as_deref()),
+                settling,
             },
             cx,
         )
@@ -11558,13 +11617,18 @@ impl ChannelView {
                                     &post.id,
                                     this.model.as_ref().map(|model| model.id.as_ref()),
                                 );
+                            let settling = crate::post_row::settling(
+                                post,
+                                away,
+                                this.send_grace.slow_through(),
+                            );
                             let row = Self::post_row(
                                 post,
                                 profile,
                                 editor.as_ref(),
                                 highlight,
                                 (
-                                    away,
+                                    (away, settling),
                                     previews_collapsed,
                                     this.profile_cards,
                                     !this.may_react(),
@@ -12722,6 +12786,7 @@ impl ChannelView {
         if self.unseen > 0 && !self.list.read(cx).is_scrolled_up() {
             self.unseen = 0;
         }
+        self.watch_sends(cx);
         self.prune_seen_mentions();
         if channel.loading && channel.posts.is_empty() {
             Self::loading(cx).into_any_element()
@@ -15789,6 +15854,152 @@ mod tests {
             post("c", ahead + 1, false),
         ];
         assert_eq!(outgoing::written_meanwhile(&later, seen), 1);
+    }
+
+    /// The composer's row for a send shows as sync's copy will: the time of
+    /// the send, and in the run of the user's own posts above it.
+    #[test]
+    fn an_outgoing_row_is_stamped_as_its_synced_copy_will_be() {
+        let now = now_ms();
+        let zone = crate::clock::zone();
+        let today = jiff::Timestamp::from_millisecond(now)
+            .unwrap()
+            .to_zoned(zone.clone())
+            .date();
+        let (time, day, date) = crate::transcript::when(now, &zone, today);
+        let mine = |ago: i64| Post {
+            mine: true,
+            created_ms: now - ago,
+            ..post("p", &day)
+        };
+        assert_eq!(
+            outgoing_stamp(&[mine(60_000)], now),
+            (time, day.clone(), date, true)
+        );
+        assert!(!outgoing_stamp(&[mine(crate::transcript::GROUP_MS)], now).3);
+        let theirs = Post {
+            mine: false,
+            ..mine(1_000)
+        };
+        assert!(!outgoing_stamp(&[theirs], now).3);
+        assert!(!outgoing_stamp(&[], now).3);
+    }
+
+    /// Enter puts the message up as sent in the same update that empties
+    /// the box, without rebuilding the list; sync's copy and the server's
+    /// take its place without changing it, and only a send the server
+    /// hasn't taken within the grace dims as pending.
+    #[gpui_kit::test]
+    fn a_send_looks_sent_at_once_and_dims_only_when_slow(cx: &mut gpui_kit::TestAppContext) {
+        use crate::post_row::{SEND_GRACE_MS, settling};
+        let (view, cx) = writing_in_general(cx);
+        // Sends made in the millisecond the pane opened count as older.
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        let list = cx.update(|_, cx| view.read(cx).list.entity_id());
+        let last = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.update(|_, cx| {
+                let view = view.read(cx);
+                let post = view.model.as_ref().unwrap().posts.last().unwrap().clone();
+                let looks_sent = settling(&post, false, view.send_grace.slow_through());
+                (post, looks_sent, view.rows.len())
+            })
+        };
+        let draw = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.update(|window, cx| window.draw(cx).clear(cx))
+        };
+
+        // The name sync writes on the user's posts, as the window passes it.
+        let own = cx.update(|_, cx| {
+            let view = view.read(cx);
+            let post = view
+                .model
+                .as_ref()
+                .unwrap()
+                .posts
+                .iter()
+                .find(|post| post.mine);
+            post.unwrap().clone()
+        });
+        cx.update(|_, cx| view.update(cx, |view, _| view.set_my_name(own.author.clone())));
+        let header = |post: &Post, cx: &mut gpui_kit::VisualTestContext| {
+            let profile = cx.update(|_, cx| view.read(cx).profile_index.get(&post.author).copied());
+            (post.author.clone(), post.author_id.clone(), profile)
+        };
+
+        cx.simulate_input("Looks good, shipping it");
+        cx.simulate_keystrokes("enter");
+        let (sent, looks_sent, rows) = last(cx);
+        assert_eq!(sent.body.as_ref(), "Looks good, shipping it");
+        assert!(!sent.continues, "it heads a group, so its header shows");
+        assert_eq!(
+            header(&sent, cx),
+            header(&own, cx),
+            "the header names the user, with their avatar, as the server's post will"
+        );
+        assert!(header(&sent, cx).2.is_some());
+        assert_eq!(sent.status, PostStatus::Pending);
+        assert!(looks_sent, "drawn as sent from the start");
+        assert_eq!(
+            cx.update(|_, cx| view.read(cx).composer.read(cx).value(cx)),
+            ""
+        );
+        assert_eq!(
+            cx.update(|_, cx| view.read(cx).list.entity_id()),
+            list,
+            "the list stays"
+        );
+        draw(cx);
+
+        // The server takes it within the grace: its post replaces the row
+        // under a new id, with the same time and place in the run.
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(300));
+        cx.update(|_, cx| {
+            view.update(cx, |view, cx| {
+                view.remove_posts(std::slice::from_ref(&sent.id), cx);
+                view.append_posts(
+                    vec![Post {
+                        id: "p-server".into(),
+                        status: PostStatus::Sent,
+                        created_ms: sent.created_ms + 40,
+                        // The server's post names its author as sync does.
+                        author: own.author.clone(),
+                        author_id: own.author_id.clone(),
+                        ..sent.clone()
+                    }],
+                    cx,
+                );
+            })
+        });
+        draw(cx);
+        let (confirmed, _, rows_after) = last(cx);
+        assert_eq!(rows_after, rows);
+        assert_eq!(header(&confirmed, cx), header(&sent, cx));
+        assert_eq!(
+            (&confirmed.time, &confirmed.day, confirmed.continues),
+            (&sent.time, &sent.day, sent.continues)
+        );
+
+        // One the server doesn't answer stays sent-looking through the
+        // grace, then dims.
+        cx.simulate_input("Release notes are in the doc");
+        cx.simulate_keystrokes("enter");
+        draw(cx);
+        let (slow, looks_sent, _) = last(cx);
+        assert!(looks_sent);
+        assert!(
+            slow.continues,
+            "it joins the user's run, as sync's copy will"
+        );
+        let grace = u64::try_from(SEND_GRACE_MS).unwrap();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(grace - 200));
+        cx.run_until_parked();
+        assert!(last(cx).1);
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(400));
+        cx.run_until_parked();
+        assert!(!last(cx).1, "past the grace it reads Sending…");
     }
 
     /// #188: the draft's link is asked about once typing pauses, once per

@@ -223,6 +223,96 @@ pub(crate) struct RowParts<'a> {
     /// The author's time zone, for their clock in the time's tooltip
     /// (#1786); `None` for the user's own posts or an unknown zone.
     pub author_zone: Option<&'a str>,
+    /// A send still in its [`SendGrace`]: drawn as sent.
+    pub settling: bool,
+}
+
+/// How long a send shows as sent before it dims as pending: a server that
+/// takes it sooner changes nothing on screen.
+pub(crate) const SEND_GRACE_MS: i64 = 1_500;
+
+/// Which of a pane's unsent posts still look sent. A send looks sent from
+/// the moment Enter is pressed, as the official client's does; only one
+/// the server hasn't taken within [`SEND_GRACE_MS`] dims and reads
+/// "Sending…". A send waiting for the connection dims at once.
+///
+/// Posts are told apart by when they were made, which the composer's row,
+/// sync's copy and the server's post share closely, rather than by id,
+/// which changes on the way.
+pub(crate) struct SendGrace {
+    /// Unsent posts made at or before this time (ms) look pending.
+    slow_through: i64,
+    /// The post time the timer waits on, and the timer.
+    waiting: Option<(i64, gpui_kit::Task<()>)>,
+}
+
+impl Default for SendGrace {
+    /// Unsent posts from before the pane opened, such as a queue kept over a
+    /// restart, look pending at once.
+    fn default() -> Self {
+        Self {
+            slow_through: crate::channel::now_ms(),
+            waiting: None,
+        }
+    }
+}
+
+impl SendGrace {
+    /// The time through which unsent posts look pending, for [`settling`].
+    pub(crate) fn slow_through(&self) -> i64 {
+        self.slow_through
+    }
+
+    /// Times the next post still settling among `posts`; when its grace
+    /// ends, `grace` finds this on the host, which draws again and calls
+    /// `rewatch` to time the next one.
+    pub(crate) fn watch<'a, V: 'static>(
+        &mut self,
+        posts: impl IntoIterator<Item = &'a Post>,
+        cx: &mut Context<V>,
+        grace: fn(&mut V) -> &mut SendGrace,
+        rewatch: fn(&mut V, &mut Context<V>),
+    ) {
+        let next = posts
+            .into_iter()
+            .filter(|post| {
+                post.status == PostStatus::Pending && post.created_ms > self.slow_through
+            })
+            .map(|post| post.created_ms)
+            .min();
+        let Some(at) = next else {
+            self.waiting = None;
+            return;
+        };
+        if self
+            .waiting
+            .as_ref()
+            .is_some_and(|(waiting, _)| *waiting == at)
+        {
+            return;
+        }
+        let left = at + SEND_GRACE_MS - crate::channel::now_ms();
+        let wait = std::time::Duration::from_millis(u64::try_from(left).unwrap_or(0));
+        let task = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(wait).await;
+            this.update(cx, |this, cx| {
+                let grace = grace(this);
+                grace.slow_through = grace.slow_through.max(at);
+                grace.waiting = None;
+                rewatch(this, cx);
+                cx.notify();
+            })
+            .ok();
+        });
+        self.waiting = Some((at, task));
+    }
+}
+
+/// Whether `post` is a send still in its grace, so drawn as sent:
+/// `slow_through` is [`SendGrace::slow_through`], `away` that the
+/// connection is down.
+pub(crate) fn settling(post: &Post, away: bool, slow_through: i64) -> bool {
+    post.status == PostStatus::Pending && !away && post.created_ms > slow_through
 }
 
 /// "Tuesday, November 3, 2026 at 09:05", with the author's own clock
@@ -276,7 +366,12 @@ pub(crate) fn post_message<H: PostHost>(
     let theme = UiTheme::read(cx).clone();
     let id = post.id.clone();
     let away = parts.away;
-    let time = post_time(post, away, cx);
+    let status = if parts.settling {
+        PostStatus::Sent
+    } else {
+        post.status
+    };
+    let time = post_time(post, status, away, cx);
     let held = post.status == PostStatus::Sent && crate::held_deletes::held(&id, cx);
     let waiting = post
         .mine
@@ -313,11 +408,11 @@ pub(crate) fn post_message<H: PostHost>(
         }),
         |row, name| row.author_element(name),
     )
-    .timestamp(crate::channel::shown_time(post, &time, cx))
-    .gutter_time(crate::channel::shown_time(post, &time, cx))
+    .timestamp(crate::channel::shown_time(post, status, &time, cx))
+    .gutter_time(crate::channel::shown_time(post, status, &time, cx))
     .copy_prefix(copy_prefix(post, cx))
     .when(
-        matches!(post.status, PostStatus::Sent | PostStatus::Ephemeral) && !post.date.is_empty(),
+        matches!(status, PostStatus::Sent | PostStatus::Ephemeral) && !post.date.is_empty(),
         |row| row.timestamp_tooltip(sent_at(post, &time, parts.author_zone, cx)),
     )
     // A queued post (#195), or one waiting for a reply, keeps its header so its
@@ -335,7 +430,7 @@ pub(crate) fn post_message<H: PostHost>(
         |row| row.bg(theme.colors.primary.opacity(0.05)),
     )
     .avatar(parts.avatar)
-    .status(match post.status {
+    .status(match status {
         // Dimmed while its delete waits (#1542).
         PostStatus::Sent if held => MessageStatus::Pending,
         PostStatus::Sent | PostStatus::Ephemeral => MessageStatus::Sent,
@@ -447,7 +542,7 @@ pub(crate) fn post_message<H: PostHost>(
     }
     // A meeting link gets a Join button (#1706), opened the way a click
     // on the link opens it.
-    if post.status == crate::channel::PostStatus::Sent
+    if status == PostStatus::Sent
         && post.burn.is_none()
         && parts.editor.is_none()
         && let Some((provider, url)) = crate::meetings::in_message(&post.body)

@@ -5444,6 +5444,17 @@ impl MainWindow {
         if let Some((key, draft)) = update.draft {
             self.draft_arrived(key, draft, window, cx);
         }
+        // The composers' own rows carry the name sync's copies will, so the
+        // header doesn't change when they take their place.
+        if let Some(name) = self.live.as_ref().and_then(|live| live.my_display_name()) {
+            let name = SharedString::from(name);
+            self.channel
+                .update(cx, |view, _| view.set_my_name(name.clone()));
+            let detail = self.threads.read(cx).detail().clone();
+            for pane in [self.right_pane.clone(), detail] {
+                pane.update(cx, |pane, _| pane.set_my_name(name.clone()));
+            }
+        }
         self.send_device_zone();
     }
 
