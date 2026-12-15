@@ -2396,7 +2396,7 @@ impl Render for PopOutView {
             Content::Channel(view) => view.clone().into_any_element(),
             Content::Thread(pane) => pane.clone().into_any_element(),
         };
-        div()
+        let root = div()
             .key_context(actions::POP_OUT)
             .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &CloseWindow, window, cx| this.close(window, cx)))
@@ -2437,8 +2437,8 @@ impl Render for PopOutView {
                 ),
             )
             .child(self.interactive_dialog.clone())
-            .child(self.toasts.clone())
-            .into_any_element()
+            .child(self.toasts.clone());
+        crate::chrome::window_frame(root).into_any_element()
     }
 }
 

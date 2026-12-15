@@ -8,8 +8,8 @@
 use gpui_icons::{LucideIcon, lucide};
 use gpui_kit::{
     AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
-    ParentElement as _, Pixels, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Window, div, prelude::FluentBuilder as _, px,
+    MouseButton, NavigationDirection, ParentElement as _, Pixels, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 
 use crate::account::{Account, AccountEvent, AccountView};
@@ -11844,7 +11844,7 @@ impl Render for MainWindow {
         let theme = UiTheme::read(cx).clone();
         let prefs = self.settings.read(cx).get();
         let layout = Layout::fit(
-            f32::from(window.viewport_size().width),
+            f32::from(crate::chrome::content_width(window)),
             theme.text_scale,
             prefs.sidebar_width,
             self.sidebar_visible,
@@ -11907,7 +11907,7 @@ impl Render for MainWindow {
         let palette_element = self.palette.update(cx, |palette, cx| {
             palette.element(window, cx).into_any_element()
         });
-        div()
+        let root = div()
             .key_context(actions::MAIN_WINDOW)
             .track_focus(&self.focus)
             .map(|root| Self::on_server_actions(root, cx))
@@ -11983,6 +11983,16 @@ impl Render for MainWindow {
             )
             .on_action(
                 cx.listener(|this, _: &HistoryForward, window, cx| this.go_history(1, window, cx)),
+            )
+            // The mouse's back and forward buttons step through the same
+            // history, as in a browser.
+            .on_mouse_down(
+                MouseButton::Navigate(NavigationDirection::Back),
+                cx.listener(|this, _, window, cx| this.go_history(-1, window, cx)),
+            )
+            .on_mouse_down(
+                MouseButton::Navigate(NavigationDirection::Forward),
+                cx.listener(|this, _, window, cx| this.go_history(1, window, cx)),
             )
             .on_action(cx.listener(|this, _: &PreviousChannel, window, cx| {
                 this.step_channel(Step::Previous, false, window, cx)
@@ -12211,7 +12221,8 @@ impl Render for MainWindow {
                     .as_ref()
                     .map(|(dialog, _)| dialog.clone()),
             )
-            .child(self.toasts.clone())
+            .child(self.toasts.clone());
+        crate::chrome::window_frame(root)
     }
 }
 

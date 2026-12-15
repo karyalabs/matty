@@ -39,6 +39,10 @@ pub struct PaneChrome {
     pub sidebar_hidden: bool,
     /// The header ends the window's top row: the window controls end it.
     pub controls: bool,
+    /// The window controls, and the Mentions and Saved buttons beside them,
+    /// get a row of their own above the header, so a narrow pane's title,
+    /// Expand and Close never compete with them for space.
+    pub controls_row: bool,
     /// The header is in the main window, so dragging it moves the window.
     /// Pop-outs keep their own title bar.
     pub drag: bool,
@@ -408,6 +412,28 @@ pub fn has_controls(chrome: PaneChrome, window: &Window) -> bool {
     chrome.controls && draws_window_controls(window)
 }
 
+/// The window's frame where Matty decorates it itself (Linux under client-
+/// side decorations): the shadow, the border, and the band along each edge
+/// that resizes the window, kept clear of the content so a press there never
+/// lands on a header and drags or clicks it. Elsewhere `content` fills the
+/// window as it is.
+pub fn window_frame(content: impl IntoElement) -> impl IntoElement {
+    gpui_kit::component::window_border().child(content)
+}
+
+/// How wide the content inside [`window_frame`] is: the window less the
+/// shadow and the 1px border on each side not tiled against the screen edge.
+pub fn content_width(window: &Window) -> gpui_kit::Pixels {
+    let paddings = gpui_kit::component::window_paddings(window);
+    let border = match window.window_decorations() {
+        gpui_kit::Decorations::Client { tiling } => {
+            px(f32::from(u8::from(!tiling.left) + u8::from(!tiling.right)))
+        }
+        gpui_kit::Decorations::Server => px(0.),
+    };
+    window.viewport_size().width - paddings.left - paddings.right - border
+}
+
 /// Keeps a group of controls out of its parent's native drag hitbox.
 ///
 /// On Windows GPUI checks the parent's caption hitbox before the child's
@@ -594,7 +620,8 @@ fn frame_inner(
             .border_b(style::hairline())
             .border_color(theme.colors.border)
     };
-    let stacked = !compact && chrome.leading && chrome.sidebar_hidden && chrome.stacked;
+    let stacked = (!compact && chrome.leading && chrome.sidebar_hidden && chrome.stacked)
+        || (chrome.controls_row && has_controls(chrome, window));
     let leading = (chrome.leading && chrome.sidebar_hidden).then(|| {
         edge(div()).flex_shrink(1.).min_w_0().child(if compact {
             exclude_from_drag(div())
@@ -609,7 +636,8 @@ fn frame_inner(
     let panels = if compact {
         chrome.destinations.then(|| downloads(cx)).flatten()
     } else {
-        panels(chrome, matches!(id, "channel.header" | "pane.header"), cx)
+        let separated = !stacked && matches!(id, "channel.header" | "pane.header");
+        panels(chrome, separated, cx)
     }
     .map(|group| edge(exclude_from_drag(div())).child(group));
     let trailing =

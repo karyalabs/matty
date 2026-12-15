@@ -385,7 +385,8 @@ impl Render for SettingsView {
         let Some(main) = self.main.upgrade() else {
             return div().into_any_element();
         };
-        let compact = window.viewport_size().width < scaled(&theme, SECTION_LIST_WIDTH + 480.);
+        let compact =
+            crate::chrome::content_width(window) < scaled(&theme, SECTION_LIST_WIDTH + 480.);
         self.sections_open &= compact;
         let query = self.query(cx);
         let section = self.section;
@@ -515,8 +516,8 @@ impl Render for SettingsView {
             .type_style(style::UI, &theme)
             .color_emoji();
         match self.host {
-            Host::Window => root
-                .child(
+            Host::Window => crate::chrome::window_frame(
+                root.child(
                     TitleBar::new()
                         .page(true)
                         .h(px(metrics::TITLE_BAR_HEIGHT))
@@ -534,8 +535,9 @@ impl Render for SettingsView {
                         ),
                 )
                 .child(layout)
-                .child(self.toasts.clone())
-                .into_any_element(),
+                .child(self.toasts.clone()),
+            )
+            .into_any_element(),
             // Over the whole page: signed in, the main window draws no title
             // bar to stay clear of. `occlude` keeps clicks, hovers and
             // scrolling from reaching the workspace underneath.

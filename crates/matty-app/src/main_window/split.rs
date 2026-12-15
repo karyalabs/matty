@@ -917,6 +917,7 @@ impl MainWindow {
             forward: self.history_at + 1 < self.history.len(),
             sidebar_hidden: !self.sidebar_visible || layout.sidebar_drawer,
             controls: false,
+            controls_row: false,
             drag: true,
             hidden_mentions: match self.badge.unwrap_or_default() {
                 matty_notify::Badge::Mentions(count) => count,
@@ -941,12 +942,18 @@ impl MainWindow {
         let (mut main, mut second, mut pane) = (nav, plain, plain);
         if self.right_pane_expanded() {
             // Alone in the channel's place, the pane is the whole top row.
-            pane = ends(nav);
+            // Its header stays under the controls' row, so Collapse is
+            // where Expand was.
+            pane = ends(PaneChrome {
+                controls_row: true,
+                ..nav
+            });
         } else if !full {
             if right {
                 main.destinations = false;
                 pane = ends(PaneChrome {
                     destinations: true,
+                    controls_row: true,
                     panel,
                     ..pane
                 });

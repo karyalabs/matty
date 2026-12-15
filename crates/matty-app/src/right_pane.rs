@@ -5876,6 +5876,8 @@ impl RightPaneView {
                     })
                     .child(
                         div()
+                            .min_w_0()
+                            .truncate()
                             .type_style(style::TITLE, &theme)
                             .text_color(theme.colors.foreground)
                             .child(title),
@@ -5884,6 +5886,8 @@ impl RightPaneView {
                         div()
                             .id("right-pane.place")
                             .min_w_0()
+                            // The place gives up its room before the title.
+                            .flex_shrink(style::YIELD_FIRST)
                             .truncate()
                             .type_style(style::META, &theme)
                             .text_color(muted)
@@ -5891,7 +5895,10 @@ impl RightPaneView {
                             // A thread's channel goes to the thread in it,
                             // as Mattermost's thread header does.
                             .when_some(place_jump, |place, (channel, post)| {
-                                place
+                                // A link in the header: a press that wobbles
+                                // stays its click, not the start of a window
+                                // drag.
+                                crate::ui::theme::primitives::press::claim(place)
                                     .cursor_pointer()
                                     .hover(|style| style.underline())
                                     .on_click(cx.listener(move |_, _, _, cx| {
