@@ -4606,7 +4606,7 @@ impl RightPaneView {
             "f" if sent => cx.emit(RightPaneEvent::Forward(id)),
             "t" => self.toggle_follow(cx),
             "c" => {
-                cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(plain_text(&post.body)))
+                cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(post.body.to_string()))
             }
             "l" if sent => cx.emit(RightPaneEvent::CopyLink(id)),
             "w" => {
@@ -5218,7 +5218,7 @@ impl RightPaneView {
         };
         let features = crate::priority::Features::read(cx);
         let body = post.body.clone();
-        let markdown_body = post.body.clone();
+        let plain_body = post.body.clone();
         // The server does not have an unsent reply yet: nothing to react to.
         let mut items = if react
             && post.status == PostStatus::Sent
@@ -5239,21 +5239,22 @@ impl RightPaneView {
             Vec::new()
         };
         let mut copy_items = vec![
+            // The text as written, Markdown and all, as Mattermost copies it.
             rec(
                 "copy",
                 t!("pane-copy-text"),
                 Rc::new(move |_, cx| {
-                    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(plain_text(&body)))
+                    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(body.to_string()))
                 }),
             )
             .shortcut("c"),
             rec(
-                "copy-markdown",
-                t!("pane-copy-markdown"),
+                "copy-plain",
+                t!("pane-copy-plain"),
                 Rc::new(move |_, cx| {
-                    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
-                        markdown_body.to_string(),
-                    ))
+                    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(plain_text(
+                        &plain_body,
+                    )))
                 }),
             ),
             rec("view-source", t!("chan-view-source"), {

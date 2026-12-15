@@ -65,6 +65,7 @@ pane-discard-place = the channel
 pane-add-reaction-menu = Add reaction…
 pane-copy-text = Copy text
 pane-copy-markdown = Copy as Markdown
+pane-copy-plain = Copy as plain text
 pane-copy-table = Copy table
 pane-copy-quote = Copy as quote
 pane-local-times = Local time

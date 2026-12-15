@@ -101,6 +101,7 @@ chan-copy-text = Copy text
 chan-copy-links = Copy links
 chan-forward-picked = Forward
 chan-copy-markdown = Copy as Markdown
+chan-copy-plain = Copy as plain text
 chan-copy-table = Copy table
 chan-save-table = Save table as a file…
 chan-save-table-first = Saved the first table as { $file }.

@@ -2556,7 +2556,8 @@ pub fn checklist(
     Some(lines.join("\n"))
 }
 
-/// A post's words without the Markdown, for "Copy text" (PLAN §4.2).
+/// A post's words without the Markdown, for "Copy as plain text" and
+/// wherever a line of a post stands alone.
 pub fn plain_text(body: &str) -> String {
     matty_markdown::to_plain(&matty_markdown::parse(&matty_markdown::mattermost_strong(
         body,
@@ -8535,23 +8536,24 @@ impl ChannelView {
             })
         };
         let body = post.body.clone();
-        let markdown_body = post.body.clone();
+        let plain_body = post.body.clone();
         let source_body = post.body.clone();
+        // The text as written, Markdown and all, as Mattermost copies it.
         let copy_text = act(
             "copy",
             t!("chan-copy-text"),
             Box::new(move |_, _, cx| {
-                cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(plain_text(&body)))
+                cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(body.to_string()))
             }),
         );
         let mut copy_items = vec![
             act(
-                "copy-markdown",
-                t!("chan-copy-markdown"),
+                "copy-plain",
+                t!("chan-copy-plain"),
                 Box::new(move |_, _, cx| {
-                    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
-                        markdown_body.to_string(),
-                    ))
+                    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(plain_text(
+                        &plain_body,
+                    )))
                 }),
             ),
             act(
@@ -12151,7 +12153,7 @@ impl ChannelView {
             "f" => cx.emit(ChannelEvent::Forward(id)),
             "t" if post.replies.is_some() => self.toggle_follow(id, cx),
             "c" => {
-                cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(plain_text(&post.body)))
+                cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(post.body.to_string()))
             }
             "l" => cx.emit(ChannelEvent::CopyLink(id)),
             "w" => match crate::nudges::toggle_default(&post, &self.post_rights().channel, cx) {
@@ -16930,6 +16932,38 @@ mod tests {
             !bar_after_leaving(cx),
             "a right-click menu closed by another"
         );
+    }
+
+    /// Copy text and C copy the message as written, Markdown and all, as
+    /// Mattermost does; Copy as plain text drops the Markdown.
+    #[gpui_kit::test]
+    fn copy_text_copies_the_markdown(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::MouseButton;
+        let (view, cx) = lightbox_view(cx);
+        let body = cx.update(|_, cx| {
+            let this = view.read(cx);
+            let posts = &this.model.as_ref().unwrap().posts;
+            posts
+                .iter()
+                .find(|post| post.id == "p8")
+                .unwrap()
+                .body
+                .to_string()
+        });
+        assert!(body.contains("```rust"));
+        let copied = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.read_from_clipboard()
+                .and_then(|item| item.text())
+                .unwrap_or_default()
+        };
+        select_post(&view, "p8", cx);
+        cx.simulate_keystrokes("c");
+        assert_eq!(copied(cx), body);
+        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(String::new()));
+        press("More actions", (0., 0.), MouseButton::Left, cx);
+        press("Copy text", (0., 0.), MouseButton::Left, cx);
+        assert_eq!(copied(cx), body);
+        assert!(!plain_text(&body).contains('`'));
     }
 
     /// Presses and lets go of `button` at `offset` from the middle of the
