@@ -4392,6 +4392,15 @@ impl ChannelView {
         self.model.as_deref()
     }
 
+    /// Whether `id` is on screen, loaded and at its newest page: opening it
+    /// again would only rebuild the transcript and lose the reader's place.
+    pub fn shows_latest(&self, id: &str) -> bool {
+        self.model
+            .as_ref()
+            .is_some_and(|model| model.id == id && !model.loading)
+            && self.history.at_end
+    }
+
     /// Keep the displayed transcript across demo navigation without
     /// copying every post in the long-channel benchmark.
     pub(crate) fn preview_snapshot(&self) -> Option<Rc<ChannelModel>> {

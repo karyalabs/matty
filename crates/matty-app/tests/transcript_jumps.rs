@@ -118,3 +118,31 @@ fn jump_to_new_messages_goes_back_to_the_line(cx: &mut gpui_kit::TestAppContext)
     assert!(!has(&mut cx, "Copy code"));
     assert!(!has(&mut cx, "Back to where you were"));
 }
+
+/// Clicking the open channel's row again keeps the transcript where the
+/// reader left it, as in Mattermost, rather than building it anew at the
+/// "New messages" line.
+#[gpui_kit::test]
+fn clicking_the_open_channel_keeps_the_readers_place(cx: &mut gpui_kit::TestAppContext) {
+    let mut cx = open(cx);
+    scroll_to_top(&mut cx);
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    let row = cx.update(|window, _| {
+        use gpui_kit::test::TestQueryExt as _;
+        window
+            .elements()
+            .into_iter()
+            .find(|element| {
+                element
+                    .label()
+                    .is_some_and(|l| l.ends_with(", current destination"))
+            })
+            .unwrap()
+            .bounds()
+            .center()
+    });
+    cx.simulate_click(row, gpui_kit::Modifiers::none());
+    cx.run_until_parked();
+    assert!(has(&mut cx, "Add members"), "{:?}", labels(&mut cx));
+    assert!(!has(&mut cx, "Copy code"));
+}

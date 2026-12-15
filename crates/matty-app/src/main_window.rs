@@ -6014,7 +6014,10 @@ impl MainWindow {
             self.channel
                 .update(cx, |view, cx| view.wait_for_newest(wait, cx));
         }
-        if crate::preview::enabled() {
+        // The open channel's row clicked again keeps the transcript as it
+        // is, as in Mattermost.
+        let reopen = previous.as_ref() != Some(&id) || !self.channel.read(cx).shows_latest(&id);
+        if reopen && crate::preview::enabled() {
             if let Some(current) = self.channel.read(cx).preview_snapshot() {
                 self.preview_history.insert(current.id.clone(), current);
             }
@@ -6026,7 +6029,9 @@ impl MainWindow {
                 .or_else(|| self.joined.iter().find(|c| c.id == id).cloned());
             self.channel
                 .update(cx, |view, cx| view.set_model(model, window, cx));
-        } else if let Some(row) = self.live.as_ref().and_then(|live| live.row_to_open(&id)) {
+        } else if reopen
+            && let Some(row) = self.live.as_ref().and_then(|live| live.row_to_open(&id))
+        {
             self.load_live_channel(row, window, cx);
         }
         // Pinned messages and files follow the channel, as in the
