@@ -146,3 +146,64 @@ fn clicking_the_open_channel_keeps_the_readers_place(cx: &mut gpui_kit::TestAppC
     assert!(has(&mut cx, "Add members"), "{:?}", labels(&mut cx));
     assert!(!has(&mut cx, "Copy code"));
 }
+
+/// The space between the transcript's lowest labelled element and the
+/// composer.
+fn gap_above_composer(cx: &mut VisualTestContext) -> gpui_kit::Pixels {
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    cx.update(|window, _| {
+        use gpui_kit::test::TestQueryExt as _;
+        let elements: Vec<_> = window
+            .elements()
+            .into_iter()
+            .filter_map(|element| Some((element.label()?.to_string(), element.bounds())))
+            .collect();
+        let composer = elements
+            .iter()
+            .filter(|(label, _)| label == "Message")
+            .map(|(_, bounds)| bounds.top())
+            .fold(gpui_kit::px(f32::MAX), gpui_kit::Pixels::min);
+        let lowest = elements
+            .iter()
+            .map(|(_, bounds)| *bounds)
+            .filter(|bounds| {
+                bounds.left() > gpui_kit::px(260.)
+                    && bounds.top() > gpui_kit::px(60.)
+                    && bounds.bottom() <= composer
+            })
+            .map(|bounds| bounds.bottom())
+            .fold(gpui_kit::px(0.), gpui_kit::Pixels::max);
+        composer - lowest
+    })
+}
+
+/// A channel too short to fill the view sits right above the composer, as
+/// in Mattermost, from the first frame it shows; a long one opens where it
+/// did.
+#[gpui_kit::test]
+fn a_short_channel_sits_above_the_composer(cx: &mut gpui_kit::TestAppContext) {
+    let mut cx = open(cx);
+    let long = gap_above_composer(&mut cx);
+    assert!(long < gpui_kit::px(120.), "a long channel: {long:?}");
+    let row = cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        use gpui_kit::test::TestQueryExt as _;
+        window
+            .elements()
+            .into_iter()
+            .find(|element| {
+                element.bounds().left() < gpui_kit::px(240.)
+                    && element
+                        .label()
+                        .is_some_and(|l| l.starts_with("Jonas Weber"))
+            })
+            .unwrap()
+            .bounds()
+            .center()
+    });
+    cx.simulate_click(row, gpui_kit::Modifiers::none());
+    cx.run_until_parked();
+    assert!(has(&mut cx, "Set a header"), "{:?}", labels(&mut cx));
+    let short = gap_above_composer(&mut cx);
+    assert!(short < gpui_kit::px(120.), "a short channel: {short:?}");
+}

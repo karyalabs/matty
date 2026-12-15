@@ -2124,6 +2124,13 @@ fn link_host(url: &str) -> String {
         .unwrap_or_default()
 }
 
+/// The transcript's list of `rows`: a channel too short to fill the view
+/// sits at its bottom, right above the composer, as in Mattermost, with the
+/// space above its intro. A longer one scrolls the same either way.
+fn transcript_list(rows: usize, cx: &mut Context<MessageListState>) -> MessageListState {
+    MessageListState::new(rows, cx).with_alignment(gpui_kit::ListAlignment::Bottom)
+}
+
 /// The rows of `before` that differ from `after`, and how many rows of
 /// `after` take their place: everything between the common head and tail.
 fn changed_rows(before: &[RowKey], after: &[RowKey]) -> (std::ops::Range<usize>, usize) {
@@ -3901,7 +3908,7 @@ impl ChannelView {
         .detach();
         let send_on = SettingsStore::global(cx).read(cx).get().send_on;
         let rows = model.as_ref().map(ChannelModel::rows).unwrap_or_default();
-        let list = cx.new(|cx| MessageListState::new(rows.len(), cx));
+        let list = cx.new(|cx| transcript_list(rows.len(), cx));
         let view = cx.weak_entity();
         let keys = view.clone();
         let people = view.clone();
@@ -4468,7 +4475,7 @@ impl ChannelView {
         self.refresh_header_menu(model.as_ref(), cx);
         let add_members = self.add_members_for.take();
         let count = self.rows.len();
-        self.list = cx.new(|cx| MessageListState::new(count, cx));
+        self.list = cx.new(|cx| transcript_list(count, cx));
         self.day_scroll_top = None;
         self.day_shown = false;
         self.day_hovered = false;
@@ -15213,6 +15220,93 @@ mod tests {
             })
         });
         assert_eq!(*asked.borrow(), ["gr"]);
+    }
+
+    /// An older page going in above a bottom-aligned transcript keeps the
+    /// reader's place: the same message at the top, as far into it.
+    #[gpui_kit::test]
+    fn an_older_page_keeps_the_readers_place(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| {
+            crate::ui::theme::init(cx);
+            crate::settings::SettingsStore::init(None, cx);
+        });
+        let posts = |range: std::ops::Range<usize>| -> Vec<Post> {
+            range.map(|i| post(&format!("p{i:03}"), "Today")).collect()
+        };
+        let model = ChannelModel {
+            members_loaded: false,
+            link: None,
+            purpose: None,
+            created: None,
+            person: None,
+            offline: false,
+            archived: false,
+            deactivated: false,
+            banner: None,
+            shared: false,
+            loading: false,
+            max_post_size: DEFAULT_MAX_POST_SIZE,
+            profiles: vec![],
+            typing: vec![],
+            notifications: ChannelNotifications::default(),
+            id: "c".into(),
+            name: "c".into(),
+            kind: ChannelKind::Public,
+            header: None,
+            members: 1,
+            pinned: 0,
+            files: 0,
+            guests: 0,
+            timezones: 0,
+            favorite: false,
+            muted: false,
+            posts: posts(40..100),
+            first_unread: None,
+            rights: crate::channel::ChannelRights::default(),
+            delete_others: false,
+            admins: Vec::new(),
+        };
+        let window = cx.add_window(|window, cx| ChannelView::new(Some(model), "me", window, cx));
+        let view = window.root(cx).unwrap();
+        let mut cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+        cx.simulate_resize(gpui_kit::size(px(800.), px(600.)));
+        let draw = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.run_until_parked();
+        };
+        draw(&mut cx);
+        let top_post = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.update(|_, cx| {
+                let view = view.read(cx);
+                let top = view.list.read(cx).logical_scroll_top();
+                let model = view.model.as_ref().unwrap();
+                let post = match view.rows.get(top.item_ix) {
+                    Some(Row::Post(index)) => model.posts[*index].id.clone(),
+                    row => panic!("not a post at the top: {row:?}"),
+                };
+                (post, top.offset_in_item)
+            })
+        };
+        cx.update(|_, cx| {
+            view.update(cx, |view, cx| {
+                let row = post_row(view.model.as_ref().unwrap(), &view.rows, "p060").unwrap();
+                view.list.update(cx, |list, cx| {
+                    list.scroll_to_offset(
+                        gpui_kit::ListOffset {
+                            item_ix: row,
+                            offset_in_item: px(7.),
+                        },
+                        cx,
+                    )
+                });
+            })
+        });
+        draw(&mut cx);
+        let before = top_post(&mut cx);
+        assert_eq!(before, (SharedString::from("p060"), px(7.)));
+        cx.update(|_, cx| view.update(cx, |view, cx| view.prepend_posts(posts(0..40), cx)));
+        draw(&mut cx);
+        assert_eq!(top_post(&mut cx), before);
     }
 
     /// Mattermost's edit box takes files off a sent message and adds new
