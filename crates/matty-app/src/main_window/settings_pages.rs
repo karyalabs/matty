@@ -5435,7 +5435,11 @@ impl MainWindow {
         let share = selects
             .share_menu
             .get_or_insert_with(|| {
-                cx.new(|cx| MenuState::new(super::style_library::share_items(&store), cx).compact())
+                cx.new(|cx| {
+                    MenuState::new(super::style_library::share_items(&store), cx)
+                        .compact()
+                        .consume_dismissing_press()
+                })
             })
             .clone();
         let (_, shown_name) = super::style_library::shown(&settings, cx);
@@ -5752,7 +5756,11 @@ impl MainWindow {
                 selects.delete_style.clone(),
             ),
         ];
-        let menu = cx.new(|cx| MenuState::new(items, cx).compact());
+        let menu = cx.new(|cx| {
+            MenuState::new(items, cx)
+                .compact()
+                .consume_dismissing_press()
+        });
         selects.style_menus.insert(name.to_owned(), menu.clone());
         menu
     }
@@ -6012,7 +6020,11 @@ impl MainWindow {
                 menu
             }
             None => {
-                let menu = cx.new(|cx| MenuState::new(items, cx).compact());
+                let menu = cx.new(|cx| {
+                    MenuState::new(items, cx)
+                        .compact()
+                        .consume_dismissing_press()
+                });
                 selects.team_menus.insert(team.id.clone(), menu.clone());
                 menu
             }
@@ -6178,7 +6190,11 @@ impl MainWindow {
                 menu.update(cx, |menu, cx| menu.set_items(items, cx));
                 menu
             }
-            None => cx.new(|cx| MenuState::new(items, cx).compact()),
+            None => cx.new(|cx| {
+                MenuState::new(items, cx)
+                    .compact()
+                    .consume_dismissing_press()
+            }),
         };
         selects
             .server_menus

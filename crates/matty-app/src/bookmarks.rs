@@ -537,13 +537,13 @@ impl BookmarksBar {
         let subscription = cx.subscribe(&editor, |this, _, save: &EditorSave, cx| {
             this.saved(save.clone(), cx);
         });
-        let add_menu = cx.new(|cx| MenuState::new([], cx).compact());
+        let add_menu = cx.new(|cx| MenuState::new([], cx).compact().consume_dismissing_press());
         let items = Self::add_items("bookmarks.add", cx);
         add_menu.update(cx, |menu, cx| menu.set_items(items, cx));
         Self {
             model: None,
-            menu: cx.new(|cx| MenuState::new([], cx).compact()),
-            more: cx.new(|cx| MenuState::new([], cx).compact()),
+            menu: cx.new(|cx| MenuState::new([], cx).compact().consume_dismissing_press()),
+            more: cx.new(|cx| MenuState::new([], cx).compact().consume_dismissing_press()),
             add_menu,
             editor,
             delete: DialogHandle::new(false),

@@ -4189,8 +4189,8 @@ impl ChannelView {
         crate::updater::watch_composer(&composer, cx);
         #[cfg(not(target_family = "wasm"))]
         crate::spelling::check(&composer, cx);
-        let menu = cx.new(|cx| MenuState::new([], cx).compact());
-        let header_menu = cx.new(|cx| MenuState::new([], cx).compact());
+        let menu = cx.new(|cx| MenuState::new([], cx).compact().consume_dismissing_press());
+        let header_menu = cx.new(|cx| MenuState::new([], cx).compact().consume_dismissing_press());
         let edit = cx.new(|cx| ChannelEditView::new(window, cx));
         let banner_edit = cx.new(|cx| crate::channel_settings::BannerView::new(window, cx));
         let notifications = cx.new(|_| NotificationsView::new());
@@ -17098,6 +17098,81 @@ mod tests {
             !bar_after_leaving(cx),
             "a right-click menu closed by another"
         );
+    }
+
+    /// A left click that closes a post's menu only closes it, as a menu
+    /// over the web app's backdrop does: the post it lands on does not open
+    /// its thread until a further click.
+    #[gpui_kit::test]
+    fn the_click_that_closes_a_menu_opens_no_thread(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::MouseButton;
+        use gpui_kit::test::TestQueryExt as _;
+        let (view, cx) = lightbox_view(cx);
+        let opened = std::rc::Rc::new(std::cell::Cell::new(0));
+        cx.update(|_, cx| {
+            let opened = opened.clone();
+            cx.subscribe(&view, move |_, event: &ChannelEvent, _| {
+                if matches!(event, ChannelEvent::OpenThread(_)) {
+                    opened.set(opened.get() + 1);
+                }
+            })
+            .detach();
+        });
+        let draw = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+        };
+        let click = |at: gpui_kit::Point<Pixels>, cx: &mut gpui_kit::VisualTestContext| {
+            cx.simulate_mouse_move(at, None, gpui_kit::Modifiers::none());
+            cx.simulate_mouse_down(at, MouseButton::Left, gpui_kit::Modifiers::none());
+            cx.simulate_mouse_up(at, MouseButton::Left, gpui_kit::Modifiers::none());
+            draw(cx);
+        };
+        draw(cx);
+        // The empty end of p6's first line, which opens its thread.
+        let avatar = cx.update(|window, _| {
+            window
+                .elements()
+                .into_iter()
+                .find(|element| {
+                    element.path().last()
+                        == Some(&gpui_kit::ElementId::Name("post.p6.avatar".into()))
+                })
+                .map(|element| element.bounds())
+                .expect("p6 shows its avatar")
+        });
+        let size = cx.update(|window, _| window.viewport_size());
+        let thread_line = gpui_kit::point(size.width - px(60.), avatar.center().y);
+        click(thread_line, cx);
+        assert_eq!(opened.get(), 1, "a click on the post opens its thread");
+
+        // A right-click on p8, the next post, opens its menu.
+        let p8 = cx.update(|window, _| {
+            window
+                .elements()
+                .into_iter()
+                .find(|element| {
+                    element.path().last()
+                        == Some(&gpui_kit::ElementId::Name("post.p8.avatar".into()))
+                })
+                .map(|element| element.bounds())
+                .expect("p8 shows its avatar")
+        });
+        let on_p8 = gpui_kit::point(size.width - px(60.), p8.center().y);
+        cx.simulate_mouse_move(on_p8, None, gpui_kit::Modifiers::none());
+        cx.simulate_mouse_down(on_p8, MouseButton::Right, gpui_kit::Modifiers::none());
+        cx.simulate_mouse_up(on_p8, MouseButton::Right, gpui_kit::Modifiers::none());
+        draw(cx);
+        assert!(cx.update(|_, cx| view.read(cx).menu.read(cx).is_open()));
+        click(thread_line, cx);
+        assert!(!cx.update(|_, cx| view.read(cx).menu.read(cx).is_open()));
+        assert_eq!(
+            opened.get(),
+            1,
+            "the click that closed the menu opened a thread"
+        );
+        click(thread_line, cx);
+        assert_eq!(opened.get(), 2, "a further click opens it");
     }
 
     /// Copy text and C copy the message as written, Markdown and all, as

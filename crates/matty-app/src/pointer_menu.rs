@@ -148,7 +148,7 @@ mod tests {
     fn a_second_right_click_on_the_same_row_closes_its_menu(cx: &mut gpui_kit::TestAppContext) {
         cx.update(crate::ui::theme::init);
         let (view, cx) = cx.add_window_view(|_, cx| Rows {
-            menu: cx.new(|cx| MenuState::new([], cx).compact()),
+            menu: cx.new(|cx| MenuState::new([], cx).compact().consume_dismissing_press()),
         });
         let right_click = |y: f32, cx: &mut VisualTestContext| {
             let at = point(px(20.), px(y));

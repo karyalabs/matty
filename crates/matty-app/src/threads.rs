@@ -231,7 +231,7 @@ impl ThreadsView {
             expanded: false,
             scroll: gpui_kit::ScrollHandle::new(),
             loading_more: false,
-            row_menu: cx.new(|cx| MenuState::new([], cx).compact()),
+            row_menu: cx.new(|cx| MenuState::new([], cx).compact().consume_dismissing_press()),
             middle_down: None,
             is_saved: None,
             filter,
