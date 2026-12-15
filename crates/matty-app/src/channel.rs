@@ -3395,9 +3395,13 @@ pub struct ChannelView {
     me: SharedString,
     /// Characters in the composer, for the Send button and the counter.
     draft_len: usize,
-    /// The channel and when the user began writing in its empty box, for
-    /// "3 new messages since you started writing" (#1894).
-    writing_since: Option<(SharedString, i64)>,
+    /// The channel the user is writing in, and the server time of the
+    /// newest post there they have had in view since they began: others'
+    /// posts after it are "new since you started writing" (#1894).
+    writing_seen: Option<(SharedString, i64)>,
+    /// Whether the window is the active one: a post that lands while it is
+    /// and the newest messages show has been seen.
+    window_active: bool,
     /// Words in the composer, counted once the draft is long (#1781).
     draft_words: usize,
     /// The message shows as it will post, above the composer (#219).
@@ -3741,6 +3745,10 @@ impl ChannelView {
             cx.notify();
         })
         .detach();
+        cx.observe_window_activation(window, |this, window, _| {
+            this.window_active = window.is_window_active();
+        })
+        .detach();
         // A color tag given or taken away shows beside the composer (#1667);
         // the name's menu lists the user's own links (#1685).
         cx.observe_global::<crate::user_notes::UserNotes>(|this, cx| {
@@ -4024,16 +4032,22 @@ impl ChannelView {
                         this.sent.edited(&text);
                         this.draft_changed(&text, cx);
                         let slash_changed = this.slash.edited(&text);
-                        if this.draft_len == 0 && this.writing_since.take().is_some() {
+                        if this.draft_len == 0 && this.writing_seen.take().is_some() {
                             cx.notify();
                         }
                         // A restored draft is not the user typing.
                         if !this.draft.is_saved(&text) {
-                            if this.draft_len > 0
-                                && this.writing_since.is_none()
-                                && let Some(model) = this.model.as_ref()
-                            {
-                                this.writing_since = Some((model.id.clone(), now_ms()));
+                            if this.draft_len > 0 {
+                                // Typing with the newest messages in view
+                                // is reading them.
+                                let reading = this.window_active && this.at_newest(cx);
+                                let began =
+                                    this.writing_seen.as_ref().is_none_or(|(channel, _)| {
+                                        this.model.as_ref().is_none_or(|model| model.id != *channel)
+                                    });
+                                if began || reading {
+                                    this.seen_while_writing(cx);
+                                }
                             }
                             this.schedule_draft_save(cx);
                             if this.draft_len > 0 {
@@ -4204,7 +4218,8 @@ impl ChannelView {
             deleting_picked: Vec::new(),
             me: me.into(),
             draft_len: 0,
-            writing_since: None,
+            writing_seen: None,
+            window_active: window.is_window_active(),
             draft_words: 0,
             previewing: false,
             more_tools: false,
@@ -4745,6 +4760,9 @@ impl ChannelView {
         });
         if scrolled_up {
             self.unseen += arrived;
+        } else if self.window_active && self.history.at_end && self.writing_seen.is_some() {
+            // Landed in view, above the box the user is writing in.
+            self.seen_while_writing(cx);
         }
         self.apply_pending_jump(cx);
         self.refresh_find();
@@ -7448,10 +7466,6 @@ impl ChannelView {
             frequent,
             clock,
         )
-    }
-
-    fn typing_line(channel: &ChannelModel, cx: &App) -> impl IntoElement + use<> {
-        typing_line(&channel.typing, cx)
     }
 
     /// Opens the picker for `target` (a post to react to, or the composer).
@@ -12019,7 +12033,6 @@ impl ChannelView {
             .children(self.scheduled_hint(cx))
             .children(self.held_hint(cx))
             .children(self.old_draft_hint(cx))
-            .children(self.written_meanwhile_hint(cx))
             .children(self.note_hint(cx))
             .children(self.reach_hint(cx))
             .children(self.time_hint(cx))
@@ -12485,7 +12498,12 @@ impl Render for ChannelView {
                     ))
                 }
             })
-            .child(Self::typing_line(&channel, cx))
+            .child(
+                typing_line(&channel.typing, cx)
+                    .flex()
+                    .items_center()
+                    .children(self.written_meanwhile_hint(cx)),
+            )
             .children(overlay)
             .children(self.post_picker(window, cx))
             // Zero-size host for the shared post menu; it opens at the pointer.
@@ -15659,6 +15677,118 @@ mod tests {
             [("general".to_owned(), String::new())]
         );
         assert!(cx.update(|_, cx| DraftBook::get(cx, &DraftKey::channel("general")).is_none()));
+    }
+
+    /// A channel view on the preview's #general with the composer focused.
+    fn writing_in_general(
+        cx: &mut gpui_kit::TestAppContext,
+    ) -> (Entity<ChannelView>, &mut gpui_kit::VisualTestContext) {
+        use gpui_kit::Focusable as _;
+        cx.update(|cx| {
+            crate::ui::theme::init(cx);
+            crate::settings::SettingsStore::init(None, cx);
+        });
+        let general = crate::preview::channel("general").unwrap();
+        let (view, cx) =
+            cx.add_window_view(|window, cx| ChannelView::new(Some(general), "me", window, cx));
+        cx.update(|window, cx| {
+            let input = view.read(cx).composer.read(cx).input().clone();
+            input.read(cx).focus_handle(cx).focus(window, cx);
+            // At the newest messages, past the New messages line it opens at.
+            let list = view.read(cx).list.clone();
+            list.update(cx, |list, cx| list.scroll_to_end(cx));
+            window.draw(cx).clear(cx);
+        });
+        (view, cx)
+    }
+
+    /// A message from someone else, `ms` after the newest one in `view`.
+    fn arrives(
+        view: &Entity<ChannelView>,
+        id: &str,
+        ms: i64,
+        cx: &mut gpui_kit::VisualTestContext,
+    ) {
+        cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                let model = view.model.as_ref().unwrap();
+                let last = model.posts.iter().rfind(|post| !post.mine).unwrap();
+                let post = Post {
+                    id: id.to_string().into(),
+                    body: "Are we still on for three?".into(),
+                    created_ms: outgoing::newest_post_ms(&model.posts) + ms,
+                    status: PostStatus::Sent,
+                    continues: false,
+                    ..last.clone()
+                };
+                view.append_posts(vec![post], cx);
+            });
+            window.draw(cx).clear(cx);
+        });
+    }
+
+    /// #1894, reworked: a message that lands while the user writes with
+    /// the newest messages in view is seen; one that lands while they look
+    /// away counts until they type with it in view, and the line saying so
+    /// takes the typing line's room, moving nothing.
+    #[gpui_kit::test]
+    fn new_messages_while_writing_count_only_what_was_out_of_view(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let (view, cx) = writing_in_general(cx);
+        let count = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.update(|_, cx| view.read(cx).written_meanwhile_count())
+        };
+        let transcript = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.update(|_, cx| view.read(cx).transcript_bounds.get())
+        };
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        assert!(cx.update(|_, cx| view.read(cx).window_active));
+        assert!(cx.update(|_, cx| view.read(cx).at_newest(cx)));
+        cx.simulate_input("on it");
+        assert_eq!(count(cx), 0);
+
+        // Read as it lands, above the box.
+        arrives(&view, "seen", 1_000, cx);
+        assert_eq!(count(cx), 0);
+
+        // Away in another window: it waits.
+        let before = transcript(cx);
+        cx.deactivate_window();
+        arrives(&view, "missed", 2_000, cx);
+        assert_eq!(count(cx), 1);
+        assert_eq!(transcript(cx), before, "the line moves nothing");
+
+        // Back, it still says so until the user types with it in view.
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        assert_eq!(count(cx), 1);
+        cx.simulate_input(", see you");
+        assert_eq!(count(cx), 0);
+    }
+
+    /// #1894: what the user has seen goes by the server's clock, so a
+    /// message the server stamped ahead of this computer's clock, already on
+    /// screen when writing began, isn't new.
+    #[test]
+    fn the_newest_post_seen_goes_by_the_servers_clock() {
+        let post = |id: &str, created_ms, mine| Post {
+            created_ms,
+            mine,
+            ..post(id, "Today")
+        };
+        let ahead = now_ms() + 30_000;
+        let posts = [post("a", 1_000, false), post("b", ahead, false)];
+        let seen = outgoing::newest_post_ms(&posts);
+        assert_eq!(seen, ahead);
+        assert_eq!(outgoing::written_meanwhile(&posts, seen), 0);
+        let later = [
+            posts[0].clone(),
+            posts[1].clone(),
+            post("c", ahead + 1, false),
+        ];
+        assert_eq!(outgoing::written_meanwhile(&later, seen), 1);
     }
 
     /// #188: the draft's link is asked about once typing pauses, once per

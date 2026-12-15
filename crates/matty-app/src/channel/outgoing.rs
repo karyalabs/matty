@@ -3,7 +3,7 @@
 
 use gpui_kit::{AnyElement, AppContext as _, Context, Entity, SharedString, Window};
 
-use super::{ChannelEvent, ChannelView, Post, PostKind, PostStatus, now_ms};
+use super::{ChannelEvent, ChannelView, Post, PostKind, PostStatus};
 use crate::attachments::{PostFile, SendGate};
 use crate::priority::{Choice, Features};
 use crate::scheduled::{ScheduleDialog, ScheduleDialogEvent};
@@ -1726,37 +1726,57 @@ impl ChannelView {
         )
     }
 
+    /// How many messages others posted here since the user began writing
+    /// that they haven't had in view (#1894).
+    pub(super) fn written_meanwhile_count(&self) -> usize {
+        if self.draft_len == 0 {
+            return 0;
+        }
+        match (self.model.as_ref(), self.writing_seen.as_ref()) {
+            (Some(model), Some((channel, seen))) if *channel == model.id => {
+                written_meanwhile(&model.posts, *seen)
+            }
+            _ => 0,
+        }
+    }
+
+    /// The user has the channel's newest posts in view while writing: what
+    /// is there is seen.
+    pub(super) fn seen_while_writing(&mut self, cx: &mut Context<Self>) {
+        let Some(model) = self.model.as_ref() else {
+            return;
+        };
+        let shown = self.written_meanwhile_count() > 0;
+        self.writing_seen = Some((model.id.clone(), newest_post_ms(&model.posts)));
+        if shown {
+            cx.notify();
+        }
+    }
+
     /// "3 new messages since you started writing · Show" (#1894): what
-    /// others posted here while the box held text, so an answer doesn't
-    /// land out of date.
+    /// others posted here while the box held text and the user wasn't
+    /// looking (another window was active, or the list was scrolled up),
+    /// so an answer doesn't land out of date. It sits in the typing line's
+    /// reserved space under the composer, so nothing moves when it shows.
     pub(super) fn written_meanwhile_hint(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        use crate::style::{TypeStyleExt as _, metrics, scaled};
+        use crate::style::{metrics, scaled};
         use gpui_icons::{LucideIcon, lucide};
         use gpui_kit::{
             InteractiveElement as _, IntoElement as _, ParentElement as _,
             StatefulInteractiveElement as _, Styled as _,
         };
-        if self.draft_len == 0 {
-            return None;
-        }
-        let model = self.model.as_ref()?;
-        let (channel, since) = self.writing_since.as_ref()?;
-        if *channel != model.id {
-            return None;
-        }
-        let count = written_meanwhile(&model.posts, *since);
+        let count = self.written_meanwhile_count();
         if count == 0 {
             return None;
         }
         let theme = crate::ui::theme::UiTheme::read(cx).clone();
         Some(
             gpui_kit::div()
-                .pb(theme.space(1.5))
+                .id("composer.written-meanwhile")
+                .ml_auto()
                 .flex()
                 .items_center()
                 .gap(theme.space(1.5))
-                .type_style(crate::style::META, &theme)
-                .text_color(theme.colors.muted_foreground)
                 .child(
                     lucide(LucideIcon::MessagesSquare)
                         .size(scaled(&theme, metrics::ICON_TINY))
@@ -1776,10 +1796,7 @@ impl ChannelView {
                             } else {
                                 this.jump_latest(cx);
                             }
-                            // Seen: count from here on.
-                            if let Some((_, since)) = this.writing_since.as_mut() {
-                                *since = now_ms();
-                            }
+                            this.seen_while_writing(cx);
                             cx.notify();
                         })),
                 )
@@ -1982,6 +1999,19 @@ impl ChannelView {
         });
         cx.notify();
     }
+}
+
+/// The server time of the newest sent post in `posts`, for what the user
+/// has seen while writing (#1894). The server's clock, not this
+/// computer's: a clock running behind would count a post that arrived just
+/// before the user began as new.
+pub(super) fn newest_post_ms(posts: &[Post]) -> i64 {
+    posts
+        .iter()
+        .filter(|post| post.status == PostStatus::Sent)
+        .map(|post| post.created_ms)
+        .max()
+        .unwrap_or(0)
 }
 
 /// How many messages others posted in `posts` after `since` (ms) (#1894).
