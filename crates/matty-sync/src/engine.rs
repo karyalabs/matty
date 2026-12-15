@@ -6767,15 +6767,19 @@ fn cached_search(
     let searched = !words.is_empty() || from.is_some() || channel.is_some();
     let per_page = SEARCH_PAGE as usize;
     let mut found = if searched {
-        posts::find(conn, team_id, page as usize * per_page, per_page, |post| {
-            let text = post.message.to_lowercase();
-            from.as_ref().is_none_or(|id| post.user_id == *id)
-                && channel.as_ref().is_none_or(|id| post.channel_id == *id)
-                && !not_from.contains(&post.user_id)
-                && !not_in.contains(&post.channel_id)
-                && words.iter().all(|word| holds(&text, word))
+        let matches = |channel_id: &str, user_id: &str, message: &str| {
+            if from.as_deref().is_some_and(|id| user_id != id)
+                || channel.as_deref().is_some_and(|id| channel_id != id)
+                || not_from.iter().any(|id| id == user_id)
+                || not_in.iter().any(|id| id == channel_id)
+            {
+                return false;
+            }
+            let text = message.to_lowercase();
+            words.iter().all(|word| holds(&text, word))
                 && !without.iter().any(|word| holds(&text, word))
-        })?
+        };
+        posts::find(conn, team_id, page as usize * per_page, per_page, matches)?
     } else {
         Vec::new()
     };
