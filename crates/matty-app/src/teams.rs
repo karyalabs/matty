@@ -1028,12 +1028,12 @@ impl TeamsModel {
     }
 }
 
-/// The app's own items, after the server's: About, updates, Settings,
-/// the shortcuts, the logs, a problem report and Quit. The macOS menu bar
-/// holds them there; Linux, Windows and the browser draw no menu bar, so
-/// the server menu in the window's top-left corner offers them, as the
-/// Mattermost desktop app's menu in that corner does. The browser has no
-/// logs folder, no update to install and nothing to quit.
+/// The app's own items, after the server's: About, Settings, Help (the
+/// shortcuts, the logs, a problem report, updates) and Quit. The macOS
+/// menu bar holds them there; Linux, Windows and the browser draw no menu
+/// bar, so the server menu in the window's top-left corner offers them, as
+/// the Mattermost desktop app's menu in that corner does. The browser has
+/// no logs folder, no update to install and nothing to quit.
 fn app_items(updates_itself: bool) -> Vec<MenuItem> {
     use crate::actions;
     let run = |action: fn() -> Box<dyn gpui_kit::Action>| {
@@ -1047,46 +1047,50 @@ fn app_items(updates_itself: bool) -> Vec<MenuItem> {
         None => item,
     };
     let desktop = !cfg!(target_family = "wasm");
-    let mut items = vec![
-        MenuItem::separator(),
-        MenuItem::new("teams.app.about", t!("about-menu"))
-            .icon(LucideIcon::Info)
-            .on_click(run(|| Box::new(crate::about::ShowAbout))),
-    ];
-    if updates_itself && desktop {
-        items.push(
-            MenuItem::new("teams.app.check-updates", t!("menu-check-updates"))
-                .icon(LucideIcon::RefreshCw)
-                .on_click(run(|| Box::new(crate::menu::CheckForUpdates))),
-        );
-    }
-    items.push(keys(
-        MenuItem::new(
-            "teams.app.settings",
-            t!("menu-dialog-item", name = t!("keymap-settings").to_string()),
-        )
-        .icon(LucideIcon::Settings2)
-        .on_click(run(|| Box::new(actions::OpenSettings))),
-        "Settings", // i18n-ignore: a keymap row's label
-    ));
-    items.push(keys(
+    // About and Settings stay in sight; help and troubleshooting go under
+    // Help, as in the account menu, to keep the server menu short.
+    let mut help = vec![keys(
         MenuItem::new("teams.app.shortcuts", t!("keymap-keyboard-shortcuts"))
             .icon(LucideIcon::Keyboard)
             .on_click(run(|| Box::new(actions::ShowShortcuts))),
         "Keyboard shortcuts", // i18n-ignore: a keymap row's label
-    ));
+    )];
     if desktop {
-        items.push(
+        help.push(
             MenuItem::new("teams.app.logs", t!("menu-open-logs"))
                 .icon(LucideIcon::FolderOpen)
                 .on_click(run(|| Box::new(crate::menu::OpenLogs))),
         );
     }
-    items.push(
+    help.push(
         MenuItem::new("teams.app.report", t!("menu-report-problem"))
             .icon(LucideIcon::Bug)
             .on_click(run(|| Box::new(crate::menu::ReportProblem))),
     );
+    if updates_itself && desktop {
+        help.push(
+            MenuItem::new("teams.app.check-updates", t!("menu-check-updates"))
+                .icon(LucideIcon::RefreshCw)
+                .on_click(run(|| Box::new(crate::menu::CheckForUpdates))),
+        );
+    }
+    let mut items = vec![
+        MenuItem::separator(),
+        MenuItem::new("teams.app.about", t!("about-menu"))
+            .icon(LucideIcon::Info)
+            .on_click(run(|| Box::new(crate::about::ShowAbout))),
+        keys(
+            MenuItem::new(
+                "teams.app.settings",
+                t!("menu-dialog-item", name = t!("keymap-settings").to_string()),
+            )
+            .icon(LucideIcon::Settings2)
+            .on_click(run(|| Box::new(actions::OpenSettings))),
+            "Settings", // i18n-ignore: a keymap row's label
+        ),
+        MenuItem::submenu("teams.app.help", t!("menu-help"), help)
+            .icon(LucideIcon::CircleQuestionMark),
+    ];
     if desktop {
         items.push(MenuItem::separator());
         items.push(keys(

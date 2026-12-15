@@ -78,14 +78,28 @@ fn the_server_menu_opens_about_matty_and_copies_its_details(cx: &mut gpui_kit::T
     for expected in [
         "About Matty\u{2026}",
         "Settings\u{2026}",
-        "Keyboard shortcuts",
-        "Open logs folder",
-        "Report a problem",
+        "Help",
         "Quit Matty",
     ] {
         assert!(
             drawn.iter().any(|label| label.starts_with(expected)),
             "{expected} did not draw: {drawn:?}"
+        );
+    }
+    // Help holds the rest, once the pointer rests on it.
+    let (_, help) = labels(&mut cx)
+        .into_iter()
+        .find(|(label, _)| label == "Help")
+        .unwrap_or_else(|| panic!("no Help: {drawn:?}"));
+    cx.simulate_mouse_move(help, None, Modifiers::none());
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    cx.run_until_parked();
+    let drawn: Vec<String> = labels(&mut cx).into_iter().map(|(l, _)| l).collect();
+    for expected in ["Keyboard shortcuts", "Open logs folder", "Report a problem"] {
+        assert!(
+            drawn.iter().any(|label| label.starts_with(expected)),
+            "{expected} did not draw under Help: {drawn:?}"
         );
     }
     // The preview updates nothing itself, as a package manager's build.
