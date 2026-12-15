@@ -850,9 +850,11 @@ pub struct Settings {
     /// Others see when the user is typing; off, Matty sends no typing
     /// events, while still showing other people's.
     pub send_typing: bool,
-    /// The composer shows its formatting row: strikethrough, link,
-    /// heading, quote and lists (#219).
-    pub format_bar: bool,
+    /// The composer's formatting bar is hidden (Aa, Cmd/Ctrl+Alt+T), as
+    /// Mattermost's "advanced_text_editor" preference. Shown by default
+    /// (#219); the earlier `format_bar` key, off by default, is dropped so
+    /// everyone starts from the new default.
+    pub hide_formatting: bool,
     /// Misspelled words in drafts get a wavy underline, as the desktop
     /// app's "Check spelling" does.
     pub check_spelling: bool,
@@ -1122,7 +1124,7 @@ impl Default for Settings {
             clock: ClockFormat::TwentyFourHour,
             week_start: WeekStart::System,
             send_on: SendKey::Enter,
-            format_bar: false,
+            hide_formatting: false,
             undo_send: 0,
             attachment_check: true,
             undo_delete: 0,

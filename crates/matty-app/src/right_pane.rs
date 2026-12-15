@@ -36,7 +36,7 @@ use crate::ui::{
     avatar::{Avatar, AvatarSize},
     badge::{Badge, BadgeVariant},
     button::{Button, ButtonSize, ButtonVariant},
-    composer::{Composer, ComposerEvent, ComposerState, ComposerSuggestion},
+    composer::{ComposerEvent, ComposerState, ComposerSuggestion},
     dialog::{DialogHandle, dialog_description, dialog_popup, dialog_title},
     emoji_picker::{EmojiPickerEvent, EmojiPickerState},
     input::{Input, InputEvent, InputState},
@@ -1237,7 +1237,6 @@ pub struct RightPaneView {
     to_channel_send: bool,
     /// Whether the reply's preview shows above its composer (#906).
     previewing: bool,
-    more_tools: bool,
     /// Which thread's draft the composer holds, and what was saved of it.
     draft: crate::composer_draft::ComposerDraft,
     _draft_task: Option<gpui_kit::Task<()>>,
@@ -2346,7 +2345,6 @@ impl RightPaneView {
             to_channel_next: false,
             to_channel_send: false,
             previewing: false,
-            more_tools: false,
             draft: Default::default(),
             _draft_task: None,
             window: window.window_handle(),
@@ -6677,8 +6675,7 @@ impl RightPaneView {
         let send_on = SettingsStore::global(cx).read(cx).get().send_on;
         let send = Button::new("right-pane.send")
             .variant(ButtonVariant::Default)
-            .size(ButtonSize::Icon)
-            .rounded_full()
+            .size(ButtonSize::IconSm)
             .aria_label(t!("pane-reply"))
             .disabled(self.tray.gate(self.draft_len > 0) != SendGate::Now)
             .on_click(cx.listener(|this, _, window, cx| {
@@ -6735,13 +6732,15 @@ impl RightPaneView {
             .children(crate::find_bar::bar(self, "pane", cx))
             .child(div().flex_1().min_h_0().child(transcript))
             .map(|pane| match (self.picking_bar(cx), &thread.closed) {
-                (Some(bar), _) => {
-                    pane.child(div().px(theme.space(4.)).pt(theme.space(1.)).child(bar))
-                }
+                (Some(bar), _) => pane
+                    .child(div().px(theme.space(4.)).pt(theme.space(1.)).child(bar))
+                    .child(crate::channel::typing_line(&self.typing, cx)),
                 // An archived channel, or a deactivated person's direct
                 // message, takes no replies: a note stands in for the
                 // composer, as in the channel.
-                (None, Some(note)) => pane.child(closed_note(note.clone(), &theme)),
+                (None, Some(note)) => pane
+                    .child(closed_note(note.clone(), &theme))
+                    .child(crate::channel::typing_line(&self.typing, cx)),
                 (None, None) => pane.child(
                     div()
                         .flex_shrink_0()
@@ -6774,7 +6773,7 @@ impl RightPaneView {
                             },
                         ))
                         .on_action(|_: &actions::ToggleFormatting, _, cx| {
-                            crate::channel::format_bar::toggle_format_bar(cx)
+                            crate::channel::composer_box::toggle_format_bar(cx)
                         })
                         .px(theme.space(4.))
                         .pt(theme.space(1.))
@@ -6801,11 +6800,6 @@ impl RightPaneView {
                             }),
                         ))
                         .children(tray)
-                        .children(crate::channel::format_bar::format_row(
-                            &self.composer,
-                            &self.heading_menu,
-                            cx,
-                        ))
                         .children(crate::channel::format_bar::preview_box(
                             "right-pane.preview",
                             self.composer_cap,
@@ -6818,50 +6812,62 @@ impl RightPaneView {
                             self.slash.error(),
                             cx,
                         ))
-                        .child(crate::channel::format_bar::compact_editor(
-                            Composer::new(&self.composer)
-                                .max_height(self.composer_cap)
-                                .rounded(theme.radius.lg),
-                            self.more_tools.then(|| {
-                                crate::channel::format_bar::toolbar(
-                                    true,
-                                    self.previewing,
-                                    cx.listener(|this, _, window, cx| {
-                                        this.choose_files(window, cx)
-                                    }),
-                                    cx,
-                                )
-                                .children(self.saved_replies_button(cx))
-                                .children(self.schedule_button(cx))
-                            }),
-                            cx.listener(|this, _, _, cx| {
-                                this.more_tools = !this.more_tools;
-                                cx.notify();
-                            }),
-                            emoji,
-                            style::tipped(
-                                "right-pane.send.tip",
-                                actions::send_tooltip(&t!("pane-reply"), send_on),
-                                send,
+                        .child(
+                            crate::channel::composer_box::ComposerBox::new(
+                                "right-pane",
+                                &self.composer,
+                                self.composer_cap,
                             )
-                            // Right-click: send and remind me if no reply.
-                            .on_mouse_down(
-                                gpui_kit::MouseButton::Right,
-                                cx.listener(
-                                    |this, event: &gpui_kit::MouseDownEvent, window, cx| {
-                                        if this.draft_len == 0 {
-                                            return;
-                                        }
-                                        let items = this.send_and_remind_items(true, cx);
-                                        this.open_menu(items, event.position, window, cx);
-                                    },
+                            .tools(crate::channel::format_bar::format_tools(
+                                &self.composer,
+                                &self.heading_menu,
+                            ))
+                            .tools([
+                                crate::channel::composer_box::preview_tool(self.previewing),
+                                {
+                                    let view = cx.entity().downgrade();
+                                    crate::channel::composer_box::Tool::new(
+                                        crate::channel::composer_box::EXTRAS,
+                                        14,
+                                        move |_, cx| {
+                                            view.upgrade()?.update(cx, |this, cx| {
+                                                this.saved_replies_button(cx)
+                                            })
+                                        },
+                                    )
+                                },
+                            ])
+                            .attach(
+                                cx.listener(|this, _, window, cx| this.choose_files(window, cx)),
+                            )
+                            .trailing(emoji)
+                            .trailing(self.schedule_button(cx))
+                            .trailing(Some(
+                                style::tipped(
+                                    "right-pane.send.tip",
+                                    actions::send_tooltip(&t!("pane-reply"), send_on),
+                                    send,
+                                )
+                                // Right-click: send and remind me if no reply.
+                                .on_mouse_down(
+                                    gpui_kit::MouseButton::Right,
+                                    cx.listener(
+                                        |this, event: &gpui_kit::MouseDownEvent, window, cx| {
+                                            if this.draft_len == 0 {
+                                                return;
+                                            }
+                                            let items = this.send_and_remind_items(true, cx);
+                                            this.open_menu(items, event.position, window, cx);
+                                        },
+                                    ),
                                 ),
-                            ),
-                            &theme,
-                        )),
+                            )),
+                        )
+                        .child(
+                            crate::channel::composer_footer(&self.typing, Vec::new(), cx).px_0(),
+                        ),
                 ),
             })
-            .child(crate::channel::typing_line(&self.typing, cx))
             .children(overlay)
     }
 

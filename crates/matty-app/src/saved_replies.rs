@@ -512,7 +512,7 @@ pub fn composer_button(
                 .aria_label(t!("saved-replies"))
                 .child(
                     lucide(LucideIcon::MessageSquareText)
-                        .size(scaled(theme, metrics::ICON))
+                        .size(scaled(theme, metrics::ICON_SMALL))
                         .text_color(theme.colors.muted_foreground),
                 )
                 .on_click(move |event: &gpui_kit::ClickEvent, window, cx| {

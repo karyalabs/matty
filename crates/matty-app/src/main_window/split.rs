@@ -87,6 +87,11 @@ impl MainWindow {
             .filter(|_| !self.threads_open && !self.drafts_open && self.login.is_none())
     }
 
+    /// Whether the messaging help is open.
+    pub(crate) fn messaging_help_open_for_tests(&self, cx: &gpui_kit::App) -> bool {
+        self.messaging_help.read(cx).handle().is_open()
+    }
+
     /// Whether the second pane shows and has focus.
     pub(super) fn second_focused(&self) -> bool {
         self.shown_split().is_some() && self.split.focused == Pane::Second

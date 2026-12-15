@@ -31,7 +31,7 @@ help-messaging =
     What you type is kept as a draft when you leave the channel; Drafts lists them all. The clock beside Send schedules a message for later.
 
 help-formatting =
-    Matty uses Markdown, as Mattermost does. Turn on the formatting row with { $bar } for buttons that write it for you.
+    Matty uses Markdown, as Mattermost does. The formatting bar under the message box writes it for you; Aa beside Send, or { $bar }, hides or shows it.
 
     | You type | You get |
     | --- | --- |

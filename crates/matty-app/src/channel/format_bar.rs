@@ -1,18 +1,20 @@
-//! The formatting toolbar (#219): strikethrough, link, quote, lists and
-//! headings in a row above the composer, shown with the toolbar's
-//! "Formatting" toggle and kept as a setting. Every button runs the same
+//! The formatting bar's Markdown (#219): bold, italic, strikethrough,
+//! headings, links, code, quotes, lists, tables and dates, as the
+//! composer's buttons and shortcuts write them. Every button runs the same
 //! code as its shortcut, so a second press takes the format off again.
 //! Preview (Cmd/Ctrl+Alt+P) shows the message as it will post.
 
 use std::ops::Range;
+use std::rc::Rc;
 
 use gpui_icons::{LucideIcon, lucide};
 use gpui_kit::{
     App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
     ParentElement as _, RenderOnce, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Window, div, prelude::FluentBuilder as _,
+    Window, div,
 };
 
+use super::composer_box::Tool;
 use super::unwrap_selection;
 use crate::settings::SettingsStore;
 use crate::style::{self, metrics, scaled};
@@ -2004,7 +2006,7 @@ impl RenderOnce for DateButton {
                 .accessibility_label(label.clone())
                 .child(
                     lucide(LucideIcon::CalendarDays)
-                        .size(scaled(&theme, metrics::ICON))
+                        .size(scaled(&theme, metrics::ICON_SMALL))
                         .text_color(theme.colors.muted_foreground),
                 ),
             false,
@@ -2054,45 +2056,6 @@ impl RenderOnce for DateButton {
     }
 }
 
-/// The same buttons move into the expanded formatting row in a small pane.
-fn basic_formats(composer: &Entity<ComposerState>, theme: &UiTheme) -> impl IntoElement + use<> {
-    let mut row = div().flex().gap(theme.space(1.));
-    for (id, label, action, icon, mark) in [
-        (
-            "composer.bold",
-            t!("chan-bold"),
-            "Bold", // i18n-ignore: keymap action name
-            LucideIcon::LetterB,
-            "**",
-        ),
-        (
-            "composer.italic",
-            t!("chan-italic"),
-            "Italic", // i18n-ignore: keymap action name
-            LucideIcon::Italic,
-            "_",
-        ),
-        (
-            "composer.code",
-            t!("chan-code"),
-            "Inline code", // i18n-ignore: keymap action name
-            LucideIcon::Code,
-            "`",
-        ),
-    ] {
-        row = row.child(format_button(
-            id,
-            label,
-            action,
-            icon,
-            composer,
-            move |state, window, cx| toggle_format(state, mark, mark, window, cx),
-            theme,
-        ));
-    }
-    row
-}
-
 pub(crate) fn tool(
     id: &'static str,
     label: SharedString,
@@ -2105,144 +2068,23 @@ pub(crate) fn tool(
         .aria_label(label)
         .child(
             lucide(glyph)
-                .size(scaled(theme, metrics::ICON))
+                .size(scaled(theme, metrics::ICON_SMALL))
                 .text_color(theme.colors.muted_foreground),
         )
 }
 
-/// Keep the same retained input and send gesture when a pane folds.
-/// Secondary tools open above it so the typing position stays put.
-pub(crate) fn compact_editor(
-    editor: crate::ui::composer::Composer,
-    tools: Option<gpui_kit::Div>,
-    toggle: impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut App) + 'static,
-    emoji: Option<impl IntoElement>,
-    send: impl IntoElement,
-    theme: &UiTheme,
-) -> gpui_kit::Div {
-    let open = tools.is_some();
-    let label = t!("chan-more-actions");
-    let button = tool(
-        "composer.more",
-        label.clone(),
-        if open {
-            LucideIcon::X
-        } else {
-            LucideIcon::Plus
-        },
-        theme,
-    )
-    .size(ButtonSize::Icon)
-    .rounded_full()
-    .on_click(toggle);
-    div()
-        .flex()
-        .flex_col()
-        .gap(theme.space(1.))
-        .children(tools.map(|row| row.flex_none().w_full()))
-        .child(
-            div()
-                .flex()
-                .items_end()
-                .gap(theme.space(1.))
-                .child(style::tipped("composer.more.tip", label, button))
-                .child(div().min_w_0().flex_1().child(editor))
-                .children(emoji.map(|item| div().pb(theme.space(1.)).child(item)))
-                .child(send),
-        )
-}
+/// A format a button applies to the composer.
+type Edit = Rc<dyn Fn(&mut ComposerState, &mut Window, &mut Context<ComposerState>)>;
 
-/// Shared by the channel and reply composers. Keep the shortcut labels
-/// and the active states identical even when the formats move.
-pub(crate) fn toolbar(
-    compact: bool,
-    preview: bool,
-    attach: impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut App) + 'static,
-    cx: &App,
-) -> gpui_kit::Div {
-    let theme = UiTheme::read(cx);
-    let open = SettingsStore::global(cx).read(cx).get().format_bar;
-    let label = if open {
-        t!("chan-hide-formatting")
-    } else {
-        t!("chan-show-formatting")
-    };
-    let variant = |on| {
-        if on {
-            ButtonVariant::Secondary
-        } else {
-            ButtonVariant::Ghost
-        }
-    };
-    div()
-        .flex()
-        .flex_1()
-        .min_w_0()
-        .flex_wrap()
-        .items_center()
-        .gap(theme.space(1.))
-        .when(!crate::priority::Features::read(cx).no_attachments, |row| {
-            row.child(style::tipped(
-                "composer.attach.tip",
-                crate::actions::tooltip_text(&t!("chan-attach"), "Upload files"), // i18n-ignore: keymap action name
-                tool(
-                    "composer.attach",
-                    t!("chan-attach"),
-                    if compact {
-                        LucideIcon::Paperclip
-                    } else {
-                        LucideIcon::Plus
-                    },
-                    theme,
-                )
-                .on_click(attach),
-            ))
-        })
-        .child(style::tipped(
-            "composer.formatting.tip",
-            crate::actions::tooltip_text(&label, "Formatting bar"), // i18n-ignore: keymap action name
-            tool("composer.formatting", label, LucideIcon::Type, theme)
-                .variant(variant(open))
-                .on_click(|_, _, cx| toggle_format_bar(cx)),
-        ))
-        .child(style::tipped(
-            "composer.preview.tip",
-            crate::actions::tooltip_text(&t!("chan-preview"), "Preview message"),
-            tool(
-                "composer.preview",
-                t!("chan-preview"),
-                LucideIcon::Eye,
-                theme,
-            )
-            .variant(variant(preview))
-            .on_click(|_, window, cx| {
-                window.dispatch_action(Box::new(crate::actions::TogglePreview), cx)
-            }),
-        ))
-}
-
-/// The formatting controls above `composer`, when
-/// the user turned it on: the channel's and the thread's composers share
-/// it (#683).
-pub(crate) fn format_row(
+/// The formatting bar's own controls on `composer`, in Mattermost's order
+/// (bold, italic, strikethrough, heading; link, code, quote; lists), then
+/// what Matty adds. The bar folds the highest ranks into "More formatting"
+/// first, keeping bold and italic longest, as the web app does. The
+/// channel's, the thread's and the edit composers share them (#683).
+pub(crate) fn format_tools(
     composer: &Entity<ComposerState>,
     heading: &Entity<MenuState>,
-    cx: &App,
-) -> Option<impl IntoElement + use<>> {
-    if !SettingsStore::global(cx).read(cx).get().format_bar {
-        return None;
-    }
-    // In a table, Table tidies it instead, and says so.
-    let in_table = {
-        let composer = composer.read(cx);
-        tidy_table(&composer.value(cx), composer.selection(cx).end).is_some()
-    };
-    // In a numbered list whose numbers are out of step.
-    let unnumbered = {
-        let composer = composer.read(cx);
-        renumber_list(&composer.value(cx), composer.selection(cx).end).is_some()
-    };
-    let theme = UiTheme::read(cx).clone();
+) -> Vec<Tool> {
     let inline = |before: &'static str, after: &'static str| {
         move |composer: &mut ComposerState, window: &mut Window, cx: &mut Context<_>| {
             toggle_format(composer, before, after, window, cx)
@@ -2253,41 +2095,53 @@ pub(crate) fn format_row(
             toggle_lines(composer, format, window, cx)
         }
     };
-    Some(
-        div()
-            .flex()
-            .flex_wrap()
-            .child(basic_formats(composer, &theme))
-            .items_center()
-            .gap(theme.space(0.5))
-            .pb(theme.space(1.))
-            .child(format_button(
-                "composer.format.strike",
-                t!("format-strikethrough"),
-                "Strikethrough", // i18n-ignore: a keymap row label
-                LucideIcon::Strikethrough,
-                composer,
-                inline("~~", "~~"),
-                &theme,
-            ))
-            .child(format_button(
-                "composer.format.link",
-                t!("format-link"),
-                "Link", // i18n-ignore: a keymap row label
-                LucideIcon::Link,
-                composer,
-                inline("[", "](url)"),
-                &theme,
-            ))
-            .child({
-                let button_theme = theme.clone();
+    // In a table, Table tidies it instead, and says so.
+    let in_table = |composer: &Entity<ComposerState>, cx: &App| {
+        let composer = composer.read(cx);
+        tidy_table(&composer.value(cx), composer.selection(cx).end).is_some()
+    };
+    // In a numbered list whose numbers are out of step.
+    let unnumbered = |composer: &Entity<ComposerState>, cx: &App| {
+        let composer = composer.read(cx);
+        renumber_list(&composer.value(cx), composer.selection(cx).end).is_some()
+    };
+    let button = |group: u8,
+                  rank: u8,
+                  id: &'static str,
+                  label: fn() -> SharedString,
+                  binding: &'static str,
+                  glyph: LucideIcon,
+                  run: Edit| {
+        let composer = composer.clone();
+        Tool::new(group, rank, move |_, cx| {
+            let run = run.clone();
+            Some(
+                format_button(
+                    id,
+                    label(),
+                    binding,
+                    glyph,
+                    &composer,
+                    move |composer, window, cx| run(composer, window, cx),
+                    UiTheme::read(cx),
+                )
+                .into_any_element(),
+            )
+        })
+    };
+    let heading_tool = {
+        let heading = heading.clone();
+        Tool::new(0, 5, move |_, cx| {
+            let theme = UiTheme::read(cx).clone();
+            let button_theme = theme.clone();
+            Some(
                 style::tipped(
                     "composer.format.style.tip",
                     t!("format-text-style"),
-                    Menu::new(heading, t!("format-text-style"))
+                    Menu::new(&heading, t!("format-text-style"))
                         .trigger(
                             lucide(LucideIcon::LetterH)
-                                .size(scaled(&theme, metrics::ICON))
+                                .size(scaled(&theme, metrics::ICON_SMALL))
                                 .text_color(theme.colors.muted_foreground),
                         )
                         .trigger_style_with(move |button| {
@@ -2300,118 +2154,198 @@ pub(crate) fn format_row(
                             )
                         }),
                 )
+                .into_any_element(),
+            )
+        })
+    };
+    let table = {
+        let composer = composer.clone();
+        Tool::new(3, 16, move |_, cx| {
+            let label = if in_table(&composer, cx) {
+                t!("format-tidy-table")
+            } else {
+                t!("format-table")
+            };
+            Some(
+                format_button(
+                    "composer.format.table",
+                    label,
+                    "",
+                    LucideIcon::Table,
+                    &composer,
+                    insert_table,
+                    UiTheme::read(cx),
+                )
+                .into_any_element(),
+            )
+        })
+    };
+    let table_edit =
+        |rank: u8,
+         id: &'static str,
+         label: fn() -> SharedString,
+         glyph: LucideIcon,
+         run: fn(&mut ComposerState, &mut Window, &mut Context<ComposerState>)| {
+            let composer = composer.clone();
+            Tool::new(3, rank, move |_, cx| {
+                in_table(&composer, cx).then(|| {
+                    format_button(id, label(), "", glyph, &composer, run, UiTheme::read(cx))
+                        .into_any_element()
+                })
             })
-            .child(format_button(
-                "composer.format.code-block",
-                t!("format-code-block"),
-                "Code block", // i18n-ignore: a keymap row label
-                LucideIcon::SquareCode,
-                composer,
-                inline(FENCE_OPEN, FENCE_CLOSE),
-                &theme,
-            ))
-            .child(format_button(
-                "composer.format.quote",
-                t!("format-quote"),
-                "Quote", // i18n-ignore: a keymap row label
-                LucideIcon::TextQuote,
-                composer,
-                lines(LineFormat::Quote),
-                &theme,
-            ))
-            .child(format_button(
-                "composer.format.bullets",
-                t!("format-bullets"),
-                "Bulleted list", // i18n-ignore: a keymap row label
-                LucideIcon::List,
-                composer,
-                lines(LineFormat::Bullets),
-                &theme,
-            ))
-            .child(format_button(
-                "composer.format.numbers",
-                t!("format-numbers"),
-                "Numbered list", // i18n-ignore: a keymap row label
-                LucideIcon::ListOrdered,
-                composer,
-                lines(LineFormat::Numbers),
-                &theme,
-            ))
-            .when(unnumbered, |row| {
-                row.child(format_button(
+        };
+    let renumber = {
+        let composer = composer.clone();
+        Tool::new(2, 13, move |_, cx| {
+            unnumbered(&composer, cx).then(|| {
+                format_button(
                     "composer.format.renumber",
                     t!("format-renumber"),
                     "",
                     LucideIcon::ListRestart,
-                    composer,
+                    &composer,
                     renumber_composer_list,
-                    &theme,
-                ))
+                    UiTheme::read(cx),
+                )
+                .into_any_element()
             })
-            .child(format_button(
-                "composer.format.table",
-                if in_table {
-                    t!("format-tidy-table")
-                } else {
-                    t!("format-table")
-                },
-                "",
-                LucideIcon::Table,
-                composer,
-                insert_table,
-                &theme,
-            ))
-            .when(in_table, |row| {
-                row.child(format_button(
-                    "composer.format.table-row",
-                    t!("format-table-row"),
-                    "",
-                    LucideIcon::BetweenHorizontalEnd,
-                    composer,
-                    add_table_row,
-                    &theme,
-                ))
-                .child(format_button(
-                    "composer.format.table-column",
-                    t!("format-table-column-add"),
-                    "",
-                    LucideIcon::BetweenVerticalEnd,
-                    composer,
-                    add_table_column,
-                    &theme,
-                ))
-                .child(format_button(
-                    "composer.format.table-row-remove",
-                    t!("format-table-row-remove"),
-                    "",
-                    LucideIcon::ListMinus,
-                    composer,
-                    remove_table_row,
-                    &theme,
-                ))
-                .child(format_button(
-                    "composer.format.table-column-remove",
-                    t!("format-table-column-remove"),
-                    "",
-                    LucideIcon::SquareMinus,
-                    composer,
-                    remove_table_column,
-                    &theme,
-                ))
-            })
-            .child(format_button(
-                "composer.format.tasks",
-                t!("format-tasks"),
-                "", // No shortcut: the tooltip is the name alone.
-                LucideIcon::ListChecks,
-                composer,
-                lines(LineFormat::Tasks),
-                &theme,
-            ))
-            .child(DateButton {
-                composer: composer.clone(),
-            }),
-    )
+        })
+    };
+    let date = {
+        let composer = composer.clone();
+        Tool::new(3, 19, move |_, _| {
+            Some(
+                DateButton {
+                    composer: composer.clone(),
+                }
+                .into_any_element(),
+            )
+        })
+    };
+    vec![
+        button(
+            0,
+            0,
+            "composer.bold",
+            || t!("chan-bold"),
+            "Bold", // i18n-ignore: keymap action name
+            LucideIcon::LetterB,
+            Rc::new(inline("**", "**")),
+        ),
+        button(
+            0,
+            1,
+            "composer.italic",
+            || t!("chan-italic"),
+            "Italic", // i18n-ignore: keymap action name
+            LucideIcon::Italic,
+            Rc::new(inline("_", "_")),
+        ),
+        button(
+            0,
+            4,
+            "composer.format.strike",
+            || t!("format-strikethrough"),
+            "Strikethrough", // i18n-ignore: a keymap row label
+            LucideIcon::Strikethrough,
+            Rc::new(inline("~~", "~~")),
+        ),
+        heading_tool,
+        button(
+            1,
+            6,
+            "composer.format.link",
+            || t!("format-link"),
+            "Link", // i18n-ignore: a keymap row label
+            LucideIcon::Link,
+            Rc::new(inline("[", "](url)")),
+        ),
+        button(
+            1,
+            7,
+            "composer.code",
+            || t!("chan-code"),
+            "Inline code", // i18n-ignore: keymap action name
+            LucideIcon::Code,
+            Rc::new(inline("`", "`")),
+        ),
+        button(
+            1,
+            12,
+            "composer.format.code-block",
+            || t!("format-code-block"),
+            "Code block", // i18n-ignore: a keymap row label
+            LucideIcon::SquareCode,
+            Rc::new(inline(FENCE_OPEN, FENCE_CLOSE)),
+        ),
+        button(
+            1,
+            8,
+            "composer.format.quote",
+            || t!("format-quote"),
+            "Quote", // i18n-ignore: a keymap row label
+            LucideIcon::TextQuote,
+            Rc::new(lines(LineFormat::Quote)),
+        ),
+        button(
+            2,
+            9,
+            "composer.format.bullets",
+            || t!("format-bullets"),
+            "Bulleted list", // i18n-ignore: a keymap row label
+            LucideIcon::List,
+            Rc::new(lines(LineFormat::Bullets)),
+        ),
+        button(
+            2,
+            10,
+            "composer.format.numbers",
+            || t!("format-numbers"),
+            "Numbered list", // i18n-ignore: a keymap row label
+            LucideIcon::ListOrdered,
+            Rc::new(lines(LineFormat::Numbers)),
+        ),
+        renumber,
+        button(
+            2,
+            13,
+            "composer.format.tasks",
+            || t!("format-tasks"),
+            "", // No shortcut: the tooltip is the name alone.
+            LucideIcon::ListChecks,
+            Rc::new(lines(LineFormat::Tasks)),
+        ),
+        table,
+        table_edit(
+            17,
+            "composer.format.table-row",
+            || t!("format-table-row"),
+            LucideIcon::BetweenHorizontalEnd,
+            add_table_row,
+        ),
+        table_edit(
+            18,
+            "composer.format.table-column",
+            || t!("format-table-column-add"),
+            LucideIcon::BetweenVerticalEnd,
+            add_table_column,
+        ),
+        table_edit(
+            18,
+            "composer.format.table-row-remove",
+            || t!("format-table-row-remove"),
+            LucideIcon::ListMinus,
+            remove_table_row,
+        ),
+        table_edit(
+            18,
+            "composer.format.table-column-remove",
+            || t!("format-table-column-remove"),
+            LucideIcon::SquareMinus,
+            remove_table_column,
+        ),
+        date,
+    ]
 }
 
 /// The message as it will post (#219), above a composer while its preview
@@ -2476,13 +2410,6 @@ pub(crate) fn preview_box(
                 )),
         )
     }
-}
-
-/// Shows or hides the formatting row, for every composer.
-pub(crate) fn toggle_format_bar(cx: &mut App) {
-    SettingsStore::global(cx).update(cx, |store, cx| {
-        store.update(cx, |settings| settings.format_bar = !settings.format_bar)
-    });
 }
 
 #[cfg(test)]

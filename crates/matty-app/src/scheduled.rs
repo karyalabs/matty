@@ -313,7 +313,7 @@ pub fn composer_button(
                 .disabled(!enabled)
                 .child(
                     lucide(LucideIcon::CalendarClock)
-                        .size(scaled(theme, metrics::ICON))
+                        .size(scaled(theme, metrics::ICON_SMALL))
                         .text_color(theme.colors.muted_foreground),
                 )
                 .on_click(move |event: &gpui_kit::ClickEvent, window, cx| {

@@ -207,7 +207,6 @@ chan-add-reaction-menu = Add reaction…
 chan-add-reaction = Add reaction
 chan-more-actions = More actions
 chan-actions = Channel actions
-chan-writing-tools = More writing tools
 chan-message-actions = Message actions
 
 ## Threads under a post
@@ -356,8 +355,9 @@ chan-leave = Leave
 
 ## The composer
 
-chan-placeholder-direct = Message { $name }
-chan-placeholder-channel = Message #{ $name }
+# The composer's placeholder: the channel's name, or the person's in a
+# direct message, as Mattermost's "Write to Town Square".
+chan-placeholder = Write to { $name }
 chan-placeholder-none = Write a message…
 chan-emoji = Emoji
 chan-attach = Attach files
@@ -369,6 +369,8 @@ chan-hide-formatting = Hide formatting
 chan-preview = Preview
 chan-mention = Mention someone
 chan-send = Send
+# Under the composer, at its right end: opens the messaging help.
+chan-help = Help
 chan-drop = Files go into the message you are writing.
 chan-typing-one = { $name } is typing…
 chan-typing-two = { $first } and { $second } are typing…

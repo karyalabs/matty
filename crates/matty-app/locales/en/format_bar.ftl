@@ -1,9 +1,9 @@
-## Formatting row and preview (channel/format_bar.rs)
+## Formatting bar and preview (channel/format_bar.rs, channel/composer_box.rs)
 
 format-strikethrough = Strikethrough
 format-link = Link
 format-code-block = Code block
-# The formatting row's menu of normal text and headings, and its items.
+# The formatting bar's menu of normal text and headings, and its items.
 format-text-style = Text style
 format-normal-text = Normal text
 format-heading-level = Heading { $level }
@@ -25,3 +25,5 @@ format-table-column-remove = Remove this column
 # The header cells of an inserted table, to type over.
 format-table-column = Column
 format-preview = Preview
+# The formatting bar's last button when it runs short of room: the rest.
+format-more = More formatting options

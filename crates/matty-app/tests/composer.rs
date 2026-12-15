@@ -1,0 +1,348 @@
+//! The message box laid out as Mattermost's (#219), used the way people use
+//! it: the formatting bar under the text, Aa and its keys to hide it, the
+//! bar folding what does not fit into "More formatting options" in the
+//! frame the box narrows, the reply box alike, and Help under both.
+#![allow(clippy::unwrap_used)]
+
+use std::time::Duration;
+
+use gpui_kit::test::ElementSnapshot;
+use gpui_kit::{
+    AnyView, Bounds, IntoElement, Modifiers, MouseButton, Pixels, Point, Render, TestAppContext,
+    VisualTestContext, px, size,
+};
+use matty_app::actions::Platform;
+
+struct Root(AnyView);
+
+impl Render for Root {
+    fn render(
+        &mut self,
+        _: &mut gpui_kit::Window,
+        _: &mut gpui_kit::Context<Self>,
+    ) -> impl IntoElement {
+        self.0.clone()
+    }
+}
+
+fn open(cx: &mut TestAppContext, width: f32) -> VisualTestContext {
+    open_main(cx, width).1
+}
+
+fn open_main(cx: &mut TestAppContext, width: f32) -> (AnyView, VisualTestContext) {
+    matty_app::preview::set("1".into());
+    cx.update(matty_app::test_support::init);
+    let mut main = None;
+    let window = cx.add_window(|window, cx| {
+        let view = matty_app::test_support::main_window(window, cx);
+        main = Some(view.clone());
+        Root(view)
+    });
+    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    cx.update(|window, _| window.activate_window());
+    cx.simulate_resize(size(px(width), px(800.)));
+    settle(&mut cx);
+    (main.unwrap(), cx)
+}
+
+/// Lets timers and animations run out, then draws.
+fn settle(cx: &mut VisualTestContext) {
+    for _ in 0..3 {
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.executor().advance_clock(Duration::from_millis(400));
+    }
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+}
+
+fn all(cx: &mut VisualTestContext, label: &str) -> Vec<ElementSnapshot> {
+    use gpui_kit::test::TestQueryExt as _;
+    cx.update(|window, _| {
+        window
+            .elements()
+            .into_iter()
+            .filter(|element| element.label() == Some(label))
+            .collect()
+    })
+}
+
+fn find(cx: &mut VisualTestContext, label: &str) -> Option<ElementSnapshot> {
+    all(cx, label).into_iter().next()
+}
+
+fn bounds(cx: &mut VisualTestContext, label: &str) -> Bounds<Pixels> {
+    find(cx, label)
+        .unwrap_or_else(|| panic!("nothing is labelled {label:?}"))
+        .bounds()
+}
+
+fn click_at(cx: &mut VisualTestContext, at: Point<Pixels>) {
+    cx.simulate_mouse_move(at, None, Modifiers::none());
+    cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+    settle(cx);
+}
+
+fn click(cx: &mut VisualTestContext, label: &str) {
+    let at = bounds(cx, label).center();
+    click_at(cx, at);
+}
+
+fn message(cx: &mut VisualTestContext) -> String {
+    find(cx, "Message")
+        .and_then(|composer| composer.value().map(|value| value.to_string()))
+        .unwrap_or_default()
+}
+
+fn in_text_field(cx: &mut VisualTestContext) -> bool {
+    cx.update(|window, _| {
+        window
+            .context_stack()
+            .iter()
+            .any(|context| context.contains("Input"))
+    })
+}
+
+/// Cmd on macOS, Ctrl elsewhere.
+fn primary(key: &str) -> String {
+    match Platform::current() {
+        Platform::MacOs => format!("cmd-{key}"),
+        Platform::Other => format!("ctrl-{key}"),
+    }
+}
+
+/// The channel's message box.
+fn composer_box(cx: &mut VisualTestContext) -> Bounds<Pixels> {
+    cx.debug_bounds("composer.box").expect("the message box")
+}
+
+/// Whether the channel's box draws its focus ring.
+fn ringed(cx: &mut VisualTestContext) -> bool {
+    cx.debug_bounds("composer.box.focused").is_some()
+}
+
+#[gpui_kit::test]
+fn the_formatting_bar_sits_under_the_text_and_aa_or_its_keys_hide_it(cx: &mut TestAppContext) {
+    let mut cx = open(cx, 1400.);
+    click(&mut cx, "Message");
+    let text = bounds(&mut cx, "Message");
+    let bold = bounds(&mut cx, "Bold");
+    assert!(
+        bold.top() >= text.bottom() - px(1.),
+        "the bar is under the text: {bold:?} under {text:?}"
+    );
+    let send = bounds(&mut cx, "Send");
+    assert!(
+        send.top() >= text.bottom() - px(1.),
+        "Send ends the bar's row"
+    );
+    let aa = bounds(&mut cx, "Hide formatting");
+    let paperclip = bounds(&mut cx, "Attach files");
+    assert!(
+        aa.right() <= paperclip.left() && paperclip.right() <= send.left(),
+        "Aa, then the paperclip, then Send, at the right end"
+    );
+    assert!(
+        find(&mut cx, "More formatting options").is_none(),
+        "a wide box folds nothing"
+    );
+
+    cx.simulate_keystrokes(&primary("alt-t"));
+    settle(&mut cx);
+    assert!(find(&mut cx, "Bold").is_none(), "the key hid the bar");
+    assert!(in_text_field(&mut cx), "with the caret still in the text");
+    let text = bounds(&mut cx, "Message");
+    let send = bounds(&mut cx, "Send");
+    assert!(
+        send.top() < text.bottom() && send.bottom() > text.top() && send.left() >= text.right(),
+        "the text shares its row with Send: {send:?} beside {text:?}"
+    );
+
+    // Two short lines still share the row: the box grows up, Send stays
+    // at its foot on the right.
+    let one = composer_box(&mut cx);
+    cx.simulate_input("first line");
+    cx.simulate_keystrokes("shift-enter");
+    cx.simulate_input("second");
+    settle(&mut cx);
+    let text = bounds(&mut cx, "Message");
+    let send = bounds(&mut cx, "Send");
+    assert!(
+        send.left() >= text.right() && send.bottom() <= text.bottom() + px(8.),
+        "two short lines keep Send beside them: {send:?} beside {text:?}"
+    );
+    assert_eq!(message(&mut cx), "first line\nsecond");
+    let two = composer_box(&mut cx);
+    assert!(
+        two.size.height > one.size.height + px(10.),
+        "the box grew a line: {two:?} from {one:?}"
+    );
+    cx.simulate_keystrokes(&primary("a"));
+    cx.simulate_keystrokes("backspace");
+    settle(&mut cx);
+
+    // A line too long for the room left of the buttons takes the row.
+    cx.simulate_input(&"a long line of text ".repeat(12));
+    settle(&mut cx);
+    let text = bounds(&mut cx, "Message");
+    let send = bounds(&mut cx, "Send");
+    assert!(send.top() >= text.bottom() - px(1.), "Send moved under it");
+
+    // Back to a short line, the text shares the row again.
+    cx.simulate_keystrokes(&primary("a"));
+    cx.simulate_input("short");
+    settle(&mut cx);
+    let text = bounds(&mut cx, "Message");
+    let send = bounds(&mut cx, "Send");
+    assert!(send.left() >= text.right(), "Send is beside the text again");
+
+    click(&mut cx, "Show formatting");
+    assert!(find(&mut cx, "Bold").is_some(), "Aa shows the bar again");
+}
+
+/// Aa slides the box: the box keeps its foot, so its top, and the text
+/// with it, travel down the whole way instead of jumping.
+#[gpui_kit::test]
+fn hiding_the_bar_slides_the_text_down_with_the_box(cx: &mut TestAppContext) {
+    let mut cx = open(cx, 1400.);
+    click(&mut cx, "Message");
+    let top = |cx: &mut VisualTestContext| {
+        let frame = composer_box(cx).top();
+        let text = bounds(cx, "Message").top();
+        (frame, text - frame)
+    };
+    let (from, inset) = top(&mut cx);
+    cx.simulate_keystrokes(&primary("alt-t"));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    let (start, _) = top(&mut cx);
+    cx.executor().advance_clock(Duration::from_millis(60));
+    cx.run_until_parked();
+    // The next animation frame, which a test window has no loop for.
+    cx.update(|window, cx| {
+        window.refresh();
+        window.draw(cx).clear(cx)
+    });
+    let (between, text) = top(&mut cx);
+    settle(&mut cx);
+    let (to, _) = top(&mut cx);
+    assert!(to > from, "the box ends lower: {from:?} to {to:?}");
+    assert!(
+        (start - from).abs() < px(2.),
+        "the first frame keeps the box where it was: {start:?}, not {from:?}"
+    );
+    assert!(
+        between > from && between < to,
+        "partway, the box is on its way: {between:?} between {from:?} and {to:?}"
+    );
+    assert_eq!(text, inset, "the text travels with the box's top");
+}
+
+#[gpui_kit::test]
+fn a_narrow_box_folds_formatting_in_the_frame_it_narrows(cx: &mut TestAppContext) {
+    let mut cx = open(cx, 1400.);
+    assert!(find(&mut cx, "More formatting options").is_none());
+
+    cx.simulate_resize(size(px(760.), px(800.)));
+    // One frame: the bar already fits the new width.
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    let more = bounds(&mut cx, "More formatting options");
+    let aa = bounds(&mut cx, "Hide formatting");
+    assert!(more.right() <= aa.left(), "nothing runs under Aa");
+    assert!(find(&mut cx, "Bold").is_some(), "Bold folds last");
+    assert!(find(&mut cx, "Numbered list").is_none());
+
+    click(&mut cx, "Message");
+    click(&mut cx, "More formatting options");
+    click(&mut cx, "Numbered list");
+    assert_eq!(message(&mut cx), "1. ");
+    assert!(in_text_field(&mut cx), "the caret went back to the text");
+}
+
+/// A press on Bold leaves the box's ring on: focus never leaves it, so
+/// nothing flashes before the text takes focus back.
+#[gpui_kit::test]
+fn pressing_a_format_button_keeps_the_ring(cx: &mut TestAppContext) {
+    let mut cx = open(cx, 1400.);
+    assert!(!ringed(&mut cx));
+    click(&mut cx, "Message");
+    assert!(ringed(&mut cx));
+
+    let at = bounds(&mut cx, "Bold").center();
+    cx.simulate_mouse_move(at, None, Modifiers::none());
+    cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(ringed(&mut cx), "the press keeps the ring");
+    cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+    settle(&mut cx);
+    assert!(ringed(&mut cx));
+    assert!(in_text_field(&mut cx));
+    assert_eq!(message(&mut cx), "****");
+}
+
+#[gpui_kit::test]
+fn the_reply_box_has_the_bar_and_help_opens_the_messaging_help(cx: &mut TestAppContext) {
+    let (main, mut cx) = open_main(cx, 1400.);
+    click(&mut cx, "Message");
+    // Shift+Up in an empty composer replies to the newest message.
+    cx.simulate_keystrokes("shift-up");
+    settle(&mut cx);
+    assert_eq!(
+        all(&mut cx, "Hide formatting").len(),
+        2,
+        "both boxes have Aa"
+    );
+    assert_eq!(
+        all(&mut cx, "Messaging help").len(),
+        2,
+        "and Help under them"
+    );
+
+    // The thread pane is narrower: its bar folds, its buttons stay.
+    let reply_more = all(&mut cx, "More formatting options");
+    assert!(!reply_more.is_empty());
+
+    let help = all(&mut cx, "Messaging help")
+        .into_iter()
+        .map(|help| help.bounds().center())
+        .max_by(|a, b| f32::from(a.x).total_cmp(&f32::from(b.x)))
+        .unwrap();
+    click_at(&mut cx, help);
+    assert!(cx.update(|_, cx| matty_app::test_support::messaging_help_open(&main, cx)));
+}
+
+/// The narrow reply box keeps short lines beside its buttons too, a blank
+/// first line included; only its placeholder, too long to fit beside them,
+/// takes a row of its own.
+#[gpui_kit::test]
+fn short_lines_in_the_narrow_reply_box_stay_beside_its_buttons(cx: &mut TestAppContext) {
+    let mut cx = open(cx, 1400.);
+    click(&mut cx, "Message");
+    cx.simulate_keystrokes("shift-up");
+    settle(&mut cx);
+    cx.simulate_keystrokes(&primary("alt-t"));
+    settle(&mut cx);
+    let reply = |cx: &mut VisualTestContext| {
+        let text = all(cx, "Message")
+            .into_iter()
+            .map(|element| element.bounds())
+            .max_by(|a, b| f32::from(a.left()).total_cmp(&f32::from(b.left())))
+            .unwrap();
+        (text, bounds(cx, "Reply"))
+    };
+    let (text, send) = reply(&mut cx);
+    assert!(
+        send.top() >= text.bottom() - px(1.),
+        "the placeholder takes the row"
+    );
+
+    cx.simulate_keystrokes("shift-enter");
+    cx.simulate_input("second line");
+    settle(&mut cx);
+    let (text, send) = reply(&mut cx);
+    assert!(
+        send.left() >= text.right() && send.top() < text.bottom(),
+        "the lines stay beside the buttons: {send:?} beside {text:?}"
+    );
+}

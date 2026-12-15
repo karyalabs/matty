@@ -2,6 +2,7 @@
 //! view draws a [`ChannelModel`] that sync will fill; until then it shows
 //! the empty state, or the preview fixtures with `MATTY_PREVIEW=1`.
 
+pub(crate) mod composer_box;
 mod find;
 pub(crate) mod format_bar;
 mod jump_date;
@@ -913,11 +914,15 @@ pub(crate) fn post_editor(
                 .flex()
                 .items_center()
                 .gap(theme.space(2.))
-                .child(div().flex_1().min_w_0().children(format_bar::format_row(
-                    composer,
-                    &editor.heading,
-                    cx,
-                )))
+                .child(div().flex_1().min_w_0().children(
+                    (!SettingsStore::global(cx).read(cx).get().hide_formatting).then(|| {
+                        composer_box::format_bar(
+                            "edit",
+                            format_bar::format_tools(composer, &editor.heading),
+                            cx,
+                        )
+                    }),
+                ))
                 .children(tools),
         )
         .child(
@@ -1299,15 +1304,11 @@ pub(crate) fn has_my_reaction(post: &Post, emoji: &str) -> bool {
         .any(|reaction| reaction.emoji == emoji && reaction.mine)
 }
 
-/// "Message #name", or "Message name" in a direct or group message.
+/// "Write to Town Square", or to the person in a direct message, as
+/// Mattermost's composer says.
 fn composer_placeholder(model: Option<&ChannelModel>) -> SharedString {
     match model {
-        Some(channel) => match channel.kind {
-            ChannelKind::Direct { .. } | ChannelKind::Group { .. } => {
-                t!("chan-placeholder-direct", name = channel.name.to_string())
-            }
-            _ => t!("chan-placeholder-channel", name = channel.name.to_string()),
-        },
+        Some(channel) => t!("chan-placeholder", name = channel.name.to_string()),
         None => t!("chan-placeholder-none"),
     }
 }
@@ -3405,7 +3406,6 @@ pub struct ChannelView {
     draft_words: usize,
     /// The message shows as it will post, above the composer (#219).
     previewing: bool,
-    more_tools: bool,
     bookmarks_open: bool,
     /// Which channel's draft the composer holds, and what was saved of it.
     draft: crate::composer_draft::ComposerDraft,
@@ -4210,7 +4210,6 @@ impl ChannelView {
             writing_since: None,
             draft_words: 0,
             previewing: false,
-            more_tools: false,
             bookmarks_open: false,
             draft: Default::default(),
             _draft_task: None,
@@ -4286,7 +4285,6 @@ impl ChannelView {
             self.jumped_from = None;
             self.shown_posts = false;
             self.bookmarks_open = false;
-            self.more_tools = false;
             self.remember_position(cx);
             self.restore_position = model
                 .as_ref()
@@ -11972,42 +11970,8 @@ impl ChannelView {
 
     fn composer(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
-        let tool = |id, label, glyph| format_bar::tool(id, label, glyph, &theme);
-        let compact = self.compact(&theme);
         let send_on = SettingsStore::global(cx).read(cx).get().send_on;
 
-        let max = self.max_post_size();
-        let over = self.draft_len > max;
-        // The counter appears in the last tenth and stays while over. A
-        // long draft shows its words and characters before that (#1781).
-        let near = over || self.draft_len + max / 10 >= max;
-        let counter = (near || self.draft_len >= LONG_DRAFT).then(|| {
-            div()
-                .type_style(style::META, &theme)
-                .text_color(if over {
-                    theme.colors.destructive
-                } else {
-                    theme.colors.muted_foreground
-                })
-                .child(if near {
-                    format!("{} / {}", self.draft_len, max).into()
-                } else {
-                    t!(
-                        "chan-draft-count",
-                        words = self.draft_words,
-                        characters = self.draft_len
-                    )
-                })
-        });
-        // Too long to send: offer it as a text file instead, as Discord
-        // and Slack do (#1491).
-        let as_file = (over && !crate::priority::Features::read(cx).no_attachments).then(|| {
-            Button::new("composer.send-as-file")
-                .variant(ButtonVariant::Link)
-                .size(ButtonSize::Sm)
-                .label(t!("chan-send-as-file"))
-                .on_click(cx.listener(|this, _, window, cx| this.draft_to_file(window, cx)))
-        });
         let emoji = crate::channel::composer_emoji(
             &self.picker,
             &self.gifs,
@@ -12088,7 +12052,7 @@ impl ChannelView {
                     }
                 }),
             )
-            .on_action(|_: &actions::ToggleFormatting, _, cx| format_bar::toggle_format_bar(cx))
+            .on_action(|_: &actions::ToggleFormatting, _, cx| composer_box::toggle_format_bar(cx))
             .flex_shrink_0()
             .px(scaled(&theme, metrics::GUTTER))
             .pt(theme.space(1.))
@@ -12103,11 +12067,6 @@ impl ChannelView {
             .children(self.burn_tag(cx))
             .children(link_preview)
             .children(tray)
-            .children(format_bar::format_row(
-                &self.composer,
-                &self.heading_menu,
-                cx,
-            ))
             .children(format_bar::preview_box(
                 "composer.preview",
                 self.composer_cap,
@@ -12128,20 +12087,12 @@ impl ChannelView {
                         .get(model.id.as_ref())
                         .and_then(|name| crate::sidebar::ColorTag::from_name(name))
                 });
-                let editor = Composer::new(&self.composer)
-                    .max_height(self.composer_cap)
-                    .rounded(theme.radius.lg);
                 let send = style::tipped(
                     "composer.send.tip",
                     actions::send_tooltip(&t!("chan-send"), send_on),
                     Button::new("composer.send")
                         .variant(ButtonVariant::Default)
-                        .size(if compact {
-                            ButtonSize::Icon
-                        } else {
-                            ButtonSize::IconSm
-                        })
-                        .when(compact, |b| b.rounded_full())
+                        .size(ButtonSize::IconSm)
                         .aria_label(t!("chan-send"))
                         .disabled(!self.can_send())
                         .on_click(cx.listener(|this, _, window, cx| {
@@ -12174,79 +12125,62 @@ impl ChannelView {
                         this.open_menu(items, event.position, window, cx);
                     }),
                 );
-                let tools = (!compact || self.more_tools).then(|| {
-                    let row = format_bar::toolbar(
-                        compact,
-                        self.previewing,
-                        cx.listener(|this, _, window, cx| this.choose_files(window, cx)),
-                        cx,
-                    );
-                    row.children(self.saved_replies_button(cx))
-                        .when(!compact, |row| {
-                            row.child(style::tipped(
-                                "composer.more.tip",
-                                t!("chan-writing-tools"),
-                                tool(
-                                    "composer.more",
-                                    t!("chan-writing-tools"),
-                                    LucideIcon::Ellipsis,
-                                )
-                                .variant(if self.more_tools {
-                                    ButtonVariant::Secondary
-                                } else {
-                                    ButtonVariant::Ghost
-                                })
-                                .on_click(cx.listener(
-                                    |this, _, _, cx| {
-                                        this.more_tools = !this.more_tools;
-                                        cx.notify();
-                                    },
-                                )),
-                            ))
-                        })
-                        .when(compact || self.more_tools, |row| {
-                            row.child(style::tipped(
+                // What Matty adds to the bar, after Mattermost's own
+                // formatting: priority and burn-on-read stay in sight
+                // longest, as the web app keeps its priority button.
+                let view = cx.entity().downgrade();
+                let extra = |rank: u8,
+                             build: fn(
+                    &Self,
+                    &mut Context<Self>,
+                ) -> Option<gpui_kit::AnyElement>| {
+                    let view = view.clone();
+                    composer_box::Tool::new(composer_box::EXTRAS, rank, move |_, cx| {
+                        view.upgrade()?.update(cx, |this, cx| build(this, cx))
+                    })
+                };
+                let mention = {
+                    let view = view.clone();
+                    composer_box::Tool::new(composer_box::EXTRAS, 15, move |_, cx| {
+                        let view = view.clone();
+                        Some(
+                            style::tipped(
                                 "composer.mention.tip",
                                 t!("chan-mention"),
-                                tool("composer.mention", t!("chan-mention"), LucideIcon::AtSign)
-                                    .on_click(cx.listener(|this, _, window, cx| {
+                                format_bar::tool(
+                                    "composer.mention",
+                                    t!("chan-mention"),
+                                    LucideIcon::AtSign,
+                                    UiTheme::read(cx),
+                                )
+                                .on_click(move |_, window, cx| {
+                                    view.update(cx, |this, cx| {
                                         this.composer.update(cx, |composer, cx| {
                                             composer.insert("@", window, cx);
                                             composer.focus(window, cx);
                                         })
-                                    })),
-                            ))
-                            .children(self.priority_button(cx))
-                            .children(self.burn_button(cx))
-                        })
-                });
-                let field = if compact {
-                    div()
-                        .flex()
-                        .flex_col()
-                        .children(as_file)
-                        .children(counter)
-                        .child(format_bar::compact_editor(
-                            editor,
-                            tools.map(|t| t.children(self.schedule_button(cx))),
-                            cx.listener(|this, _, _, cx| {
-                                this.more_tools = !this.more_tools;
-                                cx.notify();
-                            }),
-                            emoji,
-                            send,
-                            &theme,
-                        ))
-                        .into_any_element()
-                } else {
-                    editor
-                        .children(
-                            tools.map(|t| t.children(emoji).children(as_file).children(counter)),
+                                    })
+                                    .ok();
+                                }),
+                            )
+                            .into_any_element(),
                         )
-                        .children(self.schedule_button(cx))
-                        .child(send)
-                        .into_any_element()
+                    })
                 };
+                let field =
+                    composer_box::ComposerBox::new("composer", &self.composer, self.composer_cap)
+                        .tools(format_bar::format_tools(&self.composer, &self.heading_menu))
+                        .tools([
+                            extra(2, Self::priority_button),
+                            extra(3, Self::burn_button),
+                            composer_box::preview_tool(self.previewing),
+                            extra(14, Self::saved_replies_button),
+                            mention,
+                        ])
+                        .attach(cx.listener(|this, _, window, cx| this.choose_files(window, cx)))
+                        .trailing(emoji)
+                        .trailing(self.schedule_button(cx))
+                        .trailing(Some(send));
                 div()
                     .flex()
                     .gap(theme.space(1.5))
@@ -12262,6 +12196,51 @@ impl ChannelView {
                     })
                     .child(div().flex_1().min_w_0().child(field))
             })
+    }
+
+    /// The line under the composer: who is typing, the draft's length once
+    /// it runs long, and Help.
+    fn composer_footer(&self, channel: &ChannelModel, cx: &mut Context<Self>) -> gpui_kit::Div {
+        let theme = UiTheme::read(cx).clone();
+        let max = self.max_post_size();
+        let over = self.draft_len > max;
+        // The counter appears in the last tenth and stays while over. A
+        // long draft shows its words and characters before that (#1781).
+        let near = over || self.draft_len + max / 10 >= max;
+        let counter = (near || self.draft_len >= LONG_DRAFT).then(|| {
+            div()
+                .text_color(if over {
+                    theme.colors.destructive
+                } else {
+                    theme.colors.muted_foreground
+                })
+                .child(if near {
+                    format!("{} / {}", self.draft_len, max).into()
+                } else {
+                    t!(
+                        "chan-draft-count",
+                        words = self.draft_words,
+                        characters = self.draft_len
+                    )
+                })
+                .into_any_element()
+        });
+        // Too long to send: offer it as a text file instead, as Discord
+        // and Slack do (#1491).
+        let as_file = (over && !crate::priority::Features::read(cx).no_attachments).then(|| {
+            Button::new("composer.send-as-file")
+                .variant(ButtonVariant::Link)
+                .size(ButtonSize::Xs)
+                .label(t!("chan-send-as-file"))
+                .on_click(cx.listener(|this, _, window, cx| this.draft_to_file(window, cx)))
+                .into_any_element()
+        });
+        composer_footer(
+            &channel.typing,
+            counter.into_iter().chain(as_file).collect(),
+            cx,
+        )
+        .px(scaled(&theme, metrics::GUTTER))
     }
 
     /// Skeleton rows shaped like grouped posts, in place of a spinner.
@@ -12541,6 +12520,7 @@ impl Render for ChannelView {
                     || channel.rights.no_shared_team
                 {
                     view.child(Self::archived_note(&channel, cx))
+                        .child(Self::typing_line(&channel, cx))
                 } else {
                     let schedule = (!self.burn
                         && self.can_send()
@@ -12552,16 +12532,22 @@ impl Render for ChannelView {
                             centered_row(centered_width(cx), notes.into_any_element())
                         }),
                     )
-                    .child(centered_row(
-                        centered_width(cx),
-                        match self.picking_bar(cx) {
-                            Some(bar) => bar.into_any_element(),
-                            None => self.composer(cx).into_any_element(),
-                        },
-                    ))
+                    .map(|view| match self.picking_bar(cx) {
+                        Some(bar) => view
+                            .child(centered_row(centered_width(cx), bar.into_any_element()))
+                            .child(Self::typing_line(&channel, cx)),
+                        None => view
+                            .child(centered_row(
+                                centered_width(cx),
+                                self.composer(cx).into_any_element(),
+                            ))
+                            .child(centered_row(
+                                centered_width(cx),
+                                self.composer_footer(&channel, cx).into_any_element(),
+                            )),
+                    })
                 }
             })
-            .child(Self::typing_line(&channel, cx))
             .children(overlay)
             .children(self.post_picker(window, cx))
             // Zero-size host for the shared post menu; it opens at the pointer.
@@ -13093,11 +13079,58 @@ pub(crate) fn typing_line(names: &[SharedString], cx: &App) -> gpui_kit::Div {
         .flex_shrink_0()
         .h(scaled(theme, metrics::TYPING_LINE))
         .px(theme.space(4.))
+        .flex()
+        .items_center()
+        .gap(theme.space(2.))
         .type_style(style::META, theme)
         .text_color(theme.colors.muted_foreground)
         .when(
             SettingsStore::global(cx).read(cx).get().show_typing,
-            |line| line.child(typing_text(names)),
+            |line| line.child(div().min_w_0().truncate().child(typing_text(names))),
+        )
+}
+
+/// The line under a composer: who is typing, then `trailing` and Help at
+/// the right end, which opens the messaging help, as the web app's footer
+/// has its Help link.
+pub(crate) fn composer_footer(
+    names: &[SharedString],
+    trailing: Vec<gpui_kit::AnyElement>,
+    cx: &App,
+) -> gpui_kit::Div {
+    let theme = UiTheme::read(cx);
+    let line = scaled(theme, metrics::TYPING_LINE);
+    // Room under the line, as the web app leaves between Help and the
+    // window's edge.
+    typing_line(names, cx)
+        .h(line + theme.space(2.))
+        .pb(theme.space(2.))
+        .child(
+            div()
+                .ml_auto()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(theme.space(2.))
+                .children(trailing)
+                .child(
+                    Button::new("composer.help")
+                        .variant(ButtonVariant::Link)
+                        .size(ButtonSize::Xs)
+                        .h(line)
+                        .px_0()
+                        .text_size(theme.text(11.5))
+                        .font_weight(gpui_kit::FontWeight::NORMAL)
+                        .text_color(theme.colors.muted_foreground)
+                        .aria_label(t!("help-label"))
+                        .label(t!("chan-help"))
+                        .on_click(|_, window, cx| {
+                            window.dispatch_action(
+                                Box::new(crate::messaging_help::ShowMessagingHelp),
+                                cx,
+                            )
+                        }),
+                ),
         )
 }
 

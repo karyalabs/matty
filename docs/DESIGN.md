@@ -302,7 +302,7 @@ machine falls back to Plex, and Settings says so.
   horizontal gutters, 32px avatars, Medium author and `meta` time, grouped
   within five minutes of the same author, day dividers with a centered pill,
   and the "New messages" rule. The composer is a bordered card
-  with 10px radius, 12px padding and a formatting row below the text.
+  with 10px radius, 12px padding and a formatting bar below the text.
 - **Right pane** (default 400px, 320 to 640) shares the header height and
   separates from the channel with a hairline.
 - **Empty and loading states** center a 40px icon in a tinted circle, a
@@ -725,11 +725,29 @@ machine falls back to Plex, and Settings says so.
   scrollable column. Narrow windows drop the outer card.
 - **Settings**. Group search results by section. In narrow windows, open
   the section list from the header and use Escape to return to the page.
-- **Writing**. Wide composers group formatting under T and secondary
-  actions under More writing tools. Narrow channels and replies share one row with a tools
-  button, text field, emoji and Send. Open + for attachments, formatting,
-  preview and scheduling. Close Preview directly in its header. Keyboard
-  shortcuts remain available while controls are folded.
+- **Writing**. Composers follow Mattermost's layout at every width: the
+  formatting bar under the text, then Aa, the paperclip, emoji, scheduling
+  and Send at its right end. Bold, italic, strikethrough and Text style,
+  link, code and quote, then the lists, then what Matty adds (code block,
+  checklist, table, date, priority, burn-on-read, Preview, saved replies,
+  mention). A 1px `input`-colored divider separates each pair of groups
+  shown, and comes before More formatting options when the bar runs short
+  and folds the rest there, keeping bold, italic and priority longest. The
+  fold is measured, dividers included, in the frame that draws it, so
+  opening a thread never shows the old layout first. Aa or
+  Cmd/Ctrl+Alt+T hides the bar (kept as `hide_formatting`). The text then
+  shares its row with the buttons, growing up a line at a time with the
+  buttons at its foot, until a line (wrapped or not) would reach them;
+  then it takes a row of its own. Unlike Mattermost, a new line alone does
+  not move the buttons. Both changes slide for 180 ms: the box's height
+  moves from one layout to the other with the text at its top, then
+  stops. Focus brightens the box's grey border a step (45% of the text
+  color over the box, not the blue ring) and keeps it while focus is
+  anywhere inside the box. The placeholder says "Write to <channel>" (or
+  the person) and "Reply to this thread…", at 40% of the text color.
+  Help, under the box at the right, opens the messaging help, whose pages
+  scroll in a ScrollArea with its scrollbar. Close Preview directly in its
+  header.
 - **Pop-out windows** (#222): "Open in new window" on a sidebar row, a
   post's menu ("Open thread in new window"), the thread pane's header, or
   Cmd/Ctrl+Shift+O opens the channel or thread alone in its own window:

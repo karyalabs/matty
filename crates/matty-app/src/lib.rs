@@ -587,6 +587,11 @@ pub mod test_support {
         main(view).read(cx).reply_previewed_for_tests(cx)
     }
 
+    /// Whether the messaging help is open.
+    pub fn messaging_help_open(view: &AnyView, cx: &App) -> bool {
+        main(view).read(cx).messaging_help_open_for_tests(cx)
+    }
+
     /// Whether split view's second pane shows and has focus.
     pub fn second_pane_focused(view: &AnyView, cx: &App) -> bool {
         main(view).read(cx).second_focused_for_tests()

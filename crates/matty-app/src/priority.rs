@@ -727,7 +727,7 @@ pub fn composer_button(
                 .aria_label(t!("priority-heading"))
                 .child(
                     lucide(LucideIcon::CircleExclamationPoint)
-                        .size(scaled(theme, metrics::ICON))
+                        .size(scaled(theme, metrics::ICON_SMALL))
                         .text_color(color),
                 )
                 .on_click(move |event: &gpui_kit::ClickEvent, window, cx| {

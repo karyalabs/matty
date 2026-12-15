@@ -2914,8 +2914,8 @@ impl MainWindow {
                     .control(self.local_switch(
                         "preferences.format-bar.switch",
                         t!("prefs-format-bar"),
-                        settings.format_bar,
-                        |s, v| s.format_bar = v,
+                        !settings.hide_formatting,
+                        |s, v| s.hide_formatting = !v,
                     )),
             )
             .row(
