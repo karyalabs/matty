@@ -2524,7 +2524,11 @@ impl Engine {
                         online: true,
                         resyncing: false,
                         resync_again: false,
-                        catch_up_cache: !posts::cached_channels(&tx)?.is_empty(),
+                        catch_up_cache: tx.query_row(
+                            "SELECT EXISTS (SELECT 1 FROM posts)",
+                            [],
+                            |row| row.get(0),
+                        )?,
                     });
                     // Tell the app what is still waiting from an earlier run.
                     dirty.outbox.extend(queue::channels(&tx)?);
