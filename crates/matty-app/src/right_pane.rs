@@ -5210,10 +5210,14 @@ impl RightPaneView {
         };
         let rec = |name: &str, label: SharedString, run: crate::channel::CommandRun| {
             keep(name, label.clone(), run.clone());
-            MenuItem::new(
+            let item = MenuItem::new(
                 gpui_kit::ElementId::Name(format!("thread.context.{name}").into()),
                 label,
-            )
+            );
+            match crate::channel::menu_icon(name) {
+                Some(icon) => item.icon(icon),
+                None => item,
+            }
             .on_click(move |_, window, cx| run(window, cx))
         };
         let features = crate::priority::Features::read(cx);
@@ -5226,13 +5230,13 @@ impl RightPaneView {
         {
             let (view, id) = (view.clone(), post.id.clone());
             vec![
-                MenuItem::new("thread.context.react", t!("pane-add-reaction-menu")).on_click(
-                    move |event, _, cx| {
+                MenuItem::new("thread.context.react", t!("pane-add-reaction-menu"))
+                    .icon(LucideIcon::FaceSlightlySmilingPlus)
+                    .on_click(move |event, _, cx| {
                         let (id, at) = (id.clone(), crate::post_row::pointer(event));
                         view.update(cx, |this, cx| this.pick_reaction(id, at, cx))
                             .ok();
-                    },
-                ),
+                    }),
                 MenuItem::separator(),
             ]
         } else {
@@ -5326,12 +5330,12 @@ impl RightPaneView {
         if post.status == PostStatus::Ephemeral {
             let (view, id) = (view.clone(), post.id.clone());
             items.push(
-                MenuItem::new("thread.context.dismiss", t!("pane-dismiss")).on_click(
-                    move |_, _, cx| {
+                MenuItem::new("thread.context.dismiss", t!("pane-dismiss"))
+                    .icon(LucideIcon::X)
+                    .on_click(move |_, _, cx| {
                         let id = id.clone();
                         view.update(cx, |this, cx| this.dismiss(id, cx)).ok();
-                    },
-                ),
+                    }),
             );
         }
         if sent {
@@ -5353,6 +5357,10 @@ impl RightPaneView {
                     gpui_kit::ElementId::Name(format!("thread.context.{name}").into()),
                     label,
                 );
+                let item = match crate::channel::menu_icon(name) {
+                    Some(icon) => item.icon(icon),
+                    None => item,
+                };
                 match crate::channel::menu_key(name) {
                     Some(key) => item.shortcut(key),
                     None => item,
@@ -5506,7 +5514,8 @@ impl RightPaneView {
                                 .ok();
                             })
                     }]),
-            )]);
+            )
+            .icon(LucideIcon::Clock)]);
             items.extend(crate::nudges::menu_item(
                 "thread.context",
                 post,
@@ -5525,7 +5534,8 @@ impl RightPaneView {
                         post: id.clone(),
                         saved: !post.saved,
                     },
-                ),
+                )
+                .icon(crate::channel::save_icon(post.saved)),
                 emit(
                     "pin",
                     if post.pinned {
@@ -5537,7 +5547,8 @@ impl RightPaneView {
                         post: id.clone(),
                         pinned: !post.pinned,
                     },
-                ),
+                )
+                .icon(crate::channel::pin_icon(post.pinned)),
                 emit(
                     "copy-link",
                     t!("pane-copy-link"),
@@ -5596,7 +5607,8 @@ impl RightPaneView {
                                 .ok();
                         })
                     }),
-                ),
+                )
+                .icon(LucideIcon::ClipboardCopy),
                 MenuItem::separator(),
             ]);
             // Save thread as a file (#1780), after Copy thread.
@@ -5613,11 +5625,11 @@ impl RightPaneView {
                 let view = view.clone();
                 items.insert(
                     items.len().saturating_sub(1),
-                    MenuItem::new("thread.context.save-thread", t!("pane-save-thread")).on_click(
-                        move |_, _, cx| {
+                    MenuItem::new("thread.context.save-thread", t!("pane-save-thread"))
+                        .icon(LucideIcon::BookmarkPlus)
+                        .on_click(move |_, _, cx| {
                             view.update(cx, |this, cx| this.save_thread(cx)).ok();
-                        },
-                    ),
+                        }),
                 );
             }
             // A "Waiting on" line put away comes back from here (#1624).
@@ -5696,12 +5708,12 @@ impl RightPaneView {
             let (retry_view, retry_id) = (view.clone(), post.id.clone());
             items.push(MenuItem::separator());
             items.push(
-                MenuItem::new("thread.context.retry", t!("pane-retry")).on_click(
-                    move |_, _, cx| {
+                MenuItem::new("thread.context.retry", t!("pane-retry"))
+                    .icon(LucideIcon::RotateCw)
+                    .on_click(move |_, _, cx| {
                         let id = retry_id.clone();
                         retry_view.update(cx, |this, cx| this.retry(id, cx)).ok();
-                    },
-                ),
+                    }),
             );
         }
         // The user's own sent replies are edited and deleted here, as in

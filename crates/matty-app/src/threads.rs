@@ -1124,12 +1124,26 @@ impl ThreadsView {
             return;
         };
         let view = cx.entity().downgrade();
+        let saved = self
+            .is_saved
+            .as_ref()
+            .is_some_and(|is_saved| is_saved(row.id(), cx));
         let emit = |id: &'static str, label: SharedString, event: ThreadsEvent| {
             let view = view.clone();
-            MenuItem::new(id, label).on_click(move |_, _, cx| {
+            let item = MenuItem::new(id, label).on_click(move |_, _, cx| {
                 view.update(cx, |this, cx| this.on_row_menu(event.clone(), cx))
                     .ok();
-            })
+            });
+            match id {
+                "threads.row.open-in-channel" => item.icon(LucideIcon::MessageSquareShare),
+                "threads.row.open-in-window" => item.icon(LucideIcon::AppWindow),
+                "threads.row.copy-link" => item.icon(LucideIcon::Link),
+                "threads.row.read" => item.icon(LucideIcon::CheckCheck),
+                "threads.row.unread" => item.icon(LucideIcon::MailOpen),
+                "threads.row.save" => item.icon(crate::channel::save_icon(saved)),
+                "threads.row.unfollow" => item.icon(crate::channel::follow_icon(true)),
+                _ => item,
+            }
         };
         let (channel, root) = (row.channel_id.clone(), row.id().clone());
         let mut items = vec![
@@ -1171,10 +1185,6 @@ impl ThreadsView {
                 ThreadsEvent::Unread(root.clone()),
             )
         });
-        let saved = self
-            .is_saved
-            .as_ref()
-            .is_some_and(|is_saved| is_saved(&root, cx));
         items.push(emit(
             "threads.row.save",
             if saved {
@@ -1191,12 +1201,15 @@ impl ThreadsView {
             let pin_root = root.to_string();
             items.push(if crate::thread_snooze::pinned_at(&root, cx).is_some() {
                 MenuItem::new("threads.row.unpin", t!("threads-unpin"))
+                    .icon(crate::channel::pin_icon(true))
                     .on_click(move |_, _, cx| crate::thread_snooze::set_pin(&pin_root, None, cx))
             } else {
-                MenuItem::new("threads.row.pin", t!("threads-pin")).on_click(move |_, _, cx| {
-                    let now = jiff::Timestamp::now().as_millisecond();
-                    crate::thread_snooze::set_pin(&pin_root, Some(now), cx)
-                })
+                MenuItem::new("threads.row.pin", t!("threads-pin"))
+                    .icon(crate::channel::pin_icon(false))
+                    .on_click(move |_, _, cx| {
+                        let now = jiff::Timestamp::now().as_millisecond();
+                        crate::thread_snooze::set_pin(&pin_root, Some(now), cx)
+                    })
             });
             let now = crate::clock::now();
             items.push(
@@ -1205,6 +1218,7 @@ impl ThreadsView {
                 {
                     let root = root.to_string();
                     MenuItem::new("threads.row.unsnooze", t!("threads-unsnooze"))
+                        .icon(LucideIcon::AlarmClockOff)
                         .on_click(move |_, _, cx| crate::thread_snooze::set(&root, None, cx))
                 } else {
                     let choices = crate::nudges::After::offered(&now)
@@ -1223,6 +1237,7 @@ impl ThreadsView {
                         })
                         .collect::<Vec<_>>();
                     MenuItem::submenu("threads.row.snooze", t!("threads-snooze"), choices)
+                        .icon(LucideIcon::AlarmClock)
                 },
             );
         }

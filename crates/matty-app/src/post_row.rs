@@ -1186,6 +1186,7 @@ pub(crate) fn link_items<H: PostHost>(
             gpui_kit::ElementId::Name(format!("{}.link.open", H::PREFIX).into()),
             t!("chan-open-link"),
         )
+        .icon(LucideIcon::ExternalLink)
         .on_click(move |_, _, cx| {
             let url = url.clone();
             with(&view, cx, |this, cx| this.open_post_link(url, cx))
@@ -1201,6 +1202,7 @@ pub(crate) fn link_items<H: PostHost>(
                 gpui_kit::ElementId::Name(format!("{}.link.open-all", H::PREFIX).into()),
                 t!("chan-open-all-links", count = count),
             )
+            .icon(LucideIcon::ExternalLink)
             .on_click(move |_, _, cx| {
                 for url in &all {
                     let url = url.clone();
@@ -1216,6 +1218,7 @@ pub(crate) fn link_items<H: PostHost>(
                 gpui_kit::ElementId::Name(format!("{}.link.copy", H::PREFIX).into()),
                 t!("chan-copy-link-address"),
             )
+            .icon(LucideIcon::Link)
             .on_click(move |_, _, cx| {
                 cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(url.to_string()))
             }),
@@ -1227,6 +1230,7 @@ pub(crate) fn link_items<H: PostHost>(
                 gpui_kit::ElementId::Name(format!("{}.link.mute-previews", H::PREFIX).into()),
                 t!("chan-mute-previews", host = host.clone()),
             )
+            .icon(LucideIcon::EyeOff)
             .on_click(move |_, _, cx| {
                 let Some(store) = crate::settings::SettingsStore::try_global(cx) else {
                     return;
@@ -1243,6 +1247,7 @@ pub(crate) fn link_items<H: PostHost>(
                 gpui_kit::ElementId::Name(format!("{}.link.trust-images", H::PREFIX).into()),
                 t!("chan-trust-images", host = host.clone()),
             )
+            .icon(LucideIcon::ShieldCheck)
             .on_click(move |_, _, cx| {
                 let Some(store) = crate::settings::SettingsStore::try_global(cx) else {
                     return;
@@ -1331,6 +1336,7 @@ pub(crate) fn file_items<H: PostHost>(
             gpui_kit::ElementId::Name(format!("{}.file.download", H::PREFIX).into()),
             t!("chan-download"),
         )
+        .icon(LucideIcon::Download)
         .on_click(move |_, _, cx| {
             let file = file.clone();
             with(&view, cx, |this, cx| this.open_post_file(file, cx))
@@ -1348,6 +1354,7 @@ pub(crate) fn file_items<H: PostHost>(
                 gpui_kit::ElementId::Name(format!("{}.file.download-all", H::PREFIX).into()),
                 t!("chan-download-all", count = files.len()),
             )
+            .icon(LucideIcon::Download)
             .on_click(move |_, _, cx| {
                 let waiting = quiet_downloads(&ids, cx);
                 with(&view, cx, |this, cx| {
@@ -1371,6 +1378,7 @@ pub(crate) fn file_items<H: PostHost>(
                 gpui_kit::ElementId::Name(format!("{}.file.copy-image", H::PREFIX).into()),
                 t!("chan-copy-image"),
             )
+            .icon(LucideIcon::Image)
             .on_click(move |_, _, cx| {
                 // A shown picture is a handle without bytes (they wait in
                 // decoded_images); the handle itself pastes as a 0 B file.
@@ -1390,6 +1398,7 @@ pub(crate) fn file_items<H: PostHost>(
                 gpui_kit::ElementId::Name(format!("{}.file.public-link", H::PREFIX).into()),
                 t!("chan-copy-public-link"),
             )
+            .icon(LucideIcon::Link)
             .on_click(move |_, _, cx| {
                 let file = file.clone();
                 with(&view, cx, |this, cx| this.copy_post_file_link(file, cx))

@@ -1323,15 +1323,46 @@ impl SidebarView {
         cx.notify();
     }
 
+    /// The icon for a row or category menu action, by id; choices (mute
+    /// durations, destination categories) have none.
+    fn menu_icon(id: &str) -> Option<LucideIcon> {
+        Some(match id {
+            "sidebar.row.read" | "sidebar.category.read" => LucideIcon::CheckCheck,
+            "sidebar.row.unread" => LucideIcon::MailOpen,
+            "sidebar.row.favorite" => LucideIcon::Star,
+            "sidebar.row.mute" | "sidebar.category.mute" => LucideIcon::BellOff,
+            "sidebar.row.copy-link" => LucideIcon::Link,
+            "sidebar.row.copy-id" => LucideIcon::Hash,
+            "sidebar.row.add-members" => LucideIcon::UserPlus,
+            "sidebar.row.split" => LucideIcon::Columns2,
+            "sidebar.row.pop-out" => LucideIcon::AppWindow,
+            "sidebar.row.close" => LucideIcon::X,
+            "sidebar.row.leave" => LucideIcon::LogOut,
+            "sidebar.row.move.up" | "sidebar.category.up" => LucideIcon::ArrowUp,
+            "sidebar.row.move.down" | "sidebar.category.down" => LucideIcon::ArrowDown,
+            "sidebar.row.move.new" | "sidebar.category.new" => LucideIcon::FolderPlus,
+            "sidebar.category.close-read" => LucideIcon::X,
+            "sidebar.category.copy-list" => LucideIcon::Copy,
+            "sidebar.category.search" => LucideIcon::Search,
+            "sidebar.category.rename" => LucideIcon::Pencil,
+            "sidebar.category.delete" => LucideIcon::Trash2,
+            _ => return None,
+        })
+    }
+
     /// The row menu's items for `row`: mark read or unread, favorite,
     /// mute, move, open in a new window, then leave or close.
     fn row_items(&self, row: &ChannelRow, cx: &Context<Self>) -> Vec<MenuItem> {
         let view = cx.weak_entity();
         let emit = |id: &'static str, label: SharedString, event: SidebarEvent| {
             let view = view.clone();
-            MenuItem::new(id, label).on_click(move |_, _, cx| {
+            let item = MenuItem::new(id, label).on_click(move |_, _, cx| {
                 view.update(cx, |_, cx| cx.emit(event.clone())).ok();
-            })
+            });
+            match Self::menu_icon(id) {
+                Some(icon) => item.icon(icon),
+                None => item,
+            }
         };
         let direct = matches!(
             row.kind,
@@ -1411,6 +1442,7 @@ impl SidebarView {
                 },
                 choices,
             )
+            .icon(LucideIcon::BellOff)
         });
         items.push(self.move_to(row, cx));
         items.push(emit(
@@ -1427,11 +1459,11 @@ impl SidebarView {
             let key: SharedString = crate::user_notes::alias_key(&row.id).into();
             let name = row.real_name.clone().unwrap_or_else(|| row.name.clone());
             items.push(
-                MenuItem::new("sidebar.row.rename", t!("sidebar-rename-for-me")).on_click(
-                    move |_, window, cx| {
+                MenuItem::new("sidebar.row.rename", t!("sidebar-rename-for-me"))
+                    .icon(LucideIcon::Pencil)
+                    .on_click(move |_, window, cx| {
                         crate::user_notes::edit(key.clone(), name.clone(), window, cx)
-                    },
-                ),
+                    }),
             );
             items.push(Self::tag_menu(row, cx));
             let key = crate::user_notes::hidden_key(&row.id);
@@ -1439,20 +1471,24 @@ impl SidebarView {
             if hidden {
                 items.push(
                     MenuItem::new("sidebar.row.hide", t!("sidebar-show-row"))
+                        .icon(LucideIcon::Eye)
                         .on_click(move |_, _, cx| crate::user_notes::set(&key, "", cx)),
                 );
             } else {
                 let until_new_key = key.clone();
                 items.push(
-                    MenuItem::new("sidebar.row.hide", t!("sidebar-hide-row")).on_click(
-                        move |_, _, cx| crate::user_notes::set(&key, crate::user_notes::HIDDEN, cx),
-                    ),
+                    MenuItem::new("sidebar.row.hide", t!("sidebar-hide-row"))
+                        .icon(LucideIcon::EyeOff)
+                        .on_click(move |_, _, cx| {
+                            crate::user_notes::set(&key, crate::user_notes::HIDDEN, cx)
+                        }),
                 );
                 items.push(
                     MenuItem::new(
                         "sidebar.row.hide-until-new",
                         t!("sidebar-hide-row-until-new"),
                     )
+                    .icon(LucideIcon::EyeOff)
                     .on_click(move |_, _, cx| {
                         crate::user_notes::set(
                             &until_new_key,
@@ -1506,9 +1542,14 @@ impl SidebarView {
         let view = cx.weak_entity();
         let emit = |id: String, label: SharedString, event: SidebarEvent| {
             let view = view.clone();
-            MenuItem::new(SharedString::from(id), label).on_click(move |_, _, cx| {
-                view.update(cx, |_, cx| cx.emit(event.clone())).ok();
-            })
+            let item =
+                MenuItem::new(SharedString::from(id.clone()), label).on_click(move |_, _, cx| {
+                    view.update(cx, |_, cx| cx.emit(event.clone())).ok();
+                });
+            match Self::menu_icon(&id) {
+                Some(icon) => item.icon(icon),
+                None => item,
+            }
         };
         let mut items: Vec<MenuItem> = Vec::new();
         if let Some(category) = self
@@ -1576,6 +1617,7 @@ impl SidebarView {
             },
         ));
         MenuItem::submenu("sidebar.row.move", t!("sidebar-move-to"), items)
+            .icon(LucideIcon::FolderInput)
     }
 
     /// A category's menu: move it, and for a custom one rename or delete it.
@@ -1598,9 +1640,13 @@ impl SidebarView {
         let view = cx.weak_entity();
         let emit = |id: &'static str, label: SharedString, event: SidebarEvent| {
             let view = view.clone();
-            MenuItem::new(id, label).on_click(move |_, _, cx| {
+            let item = MenuItem::new(id, label).on_click(move |_, _, cx| {
                 view.update(cx, |_, cx| cx.emit(event.clone())).ok();
-            })
+            });
+            match Self::menu_icon(id) {
+                Some(icon) => item.icon(icon),
+                None => item,
+            }
         };
         let target = format!("category.{id}");
         let (id, name) = (category.id.clone(), category.name.clone());
@@ -1612,6 +1658,7 @@ impl SidebarView {
             .collect();
         let mut items = vec![
             MenuItem::new("sidebar.category.unreads", t!("sidebar-show-unread-only"))
+                .icon(LucideIcon::ListFilter)
                 .checked(self.unreads_only)
                 .on_click(|_, window, cx| {
                     window.dispatch_action(Box::new(crate::actions::UnreadsFilter), cx)
@@ -1621,6 +1668,7 @@ impl SidebarView {
                 let view = view.clone();
                 let read = unread.clone();
                 MenuItem::new("sidebar.category.read", t!("sidebar-mark-category-read"))
+                    .icon(LucideIcon::CheckCheck)
                     .disabled(unread.is_empty())
                     .on_click(move |_, _, cx| {
                         view.update(cx, |this, cx| {
@@ -1729,11 +1777,14 @@ impl SidebarView {
                     },
                 )
             });
-            items.push(MenuItem::submenu(
-                "sidebar.category.mute",
-                t!("sidebar-mute-category"),
-                choices,
-            ));
+            items.push(
+                MenuItem::submenu(
+                    "sidebar.category.mute",
+                    t!("sidebar-mute-category"),
+                    choices,
+                )
+                .icon(LucideIcon::BellOff),
+            );
         }
         if custom {
             items.push(emit(
@@ -1772,11 +1823,10 @@ impl SidebarView {
                 .checked(category.sorting == sorting)
             })
             .collect();
-        items.push(MenuItem::submenu(
-            "sidebar.category.sort",
-            t!("sidebar-sort"),
-            sorts,
-        ));
+        items.push(
+            MenuItem::submenu("sidebar.category.sort", t!("sidebar-sort"), sorts)
+                .icon(LucideIcon::ArrowUpDown),
+        );
         {
             let (view, id) = (view.clone(), id.clone());
             let collapsed = category.collapsed;
@@ -1790,6 +1840,11 @@ impl SidebarView {
                         t!("sidebar-collapse-all")
                     },
                 )
+                .icon(if collapsed {
+                    LucideIcon::ChevronsUpDown
+                } else {
+                    LucideIcon::ChevronsDownUp
+                })
                 .shortcut("alt-click")
                 .on_click(move |_, _, cx| {
                     view.update(cx, |this, cx| this.toggle_all_categories(&id, cx))
@@ -1947,6 +2002,7 @@ impl SidebarView {
         items.push({
             let view = view.clone();
             MenuItem::new("sidebar.picked.read", t!("sidebar-mark-read"))
+                .icon(LucideIcon::CheckCheck)
                 .disabled(unread.is_empty())
                 .on_click(move |_, _, cx| {
                     view.update(cx, |this, cx| {
@@ -1991,11 +2047,10 @@ impl SidebarView {
             })
             .collect();
         if !targets.is_empty() {
-            items.push(MenuItem::submenu(
-                "sidebar.picked.move",
-                t!("sidebar-move-to"),
-                targets,
-            ));
+            items.push(
+                MenuItem::submenu("sidebar.picked.move", t!("sidebar-move-to"), targets)
+                    .icon(LucideIcon::FolderInput),
+            );
         }
         items
     }
@@ -2745,7 +2800,7 @@ impl SidebarView {
                     .on_click(move |_, _, cx| crate::user_notes::set(&key, "", cx)),
             );
         }
-        MenuItem::submenu("sidebar.row.tag", t!("sidebar-tag"), items)
+        MenuItem::submenu("sidebar.row.tag", t!("sidebar-tag"), items).icon(LucideIcon::Tag)
     }
 
     fn draft_icon(theme: &UiTheme) -> impl IntoElement + use<> {

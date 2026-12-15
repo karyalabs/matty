@@ -834,18 +834,26 @@ impl ScheduledView {
         let delete = row.clone();
         let items = [
             MenuItem::new("scheduled.edit", t!("scheduled-edit"))
+                .icon(LucideIcon::Pencil)
                 .on_click(cx.listener(move |this, _, window, cx| this.edit(&edit, window, cx))),
-            MenuItem::new("scheduled.send", t!("scheduled-send-now")).on_click(cx.listener(
-                move |this, _, window, cx| this.ask(send.clone(), Confirm::Send, window, cx),
-            )),
-            MenuItem::new("scheduled.open", t!("scheduled-open")).on_click(
-                cx.listener(move |_, _, _, cx| cx.emit(ScheduledEvent::Open(open.clone()))),
-            ),
-            MenuItem::new("scheduled.copy", t!("scheduled-copy")).on_click(move |_, _, cx| {
-                cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text.clone()))
-            }),
+            MenuItem::new("scheduled.send", t!("scheduled-send-now"))
+                .icon(LucideIcon::Send)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.ask(send.clone(), Confirm::Send, window, cx)
+                })),
+            MenuItem::new("scheduled.open", t!("scheduled-open"))
+                .icon(LucideIcon::ExternalLink)
+                .on_click(
+                    cx.listener(move |_, _, _, cx| cx.emit(ScheduledEvent::Open(open.clone()))),
+                ),
+            MenuItem::new("scheduled.copy", t!("scheduled-copy"))
+                .icon(LucideIcon::Copy)
+                .on_click(move |_, _, cx| {
+                    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text.clone()))
+                }),
             MenuItem::separator(),
             MenuItem::new("scheduled.delete", t!("scheduled-delete"))
+                .icon(LucideIcon::Trash2)
                 .destructive()
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.ask(delete.clone(), Confirm::Delete, window, cx)

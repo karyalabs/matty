@@ -73,11 +73,14 @@ impl RightPaneView {
                 view.update(cx, |this, cx| {
                     let mut items = items;
                     items.push(crate::ui::menu::MenuItem::separator());
-                    items.push(crate::ui::menu::MenuItem::submenu(
-                        "right-pane.send-remind",
-                        crate::t!("nudge-send-and-remind"),
-                        this.send_and_remind_items(false, cx),
-                    ));
+                    items.push(
+                        crate::ui::menu::MenuItem::submenu(
+                            "right-pane.send-remind",
+                            crate::t!("nudge-send-and-remind"),
+                            this.send_and_remind_items(false, cx),
+                        )
+                        .icon(gpui_icons::LucideIcon::Clock),
+                    );
                     this.open_menu("composer.schedule", items, at, window, cx)
                 })
                 .ok();

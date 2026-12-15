@@ -616,16 +616,16 @@ impl BookmarksBar {
         let id = |name: &str| gpui_kit::ElementId::Name(format!("{prefix}.{name}").into());
         let (link, file) = (cx.entity().downgrade(), cx.entity().downgrade());
         vec![
-            MenuItem::new(id("link"), t!("bookmark-add-link-item")).on_click(
-                move |_, window, cx| {
+            MenuItem::new(id("link"), t!("bookmark-add-link-item"))
+                .icon(LucideIcon::Link)
+                .on_click(move |_, window, cx| {
                     link.update(cx, |this, cx| this.add(window, cx)).ok();
-                },
-            ),
-            MenuItem::new(id("file"), t!("bookmark-add-file-item")).on_click(
-                move |_, window, cx| {
+                }),
+            MenuItem::new(id("file"), t!("bookmark-add-file-item"))
+                .icon(LucideIcon::Paperclip)
+                .on_click(move |_, window, cx| {
                     file.update(cx, |this, cx| this.add_file(window, cx)).ok();
-                },
-            ),
+                }),
         ]
     }
 
@@ -846,9 +846,19 @@ impl BookmarksBar {
         };
         let item = |name: &str, label: SharedString, run: BarAction| {
             let view = view.clone();
-            MenuItem::new(id(name), label).on_click(move |_, window, cx| {
+            let item = MenuItem::new(id(name), label).on_click(move |_, window, cx| {
                 view.update(cx, |this, cx| run(this, window, cx)).ok();
-            })
+            });
+            match name {
+                "open" => item.icon(LucideIcon::ExternalLink),
+                "download" => item.icon(LucideIcon::Download),
+                "copy" => item.icon(LucideIcon::Link),
+                "edit" => item.icon(LucideIcon::Pencil),
+                "left" => item.icon(LucideIcon::ArrowLeft),
+                "right" => item.icon(LucideIcon::ArrowRight),
+                "delete" => item.icon(LucideIcon::Trash2),
+                _ => item,
+            }
         };
         let mut items = Vec::new();
         let open = bookmark.clone();
@@ -931,11 +941,18 @@ impl BookmarksBar {
                 }
             }
             for bookmark in &model.bookmarks {
-                items.push(MenuItem::submenu(
-                    gpui_kit::ElementId::Name(format!("bookmarks.more.{}", bookmark.id).into()),
-                    bookmark.name.clone(),
-                    self.actions(bookmark, "bookmarks.more", cx),
-                ));
+                items.push(
+                    MenuItem::submenu(
+                        gpui_kit::ElementId::Name(format!("bookmarks.more.{}", bookmark.id).into()),
+                        bookmark.name.clone(),
+                        self.actions(bookmark, "bookmarks.more", cx),
+                    )
+                    .icon(if bookmark.link().is_some() {
+                        LucideIcon::Link
+                    } else {
+                        LucideIcon::File
+                    }),
+                );
             }
         }
         self.more.update(cx, |menu, cx| menu.set_items(items, cx));

@@ -476,6 +476,89 @@ pub(crate) fn menu_key(name: &str) -> Option<&'static str> {
     })
 }
 
+/// The icon beside a message menu item, as the web app's menu shows one
+/// beside each action; the same as the hover bar's where it has the
+/// action. Items whose icon follows a state (save, pin, follow) set theirs.
+pub(crate) fn menu_icon(name: &str) -> Option<LucideIcon> {
+    Some(match name {
+        "reply" => LucideIcon::MessageSquareReply,
+        "thread-window" => LucideIcon::AppWindow,
+        "react" => LucideIcon::FaceSlightlySmilingPlus,
+        "forward" => LucideIcon::Forward,
+        "quote" => LucideIcon::Quote,
+        "reply-privately" => LucideIcon::MessageSquareLock,
+        "spotlight" => LucideIcon::Spotlight,
+        "open-issue" => LucideIcon::TicketPlus,
+        "why-notified" => LucideIcon::Info,
+        "mention-reactors" => LucideIcon::AtSign,
+        "select-messages" => LucideIcon::ListChecks,
+        "unread" => LucideIcon::MailOpen,
+        "read-to-here" => LucideIcon::CheckCheck,
+        "hide" => LucideIcon::EyeOff,
+        "history" => LucideIcon::RotateCcwClock,
+        "move" | "move-mine" => LucideIcon::MoveRight,
+        "move-into-thread" => LucideIcon::CornerDownRight,
+        "copy-link" => LucideIcon::Link,
+        "copy-titled-link" => LucideIcon::LinkHorizontal,
+        "edit" => LucideIcon::Pencil,
+        "tick-tasks" => LucideIcon::ListTodo,
+        "copy-unfinished" => LucideIcon::ClipboardList,
+        "new-list-unfinished" => LucideIcon::ListPlus,
+        "copy" => LucideIcon::Copy,
+        "copy-plain" => LucideIcon::ClipboardType,
+        "copy-quote" => LucideIcon::TextQuote,
+        "view-source" => LucideIcon::CodeXml,
+        "search-day" => LucideIcon::CalendarSearch,
+        "view-wide" => LucideIcon::MoveHorizontal,
+        "save-code" => LucideIcon::FileDown,
+        "copy-id" => LucideIcon::Hash,
+        "copy-code" => LucideIcon::Code,
+        "copy-table" => LucideIcon::Table,
+        "save-table" => LucideIcon::FileSpreadsheet,
+        "remind" => LucideIcon::Clock,
+        // The thread pane's own.
+        "continue-in-channel" => LucideIcon::MessageSquareShare,
+        "only-their-replies" => LucideIcon::ListFilter,
+        "show-waiting" => LucideIcon::ClockFading,
+        "links" => LucideIcon::ExternalLink,
+        "mention-thread" => LucideIcon::AtSign,
+        "thread-mention-list" => LucideIcon::Users,
+        "thread-emails" => LucideIcon::Mail,
+        "dismiss" => LucideIcon::X,
+        // Mattermost's "Flag message" warns, as a report does.
+        "flag" => LucideIcon::TriangleExclamationPoint,
+        "delete" => LucideIcon::Trash2,
+        _ => return None,
+    })
+}
+
+/// The icon a Save or Unsave item shows, as the hover bar's button.
+pub(crate) fn save_icon(saved: bool) -> LucideIcon {
+    if saved {
+        LucideIcon::BookmarkCheck
+    } else {
+        LucideIcon::Bookmark
+    }
+}
+
+/// The icon a Pin or Unpin item shows, as the hover bar's button.
+pub(crate) fn pin_icon(pinned: bool) -> LucideIcon {
+    if pinned {
+        LucideIcon::PinOff
+    } else {
+        LucideIcon::Pin
+    }
+}
+
+/// The icon a Follow or Unfollow item shows, as Mattermost's.
+pub(crate) fn follow_icon(following: bool) -> LucideIcon {
+    if following {
+        LucideIcon::MessageSquareOff
+    } else {
+        LucideIcon::MessageSquareCheck
+    }
+}
+
 /// The first web address `post` links to, for O on a selected message;
 /// none while its text is not on screen (folded, or burn-on-read not yet
 /// revealed).
@@ -815,11 +898,13 @@ pub(crate) fn waiting_items(
             gpui_kit::ElementId::Name(format!("{prefix}.edit").into()),
             t!("chan-edit"),
         )
+        .icon(LucideIcon::Pencil)
         .on_click(move |_, window, cx| edit(window, cx)),
         MenuItem::new(
             gpui_kit::ElementId::Name(format!("{prefix}.discard").into()),
             t!("chan-discard-menu"),
         )
+        .icon(LucideIcon::Trash2)
         .on_click(move |_, window, cx| discard(window, cx)),
     ]
 }
@@ -8480,6 +8565,7 @@ impl ChannelView {
                     "post.menu.search-selection",
                     t!("chan-search-selection", text = shown),
                 )
+                .icon(LucideIcon::Search)
                 .on_click(cx.listener(move |_, _, _, cx| {
                     cx.emit(ChannelEvent::Slash(crate::slash::Request::Search(
                         query.clone(),
@@ -8527,6 +8613,10 @@ impl ChannelView {
             }
             let view = view.clone();
             let item = MenuItem::new(gpui_kit::ElementId::Name(item_id), label);
+            let item = match menu_icon(name) {
+                Some(icon) => item.icon(icon),
+                None => item,
+            };
             match menu_key(name) {
                 Some(key) => item.shortcut(key),
                 None => item,
@@ -8644,14 +8734,14 @@ impl ChannelView {
             items.extend(copy_items);
             items.push(MenuItem::separator());
             items.push(
-                MenuItem::new("post.menu.dismiss", t!("chan-dismiss")).on_click(
-                    move |_, window, cx| {
+                MenuItem::new("post.menu.dismiss", t!("chan-dismiss"))
+                    .icon(LucideIcon::X)
+                    .on_click(move |_, window, cx| {
                         let id = dismiss_id.clone();
                         dismiss_view
                             .update(cx, |this, cx| this.delete_post(id, window, cx))
                             .ok();
-                    },
-                ),
+                    }),
             );
             return items;
         }
@@ -8774,11 +8864,20 @@ impl ChannelView {
         };
         if let Some(label) = follow_label {
             let follow_id = id.clone();
-            organize.push(act(
-                "follow",
-                label,
-                Box::new(move |this, _, cx| this.toggle_follow(follow_id.clone(), cx)),
-            ));
+            let following = post
+                .replies
+                .as_ref()
+                .map_or(post.follow_message == Some(true), |replies| {
+                    replies.following
+                });
+            organize.push(
+                act(
+                    "follow",
+                    label,
+                    Box::new(move |this, _, cx| this.toggle_follow(follow_id.clone(), cx)),
+                )
+                .icon(follow_icon(following)),
+            );
         }
         let pick_id = id.clone();
         organize.push(act(
@@ -8824,37 +8923,42 @@ impl ChannelView {
                 }),
             ));
         }
-        items.push(MenuItem::submenu(
-            gpui_kit::ElementId::Name("post.menu.remind".into()),
-            t!("chan-remind"),
-            RemindAt::ALL
-                .map(|at| {
-                    let id = id.clone();
-                    let view = view.clone();
-                    MenuItem::new(
-                        gpui_kit::ElementId::Name(format!("post.menu.remind.{at:?}").into()),
-                        at.label(),
-                    )
-                    .on_click(move |_, _, cx| {
-                        let event = ChannelEvent::Remind {
-                            post: id.clone(),
-                            at,
-                        };
-                        view.update(cx, |_, cx| cx.emit(event)).ok();
+        items.push(
+            MenuItem::submenu(
+                gpui_kit::ElementId::Name("post.menu.remind".into()),
+                t!("chan-remind"),
+                RemindAt::ALL
+                    .map(|at| {
+                        let id = id.clone();
+                        let view = view.clone();
+                        MenuItem::new(
+                            gpui_kit::ElementId::Name(format!("post.menu.remind.{at:?}").into()),
+                            at.label(),
+                        )
+                        .on_click(move |_, _, cx| {
+                            let event = ChannelEvent::Remind {
+                                post: id.clone(),
+                                at,
+                            };
+                            view.update(cx, |_, cx| cx.emit(event)).ok();
+                        })
                     })
-                })
-                .into_iter()
-                .chain([{
-                    let id = id.clone();
-                    let view = view.clone();
-                    MenuItem::new("post.menu.remind.custom", t!("chan-remind-custom")).on_click(
-                        move |_, window, cx| {
-                            view.update(cx, |this, cx| this.pick_reminder(id.clone(), window, cx))
+                    .into_iter()
+                    .chain([{
+                        let id = id.clone();
+                        let view = view.clone();
+                        MenuItem::new("post.menu.remind.custom", t!("chan-remind-custom")).on_click(
+                            move |_, window, cx| {
+                                view.update(cx, |this, cx| {
+                                    this.pick_reminder(id.clone(), window, cx)
+                                })
                                 .ok();
-                        },
-                    )
-                }]),
-        ));
+                            },
+                        )
+                    }]),
+            )
+            .icon(LucideIcon::Clock),
+        );
         organize.extend(crate::nudges::menu_item(
             "post.menu",
             post,
@@ -8873,6 +8977,7 @@ impl ChannelView {
                     },
                     Box::new(move |this, _, cx| this.toggle_save(id.clone(), cx)),
                 )
+                .icon(save_icon(post.saved))
             },
             {
                 let id = id.clone();
@@ -8885,6 +8990,7 @@ impl ChannelView {
                     },
                     Box::new(move |this, _, cx| this.toggle_pin(id.clone(), cx)),
                 )
+                .icon(pin_icon(post.pinned))
             },
         ]);
         if rights.move_thread && post.kind == PostKind::Regular {
@@ -8997,21 +9103,18 @@ impl ChannelView {
             ));
         }
         items.push(MenuItem::separator());
-        items.push(MenuItem::submenu(
-            "post.menu.share",
-            t!("chan-share-menu"),
-            share,
-        ));
-        items.push(MenuItem::submenu(
-            "post.menu.organize",
-            t!("chan-organize-menu"),
-            organize,
-        ));
-        items.push(MenuItem::submenu(
-            "post.menu.copy-more",
-            t!("chan-copy-more"),
-            copy_items,
-        ));
+        items.push(
+            MenuItem::submenu("post.menu.share", t!("chan-share-menu"), share)
+                .icon(LucideIcon::Share),
+        );
+        items.push(
+            MenuItem::submenu("post.menu.organize", t!("chan-organize-menu"), organize)
+                .icon(LucideIcon::Layers),
+        );
+        items.push(
+            MenuItem::submenu("post.menu.copy-more", t!("chan-copy-more"), copy_items)
+                .icon(LucideIcon::Files),
+        );
         if rights.flag && post.kind == PostKind::Regular && post.status == PostStatus::Sent {
             let target = crate::flag::FlagTarget {
                 post: id.clone(),
@@ -9063,6 +9166,10 @@ impl ChannelView {
                 gpui_kit::ElementId::Name(format!("post.context.{name}").into()),
                 label,
             );
+            let item = match menu_icon(name) {
+                Some(icon) => item.icon(icon),
+                None => item,
+            };
             match menu_key(name) {
                 Some(key) => item.shortcut(key),
                 None => item,
@@ -9093,13 +9200,13 @@ impl ChannelView {
             // The picker opens where the menu was, not at the composer.
             let view = view.clone();
             items.push(
-                MenuItem::new("post.context.react", t!("chan-add-reaction-menu")).on_click(
-                    move |event, _, cx| {
+                MenuItem::new("post.context.react", t!("chan-add-reaction-menu"))
+                    .icon(LucideIcon::FaceSlightlySmilingPlus)
+                    .on_click(move |event, _, cx| {
                         let at = crate::post_row::pointer(event);
                         view.update(cx, |this, cx| this.pick_reaction(react_id.clone(), at, cx))
                             .ok();
-                    },
-                ),
+                    }),
             );
         }
         items.push(MenuItem::separator());
@@ -11471,11 +11578,7 @@ impl ChannelView {
                 view,
                 &id,
                 "pin",
-                if post.pinned {
-                    LucideIcon::PinOff
-                } else {
-                    LucideIcon::Pin
-                },
+                pin_icon(post.pinned),
                 if post.pinned {
                     t!("chan-unpin")
                 } else {
@@ -11491,11 +11594,7 @@ impl ChannelView {
                 view,
                 &id,
                 "save",
-                if post.saved {
-                    LucideIcon::BookmarkCheck
-                } else {
-                    LucideIcon::Bookmark
-                },
+                save_icon(post.saved),
                 if post.saved {
                     t!("chan-unsave")
                 } else {

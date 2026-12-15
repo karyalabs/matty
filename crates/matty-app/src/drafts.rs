@@ -409,40 +409,50 @@ impl DraftsView {
         if let Some(draft) = draft {
             let open = draft.clone();
             let send = draft.clone();
-            items.push(MenuItem::new("draft.open", t!("drafts-resume")).on_click(
-                cx.listener(move |_, _, _, cx| cx.emit(DraftsEvent::Open(open.clone()))),
-            ));
             items.push(
-                MenuItem::new("draft.send", t!("drafts-send")).on_click(cx.listener(
-                    move |this, _, window, cx| this.ask(Confirm::Send(send.clone()), window, cx),
-                )),
+                MenuItem::new("draft.open", t!("drafts-resume"))
+                    .icon(LucideIcon::Pencil)
+                    .on_click(
+                        cx.listener(move |_, _, _, cx| cx.emit(DraftsEvent::Open(open.clone()))),
+                    ),
+            );
+            items.push(
+                MenuItem::new("draft.send", t!("drafts-send"))
+                    .icon(LucideIcon::Send)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.ask(Confirm::Send(send.clone()), window, cx)
+                    })),
             );
             let body = draft.body.clone();
             items.push(
-                MenuItem::new("draft.copy", t!("drafts-copy")).on_click(cx.listener(
-                    move |_, _, _, cx| {
+                MenuItem::new("draft.copy", t!("drafts-copy"))
+                    .icon(LucideIcon::Copy)
+                    .on_click(cx.listener(move |_, _, _, cx| {
                         cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
                             body.to_string(),
                         ));
                         cx.emit(DraftsEvent::Copied);
-                    },
-                )),
+                    })),
             );
             if draft.aside.is_none() {
                 if draft.thread_root.is_none() {
                     let moving = draft.clone();
-                    items.push(MenuItem::new("draft.move", t!("drafts-move")).on_click(
-                        cx.listener(move |_, _, _, cx| cx.emit(DraftsEvent::Move(moving.clone()))),
-                    ));
+                    items.push(
+                        MenuItem::new("draft.move", t!("drafts-move"))
+                            .icon(LucideIcon::MoveRight)
+                            .on_click(cx.listener(move |_, _, _, cx| {
+                                cx.emit(DraftsEvent::Move(moving.clone()))
+                            })),
+                    );
                 }
                 if crate::priority::Features::read(cx).scheduled {
                     let schedule = draft.clone();
                     items.push(
-                        MenuItem::new("draft.schedule", t!("drafts-schedule")).on_click(
-                            cx.listener(move |this, _, window, cx| {
+                        MenuItem::new("draft.schedule", t!("drafts-schedule"))
+                            .icon(LucideIcon::CalendarClock)
+                            .on_click(cx.listener(move |this, _, window, cx| {
                                 this.pick_time(schedule.clone(), window, cx)
-                            }),
-                        ),
+                            })),
                     );
                 }
             }
@@ -450,6 +460,7 @@ impl DraftsView {
             items.push(MenuItem::separator());
             items.push(
                 MenuItem::new("draft.delete", t!("drafts-delete"))
+                    .icon(LucideIcon::Trash2)
                     .destructive()
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.ask(Confirm::Delete(delete.clone()), window, cx)
@@ -479,6 +490,7 @@ impl DraftsView {
                 if stale > 0 {
                     items.push(
                         MenuItem::new("drafts.delete-old", t!("drafts-delete-old", count = stale))
+                            .icon(LucideIcon::Trash2)
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.ask(Confirm::DeleteOld, window, cx)
                             })),
@@ -486,6 +498,7 @@ impl DraftsView {
                 }
                 items.push(
                     MenuItem::new("drafts.delete-all", t!("drafts-delete-all"))
+                        .icon(LucideIcon::Trash2)
                         .destructive()
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.ask(Confirm::DeleteAll, window, cx)
