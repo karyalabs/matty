@@ -154,7 +154,7 @@ impl EventEmitter<AccountEvent> for AccountView {}
 
 impl AccountView {
     pub fn new(account: Account, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let menu = cx.new(|cx| MenuState::new([], cx));
+        let menu = cx.new(|cx| MenuState::new([], cx).compact());
         let status_input =
             cx.new(|cx| InputState::new(window, cx).placeholder(t!("status-placeholder")));
         let status_picker =

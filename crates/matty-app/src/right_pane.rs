@@ -2183,7 +2183,7 @@ impl RightPaneView {
             state
         });
         let links_dialog = cx.new(|cx| crate::channel::links_dialog::LinksDialog::new(window, cx));
-        let menu = cx.new(|cx| MenuState::new([], cx));
+        let menu = cx.new(|cx| MenuState::new([], cx).compact());
         let subscriptions = vec![
             // A post keeps the selection its menu gave it only while the
             // menu shows.

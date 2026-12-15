@@ -1119,8 +1119,8 @@ impl SidebarView {
         cx: &mut Context<Self>,
     ) -> Self {
         let items = Self::plus_items(crate::teams::TeamRights::default(), cx);
-        let menu = cx.new(|cx| MenuState::new(items, cx));
-        let row_menu = cx.new(|cx| MenuState::new([], cx));
+        let menu = cx.new(|cx| MenuState::new(items, cx).compact());
+        let row_menu = cx.new(|cx| MenuState::new([], cx).compact());
         // Rows the user renames for themselves follow at once (#1591).
         let aliases = cx.observe_global::<crate::user_notes::UserNotes>(|this, cx| {
             let mut model = this.model.clone();

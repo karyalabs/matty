@@ -349,9 +349,9 @@ const MORE_WIDTH: f32 = 220.;
 
 impl TeamsModel {
     pub fn new(teams: Vec<Team>, current: Option<SharedString>, cx: &mut Context<Self>) -> Self {
-        let menu = cx.new(|cx| MenuState::new([], cx).width(px(MENU_WIDTH)));
-        let more = cx.new(|cx| MenuState::new([], cx).width(px(MORE_WIDTH)));
-        let team_menu = cx.new(|cx| MenuState::new([], cx));
+        let menu = cx.new(|cx| MenuState::new([], cx).compact().width(px(MENU_WIDTH)));
+        let more = cx.new(|cx| MenuState::new([], cx).compact().width(px(MORE_WIDTH)));
+        let team_menu = cx.new(|cx| MenuState::new([], cx).compact());
         let mut this = Self {
             teams,
             current,

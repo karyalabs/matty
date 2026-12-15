@@ -1243,7 +1243,7 @@ pub(crate) fn heading_menu(composer: &Entity<ComposerState>, cx: &mut App) -> En
             })
         }));
     }
-    cx.new(|cx| MenuState::new(items, cx))
+    cx.new(|cx| MenuState::new(items, cx).compact())
 }
 
 /// Marks or unmarks the lines the composer's selection touches.

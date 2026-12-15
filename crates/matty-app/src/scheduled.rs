@@ -713,7 +713,7 @@ impl ScheduledView {
         );
         Self {
             rows: Vec::new(),
-            actions: cx.new(|cx| MenuState::new([], cx)),
+            actions: cx.new(|cx| MenuState::new([], cx).compact()),
             dialog,
             editing: None,
             confirm: DialogHandle::new(false),

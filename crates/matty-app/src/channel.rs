@@ -4189,8 +4189,8 @@ impl ChannelView {
         crate::updater::watch_composer(&composer, cx);
         #[cfg(not(target_family = "wasm"))]
         crate::spelling::check(&composer, cx);
-        let menu = cx.new(|cx| MenuState::new([], cx));
-        let header_menu = cx.new(|cx| MenuState::new([], cx));
+        let menu = cx.new(|cx| MenuState::new([], cx).compact());
+        let header_menu = cx.new(|cx| MenuState::new([], cx).compact());
         let edit = cx.new(|cx| ChannelEditView::new(window, cx));
         let banner_edit = cx.new(|cx| crate::channel_settings::BannerView::new(window, cx));
         let notifications = cx.new(|_| NotificationsView::new());

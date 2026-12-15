@@ -844,7 +844,7 @@ impl Render for DraftsView {
         let theme = UiTheme::read(cx).clone();
         let actions = self
             .actions
-            .get_or_insert_with(|| cx.new(|cx| MenuState::new([], cx)))
+            .get_or_insert_with(|| cx.new(|cx| MenuState::new([], cx).compact()))
             .clone();
         let scheduled = self.scheduled_tab(cx).filter(|_| self.scheduled_tab);
         if self.model.drafts.is_empty() {
