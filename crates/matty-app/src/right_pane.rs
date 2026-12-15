@@ -4269,6 +4269,23 @@ impl RightPaneView {
         };
         let newer = thread.replies.len() - shown.replies.len() - older;
         let paged = older > 0 || !thread.older || thread.failed_older;
+        // Sync publishes a thread again as it fetches it, mostly unchanged:
+        // measuring every row anew would drop their heights and the thread
+        // would jump. The head rows are cheap; of the replies, only those
+        // that changed. What every row shows changing measures them all.
+        let changed: Option<Vec<usize>> = (shown.new_from == thread.new_from
+            && shown.no_reactions == thread.no_reactions
+            && shown.waiting_on == thread.waiting_on)
+            .then(|| {
+                shown
+                    .replies
+                    .iter()
+                    .zip(&thread.replies[older..])
+                    .enumerate()
+                    .filter(|(_, (was, now))| was != now)
+                    .map(|(index, _)| THREAD_HEAD + older + index)
+                    .collect()
+            });
         self.content = Some(RightPaneContent::Thread(Box::new(thread)));
         if paged {
             self.loading_older = false;
@@ -4283,9 +4300,15 @@ impl RightPaneView {
                 // The list keeps the row at the top of the viewport where
                 // it was, so the reader's place holds.
                 list.splice(THREAD_HEAD..THREAD_HEAD, older, cx);
-                list.remeasure_items(0..THREAD_HEAD, cx);
-            } else {
-                list.remeasure(cx);
+            }
+            match &changed {
+                Some(rows) => {
+                    list.remeasure_items(0..THREAD_HEAD, cx);
+                    for &row in rows {
+                        list.remeasure_items(row..row + 1, cx);
+                    }
+                }
+                None => list.remeasure(cx),
             }
             if newer > 0 {
                 list.append(newer, cx);
