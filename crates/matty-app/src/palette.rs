@@ -120,6 +120,8 @@ fn channel_items(group: &SharedString, commands: &[ChannelCommand]) -> Vec<Comma
                     LucideIcon::MessageSquare
                 } else if command.id == "app.recent-notifications" {
                     LucideIcon::Bell
+                } else if command.id == "app.about" {
+                    LucideIcon::Info
                 } else if command.id.starts_with("app.") {
                     LucideIcon::AlarmClock
                 } else {

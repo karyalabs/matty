@@ -1095,6 +1095,11 @@ impl MainWindow {
         });
         let toasts = cx.new(ToastState::new);
         let updater = crate::updater::UpdatePrompt::start(toasts.clone(), window, cx);
+        let updates_itself = !matches!(
+            updater.read(cx).status(),
+            crate::updater::UpdateStatus::Unsupported
+        );
+        teams_model.update(cx, |teams, cx| teams.set_updates_itself(updates_itself, cx));
         let drafts_model = if crate::preview::enabled() {
             crate::preview::drafts()
         } else {
@@ -4244,7 +4249,55 @@ impl MainWindow {
         );
     }
 
+    /// What each signed-in server says about its build, in rail order,
+    /// for About Matty.
+    fn about_servers(&self, cx: &gpui_kit::App) -> Vec<crate::about::ServerAbout> {
+        if crate::preview::enabled() {
+            return crate::preview::about();
+        }
+        let mut servers: Vec<crate::about::ServerAbout> = Vec::new();
+        // The shown server's too, should its engine not have said yet.
+        let shown = cx.try_global::<crate::about::ServerAbout>().cloned();
+        let saved = self
+            .settings
+            .read(cx)
+            .get()
+            .servers
+            .iter()
+            .filter_map(|account| {
+                let config = self.watches.get(&account.data_key())?.config()?;
+                Some(crate::about::ServerAbout::of(&account.server, config))
+            });
+        for about in saved.chain(shown) {
+            // Two accounts on one server show it once.
+            if !servers.iter().any(|known| known.server == about.server) {
+                servers.push(about);
+            }
+        }
+        servers
+    }
+
+    /// The palette's Matty commands: the signed-in account's, then About
+    /// Matty, which the server menu and Help offer too, signed in or not.
     fn app_commands(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> Option<(SharedString, Vec<crate::channel::ChannelCommand>)> {
+        let (group, mut commands) = self
+            .account_commands(cx)
+            .unwrap_or_else(|| (crate::t!("palette-group-matty"), Vec::new()));
+        let run: crate::channel::CommandRun = std::rc::Rc::new(|window, cx| {
+            window.dispatch_action(Box::new(crate::about::ShowAbout), cx)
+        });
+        commands.push(crate::channel::ChannelCommand {
+            id: "app.about".into(),
+            label: crate::t!("about-label"),
+            run,
+        });
+        Some((group, commands))
+    }
+
+    fn account_commands(
         &self,
         cx: &mut Context<Self>,
     ) -> Option<(SharedString, Vec<crate::channel::ChannelCommand>)> {
@@ -11959,7 +12012,10 @@ impl Render for MainWindow {
             .on_action(|_: &crate::actions::ToggleDarkMode, _, cx| crate::toggle_dark_mode(cx))
             .on_action(
                 cx.listener(|this, _: &crate::about::ShowAbout, window, cx| {
-                    this.about.update(cx, |about, cx| about.open(window, cx));
+                    let app = crate::about::AppAbout::current(cx);
+                    let servers = this.about_servers(cx);
+                    this.about
+                        .update(cx, |about, cx| about.open(app, servers, window, cx));
                 }),
             )
             .on_action(

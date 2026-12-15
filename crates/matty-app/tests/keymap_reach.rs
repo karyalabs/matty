@@ -32,7 +32,7 @@ impl Render for Root {
 }
 
 /// Rows that are not expected to run an action here, and why.
-const ELSEWHERE: [(&str, &str); 14] = [
+const ELSEWHERE: [(&str, &str); 15] = [
     // The composer reads these keys itself, so that the same keys format
     // an edit and a reply (`channel::format_shortcut`, tested there).
     ("Bold", "the composer handles the key"),
@@ -55,6 +55,8 @@ const ELSEWHERE: [(&str, &str); 14] = [
     // Handled for every window by `menu::init`, which tests leave out, and
     // by the main window where closing hides Matty (tests/close_keeps_running.rs).
     ("Close window", "handled app-wide"),
+    // Handled app-wide by `menu::init`; tests/app_menu.rs presses it.
+    ("Quit Matty", "handled app-wide"),
 ];
 
 /// Where focus rests when the keys are pressed.

@@ -2283,6 +2283,25 @@ pub fn notify_props() -> std::collections::HashMap<String, String> {
     .collect()
 }
 
+/// What each preview server says about its build, for About Matty.
+pub fn about() -> Vec<crate::about::ServerAbout> {
+    servers()
+        .into_iter()
+        .enumerate()
+        .map(|(index, server)| crate::about::ServerAbout {
+            site: server.name.clone(),
+            server: format!("https://{}", server.host).into(),
+            version: ["10.11.4", "10.5.14", "9.11.18"][index % 3].into(),
+            enterprise: index == 1,
+            build_number: Some(["17004261127", "15824790385", "12783469120"][index % 3].into()),
+            build_date: Some("Tue Nov 18 2025 14:02:31 UTC".into()),
+            build_hash: Some(["4fe2c7a19d", "a06b3e58c2", "7c9d0e1f35"][index % 3].into()),
+            plan: (index == 1).then(|| "professional".into()),
+            licensed_to: (index == 1).then(|| "Acme Corp".into()),
+        })
+        .collect()
+}
+
 pub fn account() -> Account {
     Account {
         user_id: "u-arya".into(),

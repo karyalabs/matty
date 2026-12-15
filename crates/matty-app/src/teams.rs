@@ -329,6 +329,9 @@ pub struct TeamsModel {
     /// The teams whose tabs did not fit, and their menu.
     more: Entity<MenuState>,
     hidden: Vec<SharedString>,
+    /// This build updates itself, so the server menu offers Check for
+    /// updates.
+    updates_itself: bool,
 }
 
 impl EventEmitter<TeamsEvent> for TeamsModel {}
@@ -361,9 +364,20 @@ impl TeamsModel {
             team_menu,
             more,
             hidden: Vec::new(),
+            updates_itself: false,
         };
         this.refresh_menu(cx);
         this
+    }
+
+    /// Whether this build updates itself; the server menu offers Check for
+    /// updates only then, the way it is offered nowhere a package manager
+    /// or the web page brings new versions.
+    pub fn set_updates_itself(&mut self, updates_itself: bool, cx: &mut Context<Self>) {
+        if self.updates_itself != updates_itself {
+            self.updates_itself = updates_itself;
+            self.refresh_menu(cx);
+        }
     }
 
     pub fn servers(&self) -> &[Server] {
@@ -612,8 +626,9 @@ impl TeamsModel {
 
     /// Rebuilds the menus: the server menu lists servers only, then adding
     /// a server, joining a team (when the server has one team, so there are
-    /// no tabs to join from) and managing servers (spec §6); the More menu
-    /// lists the teams whose tabs do not fit (spec §7).
+    /// no tabs to join from) and managing servers (spec §6), then the app's
+    /// own items ([`app_items`]); the More menu lists the teams whose tabs
+    /// do not fit (spec §7).
     pub fn refresh_menu(&mut self, cx: &mut Context<Self>) {
         let view = cx.entity().downgrade();
         let emit = move |event: TeamsEvent| {
@@ -728,6 +743,9 @@ impl TeamsModel {
                 .icon(LucideIcon::Server)
                 .on_click(emit(TeamsEvent::ManageServers)),
         );
+        if !cfg!(target_os = "macos") {
+            items.extend(app_items(self.updates_itself));
+        }
         self.menu.update(cx, |menu, cx| menu.set_items(items, cx));
         self.refresh_more(cx);
     }
@@ -1008,6 +1026,77 @@ impl TeamsModel {
                 .into_any_element(),
         )
     }
+}
+
+/// The app's own items, after the server's: About, updates, Settings,
+/// the shortcuts, the logs, a problem report and Quit. The macOS menu bar
+/// holds them there; Linux, Windows and the browser draw no menu bar, so
+/// the server menu in the window's top-left corner offers them, as the
+/// Mattermost desktop app's menu in that corner does. The browser has no
+/// logs folder, no update to install and nothing to quit.
+fn app_items(updates_itself: bool) -> Vec<MenuItem> {
+    use crate::actions;
+    let run = |action: fn() -> Box<dyn gpui_kit::Action>| {
+        move |_: &gpui_kit::ClickEvent, window: &mut Window, cx: &mut App| {
+            window.dispatch_action(action(), cx)
+        }
+    };
+    // The shortcut the keymap row labelled `label` has, as the menu bar shows.
+    let keys = |item: MenuItem, label: &str| match actions::keys_for(label) {
+        Some(keys) => item.shortcut(keys),
+        None => item,
+    };
+    let desktop = !cfg!(target_family = "wasm");
+    let mut items = vec![
+        MenuItem::separator(),
+        MenuItem::new("teams.app.about", t!("about-menu"))
+            .icon(LucideIcon::Info)
+            .on_click(run(|| Box::new(crate::about::ShowAbout))),
+    ];
+    if updates_itself && desktop {
+        items.push(
+            MenuItem::new("teams.app.check-updates", t!("menu-check-updates"))
+                .icon(LucideIcon::RefreshCw)
+                .on_click(run(|| Box::new(crate::menu::CheckForUpdates))),
+        );
+    }
+    items.push(keys(
+        MenuItem::new(
+            "teams.app.settings",
+            t!("menu-dialog-item", name = t!("keymap-settings").to_string()),
+        )
+        .icon(LucideIcon::Settings2)
+        .on_click(run(|| Box::new(actions::OpenSettings))),
+        "Settings", // i18n-ignore: a keymap row's label
+    ));
+    items.push(keys(
+        MenuItem::new("teams.app.shortcuts", t!("keymap-keyboard-shortcuts"))
+            .icon(LucideIcon::Keyboard)
+            .on_click(run(|| Box::new(actions::ShowShortcuts))),
+        "Keyboard shortcuts", // i18n-ignore: a keymap row's label
+    ));
+    if desktop {
+        items.push(
+            MenuItem::new("teams.app.logs", t!("menu-open-logs"))
+                .icon(LucideIcon::FolderOpen)
+                .on_click(run(|| Box::new(crate::menu::OpenLogs))),
+        );
+    }
+    items.push(
+        MenuItem::new("teams.app.report", t!("menu-report-problem"))
+            .icon(LucideIcon::Bug)
+            .on_click(run(|| Box::new(crate::menu::ReportProblem))),
+    );
+    if desktop {
+        items.push(MenuItem::separator());
+        items.push(keys(
+            MenuItem::new("teams.app.quit", t!("menu-quit"))
+                .icon(LucideIcon::Power)
+                .on_click(run(|| Box::new(crate::menu::Quit))),
+            "Quit Matty", // i18n-ignore: a keymap row's label
+        ));
+    }
+    items
 }
 
 /// "View members", or "Manage members" for a team admin, as the web app.
