@@ -2732,6 +2732,14 @@ fn header_line(
     })
 }
 
+/// The window's selected text as a copy writes it: a message's name and
+/// time as its "Ada [12:24]: " prefix, never as the markers that carry them.
+pub(crate) fn selected_text(window: &mut Window, cx: &mut App) -> String {
+    crate::ui::message::apply_copy_prefixes(&gpui_kit::base::TextSelection::selected_text(
+        window, cx,
+    ))
+}
+
 /// What Quote quotes from a post whose Markdown is `body`: the text
 /// selected in the window when it lies inside the post, as the web app's
 /// "Quote selection" does, else the whole post.
@@ -6396,7 +6404,7 @@ impl ChannelView {
             return;
         };
         let (user_id, body) = (post.author_id.clone(), post.body.clone());
-        let mut selected = gpui_kit::base::TextSelection::selected_text(window, cx);
+        let mut selected = crate::channel::selected_text(window, cx);
         if selected.trim().is_empty() {
             selected = std::mem::take(&mut self.menu_selection);
         }
@@ -6471,7 +6479,7 @@ impl ChannelView {
         let Some(body) = self.shown_post(id).map(|post| post.body.clone()) else {
             return;
         };
-        let mut selected = gpui_kit::base::TextSelection::selected_text(window, cx);
+        let mut selected = crate::channel::selected_text(window, cx);
         if selected.trim().is_empty() {
             selected = std::mem::take(&mut self.menu_selection);
         }
@@ -8965,7 +8973,7 @@ impl ChannelView {
         let Some(post) = self.shown_post(id).cloned() else {
             return;
         };
-        self.menu_selection = gpui_kit::base::TextSelection::selected_text(window, cx);
+        self.menu_selection = crate::channel::selected_text(window, cx);
         self.context_post = matches!(menu, PostMenu::Context).then(|| post.id.clone());
         let delete_others = self.post_rights_for(&post);
         let mut items = match menu {

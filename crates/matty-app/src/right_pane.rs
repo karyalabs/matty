@@ -1895,7 +1895,7 @@ impl PostHost for RightPaneView {
             self.menu_rights(),
             cx,
         );
-        let selected = gpui_kit::base::TextSelection::selected_text(window, cx);
+        let selected = crate::channel::selected_text(window, cx);
         if let Some((query, shown)) = crate::channel::selection_search(&selected) {
             items.insert(
                 0,
@@ -2165,7 +2165,7 @@ impl RightPaneView {
             return;
         };
         let (user_id, body) = (post.author_id.clone(), post.body.clone());
-        let mut selected = gpui_kit::base::TextSelection::selected_text(window, cx);
+        let mut selected = crate::channel::selected_text(window, cx);
         if selected.trim().is_empty() {
             selected = std::mem::take(&mut self.menu_selection);
         }
@@ -2232,7 +2232,7 @@ impl RightPaneView {
         let Some(body) = self.thread_post(id).map(|post| post.body.clone()) else {
             return;
         };
-        let mut selected = gpui_kit::base::TextSelection::selected_text(window, cx);
+        let mut selected = crate::channel::selected_text(window, cx);
         if selected.trim().is_empty() {
             selected = std::mem::take(&mut self.menu_selection);
         }
@@ -6900,7 +6900,7 @@ impl RightPaneView {
                             .unwrap_or_default(),
                         cx,
                     );
-                    let selected = gpui_kit::base::TextSelection::selected_text(window, cx);
+                    let selected = crate::channel::selected_text(window, cx);
                     menu_view
                         .update(cx, |this, cx| {
                             this.menu_selection = selected;
