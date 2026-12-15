@@ -191,9 +191,10 @@ impl Seen {
     }
 }
 
-/// The width of gpuicn's Resizable handle, counted when turning the
-/// persisted right-pane width into the channel width the split wants.
-const SPLIT_HANDLE: f32 = 8.;
+/// The width gpuicn's Resizable handle takes in the layout (its 1px line;
+/// its hit area lies over the panes), counted when turning the persisted
+/// right-pane width into the channel width the split wants.
+const SPLIT_HANDLE: f32 = 1.;
 /// The text size presets the Preferences sheet offers, within the
 /// 0.8–1.5 range settings accept.
 const TEXT_SIZES: &[(&str, f32)] = &[

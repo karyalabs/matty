@@ -11099,9 +11099,9 @@ impl Render for RightPaneView {
             .min_w_0()
             .flex()
             .flex_col()
-            .bg(theme.colors.background)
-            .border_l(style::hairline())
-            .border_color(theme.colors.border);
+            // No border of its own: the split's line, the drawer's edge or
+            // the sidebar's line beside it already draws one.
+            .bg(theme.colors.background);
         self.watch_sends(cx);
         if let Some(RightPaneContent::Thread(thread)) = &self.content {
             let posts: Vec<Post> = std::iter::once(&thread.root)
