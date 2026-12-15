@@ -59,6 +59,7 @@ pub mod interactive_dialog;
 mod ios_files;
 pub mod issue_link;
 pub mod link_check;
+mod link_status;
 pub mod links;
 pub mod live;
 #[cfg(test)]
