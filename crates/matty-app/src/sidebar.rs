@@ -1602,6 +1602,7 @@ impl SidebarView {
                 view.update(cx, |_, cx| cx.emit(event.clone())).ok();
             })
         };
+        let target = format!("category.{id}");
         let (id, name) = (category.id.clone(), category.name.clone());
         let unread: Vec<SharedString> = category
             .rows
@@ -1836,10 +1837,7 @@ impl SidebarView {
                 .destructive(),
             );
         }
-        self.row_menu.update(cx, |menu, cx| {
-            menu.set_items(items, cx);
-            menu.open_at(Some(at), window, cx);
-        });
+        crate::pointer_menu::open_at(&self.row_menu, target, items, at, window, cx);
     }
 
     fn open_row_menu(
@@ -1864,10 +1862,7 @@ impl SidebarView {
         } else {
             self.row_items(&row, cx)
         };
-        self.row_menu.update(cx, |menu, cx| {
-            menu.set_items(items, cx);
-            menu.open_at(Some(at), window, cx);
-        });
+        crate::pointer_menu::open_at(&self.row_menu, id.clone(), items, at, window, cx);
     }
 
     pub fn model(&self) -> &SidebarModel {
@@ -3748,11 +3743,10 @@ impl Render for SidebarView {
                     }
                 }),
         );
-        sidebar.child(
-            Menu::new(&self.row_menu, t!("sidebar-channel-options"))
-                .context_area(div())
-                .disabled(true),
-        )
+        sidebar.child(crate::pointer_menu::host(
+            &self.row_menu,
+            t!("sidebar-channel-options"),
+        ))
     }
 }
 

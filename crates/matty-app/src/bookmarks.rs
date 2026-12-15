@@ -999,10 +999,14 @@ impl BookmarksBar {
                     gpui_kit::MouseButton::Right,
                     cx.listener(move |this, event: &gpui_kit::MouseDownEvent, window, cx| {
                         let items = this.actions(&menu_for, "bookmark.context", cx);
-                        this.menu.update(cx, |menu, cx| {
-                            menu.set_items(items, cx);
-                            menu.open_at(Some(event.position), window, cx);
-                        });
+                        crate::pointer_menu::open_at(
+                            &this.menu,
+                            menu_for.id.clone(),
+                            items,
+                            event.position,
+                            window,
+                            cx,
+                        );
                     }),
                 )
                 .child(
@@ -1173,11 +1177,7 @@ impl Render for BookmarksBar {
                         }),
                 ))
             })
-            .child(
-                Menu::new(&self.menu, t!("bookmark-menu"))
-                    .context_area(div())
-                    .disabled(true),
-            )
+            .child(crate::pointer_menu::host(&self.menu, t!("bookmark-menu")))
             .child(self.editor_dialog(window, cx))
             .child(self.delete_dialog(window, cx))
     }

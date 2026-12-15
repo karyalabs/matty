@@ -41,7 +41,7 @@ use crate::ui::{
     emoji_picker::{EmojiPickerEvent, EmojiPickerState},
     input::{Input, InputEvent, InputState},
     lightbox::{LightboxImage, LightboxState, lightbox},
-    menu::{Menu, MenuItem, MenuState},
+    menu::{MenuItem, MenuState},
     message::{MessageHighlight, new_messages_divider},
     message_list::{MessageList, MessageListState},
     popover::popover,
@@ -1215,6 +1215,9 @@ pub struct RightPaneView {
     thread_focus: FocusHandle,
     /// The keyboard-selected row of the thread transcript (PLAN §4.2).
     selection: Option<usize>,
+    /// The selection before a post's menu opened on its row and selected
+    /// it, given back when the menu closes.
+    selection_before_menu: Option<Option<usize>>,
     /// "Select messages" in a thread: the posts picked to copy or quote
     /// together, while the user is picking (#1617).
     picking: Option<Vec<SharedString>>,
@@ -1664,7 +1667,7 @@ impl PostHost for RightPaneView {
                 })),
             );
         }
-        self.open_menu(items, at, window, cx);
+        self.open_menu(post.id.clone(), items, at, window, cx);
     }
 
     fn open_post_link(&mut self, url: SharedString, cx: &mut Context<Self>) {
@@ -1708,8 +1711,8 @@ impl PostHost for RightPaneView {
             self.menu_rights(),
             cx,
         ));
-        self.select_post(&id, window, cx);
-        self.open_menu(items, at, window, cx);
+        self.select_for_menu(&id, window, cx);
+        self.open_menu(id.clone(), items, at, window, cx);
     }
 
     fn open_post_file(&mut self, file: SharedString, cx: &mut Context<Self>) {
@@ -1746,8 +1749,8 @@ impl PostHost for RightPaneView {
             self.menu_rights(),
             cx,
         ));
-        self.select_post(&id, window, cx);
-        self.open_menu(items, at, window, cx);
+        self.select_for_menu(&id, window, cx);
+        self.open_menu(id.clone(), items, at, window, cx);
     }
 
     fn open_in_browser(&mut self, post: SharedString, cx: &mut Context<Self>) {
@@ -2180,7 +2183,18 @@ impl RightPaneView {
             state
         });
         let links_dialog = cx.new(|cx| crate::channel::links_dialog::LinksDialog::new(window, cx));
+        let menu = cx.new(|cx| MenuState::new([], cx));
         let subscriptions = vec![
+            // A post keeps the selection its menu gave it only while the
+            // menu shows.
+            cx.observe(&menu, |this, menu, cx| {
+                if !menu.read(cx).is_open()
+                    && let Some(before) = this.selection_before_menu.take()
+                {
+                    this.selection = before;
+                    cx.notify();
+                }
+            }),
             cx.subscribe(
                 &links_dialog,
                 |this: &mut Self, _, event: &crate::channel::links_dialog::LinksEvent, cx| {
@@ -2345,10 +2359,11 @@ impl RightPaneView {
             focus: cx.focus_handle(),
             thread_focus: cx.focus_handle(),
             selection: None,
+            selection_before_menu: None,
             picking: None,
             links_dialog,
             loading_older: false,
-            menu: cx.new(|cx| MenuState::new([], cx)),
+            menu,
             me: me.into(),
             me_username: SharedString::default(),
             profiles: Vec::new(),
@@ -4898,6 +4913,19 @@ impl RightPaneView {
     }
 
     /// Selects the row showing `id`.
+    /// Selects `id`'s row for the menu about to open on it, unless the
+    /// press is closing that menu; [`Self::selection_before_menu`] comes
+    /// back when the menu closes.
+    fn select_for_menu(&mut self, id: &SharedString, window: &mut Window, cx: &mut Context<Self>) {
+        if crate::pointer_menu::closes(&self.menu, id, window, cx) {
+            return;
+        }
+        if self.selection_before_menu.is_none() {
+            self.selection_before_menu = Some(self.selection);
+        }
+        self.select_post(id, window, cx);
+    }
+
     fn select_post(&mut self, id: &SharedString, window: &mut Window, cx: &mut Context<Self>) {
         let Some(RightPaneContent::Thread(thread)) = &self.content else {
             return;
@@ -4957,18 +4985,18 @@ impl RightPaneView {
         items
     }
 
-    /// Opens the shared menu at the pointer with `items`.
+    /// Opens the shared menu at the pointer with `items`, or closes it
+    /// when that press found it open for `target` (see
+    /// [`crate::pointer_menu`]).
     pub(super) fn open_menu(
         &mut self,
+        target: impl Into<SharedString>,
         items: Vec<MenuItem>,
         at: gpui_kit::Point<gpui_kit::Pixels>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.menu.update(cx, |menu, cx| {
-            menu.set_items(items, cx);
-            menu.open_at(Some(at), window, cx);
-        });
+        crate::pointer_menu::open_at(&self.menu, target, items, at, window, cx);
     }
 
     /// Opens the picker for `target` (a post to react to, or the reply).
@@ -6257,8 +6285,8 @@ impl RightPaneView {
                     menu_view
                         .update(cx, |this, cx| {
                             this.menu_selection = selected;
-                            this.select_post(&id, window, cx);
-                            this.open_menu(items, event.position, window, cx);
+                            this.select_for_menu(&id, window, cx);
+                            this.open_menu(id.clone(), items, event.position, window, cx);
                         })
                         .ok();
                 },
@@ -6928,7 +6956,13 @@ impl RightPaneView {
                                             return;
                                         }
                                         let items = this.send_and_remind_items(true, cx);
-                                        this.open_menu(items, event.position, window, cx);
+                                        this.open_menu(
+                                            "composer.send",
+                                            items,
+                                            event.position,
+                                            window,
+                                            cx,
+                                        );
                                     },
                                 ),
                             ),
@@ -8697,8 +8731,10 @@ impl RightPaneView {
         .on_click(move |event: &gpui_kit::ClickEvent, window, cx| {
             let at = event.position();
             let items = due_menu(&post, due, today);
-            view.update(cx, |this, cx| this.open_menu(items, at, window, cx))
-                .ok();
+            view.update(cx, |this, cx| {
+                this.open_menu(format!("due.{post}"), items, at, window, cx)
+            })
+            .ok();
         })
     }
 
@@ -8781,8 +8817,10 @@ impl RightPaneView {
                 })
                 .collect();
             let at = event.position();
-            view.update(cx, |this, cx| this.open_menu(items, at, window, cx))
-                .ok();
+            view.update(cx, |this, cx| {
+                this.open_menu(format!("later.{post_id}"), items, at, window, cx)
+            })
+            .ok();
         })
     }
 
@@ -10511,7 +10549,15 @@ impl RightPaneView {
                             );
                             let at = event.position;
                             menu_view
-                                .update(cx, |this, cx| this.open_menu(items, at, window, cx))
+                                .update(cx, |this, cx| {
+                                    this.open_menu(
+                                        format!("member.{}", menu_profile.user_id),
+                                        items,
+                                        at,
+                                        window,
+                                        cx,
+                                    )
+                                })
                                 .ok();
                         },
                     )
@@ -10603,7 +10649,13 @@ impl RightPaneView {
                                         let at = event.position();
                                         menu_view
                                             .update(cx, |this, cx| {
-                                                this.open_menu(items, at, window, cx)
+                                                this.open_menu(
+                                                    format!("member.{}", menu_profile.user_id),
+                                                    items,
+                                                    at,
+                                                    window,
+                                                    cx,
+                                                )
                                             })
                                             .ok();
                                     },
@@ -11056,11 +11108,10 @@ impl Render for RightPaneView {
             .child(self.remind_dialog.clone())
             .child(self.links_dialog.clone())
             .children(self.post_picker(window, cx))
-            .child(
-                Menu::new(&self.menu, t!("pane-message-actions"))
-                    .context_area(div())
-                    .disabled(true),
-            )
+            .child(crate::pointer_menu::host(
+                &self.menu,
+                t!("pane-message-actions"),
+            ))
             .key_context(actions::RIGHT_PANE)
             .track_focus(&self.focus)
             // Escape closes find in the thread before the pane.

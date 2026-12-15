@@ -78,7 +78,7 @@ impl RightPaneView {
                         crate::t!("nudge-send-and-remind"),
                         this.send_and_remind_items(false, cx),
                     ));
-                    this.open_menu(items, at, window, cx)
+                    this.open_menu("composer.schedule", items, at, window, cx)
                 })
                 .ok();
             },
@@ -122,7 +122,7 @@ impl RightPaneView {
                         },
                         cx,
                     );
-                    this.open_menu(items, at, window, cx);
+                    this.open_menu("composer.saved-replies", items, at, window, cx);
                 })
                 .ok();
             },

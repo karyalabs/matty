@@ -3495,6 +3495,9 @@ pub struct ChannelView {
     jump_asked: Option<SharedString>,
     /// The row chosen with the keyboard (PLAN §4.2); single keys act on it.
     selection: Option<usize>,
+    /// The selection before a post's menu opened on its row and selected
+    /// it, given back when the menu closes.
+    selection_before_menu: Option<Option<usize>>,
     /// "Select messages" (#1499): the posts picked to copy together, while
     /// the user is picking.
     picking: Option<Vec<SharedString>>,
@@ -3699,14 +3702,14 @@ impl PostHost for ChannelView {
         let Some(post) = self.shown_post(&id).cloned() else {
             return;
         };
-        self.select_post(&id, window, cx);
+        self.select_for_menu(&id, window, cx);
         let delete_others = self.post_rights_for(&post);
         let mut items = post_row::link_items(&cx.entity().downgrade(), &url, &post, cx);
         if let Some(item) = self.add_my_link_item(&url, &post, cx) {
             items.insert(items.len().saturating_sub(1), item);
         }
         items.extend(Self::context_items_for(&post, self.away, delete_others, cx));
-        self.open_menu(items, at, window, cx);
+        self.open_menu(id.clone(), items, at, window, cx);
     }
 
     fn open_post_file(&mut self, file: SharedString, cx: &mut Context<Self>) {
@@ -3728,11 +3731,11 @@ impl PostHost for ChannelView {
         let Some(post) = self.shown_post(&id).cloned() else {
             return;
         };
-        self.select_post(&id, window, cx);
+        self.select_for_menu(&id, window, cx);
         let delete_others = self.post_rights_for(&post);
         let mut items = post_row::file_items(&cx.entity().downgrade(), &file, &post.files, cx);
         items.extend(Self::context_items_for(&post, self.away, delete_others, cx));
-        self.open_menu(items, at, window, cx);
+        self.open_menu(id.clone(), items, at, window, cx);
     }
 
     fn open_in_browser(&mut self, post: SharedString, cx: &mut Context<Self>) {
@@ -4061,6 +4064,17 @@ impl ChannelView {
         let bookmarks = cx.new(|cx| crate::bookmarks::BookmarksBar::new(window, cx));
         let composer_input = composer.read(cx).input().clone();
         let subscriptions = vec![
+            // A post keeps the selection its menu gave it only while the
+            // menu shows, as the web app highlights a post while its menu
+            // is open.
+            cx.observe(&menu, |this, menu, cx| {
+                if !menu.read(cx).is_open()
+                    && let Some(before) = this.selection_before_menu.take()
+                {
+                    this.selection = before;
+                    cx.notify();
+                }
+            }),
             // Typed or set (a draft, a send, a cleared command): the slash
             // command line's suggestions follow the text.
             cx.observe(&composer_input, |this, input, cx| {
@@ -4339,6 +4353,7 @@ impl ChannelView {
             pending_jump: None,
             jump_asked: None,
             selection: None,
+            selection_before_menu: None,
             picking: None,
             history: History::default(),
             list_focus: cx.focus_handle(),
@@ -8363,8 +8378,6 @@ impl ChannelView {
         }
     }
 
-    /// Opens the shared menu at the pointer with `items`.
-    /// "Send and remind me if no reply", and when (#1601).
     /// Sends the composer's message here and, once its checks pass, to
     /// `channel` too (#1737).
     pub fn send_also(
@@ -8380,6 +8393,7 @@ impl ChannelView {
         self.also_next = None;
     }
 
+    /// "Send and remind me if no reply", and when (#1601).
     pub(super) fn send_and_remind_items(
         &self,
         heading: bool,
@@ -8396,17 +8410,18 @@ impl ChannelView {
         })
     }
 
+    /// Opens the shared menu at the pointer with `items`, or closes it
+    /// when that press found it open for `target` (see
+    /// [`crate::pointer_menu`]).
     pub(super) fn open_menu(
         &mut self,
+        target: impl Into<SharedString>,
         items: Vec<MenuItem>,
         at: gpui_kit::Point<gpui_kit::Pixels>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.menu.update(cx, |menu, cx| {
-            menu.set_items(items, cx);
-            menu.open_at(Some(at), window, cx);
-        });
+        crate::pointer_menu::open_at(&self.menu, target, items, at, window, cx);
     }
 
     /// Opens one of `id`'s menus at `at`, built from the post as it is now.
@@ -8471,7 +8486,7 @@ impl ChannelView {
                 })),
             );
         }
-        self.open_menu(items, at, window, cx);
+        self.open_menu(post.id.clone(), items, at, window, cx);
     }
 
     /// The "More" menu. A post the server does not have yet only offers
@@ -9088,6 +9103,19 @@ impl ChannelView {
         items.push(MenuItem::separator());
         items.extend(Self::more_items_for(post, away, rights, cx));
         items
+    }
+
+    /// Selects `id`'s row for the menu about to open on it, unless the
+    /// press is closing that menu; [`Self::selection_before_menu`] comes
+    /// back when the menu closes.
+    fn select_for_menu(&mut self, id: &SharedString, window: &mut Window, cx: &mut Context<Self>) {
+        if crate::pointer_menu::closes(&self.menu, id, window, cx) {
+            return;
+        }
+        if self.selection_before_menu.is_none() {
+            self.selection_before_menu = Some(self.selection);
+        }
+        self.select_post(id, window, cx);
     }
 
     /// Selects the row that shows `id`, if it is in the transcript.
@@ -10588,7 +10616,7 @@ impl ChannelView {
         }
         let mut at = event.position();
         at.y = at.y.max(scaled(UiTheme::read(cx), metrics::HEADER_HEIGHT));
-        self.open_menu(items, at, window, cx);
+        self.open_menu("chrome", items, at, window, cx);
     }
 
     fn header(
@@ -11367,7 +11395,7 @@ impl ChannelView {
                     if this.picking.is_some() {
                         return;
                     }
-                    this.select_post(&id, window, cx);
+                    this.select_for_menu(&id, window, cx);
                     this.open_post_menu(&id, PostMenu::Context, event.position, window, cx);
                 }),
             )
@@ -12509,7 +12537,7 @@ impl ChannelView {
                         items.extend(this.also_send_item(cx));
                         items.extend(this.send_online_item(cx));
                         items.extend(this.set_aside_item(cx));
-                        this.open_menu(items, event.position, window, cx);
+                        this.open_menu("composer.send", items, event.position, window, cx);
                     }),
                 );
                 let tools = (!compact || self.more_tools).then(|| {
@@ -12907,13 +12935,11 @@ impl Render for ChannelView {
             )
             .children(overlay)
             .children(self.post_picker(window, cx))
-            // Zero-size host for the shared post menu; it opens at the pointer.
-            // Disabled so the empty host is not a tab stop.
-            .child(
-                Menu::new(&self.menu, t!("chan-message-actions"))
-                    .context_area(div())
-                    .disabled(true),
-            )
+            // The shared post menu; it opens at the pointer.
+            .child(crate::pointer_menu::host(
+                &self.menu,
+                t!("chan-message-actions"),
+            ))
             .child(self.delete_dialog(window, cx))
             .child(crate::source_view::source_dialog(
                 "channel.source",
@@ -16773,6 +16799,136 @@ mod tests {
             cx.update(|_, cx| view.read(cx).selection),
             selected,
             "the post it opened from is still selected"
+        );
+    }
+
+    /// A second click on a post's More button, or a right-click on the
+    /// same post, closes the menu the first opened instead of reopening it.
+    #[gpui_kit::test]
+    fn post_menus_close_on_a_second_click(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::MouseButton;
+        let (view, cx) = lightbox_view(cx);
+        select_post(&view, "p8", cx);
+        let open = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.update(|_, cx| view.read(cx).menu.read(cx).is_open())
+        };
+        press("More actions", (0., 0.), MouseButton::Left, cx);
+        assert!(open(cx));
+        press("More actions", (0., 0.), MouseButton::Left, cx);
+        assert!(!open(cx), "the second click closes it");
+        press("More actions", (0., 0.), MouseButton::Left, cx);
+        assert!(open(cx));
+        cx.simulate_keystrokes("escape");
+        // On the post's text, left of its hover bar.
+        press("More actions", (-240., 0.), MouseButton::Right, cx);
+        assert!(open(cx));
+        press("More actions", (-240., 0.), MouseButton::Right, cx);
+        assert!(!open(cx), "the second right-click closes it");
+    }
+
+    /// The header's Channel actions and Channel menu buttons close their
+    /// menu on a second click, in the main window, where the header also
+    /// drags the window.
+    #[gpui_kit::test]
+    fn header_menus_close_on_a_second_click(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::MouseButton;
+        let (view, cx) = lightbox_view(cx);
+        cx.update(|_, cx| {
+            view.update(cx, |this, cx| {
+                this.set_chrome(
+                    crate::chrome::PaneChrome {
+                        drag: true,
+                        controls: true,
+                        ..Default::default()
+                    },
+                    cx,
+                )
+            })
+        });
+        let open = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.update(|_, cx| {
+                let this = view.read(cx);
+                (
+                    this.menu.read(cx).is_open(),
+                    this.header_menu.read(cx).is_open(),
+                )
+            })
+        };
+        press("Channel actions", (0., 0.), MouseButton::Left, cx);
+        assert_eq!(open(cx), (true, false));
+        press("Channel actions", (0., 0.), MouseButton::Left, cx);
+        assert_eq!(open(cx), (false, false), "the second click closes it");
+        press("Channel menu", (0., 0.), MouseButton::Left, cx);
+        assert_eq!(open(cx), (false, true));
+        press("Channel menu", (0., 0.), MouseButton::Left, cx);
+        assert_eq!(open(cx), (false, false), "the second click closes it");
+    }
+
+    /// A post's hover bar goes once its menu closes and the pointer
+    /// leaves the post, however the menu closed.
+    #[gpui_kit::test]
+    fn a_posts_hover_bar_goes_with_its_menu(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::MouseButton;
+        use gpui_kit::test::TestQueryExt as _;
+        let (_view, cx) = lightbox_view(cx);
+        let draw = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+        };
+        // Onto p8's text, left of its code block's Copy button.
+        let hover_post = |cx: &mut gpui_kit::VisualTestContext| {
+            draw(cx);
+            let copy = cx.update(|window, _| window.find_by_label("Copy code").bounds());
+            let at = copy.center() - gpui_kit::point(px(300.), px(0.));
+            cx.simulate_mouse_move(at, None, gpui_kit::Modifiers::none());
+            draw(cx);
+        };
+        let bar_after_leaving = |cx: &mut gpui_kit::VisualTestContext| {
+            draw(cx);
+            cx.simulate_mouse_move(
+                gpui_kit::point(px(400.), px(4.)),
+                None,
+                gpui_kit::Modifiers::none(),
+            );
+            draw(cx);
+            cx.simulate_mouse_move(
+                gpui_kit::point(px(410.), px(6.)),
+                None,
+                gpui_kit::Modifiers::none(),
+            );
+            draw(cx);
+            cx.update(|window, _| window.try_find_by_label("More actions").is_some())
+        };
+        hover_post(cx);
+        assert!(cx.update(|window, _| window.try_find_by_label("More actions").is_some()));
+        press("More actions", (0., 0.), MouseButton::Left, cx);
+        cx.simulate_keystrokes("escape");
+        assert!(!bar_after_leaving(cx), "closed with Escape");
+
+        hover_post(cx);
+        press("More actions", (0., 0.), MouseButton::Left, cx);
+        press("More actions", (0., 0.), MouseButton::Left, cx);
+        assert!(!bar_after_leaving(cx), "closed with a second click");
+
+        hover_post(cx);
+        press("More actions", (0., 0.), MouseButton::Left, cx);
+        press("Copy text", (0., 0.), MouseButton::Left, cx);
+        assert!(!bar_after_leaving(cx), "closed by picking an item");
+
+        hover_post(cx);
+        press("More actions", (-240., 0.), MouseButton::Right, cx);
+        cx.simulate_keystrokes("escape");
+        assert!(
+            !bar_after_leaving(cx),
+            "a right-click menu closed with Escape"
+        );
+
+        hover_post(cx);
+        press("More actions", (-240., 0.), MouseButton::Right, cx);
+        press("More actions", (-240., 0.), MouseButton::Right, cx);
+        assert!(
+            !bar_after_leaving(cx),
+            "a right-click menu closed by another"
         );
     }
 

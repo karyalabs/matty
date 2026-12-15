@@ -28,7 +28,7 @@ use crate::ui::{
     button::{Button, ButtonSize, ButtonVariant},
     dialog::{DialogHandle, dialog, dialog_description, dialog_popup, dialog_title},
     input::{Textarea, TextareaState},
-    menu::{Menu, MenuItem, MenuState},
+    menu::{MenuItem, MenuState},
     theme::UiTheme,
 };
 
@@ -851,10 +851,14 @@ impl ScheduledView {
                     this.ask(delete.clone(), Confirm::Delete, window, cx)
                 })),
         ];
-        self.actions.update(cx, |menu, cx| {
-            menu.set_items(items, cx);
-            menu.open_at(Some(event.position()), window, cx);
-        });
+        crate::pointer_menu::open_at(
+            &self.actions,
+            row.post.id.clone(),
+            items.into(),
+            event.position(),
+            window,
+            cx,
+        );
     }
 
     fn row(&self, index: usize, row: &Row, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -923,11 +927,10 @@ impl Render for ScheduledView {
             .min_h_0()
             .flex()
             .flex_col()
-            .child(
-                Menu::new(&self.actions, t!("scheduled-options"))
-                    .context_area(div())
-                    .disabled(true),
-            )
+            .child(crate::pointer_menu::host(
+                &self.actions,
+                t!("scheduled-options"),
+            ))
             .child(self.dialog.clone())
             .child(self.confirm_dialog(window, cx));
         if self.rows.is_empty() {

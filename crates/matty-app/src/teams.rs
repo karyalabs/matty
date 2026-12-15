@@ -559,10 +559,7 @@ impl TeamsModel {
                     }),
             );
         }
-        self.team_menu.update(cx, |menu, cx| {
-            menu.set_items(items, cx);
-            menu.open_at(Some(at), window, cx);
-        });
+        crate::pointer_menu::open_at(&self.team_menu, team.id.clone(), items, at, window, cx);
     }
 
     /// The current server's name, as the menu's first label names it.
@@ -1000,11 +997,7 @@ impl TeamsModel {
             div()
                 .w_full()
                 .child(tabs.end(end))
-                .child(
-                    Menu::new(&self.team_menu, t!("teams-tabs"))
-                        .context_area(div())
-                        .disabled(true),
-                )
+                .child(crate::pointer_menu::host(&self.team_menu, t!("teams-tabs")))
                 .into_any_element(),
         )
     }

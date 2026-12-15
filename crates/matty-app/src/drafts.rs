@@ -17,7 +17,7 @@ use crate::ui::{
     dialog::{DialogHandle, dialog_description, dialog_popup, dialog_title},
     input::{Input, InputEvent, InputState},
     input_group::{InputGroup, InputGroupAddon, InputGroupAddonAlignment, InputGroupButton},
-    menu::{Menu, MenuItem, MenuState},
+    menu::{MenuItem, MenuState},
     theme::UiTheme,
 };
 
@@ -494,10 +494,12 @@ impl DraftsView {
             }
         }
         if let Some(menu) = &self.actions {
-            menu.update(cx, |menu, cx| {
-                menu.set_items(items, cx);
-                menu.open_at(Some(event.position()), window, cx);
-            });
+            // One menu per draft, and the header's for all of them.
+            let target = draft.map_or_else(
+                || "drafts".to_string(),
+                |draft| format!("{}.{:?}", draft.channel_id, draft.thread_root),
+            );
+            crate::pointer_menu::open_at(menu, target, items, event.position(), window, cx);
         }
     }
 
@@ -841,11 +843,7 @@ impl Render for DraftsView {
             .flex()
             .flex_col()
             .bg(theme.colors.background)
-            .child(
-                Menu::new(&actions, t!("drafts-menu"))
-                    .context_area(div())
-                    .disabled(true),
-            )
+            .child(crate::pointer_menu::host(&actions, t!("drafts-menu")))
             .child(self.confirm_dialog(window, cx))
             .children(self.schedule.as_ref().map(|(dialog, _)| dialog.clone()))
             .child({

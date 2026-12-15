@@ -21,7 +21,7 @@ use crate::ui::{
     button::{Button, ButtonSize, ButtonVariant},
     input::{Input, InputEvent, InputState},
     input_group::{InputGroup, InputGroupAddon, InputGroupAddonAlignment, InputGroupButton},
-    menu::{Menu, MenuItem, MenuState},
+    menu::{MenuItem, MenuState},
     spinner::Spinner,
     theme::UiTheme,
     toggle::{Toggle, ToggleSize},
@@ -1230,12 +1230,9 @@ impl ThreadsView {
         items.push(emit(
             "threads.row.unfollow",
             t!("threads-unfollow"),
-            ThreadsEvent::Unfollow(root),
+            ThreadsEvent::Unfollow(root.clone()),
         ));
-        self.row_menu.update(cx, |menu, cx| {
-            menu.set_items(items, cx);
-            menu.open_at(Some(at), window, cx);
-        });
+        crate::pointer_menu::open_at(&self.row_menu, root, items, at, window, cx);
     }
 
     fn on_row_menu(&mut self, event: ThreadsEvent, cx: &mut Context<Self>) {
@@ -1880,11 +1877,10 @@ impl Render for ThreadsView {
             .flex()
             .bg(theme.colors.background)
             .child(list)
-            .child(
-                Menu::new(&self.row_menu, t!("threads-options"))
-                    .context_area(div())
-                    .disabled(true),
-            )
+            .child(crate::pointer_menu::host(
+                &self.row_menu,
+                t!("threads-options"),
+            ))
             .when(!self.compact, |row| {
                 row.child(div().flex_1().min_w_0().h_full().child(if show_detail {
                     self.detail.clone().into_any_element()

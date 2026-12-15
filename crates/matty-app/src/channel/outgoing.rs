@@ -1172,8 +1172,10 @@ impl ChannelView {
                         .ok();
                     }),
                 );
-                view.update(cx, |this, cx| this.open_menu(items, at, window, cx))
-                    .ok();
+                view.update(cx, |this, cx| {
+                    this.open_menu("composer.priority", items, at, window, cx)
+                })
+                .ok();
             },
             cx,
         )
@@ -1300,7 +1302,7 @@ impl ChannelView {
                     items.extend(this.send_online_item(cx));
                     items.extend(this.also_send_item(cx));
                     items.extend(this.set_aside_item(cx));
-                    this.open_menu(items, at, window, cx)
+                    this.open_menu("composer.schedule", items, at, window, cx)
                 })
                 .ok();
             },
@@ -1349,7 +1351,7 @@ impl ChannelView {
                         },
                         cx,
                     );
-                    this.open_menu(items, at, window, cx);
+                    this.open_menu("composer.saved-replies", items, at, window, cx);
                 })
                 .ok();
             },
