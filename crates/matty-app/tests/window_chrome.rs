@@ -322,3 +322,76 @@ fn a_long_channel_name_truncates_before_the_header_buttons(cx: &mut gpui_kit::Te
     assert!(star.right() <= actions.left(), "{star:?} {actions:?}");
     assert!(actions.right() <= viewport.width, "{actions:?}");
 }
+
+/// Whether the control labelled `label` shows pressed.
+fn pressed(cx: &mut VisualTestContext, label: &str) -> Option<bool> {
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    cx.update(|window, _| {
+        use gpui_kit::test::TestQueryExt as _;
+        window
+            .elements()
+            .into_iter()
+            .find(|element| element.label().is_some_and(|l| l == label))
+            .and_then(|element| element.checked())
+    })
+}
+
+/// The first label that ends with `suffix`.
+fn label_ending(cx: &mut VisualTestContext, suffix: &str) -> Option<String> {
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    cx.update(|window, _| {
+        use gpui_kit::test::TestQueryExt as _;
+        window
+            .elements()
+            .into_iter()
+            .filter_map(|element| element.label().map(|l| l.to_string()))
+            .find(|l| l.ends_with(suffix))
+    })
+}
+
+#[gpui_kit::test]
+fn the_channel_header_opens_members_pinned_and_files(cx: &mut gpui_kit::TestAppContext) {
+    let mut cx = preview("1", cx);
+    cx.simulate_resize(size(px(1400.), px(800.)));
+    let members = label_ending(&mut cx, " members").expect("a members button");
+    let pinned = label_ending(&mut cx, "pinned message")
+        .or_else(|| label_ending(&mut cx, "pinned messages"))
+        .unwrap_or_else(|| "Pinned messages".to_owned());
+    for label in [members, pinned, "Channel files".to_owned()] {
+        assert_eq!(pressed(&mut cx, &label), Some(false), "{label} starts up");
+        click(&mut cx, &label);
+        assert_eq!(
+            pressed(&mut cx, &label),
+            Some(true),
+            "{label} shows its pane"
+        );
+        click(&mut cx, "Close");
+        assert_eq!(
+            pressed(&mut cx, &label),
+            Some(false),
+            "{label} with its pane closed"
+        );
+    }
+}
+
+#[gpui_kit::test]
+fn the_header_buttons_outlast_the_name_then_fold_into_the_menu(cx: &mut gpui_kit::TestAppContext) {
+    let mut cx = preview("long-names", cx);
+    cx.simulate_resize(size(px(860.), px(700.)));
+    let group = starting(&mut cx, "Priya Nair, Sam Okafor, Lena Fischer").center();
+    press(&mut cx, group, 1);
+    release(&mut cx, group, 1);
+    // The name truncates before the buttons give way.
+    let title = find(&mut cx, "Channel menu");
+    let files = find(&mut cx, "Channel files");
+    assert!(title.right() <= files.left(), "{title:?} {files:?}");
+    // Too narrow to keep some of the name beside them, they fold into the
+    // channel's actions.
+    cx.simulate_resize(size(px(420.), px(700.)));
+    assert!(!shown(&mut cx, "Channel files"));
+    click(&mut cx, "Channel actions");
+    assert!(
+        shown(&mut cx, "Channel files"),
+        "the menu still offers them"
+    );
+}

@@ -10458,6 +10458,14 @@ impl ChannelView {
             || (self.chrome.leading && self.chrome.sidebar_hidden && self.chrome.stacked)
     }
 
+    /// Whether the header has room for its members, pinned and files
+    /// buttons. They stay past the compact width, the name truncating
+    /// first, and fold into the channel actions only when the header is too
+    /// narrow to keep some of the name beside them.
+    fn header_counts_shown(&self, theme: &UiTheme) -> bool {
+        !matches!(self.list_width.get(), width if width > 0. && width < f32::from(scaled(theme, 440.)))
+    }
+
     // Build the overflow only when requested. Channel settings and favorites
     // already live under the channel title on every layout.
     fn channel_actions(
@@ -10657,6 +10665,98 @@ impl ChannelView {
                         .text_color(theme.colors.accent_foreground),
                 )
         };
+        // Members, pinned and files beside the name, as in Mattermost: each
+        // opens its panel and shows pressed while it is open.
+        let counts: Vec<gpui_kit::AnyElement> = if self.header_counts_shown(&theme) {
+            let members = t!("chan-members-count", count = channel.members);
+            let pinned = if channel.pinned > 0 {
+                t!("chan-pinned-count", count = channel.pinned)
+            } else {
+                t!("chan-pinned-tip")
+            };
+            let direct = matches!(channel.kind, ChannelKind::Direct { .. });
+            [
+                (!direct).then(|| {
+                    (
+                        "channel.header.members",
+                        members.clone(),
+                        actions::tooltip_text(&members, "Channel info"),
+                        LucideIcon::Users,
+                        Some(channel.members),
+                        crate::chrome::Panel::Info,
+                        ChannelEvent::OpenInfo,
+                    )
+                }),
+                Some((
+                    "channel.header.pinned",
+                    pinned.clone(),
+                    t!("chan-pinned-tip"),
+                    LucideIcon::Pin,
+                    (channel.pinned > 0).then_some(channel.pinned),
+                    crate::chrome::Panel::Pinned,
+                    ChannelEvent::OpenPinned,
+                )),
+                Some((
+                    "channel.header.files",
+                    t!("chan-files-tip"),
+                    t!("chan-files-tip"),
+                    LucideIcon::FileText,
+                    None,
+                    crate::chrome::Panel::Files,
+                    ChannelEvent::OpenFiles,
+                )),
+            ]
+            .into_iter()
+            .flatten()
+            .map(|(id, label, tip, glyph, count, panel, event)| {
+                let pressed = open == Some(panel);
+                let color = if pressed {
+                    theme.colors.accent_foreground
+                } else {
+                    muted
+                };
+                style::tipped(
+                    SharedString::from(format!("{id}.tip")),
+                    tip,
+                    Button::new(id)
+                        .aria_label(label)
+                        // Pressed for assistive technology too.
+                        .style_with({
+                            let theme = theme.clone();
+                            move |button| {
+                                style_button(
+                                    button,
+                                    false,
+                                    ButtonVariant::Ghost,
+                                    ButtonSize::Sm,
+                                    &theme,
+                                )
+                                .aria_toggled(if pressed {
+                                    gpui_kit::Toggled::True
+                                } else {
+                                    gpui_kit::Toggled::False
+                                })
+                            }
+                        })
+                        .px(theme.space(1.))
+                        .gap(theme.space(1.))
+                        .type_style(style::META, &theme)
+                        .text_color(color)
+                        .when(pressed, |button| button.bg(theme.colors.accent))
+                        .child(
+                            lucide(glyph)
+                                .size(scaled(&theme, metrics::ICON_SMALL))
+                                .text_color(color),
+                        )
+                        .children(count.map(|count| count.to_string()))
+                        .on_click(cx.listener(move |_, _, _, cx| cx.emit(event.clone()))),
+                )
+                .into_any_element()
+            })
+            .collect()
+        } else {
+            Vec::new()
+        };
         // Keep the guest warning in the fixed controls even when the topic
         // collapses. The tooltip and accessible name retain the total.
         let total = t!("chan-members-count", count = channel.members);
@@ -10782,7 +10882,10 @@ impl ChannelView {
                                         }),
                                 ),
                         ))
-                        .children(
+                    })
+                    .children(counts)
+                    .when(!compact, |row| {
+                        row.children(
                             channel
                                 .person
                                 .as_ref()
