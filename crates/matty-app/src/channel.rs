@@ -15,6 +15,7 @@ pub(crate) use outgoing::{
 mod slash;
 
 use gpui_icons::{LucideIcon, lucide};
+use gpui_kit::base::TestSupportExt as _;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -1509,6 +1510,17 @@ pub struct ReplySummary {
     pub unread_replies: usize,
     /// Mentions of the user among them.
     pub unread_mentions: usize,
+}
+
+/// How far below a line of `size` text the baseline of a line of `larger`
+/// text sits, both in boxes the same height: GPUI centres a line's glyphs
+/// in its box, so smaller text set beside larger rides higher by this.
+fn baseline_drop(theme: &UiTheme, larger: f32, size: f32, cx: &App) -> Pixels {
+    let text = cx.text_system();
+    let id = text.resolve_font(&gpui_kit::font(theme.fonts.body.clone()));
+    // Font metrics give the descent below the baseline as a negative number.
+    let middle = |size: Pixels| (text.ascent(id, size) - text.descent(id, size).abs()) / 2.;
+    middle(theme.text(larger)) - middle(theme.text(size))
 }
 
 /// How many faces a thread's reply footer shows; more people show three
@@ -11355,6 +11367,13 @@ impl ChannelView {
     ) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
         let label = t!("chan-replies", count = summary.count);
+        let last = t!(
+            "chan-last-reply",
+            // "Last reply last week", as Mattermost says it.
+            when = crate::threads::ago(summary.last_at, &crate::clock::now())
+                .unwrap_or_else(|| summary.last_reply_label(ClockFormat::current(cx)))
+                .to_string()
+        );
         let open_id = id.clone();
         let follow_id = id.clone();
         let quiet = theme.colors.muted_foreground;
@@ -11385,7 +11404,12 @@ impl ChannelView {
                 }),
             )
             .role(gpui_kit::Role::Button)
-            .aria_label(t!("chan-open-thread", replies = label.to_string()))
+            .test_support()
+            .aria_label(t!(
+                "chan-open-thread",
+                replies = label.to_string(),
+                last = last.to_string()
+            ))
             .mt(theme.space(1.))
             .ml(px(-6.))
             .px(theme.space(1.5))
@@ -11394,7 +11418,6 @@ impl ChannelView {
             .w_auto()
             .max_w_full()
             .flex()
-            .flex_wrap()
             .items_center()
             .gap(theme.space(2.))
             .cursor_pointer()
@@ -11419,12 +11442,14 @@ impl ChannelView {
                     ),
                     cx,
                 )
-                .max(THREAD_FACES),
+                .max(THREAD_FACES)
+                .flex_shrink_0(),
             )
             // The count is quiet, with Mattermost's reply arrow: the row
             // is the button, not a link.
             .child(
                 div()
+                    .flex_shrink_0()
                     .flex()
                     .items_center()
                     .gap(theme.space(1.5))
@@ -11440,12 +11465,38 @@ impl ChannelView {
             .when(summary.unread(), |this| {
                 this.child(
                     div()
+                        .flex_shrink_0()
                         .size(theme.space(2.))
                         .rounded_full()
                         .bg(theme.colors.primary),
                 )
             })
-            .child(div().w(px(1.)).h(theme.space(4.)).bg(theme.colors.border))
+            // Secondary to the count, as Mattermost's timestamps are:
+            // smaller, regular and quieter, on the count's baseline. In a
+            // narrow pane it gives way first, so Follow stays on the row.
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .type_style(style::META, &theme)
+                    .line_height(theme.text(style::UI_STRONG.line))
+                    .relative()
+                    .top(baseline_drop(
+                        &theme,
+                        style::UI_STRONG.size,
+                        style::META.size,
+                        cx,
+                    ))
+                    .text_color(quiet.opacity(0.8))
+                    .child(last),
+            )
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .w(px(1.))
+                    .h(theme.space(4.))
+                    .bg(theme.colors.border),
+            )
             // Follow in the text color; Following in the link color on a
             // tint of it, as in Mattermost.
             .child(

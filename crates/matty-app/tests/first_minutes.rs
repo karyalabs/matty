@@ -620,3 +620,19 @@ fn my_messages_runs_a_search_and_clear_returns_to_the_field(cx: &mut TestAppCont
         Some("design")
     );
 }
+
+/// A thread's footer says when the last reply came, on screen and in its
+/// name, as it did before it took Mattermost's look.
+#[gpui_kit::test]
+fn a_thread_footer_names_its_last_reply(cx: &mut TestAppContext) {
+    use gpui_kit::test::TestQueryExt as _;
+    let mut cx = open(cx);
+    let named = cx.update(|window, _| {
+        window.elements().into_iter().any(|element| {
+            element
+                .label()
+                .is_some_and(|label| label.starts_with("Open thread, 2 replies, Last reply "))
+        })
+    });
+    assert!(named, "the footer's name includes when the last reply came");
+}

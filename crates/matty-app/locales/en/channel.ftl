@@ -216,7 +216,8 @@ chan-replies = { $count ->
         [one] { $count } reply
        *[other] { $count } replies
     }
-chan-open-thread = Open thread, { $replies }
+chan-last-reply = Last reply { $when }
+chan-open-thread = Open thread, { $replies }, { $last }
 chan-following = Following
 chan-follow = Follow
 chan-replying-label = Open thread: commented on { $name }'s message: { $excerpt }
