@@ -3346,6 +3346,7 @@ pub(crate) fn quick_reaction_buttons(
     toggle: impl Fn(SharedString, &mut App) + Clone + 'static,
     cx: &App,
 ) -> Vec<gpui_kit::AnyElement> {
+    use crate::ui::tooltip::AnchoredTooltip as _;
     quick_reactions(cx)
         .into_iter()
         .enumerate()
@@ -3354,19 +3355,34 @@ pub(crate) fn quick_reaction_buttons(
             let label = t!("chan-react-with", emoji = name.clone());
             let image = crate::emoji::reaction(&emoji, 0, false, cx).image;
             let toggle = toggle.clone();
-            style::tipped(
-                gpui_kit::ElementId::Name(format!("post.{post}.quick.{at}.tip").into()),
-                label.clone(),
-                message_emoji_action(
-                    gpui_kit::ElementId::Name(format!("post.{post}.quick.{at}").into()),
-                    emoji.clone(),
-                    image,
-                    label,
-                    cx,
+            // The emoji large over its name, as a reaction chip's tooltip.
+            let (tip_emoji, tip_image, tip) = (emoji.clone(), image.clone(), label.clone());
+            div()
+                .id(gpui_kit::ElementId::Name(
+                    format!("post.{post}.quick.{at}.tip").into(),
+                ))
+                .flex()
+                .flex_shrink_0()
+                .anchored_tooltip(move |_, cx| {
+                    gpuicn::message::emoji_tooltip(
+                        tip_emoji.clone(),
+                        tip_image.clone(),
+                        tip.clone(),
+                        None,
+                        cx,
+                    )
+                })
+                .child(
+                    message_emoji_action(
+                        gpui_kit::ElementId::Name(format!("post.{post}.quick.{at}").into()),
+                        emoji.clone(),
+                        image,
+                        label,
+                        cx,
+                    )
+                    .on_click(move |_, _, cx| toggle(emoji.clone(), cx)),
                 )
-                .on_click(move |_, _, cx| toggle(emoji.clone(), cx)),
-            )
-            .into_any_element()
+                .into_any_element()
         })
         .collect()
 }
