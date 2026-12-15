@@ -397,6 +397,11 @@ pub struct TypeStyle {
     pub weight: FontWeight,
 }
 
+/// The flex shrink factor of secondary text in a header row, such as a
+/// channel's purpose beside its name: so much more than the default 1 that it
+/// shrinks away entirely before the title beside it starts to truncate.
+pub const YIELD_FIRST: f32 = 1000.;
+
 /// Channel names in headers and dialog titles. A clear step above
 /// everything else, so the page has one loudest line.
 pub const TITLE: TypeStyle = TypeStyle {

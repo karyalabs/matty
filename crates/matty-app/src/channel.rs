@@ -10693,8 +10693,10 @@ impl ChannelView {
                     .gap(theme.space(1.))
                     .child(
                         Menu::new(&self.header_menu, t!("chan-menu"))
+                            .min_w_0()
                             .trigger(
                                 div()
+                                    .min_w_0()
                                     .flex()
                                     .items_center()
                                     .gap(theme.space(1.5))
@@ -10703,6 +10705,7 @@ impl ChannelView {
                                     .children(person_avatar)
                                     .children(kind_icon.filter(|_| !channel.shared).map(|glyph| {
                                         lucide(glyph)
+                                            .flex_shrink_0()
                                             .size(scaled(&theme, metrics::ICON))
                                             .text_color(muted)
                                     }))
@@ -10725,10 +10728,11 @@ impl ChannelView {
                                                 }),
                                         )
                                     })
-                                    .child(div().min_w_0().truncate().child(channel.name.clone()))
+                                    .child(name_title(&channel.name))
                                     .children(person_tag)
                                     .child(
                                         lucide(LucideIcon::ChevronDown)
+                                            .flex_shrink_0()
                                             .size(scaled(&theme, metrics::ICON_SMALL))
                                             .text_color(muted),
                                     ),
@@ -10739,15 +10743,19 @@ impl ChannelView {
                                     style_button(
                                         button
                                             .aria_label(t!("chan-menu"))
-                                            .px(theme.space(if compact { 0. } else { 2. }))
-                                            .when(compact, |b| {
-                                                b.min_w_0().max_w_full().flex_shrink(1.)
-                                            }),
+                                            .px(theme.space(if compact { 0. } else { 2. })),
                                         false,
                                         ButtonVariant::Ghost,
                                         ButtonSize::Sm,
                                         &theme,
                                     )
+                                    // After the button's own style, which
+                                    // keeps it from shrinking: a long name
+                                    // truncates instead of pushing the star
+                                    // and the actions out of the header.
+                                    .min_w_0()
+                                    .max_w_full()
+                                    .flex_shrink(1.)
                                 }
                             }),
                     )
@@ -10871,6 +10879,8 @@ impl ChannelView {
             t!("chan-header"),
         )
         .min_w_0()
+        // The purpose gives up its room before the channel's name.
+        .flex_shrink(style::YIELD_FIRST)
         // Passive: the header is text to read, not a control, so a click
         // leaves focus where it was and typing still reaches the composer.
         // Keyboard users find the whole header in Channel info.
@@ -13237,6 +13247,21 @@ impl gpui_kit::Element for PaintWhen {
 /// the borderless picker.
 /// A direct message's header beside the name: the other person's custom
 /// status and the time where they are (#221); `None` when neither is known.
+/// A channel's name in its header: cut short with an ellipsis when the
+/// header is too narrow for it, as a group message's list of names often
+/// is, and whole in a tooltip.
+fn name_title(name: &SharedString) -> impl IntoElement + use<> {
+    use crate::ui::tooltip::AnchoredTooltip as _;
+    let full = name.clone();
+    div()
+        .id("channel.header.name")
+        .relative()
+        .min_w_0()
+        .truncate()
+        .child(name.clone())
+        .anchored_tooltip(move |_, cx| crate::ui::tooltip::text_tooltip(full.clone(), cx))
+}
+
 fn person_details(person: &crate::profile::UserProfile, cx: &App) -> Option<gpui_kit::Div> {
     let theme = UiTheme::read(cx).clone();
     let muted = theme.colors.muted_foreground;
@@ -13253,6 +13278,7 @@ fn person_details(person: &crate::profile::UserProfile, cx: &App) -> Option<gpui
     Some(
         div()
             .min_w_0()
+            .flex_shrink(style::YIELD_FIRST)
             .overflow_hidden()
             .flex()
             .items_center()

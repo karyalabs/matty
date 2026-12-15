@@ -23,6 +23,21 @@ fn value() -> Option<String> {
         .or_else(|| std::env::var("MATTY_PREVIEW").ok())
 }
 
+/// The group message. `MATTY_PREVIEW=long-names` names it after everyone in
+/// it, as Mattermost names a group nobody renamed, so headers have a name too
+/// long for them to show whole.
+fn group_row() -> ChannelRow {
+    if value().as_deref() == Some("long-names") {
+        ChannelRow::new(
+            "priya-sam",
+            "Priya Nair, Sam Okafor, Lena Fischer, Jonas Weber, Mei Tanaka, Omar Haddad, Ines Moreau",
+            ChannelKind::Group { members: 8 },
+        )
+    } else {
+        ChannelRow::new("priya-sam", "Priya, Sam", ChannelKind::Group { members: 3 })
+    }
+}
+
 /// Simulated arrivals and perpetual typing belong to the activity demo.
 pub(crate) fn show_activity() -> bool {
     value().as_deref() == Some("activity")
@@ -391,7 +406,7 @@ pub fn sidebar() -> SidebarModel {
                         .status(preview_status("headphones", "Focusing"))
                         .unread()
                         .mentions(1),
-                    ChannelRow::new("priya-sam", "Priya, Sam", ChannelKind::Group { members: 3 }),
+                    group_row(),
                     // `MATTY_PREVIEW=ooo`: an automatic reply is on.
                     dm(
                         "jonas",
