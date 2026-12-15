@@ -16,7 +16,10 @@
 //! ```
 //!
 //! [`import`] reads it back, or a Mattermost theme's JSON, and checks every
-//! number before it becomes a [`StyleSpec`]. Fonts (#706) are a setting of
+//! number before it becomes a [`StyleSpec`]. A pasted Mattermost theme is
+//! saved as itself too ([`SavedStyle::mattermost_theme`]) and shows with
+//! exactly its colors, as the account's theme does; its [`StyleSpec`] is the
+//! nearest Matty style, which editing starts from. Fonts (#706) are a setting of
 //! their own, not part of a style's numbers, but a shared or saved style
 //! carries them so it looks the same elsewhere. A font the machine doesn't
 //! have is kept: Matty shows Plex in its place and Preferences says so. The contrast guard in
@@ -88,6 +91,33 @@ pub struct SavedStyle {
     /// Its fonts; saved before fonts could be chosen means Plex.
     #[serde(flatten)]
     pub fonts: Fonts,
+    /// The Mattermost theme it was pasted as, as Mattermost's JSON, which
+    /// shows instead of `style`, light or dark by itself. `style` is the
+    /// nearest Matty style: what editing starts from, and what a Matty from
+    /// before this key shows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mattermost_theme: Option<String>,
+}
+
+impl SavedStyle {
+    /// The Mattermost theme it holds, if it was pasted as one.
+    pub fn mattermost(&self) -> Option<Theme> {
+        self.mattermost_theme.as_deref().map(Theme::parse)
+    }
+}
+
+/// The pasted Mattermost theme on screen, when the saved style in use is
+/// one.
+pub fn pasted_theme(settings: &crate::settings::Settings) -> Option<Theme> {
+    if settings.theme_source != crate::settings::ThemeSource::Custom {
+        return None;
+    }
+    let name = settings.selected_style.as_ref()?;
+    settings
+        .saved_styles
+        .iter()
+        .find(|saved| &saved.name == name)?
+        .mattermost()
 }
 
 /// A style as it is written to text.
@@ -114,8 +144,8 @@ pub struct Imported {
     /// Mattermost theme's.
     pub name: Option<String>,
     pub style: StyleSpec,
-    /// Whether it was converted from a Mattermost theme.
-    pub from_mattermost: bool,
+    /// The Mattermost theme it was converted from, if it was one.
+    pub mattermost: Option<Theme>,
     /// The fonts it sets, or `None` to keep the person's own: a Mattermost
     /// theme, or a style shared without fonts.
     pub fonts: Option<Fonts>,
@@ -196,7 +226,7 @@ pub fn import(text: &str) -> Result<Imported, ImportError> {
                 colors,
                 radius: file.radius,
             },
-            from_mattermost: false,
+            mattermost: None,
             fonts,
         });
     }
@@ -218,7 +248,7 @@ pub fn import(text: &str) -> Result<Imported, ImportError> {
     Ok(Imported {
         name: theme.is_built_in().then(|| theme.name()),
         style: from_mattermost(&theme),
-        from_mattermost: true,
+        mattermost: Some(theme),
         fonts: None,
     })
 }
@@ -361,27 +391,25 @@ pub fn clean_name(name: &str) -> String {
         .to_owned()
 }
 
-/// `saved` with `style` stored under `name`: replacing a style of the same
-/// name (ignoring case), else added at the end while there is room.
+/// `saved` with `style` stored under its name: replacing a style of the
+/// same name (ignoring case), else added at the end while there is room.
 /// Returns whether it was stored.
-pub fn save(saved: &mut Vec<SavedStyle>, name: &str, style: StyleSpec, fonts: Fonts) -> bool {
-    let name = clean_name(name);
-    if name.is_empty() {
+pub fn save(saved: &mut Vec<SavedStyle>, mut style: SavedStyle) -> bool {
+    style.name = clean_name(&style.name);
+    if style.name.is_empty() {
         return false;
     }
     if let Some(existing) = saved
         .iter_mut()
-        .find(|s| s.name.to_lowercase() == name.to_lowercase())
+        .find(|s| s.name.to_lowercase() == style.name.to_lowercase())
     {
-        existing.name = name;
-        existing.style = style;
-        existing.fonts = fonts;
+        *existing = style;
         return true;
     }
     if saved.len() >= SAVED_MAX {
         return false;
     }
-    saved.push(SavedStyle { name, style, fonts });
+    saved.push(style);
     true
 }
 
@@ -402,10 +430,101 @@ pub fn unused_name(saved: &[SavedStyle], base: &str) -> String {
         .expect("some number is free")
 }
 
+/// A custom Mattermost theme as Mattermost's "Copy theme colors" gives it,
+/// down to the old `mentionBj` spelling beside `mentionBg`.
+#[cfg(test)]
+pub(crate) const PASTED_THEME: &str = r##"{"awayIndicator":"#c1b966","buttonBg":"#0177e7","buttonColor":"#ffffff","centerChannelBg":"#1f1f1f","centerChannelColor":"#dddddd","codeTheme":"monokai","dndIndicator":"#e81023","errorTextColor":"#ff6461","linkColor":"#0d93ff","mentionBg":"#0177e7","mentionBj":"#ffffff","mentionColor":"#ffffff","mentionHighlightBg":"#784098","mentionHighlightLink":"#a4ffeb","newMessageSeparator":"#cc992d","onlineIndicator":"#399fff","sidebarBg":"#171717","sidebarHeaderBg":"#1f1f1f","sidebarHeaderTextColor":"#ffffff","sidebarTeamBarBg":"#181818","sidebarText":"#ffffff","sidebarTextActiveBorder":"#196caf","sidebarTextActiveColor":"#ffffff","sidebarTextHoverBg":"#302e30","sidebarUnreadText":"#ffffff"}"##;
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::style::{Preset, palette};
+
+    /// `color` as `0xrrggbb`.
+    fn hex(color: gpui_kit::Rgba) -> u32 {
+        let byte = |c: f32| (c * 255.).round() as u32;
+        (byte(color.r) << 16) | (byte(color.g) << 8) | byte(color.b)
+    }
+
+    #[test]
+    fn a_pasted_mattermost_theme_keeps_every_color() {
+        let imported = import(PASTED_THEME).unwrap();
+        assert_eq!(imported.name, None);
+        let theme = imported.mattermost.unwrap();
+        // Saved as Mattermost's JSON, it reads back as the same theme, with
+        // every color as it was pasted.
+        let saved = theme.to_json();
+        let back = Theme::parse(&saved);
+        assert_eq!(back, theme);
+        assert_eq!(back.to_json(), saved);
+        let map = |text: &str| -> serde_json::Map<String, serde_json::Value> {
+            serde_json::from_str(text).unwrap()
+        };
+        let (pasted, saved) = (map(PASTED_THEME), map(&saved));
+        for key in mattermost_theme::KEYS {
+            assert_eq!(saved[*key], pasted[*key], "{key}");
+        }
+        assert_eq!(saved["codeTheme"], "monokai");
+        assert_eq!(saved["type"], "custom");
+        // It shows as the account's theme would: dark, by itself.
+        let (ui, palette) = back.ui();
+        assert_eq!(ui.mode, ThemeMode::Dark);
+        assert_eq!(hex(ui.colors.background), 0x1f1f1f);
+        assert_eq!(hex(ui.colors.foreground), 0xdddddd);
+        assert_eq!(hex(ui.colors.sidebar), 0x171717);
+        assert_eq!(hex(ui.colors.primary), 0x0177e7);
+        assert_eq!(ui.colors.link.map(hex), Some(0x0d93ff));
+        assert_eq!(ui.colors.new_messages.map(hex), Some(0xcc992d));
+        assert_eq!(ui.colors.mention_highlight.map(hex), Some(0x784098));
+        assert_eq!(ui.code_theme, crate::ui::theme::CodeTheme::Monokai);
+        assert_eq!(hex(palette.online), 0x399fff);
+        assert_eq!(hex(palette.away), 0xc1b966);
+        assert_eq!(hex(palette.dnd), 0xe81023);
+        assert_eq!(hex(palette.sidebar_online), 0x399fff);
+    }
+
+    #[test]
+    fn a_saved_mattermost_theme_loads_in_older_and_newer_files() {
+        let theme = Theme::parse(PASTED_THEME);
+        let entry = SavedStyle {
+            name: "Night".into(),
+            style: from_mattermost(&theme),
+            fonts: Fonts::default(),
+            mattermost_theme: Some(theme.to_json()),
+        };
+        let json = serde_json::to_string(&entry).unwrap();
+        assert_eq!(serde_json::from_str::<SavedStyle>(&json).unwrap(), entry);
+        // A Matty from before the key shows the nearest Matty style.
+        #[derive(Deserialize)]
+        struct Older {
+            style: StyleSpec,
+            #[serde(flatten)]
+            fonts: Fonts,
+        }
+        let older: Older = serde_json::from_str(&json).unwrap();
+        assert_eq!(older.style, entry.style);
+        assert_eq!(older.fonts, entry.fonts);
+        // A Matty style writes no key, and one saved before it reads as one.
+        let plain = SavedStyle {
+            name: "Day".into(),
+            mattermost_theme: None,
+            ..entry.clone()
+        };
+        let plain_json = serde_json::to_string(&plain).unwrap();
+        assert!(!plain_json.contains("mattermost_theme"));
+        assert_eq!(
+            serde_json::from_str::<SavedStyle>(&plain_json).unwrap(),
+            plain
+        );
+        // In a settings file, the one in use is the theme on screen.
+        let settings: crate::settings::Settings = serde_json::from_str(&format!(
+            r#"{{"theme_source": "custom", "selected_style": "Night",
+                "saved_styles": [{plain_json}, {json}]}}"#
+        ))
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(settings.saved_styles.len(), 2);
+        assert_eq!(pasted_theme(&settings), Some(theme));
+    }
 
     fn close(a: StyleSpec, b: StyleSpec) -> bool {
         let (a, b) = (a.colors, b.colors);
@@ -430,7 +549,7 @@ mod tests {
         let back = import(&text).unwrap();
         assert_eq!(back.name.as_deref(), Some("Dusk"));
         assert_eq!(back.style.radius, Radius::Round);
-        assert!(!back.from_mattermost);
+        assert!(back.mattermost.is_none());
         assert!(close(back.style, style));
         // An unnamed style has no name key at all.
         assert!(!export(&style, None, &Fonts::default()).contains("name"));
@@ -495,7 +614,7 @@ mod tests {
     fn mattermost_themes_convert() {
         // Denim: blue buttons, a navy sidebar tinting the greys.
         let denim = import(mattermost_theme::BUILT_IN[0].1).unwrap();
-        assert!(denim.from_mattermost);
+        assert!(denim.mattermost.is_some());
         assert_eq!(denim.name.as_deref(), Some("Denim"));
         let c = denim.style.colors;
         assert!((240. ..280.).contains(&c.accent_hue), "{}", c.accent_hue);
@@ -520,31 +639,30 @@ mod tests {
         );
     }
 
+    fn named(name: &str, style: StyleSpec) -> SavedStyle {
+        SavedStyle {
+            name: name.into(),
+            style,
+            fonts: Fonts::default(),
+            mattermost_theme: None,
+        }
+    }
+
     #[test]
     fn saving_replaces_by_name_and_stops_at_the_limit() {
         let mut saved = Vec::new();
         let graphite = Preset::Graphite.style();
         let porcelain = Preset::Porcelain.style();
-        assert!(save(&mut saved, " Work ", graphite, Fonts::default()));
-        assert!(save(&mut saved, "work", porcelain, Fonts::default()));
+        assert!(save(&mut saved, named(" Work ", graphite)));
+        assert!(save(&mut saved, named("work", porcelain)));
         assert_eq!(saved.len(), 1);
         assert_eq!(saved[0].name, "work");
         assert_eq!(saved[0].style, porcelain);
-        assert!(!save(&mut saved, "   ", graphite, Fonts::default()));
+        assert!(!save(&mut saved, named("   ", graphite)));
         for n in 1..SAVED_MAX {
-            assert!(save(
-                &mut saved,
-                &format!("Style {n}"),
-                graphite,
-                Fonts::default()
-            ));
+            assert!(save(&mut saved, named(&format!("Style {n}"), graphite)));
         }
-        assert!(!save(
-            &mut saved,
-            "One too many",
-            graphite,
-            Fonts::default()
-        ));
+        assert!(!save(&mut saved, named("One too many", graphite)));
         assert_eq!(saved.len(), SAVED_MAX);
         assert_eq!(unused_name(&saved, "Style"), "Style");
         assert_eq!(unused_name(&saved, "Style 1"), "Style 1 2");

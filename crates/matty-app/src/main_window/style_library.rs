@@ -1,8 +1,9 @@
 //! Settings' Style gallery (#707, #733): the Mattermost theme, Matty's
 //! presets and the styles a person saved, as cards to pick from, and the
-//! rules for changing one. Editing a preset or the Mattermost theme saves
-//! a copy and edits that; editing a saved style edits it in place. Styles
-//! share as text or a file, and pasting or opening one saves it.
+//! rules for changing one. Editing a preset or a Mattermost theme, the
+//! account's or a pasted one, saves a copy and edits that; editing a saved
+//! style edits it in place. Styles share as text or a file, and pasting or
+//! opening one saves it. A Mattermost theme shares as Mattermost's JSON.
 
 use std::path::PathBuf;
 
@@ -88,8 +89,26 @@ fn selected(settings: &Settings) -> Option<&share::SavedStyle> {
             settings
                 .saved_styles
                 .iter()
-                .find(|s| s.style == style && s.fonts == fonts)
+                .find(|s| s.mattermost_theme.is_none() && s.style == style && s.fonts == fonts)
         })
+}
+
+/// The Mattermost theme on screen, the account's or a pasted one, which
+/// shares as Mattermost's JSON rather than as a Matty style.
+fn shown_mattermost(settings: &Settings, cx: &App) -> Option<crate::mattermost_theme::Theme> {
+    match settings.theme_source {
+        ThemeSource::Mattermost => Some(
+            crate::mattermost_theme::shown(settings, cx)
+                .unwrap_or_else(crate::mattermost_theme::Theme::denim),
+        ),
+        _ => share::pasted_theme(settings),
+    }
+}
+
+/// Whether editing the style on screen saves a copy first: anything but a
+/// saved Matty style.
+pub(super) fn forks(settings: &Settings) -> bool {
+    selected(settings).is_none_or(|saved| saved.mattermost_theme.is_some())
 }
 
 /// The style on screen and the name it goes by: a preset's, a saved
@@ -142,18 +161,26 @@ fn use_saved(store: &Entity<SettingsStore>, name: &str, cx: &mut App) {
 }
 
 /// Saves `style` with `fonts` as a new style named after `base` and shows
-/// it. Says so, or that the library is full; returns the name it saved.
+/// it, holding the Mattermost theme it was pasted as, if any. Says so, or
+/// that the library is full; returns the name it saved.
 fn save_new(
     store: &Entity<SettingsStore>,
     base: &str,
     style: StyleSpec,
     fonts: Fonts,
+    mattermost: Option<&crate::mattermost_theme::Theme>,
     cx: &mut App,
 ) -> Option<String> {
     let settings = store.read(cx).get().clone();
     let name = share::unused_name(&settings.saved_styles, &share::clean_name(base));
     let mut saved = settings.saved_styles.clone();
-    if !share::save(&mut saved, &name, style, fonts.clone()) {
+    let entry = share::SavedStyle {
+        name: name.clone(),
+        style,
+        fonts: fonts.clone(),
+        mattermost_theme: mattermost.map(crate::mattermost_theme::Theme::to_json),
+    };
+    if !share::save(&mut saved, entry) {
         say(t!("prefs-styles-full", count = share::SAVED_MAX), true, cx);
         return None;
     }
@@ -177,19 +204,20 @@ pub(super) fn new_style(store: &Entity<SettingsStore>, cx: &mut App) {
     let settings = store.read(cx).get().clone();
     let (style, name) = shown(&settings, cx);
     let base = t!("prefs-styles-copy-name", name = name).to_string();
-    save_new(store, &base, style, Fonts::of(&settings), cx);
+    save_new(store, &base, style, Fonts::of(&settings), None, cx);
 }
 
 /// Changes the style on screen. A saved style changes in place; a preset,
-/// the Mattermost theme or an unnamed style is first saved as
-/// "<name> copy", which then changes (spec §1.3, fork semantics).
+/// a Mattermost theme or an unnamed style is first saved as "<name> copy",
+/// a Matty style from the nearest one, which then changes (spec §1.3, fork
+/// semantics).
 pub(super) fn edit_style(
     store: &Entity<SettingsStore>,
     change: impl FnOnce(StyleSpec) -> StyleSpec,
     cx: &mut App,
 ) {
     let settings = store.read(cx).get().clone();
-    if let Some(saved) = selected(&settings) {
+    if let Some(saved) = selected(&settings).filter(|saved| saved.mattermost_theme.is_none()) {
         let name = saved.name.clone();
         store.update(cx, |store, cx| {
             store.update(cx, |s| {
@@ -205,7 +233,7 @@ pub(super) fn edit_style(
     }
     let (base, name) = shown(&settings, cx);
     let copy = t!("prefs-styles-copy-name", name = name).to_string();
-    save_new(store, &copy, change(base), Fonts::of(&settings), cx);
+    save_new(store, &copy, change(base), Fonts::of(&settings), None, cx);
 }
 
 /// Keeps the saved style in use in step with the fonts, which are part of
@@ -278,7 +306,14 @@ fn import_text(store: &Entity<SettingsStore>, text: Option<String>, cx: &mut App
                 .name
                 .clone()
                 .unwrap_or_else(|| t!("prefs-styles-imported-name").to_string());
-            save_new(store, &base, imported.style, fonts, cx);
+            save_new(
+                store,
+                &base,
+                imported.style,
+                fonts,
+                imported.mattermost.as_ref(),
+                cx,
+            );
         }
         Err(ImportError::NotAStyle) => say(t!("prefs-styles-not-a-style"), true, cx),
         Err(ImportError::TooNew) => say(t!("prefs-styles-too-new"), true, cx),
@@ -294,10 +329,21 @@ fn start_folder(settings: &Settings) -> PathBuf {
         .unwrap_or_default()
 }
 
+/// The style on screen as shareable text, and its name: a Mattermost
+/// theme as Mattermost's JSON, so pasting it brings back its exact colors
+/// in Matty and in Mattermost; anything else as a Matty style.
+fn shown_text(settings: &Settings, cx: &App) -> (String, String) {
+    let (style, name) = shown(settings, cx);
+    let text = match shown_mattermost(settings, cx) {
+        Some(theme) => theme.to_json(),
+        None => share::export(&style, Some(&name), &Fonts::of(settings)),
+    };
+    (text, name)
+}
+
 pub(super) fn copy_style(store: &Entity<SettingsStore>, cx: &mut App) {
     let settings = store.read(cx).get().clone();
-    let (style, name) = shown(&settings, cx);
-    let text = share::export(&style, Some(&name), &Fonts::of(&settings));
+    let (text, _) = shown_text(&settings, cx);
     cx.write_to_clipboard(ClipboardItem::new_string(text));
     say(t!("prefs-styles-copied"), false, cx);
 }
@@ -309,8 +355,7 @@ pub(super) fn paste_style(store: &Entity<SettingsStore>, cx: &mut App) {
 
 pub(super) fn save_file(store: &Entity<SettingsStore>, cx: &mut App) {
     let settings = store.read(cx).get().clone();
-    let (style, name) = shown(&settings, cx);
-    let text = share::export(&style, Some(&name), &Fonts::of(&settings));
+    let (text, name) = shown_text(&settings, cx);
     let answer = cx.prompt_for_new_path(
         &start_folder(&settings),
         Some(&share::file_name(Some(&name))),
@@ -498,13 +543,22 @@ pub(super) fn cards(settings: &Settings, cx: &App) -> Vec<Card> {
             .saved_styles
             .iter()
             .enumerate()
-            .map(|(index, saved)| Card {
-                id: format!("preferences.style.saved.{index}").into(),
-                choice: Choice::Saved(saved.name.clone()),
-                name: saved.name.clone().into(),
-                subtitle: t!("prefs-style-saved"),
-                preview: StyleCard::of(&saved.style, mode),
-                menu: None,
+            .map(|(index, saved)| {
+                let (subtitle, preview) = match saved.mattermost() {
+                    Some(theme) => (
+                        t!("prefs-style-saved-mattermost"),
+                        StyleCard::mattermost(&theme),
+                    ),
+                    None => (t!("prefs-style-saved"), StyleCard::of(&saved.style, mode)),
+                };
+                Card {
+                    id: format!("preferences.style.saved.{index}").into(),
+                    choice: Choice::Saved(saved.name.clone()),
+                    name: saved.name.clone().into(),
+                    subtitle,
+                    preview,
+                    menu: None,
+                }
             }),
     );
     cards
@@ -718,6 +772,56 @@ mod tests {
             assert_eq!(settings.custom_style, Some(share::from_mattermost(&theme)));
             assert_eq!(settings.selected_style.as_deref(), Some("Onyx"));
             assert_eq!(chosen(settings), Choice::Saved("Onyx".into()));
+            // The theme itself is kept, to show as it is.
+            assert_eq!(settings.saved_styles[0].mattermost(), Some(theme.clone()));
+            assert_eq!(share::pasted_theme(settings), Some(theme));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_pasted_mattermost_theme_shows_its_exact_colors(cx: &mut gpui_kit::TestAppContext) {
+        use crate::mattermost_theme::{Theme, parse_color};
+        let store = setup(cx);
+        let cx = cx.add_empty_window();
+        cx.update(|window, cx| {
+            let color = |hex: &str| parse_color(hex).unwrap();
+            cx.write_to_clipboard(ClipboardItem::new_string(share::PASTED_THEME.into()));
+            paste_style(&store, cx);
+            crate::apply_theme(window, cx);
+            let theme = UiTheme::read(cx).clone();
+            assert_eq!(theme.mode, crate::ui::theme::ThemeMode::Dark);
+            assert_eq!(theme.colors.background, color("#1f1f1f"));
+            assert_eq!(theme.colors.sidebar, color("#171717"));
+            assert_eq!(theme.colors.link, Some(color("#0d93ff")));
+            assert_eq!(style::Palette::read(cx).online, color("#399fff"));
+            // It is dark by itself: View → Toggle dark mode leaves it.
+            let before = store.read(cx).get().theme;
+            crate::toggle_dark_mode(cx);
+            assert_eq!(store.read(cx).get().theme, before);
+
+            // Copy theme gives Mattermost's JSON back, and pasting that
+            // saves the same theme again.
+            copy_style(&store, cx);
+            let copied = cx.read_from_clipboard().and_then(|item| item.text());
+            let copied = copied.unwrap();
+            assert!(!copied.contains("matty_style"));
+            assert_eq!(Theme::parse(&copied), Theme::parse(share::PASTED_THEME));
+            paste_style(&store, cx);
+            let saved = store.read(cx).get().saved_styles.clone();
+            assert_eq!(saved[1].name, "Imported theme 2");
+            assert_eq!(saved[1].mattermost_theme, saved[0].mattermost_theme);
+
+            // Editing it saves a Matty copy to edit, as for the account's
+            // theme, and the pasted one stays as it was.
+            edit_style(&store, |style| style.with_accent(0.5, 0.1, 100.), cx);
+            let settings = store.read(cx).get().clone();
+            assert_eq!(settings.saved_styles.len(), 3);
+            assert_eq!(settings.saved_styles[2].name, "Imported theme 2 copy");
+            assert_eq!(settings.saved_styles[2].mattermost_theme, None);
+            assert_eq!(settings.saved_styles[1], saved[1]);
+            assert_eq!(share::pasted_theme(&settings), None);
+            crate::apply_theme(window, cx);
+            assert_ne!(UiTheme::read(cx).colors.background, color("#1f1f1f"));
         });
     }
 

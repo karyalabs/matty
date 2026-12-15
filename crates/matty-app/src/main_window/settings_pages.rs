@@ -5236,6 +5236,7 @@ impl MainWindow {
         }
         .into();
         let use_imported = settings.theme_source == ThemeSource::Mattermost;
+        let pasted = crate::style::share::pasted_theme(&settings);
         let theme_item =
             |id: &'static str, value: &'static str, glyph: LucideIcon, text: SharedString| {
                 ToggleGroupItem::new(id, value)
@@ -5253,7 +5254,7 @@ impl MainWindow {
         let mode = ToggleGroup::new("preferences.theme")
             .aria_label(t!("prefs-theme"))
             .segmented(true)
-            .disabled(use_imported)
+            .disabled(use_imported || pasted.is_some())
             .value([theme_value])
             .item(theme_item(
                 "preferences.theme.system",
@@ -5285,6 +5286,8 @@ impl MainWindow {
             Row::new("preferences.theme", t!("prefs-light-dark"))
                 .description(if use_imported {
                     t!("prefs-theme-from-mattermost")
+                } else if pasted.is_some() {
+                    t!("prefs-theme-from-pasted")
                 } else {
                     t!("prefs-theme-detail")
                 })
@@ -5294,6 +5297,7 @@ impl MainWindow {
         let failing = imported
             .as_ref()
             .filter(|_| use_imported)
+            .or(pasted.as_ref())
             .map(|imported| imported.warnings())
             .unwrap_or_default();
         // The gallery: 4 cards a row at the default width, 3 at the least.
@@ -5490,10 +5494,7 @@ impl MainWindow {
                 .unwrap_or(1.);
             size_store.update(cx, |store, cx| store.update(cx, |s| s.text_scale = scale));
         });
-        let forks = !matches!(
-            super::style_library::chosen(&settings),
-            super::style_library::Choice::Saved(_)
-        );
+        let forks = super::style_library::forks(&settings);
         let readable = editor.readability.failing.is_empty();
         let verdict = if readable {
             Tag::new("preferences.readability.tag", t!("prefs-readability-good"))
