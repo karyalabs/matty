@@ -1179,8 +1179,12 @@ pub enum PostStatus {
 
 impl PostStatus {
     pub(crate) fn outgoing() -> Self {
-        // Online fixtures have no sync response to replace the local row.
-        if crate::preview::enabled() && crate::preview::queued() == 0 {
+        // Online fixtures have no sync response to replace the local row,
+        // unless they stand in for one.
+        if crate::preview::enabled()
+            && crate::preview::queued() == 0
+            && crate::preview::send_confirms_after().is_none()
+        {
             Self::Sent
         } else {
             Self::Pending
@@ -5624,9 +5628,14 @@ impl ChannelView {
             this.update(cx, |this, cx| {
                 if let Some(model) = this.model().filter(|model| model.id == id) {
                     // Sending or revisiting can schedule the same demo batch again.
+                    // Stamped as they arrive, as the server stamps a post.
                     let fresh = incoming
                         .into_iter()
                         .filter(|post| !model.posts.iter().any(|seen| seen.id == post.id))
+                        .map(|post| Post {
+                            created_ms: now_ms(),
+                            ..post
+                        })
                         .collect();
                     this.append_posts(fresh, cx);
                 }
@@ -7209,6 +7218,15 @@ impl ChannelView {
         self._link_task = None;
         let file_ids_empty = file_ids.is_empty();
         crate::settings::note_mentions(&body, cx);
+        if let Some(after) = crate::preview::send_confirms_after() {
+            let id: SharedString = format!("pending-{}", self.pending_seq).into();
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(after).await;
+                this.update(cx, |this, cx| this.confirm_in_preview(id, cx))
+                    .ok();
+            })
+            .detach();
+        }
         cx.emit(ChannelEvent::Send {
             text: body.clone(),
             files: file_ids,
@@ -7227,6 +7245,28 @@ impl ChannelView {
                 files: !file_ids_empty,
             });
         }
+    }
+
+    /// The preview's stand-in for sync taking a send
+    /// ([`crate::preview::send_confirms_after`]): the server's copy, under
+    /// its own id, replaces the composer's row as sync's patch does.
+    fn confirm_in_preview(&mut self, id: SharedString, cx: &mut Context<Self>) {
+        let Some(model) = self.model.as_ref() else {
+            return;
+        };
+        let Some(at) = model.posts.iter().position(|post| post.id == id) else {
+            return;
+        };
+        let post = model.posts[at].clone();
+        let sent = Post {
+            id: format!("{id}-sent").into(),
+            status: PostStatus::Sent,
+            // Grouped as the transcript groups the server's posts.
+            continues: outgoing_stamp(&model.posts[..at], post.created_ms).3,
+            ..post
+        };
+        self.remove_posts(&[id], cx);
+        self.append_posts(vec![sent], cx);
     }
 
     fn retry(&mut self, id: SharedString, cx: &mut Context<Self>) {
