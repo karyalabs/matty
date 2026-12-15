@@ -142,10 +142,7 @@ pub(crate) fn check(composer: &Entity<ComposerState>, cx: &mut App) {
     let input = composer.read(cx).input().clone();
     let weak = composer.downgrade();
     let pending: Rc<RefCell<Option<Task<()>>>> = Rc::default();
-    cx.subscribe(&input, move |_, event: &InputEvent, cx| {
-        if !matches!(event, InputEvent::Change) {
-            return;
-        }
+    let recheck = move |cx: &mut App| {
         let weak = weak.clone();
         let task = cx.spawn(async move |cx| {
             cx.background_executor().timer(PAUSE).await;
@@ -157,6 +154,38 @@ pub(crate) fn check(composer: &Entity<ComposerState>, cx: &mut App) {
         });
         // A newer edit restarts the wait.
         pending.replace(Some(task));
+    };
+    // Typing moves the underlines with the text (gpuicn follows each edit)
+    // until the check runs again. Replacing the whole text, as sending or
+    // restoring a draft does, says nothing of an edit, so the old marks
+    // would stay where they were, or underline the placeholder: they go at
+    // once, and the new text is checked after the pause.
+    let edited = Rc::new(std::cell::Cell::new(false));
+    let seen = Rc::new(RefCell::new(input.read(cx).value()));
+    cx.subscribe(&input, {
+        let edited = edited.clone();
+        let recheck = recheck.clone();
+        move |_, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                edited.set(true);
+                recheck(cx);
+            }
+        }
+    })
+    .detach();
+    let weak = composer.downgrade();
+    cx.observe(&input, move |input, cx| {
+        let value = input.read(cx).value();
+        if *seen.borrow() == value {
+            return;
+        }
+        seen.replace(value);
+        if !edited.replace(false)
+            && let Some(composer) = weak.upgrade()
+        {
+            composer.update(cx, |state, cx| state.set_misspellings(Vec::new(), cx));
+            recheck(cx);
+        }
     })
     .detach();
 }
@@ -304,6 +333,35 @@ mod tests {
         );
 
         cx.simulate_input(" wrold");
+        cx.executor().advance_clock(PAUSE);
+        cx.run_until_parked();
+        assert_eq!(underlined(cx), ["wrold"]);
+
+        // Sending clears the text: its marks go with it, at once, and never
+        // underline the placeholder.
+        cx.update(|window, cx| {
+            composer.update(cx, |composer, cx| composer.set_value("", window, cx))
+        });
+        cx.run_until_parked();
+        assert!(underlined(cx).is_empty(), "a cleared draft has no marks");
+        cx.update(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.set_value("sme wrold", window, cx)
+            })
+        });
+        cx.run_until_parked();
+        assert!(
+            underlined(cx).is_empty(),
+            "a restored draft drops the old marks before it is checked"
+        );
+        cx.executor().advance_clock(PAUSE);
+        cx.run_until_parked();
+        assert_eq!(underlined(cx), ["sme", "wrold"]);
+        cx.update(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.set_value(" hello wrold", window, cx)
+            })
+        });
         cx.executor().advance_clock(PAUSE);
         cx.run_until_parked();
         assert_eq!(underlined(cx), ["wrold"]);
