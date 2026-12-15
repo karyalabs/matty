@@ -723,10 +723,12 @@ fn with_message_plugins(
     view
         // Custom emoji as images sized to the text, from sync's media cache
         // (#153); until one lands, and for names the server does not know,
-        // the text stays `:name:`.
-        .plugin(CustomEmojiImages::new("emoji", |name, _, cx| {
-            crate::emoji::custom_source(name, cx)
-        }))
+        // the text stays `:name:`. System emoji come as their glyph. Each
+        // shows itself large over its `:name:` on hover, as in Mattermost.
+        .plugin(
+            CustomEmojiImages::new("emoji", |name, _, cx| crate::emoji::custom_source(name, cx))
+                .tooltips(true),
+        )
         // Inline images come from outside the server through sync and
         // the media cache (#159), in the box the server measured. One
         // still waiting under "Load remote images: Ask" shows a
@@ -834,6 +836,7 @@ fn body_source_with(
         &body,
         &|name| crate::emoji::lookup(name).is_some() || is_custom(name),
         &|name| crate::emoji::lookup(name).map(str::to_owned),
+        &|glyph| crate::emoji::name_of(glyph).map(str::to_owned),
     );
     let linked = if rules.is_empty() {
         linked
@@ -1234,7 +1237,7 @@ mod tests {
     }
 
     #[test]
-    fn system_emoji_shortcodes_show_as_emoji() {
+    fn system_emoji_show_as_named_glyphs() {
         let custom = |name: &str| name == "partyparrot";
         assert_eq!(
             body_source(
@@ -1242,7 +1245,8 @@ mod tests {
                 true,
                 &custom
             ),
-            "🤡 👍🏽 👍 ![:partyparrot:](emoji:partyparrot) :nope:"
+            "![🤡](emoji:clown_face) ![👍🏽](emoji:+1_medium_skin_tone) ![👍](emoji:thumbsup) \
+             ![:partyparrot:](emoji:partyparrot) :nope:"
         );
     }
 
@@ -1250,7 +1254,7 @@ mod tests {
     fn emoticons_show_as_emoji_unless_turned_off() {
         assert_eq!(
             body_source("nice :) <3 `:)`", true, &|_| false),
-            "nice 🙂 ❤️ `:)`"
+            "nice ![🙂](emoji:slightly_smiling_face) ![❤️](emoji:heart) `:)`"
         );
         assert_eq!(body_source("nice :) <3", false, &|_| false), "nice :) <3");
     }
@@ -1312,6 +1316,53 @@ mod tests {
                 cx,
             ))
         }
+    }
+
+    /// A message with an emoji, for the test below.
+    struct Emoji;
+
+    impl gpui_kit::Render for Emoji {
+        fn render(
+            &mut self,
+            _: &mut gpui_kit::Window,
+            cx: &mut gpui_kit::Context<Self>,
+        ) -> impl gpui_kit::IntoElement {
+            use gpui_kit::{ParentElement as _, Styled as _};
+            gpui_kit::div().w(gpui_kit::px(800.)).child(message_body(
+                "body",
+                &"Shipping it :tada: today".into(),
+                &[],
+                |_, _, _| {},
+                None,
+                &OwnMentions::default(),
+                None,
+                INLINE_IMAGE_MAX_WIDTH,
+                cx,
+            ))
+        }
+    }
+
+    /// As in Mattermost, hovering an emoji in a message shows it large
+    /// over its `:name:`.
+    #[gpui_kit::test]
+    fn hovering_an_emoji_names_it(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| {
+            crate::ui::theme::init(cx);
+            crate::settings::SettingsStore::init(None, cx);
+        });
+        let window = cx.add_window(|_, _| Emoji);
+        let mut cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let emoji = cx
+            .debug_bounds("markdown-emoji-tada")
+            .expect("the emoji is drawn as one");
+        assert!(cx.debug_bounds("anchored-tooltip").is_none());
+        cx.simulate_mouse_move(emoji.center(), None, Default::default());
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(550));
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(cx.debug_bounds("anchored-tooltip").is_some());
     }
 
     /// #159: under "Load remote images: Ask" an inline image is a
