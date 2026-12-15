@@ -5811,6 +5811,13 @@ impl Engine {
             Loaded::Ws(signal) => match signal {
                 WsSignal::State(state) => {
                     let online = matches!(state, ConnectionState::Connected { .. });
+                    // Writes name the connection, so the server doesn't send
+                    // their echo back to it (`Client::with_connection_id`).
+                    if let ConnectionState::Connected { connection_id } = &state
+                        && let Some(session) = &mut self.session
+                    {
+                        session.client = session.client.with_connection_id(connection_id.as_str());
+                    }
                     if let Some(session) = &mut self.session
                         && (online || session.was_connected)
                         && !matches!(state, ConnectionState::Connecting)
@@ -7436,5 +7443,33 @@ mod tests {
             ),
             "{states:?}"
         );
+    }
+
+    #[tokio::test]
+    async fn writes_name_the_socket_they_go_with() {
+        let mut engine = Engine::new(Store::open_in_memory().unwrap());
+        let client = Client::new("http://localhost:8065").unwrap();
+        let connect = Message::Command(Command::Connect { client });
+        engine
+            .apply(std::iter::once(connect), &mut Dirty::default())
+            .unwrap();
+        let connected = |id: &str| {
+            Loaded::Ws(WsSignal::State(ConnectionState::Connected {
+                connection_id: id.into(),
+            }))
+        };
+        let named = |engine: &Engine| {
+            engine
+                .session
+                .as_ref()
+                .and_then(|session| session.client.connection_id().map(str::to_owned))
+        };
+        assert_eq!(named(&engine), None);
+        let mut dirty = Dirty::default();
+        engine.write_all(std::iter::once(connected("first")), &mut dirty);
+        assert_eq!(named(&engine).as_deref(), Some("first"));
+        // A reconnect the server couldn't resume comes with a new id.
+        engine.write_all(std::iter::once(connected("second")), &mut dirty);
+        assert_eq!(named(&engine).as_deref(), Some("second"));
     }
 }
