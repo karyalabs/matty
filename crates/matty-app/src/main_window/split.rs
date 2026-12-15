@@ -652,6 +652,17 @@ impl MainWindow {
         cx.notify();
     }
 
+    /// Tells the main pane's channel view the width it is about to get, so
+    /// that it lays out for it in the same frame. Beside a second pane its
+    /// share is the user's, and the view measures it.
+    pub(super) fn expect_channel_width(&self, layout: Layout, cx: &mut Context<Self>) {
+        if self.shown_split().is_some() && layout.split {
+            return;
+        }
+        self.channel
+            .update(cx, |channel, _| channel.expect_width(px(layout.channels)));
+    }
+
     /// The channel view, or both panes side by side with gpuicn's
     /// Resizable between them. The divider's place is kept as the first
     /// pane's share, so it holds as the window changes size.

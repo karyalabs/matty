@@ -11887,6 +11887,7 @@ impl Render for MainWindow {
         };
         let narrow_sidebar = layout.sidebar_drawer;
         self.sync_chrome(layout, inset, cx);
+        self.expect_channel_width(layout, cx);
         self.sync_title(window, cx);
         let content = self.content(layout, cx);
         let frame = if self.sidebar_visible && !narrow_sidebar {

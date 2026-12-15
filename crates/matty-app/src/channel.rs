@@ -10462,6 +10462,14 @@ impl ChannelView {
         }
     }
 
+    /// The width the window is about to give the view. The frame that
+    /// changes it, as when the right pane opens, then lays the channel out
+    /// for that width (a compact header, narrower images) instead of the
+    /// one after, once the view has measured itself.
+    pub fn expect_width(&mut self, width: Pixels) {
+        self.list_width.set(f32::from(width));
+    }
+
     fn compact(&self, theme: &UiTheme) -> bool {
         matches!(self.list_width.get(), width if width > 0. && width < f32::from(scaled(theme, 640.)))
             || (self.chrome.leading && self.chrome.sidebar_hidden && self.chrome.stacked)
