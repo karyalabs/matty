@@ -47,8 +47,11 @@ fn from_json<T: serde::de::DeserializeOwned + Default>(text: &str) -> T {
 /// for the post. Each channel's `since` cursor moves to the newest server
 /// time seen. Call inside a transaction for batches.
 pub fn insert_posts(conn: &Connection, posts: &[Post]) -> Result<()> {
-    let mut drop_pending = conn
-        .prepare_cached("DELETE FROM posts WHERE (pending_post_id = ?1 OR id = ?1) AND id != ?2")?;
+    // State the partial index predicate explicitly. The caller only binds nonempty ids.
+    let mut drop_pending = conn.prepare_cached(
+        "DELETE FROM posts WHERE id != ?2
+         AND (id = ?1 OR (pending_post_id != '' AND pending_post_id = ?1))",
+    )?;
     let mut upsert = conn.prepare_cached(
         "INSERT INTO posts (id, channel_id, user_id, root_id, create_at, update_at, edit_at,
              delete_at, kind, message, reply_count, is_pinned, pending_post_id, props, metadata,
@@ -73,34 +76,32 @@ pub fn insert_posts(conn: &Connection, posts: &[Post]) -> Result<()> {
     let now = now_ms();
     let mut clear_reactions = conn.prepare_cached("DELETE FROM reactions WHERE post_id = ?1")?;
     let mut clear_files = conn.prepare_cached("DELETE FROM files WHERE post_id = ?1")?;
-    let mut known = conn.prepare_cached("SELECT EXISTS (SELECT 1 FROM posts WHERE id = ?1)")?;
     let mut optimistic = conn.prepare_cached(
         "SELECT id FROM posts
          WHERE id = pending_post_id AND channel_id = ?1 AND user_id = ?2 AND root_id = ?3
-             AND message = ?4
+             AND message = ?4 AND NOT EXISTS (SELECT 1 FROM posts WHERE id = ?5)
          ORDER BY create_at, rowid LIMIT 1",
     )?;
     for post in posts {
-        let mut matched = None;
-        if post.pending_post_id.is_empty()
-            && post.delete_at == 0
-            && !known.query_row([&post.id], |row| row.get::<_, bool>(0))?
-        {
-            matched = optimistic
+        let matched = if post.pending_post_id.is_empty() && post.delete_at == 0 {
+            optimistic
                 .query_row(
-                    params![post.channel_id, post.user_id, post.root_id, post.message],
+                    params![
+                        post.channel_id,
+                        post.user_id,
+                        post.root_id,
+                        post.message,
+                        post.id
+                    ],
                     |row| row.get::<_, String>(0),
                 )
                 .optional()?
-                .map(|pending_post_id| Post {
-                    pending_post_id,
-                    ..post.clone()
-                });
-        }
-        let post = matched.as_ref().unwrap_or(post);
-        if !post.pending_post_id.is_empty() {
-            // The optimistic row's id is the pending id itself.
-            drop_pending.execute(params![post.pending_post_id, post.id])?;
+        } else {
+            None
+        };
+        let pending = matched.as_deref().unwrap_or(&post.pending_post_id);
+        if !pending.is_empty() {
+            drop_pending.execute(params![pending, post.id])?;
         }
         // Reactions and files live in their tables; keep the rest of metadata.
         let rest = PostMetadata {
@@ -121,7 +122,7 @@ pub fn insert_posts(conn: &Connection, posts: &[Post]) -> Result<()> {
             post.message,
             post.reply_count,
             post.is_pinned,
-            post.pending_post_id,
+            pending,
             json(&post.props),
             json(&rest),
             now,
@@ -134,7 +135,7 @@ pub fn insert_posts(conn: &Connection, posts: &[Post]) -> Result<()> {
         clear_files.execute([&post.id])?;
         // An optimistic row's times are the local clock's; cursors only
         // take the server's.
-        if post.id != post.pending_post_id {
+        if post.id != pending {
             note_seen(conn, post)?;
         }
         if post.delete_at == 0 {
