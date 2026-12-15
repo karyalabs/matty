@@ -4118,7 +4118,8 @@ impl RightPaneView {
         self.draft.files_match(key, &self.tray, expected)
     }
 
-    fn draft_key(&self) -> Option<crate::composer_draft::DraftKey> {
+    /// The draft the reply box holds: the shown thread's.
+    pub(crate) fn draft_key(&self) -> Option<crate::composer_draft::DraftKey> {
         match &self.content {
             Some(RightPaneContent::Thread(thread)) => {
                 Some(crate::composer_draft::DraftKey::thread(

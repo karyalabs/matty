@@ -87,6 +87,14 @@ impl MainWindow {
             .filter(|_| !self.threads_open && !self.drafts_open && self.login.is_none())
     }
 
+    /// The sidebar's model, as drawn.
+    pub(crate) fn sidebar_model_for_tests<'a>(
+        &'a self,
+        cx: &'a gpui_kit::App,
+    ) -> &'a crate::sidebar::SidebarModel {
+        self.sidebar.read(cx).model()
+    }
+
     /// Whether the messaging help is open.
     pub(crate) fn messaging_help_open_for_tests(&self, cx: &gpui_kit::App) -> bool {
         self.messaging_help.read(cx).handle().is_open()

@@ -558,6 +558,9 @@ pub struct MainWindow {
     /// Drafts the Drafts view deleted, for its Undo (#1570), until the
     /// toast goes.
     deleted_drafts: Vec<(crate::composer_draft::DraftKey, crate::composer_draft::Kept)>,
+    /// The drafts a composer on screen holds: the sidebar marks them only
+    /// once the user moves away (see `shown_drafts`).
+    shown_drafts: std::collections::HashSet<crate::composer_draft::DraftKey>,
     _deleted_drafts_task: Option<gpui_kit::Task<()>>,
     mark_all_quiet: bool,
     /// Asks at sign-in whether to leave a status set by hand.
@@ -2419,6 +2422,7 @@ impl MainWindow {
             closing_read: Vec::new(),
             resaving: None,
             deleted_drafts: Vec::new(),
+            shown_drafts: Default::default(),
             _deleted_drafts_task: None,
             mark_all_quiet: false,
             reset_dialog: DialogHandle::new(false),
@@ -11699,6 +11703,12 @@ enum PeekPart {
 impl Render for MainWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::decoded_images::frame_drawn(window, cx);
+        // A channel or thread opened or left: its draft mark follows.
+        let shown = self.shown_drafts(cx);
+        if shown != self.shown_drafts {
+            self.shown_drafts = shown;
+            self.refresh_drafts(cx);
+        }
         let reduce_motion = self.settings.read(cx).get().reduce_motion;
         style::set_reduced_motion(reduce_motion, cx);
         let theme = UiTheme::read(cx).clone();

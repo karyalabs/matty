@@ -620,6 +620,14 @@ pub struct PopOutView {
 impl EventEmitter<PaneEvent> for PopOutView {}
 
 impl PopOutView {
+    /// The draft its composer holds, a channel's or a thread's.
+    pub(crate) fn draft_key(&self, cx: &App) -> Option<crate::composer_draft::DraftKey> {
+        match &self.content {
+            Content::Channel(view) => view.read(cx).draft_key(),
+            Content::Thread(view) => view.read(cx).draft_key(),
+        }
+    }
+
     /// `channel` as the second pane of split view, in the main window.
     /// `live` is a fork of the main window's sync; `None` in the preview.
     /// Its toasts join the main window's `toasts`, so there is one stack.

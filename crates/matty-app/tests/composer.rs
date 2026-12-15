@@ -346,3 +346,59 @@ fn short_lines_in_the_narrow_reply_box_stay_beside_its_buttons(cx: &mut TestAppC
         "the lines stay beside the buttons: {send:?} beside {text:?}"
     );
 }
+
+/// The sidebar marks a draft only once the user leaves it: typing in the
+/// open channel marks nothing, switching away marks it and counts it in
+/// Drafts, and coming back hides the mark again while it is on screen.
+#[gpui_kit::test]
+fn a_draft_is_marked_only_once_its_channel_is_left(cx: &mut TestAppContext) {
+    let (main, mut cx) = open_main(cx, 1400.);
+    let drafts = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| matty_app::test_support::sidebar_drafts(&main, cx))
+    };
+    let row = |cx: &mut VisualTestContext, name: &str| {
+        cx.update(|window, _| {
+            use gpui_kit::test::TestQueryExt as _;
+            window.elements()
+        })
+        .into_iter()
+        .find(|element| {
+            element
+                .label()
+                .is_some_and(|label| label == name || label.starts_with(&format!("{name},")))
+        })
+        .unwrap_or_else(|| panic!("no sidebar row {name:?}"))
+        .bounds()
+        .center()
+    };
+    let (_, before) = drafts(&mut cx);
+
+    click(&mut cx, "Message");
+    cx.simulate_input("half a thought");
+    settle(&mut cx);
+    let (marked, count) = drafts(&mut cx);
+    assert!(
+        !marked.iter().any(|id| id == "general"),
+        "typing in the open channel marks nothing: {marked:?}"
+    );
+    assert_eq!(count, before, "nor counts it");
+
+    let random = row(&mut cx, "random");
+    click_at(&mut cx, random);
+    let (marked, count) = drafts(&mut cx);
+    assert!(
+        marked.iter().any(|id| id == "general"),
+        "leaving marks it: {marked:?}"
+    );
+    assert_eq!(count, before + 1, "and Drafts counts it");
+
+    let general = row(&mut cx, "general");
+    click_at(&mut cx, general);
+    assert_eq!(message(&mut cx), "half a thought", "the draft came back");
+    let (marked, count) = drafts(&mut cx);
+    assert!(
+        !marked.iter().any(|id| id == "general"),
+        "back in it, the mark goes: {marked:?}"
+    );
+    assert_eq!(count, before);
+}

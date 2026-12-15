@@ -3,6 +3,7 @@
 //! sync stores (this device, another one, the server's list) comes back
 //! into the book and the composer showing it.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use gpui_kit::{App, Context, SharedString, Window};
@@ -565,11 +566,38 @@ impl MainWindow {
         self.refresh_drafts(cx);
     }
 
+    /// The drafts in a composer on screen: the channel in the main pane
+    /// and in split view's, the thread in the right pane, and the one
+    /// Threads shows.
+    pub(super) fn shown_drafts(&self, cx: &App) -> HashSet<DraftKey> {
+        let selected = self.sidebar.read(cx).model().selected.clone();
+        let mut shown = HashSet::new();
+        if let Some(key) = self.channel.read(cx).draft_key()
+            && selected.as_ref() == Some(&key.channel_id)
+        {
+            shown.insert(key);
+        }
+        if let Some(pane) = &self.split.pane {
+            shown.extend(pane.read(cx).draft_key(cx));
+        }
+        if self.right_pane_open {
+            shown.extend(self.right_pane.read(cx).draft_key());
+        }
+        if selected.as_deref() == Some(crate::sidebar::THREADS_ID) {
+            shown.extend(self.threads.read(cx).detail().read(cx).draft_key());
+        }
+        shown
+    }
+
     /// The sidebar's pencils and Drafts count, and the Drafts view's list,
-    /// from the book.
+    /// from the book. A draft whose composer is on screen is listed but
+    /// neither marked nor counted until the user moves away, so typing
+    /// does not flag the channel being typed in.
     pub(super) fn refresh_drafts(&mut self, cx: &mut Context<Self>) {
         let all = DraftBook::all(cx);
-        let drafted = DraftBook::channels(cx);
+        let mut drafted = DraftBook::channels(cx);
+        drafted.retain(|id| !self.shown_drafts.contains(&DraftKey::channel(id.clone())));
+        let mut away = 0;
         let sidebar = self.sidebar.read(cx).model();
         let clock = crate::settings::ClockFormat::current(cx);
         let zone = crate::clock::zone();
@@ -591,6 +619,9 @@ impl MainWindow {
                 let (minutes, day, _) = crate::transcript::when(kept.update_at, &zone, today);
                 let stale =
                     kept.uploads.is_empty() && crate::drafts::is_stale(kept.update_at, now_ms);
+                if !self.shown_drafts.contains(&key) {
+                    away += 1;
+                }
                 let thread_root = key.is_thread().then_some(key.root_id);
                 Some(Draft {
                     channel_id: key.channel_id,
@@ -606,6 +637,7 @@ impl MainWindow {
                 })
             })
             .collect::<Vec<_>>();
+        let booked = drafts.len();
         let mut drafts = drafts;
         // Then the ones set aside on this computer (#1886), newest first.
         if let Some(live) = &self.live
@@ -642,7 +674,7 @@ impl MainWindow {
         }
         // As in Mattermost, Drafts counts the team's own, which the list
         // shows: its channels and the direct messages every team has.
-        self.set_draft_marks(drafted, drafts.len(), cx);
+        self.set_draft_marks(drafted, away + drafts.len() - booked, cx);
         let model = DraftsModel { drafts };
         self.drafts.update(cx, |view, cx| {
             if view.model() != &model {

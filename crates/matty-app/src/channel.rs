@@ -10110,6 +10110,11 @@ impl ChannelView {
         })
     }
 
+    /// The draft the composer holds: this channel's.
+    pub(crate) fn draft_key(&self) -> Option<crate::composer_draft::DraftKey> {
+        self.draft.key().cloned()
+    }
+
     /// Gives the view its part in the window's chrome.
     pub fn set_chrome(&mut self, chrome: crate::chrome::PaneChrome, cx: &mut Context<Self>) {
         if self.chrome != chrome {

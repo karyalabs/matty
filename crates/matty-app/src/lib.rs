@@ -587,6 +587,15 @@ pub mod test_support {
         main(view).read(cx).reply_previewed_for_tests(cx)
     }
 
+    /// The channels the sidebar marks with a draft, and its Drafts count.
+    pub fn sidebar_drafts(view: &AnyView, cx: &App) -> (Vec<String>, usize) {
+        let main = main(view).read(cx);
+        let model = main.sidebar_model_for_tests(cx);
+        let mut drafted: Vec<String> = model.drafted.iter().map(|id| id.to_string()).collect();
+        drafted.sort();
+        (drafted, model.drafts)
+    }
+
     /// Whether the messaging help is open.
     pub fn messaging_help_open(view: &AnyView, cx: &App) -> bool {
         main(view).read(cx).messaging_help_open_for_tests(cx)
