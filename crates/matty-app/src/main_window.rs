@@ -5072,6 +5072,7 @@ impl MainWindow {
             }
             Some(ChannelUpdate::Patch {
                 removed,
+                deleted,
                 prepended,
                 updated,
                 appended,
@@ -5085,12 +5086,7 @@ impl MainWindow {
                     .filter(|post| post.id.starts_with("pending-"))
                     .map(|post| post.id.clone())
                     .collect();
-                let deleted = view.deleted_by_others(&removed);
                 view.mark_deleted(&deleted, cx);
-                let removed: Vec<SharedString> = removed
-                    .into_iter()
-                    .filter(|id| !deleted.contains(id))
-                    .collect();
                 view.remove_posts(&[local, removed].concat(), cx);
                 for post in updated {
                     view.update_post(post, cx);

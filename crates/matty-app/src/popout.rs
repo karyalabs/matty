@@ -1208,6 +1208,7 @@ impl PopOutView {
                 Some(ChannelUpdate::Replace(model)) => view.set_model(Some(*model), window, cx),
                 Some(ChannelUpdate::Patch {
                     removed,
+                    deleted,
                     prepended,
                     updated,
                     appended,
@@ -1221,6 +1222,7 @@ impl PopOutView {
                         .filter(|post| post.id.starts_with("pending-"))
                         .map(|post| post.id.clone())
                         .collect();
+                    view.mark_deleted(&deleted, cx);
                     view.remove_posts(&[local, removed].concat(), cx);
                     for post in updated {
                         view.update_post(post, cx);

@@ -786,7 +786,12 @@ pub enum ChannelUpdate {
     Replace(Box<ChannelModel>),
     /// Patch the posts on screen and keep the scroll.
     Patch {
+        /// Posts that left the snapshot: sent away by its bound (#786), or
+        /// unsent rows that come back in [`Self::Patch::appended`].
         removed: Vec<SharedString>,
+        /// Posts someone else deleted while they were on screen (#1683),
+        /// which leave a line saying so.
+        deleted: Vec<SharedString>,
         /// Older posts, to go above the first one shown.
         prepended: Vec<Post>,
         updated: Vec<Post>,
@@ -992,11 +997,6 @@ fn patch(old: &[Post], new: &[Post]) -> Option<ChannelUpdate> {
     let kept: HashMap<&str, &Post> = old.iter().map(|post| (post.id.as_ref(), post)).collect();
     let present: std::collections::HashSet<&str> =
         new.iter().map(|post| post.id.as_ref()).collect();
-    let removed: Vec<SharedString> = old
-        .iter()
-        .filter(|post| !present.contains(post.id.as_ref()))
-        .map(|post| post.id.clone())
-        .collect();
     let remaining: Vec<&str> = old
         .iter()
         .map(|post| post.id.as_ref())
@@ -1020,7 +1020,7 @@ fn patch(old: &[Post], new: &[Post]) -> Option<ChannelUpdate> {
     if !remaining[matched..].iter().all(unsent) {
         return None;
     }
-    let mut removed = removed;
+    let (deleted, mut removed) = deleted_among(old, &present, !prepended.is_empty());
     removed.extend(
         remaining[matched..]
             .iter()
@@ -1034,10 +1034,51 @@ fn patch(old: &[Post], new: &[Post]) -> Option<ChannelUpdate> {
         .collect();
     Some(ChannelUpdate::Patch {
         removed,
+        deleted,
         prepended: prepended.to_vec(),
         updated,
         appended: tail.to_vec(),
     })
+}
+
+/// Splits the posts of `old` the snapshot no longer has (not in `present`)
+/// into the ones someone else deleted (#1683) and the ones its bound
+/// dropped.
+///
+/// The bound (#786) drops a run from one end only: the oldest posts when
+/// newer ones came in at the bottom, and the newest when an older page came
+/// in on top (`grew_older`). So a post with a kept one above it is a
+/// delete, unless it is in the run under the last kept post while the
+/// snapshot grew older. Only others' sent posts count: the user's own
+/// deletes say nothing, and unsent rows come and go.
+fn deleted_among(
+    old: &[Post],
+    present: &std::collections::HashSet<&str>,
+    grew_older: bool,
+) -> (Vec<SharedString>, Vec<SharedString>) {
+    let is_gone = |post: &Post| !present.contains(post.id.as_ref());
+    let first_kept = old.iter().position(|post| !is_gone(post));
+    let last_kept = old.iter().rposition(|post| !is_gone(post));
+    let mut deleted = Vec::new();
+    let mut removed = Vec::new();
+    for (at, post) in old.iter().enumerate() {
+        if !is_gone(post) {
+            continue;
+        }
+        let under_kept = first_kept.is_some_and(|first| first < at);
+        let dropped_below = grew_older && last_kept.is_some_and(|last| last < at);
+        if under_kept
+            && !dropped_below
+            && !post.mine
+            && post.status == crate::channel::PostStatus::Sent
+            && post.kind == crate::channel::PostKind::Regular
+        {
+            deleted.push(post.id.clone());
+        } else {
+            removed.push(post.id.clone());
+        }
+    }
+    (deleted, removed)
 }
 
 /// The channel the window will open at launch, opened in sync before its
@@ -7695,7 +7736,8 @@ pub(crate) mod tests {
         assert_eq!(
             patch(&old, &new),
             Some(ChannelUpdate::Patch {
-                removed: vec!["b".into()],
+                removed: vec![],
+                deleted: vec!["b".into()],
                 prepended: vec![],
                 updated: vec![shown("c", "3")],
                 appended: vec![shown("d", "four")],
@@ -7714,6 +7756,7 @@ pub(crate) mod tests {
             patch(&old, &new),
             Some(ChannelUpdate::Patch {
                 removed: vec!["d".into()],
+                deleted: vec![],
                 prepended: vec![shown("a", "one")],
                 updated: vec![],
                 appended: vec![],
@@ -7724,6 +7767,7 @@ pub(crate) mod tests {
             patch(&old, &new),
             Some(ChannelUpdate::Patch {
                 removed: vec!["b".into()],
+                deleted: vec![],
                 prepended: vec![],
                 updated: vec![],
                 appended: vec![shown("e", "five")],
@@ -7744,6 +7788,7 @@ pub(crate) mod tests {
             patch(&old, &new),
             Some(ChannelUpdate::Patch {
                 removed: vec![],
+                deleted: vec![],
                 prepended: vec![shown("a", "one"), shown("b", "two")],
                 updated: vec![],
                 appended: vec![],
@@ -7767,11 +7812,103 @@ pub(crate) mod tests {
             patch(&old, &new),
             Some(ChannelUpdate::Patch {
                 removed: vec!["me:1".into()],
+                deleted: vec![],
                 prepended: vec![],
                 updated: vec![],
                 appended: vec![shown("b", "two"), shown("c", "three"), failed],
             })
         );
+    }
+
+    #[test]
+    fn only_others_posts_under_a_kept_one_count_as_deleted() {
+        let mut own = shown("own", "mine");
+        own.mine = true;
+        let old = [
+            shown("old", "one"),
+            shown("kept", "two"),
+            shown("gone", "three"),
+            own,
+            shown("last", "five"),
+        ];
+        let new = [shown("kept", "two")];
+        let Some(ChannelUpdate::Patch {
+            removed, deleted, ..
+        }) = patch(&old, &new)
+        else {
+            panic!("patched");
+        };
+        assert_eq!(deleted, ["gone", "last"]);
+        assert_eq!(removed, ["old", "own"]);
+    }
+
+    /// Reading back months, down again and back up a month: the bound
+    /// (#786) drops the newest posts each time an older page comes in on
+    /// top, and the oldest each time a newer one comes in at the bottom.
+    /// Neither leaves a "message was deleted" line; a post someone deletes
+    /// still does, in the middle or as the newest.
+    #[test]
+    fn posts_the_bound_drops_are_not_deleted() {
+        let mut live = live();
+        live.open(ChannelRow::new("c1", "town", ChannelKind::Public));
+        let post = |index: usize| matty_api::models::Post {
+            id: format!("p{index:04}"),
+            channel_id: "c1".into(),
+            user_id: "ada".into(),
+            message: format!("Message {index}"),
+            create_at: 1_700_000_000_000 + index as i64 * 3_600_000,
+            ..Default::default()
+        };
+        let mut show = |range: std::ops::Range<usize>, skip: &[usize]| {
+            let posts: Vec<_> = range.filter(|i| !skip.contains(i)).map(post).collect();
+            live.apply(&ChangeSet::Posts {
+                channel_id: "c1".into(),
+                posts: Arc::from(posts),
+            })
+            .channel
+        };
+        const TOTAL: usize = 3000;
+        const PAGE: usize = 200;
+        const CAP: usize = 2000;
+        assert!(matches!(
+            show(TOTAL - PAGE..TOTAL, &[]),
+            Some(ChannelUpdate::Replace(_))
+        ));
+        // Up to the channel's first post, the newest posts leaving past
+        // the cap; down to the newest again; then back up a month.
+        let mut windows = Vec::new();
+        let mut top = TOTAL - PAGE;
+        while top > 0 {
+            top -= PAGE;
+            windows.push(top..(top + CAP).min(TOTAL));
+        }
+        while top + CAP < TOTAL {
+            top += PAGE;
+            windows.push(top..top + CAP);
+        }
+        for _ in 0..4 {
+            top -= PAGE;
+            windows.push(top..top + CAP);
+        }
+        for window in windows {
+            let label = format!("{window:?}");
+            let Some(ChannelUpdate::Patch { deleted, .. }) = show(window, &[]) else {
+                panic!("{label} patches");
+            };
+            assert!(deleted.is_empty(), "{label} marked {deleted:?} deleted");
+        }
+        // Someone deletes a post in the middle of what is shown.
+        let window = top..top + CAP;
+        let Some(ChannelUpdate::Patch { deleted, .. }) = show(window.clone(), &[top + 50]) else {
+            panic!("patches");
+        };
+        assert_eq!(deleted, [format!("p{:04}", top + 50)]);
+        // And, back at the newest posts, the newest one.
+        assert!(show(TOTAL - CAP..TOTAL, &[]).is_some());
+        let Some(ChannelUpdate::Patch { deleted, .. }) = show(TOTAL - CAP..TOTAL - 1, &[]) else {
+            panic!("patches");
+        };
+        assert_eq!(deleted, [format!("p{:04}", TOTAL - 1)]);
     }
 
     #[test]

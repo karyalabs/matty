@@ -2057,25 +2057,6 @@ fn link_host(url: &str) -> String {
         .unwrap_or_default()
 }
 
-/// Of `removed`, the posts in `posts` someone else deleted (#1683): see
-/// [`ChannelView::deleted_by_others`].
-fn deleted_among(posts: &[Post], removed: &[SharedString]) -> Vec<SharedString> {
-    let mut kept_above = false;
-    let mut deleted = Vec::new();
-    for post in posts {
-        if !removed.contains(&post.id) {
-            kept_above = true;
-        } else if kept_above
-            && !post.mine
-            && post.status == PostStatus::Sent
-            && post.kind == PostKind::Regular
-        {
-            deleted.push(post.id.clone());
-        }
-    }
-    deleted
-}
-
 /// The rows of `before` that differ from `after`, and how many rows of
 /// `after` take their place: everything between the common head and tail.
 fn changed_rows(before: &[RowKey], after: &[RowKey]) -> (std::ops::Range<usize>, usize) {
@@ -5387,17 +5368,6 @@ impl ChannelView {
         if counting {
             self.watch_burns(cx);
         }
-    }
-
-    /// Of `removed`, the posts someone else deleted while they were on
-    /// screen (#1683): sent, not the user's, with a kept post above them.
-    /// Sync drops older posts only from the top of a long read, so a
-    /// removal under a kept post is a delete.
-    pub fn deleted_by_others(&self, removed: &[SharedString]) -> Vec<SharedString> {
-        self.model
-            .as_ref()
-            .map(|model| deleted_among(&model.posts, removed))
-            .unwrap_or_default()
     }
 
     /// Leaves a line where each of `ids` was, saying whose message was
@@ -14197,29 +14167,6 @@ mod tests {
             ..mine(text, PostStatus::Sent, now)
         };
         assert!(!repeats_recent(&[theirs], text, now));
-    }
-
-    #[test]
-    fn only_others_posts_under_a_kept_one_count_as_deleted() {
-        let mine = |id: &str| Post {
-            mine: true,
-            ..post(id, "Today")
-        };
-        let posts = vec![
-            post("old", "Today"),
-            post("kept", "Today"),
-            post("gone", "Today"),
-            mine("own"),
-            post("last", "Today"),
-        ];
-        let removed: Vec<SharedString> = ["old", "gone", "own", "last"]
-            .into_iter()
-            .map(SharedString::from)
-            .collect();
-        assert_eq!(
-            deleted_among(&posts, &removed),
-            vec![SharedString::from("gone"), SharedString::from("last")]
-        );
     }
 
     #[test]
