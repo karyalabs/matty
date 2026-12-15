@@ -644,8 +644,6 @@ impl Default for HoverButtons {
 #[serde(default)]
 pub struct Settings {
     pub window: Option<WindowGeometry>,
-    /// Where the Settings window was (#732).
-    pub settings_window: Option<WindowGeometry>,
     pub sidebar_width: f32,
     pub right_pane_width: f32,
     pub theme: ThemeChoice,
@@ -1098,7 +1096,6 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             window: None,
-            settings_window: None,
             sidebar_width: SIDEBAR_DEFAULT,
             right_pane_width: RIGHT_PANE_DEFAULT,
             theme: ThemeChoice::System,
@@ -1672,7 +1669,6 @@ impl Settings {
         self.welcome_seen = from.welcome_seen;
         self.graphite_default_restored = from.graphite_default_restored;
         self.window = from.window;
-        self.settings_window = from.settings_window;
         self.download_folder = from.download_folder.clone();
         self.launch_at_login = from.launch_at_login;
         self.launch_minimized = from.launch_minimized;

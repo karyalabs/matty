@@ -92,9 +92,9 @@ below hold for both.
    with a link or a button.
 8. *Things that are not text reach 3:1*: presence dots (solved apart for
    the page and for the sidebar), the focus ring, badges, and in High
-   contrast the outline of fields and switches. A muted channel's name is
-   dimmed to no less than 3:1; it used to be 60% opacity, which fell to
-   about 2.5:1.
+   contrast the outline of fields and switches. A muted channel's name and
+   icon are dimmed, well below a read channel but to no less than 3:1; it
+   used to be 60% opacity, which fell to about 2.5:1.
 9. *A color a person picks is kept when it can be.* When an accent cannot
    carry a label or be seen on the page it moves in lightness only, and
    Settings says so.
@@ -548,13 +548,14 @@ machine falls back to Plex, and Settings says so.
   its empty state with the purpose as its line. Sync owns both on the
   server (PLAN §4.3).
 - **Settings** (#731, spec `docs/specs/settings-window-and-team-switcher.md`
-  §1) replaced the Preferences drawer: its own window (an overlay on the
-  web), 880×640 by default and remembered, with a search field and seven
-  sections (General, Appearance, Messages, Notifications, Servers,
-  Keyboard, Advanced) on the left and the open section's rows on the
-  right, built from gpuicn `Item` and `ItemGroup`. Cmd/Ctrl+, opens it,
-  Cmd/Ctrl+W and Escape close it. Groups have sentence case labels and one
-  "Synced" or "This computer only" tag. A setting the
+  §1) replaced the Preferences drawer: a modal panel over the main window,
+  as in Mattermost (bordered, on a scrim, up to 1040×760 and smaller in a
+  smaller window), with a search field and seven sections (General,
+  Appearance, Messages, Notifications, Servers, Keyboard, Advanced) on the
+  left and the open section's rows on the right, built from gpuicn `Item`
+  and `ItemGroup`. Cmd/Ctrl+, opens it; Cmd/Ctrl+W, Escape, its close
+  button and a click beside it close it. Groups have sentence case labels
+  and one "Synced" or "This computer only" tag. A setting the
   Mattermost account keeps is synced: message display (`display_settings/
   message_display`, `clean` or `compact`), clock (`use_military_time`),
   names (`name_format`: nickname, full name or username, falling back as

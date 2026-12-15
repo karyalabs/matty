@@ -5094,7 +5094,6 @@ pub(super) fn reset_all_local(settings: &mut Settings) {
         recent_servers: kept.recent_servers,
         saved_styles: kept.saved_styles,
         window: kept.window,
-        settings_window: kept.settings_window,
         popouts: kept.popouts,
         mattermost_theme: kept.mattermost_theme,
         ..Settings::default()

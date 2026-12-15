@@ -660,15 +660,6 @@ impl MainWindow {
             }
         })
         .detach();
-        // Settings goes with the window it sets.
-        cx.on_release(|this: &mut Self, cx| {
-            if let Some(handle) = this.settings_host.window.take() {
-                handle
-                    .update(cx, |_, window, _| window.remove_window())
-                    .ok();
-            }
-        })
-        .detach();
         // Coming back to the window views the open channel if its newest
         // posts are on screen (#145).
         cx.observe_window_activation(window, |this, window, cx| {
@@ -8595,7 +8586,7 @@ impl MainWindow {
             return cx.notify();
         }
         // Signed out of the last server: nothing is left to set.
-        self.close_settings(cx);
+        self.close_settings(window, cx);
         self.selected_channel = None;
         self.sidebar.update(cx, |sidebar, cx| {
             sidebar.set_model(SidebarModel::loading(), cx)
@@ -12210,7 +12201,7 @@ impl Render for MainWindow {
             })
             .child(self.right_drawer(layout.panel))
             .child(self.sidebar_drawer(layout.sidebar))
-            .children(self.settings_overlay())
+            .child(self.settings_dialog(window, cx))
             .child(self.browse(window, cx))
             .child(self.team_dialogs(window, cx))
             .child(self.directory_dialogs(window, cx))

@@ -31,19 +31,15 @@ existing code's conventions.
 
 ### 1.1 Where it lives
 
-- **Desktop (macOS, Linux, Windows):** a second GPUI window, opened the way
-  `popout.rs::open_window` opens pop-outs. Title "Settings". Default 880×640 logical px,
-  minimum 720×520, resizable; last bounds saved in `Settings` (`settings_window:
-  Option<WindowGeometry>`) and restored. One instance: opening again focuses it.
-  Closes with Cmd/Ctrl+W, Esc (when no popover or dialog is open inside it) and the
-  window's close button. Closing the main window closes it too. Signing out of the last
-  server closes it.
-- **Web (wasm):** GPUI on the web has one window, so the same `SettingsView` renders as a
-  full-viewport overlay inside the main window: it covers the workspace (title bar
-  stays), with a "Done" button at the top right of the section list and Esc to close.
-  Same layout, same sizes, same `SettingsView`; only the host differs. Put the host
-  choice behind one function (`settings::open(window, cx)`), `cfg(target_family =
-  "wasm")` for the overlay.
+- **Everywhere (desktop and web):** a modal panel over the main window, as Mattermost's
+  settings are: a gpuicn dialog (`dialog_popup` surface: bordered and raised, on the
+  dialog scrim), 1040×760 logical px at most and smaller in a smaller window, keeping a
+  24px margin. A "Settings" title and a close button run across its top. One instance:
+  opening again shows the asked-for section in it. Closes with Cmd/Ctrl+W, Esc (after
+  closing the section menu or clearing a search, and when no popover or dialog is open
+  inside it), its close button and a click on the scrim. Signing out of the last server
+  closes it. It used to be a second window on the desktop, borderless over the main
+  window in the same colors, which lost focus to the main window's toasts.
 - **Opens from:** Cmd/Ctrl+, (`OpenPreferences`, rename to `OpenSettings`), the app
   menu "Settings…" (macOS puts it under the app menu; Linux and Windows under Edit, keep
   where `menu.rs` has it), the account menu item (rename "Preferences…" to

@@ -451,7 +451,7 @@ impl MainWindow {
 
     /// Join another team (#745): the Join a team dialog over this window,
     /// listing the shown server's open teams, with a field for an invite
-    /// link. From Settings, this window comes forward with it.
+    /// link. From Settings, Settings closes so the dialog is in front.
     pub(super) fn join_team(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let url = {
             let settings = self.settings.read(cx).get();
@@ -470,8 +470,8 @@ impl MainWindow {
                 .map(|server| server.name.clone())
                 .unwrap_or_else(|| "Matty".into()) // i18n-ignore
         };
-        if self.settings_host.overlay.is_some() {
-            self.close_settings(cx);
+        if self.settings_host.view.is_some() {
+            self.close_settings(window, cx);
         }
         window.activate_window();
         self.join_team_view

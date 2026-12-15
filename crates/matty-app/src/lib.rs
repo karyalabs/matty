@@ -787,8 +787,8 @@ fn follow_close_to_tray(settings: &Entity<SettingsStore>, cx: &mut App) {
                 .try_global::<Shown>()
                 .map(|shown| (shown.badge, shown.detail.clone()))
                 .unwrap_or_default();
-            // Settings can be open in a separate window. Don't leave the
-            // main window hidden when Settings removes its tray icon.
+            // Don't leave the main window hidden when its tray icon goes:
+            // nothing would bring it back.
             #[cfg(target_os = "windows")]
             if let Some(handle) = cx.try_global::<MainHandle>().map(|main| main.window) {
                 let _ = handle.update(cx, |_, window, _| tray_window::show_if_hidden(window));

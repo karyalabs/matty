@@ -716,3 +716,67 @@ fn an_edit_offers_undo_beside_the_message(cx: &mut TestAppContext) {
     settle(&mut cx);
     assert!(undo_offered(&mut cx).is_none(), "sending takes Undo away");
 }
+
+/// The last control labelled `label`: a dialog draws over the window, after
+/// it.
+fn last(cx: &mut VisualTestContext, label: &str) -> Point<Pixels> {
+    use gpui_kit::test::TestQueryExt as _;
+    cx.update(|window, _| {
+        window
+            .elements()
+            .into_iter()
+            .rev()
+            .find(|element| element.label() == Some(label))
+            .map(|element| element.bounds().center())
+    })
+    .unwrap_or_else(|| panic!("nothing is labelled {label:?}"))
+}
+
+/// Settings is a panel over the window, not a window of its own: Ctrl+,
+/// from the composer opens it with its sections beside the page; Esc
+/// clears a search before it closes it; a click beside the panel and its
+/// close button close it too, and the composer has the caret again.
+#[gpui_kit::test]
+fn settings_opens_over_the_window_and_closes_like_a_dialog(cx: &mut TestAppContext) {
+    let mut cx = open(cx);
+    cx.simulate_resize(gpui_kit::size(px(1200.), px(800.)));
+    settle(&mut cx);
+    let windows = cx.update(|_, cx| cx.windows().len());
+    let open_settings = |cx: &mut VisualTestContext| {
+        click(cx, "Message");
+        cx.simulate_keystrokes(&primary(","));
+        settle(cx);
+        assert!(find(cx, "Search settings").is_some(), "Settings opened");
+    };
+    let shown = |cx: &mut VisualTestContext| find(cx, "Search settings").is_some();
+
+    open_settings(&mut cx);
+    assert_eq!(cx.update(|_, cx| cx.windows().len()), windows);
+    // The sections sit beside the page at this size, not behind a menu.
+    assert!(find(&mut cx, "Appearance").is_some());
+    cx.simulate_keystrokes(&primary("f"));
+    cx.simulate_input("theme");
+    settle(&mut cx);
+    assert_eq!(
+        find(&mut cx, "Search settings")
+            .and_then(|field| field.value().map(str::to_owned))
+            .as_deref(),
+        Some("theme")
+    );
+    cx.simulate_keystrokes("escape");
+    settle(&mut cx);
+    assert!(shown(&mut cx), "the first Esc clears the search");
+    cx.simulate_keystrokes("escape");
+    settle(&mut cx);
+    assert!(!shown(&mut cx), "the second closes Settings");
+    assert!(in_text_field(&mut cx), "the caret is back in the composer");
+
+    open_settings(&mut cx);
+    click_at(&mut cx, point(px(30.), px(400.)));
+    assert!(!shown(&mut cx), "a click beside the panel closes it");
+
+    open_settings(&mut cx);
+    let close = last(&mut cx, "Close");
+    click_at(&mut cx, close);
+    assert!(!shown(&mut cx), "its close button closes it");
+}
