@@ -510,6 +510,7 @@ pub(crate) fn post_message<H: PostHost>(
             element_id::<H>(&id, "edited"),
             post.mine,
             post.edited_since_read,
+            undo_offered(post, cx).then(|| id.clone()),
             &theme,
             move |_, cx| {
                 with(&history, cx, |this, cx| {
@@ -881,6 +882,7 @@ fn body<H: PostHost>(
                 open
             }))
             .since_read(post.edited_since_read)
+            .undo(undo_offered(post, cx).then(|| id.clone()))
         }),
         image_width,
         cx,
@@ -922,6 +924,11 @@ fn folded_body<H: PostHost>(
                 }),
         )
         .into_any_element()
+}
+
+/// Whether Undo follows the Edited marker of the user's post, just edited.
+fn undo_offered(post: &Post, cx: &App) -> bool {
+    post.mine && crate::edit_undo::offered(&post.id, cx)
 }
 
 /// Whether an edited post says so after its words, as Mattermost does;

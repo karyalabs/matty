@@ -64,6 +64,9 @@ gpui_kit::actions!(
         UploadFiles,
         /// Edit your last message, from an empty composer. (MM)
         EditLastMessage,
+        /// Undo the edit just saved, from an empty composer, while its Undo
+        /// shows. (Matty)
+        UndoEdit,
         /// Reply to the last message, from an empty composer. (MM)
         ReplyToLastMessage,
         /// Bring back an older sent message in the composer. (MM)
@@ -422,6 +425,7 @@ impl Binding {
             | "Emoji picker"
             | "Formatting bar"
             | "Edit last message"
+            | "Undo edit"
             | "Reply to last message"
             | "Previous sent message"
             | "Next sent message"
@@ -845,6 +849,13 @@ pub fn bindings() -> Vec<Binding> {
             Some(COMPOSER_EMPTY),
             "up",
             "up"
+        ),
+        row!(
+            "Undo edit",
+            UndoEdit,
+            Some(COMPOSER_EMPTY),
+            "cmd-z",
+            "ctrl-z"
         ),
         row!(
             "Reply to last message",
@@ -1398,7 +1409,7 @@ mod tests {
         names.sort_unstable();
         names.dedup();
         assert_eq!(names.len(), count, "an action appears in two rows");
-        assert_eq!(count, 71);
+        assert_eq!(count, 72);
     }
 
     #[test]

@@ -2007,6 +2007,12 @@ impl RightPaneView {
             cx.notify();
         })
         .detach();
+        // Undo after a just-edited message's Edited marker comes and goes.
+        cx.observe_global::<crate::edit_undo::EditUndo>(|this, cx| {
+            this.list.update(cx, |list, cx| list.remeasure(cx));
+            cx.notify();
+        })
+        .detach();
         // A channel's note shows in its info (#1526).
         cx.observe_global::<crate::user_notes::UserNotes>(|_, cx| cx.notify())
             .detach();
@@ -2072,6 +2078,21 @@ impl RightPaneView {
                                 view.update(cx, |this, cx| this.browse_history(older, window, cx))
                                     .ok();
                             });
+                            true
+                        })
+                        .unwrap_or(false);
+                }
+                // Cmd/Ctrl+Z in an empty reply box takes back the edit just
+                // saved while its Undo shows in the thread; see ChannelView.
+                if crate::edit_undo::is_key(keystroke) {
+                    return keys
+                        .update(cx, |this, cx| {
+                            let Some(post) = crate::edit_undo::offered_post(cx).filter(|post| {
+                                this.draft_len == 0 && this.thread_post(post).is_some()
+                            }) else {
+                                return false;
+                            };
+                            window.defer(cx, move |_, cx| crate::edit_undo::undo(&post, cx));
                             true
                         })
                         .unwrap_or(false);
@@ -6893,6 +6914,11 @@ impl RightPaneView {
                             self.slash.error(),
                             cx,
                         ))
+                        .children(
+                            crate::edit_undo::offered_post(cx)
+                                .filter(|post| self.thread_post(post).is_some())
+                                .map(|_| crate::edit_undo::status("right-pane.edit-undo")),
+                        )
                         .child(crate::channel::format_bar::compact_editor(
                             Composer::new(&self.composer)
                                 .max_height(self.composer_cap)

@@ -222,10 +222,9 @@ pub fn message_body(
     } else {
         marked_source(source, &own.marks)
     };
-    let source = if edited.is_some() {
-        edited_source(source)
-    } else {
-        source
+    let source = match &edited {
+        Some(edited) => edited_source(source, edited.undo.is_some()),
+        None => source,
     };
     let emoticons = crate::settings::SettingsStore::try_global(cx)
         .is_none_or(|store| store.read(cx).get().emoticons);
@@ -378,10 +377,13 @@ const EDITED_SCHEME: &str = "matty-edited";
 
 /// Mattermost's "✎ Edited" after a message's words: inline at the end of
 /// its last paragraph, or on a line of its own after a list, code or a
-/// table. On the user's own message a click opens the edit history.
+/// table. On the user's own message a click opens the edit history, and
+/// right after the user's edit an Undo follows it (`edit_undo`).
 pub struct EditedMark {
     on_click: Option<OpenHistory>,
     since_read: bool,
+    /// The post whose edit Undo takes back, while it is offered.
+    undo: Option<SharedString>,
 }
 
 /// What a click on [`EditedMark`] does.
@@ -394,6 +396,7 @@ impl EditedMark {
         Self {
             on_click,
             since_read: false,
+            undo: None,
         }
     }
 
@@ -401,6 +404,12 @@ impl EditedMark {
     /// (#2038), in the link color.
     pub fn since_read(mut self, since_read: bool) -> Self {
         self.since_read = since_read;
+        self
+    }
+
+    /// Follows the marker with Undo for the edit of `post`.
+    pub fn undo(mut self, post: Option<SharedString>) -> Self {
+        self.undo = post;
         self
     }
 
@@ -433,11 +442,15 @@ impl EditedMark {
             } else {
                 crate::t!("chan-edited")
             });
+        let undo = self
+            .undo
+            .clone()
+            .map(|post| crate::channel::undo_edit_button("edited.undo", post, &theme));
         let Some(on_click) = self.on_click.clone() else {
-            return marker.into_any_element();
+            return marker.children(undo).into_any_element();
         };
         let hover = theme.colors.foreground;
-        crate::style::tipped("edited.mark", crate::t!("chan-edit-history"), marker)
+        let marker = crate::style::tipped("edited.mark", crate::t!("chan-edit-history"), marker)
             .cursor_pointer()
             .hover(move |this| this.text_color(hover))
             .on_mouse_down(gpui_kit::MouseButton::Left, |_, _, cx| {
@@ -447,8 +460,16 @@ impl EditedMark {
                 // The row under it opens the thread on a click.
                 cx.stop_propagation();
                 on_click(window, cx)
-            })
-            .into_any_element()
+            });
+        match undo {
+            Some(undo) => div()
+                .flex()
+                .items_center()
+                .child(marker)
+                .child(undo)
+                .into_any_element(),
+            None => marker.into_any_element(),
+        }
     }
 }
 
@@ -498,8 +519,26 @@ impl gpui_kit::component::text::MarkdownPlugin for EditedMark {
 
 /// `source` with the [`EditedMark`] link at its end: inside its last
 /// paragraph, or after its last block when that is no paragraph. Made once
-/// per source.
-fn edited_source(source: SharedString) -> SharedString {
+/// per source. While Undo follows the marker the link says so, so the text
+/// is laid out again with it and again without it.
+fn edited_source(source: SharedString, undo: bool) -> SharedString {
+    let with_link = |source: &SharedString| -> SharedString {
+        let in_paragraph = matches!(
+            matty_markdown::parse(source).blocks.last(),
+            Some(matty_markdown::Block::Paragraph(_))
+        );
+        let gap = if in_paragraph { " " } else { "\n\n" };
+        let target = if undo { "undo" } else { "" };
+        format!(
+            "{}{gap}[edited]({EDITED_SCHEME}:{target})",
+            source.trim_end()
+        )
+        .into()
+    };
+    // Undo shows on one message for a few seconds; it needs no cache.
+    if undo {
+        return with_link(&source);
+    }
     EDITED.with_borrow_mut(|cache| {
         if let Some(edited) = cache.get(&source) {
             return edited.clone();
@@ -507,13 +546,7 @@ fn edited_source(source: SharedString) -> SharedString {
         if cache.len() >= SOURCE_CACHE_LIMIT {
             cache.clear();
         }
-        let in_paragraph = matches!(
-            matty_markdown::parse(&source).blocks.last(),
-            Some(matty_markdown::Block::Paragraph(_))
-        );
-        let gap = if in_paragraph { " " } else { "\n\n" };
-        let edited: SharedString =
-            format!("{}{gap}[edited]({EDITED_SCHEME}:)", source.trim_end()).into();
+        let edited = with_link(&source);
         cache.insert(source, edited.clone());
         edited
     })
@@ -1022,12 +1055,18 @@ mod tests {
     #[test]
     fn edited_goes_inside_a_last_paragraph_else_after() {
         assert_eq!(
-            edited_source("Ship it\n".into()).as_ref(),
+            edited_source("Ship it\n".into(), false).as_ref(),
             "Ship it [edited](matty-edited:)"
         );
         assert_eq!(
-            edited_source("Plan:\n- one\n- two".into()).as_ref(),
+            edited_source("Plan:\n- one\n- two".into(), false).as_ref(),
             "Plan:\n- one\n- two\n\n[edited](matty-edited:)"
+        );
+        // With Undo after it the source differs, so the text is laid out
+        // again.
+        assert_eq!(
+            edited_source("Ship it\n".into(), true).as_ref(),
+            "Ship it [edited](matty-edited:undo)"
         );
     }
 

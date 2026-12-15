@@ -232,9 +232,12 @@ pub fn edited_marker(
     id: impl Into<gpui_kit::ElementId>,
     mine: bool,
     since_read: bool,
+    undo: Option<SharedString>,
     theme: &UiTheme,
     open_history: impl Fn(&mut Window, &mut App) + 'static,
 ) -> gpui_kit::AnyElement {
+    let id = id.into();
+    let undo = undo.map(|post| undo_edit_button((id.clone(), "undo"), post, theme));
     let muted = if since_read {
         theme.colors.link()
     } else {
@@ -260,15 +263,58 @@ pub fn edited_marker(
         return marker.into_any_element();
     }
     let hover = theme.colors.foreground;
-    style::tipped(id, t!("chan-edit-history"), marker)
+    let marker = style::tipped(id, t!("chan-edit-history"), marker)
         .cursor_pointer()
         .hover(move |this| this.text_color(hover))
         .on_click(move |_, window, cx| {
             // The row under it opens the thread on a click.
             cx.stop_propagation();
             open_history(window, cx)
-        })
-        .into_any_element()
+        });
+    match undo {
+        Some(undo) => div()
+            .flex()
+            .items_center()
+            .child(marker)
+            .child(undo)
+            .into_any_element(),
+        None => marker.into_any_element(),
+    }
+}
+
+/// Undo after the Edited marker of the user's message for a few seconds
+/// after they edit it (`edit_undo`): it puts the old text back. Its
+/// tooltip names the key that does the same from an empty composer.
+pub fn undo_edit_button(
+    id: impl Into<gpui_kit::ElementId>,
+    post: SharedString,
+    theme: &UiTheme,
+) -> gpui_kit::AnyElement {
+    let id = id.into();
+    let tip = actions::tooltip_text(&t!("chan-edit-undo-label"), "Undo edit");
+    style::tipped(
+        gpui_kit::ElementId::from((id.clone(), "tip")),
+        tip,
+        div()
+            .ml(theme.space(1.5))
+            // A press here starts no text selection in the message.
+            .on_mouse_down(gpui_kit::MouseButton::Left, |_, _, cx| {
+                cx.stop_propagation()
+            })
+            .child(
+                Button::new(id)
+                    .variant(ButtonVariant::Link)
+                    .size(ButtonSize::Sm)
+                    .label(t!("chan-edit-undo"))
+                    .aria_label(t!("chan-edit-undo-label"))
+                    .on_click(move |_, _, cx| {
+                        // The row under it opens the thread on a click.
+                        cx.stop_propagation();
+                        crate::edit_undo::undo(&post, cx);
+                    }),
+            ),
+    )
+    .into_any_element()
 }
 
 /// Whether the post is the user's own and in the outbox but not on its
@@ -3874,6 +3920,12 @@ impl ChannelView {
             this.window_active = window.is_window_active();
         })
         .detach();
+        // Undo after a just-edited message's Edited marker comes and goes.
+        cx.observe_global::<crate::edit_undo::EditUndo>(|this, cx| {
+            this.list.update(cx, |list, cx| list.remeasure(cx));
+            cx.notify();
+        })
+        .detach();
         // A color tag given or taken away shows beside the composer (#1667);
         // the name's menu lists the user's own links (#1685).
         cx.observe_global::<crate::user_notes::UserNotes>(|this, cx| {
@@ -3971,6 +4023,13 @@ impl ChannelView {
                             });
                             true
                         })
+                        .unwrap_or(false);
+                }
+                // Cmd/Ctrl+Z in an empty composer takes back the edit just
+                // saved while its Undo shows here; the editor would take it.
+                if crate::edit_undo::is_key(keystroke) {
+                    return keys
+                        .update(cx, |this, cx| this.undo_edit_here(window, cx))
                         .unwrap_or(false);
                 }
                 // Up and Shift+Up only: Alt+Shift+Up is the unread jump.
@@ -5137,6 +5196,28 @@ impl ChannelView {
 
     fn shown_post(&self, id: &str) -> Option<&Post> {
         self.model.as_ref()?.posts.iter().find(|post| post.id == id)
+    }
+
+    /// The screen reader's notice that an edit in this channel can be
+    /// undone, while it can.
+    fn edit_undo_status(&self, cx: &App) -> Option<gpui_kit::AnyElement> {
+        crate::edit_undo::offered_post(cx)
+            .filter(|post| self.shown_post(post).is_some())
+            .map(|_| crate::edit_undo::status("composer.edit-undo"))
+    }
+
+    /// Undo edit (`edit_undo`) from an empty composer: takes back the edit
+    /// just saved when its message is in this channel. Returns whether it
+    /// did.
+    fn undo_edit_here(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(post) = crate::edit_undo::offered_post(cx)
+            .filter(|post| self.draft_len == 0 && self.shown_post(post).is_some())
+        else {
+            return false;
+        };
+        // Putting the text back may redraw this view, which is busy here.
+        window.defer(cx, move |_, cx| crate::edit_undo::undo(&post, cx));
+        true
     }
 
     /// The jump pill while the newest posts are not loaded: asks sync for
@@ -12394,6 +12475,9 @@ impl ChannelView {
                     this.start_edit(id, window, cx);
                 }
             }))
+            .on_action(cx.listener(|this, _: &actions::UndoEdit, window, cx| {
+                this.undo_edit_here(window, cx);
+            }))
             .on_action(cx.listener(|this, _: &ReplyToLastMessage, _, cx| {
                 if let Some(post) = this.model.as_ref().and_then(|m| m.last_message()) {
                     cx.emit(ChannelEvent::OpenThread(post.thread_root()));
@@ -12431,6 +12515,7 @@ impl ChannelView {
             .flex_shrink_0()
             .px(scaled(&theme, metrics::GUTTER))
             .pt(theme.space(1.))
+            .children(self.edit_undo_status(cx))
             .children(self.scheduled_hint(cx))
             .children(self.held_hint(cx))
             .children(self.old_draft_hint(cx))

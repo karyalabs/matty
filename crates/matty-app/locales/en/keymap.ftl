@@ -43,6 +43,7 @@ keymap-numbered-list = Numbered list
 keymap-emoji-picker = Emoji picker
 keymap-formatting-bar = Formatting bar
 keymap-edit-last-message = Edit last message
+keymap-undo-edit = Undo edit
 keymap-reply-to-last-message = Reply to last message
 keymap-previous-sent-message = Previous sent message
 keymap-next-sent-message = Next sent message

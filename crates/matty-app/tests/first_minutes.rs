@@ -620,3 +620,99 @@ fn my_messages_runs_a_search_and_clear_returns_to_the_field(cx: &mut TestAppCont
         Some("design")
     );
 }
+
+/// The text being edited: the "Message" field that isn't the empty
+/// composer.
+fn editing(cx: &mut VisualTestContext) -> Option<String> {
+    use gpui_kit::test::TestQueryExt as _;
+    cx.update(|window, _| {
+        window
+            .elements()
+            .into_iter()
+            .filter(|element| element.label() == Some("Message"))
+            .filter_map(|element| element.value().map(str::to_owned))
+            .find(|value| !value.is_empty())
+    })
+}
+
+/// Clicks into the text being edited.
+fn click_editing(cx: &mut VisualTestContext) {
+    use gpui_kit::test::TestQueryExt as _;
+    let at = cx
+        .update(|window, _| {
+            window
+                .elements()
+                .into_iter()
+                .filter(|element| element.label() == Some("Message"))
+                .find(|element| element.value().is_some_and(|value| !value.is_empty()))
+                .map(|element| element.bounds().center())
+        })
+        .expect("a message is being edited");
+    click_at(cx, at);
+}
+
+/// The post Undo is offered beside, after an edit.
+fn undo_offered(cx: &mut VisualTestContext) -> Option<gpui_kit::SharedString> {
+    cx.update(|_, cx| matty_app::edit_undo::offered_post(cx))
+}
+
+/// Undo for an edit is offered beside the message, not in a toast over the
+/// composer (the toast is gone), and Cmd/Ctrl+Z in the empty composer
+/// does the same; a screen reader hears so. It puts the old text back,
+/// and goes by itself after a while or when the user moves on. (The Undo
+/// button sits inside the message's text, where element queries don't
+/// reach; the keys run the same undo.)
+#[gpui_kit::test]
+fn an_edit_offers_undo_beside_the_message(cx: &mut TestAppContext) {
+    let mut cx = open(cx);
+    click(&mut cx, "Message");
+    cx.simulate_keystrokes("up");
+    settle(&mut cx);
+    let original = editing(&mut cx).expect("Up edits the last message");
+    click_editing(&mut cx);
+    cx.simulate_keystrokes(&primary("a"));
+    cx.simulate_input("Moved to Thursday");
+    cx.simulate_keystrokes("enter");
+    settle(&mut cx);
+    assert!(editing(&mut cx).is_none(), "Enter saved the edit");
+    assert!(find(&mut cx, "Message edited").is_none(), "no toast");
+    assert!(undo_offered(&mut cx).is_some(), "Undo is offered");
+    let keys = matty_app::actions::shortcut_for("Undo edit").unwrap();
+    let notice = format!("Message edited. {keys} in the empty message box undoes it.");
+    assert!(find(&mut cx, &notice).is_some(), "a screen reader hears it");
+    click(&mut cx, "Message");
+    cx.simulate_keystrokes(&primary("z"));
+    settle(&mut cx);
+    assert!(undo_offered(&mut cx).is_none(), "Undo is used once");
+    assert!(find(&mut cx, &notice).is_none());
+    click(&mut cx, "Message");
+    cx.simulate_keystrokes("up");
+    settle(&mut cx);
+    assert_eq!(editing(&mut cx), Some(original), "the old text is back");
+
+    click_editing(&mut cx);
+    cx.simulate_keystrokes(&primary("a"));
+    cx.simulate_input("Moved to Friday");
+    cx.simulate_keystrokes("enter");
+    settle(&mut cx);
+    assert!(undo_offered(&mut cx).is_some());
+    cx.executor()
+        .advance_clock(matty_app::edit_undo::SHOWN_FOR + Duration::from_secs(1));
+    settle(&mut cx);
+    assert!(undo_offered(&mut cx).is_none(), "Undo goes by itself");
+
+    // Sending a message is moving on.
+    cx.simulate_keystrokes("up");
+    settle(&mut cx);
+    click_editing(&mut cx);
+    cx.simulate_keystrokes(&primary("a"));
+    cx.simulate_input("Moved to Monday");
+    cx.simulate_keystrokes("enter");
+    settle(&mut cx);
+    assert!(undo_offered(&mut cx).is_some());
+    click(&mut cx, "Message");
+    cx.simulate_input("See you then");
+    cx.simulate_keystrokes("enter");
+    settle(&mut cx);
+    assert!(undo_offered(&mut cx).is_none(), "sending takes Undo away");
+}

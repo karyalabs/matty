@@ -34,6 +34,7 @@ pub mod dnd;
 pub mod dnd_allow;
 pub mod draft_link;
 pub mod drafts;
+pub mod edit_undo;
 pub mod embeds;
 pub mod emoji;
 pub mod emoji_manager;

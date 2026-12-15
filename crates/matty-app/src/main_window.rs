@@ -1429,6 +1429,7 @@ impl MainWindow {
                     burn,
                     remind,
                 } => {
+                    crate::edit_undo::dismiss(cx);
                     let held = match &this.selected_channel {
                         Some(channel) if files.is_empty() => {
                             this.hold_for_undo(channel.clone(), SharedString::default(), text, cx)
@@ -5947,6 +5948,7 @@ impl MainWindow {
     ) {
         // A notification, link, draft or Back may name another team's channel.
         self.show_team_of(&id, window, cx);
+        crate::edit_undo::dismiss(cx);
         if std::mem::take(&mut self.threads_open) {
             self.leave_thread();
         }
@@ -7408,6 +7410,7 @@ impl MainWindow {
                 remind,
                 to_channel,
             } => {
+                crate::edit_undo::dismiss(cx);
                 let channel = self.live.as_ref().and_then(|live| live.thread_channel());
                 let held = match &channel {
                     Some(channel) if files.is_empty() => {
@@ -9014,12 +9017,9 @@ impl MainWindow {
         self.live.as_ref()?.unread_since(id)
     }
 
-    /// "Marked Town Square as read" with Undo, which marks it unread from
-    /// the first message after the user last viewed it; the server counts
-    /// unreads and mentions again from there.
-    /// Sends an edit, then offers "Message edited · Undo", which puts the
-    /// text (and, when the edit changed them, the files) back as the
-    /// server had them.
+    /// Sends an edit, then offers Undo beside the message
+    /// (`edit_undo`), which puts the text (and, when the edit changed
+    /// them, the files) back as the server had them.
     fn save_edit(
         &mut self,
         post: &SharedString,
@@ -9028,7 +9028,12 @@ impl MainWindow {
         uploads: &[SharedString],
         cx: &mut Context<Self>,
     ) {
+        // A new edit is the user moving on from the last one's Undo.
+        crate::edit_undo::dismiss(cx);
         let Some(live) = &mut self.live else {
+            if crate::preview::enabled() {
+                self.offer_preview_edit_undo(post, cx);
+            }
             return;
         };
         let before = live.post_content(post);
@@ -9052,28 +9057,46 @@ impl MainWindow {
             file_ids: files_changed.then_some(files),
         };
         let view = cx.weak_entity();
-        let restore = std::cell::RefCell::new(Some(restore));
-        self.toasts.update(cx, |toasts, cx| {
-            toasts.push(
-                "undo-edit",
-                Notice::new(crate::t!("undo-edit-done"))
-                    .action(crate::t!("undo-read-undo"), move |_, cx| {
-                        let Some(restore) = restore.borrow_mut().take() else {
-                            return;
-                        };
-                        view.update(cx, |this, _| {
-                            if let Some(live) = &this.live {
-                                live.send(restore);
-                            }
-                        })
-                        .ok();
-                    })
-                    .timeout(std::time::Duration::from_secs(8)),
-                cx,
-            );
-        });
+        crate::edit_undo::offer(
+            post.clone(),
+            move |cx| {
+                view.update(cx, |this, _| {
+                    if let Some(live) = &this.live {
+                        live.send(restore);
+                    }
+                })
+                .ok();
+            },
+            cx,
+        );
     }
 
+    /// Undo for an edit in the preview, which has no server copy: the
+    /// fixture is the text before.
+    fn offer_preview_edit_undo(&mut self, post: &SharedString, cx: &mut Context<Self>) {
+        let Some(before) = self
+            .selected_channel
+            .as_deref()
+            .and_then(crate::preview::channel)
+            .and_then(|model| model.posts.into_iter().find(|shown| shown.id == *post))
+        else {
+            return;
+        };
+        let channel = self.channel.downgrade();
+        crate::edit_undo::offer(
+            post.clone(),
+            move |cx| {
+                channel
+                    .update(cx, |view, cx| view.update_post(before, cx))
+                    .ok();
+            },
+            cx,
+        );
+    }
+
+    /// "Marked Town Square as read" with Undo, which marks it unread from
+    /// the first message after the user last viewed it; the server counts
+    /// unreads and mentions again from there.
     fn offer_undo_read(&mut self, id: SharedString, since: Option<i64>, cx: &mut Context<Self>) {
         let Some(since) = since else {
             return;

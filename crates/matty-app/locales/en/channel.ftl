@@ -456,6 +456,13 @@ chan-groups-description = { $count ->
        *[other] { $count } people are in { $mentions }. Each of them in this channel gets a notification.
     }
 chan-edit-history = View edit history
+# After the Edited marker of a message the user just edited, for a few
+# seconds: puts the old text back.
+chan-edit-undo = Undo
+chan-edit-undo-label = Undo your edit
+# Read out by screen readers when an edit is saved; { $keys } is the key,
+# such as Ctrl+Z.
+chan-edit-undo-status = Message edited. { $keys } in the empty message box undoes it.
 
 ## File preview (#1002)
 
@@ -574,8 +581,6 @@ palette-read-except = { $count ->
        *[other] Mark read except mentions ({ $count } channels)
     }
 undo-read-undo = Undo
-# After saving an edit to a message, with Undo to put the old text back.
-undo-edit-done = Message edited
 chan-deleting = Deleting…
 chan-deleting-undo = Undo
 chan-deleting-now = Delete now
