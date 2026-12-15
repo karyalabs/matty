@@ -659,7 +659,10 @@ impl TeamsModel {
                     })),
                 );
             }
-            items.push(
+            // The team's own pages under one item, as the server menu
+            // gathers more below.
+            let mut pages = Vec::new();
+            pages.push(
                 MenuItem::new("teams.members", members_label(team.manage))
                     .icon(LucideIcon::Users)
                     .on_click(emit(TeamsEvent::Members {
@@ -669,7 +672,7 @@ impl TeamsModel {
                     })),
             );
             if team.manage {
-                items.push(
+                pages.push(
                     MenuItem::new("teams.settings", t!("teams-settings"))
                         .icon(LucideIcon::Settings)
                         .on_click(emit(TeamsEvent::Settings {
@@ -678,7 +681,7 @@ impl TeamsModel {
                 );
             }
             if team.integrations && crate::priority::Features::read(cx).integrations {
-                items.push(
+                pages.push(
                     MenuItem::new("teams.integrations", t!("teams-integrations"))
                         .icon(LucideIcon::Webhook)
                         .on_click(emit(TeamsEvent::Integrations {
@@ -687,7 +690,7 @@ impl TeamsModel {
                 );
             }
             if let Some(console) = team.console.clone() {
-                items.push(
+                pages.push(
                     MenuItem::new("teams.console", t!("teams-console"))
                         .icon(LucideIcon::ShieldCheck)
                         .trailing(|_, cx| {
@@ -702,6 +705,14 @@ impl TeamsModel {
                         })
                         .on_click(move |_, _, cx| cx.open_url(&console)),
                 );
+            }
+            if pages.len() > 1 {
+                items.push(
+                    MenuItem::submenu("teams.team", t!("teams-team-menu"), pages)
+                        .icon(LucideIcon::UsersRound),
+                );
+            } else {
+                items.extend(pages);
             }
         }
         items.push(
@@ -1274,6 +1285,73 @@ mod tests {
         model.read_with(cx, |model, _| assert_eq!(model.elsewhere(), (6, true)));
         let quiet = cx.new(|cx| TeamsModel::new(vec![Team::new("a", "Matty")], None, cx));
         quiet.read_with(cx, |model, _| assert_eq!(model.elsewhere(), (0, false)));
+    }
+
+    /// The header's server button with its menu, for the test below.
+    struct Header(Entity<TeamsModel>);
+
+    impl gpui_kit::Render for Header {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .w(px(260.))
+                .p(px(8.))
+                .flex()
+                .child(self.0.update(cx, |model, cx| {
+                    model.header_button("Server".into(), false, cx)
+                }))
+        }
+    }
+
+    /// An admin's server menu, with several servers and teams, keeps to a
+    /// short list: the team's own pages go under Team.
+    #[gpui_kit::test]
+    fn an_admins_server_menu_gathers_the_team_pages(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::test::TestQueryExt as _;
+        cx.update(|cx| {
+            crate::ui::theme::init(cx);
+            crate::settings::SettingsStore::init(None, cx);
+        });
+        let teams = vec![
+            Team::new("a", "Matty")
+                .manage(true)
+                .integrations(true)
+                .console(Some("https://chat.example.com/admin_console".into())),
+            Team::new("b", "Design"),
+            Team::new("c", "Open Source"),
+        ];
+        let model = cx.new(|cx| TeamsModel::new(teams, Some("a".into()), cx));
+        model.update(cx, |model, cx| {
+            model.set_servers(
+                vec![
+                    Server::new("Acme"),
+                    Server::new("Other"),
+                    Server::new("Third"),
+                ],
+                Some(0),
+                cx,
+            )
+        });
+        let (_, cx) = cx.add_window_view(|_, _| Header(model.clone()));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.update(|window, cx| {
+            let menu = model.read(cx).menu.clone();
+            menu.update(cx, |menu, cx| menu.open(window, cx));
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let labels: Vec<String> = cx.update(|window, _| {
+            window
+                .elements()
+                .into_iter()
+                .filter_map(|element| element.label().map(str::to_owned))
+                .collect()
+        });
+        // The button, then three servers, Invite, Team, Add a server and
+        // Manage servers.
+        assert_eq!(labels.len(), 8, "{labels:?}");
+        assert!(labels.iter().any(|label| label == "Team"), "{labels:?}");
+        for page in ["Manage members", "Team settings\u{2026}", "System Console"] {
+            assert!(!labels.iter().any(|label| label == page), "{labels:?}");
+        }
     }
 
     #[gpui_kit::test]
