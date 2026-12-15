@@ -379,12 +379,15 @@ pub fn tokens(colors: &StyleColors, mode: ThemeMode) -> Tokens {
             n(pick(0.52, 0.42), 2.5),
         )
     } else {
+        // Muted is a step above cards and popovers, as it is a step below
+        // them in light: it marks the highlighted row of a list in a popover
+        // and inline code. Hover and secondary stay a step above it.
         (
             n(0.215, 1.6),
             n(0.25, 1.6),
-            n(0.262, 1.5),
-            n(0.285, 1.5),
-            n(0.30, 1.5),
+            n(0.31, 1.5),
+            n(0.33, 1.5),
+            n(0.34, 1.5),
             n(pick(0.31, 0.37), 1.4),
             n(pick(0.41, 0.56), 1.4),
             n(pick(0.915, 0.97), 0.8),

@@ -129,8 +129,8 @@ Graphite's tokens, as an example of what the rules give:
 | `card`, `popover` | `#feffff` | `#212223` | Cards, menus, dialogs |
 | `sidebar` / `sidebar-foreground` | `#f3f4f5` / `#1d1e20` | `#121314` / `#e2e3e4` | Sidebar, title bar |
 | `sidebar-accent` | `#e7e8ea` | `#1c1d1f` | Hovered sidebar row |
-| `muted` / `muted-foreground` | `#eeeff1` / `#66686b` | `#242426` / `#a0a1a3` | Quiet fills; timestamps, placeholders |
-| `accent` | `#eaebed` | `#292a2c` | Hover on buttons and menu items |
+| `muted` / `muted-foreground` | `#eeeff1` / `#66686b` | `#2f3032` / `#a0a1a3` | Quiet fills; timestamps, placeholders |
+| `accent` | `#eaebed` | `#343537` | Hover on buttons and menu items |
 | `border` / `input` | `#dcdddf` / `#bcbec0` | `#2f3032` / `#494a4c` | Hairlines / field and switch outlines |
 | `primary` / `primary-foreground` | `#1f2226` / `#fafafa` | `#e1e5ea` / `#0d0d0d` | Buttons, send, mention counts |
 | `link` | `#345fb2` | `#91b7fe` | Links, people and channel mentions |
