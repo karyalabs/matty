@@ -318,7 +318,15 @@ impl RenderOnce for ComposerBox {
         // the bar's buttons, in the web app's proportions.
         let breath = theme.space(1.5);
         let lead = theme.space(1.);
-        let bar = tool + inset + lead;
+        let line = theme.text_style(theme.typography.sm).line_height;
+        // The room under the buttons: in both layouts, so Aa only adds or
+        // takes away the bar's row. Sharing the row with the text, that is
+        // what centers its line on them, with as much room under the line
+        // as over it.
+        let lift = ((line + inset * 2. + breath * 2. - tool) / 2.).max(px(0.));
+        // The bar's row, as Aa adds or takes it away: the box grows or
+        // shrinks by this much.
+        let bar = lead + tool + lift - breath;
 
         let editor = Composer::new(&self.composer)
             .max_height(self.cap)
@@ -446,7 +454,7 @@ impl RenderOnce for ComposerBox {
                         .gap(theme.space(1.))
                         .px(inset)
                         .pt(lead)
-                        .pb(inset)
+                        .pb(lift)
                         .when(slide < 1. && beside, |row| row.mt(-bar * (1. - slide)))
                         .child(div().flex_1().min_w_0().h(tool).opacity(slide).child(
                             gpui_kit::container_query(move |size, window, cx| {
@@ -481,9 +489,6 @@ impl RenderOnce for ComposerBox {
                     .try_fold(px(0.), |widest, width| width.map(|width| widest.max(width)))
             });
             let basis = widest.flatten().map(|width| width + insets);
-            let line = theme.text_style(theme.typography.sm).line_height;
-            // One line of text, centered beside the buttons.
-            let lift = ((line + inset * 2. - tool) / 2.).max(px(0.));
             let buttons = tool + lift;
 
             // The layout flex-wrap will pick this frame, known exactly
@@ -510,7 +515,7 @@ impl RenderOnce for ComposerBox {
             // How far the buttons still have to travel, from where the last
             // layout had them.
             let lines = value.split('\n').count() as f32;
-            let text = (line * lines + inset * 2.).min(self.cap) + breath;
+            let text = (line * lines + inset * 2.).min(self.cap) + breath * 2.;
             // The buttons' row is the line's tallest item while they move,
             // so the box's height follows them from the last layout's to
             // this one's, and the text at its top travels with it.
@@ -544,6 +549,7 @@ impl RenderOnce for ComposerBox {
                         })
                         .min_w_0()
                         .pt(breath)
+                        .when(!wrapped, |text| text.pb(breath))
                         // At the top, so the text stays put while the box
                         // grows or shrinks under it.
                         .self_start()

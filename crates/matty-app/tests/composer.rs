@@ -148,15 +148,45 @@ fn the_formatting_bar_sits_under_the_text_and_aa_or_its_keys_hide_it(cx: &mut Te
         "a wide box folds nothing"
     );
 
+    let insets = |cx: &mut VisualTestContext| {
+        let frame = composer_box(cx);
+        let text = bounds(cx, "Message");
+        let send = bounds(cx, "Send");
+        (text.top() - frame.top(), frame.bottom() - send.bottom())
+    };
+    let shown = insets(&mut cx);
     cx.simulate_keystrokes(&primary("alt-t"));
     settle(&mut cx);
     assert!(find(&mut cx, "Bold").is_none(), "the key hid the bar");
+    let hidden = insets(&mut cx);
+    assert!(
+        (shown.0 - hidden.0).abs() <= px(0.5) && (shown.1 - hidden.1).abs() <= px(0.5),
+        "Aa only takes the bar's row away: the room over the text and under Send stay {shown:?}, not {hidden:?}"
+    );
     assert!(in_text_field(&mut cx), "with the caret still in the text");
     let text = bounds(&mut cx, "Message");
     let send = bounds(&mut cx, "Send");
     assert!(
         send.top() < text.bottom() && send.bottom() > text.top() && send.left() >= text.right(),
         "the text shares its row with Send: {send:?} beside {text:?}"
+    );
+    // Its line is centered on the buttons, with as much room over it as
+    // under it.
+    let frame = composer_box(&mut cx);
+    assert!(
+        (text.center().y - send.center().y).abs() <= px(1.),
+        "the line is centered on Send: {text:?} beside {send:?}"
+    );
+    assert!(
+        ((text.top() - frame.top()) - (frame.bottom() - text.bottom())).abs() <= px(1.),
+        "as much room over the text as under it: {text:?} in {frame:?}"
+    );
+    // Help keeps clear of the window's bottom edge.
+    let help = bounds(&mut cx, "Messaging help");
+    let window = cx.update(|window, _| window.viewport_size().height);
+    assert!(
+        help.top() >= frame.bottom() && help.bottom() + px(8.) <= window + px(0.5),
+        "Help sits under the box with room below it: {help:?} in a window {window:?} tall"
     );
 
     // Two short lines still share the row: the box grows up, Send stays
@@ -226,7 +256,7 @@ fn hiding_the_bar_slides_the_text_down_with_the_box(cx: &mut TestAppContext) {
     });
     let (between, text) = top(&mut cx);
     settle(&mut cx);
-    let (to, _) = top(&mut cx);
+    let (to, settled) = top(&mut cx);
     assert!(to > from, "the box ends lower: {from:?} to {to:?}");
     assert!(
         (start - from).abs() < px(2.),
@@ -237,6 +267,7 @@ fn hiding_the_bar_slides_the_text_down_with_the_box(cx: &mut TestAppContext) {
         "partway, the box is on its way: {between:?} between {from:?} and {to:?}"
     );
     assert_eq!(text, inset, "the text travels with the box's top");
+    assert_eq!(settled, inset);
 }
 
 #[gpui_kit::test]
@@ -321,8 +352,6 @@ fn short_lines_in_the_narrow_reply_box_stay_beside_its_buttons(cx: &mut TestAppC
     click(&mut cx, "Message");
     cx.simulate_keystrokes("shift-up");
     settle(&mut cx);
-    cx.simulate_keystrokes(&primary("alt-t"));
-    settle(&mut cx);
     let reply = |cx: &mut VisualTestContext| {
         let text = all(cx, "Message")
             .into_iter()
@@ -331,6 +360,19 @@ fn short_lines_in_the_narrow_reply_box_stay_beside_its_buttons(cx: &mut TestAppC
             .unwrap();
         (text, bounds(cx, "Reply"))
     };
+    let insets = |cx: &mut VisualTestContext| {
+        let frame = cx.debug_bounds("right-pane.box").expect("the reply box");
+        let (text, send) = reply(cx);
+        (text.top() - frame.top(), frame.bottom() - send.bottom())
+    };
+    let shown = insets(&mut cx);
+    cx.simulate_keystrokes(&primary("alt-t"));
+    settle(&mut cx);
+    let hidden = insets(&mut cx);
+    assert!(
+        (shown.0 - hidden.0).abs() <= px(0.5) && (shown.1 - hidden.1).abs() <= px(0.5),
+        "the reply box keeps its room too: {shown:?}, not {hidden:?}"
+    );
     let (text, send) = reply(&mut cx);
     assert!(
         send.top() >= text.bottom() - px(1.),
