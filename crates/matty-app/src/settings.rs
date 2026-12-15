@@ -888,8 +888,9 @@ pub struct Settings {
     pub display: MessageDisplay,
     /// How people's names read in messages, threads and profiles.
     pub name_format: NameFormat,
-    /// Turns off the eases on panes, banners and disclosures (DESIGN.md §1);
-    /// the OS reduced-motion setting does the same on its own.
+    /// Turns off the eases on panes, banners and disclosures (DESIGN.md §1)
+    /// and holds animated emoji still; the OS reduced-motion setting does
+    /// the same on its own.
     pub reduce_motion: bool,
     /// Link previews start collapsed: the account's `collapse_previews`
     /// display setting (#187).

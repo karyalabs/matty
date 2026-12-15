@@ -226,7 +226,7 @@ prefs-names-username-hint = Usernames only.
 prefs-names-locked = Your server sets how names show.
 prefs-motion = Motion
 prefs-reduce-motion = Reduce motion
-prefs-reduce-motion-detail = Panes and banners change without sliding.
+prefs-reduce-motion-detail = Panes and banners change without sliding, and animated emoji hold still.
 
 ## Messages
 

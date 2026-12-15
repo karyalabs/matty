@@ -375,8 +375,11 @@ pub fn install_theme(mut next: UiTheme, palette: Palette, cx: &mut App) {
 }
 
 /// Applies the "Reduce motion" preference to the installed theme, so every
-/// gpuicn transition snaps to its target; a no-op when nothing changes.
+/// gpuicn transition snaps to its target, and to GPUI, so animated images
+/// (a custom emoji's GIF) hold their first frame; a no-op when nothing
+/// changes.
 pub fn set_reduced_motion(reduced: bool, cx: &mut App) {
+    cx.set_reduce_motion(reduced);
     let theme = UiTheme::read(cx);
     if theme.motion.reduced != reduced {
         let mut next = theme.clone();
