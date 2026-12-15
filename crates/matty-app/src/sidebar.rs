@@ -3123,13 +3123,22 @@ impl SidebarView {
             )
             .child(item)
             .child(
+                // Opaque, in the row's fill under the pointer, so a long name
+                // stops short of the button instead of showing through it.
                 div()
                     .absolute()
                     .right(theme.space(1.))
-                    .top_0()
-                    .bottom_0()
+                    .top(px(1.))
+                    .bottom(px(1.))
+                    .pl(theme.space(1.))
                     .flex()
                     .items_center()
+                    .rounded(theme.radius.md)
+                    .bg(if selected {
+                        palette.sidebar_selected
+                    } else {
+                        theme.colors.sidebar_accent
+                    })
                     .invisible()
                     .group_hover(ROW_GROUP, |style| style.visible())
                     .child(options),
