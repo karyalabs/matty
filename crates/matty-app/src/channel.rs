@@ -909,8 +909,9 @@ pub(crate) fn waiting_items(
     ]
 }
 
-/// The picture beside an `@` suggestion, from the channel's people; `~`
-/// and `/` rows and the group mentions keep their icon.
+/// The picture beside an `@` suggestion, from the channel's people, and
+/// the emoji beside a `:` one; `~` and `/` rows and the group mentions keep
+/// their icon.
 fn suggestion_leading(
     people: gpui_kit::WeakEntity<ChannelView>,
 ) -> impl Fn(&ComposerSuggestion, &mut Window, &mut App) -> Option<gpui_kit::AnyElement> + 'static {
@@ -945,6 +946,17 @@ fn suggestion_leading(
             )
         } else if suggestion.value.starts_with(['~', '/']) {
             None
+        } else if let Some(name) = suggestion
+            .value
+            .strip_prefix(':')
+            .and_then(|value| value.strip_suffix(':'))
+        {
+            // A custom emoji, once its image has landed.
+            crate::emoji::custom_source(name, cx).map(|source| {
+                crate::ui::theme::primitives::image(source)
+                    .size(UiTheme::read(cx).text(18.))
+                    .into_any_element()
+            })
         } else {
             Some(div().child(suggestion.value.clone()).into_any_element())
         }
@@ -7832,7 +7844,7 @@ impl ChannelView {
 
     /// Suggestions for a composer trigger (PLAN §4.3): `@` people from the
     /// channel's profiles, `~` channels from the sidebar, `:` emoji from the
-    /// catalog once two characters narrow it.
+    /// catalog and the server's custom emoji once two characters narrow it.
     fn suggestions(&self, trigger: char, query: &str, cx: &App) -> Vec<ComposerSuggestion> {
         let user_groups = crate::user_groups::UserGroups::read(cx);
         let found = self.suggestions_with(
@@ -7840,6 +7852,7 @@ impl ChannelView {
             query,
             user_groups,
             &crate::emoji::frequent(cx),
+            &crate::emoji::custom_names(cx),
             &OtherChannels::read(cx),
             Some(&SuggestClock::now(cx)),
         );
@@ -7857,12 +7870,14 @@ impl ChannelView {
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn suggestions_with(
         &self,
         trigger: char,
         query: &str,
         user_groups: &[matty_api::models::Group],
         frequent: &[SharedString],
+        custom_emoji: &[String],
         others: &[ChannelRow],
         clock: Option<&SuggestClock>,
     ) -> Vec<ComposerSuggestion> {
@@ -7880,6 +7895,7 @@ impl ChannelView {
             in_channel,
             user_groups,
             frequent,
+            custom_emoji,
             clock,
         )
     }
@@ -13765,8 +13781,8 @@ impl PeopleAsk {
 
 /// Suggestions for a composer trigger (PLAN §4.3): `@` people from `local`
 /// then the server's matches, plus the group mentions in a channel; `~`
-/// channels from the sidebar; `:` emoji from the catalog once two
-/// characters narrow it.
+/// channels from the sidebar; `:` emoji from the catalog and the server's
+/// custom emoji once two characters narrow it.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn composer_suggestions<'a>(
     trigger: char,
@@ -13778,6 +13794,7 @@ pub(crate) fn composer_suggestions<'a>(
     groups: bool,
     user_groups: &[matty_api::models::Group],
     frequent: &[SharedString],
+    custom_emoji: &[String],
     clock: Option<&SuggestClock>,
 ) -> Vec<ComposerSuggestion> {
     const LIMIT: usize = 8;
@@ -13878,9 +13895,14 @@ pub(crate) fn composer_suggestions<'a>(
             );
             found
         }
-        ':' => crate::emoji::suggest(&query, LIMIT, frequent)
+        // A custom emoji goes in as its `:name:`, which the post shows as
+        // its image.
+        ':' => crate::emoji::suggest(&query, LIMIT, frequent, custom_emoji)
             .into_iter()
-            .map(|(name, glyph)| ComposerSuggestion::new(glyph, format!(":{name}:")))
+            .map(|(name, glyph)| {
+                let code = format!(":{name}:");
+                ComposerSuggestion::new(glyph.unwrap_or_else(|| code.clone().into()), code)
+            })
             .collect(),
         _ => Vec::new(),
     }
@@ -14504,6 +14526,7 @@ mod tests {
                 true,
                 &[],
                 &[],
+                &[],
                 None,
             )
             .into_iter()
@@ -14601,6 +14624,7 @@ mod tests {
             &[],
             &[],
             true,
+            &[],
             &[],
             &[],
             None,
@@ -15321,7 +15345,7 @@ mod tests {
             .detach();
         });
         let values = |view: &ChannelView, query: &str| {
-            view.suggestions_with('@', query, &[], &[], &[], None)
+            view.suggestions_with('@', query, &[], &[], &[], &[], None)
                 .into_iter()
                 .map(|s| s.value.to_string())
                 .collect::<Vec<_>>()

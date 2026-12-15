@@ -6044,6 +6044,7 @@ impl RightPaneView {
             true,
             crate::user_groups::UserGroups::read(cx),
             &crate::emoji::frequent(cx),
+            &crate::emoji::custom_names(cx),
             Some(&crate::channel::SuggestClock::now(cx)),
         );
         if trigger != '@' {
