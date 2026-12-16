@@ -182,12 +182,12 @@ struct Seen {
 
 impl Seen {
     fn views(self) -> bool {
-        self.unread
-            && !self.kept_unread
-            && self.focused
-            && self.channel_shown
-            && !self.covered
-            && self.at_newest
+        self.unread && !self.kept_unread && self.shows_channel() && self.at_newest
+    }
+
+    /// The user can see the channel: focused, on screen and uncovered.
+    fn shows_channel(self) -> bool {
+        self.focused && self.channel_shown && !self.covered
     }
 }
 
@@ -9466,19 +9466,24 @@ impl MainWindow {
     /// Views the open channel when it shows unread posts the user can see:
     /// the window has focus, nothing covers the channel, and the list is at
     /// its newest post. Otherwise the unread mark and the pill stay.
-    fn view_if_seen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(id) = self.selected_channel.clone() else {
-            return;
-        };
-        let seen = Seen {
+    /// What decides whether the user sees the open channel `id`.
+    fn seen(&self, id: &SharedString, window: &Window, cx: &gpui_kit::App) -> Seen {
+        Seen {
             // In split view, only while the main pane has focus (#222).
             focused: window.is_window_active() && self.split.main_focused(),
             channel_shown: !self.threads_open && !self.drafts_open && !self.right_pane_expanded(),
             covered: self.right_drawer_shown || self.sidebar_drawer_shown,
             at_newest: self.channel.read(cx).at_newest(cx),
-            unread: self.sidebar.read(cx).is_unread(&id),
-            kept_unread: self.kept_unread.as_ref() == Some(&id),
+            unread: self.sidebar.read(cx).is_unread(id),
+            kept_unread: self.kept_unread.as_ref() == Some(id),
+        }
+    }
+
+    fn view_if_seen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.selected_channel.clone() else {
+            return;
         };
+        let seen = self.seen(&id, window, cx);
         if seen.views() {
             if self.reading_down.as_ref() == Some(&id) {
                 self.reading_down = None;
@@ -11688,6 +11693,15 @@ impl Render for MainWindow {
         let sidebar_width = px(layout.sidebar);
         let settings = self.settings.clone();
         self.sync_drawers(layout, window, cx);
+        // What the channel counts as seen while the user writes follows what
+        // marks it read (#2006).
+        let in_view = self
+            .selected_channel
+            .clone()
+            .is_some_and(|id| self.seen(&id, window, cx).shows_channel());
+        if self.channel.read(cx).in_view() != in_view {
+            self.channel.update(cx, |view, _| view.set_in_view(in_view));
+        }
         self.file_preview
             .update(cx, |preview, cx| preview.open_pending(window, cx));
         // Only the topmost visible row shares the macOS window controls.

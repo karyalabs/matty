@@ -1733,11 +1733,16 @@ impl ChannelView {
             return 0;
         }
         match (self.model.as_ref(), self.writing_seen.as_ref()) {
-            (Some(model), Some((channel, seen))) if *channel == model.id => {
-                written_meanwhile(&model.posts, *seen)
-            }
+            (Some(model), Some(seen)) if seen.channel == model.id => seen.unseen,
             _ => 0,
         }
+    }
+
+    /// Whether the user can read the channel's newest posts right now: its
+    /// window is active, the window shows the channel uncovered (as it
+    /// decides before marking the channel read), and the list is at the end.
+    pub(super) fn reading_here(&self, cx: &gpui_kit::App) -> bool {
+        self.window_active && self.in_view && self.at_newest(cx)
     }
 
     /// The user has the channel's newest posts in view while writing: what
@@ -1747,10 +1752,36 @@ impl ChannelView {
             return;
         };
         let shown = self.written_meanwhile_count() > 0;
-        self.writing_seen = Some((model.id.clone(), newest_post_ms(&model.posts)));
+        self.writing_seen = Some(WritingSeen {
+            channel: model.id.clone(),
+            seen_ms: newest_post_ms(&model.posts),
+            posts: model.posts.len(),
+            unseen: 0,
+        });
         if shown {
             cx.notify();
         }
+    }
+
+    /// The channel's posts changed while the user writes: seen when they
+    /// landed in view (`reading`), counted otherwise. Only a change in the
+    /// posts is looked at, never a keystroke.
+    pub(super) fn follow_meanwhile(&mut self, reading: bool, cx: &mut Context<Self>) {
+        let Some(model) = self.model.as_ref() else {
+            return;
+        };
+        let Some(seen) = self.writing_seen.as_mut() else {
+            return;
+        };
+        if seen.channel != model.id || seen.posts == model.posts.len() {
+            return;
+        }
+        if reading {
+            return self.seen_while_writing(cx);
+        }
+        seen.posts = model.posts.len();
+        seen.unseen = written_meanwhile(&model.posts, seen.seen_ms);
+        cx.notify();
     }
 
     /// "3 new messages since you started writing · Show" (#1894): what
@@ -1998,6 +2029,26 @@ impl ChannelView {
             weeks: std::mem::replace(&mut self.schedule_weeks, 1),
         });
         cx.notify();
+    }
+}
+
+/// What the user has seen of the channel they are writing in (#1894).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct WritingSeen {
+    pub(super) channel: SharedString,
+    /// The server time of the newest post there they have had in view.
+    seen_ms: i64,
+    /// How many posts the channel had when this was last brought up to date.
+    posts: usize,
+    /// Others' messages since `seen_ms`, for "N new messages since you
+    /// started writing".
+    unseen: usize,
+}
+
+impl WritingSeen {
+    /// Whether some of what arrived hasn't been seen.
+    pub(super) fn missed(&self) -> bool {
+        self.unseen > 0
     }
 }
 

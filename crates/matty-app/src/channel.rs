@@ -3434,10 +3434,13 @@ pub struct ChannelView {
     /// The channel the user is writing in, and the server time of the
     /// newest post there they have had in view since they began: others'
     /// posts after it are "new since you started writing" (#1894).
-    writing_seen: Option<(SharedString, i64)>,
+    writing_seen: Option<outgoing::WritingSeen>,
     /// Whether the window is the active one: a post that lands while it is
     /// and the newest messages show has been seen.
     window_active: bool,
+    /// Whether the window shows the channel: not Threads, Drafts or a drawer
+    /// over it, and in split view the pane with the focus (#2006).
+    in_view: bool,
     /// Which of the user's sends still look sent while on their way.
     send_grace: crate::post_row::SendGrace,
     /// Words in the composer, counted once the draft is long (#1781).
@@ -4076,14 +4079,19 @@ impl ChannelView {
                         // A restored draft is not the user typing.
                         if !this.draft.is_saved(&text) {
                             if this.draft_len > 0 {
+                                let began = this.writing_seen.as_ref().is_none_or(|seen| {
+                                    this.model
+                                        .as_ref()
+                                        .is_none_or(|model| model.id != seen.channel)
+                                });
                                 // Typing with the newest messages in view
-                                // is reading them.
-                                let reading = this.window_active && this.at_newest(cx);
-                                let began =
-                                    this.writing_seen.as_ref().is_none_or(|(channel, _)| {
-                                        this.model.as_ref().is_none_or(|model| model.id != *channel)
-                                    });
-                                if began || reading {
+                                // is reading what arrived unseen.
+                                let caught_up = this
+                                    .writing_seen
+                                    .as_ref()
+                                    .is_some_and(outgoing::WritingSeen::missed)
+                                    && this.reading_here(cx);
+                                if began || caught_up {
                                     this.seen_while_writing(cx);
                                 }
                             }
@@ -4258,6 +4266,7 @@ impl ChannelView {
             draft_len: 0,
             writing_seen: None,
             window_active: window.is_window_active(),
+            in_view: true,
             send_grace: Default::default(),
             draft_words: 0,
             previewing: false,
@@ -4330,6 +4339,7 @@ impl ChannelView {
             model.as_ref().map_or(0, |model| model.posts.len()),
         );
         let switched = model.as_ref().map(|m| &m.id) != self.model.as_ref().map(|m| &m.id);
+        let was_reading = self.reading_here(cx);
         if switched {
             self.find = None;
             self.spotlight = None;
@@ -4442,6 +4452,9 @@ impl ChannelView {
         self.refresh_find();
         if let Some(id) = add_members {
             self.add_members_to(id, window, cx);
+        }
+        if !switched {
+            self.follow_meanwhile(was_reading, cx);
         }
         cx.notify();
     }
@@ -4799,10 +4812,10 @@ impl ChannelView {
         });
         if scrolled_up {
             self.unseen += arrived;
-        } else if self.window_active && self.history.at_end && self.writing_seen.is_some() {
-            // Landed in view, above the box the user is writing in.
-            self.seen_while_writing(cx);
         }
+        // Landed in view above the box the user is writing in, or not.
+        let reading = self.window_active && self.in_view && !scrolled_up && self.history.at_end;
+        self.follow_meanwhile(reading, cx);
         self.apply_pending_jump(cx);
         self.refresh_find();
         self.keep_permalink(cx);
@@ -7280,6 +7293,17 @@ impl ChannelView {
     /// their sends.
     pub fn set_my_name(&mut self, name: SharedString) {
         self.me = name;
+    }
+
+    /// Whether the window shows this channel to the user, as it decides
+    /// before marking the channel read: on screen, uncovered and, in split
+    /// view, focused. A post arriving while it doesn't isn't seen.
+    pub fn set_in_view(&mut self, in_view: bool) {
+        self.in_view = in_view;
+    }
+
+    pub fn in_view(&self) -> bool {
+        self.in_view
     }
 
     /// Times the user's sends that still look sent ([`SendGrace`]).
@@ -15870,6 +15894,32 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(count(cx), 1);
         cx.simulate_input(", see you");
+        assert_eq!(count(cx), 0);
+    }
+
+    /// #2006: with Threads or Drafts over the channel, a message that
+    /// arrives isn't seen, although the window is active and the list is at
+    /// its end; back in the channel it counts until the user types.
+    #[gpui_kit::test]
+    fn new_messages_behind_threads_or_drafts_are_not_seen(cx: &mut gpui_kit::TestAppContext) {
+        let (view, cx) = writing_in_general(cx);
+        let count = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.update(|_, cx| view.read(cx).written_meanwhile_count())
+        };
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        cx.simulate_input("on it");
+
+        // Threads opens over the channel: the window says so.
+        cx.update(|_, cx| view.update(cx, |view, _| view.set_in_view(false)));
+        arrives(&view, "behind", 1_000, cx);
+        assert!(cx.update(|_, cx| view.read(cx).at_newest(cx)));
+        assert_eq!(count(cx), 1);
+
+        // Back in the channel: still new until the user types there.
+        cx.update(|_, cx| view.update(cx, |view, _| view.set_in_view(true)));
+        assert_eq!(count(cx), 1);
+        cx.simulate_input(" now");
         assert_eq!(count(cx), 0);
     }
 

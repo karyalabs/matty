@@ -91,6 +91,36 @@ fn one_row_is_selected_and_panels_never_select_one(cx: &mut gpui_kit::TestAppCon
     assert_eq!(current(&mut cx), vec!["general".to_owned()]);
 }
 
+/// What the channel counts as seen while the user writes follows what
+/// marks it read: with Threads or Drafts over it, it isn't shown (#2006).
+#[gpui_kit::test]
+fn the_channel_is_not_in_view_behind_threads_or_drafts(cx: &mut gpui_kit::TestAppContext) {
+    matty_app::preview::set("1".into());
+    cx.update(matty_app::test_support::init);
+    let mut main = None;
+    let window = cx.add_window(|window, cx| {
+        let view = matty_app::test_support::main_window(window, cx);
+        main = Some(view.clone());
+        Root(view)
+    });
+    let main = main.unwrap();
+    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    let in_view = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.update(|_, cx| matty_app::test_support::channel_in_view(&main, cx))
+    };
+    assert!(in_view(&mut cx));
+
+    for place in ["Threads", "Drafts"] {
+        click(&mut cx, place);
+        assert!(!in_view(&mut cx), "{place} covers the channel");
+        click(&mut cx, "general");
+        assert!(in_view(&mut cx), "back from {place}");
+    }
+}
+
 /// A middle click on a channel row opens it in a window of its own, as a
 /// browser opens a link in a new tab, and leaves the main window where it
 /// was.
