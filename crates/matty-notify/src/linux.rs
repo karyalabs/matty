@@ -9,9 +9,11 @@
 //!
 //! With the Mattermost apps' sounds chosen, the sound file is written to the
 //! cache folder for the service to play through the `sound-file` hint, as
-//! GNOME's does. A service that plays no sounds (it lacks the `sound`
-//! capability, as KDE's and most others) gets a quiet notification and a
-//! sound player plays the file, as it does for the preview in Settings.
+//! GNOME's does, so its Do not disturb and mute rules decide. A service
+//! that plays no sounds (it lacks the `sound` capability, as KDE's and most
+//! others), or that cannot be asked, gets the theme's sound by name, as
+//! with the system's sounds chosen: a player beside it would sound through
+//! Do not disturb. Only the preview in Settings plays the file itself.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -130,27 +132,21 @@ fn run(commands: Receiver<Command>, clicked: Sender<Clicked>) {
         async move {
             let mut session: Option<zbus::Connection> = None;
             let mut style = SoundStyle::System;
-            // Whether the service plays sounds, asked once.
+            // Whether the service plays sounds, asked until it answers.
             let mut service_sounds: Option<bool> = None;
             while let Ok(command) = commands.recv().await {
                 match command {
                     Command::Show(mut notification) => {
                         notification.sound = crate::sound::throttled(notification.sound, style);
                         let mut file = None;
-                        if let (SoundStyle::Mattermost, Some(sound)) = (style, notification.sound)
-                            && let Some(path) = written(sound)
-                        {
-                            if service_sounds.is_none() {
-                                service_sounds = Some(match connect(&mut session).await {
-                                    Some(session) => plays_sounds(session).await,
-                                    None => false,
-                                });
+                        if let (SoundStyle::Mattermost, Some(sound)) = (style, notification.sound) {
+                            if service_sounds.is_none()
+                                && let Some(session) = connect(&mut session).await
+                            {
+                                service_sounds = plays_sounds(session).await;
                             }
                             if service_sounds == Some(true) {
-                                file = Some(path);
-                            } else {
-                                play_file(path);
-                                notification.sound = None;
+                                file = written(sound);
                             }
                         }
                         let Some(handle) = show(&notification, file.as_deref()).await else {
@@ -222,8 +218,8 @@ async fn connect(session: &mut Option<zbus::Connection>) -> Option<&zbus::Connec
 }
 
 /// Whether the notification service plays the sounds notifications ask
-/// for: the spec's `sound` capability.
-async fn plays_sounds(session: &zbus::Connection) -> bool {
+/// for: the spec's `sound` capability. `None` when it cannot be asked.
+async fn plays_sounds(session: &zbus::Connection) -> Option<bool> {
     session
         .call_method(
             Some("org.freedesktop.Notifications"),
@@ -233,9 +229,10 @@ async fn plays_sounds(session: &zbus::Connection) -> bool {
             &(),
         )
         .await
+        .map_err(|error| tracing::debug!(%error, "no capabilities"))
         .ok()
         .and_then(|reply| reply.body().deserialize::<Vec<String>>().ok())
-        .is_some_and(|capabilities| capabilities.iter().any(|name| name == "sound"))
+        .map(|capabilities| capabilities.iter().any(|name| name == "sound"))
 }
 
 async fn show(notification: &Notification, file: Option<&Path>) -> Option<NotificationHandle> {
@@ -282,16 +279,6 @@ pub(crate) fn play(sound: Sound) {
                 run_player(&path);
             }
         })
-    {
-        tracing::debug!(%error, "no sound thread");
-    }
-}
-
-/// Plays `path` with a sound player, off the caller's thread.
-fn play_file(path: PathBuf) {
-    if let Err(error) = std::thread::Builder::new()
-        .name("sound".into())
-        .spawn(move || run_player(&path))
     {
         tracing::debug!(%error, "no sound thread");
     }

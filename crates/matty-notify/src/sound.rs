@@ -4,11 +4,12 @@
 //! through NSSound and the web build a chime through Web Audio; Linux and
 //! Windows notifications ask the system to play its own new-message sound
 //! instead, so there [`play`], the preview in Settings, does nothing. In the
-//! [`Style::Mattermost`] style every desktop plays the Mattermost apps' own
+//! [`Style::Mattermost`] style Linux and macOS play the Mattermost apps' own
 //! sound files, which Matty ships (see NOTICE), and like the Mattermost
-//! desktop app plays at most one every three seconds.
+//! desktop app play at most one every three seconds. Windows keeps its own
+//! sound ([`MATTERMOST_SOUNDS`]).
 
-#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 use std::time::{Duration, Instant};
 
 /// One of the web app's notification sounds, by its `notify_props` name.
@@ -88,28 +89,36 @@ pub enum Style {
     Mattermost,
 }
 
+/// Whether notifications here can play the Mattermost apps' sounds and
+/// still keep to the system's Do not disturb and mute rules, so Settings
+/// offers them. Not on Windows, where a toast from an app outside an MSIX
+/// package plays only the system's sounds, and a file played beside it
+/// would sound through Focus Assist; nor in the browser, which plays its
+/// own chimes.
+pub const MATTERMOST_SOUNDS: bool = cfg!(any(target_os = "linux", target_os = "macos"));
+
 /// One of the Mattermost desktop app's sound files, in the format this
 /// platform's players read: Ogg Vorbis for the freedesktop sound players on
-/// Linux, PCM WAV for NSSound and Windows' PlaySound.
+/// Linux, PCM WAV for NSSound.
 #[cfg(target_os = "linux")]
 macro_rules! mattermost_file {
     ($name:literal) => {
         include_bytes!(concat!("../assets/sounds/", $name, ".ogg"))
     };
 }
-#[cfg(any(target_os = "macos", target_os = "windows"))]
+#[cfg(target_os = "macos")]
 macro_rules! mattermost_file {
     ($name:literal) => {
         include_bytes!(concat!("../assets/sounds/", $name, ".wav"))
     };
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 impl Sound {
     /// The file's extension on this platform.
     #[cfg(target_os = "linux")]
     pub(crate) const EXTENSION: &str = "ogg";
-    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    #[cfg(target_os = "macos")]
     pub(crate) const EXTENSION: &str = "wav";
 
     /// The Mattermost apps' own sound file for it.
@@ -233,13 +242,13 @@ impl Sound {
 /// The Mattermost desktop app plays a notification sound at most once
 /// every three seconds (a leading-edge throttle in its
 /// notificationSounds.ts), so a burst of messages rings once.
-#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 const MATTERMOST_GAP: Duration = Duration::from_secs(3);
 
 /// A notification's `sound` in `style`: none when a Mattermost sound played
 /// under [`MATTERMOST_GAP`] ago, as in the Mattermost desktop app. The
 /// system's sounds, and the previews in Settings, play every time.
-#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) fn throttled(sound: Option<Sound>, style: Style) -> Option<Sound> {
     static LAST: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
     sound.filter(|_| {
@@ -252,7 +261,7 @@ pub(crate) fn throttled(sound: Option<Sound>, style: Style) -> Option<Sound> {
 
 /// Whether a sound may play at `now`, after the last one played at `last`;
 /// one that may becomes the last.
-#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn takes_turn(last: &mut Option<Instant>, now: Instant) -> bool {
     if last.is_some_and(|last| now.saturating_duration_since(last) < MATTERMOST_GAP) {
         return false;
@@ -263,8 +272,8 @@ fn takes_turn(last: &mut Option<Instant>, now: Instant) -> bool {
 
 /// Plays `sound` in `style` now: a notification's sound, or a preview from
 /// the preferences. macOS and the web build have a player for either
-/// style; Linux and Windows play only the Mattermost files, since their
-/// system sound belongs to the notification.
+/// style; Linux plays only the Mattermost files and Windows nothing, since
+/// their system sound belongs to the notification.
 pub fn play(sound: Sound, style: Style) {
     #[cfg(target_os = "macos")]
     crate::macos::play(sound, style);
@@ -280,9 +289,11 @@ pub fn play(sound: Sound, style: Style) {
         Style::System => tracing::debug!(?sound, "the system sound plays with notifications"),
     }
     #[cfg(target_os = "windows")]
-    match style {
-        Style::Mattermost => crate::winrt::play(sound),
-        Style::System => tracing::debug!(?sound, "the system sound plays with notifications"),
+    {
+        // Windows' own sound plays with the toast in either style
+        // (MATTERMOST_SOUNDS).
+        let _ = style;
+        tracing::debug!(?sound, "the system sound plays with notifications");
     }
     #[cfg(not(any(
         target_os = "linux",
@@ -323,7 +334,7 @@ mod tests {
 
     /// The Mattermost files are the format the platform's players read,
     /// one of each, and small.
-    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
     fn every_sound_has_its_own_mattermost_file() {
         let mut files: Vec<_> = Sound::ALL.iter().map(|s| s.mattermost_file()).collect();
@@ -346,7 +357,7 @@ mod tests {
     /// A burst of notifications rings once: the first sound plays, the ones
     /// under three seconds after it stay quiet without pushing the next one
     /// back, as Mattermost's leading-edge throttle does.
-    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
     fn mattermost_sounds_play_at_most_once_every_three_seconds() {
         let start = Instant::now();

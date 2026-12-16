@@ -3939,9 +3939,10 @@ impl MainWindow {
                         )),
                 ),
         );
-        // The browser plays its own chimes; the Mattermost files are for the
-        // desktop apps.
-        let desktop_group = if cfg!(target_family = "wasm") {
+        // Only where the system's notification rules still decide
+        // (matty_notify::MATTERMOST_SOUNDS): not in the browser, which plays
+        // its own chimes, nor on Windows.
+        let desktop_group = if !matty_notify::MATTERMOST_SOUNDS {
             desktop_group
         } else {
             let view = view.clone();

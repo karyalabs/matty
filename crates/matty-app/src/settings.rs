@@ -1585,9 +1585,11 @@ impl Settings {
         self.recent_servers.truncate(RECENT_SERVERS);
     }
 
-    /// The sounds notifications play here.
+    /// The sounds notifications play here: the system's where the
+    /// Mattermost ones would not keep to its notification rules
+    /// ([`matty_notify::MATTERMOST_SOUNDS`]), whatever was saved.
     pub fn sound_style(&self) -> matty_notify::SoundStyle {
-        if self.mattermost_sounds {
+        if self.mattermost_sounds && matty_notify::MATTERMOST_SOUNDS {
             matty_notify::SoundStyle::Mattermost
         } else {
             matty_notify::SoundStyle::System
@@ -2354,7 +2356,13 @@ mod tests {
             mattermost_sounds: true,
             ..Settings::default()
         };
-        assert_eq!(chosen.sound_style(), matty_notify::SoundStyle::Mattermost);
+        // Windows keeps its own sound, so Focus Assist still silences it.
+        let expected = if cfg!(any(target_os = "linux", target_os = "macos")) {
+            matty_notify::SoundStyle::Mattermost
+        } else {
+            matty_notify::SoundStyle::System
+        };
+        assert_eq!(chosen.sound_style(), expected);
         let saved: Settings = serde_json::from_str(&serde_json::to_string(&chosen)?)?;
         assert!(saved.mattermost_sounds);
         assert!(!chosen.portable().mattermost_sounds);

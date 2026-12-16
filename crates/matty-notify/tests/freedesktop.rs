@@ -1,7 +1,10 @@
 //! The Linux backend against a stand-in notification service on a private
 //! session bus (#216): a notification posts with Matty's name and desktop
 //! entry, clicking it reports the post, reading its channel closes it, and
-//! the badge goes out as the Unity launcher signal.
+//! the badge goes out as the Unity launcher signal. The Mattermost apps'
+//! sounds go to the service only when it plays sounds, so its Do not
+//! disturb and mute rules hold; otherwise it plays its theme's sound, and
+//! no sound player runs beside it.
 #![cfg(target_os = "linux")]
 #![allow(clippy::unwrap_used, clippy::expect_used, missing_docs)]
 
@@ -11,17 +14,22 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures_lite::{StreamExt as _, future};
-use matty_notify::{Badge, Clicked, Notification};
+use matty_notify::{Badge, Clicked, Notification, Sound, SoundStyle};
 use zbus::object_server::SignalEmitter;
 use zbus::zvariant::OwnedValue;
 
 #[derive(Default)]
 struct Calls {
     notified: Vec<(String, String, String, Vec<String>)>,
+    /// Each notification's sound hints: its `sound-file` and `sound-name`,
+    /// and whether it asked for `suppress-sound`.
+    sounds: Vec<(Option<String>, Option<String>, bool)>,
     closed: Vec<u32>,
 }
 
-struct Service(Arc<Mutex<Calls>>);
+/// The stand-in service: what it was asked, and the capabilities it
+/// answers with, or none when asking them fails.
+struct Service(Arc<Mutex<Calls>>, Option<Vec<String>>);
 
 #[zbus::interface(name = "org.freedesktop.Notifications")]
 impl Service {
@@ -34,10 +42,21 @@ impl Service {
         summary: String,
         body: String,
         actions: Vec<String>,
-        _hints: HashMap<String, OwnedValue>,
+        hints: HashMap<String, OwnedValue>,
         _expire_timeout: i32,
     ) -> u32 {
+        let text = |name: &str| {
+            hints
+                .get(name)
+                .map(|value| String::try_from(value.clone()).unwrap())
+        };
+        let quiet = hints
+            .get("suppress-sound")
+            .is_some_and(|value| bool::try_from(value).unwrap());
         let mut calls = self.0.lock().unwrap();
+        calls
+            .sounds
+            .push((text("sound-file"), text("sound-name"), quiet));
         calls.notified.push((app_name, summary, body, actions));
         u32::try_from(calls.notified.len()).unwrap()
     }
@@ -51,8 +70,10 @@ impl Service {
         Self::notification_closed(&emitter, id, 3).await.unwrap();
     }
 
-    fn get_capabilities(&self) -> Vec<String> {
-        vec!["actions".into(), "body".into()]
+    fn get_capabilities(&self) -> zbus::fdo::Result<Vec<String>> {
+        self.1
+            .clone()
+            .ok_or_else(|| zbus::fdo::Error::Failed("no capabilities today".into()))
     }
 
     fn get_server_information(&self) -> (String, String, String, String) {
@@ -74,13 +95,39 @@ impl Service {
 /// Set in the copy of this test that runs on the private bus.
 const ON_PRIVATE_BUS: &str = "MATTY_NOTIFY_ON_PRIVATE_BUS";
 
+/// The file the stand-in sound players note each run in.
+const PLAYED: &str = "MATTY_NOTIFY_PLAYED";
+
+/// The sound players the backend knows, stood in for on the child's PATH.
+const PLAYERS: [&str; 3] = ["canberra-gtk-play", "pw-play", "paplay"];
+
 /// Runs `test` again in a child process whose session bus is a private
 /// `dbus-daemon`, so the backend finds the stand-in service and nothing
-/// reaches the desktop's own. Returns whether this is that child.
+/// reaches the desktop's own. Its cache folder is a fresh one, and its
+/// sound players are stand-ins that only note that they ran, so no test
+/// makes a sound. Returns whether this is that child.
 fn on_private_bus(test: &str) -> bool {
     if std::env::var_os(ON_PRIVATE_BUS).is_some() {
         return true;
     }
+    let home = std::env::temp_dir().join(format!("matty-notify-{test}-{}", std::process::id()));
+    let bin = home.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    for player in PLAYERS {
+        let path = bin.join(player);
+        std::fs::write(
+            &path,
+            "#!/bin/sh\necho \"$0 $*\" >>\"$MATTY_NOTIFY_PLAYED\"\n",
+        )
+        .unwrap();
+        let mut permissions = std::fs::metadata(&path).unwrap().permissions();
+        std::os::unix::fs::PermissionsExt::set_mode(&mut permissions, 0o755);
+        std::fs::set_permissions(&path, permissions).unwrap();
+    }
+    let path = std::env::join_paths(std::iter::once(bin.clone()).chain(std::env::split_paths(
+        &std::env::var_os("PATH").unwrap_or_default(),
+    )))
+    .unwrap();
     let mut daemon = Command::new("dbus-daemon")
         .args(["--session", "--nofork", "--print-address"])
         .stdout(Stdio::piped())
@@ -93,9 +140,13 @@ fn on_private_bus(test: &str) -> bool {
         .args(["--exact", test, "--nocapture", "--test-threads=1"])
         .env("DBUS_SESSION_BUS_ADDRESS", address.trim())
         .env(ON_PRIVATE_BUS, "1")
+        .env("PATH", path)
+        .env("XDG_CACHE_HOME", home.join("cache"))
+        .env(PLAYED, home.join("played"))
         .status();
     let _ = daemon.kill();
     let _ = daemon.wait();
+    let _ = std::fs::remove_dir_all(&home);
     assert!(
         status.unwrap().success(),
         "{test} failed on the private bus"
@@ -124,7 +175,10 @@ fn notifications_post_open_and_close_through_the_service() {
             .unwrap()
             .name("org.freedesktop.Notifications")
             .unwrap()
-            .serve_at("/org/freedesktop/Notifications", Service(calls.clone()))
+            .serve_at(
+                "/org/freedesktop/Notifications",
+                Service(calls.clone(), Some(vec!["actions".into(), "body".into()])),
+            )
             .unwrap()
             .build()
             .await
@@ -221,5 +275,104 @@ fn notifications_post_open_and_close_through_the_service() {
         assert_eq!(app_uri, "application://dev.arya.matty.desktop");
         assert_eq!(i64::try_from(&properties["count"]).unwrap(), 3);
         assert!(bool::try_from(&properties["count-visible"]).unwrap());
+    });
+}
+
+/// Serves the stand-in service with `capabilities`, or with asking for them
+/// failing, posts a Ripple notification in the Mattermost apps' sounds, and
+/// returns its sound hints once the service has it, with the sound players
+/// that ran by then.
+async fn mattermost_ripple(
+    capabilities: Option<Vec<String>>,
+) -> ((Option<String>, Option<String>, bool), String) {
+    let calls = Arc::new(Mutex::new(Calls::default()));
+    let _service = zbus::connection::Builder::session()
+        .unwrap()
+        .name("org.freedesktop.Notifications")
+        .unwrap()
+        .serve_at(
+            "/org/freedesktop/Notifications",
+            Service(calls.clone(), capabilities),
+        )
+        .unwrap()
+        .build()
+        .await
+        .unwrap();
+    let (clicked, _clicks) = async_channel::unbounded();
+    let notifier = matty_notify::backend::platform(clicked);
+    notifier.set_sound_style(SoundStyle::Mattermost);
+    notifier.show(&Notification {
+        title: "town-square".into(),
+        body: "Ada: hi".into(),
+        channel_id: "c1".into(),
+        post_id: "p1".into(),
+        sound: Some(Sound::Ripple),
+        ..Notification::default()
+    });
+    eventually("the notification", || {
+        !calls.lock().unwrap().sounds.is_empty()
+    })
+    .await;
+    // A player started beside the notification would have run by now.
+    async_io::Timer::after(Duration::from_millis(500)).await;
+    let played = std::fs::read_to_string(std::env::var_os(PLAYED).unwrap()).unwrap_or_default();
+    let hints = calls.lock().unwrap().sounds[0].clone();
+    (hints, played)
+}
+
+/// A service that plays sounds, as GNOME's, plays the Mattermost file, so
+/// its Do not disturb and mute rules decide; nothing else plays it.
+#[test]
+fn a_service_that_plays_sounds_plays_the_mattermost_file() {
+    if !on_private_bus("a_service_that_plays_sounds_plays_the_mattermost_file") {
+        return;
+    }
+    future::block_on(async {
+        let capabilities = vec!["actions".into(), "body".into(), "sound".into()];
+        let ((file, name, quiet), played) = mattermost_ripple(Some(capabilities)).await;
+        let cache = std::path::PathBuf::from(std::env::var_os("XDG_CACHE_HOME").unwrap());
+        let expected = cache.join("Matty/sounds/ripple.ogg");
+        assert_eq!(file.as_deref(), expected.to_str());
+        assert_eq!(
+            std::fs::read(&expected).unwrap().get(..4),
+            Some(&b"OggS"[..])
+        );
+        assert_eq!(name, None);
+        assert!(!quiet);
+        assert_eq!(played, "", "a sound player ran beside the notification");
+    });
+}
+
+/// A service that plays no sounds, as KDE's, is asked for its own sound,
+/// as with the system's sounds chosen: a player beside it would sound
+/// through Do not disturb.
+#[test]
+fn a_service_that_plays_no_sounds_plays_its_own_and_no_player_runs() {
+    if !on_private_bus("a_service_that_plays_no_sounds_plays_its_own_and_no_player_runs") {
+        return;
+    }
+    future::block_on(async {
+        let capabilities = vec!["actions".into(), "body".into()];
+        let ((file, name, quiet), played) = mattermost_ripple(Some(capabilities)).await;
+        assert_eq!(file, None);
+        assert_eq!(name.as_deref(), Some("message-new-instant"));
+        assert!(!quiet);
+        assert_eq!(played, "", "a sound player ran beside the notification");
+    });
+}
+
+/// When asking the service what it does fails, the notification still
+/// leaves the sound to the service.
+#[test]
+fn a_failed_capability_probe_leaves_the_sound_to_the_service() {
+    if !on_private_bus("a_failed_capability_probe_leaves_the_sound_to_the_service") {
+        return;
+    }
+    future::block_on(async {
+        let ((file, name, quiet), played) = mattermost_ripple(None).await;
+        assert_eq!(file, None);
+        assert_eq!(name.as_deref(), Some("message-new-instant"));
+        assert!(!quiet);
+        assert_eq!(played, "", "a sound player ran beside the notification");
     });
 }

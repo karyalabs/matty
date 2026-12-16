@@ -22,7 +22,7 @@ pub use policy::{
     AppState, ChannelKind, ChannelPrefs, Event, Level, Notification, UserPrefs, Why, decide,
     dnd_active, why,
 };
-pub use sound::{Sound, Style as SoundStyle, play as play_sound};
+pub use sound::{MATTERMOST_SOUNDS, Sound, Style as SoundStyle, play as play_sound};
 
 /// Whether Matty may show notifications. The browser asks the person; on
 /// the desktop the system's own settings decide, so it is always allowed.
