@@ -120,6 +120,13 @@ pub fn pasted_theme(settings: &crate::settings::Settings) -> Option<Theme> {
         .mattermost()
 }
 
+/// Whether the pasted Mattermost theme in use is the one on screen, and so
+/// decides light or dark by itself. A server with a style of its own shows
+/// that style instead, which follows the light or dark choice.
+pub fn pasted_theme_shown(settings: &crate::settings::Settings) -> bool {
+    settings.server_style().is_none() && pasted_theme(settings).is_some()
+}
+
 /// A style as it is written to text.
 #[derive(Debug, Serialize, Deserialize)]
 struct StyleFile {

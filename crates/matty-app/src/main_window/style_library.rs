@@ -826,6 +826,60 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn a_server_style_over_a_pasted_theme_switches_modes(cx: &mut gpui_kit::TestAppContext) {
+        use crate::settings::{SavedAccount, ThemeChoice};
+        let store = setup(cx);
+        let cx = cx.add_empty_window();
+        cx.update(|window, cx| {
+            let account = SavedAccount {
+                server: "https://work.example.com".into(),
+                user_id: "u1".into(),
+                username: "u1".into(),
+                ..SavedAccount::default()
+            };
+            let key = account.data_key();
+            store.update(cx, |store, cx| {
+                store.update(cx, |s| {
+                    s.account = Some(account);
+                    s.theme = ThemeChoice::Light;
+                })
+            });
+            cx.write_to_clipboard(ClipboardItem::new_string(share::PASTED_THEME.into()));
+            paste_style(&store, cx);
+            assert!(share::pasted_theme_shown(store.read(cx).get()));
+            crate::toggle_dark_mode(cx);
+            assert_eq!(store.read(cx).get().theme, ThemeChoice::Light);
+
+            // This server takes a preset of its own, which shows instead:
+            // light or dark switches again.
+            store.update(cx, |store, cx| {
+                store.update(cx, |s| {
+                    s.server_styles.insert(key.clone(), "harbor".into());
+                })
+            });
+            let settings = store.read(cx).get();
+            assert!(share::pasted_theme(settings).is_some());
+            assert!(!share::pasted_theme_shown(settings));
+            crate::apply_theme(window, cx);
+            assert_eq!(UiTheme::read(cx).mode, crate::ui::theme::ThemeMode::Light);
+            crate::toggle_dark_mode(cx);
+            assert_eq!(store.read(cx).get().theme, ThemeChoice::Dark);
+            crate::apply_theme(window, cx);
+            assert_eq!(UiTheme::read(cx).mode, crate::ui::theme::ThemeMode::Dark);
+
+            // Back without it, the pasted theme decides again.
+            store.update(cx, |store, cx| {
+                store.update(cx, |s| {
+                    s.server_styles.remove(&key);
+                })
+            });
+            assert!(share::pasted_theme_shown(store.read(cx).get()));
+            crate::toggle_dark_mode(cx);
+            assert_eq!(store.read(cx).get().theme, ThemeChoice::Dark);
+        });
+    }
+
+    #[gpui_kit::test]
     fn copying_and_pasting_a_style_brings_it_back(cx: &mut gpui_kit::TestAppContext) {
         let store = setup(cx);
         cx.update(|cx| {

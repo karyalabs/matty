@@ -949,12 +949,13 @@ fn track_main_window(main: &Entity<main_window::MainWindow>, window: &Window, cx
 
 /// View → Toggle dark mode: the opposite of what's on screen, which
 /// stops following the OS. A Mattermost theme, the account's or a pasted
-/// one, is light or dark by itself, so it stays as it is.
+/// one, is light or dark by itself, so it stays as it is, unless the
+/// server shown has a style of its own on screen instead.
 pub(crate) fn toggle_dark_mode(cx: &mut App) {
     let store = SettingsStore::global(cx);
     let settings = store.read(cx).get();
     if settings.theme_source == ThemeSource::Mattermost
-        || style::share::pasted_theme(settings).is_some()
+        || style::share::pasted_theme_shown(settings)
     {
         return;
     }

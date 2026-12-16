@@ -5237,6 +5237,9 @@ impl MainWindow {
         .into();
         let use_imported = settings.theme_source == ThemeSource::Mattermost;
         let pasted = crate::style::share::pasted_theme(&settings);
+        // A server style of its own shows instead of the pasted theme, and
+        // takes light or dark from here.
+        let pasted_shown = crate::style::share::pasted_theme_shown(&settings);
         let theme_item =
             |id: &'static str, value: &'static str, glyph: LucideIcon, text: SharedString| {
                 ToggleGroupItem::new(id, value)
@@ -5254,7 +5257,7 @@ impl MainWindow {
         let mode = ToggleGroup::new("preferences.theme")
             .aria_label(t!("prefs-theme"))
             .segmented(true)
-            .disabled(use_imported || pasted.is_some())
+            .disabled(use_imported || pasted_shown)
             .value([theme_value])
             .item(theme_item(
                 "preferences.theme.system",
@@ -5286,7 +5289,7 @@ impl MainWindow {
             Row::new("preferences.theme", t!("prefs-light-dark"))
                 .description(if use_imported {
                     t!("prefs-theme-from-mattermost")
-                } else if pasted.is_some() {
+                } else if pasted_shown {
                     t!("prefs-theme-from-pasted")
                 } else {
                     t!("prefs-theme-detail")
