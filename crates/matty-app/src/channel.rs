@@ -6493,6 +6493,17 @@ impl ChannelView {
 
     /// The channel's draft changed elsewhere; the composer follows unless
     /// the user has typed since it was saved.
+    #[cfg(test)]
+    pub(crate) fn composer_for_tests(&self) -> &Entity<ComposerState> {
+        &self.composer
+    }
+
+    /// Whether the composer shows `key`'s draft with something in it.
+    pub fn shows_draft(&self, key: &crate::composer_draft::DraftKey, cx: &gpui_kit::App) -> bool {
+        self.draft.key() == Some(key)
+            && (!self.composer.read(cx).value(cx).trim().is_empty() || !self.tray.is_empty())
+    }
+
     pub fn refresh_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self
             .draft

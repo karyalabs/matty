@@ -114,6 +114,43 @@ impl MainWindow {
         self.refresh_drafts(cx);
     }
 
+    /// Sync's copy of a draft changed on its own: on another device, or in
+    /// the server's list. A delete from elsewhere never empties a composer
+    /// showing the draft (#1913): sending any message from another device
+    /// deletes the channel's draft, and what the user is writing here would
+    /// go with no way back. The text stays, in the book too, and goes to
+    /// sync again with the next edit; clearing it is the user's to do.
+    pub(super) fn draft_arrived(
+        &mut self,
+        key: DraftKey,
+        draft: Option<Arc<matty_api::models::Draft>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if draft.is_none() && self.composer_shows(&key, cx) {
+            return;
+        }
+        self.draft_stored(key, draft, window, cx);
+    }
+
+    /// Whether a composer on screen holds `key`'s draft with something in it.
+    fn composer_shows(&self, key: &DraftKey, cx: &App) -> bool {
+        if key.is_thread() {
+            let detail = self.threads.read(cx).detail().clone();
+            [&self.right_pane, &detail]
+                .into_iter()
+                .any(|pane| pane.read(cx).shows_draft(key, cx))
+        } else {
+            self.channel.read(cx).shows_draft(key, cx)
+                || self
+                    .split
+                    .pane
+                    .as_ref()
+                    .and_then(|pane| pane.read(cx).channel_view())
+                    .is_some_and(|view| view.read(cx).shows_draft(key, cx))
+        }
+    }
+
     /// A draft the Drafts view deleted or sent: gone from the book, sync
     /// and any composer showing it.
     pub(super) fn drop_draft(
@@ -652,6 +689,77 @@ impl MainWindow {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #1913 and the review of #2002: text written here and saved, then a
+    /// delete from another device (as sending any message there makes):
+    /// the composer keeps the text, the draft stays listed, and the next
+    /// edit saves it again. A delete in the Drafts view still clears it.
+    #[gpui_kit::test]
+    fn a_delete_from_another_device_keeps_the_text_being_written(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use crate::composer_draft::SAVE_PAUSE;
+        use gpui_kit::Focusable as _;
+        crate::preview::set("1".into());
+        cx.update(crate::test_support::init);
+        let (main, cx) = cx.add_window_view(MainWindow::new);
+        cx.run_until_parked();
+        let channel = cx.update(|_, cx| main.read(cx).channel.clone());
+        let key = cx
+            .update(|_, cx| channel.read(cx).model().map(|model| model.id.clone()))
+            .map(DraftKey::channel)
+            .unwrap();
+        let composer = cx.update(|_, cx| channel.read(cx).composer_for_tests().clone());
+        cx.update(|window, cx| {
+            composer.update(cx, |composer, cx| composer.set_value("", window, cx));
+            let input = composer.read(cx).input().clone();
+            input.read(cx).focus_handle(cx).focus(window, cx);
+        });
+        let text = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.update(|_, cx| composer.read(cx).value(cx).to_string())
+        };
+        let listed = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.update(|_, cx| DraftBook::get(cx, &key).map(|kept| kept.text.to_string()))
+        };
+
+        // Written here and saved.
+        cx.simulate_input("A longer answer");
+        cx.executor().advance_clock(SAVE_PAUSE);
+        cx.run_until_parked();
+        assert_eq!(listed(cx).as_deref(), Some("A longer answer"));
+
+        // Another device sends in the channel; the server drops the draft.
+        cx.update(|window, cx| {
+            main.update(cx, |main, cx| {
+                main.draft_arrived(key.clone(), None, window, cx)
+            })
+        });
+        cx.run_until_parked();
+        assert_eq!(text(cx), "A longer answer");
+        assert_eq!(listed(cx).as_deref(), Some("A longer answer"));
+
+        // Writing on saves it again.
+        cx.simulate_input(" goes on");
+        cx.executor().advance_clock(SAVE_PAUSE);
+        cx.run_until_parked();
+        assert_eq!(listed(cx).as_deref(), Some("A longer answer goes on"));
+
+        // A delete in the Drafts view is the user's own: the box empties.
+        let shown = Draft {
+            channel_id: key.channel_id.clone(),
+            channel_name: SharedString::default(),
+            direct: false,
+            thread_root: None,
+            body: "A longer answer goes on".into(),
+            updated: SharedString::default(),
+            stale: false,
+            aside: None,
+        };
+        cx.update(|window, cx| main.update(cx, |main, cx| main.drop_draft(&shown, window, cx)));
+        cx.run_until_parked();
+        assert_eq!(text(cx), "");
+        assert_eq!(listed(cx), None);
+    }
 
     #[gpui_kit::test]
     fn undo_preserves_a_newer_file_only_draft(cx: &mut gpui_kit::TestAppContext) {
