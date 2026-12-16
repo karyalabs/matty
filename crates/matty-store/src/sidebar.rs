@@ -161,20 +161,36 @@ pub fn forget_other_memberships(
 /// Inserts or replaces channel memberships, keeping both the root and the
 /// non-root counts. A scheme admin is stored with `channel_admin` in its
 /// roles, so the store needs no column for the flag.
+///
+/// A membership from before a read the store already has (a team load or
+/// channel fetch sent before another client read the channel, landing after
+/// its `multiple_channels_viewed`) keeps the stored read state: it would
+/// bring the read mentions back. One the server changed since, such as a
+/// post marked unread elsewhere, has a newer `last_update_at` and wins.
 pub fn upsert_channel_members(conn: &Connection, members: &[ChannelMember]) -> Result<()> {
-    let mut statement = conn.prepare_cached(
+    // Not older on both clocks: the server's state from after the stored one.
+    let fresh = "(excluded.last_update_at = 0
+                  OR excluded.last_update_at >= channel_members.last_update_at
+                  OR excluded.last_viewed_at >= channel_members.last_viewed_at)";
+    let read_state = [
+        "last_viewed_at",
+        "msg_count",
+        "mention_count",
+        "msg_count_root",
+        "mention_count_root",
+        "urgent_mention_count",
+        "last_update_at",
+    ]
+    .map(|column| format!("{column} = CASE WHEN {fresh} THEN excluded.{column} ELSE {column} END"))
+    .join(", ");
+    let mut statement = conn.prepare_cached(&format!(
         "INSERT INTO channel_members (channel_id, user_id, roles, last_viewed_at, msg_count,
              mention_count, msg_count_root, mention_count_root, urgent_mention_count,
              notify_props, last_update_at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
          ON CONFLICT (channel_id, user_id) DO UPDATE SET
-             roles = excluded.roles, last_viewed_at = excluded.last_viewed_at,
-             msg_count = excluded.msg_count, mention_count = excluded.mention_count,
-             msg_count_root = excluded.msg_count_root,
-             mention_count_root = excluded.mention_count_root,
-             urgent_mention_count = excluded.urgent_mention_count,
-             notify_props = excluded.notify_props, last_update_at = excluded.last_update_at",
-    )?;
+             roles = excluded.roles, notify_props = excluded.notify_props, {read_state}"
+    ))?;
     for member in members {
         let admin = member.scheme_admin
             && !member
@@ -988,7 +1004,8 @@ pub fn mark_viewed(
              msg_count = (SELECT total_msg_count FROM channels WHERE id = ?1),
              msg_count_root = (SELECT total_msg_count_root FROM channels WHERE id = ?1),
              mention_count = 0, mention_count_root = 0, urgent_mention_count = 0,
-             last_viewed_at = MAX(last_viewed_at, ?3)
+             last_viewed_at = MAX(last_viewed_at, ?3),
+             last_update_at = MAX(last_update_at, ?3)
          WHERE channel_id = ?1 AND user_id = ?2
            AND EXISTS (SELECT 1 FROM channels WHERE id = ?1)",
     )?

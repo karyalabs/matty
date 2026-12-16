@@ -206,7 +206,9 @@ pub(crate) fn apply(
         }
         WsEvent::ChannelViewed { channel_id } => {
             if let Some(me) = me {
-                sidebar::mark_viewed(conn, &channel_id, me, 0)?;
+                // It names no time: the read is now, and an older
+                // membership landing later must not undo it.
+                sidebar::mark_viewed(conn, &channel_id, me, posts::now_ms())?;
                 touch_channel(conn, &channel_id, dirty)?;
             }
         }

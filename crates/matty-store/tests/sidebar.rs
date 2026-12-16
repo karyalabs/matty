@@ -711,3 +711,45 @@ fn a_full_team_load_forgets_channels_left_while_away() {
     let ids: Vec<_> = snapshot[0].channels.iter().map(|c| c.id.as_str()).collect();
     assert_eq!(ids, ["kept"]);
 }
+
+/// A team load sent before another client read the channel lands after
+/// the read: its older membership keeps the read. A membership the server
+/// changed since (a post marked unread elsewhere) still wins.
+#[test]
+fn an_older_membership_keeps_a_newer_read() {
+    let store = seeded();
+    let conn = store.conn();
+    let stale = ChannelMember {
+        last_viewed_at: 50,
+        last_update_at: 50,
+        msg_count: 7,
+        mention_count: 2,
+        ..member("town")
+    };
+    sidebar::upsert_channel_members(conn, std::slice::from_ref(&stale)).unwrap();
+    sidebar::mark_viewed(conn, "town", ME, 100).unwrap();
+    sidebar::upsert_channel_members(conn, std::slice::from_ref(&stale)).unwrap();
+    let read = sidebar::channel_member(conn, "town", ME).unwrap().unwrap();
+    assert_eq!(
+        (read.last_viewed_at, read.mention_count, read.msg_count),
+        (100, 0, 10)
+    );
+
+    let marked_unread = ChannelMember {
+        last_viewed_at: 40,
+        last_update_at: 120,
+        msg_count: 6,
+        mention_count: 1,
+        ..member("town")
+    };
+    sidebar::upsert_channel_members(conn, std::slice::from_ref(&marked_unread)).unwrap();
+    let unread = sidebar::channel_member(conn, "town", ME).unwrap().unwrap();
+    assert_eq!(
+        (
+            unread.last_viewed_at,
+            unread.mention_count,
+            unread.msg_count
+        ),
+        (40, 1, 6)
+    );
+}

@@ -7392,6 +7392,74 @@ fn peek_posts(conn: &Db, channel_id: &str) -> Result<Vec<matty_api::models::Post
 mod tests {
     use super::*;
 
+    /// The other client reads a channel while a team load or channel fetch
+    /// sent earlier (every reconnect's resync, a channel the cache lacked)
+    /// is in flight: its membership, from before the read, lands after
+    /// `multiple_channels_viewed` and brings the mention back. Failing: the
+    /// older membership wins, and the dock shows (1) until the channel
+    /// next changes.
+    #[tokio::test]
+    async fn an_older_membership_cannot_undo_a_read_made_elsewhere() {
+        use matty_api::models::{Channel, ChannelMember};
+
+        let mut engine = Engine::new(Store::open_in_memory().unwrap());
+        engine.me = Some("me".into());
+        let channel = Channel {
+            id: "c1".into(),
+            team_id: "t1".into(),
+            kind: "O".into(),
+            total_msg_count: 3,
+            total_msg_count_root: 3,
+            ..Channel::default()
+        };
+        let unread = ChannelMember {
+            channel_id: "c1".into(),
+            user_id: "me".into(),
+            last_viewed_at: 50,
+            last_update_at: 50,
+            msg_count: 2,
+            msg_count_root: 2,
+            mention_count: 1,
+            mention_count_root: 1,
+            ..ChannelMember::default()
+        };
+        let conn = engine.store.conn();
+        sidebar::upsert_channels(conn, std::slice::from_ref(&channel)).unwrap();
+        sidebar::upsert_channel_members(conn, std::slice::from_ref(&unread)).unwrap();
+
+        let viewed = WsEvent::MultipleChannelsViewed {
+            channel_times: std::collections::HashMap::from([("c1".to_owned(), 100)]),
+        };
+        engine
+            .apply(
+                std::iter::once(Message::Command(Command::Event(Box::new(viewed)))),
+                &mut Dirty::default(),
+            )
+            .unwrap();
+        let read = sidebar::channel_member(engine.store.conn(), "c1", "me")
+            .unwrap()
+            .unwrap();
+        assert_eq!(read.mention_count_root, 0);
+
+        engine
+            .write_loaded(
+                Loaded::Channel {
+                    channel: Box::new(channel),
+                    member: Some(Box::new(unread)),
+                },
+                &mut Dirty::default(),
+            )
+            .unwrap();
+        let member = sidebar::channel_member(engine.store.conn(), "c1", "me")
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (member.mention_count_root, member.msg_count_root),
+            (0, 3),
+            "the read at 100 stands"
+        );
+    }
+
     #[tokio::test]
     async fn a_failed_outbox_write_cannot_hide_a_reconnected_socket() {
         use ConnectionState::{Connected, Reconnecting};
