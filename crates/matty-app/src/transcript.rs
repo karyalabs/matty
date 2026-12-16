@@ -933,11 +933,11 @@ pub(crate) fn when(
     } else if today.yesterday().ok() == Some(date) {
         "Yesterday".to_string()
     } else if date.year() == today.year() {
-        date.strftime("%A, %B %-d").to_string()
+        crate::clock::long_date(date, true, false)
     } else {
-        date.strftime("%B %-d, %Y").to_string()
+        crate::clock::long_date(date, false, true)
     };
-    let full = date.strftime("%A, %B %-d, %Y").to_string();
+    let full = crate::clock::long_date(date, true, true);
     (minutes, day.into(), full.into())
 }
 

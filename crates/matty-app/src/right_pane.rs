@@ -439,7 +439,7 @@ fn date_suggestions(prefix: &str, typed: &str, today: jiff::civil::Date) -> Vec<
                 Suggestion {
                     insert: format!("{prefix}{iso}").into(),
                     label: label.into(),
-                    detail: date.strftime("%B %-d").to_string().into(),
+                    detail: crate::clock::long_date(date, false, false).into(),
                     user_id: None,
                 }
             })
@@ -11670,7 +11670,7 @@ fn due_label(date: jiff::civil::Date, today: jiff::civil::Date) -> SharedString 
     } else if Some(date) == today.tomorrow().ok() {
         t!("pane-saved-due-tomorrow")
     } else {
-        date.strftime("%b %-d").to_string().into()
+        crate::clock::short_date(date).into()
     }
 }
 

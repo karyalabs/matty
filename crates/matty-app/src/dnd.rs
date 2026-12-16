@@ -87,7 +87,7 @@ fn end_day(end: i64, now: &Zoned, clock: ClockFormat) -> Option<(EndDay, String)
     } else if Some(end.date()) == today.tomorrow().ok() {
         EndDay::Tomorrow
     } else {
-        EndDay::Later(end.strftime("%A, %B %-d").to_string())
+        EndDay::Later(crate::clock::long_date(end.date(), true, false))
     };
     Some((day, time))
 }

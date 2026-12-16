@@ -171,6 +171,8 @@ pub struct Live {
     team_admins: HashMap<String, std::collections::HashSet<String>>,
     /// How people's names read (#156), from settings.
     names: crate::settings::NameFormat,
+    /// How dates read (#2042), as the transcript last wrote them.
+    date_style: crate::clock::DateStyle,
     /// Words that notify in one channel only (#1769), highlighted in that
     /// channel's messages and threads (#1770); from settings.
     channel_words: Vec<(String, Vec<String>)>,
@@ -1232,6 +1234,7 @@ impl Live {
                 guest_tags: true,
                 team_admins: HashMap::new(),
                 names: crate::settings::NameFormat::default(),
+                date_style: crate::clock::date_style(),
                 channel_words: Vec::new(),
                 offline: crate::offline(),
                 zone: crate::clock::zone(),
@@ -1918,8 +1921,8 @@ impl Live {
             .ok()
             .filter(|_| channel.create_at > 0)?
             .to_zoned(self.zone.clone())
-            .strftime("%B %-d, %Y")
-            .to_string();
+            .date();
+        let date = crate::clock::long_date(date, false, true);
         let creator = self
             .users
             .get(&channel.creator_id)
@@ -3027,13 +3030,31 @@ impl Live {
     }
 
     pub fn set_names(&mut self, names: crate::settings::NameFormat) -> Update {
-        let mut update = Update::default();
         if names == self.names {
-            return update;
+            return Update::default();
         }
         self.names = names;
+        self.rebuild_shown()
+    }
+
+    /// Writes every shown date again after the user picked another way
+    /// of writing them (#2042): posts keep their day lines as text.
+    pub fn set_date_style(&mut self, style: crate::clock::DateStyle) -> Update {
+        if style == self.date_style {
+            return Update::default();
+        }
+        self.date_style = style;
+        self.rebuild_shown()
+    }
+
+    /// Everything on screen built again, for a change in how names or
+    /// dates are written.
+    fn rebuild_shown(&mut self) -> Update {
         // A direct message's header takes the new format with its row.
-        update.categories = self.shown_categories();
+        let mut update = Update {
+            categories: self.shown_categories(),
+            ..Update::default()
+        };
         self.follow_open_name(&mut update);
         if self.posts.is_some() {
             update.channel = self.channel_update();

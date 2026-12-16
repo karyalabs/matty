@@ -755,6 +755,8 @@ pub struct Settings {
     pub log_level: LogLevel,
     pub load_remote_images: RemoteImages,
     pub clock: ClockFormat,
+    /// How dates read (#2042).
+    pub date_style: crate::clock::DateStyle,
     /// The day weeks start on (#1752).
     pub week_start: WeekStart,
     /// Enter sends by default; Ctrl+Enter for people who write in paragraphs.
@@ -1127,6 +1129,7 @@ impl Default for Settings {
             log_level: LogLevel::Info,
             load_remote_images: RemoteImages::Always,
             clock: ClockFormat::TwentyFourHour,
+            date_style: crate::clock::DateStyle::MonthFirst,
             week_start: WeekStart::System,
             send_on: SendKey::Enter,
             format_bar: false,
@@ -2031,6 +2034,7 @@ impl SettingsStore {
                 kept_places,
             }
         });
+        crate::clock::set_date_style(store.read(cx).settings.date_style);
         cx.set_global(GlobalSettings(store.clone()));
         store
     }
@@ -2078,6 +2082,7 @@ impl SettingsStore {
         }
         let at_once =
             next.account != self.settings.account || next.servers != self.settings.servers;
+        crate::clock::set_date_style(next.date_style);
         self.settings = next;
         let Some(path) = self.path.clone() else {
             return true;

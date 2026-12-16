@@ -610,6 +610,10 @@ impl MainWindow {
                     this.apply_update(update, window, cx);
                 }
                 if let Some(live) = this.live.as_mut() {
+                    let update = live.set_date_style(crate::clock::date_style());
+                    this.apply_update(update, window, cx);
+                }
+                if let Some(live) = this.live.as_mut() {
                     let update = live.set_channel_words(&words);
                     this.apply_update(update, window, cx);
                 }
