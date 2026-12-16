@@ -315,14 +315,14 @@ gpui-icons ──▶ gpuicn ──▶ matty ──▶ homebrew-matty
 karyalabs/.github: shared actions used by all of them
 ```
 
-GPUI itself comes from Karya Labs' fork `karyalabs/zed` by default: it
-publishes gpui-pre-compatible crates (same names and versions, additive
-patches) on `crates/gpui-pre-<version>`, and each workspace swaps them in with
-`[patch.crates-io]`. A gpui-pre pin bump therefore also means rebasing the
-fork's patches onto the new snapshot's `zed-rev` (branch
-`gpui-pre/<version>`) and regenerating the crates with
-`karya/publish.sh <version>` on karyalabs/zed, before the consumers move their
-patch branch. Matty's steps are in `docs/PINS.md`; the plan of record is the
+GPUI is the official release from zed-industries/gpui (crates.io `gpui`,
+`gpui_platform` and friends, which GPUI Kit 1.0 builds on). Matty takes the
+crates our patches touch from Karya Labs' fork `karyalabs/zed`, branch
+`gpui/<version>`: upstream's `v<version>` tag plus additive patches, an
+ordinary GPUI workspace with the official names and versions, swapped in
+with `[patch.crates-io]`. A GPUI pin bump therefore also means starting
+`gpui/<new version>` at the new tag and cherry-picking the patches onto it,
+before the consumers move their patch branch. Matty's steps are in `docs/PINS.md`; the plan of record is the
 fork's `karya/README.md` and gpui-av `docs/spec.md` section 4.3.
 
 Today each link is crossed by hand: a gpuicn release needs a hand-made
