@@ -628,6 +628,97 @@ fn numbered_mark(line: &str) -> Option<usize> {
     (digits > 0 && (rest.starts_with(". ") || rest.starts_with(") "))).then_some(digits + 2)
 }
 
+/// The numbered list around `caret` counted up again (#2024): each level,
+/// by indentation, from its first item's number, so a list that starts at
+/// 3 still does. Returns the list's span in `value`, its new text, and the
+/// caret, or `None` when the caret's line isn't a numbered item, inside
+/// code, or when the numbers are already in step.
+pub(crate) fn renumber_list(value: &str, caret: usize) -> Option<(Range<usize>, String, usize)> {
+    if in_code(value, caret) {
+        return None;
+    }
+    let mut start = 0;
+    let lines: Vec<(usize, &str)> = value
+        .split('\n')
+        .map(|line| {
+            let row = (start, line);
+            start += line.len() + 1;
+            row
+        })
+        .collect();
+    let here = lines.iter().rposition(|(start, _)| *start <= caret)?;
+    numbered_mark(lines[here].1.trim_start())?;
+    // Items, nested items and indented continuation lines, up to a blank line.
+    let in_list = |line: &str| {
+        let item = line.trim_start();
+        !item.is_empty()
+            && (numbered_mark(item).is_some()
+                || line.starts_with([' ', '\t'])
+                || ["- ", "* ", "+ "].iter().any(|mark| item.starts_with(mark)))
+    };
+    let first = lines[..here]
+        .iter()
+        .rposition(|(_, line)| !in_list(line))
+        .map_or(0, |index| index + 1);
+    let last = lines[here..]
+        .iter()
+        .position(|(_, line)| !in_list(line))
+        .map_or(lines.len(), |index| here + index)
+        - 1;
+    let span = lines[first].0..lines[last].0 + lines[last].1.len();
+    // (indent, next number) for each open level, outermost first.
+    let mut levels: Vec<(usize, u64)> = Vec::new();
+    let mut text = String::new();
+    let mut new_caret = caret;
+    for (index, (line_start, line)) in lines[first..=last].iter().enumerate() {
+        if index > 0 {
+            text.push('\n');
+        }
+        let item = line.trim_start();
+        let indent = line.len() - item.len();
+        let is_item = numbered_mark(item).is_some()
+            || ["- ", "* ", "+ "].iter().any(|mark| item.starts_with(mark));
+        if is_item {
+            while levels.last().is_some_and(|(open, _)| *open > indent) {
+                levels.pop();
+            }
+        }
+        let Some(mark) = numbered_mark(item) else {
+            // A bullet at a numbered level ends that numbered list there.
+            if is_item && levels.last().is_some_and(|(open, _)| *open == indent) {
+                levels.pop();
+            }
+            text.push_str(line);
+            continue;
+        };
+        let digits = mark - 2;
+        let number = match levels.last_mut() {
+            Some((open, next)) if *open == indent => {
+                let number = *next;
+                *next += 1;
+                number
+            }
+            _ => {
+                let number = item[..digits].parse::<u64>().ok()?;
+                levels.push((indent, number + 1));
+                number
+            }
+        };
+        let renumbered = format!("{}{number}{}", &line[..indent], &item[digits..]);
+        if caret > line_start + indent {
+            let shift = renumbered.len() as isize - line.len() as isize;
+            if caret > line_start + line.len() || caret >= line_start + indent + digits {
+                new_caret = new_caret.saturating_add_signed(shift);
+            }
+        }
+        text.push_str(&renumbered);
+    }
+    if text == value[span.clone()] {
+        return None;
+    }
+    Some((span, text, new_caret))
+}
+
 /// `line` without a bullet, number or checkbox it starts with.
 fn strip_list_mark(line: &str) -> &str {
     let line = [
@@ -1460,6 +1551,24 @@ fn grow_composer_table(
     }
 }
 
+/// Counts the numbered list around the composer's caret up again (#2024);
+/// see [`renumber_list`].
+fn renumber_composer_list(
+    composer: &mut ComposerState,
+    window: &mut Window,
+    cx: &mut Context<ComposerState>,
+) {
+    let value = composer.value(cx);
+    let at = composer.selection(cx).end;
+    if let Some((range, text, caret)) = renumber_list(&value, at) {
+        composer.input().update(cx, |input, cx| {
+            input.set_selected_range(range, cx);
+            input.replace(text, window, cx);
+            input.set_selected_range(caret..caret, cx);
+        });
+    }
+}
+
 fn add_table_row(
     composer: &mut ComposerState,
     window: &mut Window,
@@ -2128,6 +2237,11 @@ pub(crate) fn format_row(
         let composer = composer.read(cx);
         tidy_table(&composer.value(cx), composer.selection(cx).end).is_some()
     };
+    // In a numbered list whose numbers are out of step.
+    let unnumbered = {
+        let composer = composer.read(cx);
+        renumber_list(&composer.value(cx), composer.selection(cx).end).is_some()
+    };
     let theme = UiTheme::read(cx).clone();
     let inline = |before: &'static str, after: &'static str| {
         move |composer: &mut ComposerState, window: &mut Window, cx: &mut Context<_>| {
@@ -2223,6 +2337,17 @@ pub(crate) fn format_row(
                 lines(LineFormat::Numbers),
                 &theme,
             ))
+            .when(unnumbered, |row| {
+                row.child(format_button(
+                    "composer.format.renumber",
+                    t!("format-renumber"),
+                    "",
+                    LucideIcon::ListRestart,
+                    composer,
+                    renumber_composer_list,
+                    &theme,
+                ))
+            })
             .child(format_button(
                 "composer.format.table",
                 if in_table {
@@ -2494,6 +2619,33 @@ mod tests {
         let on_name = shrunk.find("Name").unwrap();
         assert!(shrink_table(&shrunk, on_name, true).is_none());
         assert!(shrink_table("no table here", 3, true).is_none());
+    }
+
+    #[test]
+    fn a_numbered_list_counts_up_again_by_level_from_its_first_number() {
+        let apply = |value: &str, caret: usize| {
+            let (range, text, caret) = renumber_list(value, caret).unwrap();
+            let done = format!("{}{}{}", &value[..range.start], text, &value[range.end..]);
+            (done, caret)
+        };
+        let value = "Steps:\n1. pack\n2. drive\n2. park\n  1. left lot\n  5. right lot\n    more words\n5. walk\n\n1. after";
+        let at = value.find("park").unwrap();
+        let (done, caret) = apply(value, at);
+        assert_eq!(
+            done,
+            "Steps:\n1. pack\n2. drive\n3. park\n  1. left lot\n  2. right lot\n    more words\n4. walk\n\n1. after"
+        );
+        assert_eq!(caret, done.find("park").unwrap());
+        // A list that starts at 3 keeps doing so; one past 9 moves the caret.
+        let value = "3) a\n3) b\n3) c\n3) d\n3) e\n3) f\n3) g\n3) h";
+        let at = value.rfind('h').unwrap();
+        let (done, caret) = apply(value, at);
+        assert_eq!(done, "3) a\n4) b\n5) c\n6) d\n7) e\n8) f\n9) g\n10) h");
+        assert_eq!(caret, done.rfind('h').unwrap());
+        // In step already, not a numbered line, or in code: nothing to do.
+        assert_eq!(renumber_list("1. a\n2. b", 3), None);
+        assert_eq!(renumber_list("- a\n- a", 3), None);
+        assert_eq!(renumber_list("```\n1. a\n1. b\n```", 6), None);
     }
 
     #[test]

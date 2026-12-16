@@ -13,6 +13,7 @@ format-case-sentence = Sentence case
 format-quote = Quote
 format-bullets = Bulleted list
 format-numbers = Numbered list
+format-renumber = Renumber list
 format-tasks = Checklist
 format-date = Insert a date
 format-table = Table
