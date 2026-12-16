@@ -469,7 +469,7 @@ pub struct MainWindow {
     _live_task: Option<gpui_kit::Task<()>>,
     /// Reads the computer's idle time and tells the servers, for their
     /// automatic Away.
-    _idle_task: gpui_kit::Task<()>,
+    _idle_task: Option<gpui_kit::Task<()>>,
     /// What the servers heard of the user being at the computer, from the
     /// idle time and from input in Matty.
     presence: std::rc::Rc<std::cell::RefCell<crate::idle::Presence>>,
@@ -2423,7 +2423,9 @@ impl MainWindow {
             history_at: 0,
             live: None,
             _live_task: None,
-            _idle_task: Self::watch_idle(presence.clone(), cx),
+            // Advancing the test clock must not start a real D-Bus query.
+            _idle_task: (!cx.has_global::<crate::test_support::TestWindow>())
+                .then(|| Self::watch_idle(presence.clone(), cx)),
             presence: presence.clone(),
             _keys_seen: cx
                 .intercept_keystrokes(move |_, _, cx| Self::input_seen(&weak_self, &presence, cx)),
