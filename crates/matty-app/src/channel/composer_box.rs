@@ -22,7 +22,7 @@ use gpui_kit::{
 };
 
 use crate::settings::SettingsStore;
-use crate::style::{self, TypeStyleExt as _, metrics, scaled};
+use crate::style::{self, metrics, scaled};
 use crate::t;
 use crate::ui::button::{ButtonSize, ButtonVariant, style_button};
 use crate::ui::composer::{Composer, ComposerState};
@@ -225,7 +225,7 @@ fn line_width(text: &str, theme: &UiTheme, window: &Window) -> Pixels {
         underline: None,
         strikethrough: None,
     };
-    let size = theme.text(style::BODY.size);
+    let size = theme.text_style(theme.typography.sm).size;
     window
         .text_system()
         .shape_line(SharedString::from(text.to_string()), size, &[run], None)
@@ -318,7 +318,7 @@ impl RenderOnce for ComposerBox {
         // the bar's buttons, in the web app's proportions.
         let breath = theme.space(1.5);
         let lead = theme.space(1.);
-        let line = theme.text(style::BODY.line);
+        let line = theme.text_style(theme.typography.sm).line_height;
         // The room under the buttons: in both layouts, so Aa only adds or
         // takes away the bar's row. Sharing the row with the text, that is
         // what centers its line on them, with as much room under the line
@@ -329,7 +329,6 @@ impl RenderOnce for ComposerBox {
         let bar = lead + tool + lift - breath;
 
         let editor = Composer::new(&self.composer)
-            .type_style(style::BODY, &theme)
             .max_height(self.cap)
             .border_0()
             .rounded(theme.radius.lg);
