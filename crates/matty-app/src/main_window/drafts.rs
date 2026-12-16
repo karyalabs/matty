@@ -700,15 +700,25 @@ mod tests {
     ) {
         use crate::composer_draft::SAVE_PAUSE;
         use gpui_kit::Focusable as _;
-        crate::preview::set("1".into());
         cx.update(crate::test_support::init);
         let (main, cx) = cx.add_window_view(MainWindow::new);
         cx.run_until_parked();
+        // The fixture's channel goes straight into the view, past sign-in:
+        // preview mode is process-wide and would change what other tests in
+        // this binary see.
         let channel = cx.update(|_, cx| main.read(cx).channel.clone());
-        let key = cx
-            .update(|_, cx| channel.read(cx).model().map(|model| model.id.clone()))
-            .map(DraftKey::channel)
-            .unwrap();
+        cx.update(|window, cx| {
+            main.update(cx, |main, cx| {
+                main.login = None;
+                main.selected_channel = Some("general".into());
+                cx.notify();
+            });
+            channel.update(cx, |view, cx| {
+                view.set_model(crate::preview::channel("general"), window, cx)
+            });
+            window.draw(cx).clear(cx);
+        });
+        let key = DraftKey::channel("general");
         let composer = cx.update(|_, cx| channel.read(cx).composer_for_tests().clone());
         cx.update(|window, cx| {
             composer.update(cx, |composer, cx| composer.set_value("", window, cx));
