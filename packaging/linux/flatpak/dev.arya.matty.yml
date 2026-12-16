@@ -27,7 +27,8 @@ finish-args:
   - --talk-name=org.kde.StatusNotifierWatcher
   # Saved sign-ins, through the Secret portal or the Secret Service.
   - --talk-name=org.freedesktop.secrets
-  # The idle time for the automatic Away, from GNOME or KDE Plasma.
+  # The idle time for the automatic Away under Wayland, from GNOME or KDE
+  # Plasma; under X11 it comes from the X server, through the X11 socket.
   # Each grant lets Matty talk to that bus name at all: Mutter's IdleMonitor
   # also offers idle watches (AddIdleWatch, AddUserActiveWatch), and
   # ScreenSaver also offers Inhibit and Lock-related methods. Matty only calls
