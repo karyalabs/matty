@@ -2318,6 +2318,9 @@ pub(crate) struct Engine {
     /// Muted channels whose unread posts were fetched to explain their
     /// mentions, by read time and count (see [`muted::to_fetch`]).
     muted_tried: std::collections::HashSet<(String, i64, i64)>,
+    /// Those posts, by channel, for counting only: they stay out of the
+    /// store (see [`muted`]).
+    muted_posts: std::collections::HashMap<String, Vec<matty_api::models::Post>>,
     /// What the server said about each link asked for while composing.
     link_previews: std::collections::HashMap<String, Option<Arc<matty_api::models::OpenGraph>>>,
     /// Where GIPHY's API is: `MATTY_GIPHY_API` for a local stand-in.
@@ -2363,6 +2366,7 @@ impl Engine {
             media: None,
             fetching: BTreeSet::new(),
             muted_tried: std::collections::HashSet::new(),
+            muted_posts: std::collections::HashMap::new(),
             link_previews: std::collections::HashMap::new(),
             giphy_api: giphy_api(),
             history: std::collections::HashMap::new(),
@@ -4786,6 +4790,14 @@ impl Engine {
             return Ok(());
         }
         let mut fetches = Vec::new();
+        // A fetched muted post that changed is the store's to tell now.
+        for event in &events {
+            if let WsEvent::PostEdited(post) | WsEvent::PostDeleted(post) = event {
+                for posts in self.muted_posts.values_mut() {
+                    posts.retain(|fetched| fetched.id != post.id);
+                }
+            }
+        }
         let tx = self.store.write()?;
         for event in events {
             events::apply(&tx, event, self.me.as_deref(), dirty, &mut fetches)?;
@@ -5883,12 +5895,9 @@ impl Engine {
                 channel_id,
                 posts: list,
             } => {
-                let tx = self.store.write()?;
-                let fresh: Vec<_> = list.posts.into_values().collect();
-                posts::insert_posts(&tx, &fresh)?;
-                events::touch_channel(&tx, &channel_id, dirty)?;
-                tx.commit()?;
-                dirty.channels.insert(channel_id);
+                events::touch_channel(self.store.conn(), &channel_id, dirty)?;
+                self.muted_posts
+                    .insert(channel_id, list.posts.into_values().collect());
             }
             Loaded::Reset {
                 channel_id,
@@ -6206,7 +6215,11 @@ impl Engine {
             let split = if teams.is_empty() && !unreads {
                 muted::Split::default()
             } else {
-                split_muted(conn, user_id, mode)
+                let split = split_muted(conn, user_id, mode, &self.muted_posts);
+                // A channel read since needs its fetched posts no longer.
+                self.muted_posts
+                    .retain(|channel_id, _| split.channels.contains(channel_id));
+                split
             };
             // Offline, the fetch waits for a session to ask in.
             if self.session.is_some() {
@@ -6927,7 +6940,12 @@ fn react_locally(
 
 /// The channel-wide mentions in the user's muted channels; none when the
 /// user or the store cannot say.
-fn split_muted(conn: &Db, user_id: &str, mode: UnreadMode) -> muted::Split {
+fn split_muted(
+    conn: &Db,
+    user_id: &str,
+    mode: UnreadMode,
+    fetched: &std::collections::HashMap<String, Vec<matty_api::models::Post>>,
+) -> muted::Split {
     let me = match sidebar::users(conn, &[user_id.to_owned()]) {
         Ok(mut users) if !users.is_empty() => users.swap_remove(0),
         Ok(_) => return muted::Split::default(),
@@ -6936,7 +6954,7 @@ fn split_muted(conn: &Db, user_id: &str, mode: UnreadMode) -> muted::Split {
             return muted::Split::default();
         }
     };
-    muted::split(conn, &me, mode).unwrap_or_else(|error| {
+    muted::split(conn, &me, mode, fetched).unwrap_or_else(|error| {
         tracing::error!(%error, "could not read muted channels' mentions");
         muted::Split::default()
     })
@@ -7464,6 +7482,114 @@ mod tests {
     /// `multiple_channels_viewed` and brings the mention back. Failing: the
     /// older membership wins, and the dock shows (1) until the channel
     /// next changes.
+    /// A muted channel's unread posts, fetched to count its mentions, can
+    /// come back after the WebSocket edited or deleted one of them. They
+    /// are only counted from: the store keeps the edit and the delete, and
+    /// the channel's sync cursor stays where the transcript left it.
+    #[tokio::test]
+    async fn a_late_muted_fetch_cannot_restore_an_edited_or_deleted_post() {
+        use matty_api::models::{Channel, ChannelMember, Post, PostList, User};
+
+        let mut engine = Engine::new(Store::open_in_memory().unwrap());
+        engine.me = Some("me".into());
+        let conn = engine.store.conn();
+        posts::set_cursor(conn, ME_KEY, "me").unwrap();
+        let me = User {
+            id: "me".into(),
+            username: "arya".into(),
+            notify_props: std::collections::HashMap::from([(
+                "channel".to_owned(),
+                "true".to_owned(),
+            )]),
+            ..User::default()
+        };
+        sidebar::upsert_users(conn, &[me]).unwrap();
+        let channel = Channel {
+            id: "c1".into(),
+            team_id: "t1".into(),
+            kind: "O".into(),
+            total_msg_count: 4,
+            total_msg_count_root: 4,
+            ..Channel::default()
+        };
+        sidebar::upsert_channels(conn, std::slice::from_ref(&channel)).unwrap();
+        let muted = ChannelMember {
+            channel_id: "c1".into(),
+            user_id: "me".into(),
+            last_viewed_at: 50,
+            msg_count: 2,
+            msg_count_root: 2,
+            mention_count: 2,
+            mention_count_root: 2,
+            notify_props: std::collections::HashMap::from([
+                ("mark_unread".to_owned(), "mention".to_owned()),
+                ("ignore_channel_mentions".to_owned(), "off".to_owned()),
+            ]),
+            ..ChannelMember::default()
+        };
+        sidebar::upsert_channel_members(conn, std::slice::from_ref(&muted)).unwrap();
+        let post = |id: &str, message: &str| Post {
+            id: id.into(),
+            channel_id: "c1".into(),
+            user_id: "u2".into(),
+            create_at: 100,
+            update_at: 100,
+            message: message.into(),
+            ..Post::default()
+        };
+        posts::insert_posts(conn, &[post("deleted", "@here gone soon")]).unwrap();
+
+        // While the fetch is out, one post is edited and another deleted.
+        let mut edited = post("edited", "fixed, no mention");
+        edited.edit_at = 120;
+        edited.update_at = 120;
+        let mut deleted = post("deleted", "");
+        deleted.delete_at = 130;
+        let events = [
+            WsEvent::PostEdited(Box::new(edited)),
+            WsEvent::PostDeleted(Box::new(deleted)),
+        ];
+        engine
+            .apply(
+                events
+                    .into_iter()
+                    .map(|event| Message::Command(Command::Event(Box::new(event)))),
+                &mut Dirty::default(),
+            )
+            .unwrap();
+        let cursor = posts::cursor(engine.store.conn(), &posts::channel_since_key("c1")).unwrap();
+
+        // Then the fetch answers, from before both.
+        let stale = [
+            post("edited", "@here old text"),
+            post("deleted", "@here gone soon"),
+        ];
+        engine
+            .write_loaded(
+                Loaded::UnreadPosts {
+                    channel_id: "c1".into(),
+                    posts: PostList {
+                        order: stale.iter().map(|p| p.id.clone()).collect(),
+                        posts: stale.into_iter().map(|p| (p.id.clone(), p)).collect(),
+                        ..PostList::default()
+                    },
+                },
+                &mut Dirty::default(),
+            )
+            .unwrap();
+        let conn = engine.store.conn();
+        let stored = |id: &str| posts::post(conn, id).unwrap().unwrap();
+        assert_eq!(stored("edited").message, "fixed, no mention");
+        assert_ne!(stored("deleted").delete_at, 0, "still deleted");
+        assert_eq!(
+            posts::cursor(conn, &posts::channel_since_key("c1")).unwrap(),
+            cursor
+        );
+        // Counting goes by the store's copies: neither still says @here.
+        let split = split_muted(conn, "me", UnreadMode::AllPosts, &engine.muted_posts);
+        assert_eq!(split.wide_in("c1"), 0);
+    }
+
     #[tokio::test]
     async fn an_older_membership_cannot_undo_a_read_made_elsewhere() {
         use matty_api::models::{Channel, ChannelMember};

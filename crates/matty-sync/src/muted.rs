@@ -9,11 +9,13 @@
 //! Only what is surely channel-wide is set apart: a mention the cached posts
 //! cannot explain (a post not cached yet, a group mention, a direct
 //! message) keeps counting, and the unread posts are fetched once so the
-//! next count can explain it.
+//! next count can explain it. Fetched posts are only read here: they never
+//! reach the transcript's store, where a late answer could bring back the
+//! text of a post edited or deleted since.
 
 use std::collections::{HashMap, HashSet};
 
-use matty_api::models::User;
+use matty_api::models::{Post, User};
 use matty_notify::MentionKeys;
 use matty_store::sidebar::{self, MutedMentions, UnreadMode};
 use matty_store::{StoreError, posts};
@@ -32,6 +34,8 @@ pub(crate) struct Split {
     /// Muted channels whose mentions the cached posts do not all explain,
     /// with their read time and count: their unread posts are worth a fetch.
     pub(crate) unexplained: Vec<(String, i64, i64)>,
+    /// Every muted channel with unread mentions.
+    pub(crate) channels: HashSet<String>,
 }
 
 impl Split {
@@ -50,19 +54,38 @@ impl Split {
     }
 }
 
-/// Splits the mentions in every muted channel of `me`'s.
-pub(crate) fn split(conn: &Connection, me: &User, mode: UnreadMode) -> Result<Split, StoreError> {
+/// Splits the mentions in every muted channel of `me`'s, reading the
+/// cached posts and, for those the cache lacks, the ones `fetched`.
+pub(crate) fn split(
+    conn: &Connection,
+    me: &User,
+    mode: UnreadMode,
+    fetched: &HashMap<String, Vec<Post>>,
+) -> Result<Split, StoreError> {
     let keys = MentionKeys::from_props(&me.username, &me.first_name, &me.notify_props);
+    let roots_only = mode == UnreadMode::CollapsedThreads;
     let mut split = Split::default();
     for channel in sidebar::muted_mentions(conn, &me.id, mode)? {
-        let messages = posts::unread_messages(
+        let mut messages = posts::unread_messages(
             conn,
             &channel.channel_id,
             &me.id,
             channel.last_viewed_at,
-            mode == UnreadMode::CollapsedThreads,
+            roots_only,
             UNREAD_POSTS,
         )?;
+        // The store's copy, edited or deleted, wins over a fetched one.
+        for post in fetched.get(&channel.channel_id).into_iter().flatten() {
+            if post.create_at > channel.last_viewed_at
+                && post.user_id != me.id
+                && post.delete_at == 0
+                && (!roots_only || post.root_id.is_empty())
+                && posts::post(conn, &post.id)?.is_none()
+            {
+                messages.push(post.message.clone());
+            }
+        }
+        split.channels.insert(channel.channel_id.clone());
         let (wide, explained) = classify(&keys, &channel, &messages);
         if wide > 0 {
             split
