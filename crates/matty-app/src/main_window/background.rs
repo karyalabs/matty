@@ -398,6 +398,7 @@ impl MainWindow {
             }
             Heard::Ended => {
                 self.watches.stop(data_key);
+                self.refresh_about(cx);
                 // The shown server's own sync asks to sign in again; another
                 // asks when the user switches to it.
                 if !self.is_shown(data_key, cx) {

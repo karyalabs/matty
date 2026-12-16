@@ -273,6 +273,21 @@ impl AboutView {
         &self.handle
     }
 
+    /// The servers the dialog lists.
+    pub fn servers(&self) -> &[ServerAbout] {
+        &self.servers
+    }
+
+    /// Lists `servers` from now on: a server whose session ends leaves an
+    /// open dialog at once, so Copy details never copies it.
+    pub fn set_servers(&mut self, servers: Vec<ServerAbout>, cx: &mut Context<Self>) {
+        if self.servers != servers {
+            self.servers = servers;
+            self.copied = false;
+            cx.notify();
+        }
+    }
+
     /// Opens on `app` and the signed-in `servers`, in rail order.
     pub fn open(
         &mut self,

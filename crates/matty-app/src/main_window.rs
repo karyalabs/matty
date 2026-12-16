@@ -609,6 +609,8 @@ impl MainWindow {
                 crate::apply_theme(window, cx);
                 this.send_cache_limit(cx);
                 this.refresh_servers(cx);
+                // A server signed out of leaves an open About Matty.
+                this.refresh_about(cx);
                 this.update_badge(cx);
                 this.notifier
                     .set_sound_style(store.read(cx).get().sound_style());
@@ -4270,6 +4272,20 @@ impl MainWindow {
         )
     }
 
+    /// Forgets what the shown server said about itself, its session over
+    /// or another server shown, and takes it out of an open About Matty.
+    fn forget_server_about(&mut self, cx: &mut Context<Self>) {
+        crate::about::forget_server(cx);
+        self.refresh_about(cx);
+    }
+
+    /// An open About Matty lists the servers signed in now.
+    fn refresh_about(&mut self, cx: &mut Context<Self>) {
+        let servers = self.about_servers(cx);
+        self.about
+            .update(cx, |about, cx| about.set_servers(servers, cx));
+    }
+
     /// The palette's Matty commands: the signed-in account's, then About
     /// Matty, which the server menu and Help offer too, signed in or not.
     fn app_commands(
@@ -5547,7 +5563,7 @@ impl MainWindow {
             cx.refresh_windows();
         }
         if update.signed_out {
-            crate::about::forget_server(cx);
+            self.forget_server_about(cx);
             cx.set_global(crate::avatars::Avatars::default());
             cx.set_global(crate::remote_images::RemoteImages::default());
             cx.set_global(crate::composer_draft::DraftBook::default());
@@ -5574,6 +5590,9 @@ impl MainWindow {
         // The account's Mattermost theme, for the team on screen (#214).
         self.sync_server_theme(update.account_preferences.as_deref(), window, cx);
         if update.expired {
+            // Also under a sign-in card, as Add server's, which leaves the
+            // expired server shown behind it until it is cancelled.
+            self.forget_server_about(cx);
             if self.login.is_none() {
                 self.session_expired(window, cx);
             } else {
@@ -8598,7 +8617,7 @@ impl MainWindow {
         self.recent_notified.clear();
         self.unanswered.clear();
         self.mention_timer = None;
-        crate::about::forget_server(cx);
+        self.forget_server_about(cx);
         let account = self.settings.read(cx).get().account.clone();
         if let Some(account) = &account
             && !crate::preview::enabled()
@@ -8668,7 +8687,7 @@ impl MainWindow {
             crate::secrets::delete(&account);
         }
         self.live = None;
-        crate::about::forget_server(cx);
+        self.forget_server_about(cx);
         cx.set_global(MuteExpiries::default());
         cx.set_global(crate::dnd_allow::DndAllowed::default());
         self.paused = crate::paused_summary::Tally::default();
@@ -12532,6 +12551,56 @@ fn week_range(today: jiff::civil::Date, first_day: u8, weeks_back: i64) -> Optio
 
 #[cfg(test)]
 mod tests {
+    /// matty#2005: the shown server's session expires while Add server's
+    /// sign-in card is up, which holds the sign-in prompt back until the
+    /// card is cancelled. Its details still leave About Matty, and an open
+    /// dialog drops them at once, so Copy details cannot copy them.
+    #[gpui_kit::test]
+    fn an_expired_server_leaves_about_while_add_server_is_up(cx: &mut gpui_kit::TestAppContext) {
+        use crate::about::{AppAbout, ServerAbout};
+        cx.update(crate::test_support::init);
+        let alpha = ServerAbout {
+            site: "Alpha".into(),
+            server: "https://alpha.example.com".into(),
+            version: "10.11.4".into(),
+            licensed_to: Some("Alpha Inc.".into()),
+            ..ServerAbout::default()
+        };
+        let window = cx.add_window(super::MainWindow::new);
+        window
+            .update(cx, |main, window, cx| {
+                // Add server's card, over the server shown.
+                main.login = None;
+                main.add_server(None, window, cx);
+                assert!(main.login.as_ref().unwrap().read(cx).model().adding);
+                cx.set_global(alpha.clone());
+                main.about.update(cx, |about, cx| {
+                    about.open(AppAbout::default(), vec![alpha.clone()], window, cx)
+                });
+
+                main.apply_update(
+                    crate::live::Update {
+                        expired: true,
+                        ..Default::default()
+                    },
+                    window,
+                    cx,
+                );
+                assert!(!cx.has_global::<ServerAbout>(), "the expired details stay");
+                assert!(
+                    main.about.read(cx).servers().is_empty(),
+                    "the open dialog keeps the expired server"
+                );
+
+                // Cancelling the card asks to sign in to the expired server
+                // again (#2048); About still lists no server.
+                main.cancel_add_server(window, cx);
+                assert!(!main.login.as_ref().unwrap().read(cx).model().adding);
+                assert!(main.about_servers(cx).is_empty());
+            })
+            .unwrap();
+    }
+
     #[test]
     fn weeks_start_where_preferences_say() {
         // A Wednesday.
