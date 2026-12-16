@@ -168,7 +168,7 @@ pub(crate) fn short_ago(millis: i64, now: &jiff::Zoned) -> Option<SharedString> 
     Some(if days < 7 {
         then.strftime("%a").to_string().into()
     } else if then.year() == now.year() {
-        then.strftime("%b %-d").to_string().into()
+        crate::clock::short_date(then.date()).into()
     } else {
         then.strftime("%b %Y").to_string().into()
     })

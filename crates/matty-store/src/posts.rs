@@ -187,9 +187,14 @@ pub fn replace_pending(conn: &Connection, pending_post_id: &str, post: &Post) ->
     insert_posts(conn, &[post])
 }
 
-/// Marks a deleted root's cached replies deleted too, as the server deletes
-/// them with it.
+/// Marks a deleted root's cached replies and its thread deleted too, as the
+/// server deletes them with it: the thread leaves the Threads list and its
+/// unread counts.
 pub fn mark_replies_deleted(conn: &Connection, root_id: &str, delete_at: i64) -> Result<()> {
+    conn.execute(
+        "UPDATE threads SET delete_at = ?2 WHERE id = ?1 AND delete_at = 0",
+        params![root_id, delete_at.max(1)],
+    )?;
     conn.execute(
         "DELETE FROM reactions WHERE post_id IN
          (SELECT id FROM posts WHERE root_id = ?1 AND delete_at = 0)",

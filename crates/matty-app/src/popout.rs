@@ -2218,8 +2218,24 @@ impl PopOutView {
                 files,
                 unfurl,
                 remind,
+                to_channel,
             } => {
                 let channel_id = live.thread_channel().unwrap_or_else(|| channel.to_string());
+                // "Reply and send to the channel" (#2029): the copy first,
+                // without the files, which stay in the thread.
+                if to_channel.is_some() && !text.trim().is_empty() {
+                    live.send(matty_sync::Command::SendPost {
+                        pending_post_id: String::new(),
+                        channel_id: channel_id.clone(),
+                        root_id: String::new(),
+                        message: text.to_string(),
+                        file_ids: Vec::new(),
+                        local_files: Vec::new(),
+                        props: crate::embeds::send_props(*unfurl),
+                        kind: String::new(),
+                        priority: None,
+                    });
+                }
                 let (file_ids, local_files) = live.take_files(files);
                 let pending = match (remind, live.me_user()) {
                     (Some(due), Some(me)) => {

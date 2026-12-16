@@ -122,28 +122,6 @@ fn own_place(item: &ListedPost, cx: &App) -> String {
     place.replacen(item.plain_name.as_ref(), own.as_ref(), 1)
 }
 
-/// A thread shows who replied once it has this many loaded replies
-/// (#1849), and names this many of them at most.
-const PEOPLE_ROW_REPLIES: usize = 4;
-const PEOPLE_ROW_MAX: usize = 6;
-
-/// Who wrote `replies`, by user id and name, with how many each: the
-/// most first, ties in the order they first replied (#1849).
-fn repliers(replies: &[Post]) -> Vec<(SharedString, SharedString, usize)> {
-    let mut people: Vec<(SharedString, SharedString, usize)> = Vec::new();
-    for reply in replies {
-        if reply.author_id.is_empty() {
-            continue;
-        }
-        match people.iter_mut().find(|(id, _, _)| *id == reply.author_id) {
-            Some((_, _, count)) => *count += 1,
-            None => people.push((reply.author_id.clone(), reply.author.clone(), 1)),
-        }
-    }
-    people.sort_by_key(|(_, _, count)| std::cmp::Reverse(*count));
-    people
-}
-
 /// A post listed outside its channel: saved, pinned or a mention.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ListedPost {
@@ -461,7 +439,7 @@ fn date_suggestions(prefix: &str, typed: &str, today: jiff::civil::Date) -> Vec<
                 Suggestion {
                     insert: format!("{prefix}{iso}").into(),
                     label: label.into(),
-                    detail: date.strftime("%B %-d").to_string().into(),
+                    detail: crate::clock::long_date(date, false, false).into(),
                     user_id: None,
                 }
             })
@@ -507,6 +485,20 @@ pub(crate) fn by_bot(post: &crate::channel::Post) -> bool {
 }
 
 impl SearchWith {
+    /// A new search's filters: none, but for the ones the user keeps on
+    /// (#2045). With files, links and the order belong to one search.
+    fn remembered(cx: &App) -> Self {
+        let (no_bots, per_thread) = SettingsStore::try_global(cx).map_or((false, false), |store| {
+            let settings = store.read(cx).get();
+            (settings.search_no_bots, settings.search_per_thread)
+        });
+        Self {
+            no_bots,
+            per_thread,
+            ..Self::default()
+        }
+    }
+
     fn keeps(self, post: &crate::channel::Post) -> bool {
         (!self.no_bots || !by_bot(post))
             && (!self.files || !post.files.is_empty())
@@ -831,6 +823,8 @@ pub enum RightPaneEvent {
         unfurl: bool,
         /// Remind the user at this time (ms) if no one replies (#1603).
         remind: Option<i64>,
+        /// Also post the text in the thread's channel, named so (#2029).
+        to_channel: Option<SharedString>,
     },
     /// The user scheduled the reply composer's text and these uploads for
     /// `at` (ms since the epoch) under `root` in `channel` (#220); the
@@ -1251,6 +1245,10 @@ pub struct RightPaneView {
     /// composer: set for the next reply, kept through its checks.
     remind_next: Option<i64>,
     remind_send: Option<i64>,
+    /// "Reply and send to the channel" (#2029): set for the next reply, and
+    /// what it carries to the channel.
+    to_channel_next: bool,
+    to_channel_send: bool,
     /// Whether the reply's preview shows above its composer (#906).
     previewing: bool,
     more_tools: bool,
@@ -2359,6 +2357,8 @@ impl RightPaneView {
             draft_len: 0,
             remind_next: None,
             remind_send: None,
+            to_channel_next: false,
+            to_channel_send: false,
             previewing: false,
             more_tools: false,
             draft: Default::default(),
@@ -2392,13 +2392,13 @@ impl RightPaneView {
             hints: SearchHints::default(),
             search_files_tab: false,
             search_channel: None,
-            search_with: SearchWith::default(),
+            search_with: SearchWith::remembered(cx),
             filters_open: false,
             file_kind,
             file_author: None,
             mention_date,
             mention_type,
-            mention_no_bots: false,
+            mention_no_bots: SearchWith::remembered(cx).no_bots,
             unreads_mentions: false,
             suggestions: Vec::new(),
             suggestion_at: None,
@@ -2766,6 +2766,7 @@ impl RightPaneView {
 
     fn reply(&mut self, text: SharedString, window: &mut Window, cx: &mut Context<Self>) {
         self.remind_send = self.remind_next.take();
+        self.to_channel_send = std::mem::take(&mut self.to_channel_next);
         crate::composer_history::record(&text, cx);
         self.sent.reset();
         if self.run_slash(&text, window, cx) {
@@ -2959,6 +2960,7 @@ impl RightPaneView {
             return;
         };
         let root = thread.root.id.clone();
+        let thread_channel_name = Some(thread.channel_name.clone());
         let last = thread.replies.last().unwrap_or(&thread.root);
         let own = crate::channel::own_id(
             &[std::slice::from_ref(&thread.root), &thread.replies[..]].concat(),
@@ -2983,6 +2985,7 @@ impl RightPaneView {
             mentions_me: false,
             own_mentions: Default::default(),
             edited: false,
+            edited_since_read: false,
             // Keep the delivery status visible on the new row.
             continues: false,
             mine: true,
@@ -3023,6 +3026,9 @@ impl RightPaneView {
             files: file_ids,
             unfurl,
             remind: self.remind_send.take(),
+            to_channel: std::mem::take(&mut self.to_channel_send)
+                .then(|| thread_channel_name.clone())
+                .flatten(),
         });
     }
 
@@ -3877,6 +3883,19 @@ impl RightPaneView {
         cx.notify();
     }
 
+    /// Keeps No bots and One per thread for the next search (#2045).
+    fn remember_search_with(&self, cx: &mut Context<Self>) {
+        let with = self.search_with;
+        if let Some(store) = SettingsStore::try_global(cx) {
+            store.update(cx, |store, cx| {
+                store.update(cx, |settings| {
+                    settings.search_no_bots = with.no_bots;
+                    settings.search_per_thread = with.per_thread;
+                })
+            });
+        }
+    }
+
     /// Shows a search: the field takes the query and focus, the listing the
     /// results. Sync calls this again when results arrive.
     pub fn set_search(&mut self, model: SearchModel, window: &mut Window, cx: &mut Context<Self>) {
@@ -3886,7 +3905,7 @@ impl RightPaneView {
         if model.searching {
             self.search_files_tab = false;
             self.search_channel = None;
-            self.search_with = SearchWith::default();
+            self.search_with = SearchWith::remembered(cx);
             self.filters_open = false;
         } else if model.results.is_empty() && !model.files.is_empty() {
             self.search_files_tab = true;
@@ -4879,14 +4898,36 @@ impl RightPaneView {
         cx: &mut Context<Self>,
     ) -> Vec<MenuItem> {
         let view = cx.entity().downgrade();
-        crate::nudges::send_menu_items("right-pane", heading, move |due, window, cx| {
-            view.update(cx, |this, cx| {
-                this.remind_next = Some(due);
-                let text = this.composer.read(cx).value(cx);
-                this.reply(text, window, cx)
-            })
-            .ok();
-        })
+        let mut items =
+            crate::nudges::send_menu_items("right-pane", heading, move |due, window, cx| {
+                view.update(cx, |this, cx| {
+                    this.remind_next = Some(due);
+                    let text = this.composer.read(cx).value(cx);
+                    this.reply(text, window, cx)
+                })
+                .ok();
+            });
+        let open = match &self.content {
+            Some(RightPaneContent::Thread(thread)) => thread.closed.is_none(),
+            _ => false,
+        };
+        if open {
+            let view = cx.entity().downgrade();
+            items.push(MenuItem::separator());
+            items.push(
+                MenuItem::new("right-pane.send.to-channel", t!("pane-reply-to-channel")).on_click(
+                    move |_, window, cx| {
+                        view.update(cx, |this, cx| {
+                            this.to_channel_next = true;
+                            let text = this.composer.read(cx).value(cx);
+                            this.reply(text, window, cx)
+                        })
+                        .ok();
+                    },
+                ),
+            );
+        }
+        items
     }
 
     /// Opens the shared menu at the pointer with `items`.
@@ -6410,78 +6451,6 @@ impl RightPaneView {
             .is_none_or(|(id, _)| *id == reply.author_id)
     }
 
-    /// Who replied in a long thread and how often (#1849), each a button
-    /// that shows only their replies; once narrowed, the chip below
-    /// stands in for it.
-    fn thread_people_row(
-        &self,
-        thread: &ThreadModel,
-        cx: &mut Context<Self>,
-    ) -> Option<impl IntoElement + use<>> {
-        if self.thread_person().is_some() || thread.replies.len() < PEOPLE_ROW_REPLIES {
-            return None;
-        }
-        let people = repliers(&thread.replies);
-        if people.len() < 2 {
-            return None;
-        }
-        let theme = UiTheme::read(cx).clone();
-        let more = people.len().saturating_sub(PEOPLE_ROW_MAX);
-        let mut row = div()
-            .px(theme.space(4.))
-            .pb(theme.space(1.))
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap(theme.space(1.))
-            .child(
-                div()
-                    .type_style(style::META, &theme)
-                    .text_color(theme.colors.muted_foreground)
-                    .child(t!("pane-thread-people")),
-            );
-        for (id, name, count) in people.into_iter().take(PEOPLE_ROW_MAX) {
-            let person = (id.clone(), name.clone());
-            row =
-                row.child(
-                    Button::new(gpui_kit::ElementId::Name(
-                        format!("right-pane.thread-people.{id}").into(),
-                    ))
-                    .variant(ButtonVariant::Ghost)
-                    .size(ButtonSize::Xs)
-                    .label(t!(
-                        "pane-thread-person",
-                        name = name.to_string(),
-                        count = count
-                    ))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.set_thread_only(Some(person.clone()), cx)
-                    })),
-                );
-        }
-        Some(
-            row.when(more > 0, |row| {
-                row.child(
-                    div()
-                        .type_style(style::META, &theme)
-                        .text_color(theme.colors.muted_foreground)
-                        .child(t!("pane-thread-people-more", count = more)),
-                )
-            })
-            .when(thread.older, |row| {
-                row.child(
-                    div()
-                        .type_style(style::META, &theme)
-                        .text_color(theme.colors.muted_foreground)
-                        .child(SharedString::from(format!(
-                            "· {}",
-                            t!("pane-thread-only-partial")
-                        ))),
-                )
-            }),
-        )
-    }
-
     /// "Only Grace's replies ✕" over a narrowed thread (#1735), and a
     /// word when older replies aren't loaded, so the list may be partial.
     fn thread_only_chip(
@@ -7262,6 +7231,7 @@ impl RightPaneView {
                 .on_change(move |_, _, cx| {
                     view.update(cx, |this, cx| {
                         flip(&mut this.search_with);
+                        this.remember_search_with(cx);
                         cx.notify();
                     })
                     .ok();
@@ -7949,6 +7919,12 @@ impl RightPaneView {
             .on_change(move |_, _, cx| {
                 view.update(cx, |this, cx| {
                     this.mention_no_bots = !this.mention_no_bots;
+                    let no_bots = this.mention_no_bots;
+                    if let Some(store) = SettingsStore::try_global(cx) {
+                        store.update(cx, |store, cx| {
+                            store.update(cx, |settings| settings.search_no_bots = no_bots)
+                        });
+                    }
                     cx.notify();
                 })
                 .ok();
@@ -10847,14 +10823,27 @@ impl RightPaneView {
             Some(RightPaneContent::ChannelInfo(channel)) => format!("#{}", channel.name).into(),
             _ => t!("pane-leave-this-channel"),
         };
+        // A private channel needs an invite to come back (#2043).
+        let (private, mute_id) = match self.content.as_ref() {
+            Some(RightPaneContent::ChannelInfo(channel)) => (
+                channel.kind == ChannelKind::Private,
+                (!channel.muted).then(|| channel.id.clone()),
+            ),
+            _ => (false, None),
+        };
+        let mute_id = mute_id.filter(|_| private);
+        let handle = self.leave.clone();
         let popup = dialog_popup("channel.leave.popup", t!("pane-leave-channel"), cx)
             .child(
                 dialog_title("channel.leave.title", cx)
                     .child(t!("pane-leave-title", name = name.to_string())),
             )
             .child(
-                dialog_description("channel.leave.description", cx)
-                    .child(t!("pane-leave-description")),
+                dialog_description("channel.leave.description", cx).child(if private {
+                    t!("pane-leave-description-private")
+                } else {
+                    t!("pane-leave-description")
+                }),
             )
             .child(
                 div()
@@ -10867,6 +10856,21 @@ impl RightPaneView {
                             .variant(ButtonVariant::Outline)
                             .label(t!("pane-leave-cancel")),
                     )
+                    .when_some(mute_id, |row, channel| {
+                        row.child(
+                            Button::new("channel.leave.mute")
+                                .variant(ButtonVariant::Outline)
+                                .label(t!("pane-leave-mute-instead"))
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    handle.close(window, cx);
+                                    this.mutate_info(|channel| channel.muted = true, cx);
+                                    cx.emit(RightPaneEvent::ToggleMute {
+                                        channel: channel.clone(),
+                                        muted: true,
+                                    });
+                                })),
+                        )
+                    })
                     .child(
                         alert_dialog_action("channel.leave.confirm")
                             .variant(ButtonVariant::Destructive)
@@ -11065,7 +11069,6 @@ impl Render for RightPaneView {
             }
             Some(RightPaneContent::Thread(thread)) => root
                 .child(self.chromed_header(window, t!("pane-thread"), Some(thread.place()), cx))
-                .children(self.thread_people_row(&thread, cx))
                 .children(self.thread_only_chip(&thread, cx))
                 .child(div().flex_1().min_h_0().child(self.thread(&thread, cx))),
             Some(RightPaneContent::ChannelInfo(channel)) => root
@@ -11729,7 +11732,7 @@ fn due_label(date: jiff::civil::Date, today: jiff::civil::Date) -> SharedString 
     } else if Some(date) == today.tomorrow().ok() {
         t!("pane-saved-due-tomorrow")
     } else {
-        date.strftime("%b %-d").to_string().into()
+        crate::clock::short_date(date).into()
     }
 }
 
@@ -11993,30 +11996,6 @@ mod tests {
     use std::cell::RefCell;
     use std::rc::Rc;
 
-    #[test]
-    fn repliers_count_each_person_most_first() {
-        let by = |id: &str, author: &str| Post {
-            author_id: id.into(),
-            author: author.into(),
-            ..post(id)
-        };
-        let replies = vec![
-            by("u1", "Ada"),
-            by("u2", "Grace"),
-            by("u2", "Grace"),
-            by("u3", "Alan"),
-            post("system"),
-        ];
-        assert_eq!(
-            repliers(&replies),
-            vec![
-                ("u2".into(), "Grace".into(), 2),
-                ("u1".into(), "Ada".into(), 1),
-                ("u3".into(), "Alan".into(), 1),
-            ]
-        );
-    }
-
     fn post(id: &str) -> Post {
         Post {
             ai_generated: None,
@@ -12038,6 +12017,7 @@ mod tests {
             mentions_me: false,
             own_mentions: Default::default(),
             edited: false,
+            edited_since_read: false,
             continues: false,
             mine: false,
             saved: false,
@@ -13005,6 +12985,47 @@ mod tests {
             events.borrow().as_slice(),
             [RightPaneEvent::Reply { unfurl: false, .. }]
         ));
+    }
+
+    /// #2029: "Reply and send to the channel" names the thread's channel on
+    /// that reply only.
+    #[gpui_kit::test]
+    fn a_reply_can_also_go_to_the_channel_once(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| {
+            crate::ui::theme::init(cx);
+            crate::settings::SettingsStore::init(None, cx);
+        });
+        let posts = crate::preview::channel("general").unwrap().posts;
+        let model = crate::preview::thread("general", &posts[0].id).unwrap();
+        let name = model.channel_name.clone();
+        let thread = RightPaneContent::Thread(Box::new(model));
+        let (pane, cx) = cx.add_window_view(|window, cx| RightPaneView::new("me", window, cx));
+        let sent = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        cx.update(|window, cx| {
+            let sent = sent.clone();
+            cx.subscribe(&pane, move |_, event: &RightPaneEvent, _| {
+                if let RightPaneEvent::Reply { to_channel, .. } = event {
+                    sent.borrow_mut().push(to_channel.clone());
+                }
+            })
+            .detach();
+            pane.update(cx, |pane, cx| pane.set_content(Some(thread), cx));
+            let composer = pane.read(cx).composer.clone();
+            composer.update(cx, |composer, cx| composer.focus(window, cx));
+        });
+        cx.run_until_parked();
+        for (to_channel, text) in [(true, "Shipped it"), (false, "Thanks all")] {
+            cx.simulate_input(text);
+            cx.update(|window, cx| {
+                pane.update(cx, |pane, cx| {
+                    pane.to_channel_next = to_channel;
+                    let text = pane.composer.read(cx).value(cx);
+                    pane.reply(text, window, cx);
+                })
+            });
+            cx.run_until_parked();
+        }
+        assert_eq!(*sent.borrow(), [Some(name), None]);
     }
 
     /// A reply whose attachment has an Approve button and a region menu.

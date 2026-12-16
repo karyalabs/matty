@@ -122,6 +122,7 @@ pub(crate) fn apply(
             }
             posts::insert_posts(conn, std::slice::from_ref(&*post))?;
             touch_posts(&post, dirty);
+            touch_thread_lists(conn, &post, dirty)?;
         }
         WsEvent::PostDeleted(post) => {
             touch_thread_list(conn, &post.id, &post.root_id, dirty)?;
@@ -146,12 +147,14 @@ pub(crate) fn apply(
                 });
             }
             if stored.root_id.is_empty() {
-                // The server deleted its replies with it.
+                // The server deleted its replies and thread with it.
                 posts::mark_replies_deleted(conn, &post.id, post.delete_at)?;
+                dirty.unreads = true;
             } else {
                 posts::add_replies(conn, &stored.root_id, -1)?;
             }
             touch_posts(&stored, dirty);
+            touch_thread_lists(conn, &stored, dirty)?;
         }
         WsEvent::EphemeralMessage(post) => {
             dirty.direct.push(ChangeSet::Ephemeral(Arc::from(post)));
@@ -572,6 +575,16 @@ pub(crate) fn touch_posts(post: &Post, dirty: &mut Dirty) {
         &post.root_id
     };
     dirty.threads.insert(root.clone());
+}
+
+/// The Threads lists, when `post` starts a thread in them: its edit or
+/// delete shows there too.
+fn touch_thread_lists(conn: &Connection, post: &Post, dirty: &mut Dirty) -> Result<(), StoreError> {
+    if post.root_id.is_empty() && posts::has_thread_root(conn, std::slice::from_ref(post))? {
+        // Every open list: a direct message's thread is in each team's.
+        dirty.thread_lists.insert(String::new());
+    }
+    Ok(())
 }
 
 /// The sidebar the channel is in and the team rail. Direct and group

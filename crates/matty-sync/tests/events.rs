@@ -813,6 +813,73 @@ async fn channel_wide_mentions_in_a_muted_channel_are_told_apart() {
 }
 
 #[tokio::test]
+async fn a_root_edit_reaches_the_threads_list() {
+    let thread = UserThread {
+        id: "r1".into(),
+        reply_count: 1,
+        last_reply_at: 30,
+        post: post("r1", "c1", "", "u2", 10),
+        ..UserThread::default()
+    };
+    let (seen, _, _dir) = run(vec![
+        Command::OpenThreadList {
+            team_id: "t1".into(),
+        },
+        event(WsEvent::ThreadUpdated {
+            thread: Box::new(thread),
+            previous_unread_replies: 0,
+            previous_unread_mentions: 0,
+        }),
+        event(WsEvent::PostEdited(Box::new(Post {
+            message: "reworded".into(),
+            edit_at: 20,
+            ..post("r1", "c1", "", "u2", 10)
+        }))),
+    ])
+    .await;
+    let roots = seen
+        .iter()
+        .rev()
+        .find_map(|c| match c {
+            ChangeSet::ThreadList { roots, .. } => Some(roots.clone()),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(roots[0].message, "reworded");
+
+    // Deleted, the thread leaves the list.
+    let (seen, _, _dir) = run(vec![
+        Command::OpenThreadList {
+            team_id: "t1".into(),
+        },
+        event(WsEvent::ThreadUpdated {
+            thread: Box::new(UserThread {
+                id: "r1".into(),
+                reply_count: 1,
+                post: post("r1", "c1", "", "u2", 10),
+                ..UserThread::default()
+            }),
+            previous_unread_replies: 0,
+            previous_unread_mentions: 0,
+        }),
+        event(WsEvent::PostDeleted(Box::new(Post {
+            delete_at: 40,
+            ..post("r1", "c1", "", "u2", 10)
+        }))),
+    ])
+    .await;
+    let threads = seen
+        .iter()
+        .rev()
+        .find_map(|c| match c {
+            ChangeSet::ThreadList { threads, .. } => Some(threads.clone()),
+            _ => None,
+        })
+        .unwrap();
+    assert!(threads.is_empty(), "{threads:?}");
+}
+
+#[tokio::test]
 async fn open_threads_get_their_replies() {
     let (seen, _, _dir) = run(vec![
         Command::OpenThread {

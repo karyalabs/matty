@@ -186,6 +186,46 @@ async fn replies_are_matched_to_requests_by_seq() {
     server.await.unwrap();
 }
 
+/// Activity goes out as the official web app sends it from the desktop
+/// app's idle monitor: never `manual`, so a status the user picked stays.
+#[tokio::test]
+async fn activity_is_reported_as_automatic() {
+    let (client, server) = mock(|mut socket| async move {
+        handshake(&mut socket).await;
+        for active in [true, false] {
+            let request = recv_json(&mut socket).await;
+            assert_eq!(request["action"], "user_update_active_status");
+            assert_eq!(
+                request["data"],
+                json!({"user_is_active": active, "manual": false})
+            );
+            send_json(
+                &mut socket,
+                json!({"status": "OK", "seq_reply": request["seq"]}),
+            )
+            .await;
+        }
+        while let Some(Ok(frame)) = socket.next().await {
+            if frame.is_close() {
+                break;
+            }
+        }
+    })
+    .await;
+
+    let (connection, _events) = WsConnection::connect(&client).await.unwrap();
+    assert!(connection.update_active_status(true).await.unwrap().is_ok());
+    assert!(
+        connection
+            .update_active_status(false)
+            .await
+            .unwrap()
+            .is_ok()
+    );
+    drop(connection);
+    server.await.unwrap();
+}
+
 #[tokio::test]
 async fn a_rejected_token_fails_connect() {
     let (client, server) = mock(|mut socket| async move {

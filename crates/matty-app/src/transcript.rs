@@ -444,6 +444,7 @@ fn display_post(
         mentions_me: mention.mentioned(&post.message) || mention.highlighted(&post.message),
         own_mentions: crate::links::OwnMentions::of(mention),
         edited: post.edit_at != 0,
+        edited_since_read: false,
         continues,
         mine: post.user_id == viewer.user_id && !ephemeral,
         saved: viewer.saved.contains(&post.id),
@@ -579,6 +580,7 @@ fn system_post(
         mentions_me: false,
         own_mentions: Default::default(),
         edited: false,
+        edited_since_read: false,
         continues: false,
         mine: false,
         saved: false,
@@ -931,11 +933,11 @@ pub(crate) fn when(
     } else if today.yesterday().ok() == Some(date) {
         "Yesterday".to_string()
     } else if date.year() == today.year() {
-        date.strftime("%A, %B %-d").to_string()
+        crate::clock::long_date(date, true, false)
     } else {
-        date.strftime("%B %-d, %Y").to_string()
+        crate::clock::long_date(date, false, true)
     };
-    let full = date.strftime("%A, %B %-d, %Y").to_string();
+    let full = crate::clock::long_date(date, true, true);
     (minutes, day.into(), full.into())
 }
 
