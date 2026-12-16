@@ -54,6 +54,158 @@ fn row_mentions(row: &ChannelRow, count_wide: bool) -> usize {
     }
 }
 
+/// One place the badge's mentions come from, so the tray icon's tooltip
+/// and the log can say why it shows a count.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Source {
+    /// A channel on the team shown, or a direct message.
+    Channel {
+        id: SharedString,
+        name: SharedString,
+        mentions: usize,
+    },
+    /// Followed threads' unread replies.
+    Threads(usize),
+    /// Another team on the rail.
+    Team {
+        id: SharedString,
+        name: SharedString,
+        mentions: usize,
+    },
+    /// Another saved server, by its place on the rail.
+    Server {
+        index: usize,
+        name: SharedString,
+        mentions: usize,
+    },
+}
+
+/// What the badge's mentions are made of, as [`dock_badge`] and
+/// [`with_servers`] count them, largest first within each kind.
+pub fn sources(
+    sidebar: &SidebarModel,
+    teams: &[Team],
+    current: Option<&SharedString>,
+    servers: &[crate::teams::Server],
+    current_server: Option<usize>,
+    count_wide: bool,
+) -> Vec<Source> {
+    let mut sources = Vec::new();
+    if sidebar.loading {
+        return sources;
+    }
+    let mut channels: Vec<Source> = sidebar
+        .categories
+        .iter()
+        .flat_map(|category| category.rows.iter())
+        .filter_map(|row| {
+            let mentions = row_mentions(row, count_wide);
+            (mentions > 0).then(|| Source::Channel {
+                id: row.id.clone(),
+                name: row.name.clone(),
+                mentions,
+            })
+        })
+        .collect();
+    channels.sort_by_key(|source| std::cmp::Reverse(source.mentions()));
+    sources.extend(channels);
+    if sidebar.thread_mentions > 0 {
+        sources.push(Source::Threads(sidebar.thread_mentions));
+    }
+    sources.extend(
+        teams
+            .iter()
+            .filter(|team| Some(&team.id) != current && team.mentions > 0)
+            .map(|team| Source::Team {
+                id: team.id.clone(),
+                name: team.name.clone(),
+                mentions: team.mentions,
+            }),
+    );
+    sources.extend(
+        servers
+            .iter()
+            .enumerate()
+            .filter(|(index, server)| Some(*index) != current_server && server.mentions > 0)
+            .map(|(index, server)| Source::Server {
+                index,
+                name: server.name.clone(),
+                mentions: server.mentions,
+            }),
+    );
+    sources
+}
+
+impl Source {
+    pub fn mentions(&self) -> usize {
+        match self {
+            Self::Channel { mentions, .. }
+            | Self::Team { mentions, .. }
+            | Self::Server { mentions, .. } => *mentions,
+            Self::Threads(mentions) => *mentions,
+        }
+    }
+
+    /// One line for the tray icon's tooltip, naming the place.
+    pub fn line(&self, team: Option<&str>) -> String {
+        let count = self.mentions();
+        match (self, team) {
+            (Self::Channel { name, .. }, Some(team)) => crate::t!(
+                "badge-source-channel-team",
+                count = count,
+                channel = name.as_ref(),
+                team = team
+            )
+            .to_string(),
+            (Self::Channel { name, .. }, None) => crate::t!(
+                "badge-source-channel",
+                count = count,
+                channel = name.as_ref()
+            )
+            .to_string(),
+            (Self::Threads(_), _) => crate::t!("badge-source-threads", count = count).to_string(),
+            (Self::Team { name, .. } | Self::Server { name, .. }, _) => {
+                crate::t!("badge-source-place", count = count, place = name.as_ref()).to_string()
+            }
+        }
+    }
+
+    /// The same for the log, by id only: no channel, team or server names.
+    fn log(&self) -> String {
+        let count = self.mentions();
+        match self {
+            Self::Channel { id, .. } => format!("channel_id:{id}={count}"),
+            Self::Threads(_) => format!("threads={count}"),
+            Self::Team { id, .. } => format!("team_id:{id}={count}"),
+            Self::Server { index, .. } => format!("server#{index}={count}"),
+        }
+    }
+}
+
+/// The tray tooltip's lines under its title: at most `MAX` places, then
+/// how many more.
+pub fn detail(sources: &[Source], team: Option<&str>) -> String {
+    const MAX: usize = 4;
+    let mut lines: Vec<String> = sources
+        .iter()
+        .take(MAX)
+        .map(|source| source.line(team))
+        .collect();
+    if sources.len() > MAX {
+        lines.push(crate::t!("badge-source-more", count = sources.len() - MAX).to_string());
+    }
+    lines.join("\n")
+}
+
+/// The sources as one log field.
+pub fn log_line(sources: &[Source]) -> String {
+    sources
+        .iter()
+        .map(Source::log)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// `badge` with the other saved servers' mentions and unreads added
 /// (#206); the shown server, `current`, is in `badge` already.
 pub fn with_servers(
@@ -222,6 +374,43 @@ mod tests {
             dock_badge(&sidebar(vec![only_wide]), &[], None, false),
             Badge::Clear
         );
+    }
+
+    /// The tray tooltip and the log say what makes up the count, so a
+    /// count with nothing visibly unread explains itself.
+    #[test]
+    fn the_sources_add_up_to_the_badge() {
+        use crate::teams::Server;
+        let mut muted = row("quiet").mentions(2).muted();
+        muted.wide_mentions = 1;
+        let model = SidebarModel {
+            thread_mentions: 1,
+            ..sidebar(vec![row("a").mentions(1), muted, row("read")])
+        };
+        let current: SharedString = "t1".into();
+        let teams = [
+            Team::new("t1", "One").mentions(9),
+            Team::new("t2", "Two").mentions(2),
+        ];
+        let servers = [Server::new("Here"), Server::new("Acme").mentions(3)];
+        let found = sources(&model, &teams, Some(&current), &servers, Some(0), false);
+        let total: usize = found.iter().map(Source::mentions).sum();
+        let badge = with_servers(
+            dock_badge(&model, &teams, Some(&current), false),
+            &servers,
+            Some(0),
+        );
+        assert_eq!(badge, Badge::Mentions(total));
+        assert_eq!(
+            log_line(&found),
+            "channel_id:a=1 channel_id:quiet=1 threads=1 team_id:t2=2 server#1=3"
+        );
+        assert_eq!(
+            found[0].line(Some("One")),
+            "1 mention in a (One)",
+            "the tooltip names the place"
+        );
+        assert!(sources(&SidebarModel::loading(), &[], None, &[], None, false).is_empty());
     }
 
     #[test]

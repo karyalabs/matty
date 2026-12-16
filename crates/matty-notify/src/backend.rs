@@ -15,6 +15,12 @@ pub trait Notifier {
     fn withdraw(&self, channel_id: &str);
     /// Shows `badge` on the app icon: the dock on macOS (#141).
     fn set_badge(&self, badge: Badge);
+    /// Clears the badge as the app quits; done once it has gone out, so the
+    /// app can wait for that before it exits.
+    fn clear_on_quit(&self) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()>>> {
+        self.set_badge(Badge::Clear);
+        Box::pin(std::future::ready(()))
+    }
 }
 
 /// What the app icon's badge shows (PLAN §4.6): the mention count, a dot

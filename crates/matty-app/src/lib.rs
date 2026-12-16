@@ -536,6 +536,7 @@ pub mod test_support {
             up: true,
             tray: None,
             badge: matty_notify::Badge::Clear,
+            detail: String::new(),
         });
         let sent_to_tray = std::rc::Rc::new(std::cell::Cell::new(0));
         let count = sent_to_tray.clone();
@@ -659,6 +660,8 @@ struct Shown {
     tray: Option<std::rc::Rc<tray::Tray>>,
     /// The badge the icon shows, for an icon that comes up later.
     badge: matty_notify::Badge,
+    /// The tooltip's lines on what makes up the badge.
+    detail: String,
 }
 
 #[cfg(any(target_os = "linux", target_os = "windows"))]
@@ -670,7 +673,7 @@ impl gpui_kit::Global for Shown {}
     not(any(target_os = "linux", target_os = "windows")),
     allow(unused_variables)
 )]
-pub(crate) fn badge_tray(badge: matty_notify::Badge, cx: &mut App) {
+pub(crate) fn badge_tray(badge: matty_notify::Badge, detail: String, cx: &mut App) {
     #[cfg(any(target_os = "linux", target_os = "windows"))]
     {
         // The icon may come up after the first badge.
@@ -679,15 +682,17 @@ pub(crate) fn badge_tray(badge: matty_notify::Badge, cx: &mut App) {
                 up: false,
                 tray: None,
                 badge,
+                detail,
             });
             return;
         }
         let shown = cx.global_mut::<Shown>();
         shown.badge = badge;
+        shown.detail.clone_from(&detail);
         let Some(tray) = shown.tray.clone() else {
             return;
         };
-        cx.spawn(async move |_| tray.set_badge(badge).await)
+        cx.spawn(async move |_| tray.set_badge(badge, detail).await)
             .detach();
     }
 }
@@ -761,7 +766,10 @@ fn follow_close_to_tray(settings: &Entity<SettingsStore>, cx: &mut App) {
 
     let apply = move |wanted: bool, cx: &mut App| {
         if !wanted {
-            let badge = cx.try_global::<Shown>().map(|shown| shown.badge);
+            let (badge, detail) = cx
+                .try_global::<Shown>()
+                .map(|shown| (shown.badge, shown.detail.clone()))
+                .unwrap_or_default();
             // Settings can be open in a separate window. Don't leave the
             // main window hidden when Settings removes its tray icon.
             #[cfg(target_os = "windows")]
@@ -771,7 +779,8 @@ fn follow_close_to_tray(settings: &Entity<SettingsStore>, cx: &mut App) {
             cx.set_global(Shown {
                 up: false,
                 tray: None,
-                badge: badge.unwrap_or(matty_notify::Badge::Clear),
+                badge,
+                detail,
             });
             cx.set_quit_mode(gpui_kit::QuitMode::Default);
             return;
@@ -788,15 +797,17 @@ fn follow_close_to_tray(settings: &Entity<SettingsStore>, cx: &mut App) {
                 match shown {
                     Ok(tray) => {
                         let tray = std::rc::Rc::new(tray);
-                        let badge = cx
+                        let (badge, detail) = cx
                             .try_global::<Shown>()
-                            .map_or(matty_notify::Badge::Clear, |shown| shown.badge);
+                            .map(|shown| (shown.badge, shown.detail.clone()))
+                            .unwrap_or_default();
                         cx.set_global(Shown {
                             up: true,
                             tray: Some(tray.clone()),
                             badge,
+                            detail: detail.clone(),
                         });
-                        cx.spawn(async move |_| tray.set_badge(badge).await)
+                        cx.spawn(async move |_| tray.set_badge(badge, detail).await)
                             .detach();
                         cx.set_quit_mode(gpui_kit::QuitMode::Explicit);
                     }
