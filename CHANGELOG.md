@@ -9,6 +9,27 @@ Fixed, Removed.
 
 ## [Unreleased]
 
+## [1.0.0-rc.4] - 2026-12-16
+
+This is the fourth release candidate for Matty 1.0.
+
+### Changed
+
+- Open Settings over the current conversation. After editing a message, use Undo next to the message to restore the original text.
+- The composer gives its buttons a separate row when the text needs more room. Channel messages and thread replies now use the same larger text size.
+- On Windows and Linux, find About Matty, Settings, Help and Quit in the server menu. Ctrl+Q quits the app.
+- Click a menu trigger again to close it. Hover over emoji to see their names.
+
+### Fixed
+
+- Clicking the open channel keeps your reading position. Short conversations sit just above the composer, and opening a thread accounts for the new channel width immediately.
+- Dark themes make the highlighted search result easier to see. Thread timestamps and composer placeholders have stronger contrast.
+- Numbered lists can start above 1 after a line of text. Links at the end of a line no longer pick up an extra backslash.
+
+Thanks to @francislavoie and @karniv00l for these improvements.
+
+If you're upgrading from RC1, the local message cache changes format. RC1 cannot open the newer cache.
+
 ## [1.0.0-rc.3] - 2026-12-16
 
 This is the third release candidate for Matty 1.0.
@@ -1124,7 +1145,8 @@ karyalabs organization.
 The beta 3 review fixes (#612). Earlier betas: see the
 [GitHub releases](https://github.com/karyalabs/matty/releases).
 
-[Unreleased]: https://github.com/karyalabs/matty/compare/v1.0.0-rc.3...HEAD
+[Unreleased]: https://github.com/karyalabs/matty/compare/v1.0.0-rc.4...HEAD
+[1.0.0-rc.4]: https://github.com/karyalabs/matty/releases/tag/v1.0.0-rc.4
 [1.0.0-rc.3]: https://github.com/karyalabs/matty/releases/tag/v1.0.0-rc.3
 [1.0.0-rc.2]: https://github.com/karyalabs/matty/releases/tag/v1.0.0-rc.2
 [1.0.0-rc.1]: https://github.com/karyalabs/matty/releases/tag/v1.0.0-rc.1
