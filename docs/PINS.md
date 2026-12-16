@@ -8,7 +8,7 @@ silently**: a pin change is its own pull request that updates this table.
 | Dependency | Pin | Source of truth | Checked |
 | --- | --- | --- | --- |
 | Rust toolchain | 1.100.1 (`rust-toolchain.toml`; MSRV 1.100) | gpuicn `release-pins.toml` `[rust]` | 2026-12-09, Claude for Arya |
-| gpuicn | `=0.15.0` (tag `v0.15.0`), crate mode, `syntect` on native | crates.io `gpuicn` | 2026-12-16, Claude for Arya |
+| gpuicn | `=0.15.1` (tag `v0.15.1`), crate mode, `syntect` on native | crates.io `gpuicn` | 2026-12-16, Codex for Arya |
 | GPUI Kit | `gpui-kit =1.0.0` (`9c586e3`), features `gpui-pre` (Kit's name for "use GPUI"; it pulls the official crates), `x11` and `component` | gpuicn `release-pins.toml` `[gpui_kit]` | 2026-12-16, Claude for Arya |
 | GPUI runtime | `gpui_platform =0.3.0` (official GPUI, zed-industries/gpui tag `v0.3.0`, `531fd5d`) | gpuicn `release-pins.toml` `[gpui]` | 2026-12-16, Claude for Arya |
 | GPUI fork | every GPUI crate (the patches touch `gpui`, `gpui_platform_apple`, `gpui_platform_macos` and `gpui_renderer_wgpu`) from `karyalabs/zed` branch `gpui/0.3.0` (`9bc643a`, upstream `v0.3.0` plus our patches), through `[patch.crates-io]` in `Cargo.toml` | `karyalabs/zed` `karya/README.md` on that branch; gpui-av `docs/spec.md` 4.3 | 2026-12-16, Claude for Arya |
