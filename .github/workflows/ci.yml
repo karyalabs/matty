@@ -62,6 +62,8 @@ jobs:
       actions: read
       pull-requests: read
     outputs:
+      linux-pr: ${{ steps.runners.outputs.linux-pr }}
+      macos-pr: ${{ steps.runners.outputs.macos-pr }}
       linux-runner: ${{ steps.runners.outputs.linux }}
       macos-runner: ${{ steps.runners.outputs.macos }}
       windows-runner: ${{ steps.runners.outputs.windows }}
@@ -90,6 +92,8 @@ jobs:
         env:
           LINUX: ${{ vars.KARYA_LINUX_RUNNER || vars.MATTY_LINUX_RUNNER }}
           MACOS: ${{ vars.KARYA_MACOS_RUNNER || vars.MATTY_MACOS_RUNNER }}
+          LINUX_PR: ${{ vars.MATTY_LINUX_PR_RUNNER }}
+          MACOS_PR: ${{ vars.MATTY_MACOS_PR_RUNNER }}
           WINDOWS: ${{ vars.MATTY_WINDOWS_RUNNER }}
           GH_TOKEN: ${{ github.token }}
           OWNER_PR: ${{ github.event.pull_request.user.id == 99560530 && github.event.pull_request.base.ref == 'master' }}
@@ -134,13 +138,102 @@ jobs:
             *) WINDOWS="" ;;
           esac
           {
+            echo "linux-pr=$(pick "${LINUX_PR:-$LINUX}" ubuntu-latest)"
+            echo "macos-pr=$(pick "${MACOS_PR:-$MACOS}" macos-15)"
             echo "linux=$(pick "$LINUX" ubuntu-latest)"
             echo "macos=$(pick "$MACOS" macos-15)"
             echo "windows=$(pick "$WINDOWS" windows-latest)"
           } | tee -a "$GITHUB_OUTPUT"
-      - if: github.event_name != 'schedule' && github.event_name != 'workflow_dispatch'
+      # A release plan authorizes one generated commit on a particular
+      # parent. Check both the live PR and GitHub's candidate, even when
+      # the only change is a version bump. No checkout or PR scripts.
+      - name: Verify the release train base and tree
+        if: github.event_name == 'merge_group' || (github.event_name == 'pull_request' && startsWith(github.head_ref, 'train/'))
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          BASE: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -eo pipefail
+          reject() { echo "::error::$1. Regenerate the release plan before merging."; exit 1; }
+          if [[ "$GITHUB_EVENT_NAME" == merge_group ]]; then
+            [[ "$GITHUB_REF" =~ ^refs/heads/gh-readonly-queue/master/pr-([0-9]+)- ]] ||
+              reject "Unrecognized merge queue ref"
+            PR="${BASH_REMATCH[1]}"
+          fi
+          repo="repos/$GITHUB_REPOSITORY"
+          pull=$(gh api "$repo/pulls/$PR")
+          branch=$(jq -er '.head.ref' <<<"$pull")
+          if [[ "$GITHUB_EVENT_NAME" == merge_group && "$branch" != train/* ]]; then
+            exit 0
+          fi
+          [[ "$branch" =~ ^train/(pin|matty)/([0-9a-f]{40})/([0-9a-f]{40})/[0-9a-f]{64}$ ]] ||
+            reject "Malformed release train branch"
+          base="${BASH_REMATCH[2]}" tree="${BASH_REMATCH[3]}"
+          plan=$(gh api "repos/karyalabs/matty/contents/plan.json?ref=release-train-state" --jq .content | base64 -d)
+          [[ "$(jq -er .digest <<<"$plan")" == "${branch##*/}" ]] || reject "Inactive release plan"
+          head=$(jq -er '.head.sha' <<<"$pull")
+          [[ "$BASE" == "$base" && "$head" =~ ^[0-9a-f]{40}$ ]] || reject "Stale base or head"
+          jq -e --arg repo "$GITHUB_REPOSITORY" --arg base "$base" '
+            .state == "open" and .head.repo.full_name == $repo and
+            .base.ref == "master" and .base.sha == $base
+          ' <<<"$pull" >/dev/null || reject "Release PR changed repository or base"
+          single=$(jq -cn --arg base "$base" '[$base]')
+          parents="$single"
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            [[ "$GITHUB_HEAD_REF" == "$branch" && "$HEAD" == "$head" ]] || reject "Release PR changed"
+            parents=$(jq -cn --arg base "$base" --arg head "$head" '[$base, $head]')
+          fi
+          # Both repositories squash in the queue. PR test merges have
+          # one extra parent, the generated head. Compare in order.
+          verify_commit() {
+            gh api "$repo/git/commits/$1" |
+              jq -e --arg sha "$1" --arg tree "$tree" --argjson parents "$2" '
+                .sha == $sha and .tree.sha == $tree and [.parents[].sha] == $parents
+              ' >/dev/null || reject "Unexpected parent or tree for $1"
+          }
+          verify_commit "$head" "$single"
+          verify_commit "$GITHUB_SHA" "$parents"
+      # A push can arrive after the required ci job passes but before
+      # its workflow closes. Read that job directly, once, on the latest
+      # queue attempt. Any missing or ambiguous evidence runs T2.
+      - name: Did the merge queue already check this commit
+        id: queued
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -o pipefail
+          queue_passed() {
+            local run id attempt
+            run=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?event=merge_group&head_sha=$GITHUB_SHA&per_page=1" |
+              jq -er --arg sha "$GITHUB_SHA" --arg repo "$GITHUB_REPOSITORY" '
+                .workflow_runs[0]
+                | select(.path == ".github/workflows/ci.yml" and .event == "merge_group"
+                  and .head_sha == $sha and .head_repository.full_name == $repo
+                  and (.head_branch | startswith("gh-readonly-queue/master/"))
+                  and ((.status == "completed" and .conclusion == "success")
+                    or (.status == "in_progress" and .conclusion == null)))
+                | [.id, .run_attempt] | @tsv') || return 1
+            read -r id attempt <<<"$run"
+            [[ "$id" =~ ^[0-9]+$ && "$attempt" =~ ^[0-9]+$ ]] || return 1
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/attempts/$attempt/jobs?per_page=100" |
+              jq -e --arg sha "$GITHUB_SHA" --argjson id "$id" --argjson attempt "$attempt" '
+                .total_count == (.jobs | length) and
+                ([.jobs[] | select(.name == "ci")] | length == 1 and
+                  (.[0] | .run_id == $id and .run_attempt == $attempt and .head_sha == $sha
+                    and .status == "completed" and .conclusion == "success"))' >/dev/null || return 1
+            echo "Validated $GITHUB_SHA in $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$id/attempts/$attempt"
+          }
+          if queue_passed; then
+            echo "checked=true" >>"$GITHUB_OUTPUT"
+          else
+            echo "No confirmed queue pass for ${GITHUB_SHA::7}, running T2."
+          fi
+      - if: steps.queued.outputs.checked != 'true' && github.event_name != 'schedule' && github.event_name != 'workflow_dispatch'
         uses: actions/checkout@v4
-      - if: github.event_name != 'schedule' && github.event_name != 'workflow_dispatch'
+      - if: steps.queued.outputs.checked != 'true' && github.event_name != 'schedule' && github.event_name != 'workflow_dispatch'
         uses: dorny/paths-filter@v3
         id: code
         with:
@@ -158,7 +251,7 @@ jobs:
               - '!flake.lock'
               - '!nix/**'
           predicate-quantifier: every
-      - if: github.event_name != 'schedule' && github.event_name != 'workflow_dispatch'
+      - if: steps.queued.outputs.checked != 'true' && github.event_name != 'schedule' && github.event_name != 'workflow_dispatch'
         uses: dorny/paths-filter@v3
         id: filter
         with:
@@ -256,31 +349,6 @@ jobs:
           else
             echo "moved=true" >>"$GITHUB_OUTPUT"
           fi
-      # The merge queue fast-forwards master to the commit it checked, so a
-      # master push whose commit already passed there has nothing left to
-      # check. Only a commit that skipped the queue runs T2 on master.
-      - name: Did the merge queue already check this commit
-        id: queued
-        if: github.event_name == 'push'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          # Master moves once the queue's `ci` passed, which can be seconds
-          # before that run itself reports completed.
-          checked=false
-          for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
-            read -r status conclusion url < <(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?event=merge_group&head_sha=$GITHUB_SHA&per_page=1" \
-              --jq '.workflow_runs[0] // {} | "\(.status // "none") \(.conclusion // "none") \(.html_url // "")"')
-            [ "$status" = completed ] || [ "$status" = none ] && break
-            sleep 10
-          done
-          if [ "$conclusion" = success ]; then
-            echo "The merge queue already checked ${GITHUB_SHA::7}: $url"
-            checked=true
-          else
-            echo "No passing merge queue run for ${GITHUB_SHA::7} (${status}/${conclusion}); running T2."
-          fi
-          echo "checked=$checked" >>"$GITHUB_OUTPUT"
       # PR screenshots go to karyalabs/assets, not the repository (D6 in
       # docs/engineering-process.md): every clone carries every image.
       - name: No new images under docs/
@@ -383,13 +451,21 @@ jobs:
             echo "windows-package=$windows_package"
             echo "integration=$integration"
           } | tee -a "$GITHUB_OUTPUT"
+      # Surface a break while the other platforms are still working.
+      - &failure-summary
+        name: Show the failure immediately
+        if: failure()
+        shell: bash
+        run: |
+          echo "### $GITHUB_JOB failed on ${GITHUB_SHA::8}" >> "$GITHUB_STEP_SUMMARY"
+          echo "[Inspect the failed step]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT) before retrying." >> "$GITHUB_STEP_SUMMARY"
 
   # fmt, clippy and the plain-Rust checks on Linux (T1); T2 also runs the
   # workspace tests.
   linux:
     needs: changes
     if: needs.changes.outputs.lint == 'true'
-    runs-on: ${{ fromJSON(needs.changes.outputs.linux-runner) }}
+    runs-on: ${{ fromJSON(github.event_name == 'pull_request' && needs.changes.outputs.linux-pr || needs.changes.outputs.linux-runner) }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -427,6 +503,7 @@ jobs:
         run: scripts/check-no-gpui.sh
       - name: The app never opens the database itself
         run: scripts/check-app-no-db.sh
+      - *failure-summary
 
   # The browser build (docs/web.md): it compiles, links, fits Cloudflare's
   # 25 MiB file limit, and the result is kept for a manual deploy.
@@ -470,6 +547,7 @@ jobs:
           path: crates/matty-web/dist
           if-no-files-found: error
           retention-days: 7
+      - *failure-summary
 
   deny:
     needs: changes
@@ -485,6 +563,7 @@ jobs:
       - uses: EmbarkStudios/cargo-deny-action@v2
         with:
           command: check advisories bans licenses sources
+      - *failure-summary
 
   # macOS clippy on every pull request (it sees the macOS-only code Linux
   # clippy cannot), the tests in T2, the release build and the dev bundle
@@ -492,7 +571,7 @@ jobs:
   macos:
     needs: changes
     if: needs.changes.outputs.macos == 'true'
-    runs-on: ${{ fromJSON(needs.changes.outputs.macos-runner) }}
+    runs-on: ${{ fromJSON(github.event_name == 'pull_request' && needs.changes.outputs.macos-pr || needs.changes.outputs.macos-runner) }}
     # On master a running macOS job finishes, and only the newest waiting
     # one is kept, so merges in quick succession do not cancel it forever.
     concurrency:
@@ -564,6 +643,7 @@ jobs:
           else
             gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"
           fi
+      - *failure-summary
 
   macos-universal:
     # The release bundle (#177): both slices, lipo, Info.plist, ad hoc
@@ -629,6 +709,7 @@ jobs:
           path: target/dist/Matty-macos-universal.zip
           if-no-files-found: error
           retention-days: 7
+      - *failure-summary
 
   # Windows (#215): clippy and workspace tests on the selected Windows runner.
   windows-tray:
@@ -655,6 +736,7 @@ jobs:
           cargo test --locked -p matty-app --lib -- $env:TRAY_TEST --exact | Tee-Object -Variable output
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (-not ($output -match 'test result: ok\. 1 passed')) { throw "Expected one passing tray test" }
+      - *failure-summary
 
   windows:
     needs: changes
@@ -717,6 +799,7 @@ jobs:
           path: target/release/matty.exe
           if-no-files-found: error
           retention-days: 7
+      - *failure-summary
 
   # The Linux packages (#216): a release build packaged as a tarball, .deb,
   # .rpm and AppImage, with the desktop entry and AppStream data validated.
@@ -779,6 +862,7 @@ jobs:
           path: target/dist/linux
           if-no-files-found: error
           retention-days: 7
+      - *failure-summary
 
   # The Windows installer (#215): a release build packaged as an MSI and a
   # zip, then tested by windows-install in a separate job. Nothing is
@@ -829,6 +913,7 @@ jobs:
           path: target/dist/windows
           if-no-files-found: error
           retention-days: 7
+      - *failure-summary
 
   # Windows Installer rejects the non-interactive runner service. Exercise
   # the exact MSI we just built in a fresh Windows user profile.
@@ -859,6 +944,7 @@ jobs:
           if (-not $lnk) { throw "no Start menu shortcut" }
           Start-Process msiexec -ArgumentList "/x `"$($msi.FullName)`" /qn" -Wait -NoNewWindow
           if (Test-Path $exe) { throw "matty.exe is still there after uninstalling" }
+      - *failure-summary
 
   integration:
     # The live suites of the plain-Rust crates against the seeded Docker
@@ -958,6 +1044,7 @@ jobs:
         # A self-hosted machine would otherwise keep every run's containers.
         if: always()
         run: docker compose -f docker/compose.yml down --volumes --remove-orphans --timeout 5
+      - *failure-summary
 
   # One check to wait on: green when every job that ran passed and the rest
   # were skipped on purpose.
@@ -968,6 +1055,7 @@ jobs:
     timeout-minutes: 5
     permissions:
       checks: read
+      actions: read
     steps:
       - name: Every job passed or was skipped
         env:
@@ -992,12 +1080,6 @@ jobs:
           # A run for a label that is not a CI label checks nothing itself:
           # it repeats the result of the latest other `ci` check on the
           # commit, so it can neither hide a failure nor fail a green PR.
-          # A master push of a commit the merge queue already passed checks
-          # nothing either: `changes` found that run.
-          if [ "$TIER" = none ] && [ "$EVENT" = push ]; then
-            echo "The merge queue already passed ${SHA::7}."
-            exit 0
-          fi
           if [ "$TIER" = none ] && [ "$EVENT" = pull_request ]; then
             latest="$(gh api "repos/$GITHUB_REPOSITORY/commits/$SHA/check-runs?check_name=ci&filter=all" \
               --jq "[.check_runs[] | select(.details_url | contains(\"/runs/$GITHUB_RUN_ID/\") | not)] | sort_by(.started_at) | last | .conclusion // \"\"")"
@@ -1020,3 +1102,32 @@ jobs:
             esac
           done
           exit "$status"
+      - name: Show runner waits and execution times
+        if: ${{ !cancelled() && needs.changes.outputs.tier != 'none' && needs.changes.outputs.tier != 'release' }}
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -o pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" |
+            jq -r '
+              def seconds: fromdateiso8601;
+              def duration: [0, .] | max | tostring + "s";
+              def link: "[\(.name)](\(.html_url))";
+              def failed_at: [.steps[]? | select(.conclusion == "failure") | .completed_at] | min;
+              [.jobs[] | select(.name != "ci" and .conclusion != "skipped"
+                and .created_at and .started_at and .completed_at)] as $jobs
+              | select($jobs | length > 0)
+              | ($jobs | map(.created_at) | min | seconds) as $start
+              | ($jobs | map((.completed_at | seconds) - (.started_at | seconds)) | add) as $time
+              | ($jobs | map(select(.conclusion == "failure" or .conclusion == "timed_out")
+                  | .failed = (failed_at // .completed_at)) | min_by(.failed)) as $first
+              | "### CI timing", "",
+                (if $first then "First failure after \((($first.failed | seconds) - $start) | duration) in \($first | link)." else empty end),
+                "Total execution across jobs was \(($time / 6 | round) / 10) minutes.", "",
+                "| Job | Runner | Wait | Execution | Result |", "|---|---|---:|---:|---|",
+                ($jobs | sort_by(.started_at)[] |
+                  (if (.labels | index("self-hosted")) then "self-hosted" else "hosted" end) as $runner |
+                  "| \(link) | \($runner) | \(((.started_at | seconds) - (.created_at | seconds)) | duration) | \(((.completed_at | seconds) - (.started_at | seconds)) | duration) | \(.conclusion) |")
+            ' >> "$GITHUB_STEP_SUMMARY"

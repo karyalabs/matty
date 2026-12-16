@@ -77,12 +77,15 @@ The `windows` job's release build of `matty.exe` runs nightly only; the
 ## Each commit is checked once
 
 The merge queue squashes a pull request onto the latest master, runs T2 on
-that commit, and then moves master to exactly that commit. So the push to
-master that follows has nothing left to check: its `changes` job finds the
-passing merge queue run for the same commit, and `ci` passes without running
-anything (a release still waits for that `ci`). Only a commit that reached
-master without the queue runs T2 on master. For the same reason there is no
-need to merge master into a pull request before queueing it: the queue
+that commit, and then moves master to exactly that commit. On push, `changes`
+looks up the latest `ci.yml` merge group for the pushed SHA and verifies the
+repository and master queue branch. It reads the jobs of that exact run
+attempt once. A single completed, successful `ci` job for the same SHA lets
+the push skip checkout, path filters and builds even if GitHub is still
+closing the run. Missing or ambiguous results, failed runs and API errors
+fall back to the normal push checks. The aggregate `ci` still runs.
+
+There is no need to merge master into a pull request before queueing it. The queue
 tests the combined tree. Marking a draft ready for review does not start a
 run either, since the draft's own pushes already checked that commit.
 
@@ -91,6 +94,21 @@ is now the nightly run (and the rare push outside the queue); every other
 run restores the newest master cache.
 The Release workflow can restore the `windows-release` cache saved by
 hosted installer builds. It saves nothing itself.
+
+## Feedback and timing
+
+A failed job writes a link to its attempt in the run summary while the
+other platforms finish. The required `ci` check still waits for every
+planned job. Its summary links each job and separates wait (job creation
+to runner start) from execution (start to finish). The first failure is
+measured from the first job's creation to the first failed step's finish,
+or that job's finish when step timing is unavailable.
+
+The total adds execution minutes across runners, including parallel work.
+It excludes skipped jobs and the aggregate itself. Reruns show only the
+current attempt. These times come from one Actions jobs request in `ci`.
+If reporting fails, the check still reflects the test results. Release-only
+and no-work runs skip this request.
 
 ## Runners
 
@@ -101,6 +119,13 @@ still work while those are unset), and on GitHub's runners (`ubuntu-latest`,
 `macos-15`) when neither is set. Setup, labels and upkeep are in
 [self-hosted-runners.md](self-hosted-runners.md). Pull requests from forks
 always run on GitHub's runners.
+
+To reserve fast feedback capacity, set `MATTY_LINUX_PR_RUNNER` or
+`MATTY_MACOS_PR_RUNNER` to a dedicated runner label or label list. These
+override only the `linux` and `macos` jobs on same-repository PRs, including
+their optional tests. Leave them unset to share the normal pool. For
+isolation, use disjoint labels for the general pool and the PR runners so
+packaging and queue builds cannot claim the latter.
 
 `changes`, `deny` and `ci` always stay on GitHub's Ubuntu runners: they take
 seconds to a minute, and `changes` decides where the rest run. `integration`

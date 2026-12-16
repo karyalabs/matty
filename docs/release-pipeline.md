@@ -1,8 +1,8 @@
 # One approval for an ordered release
 
-Proposal for [v1](https://github.com/karyalabs/matty/issues/1473). Only the
-early gpuicn interaction check ships with this document. Keep the current
-[release procedure](releasing.md) until a dry run passes.
+The [controller](../.github/workflows/train.yml) coordinates approved snapshots
+of Matty and optionally gpuicn. The [manual release path](releasing.md)
+remains available. Use one path at a time.
 
 ## What RC2 cost
 
@@ -25,86 +25,80 @@ pin change in the PR's macOS job. The warm Mac found the RC2 failure
 while Linux was still queued. Keep the full queue matrix. Measure the
 incremental PR cost and time to first failure before extending this rule.
 
-## What the maintainer approves
+## Operation
 
-Keep ordinary code review separate from permission to publish. For an
-ordinary PR, approve its exact head and opt into GitHub auto-merge. For a
-release, review one generated plan showing the channel and versions, base
-SHAs, selected PRs and reviewed head SHAs in dependency order, expected
-dependency changes, changelog and destinations. Allow a Matty-only plan.
-The selected stable or prerelease channel is explicit and immutable.
+Deploy [gpuicn support](https://github.com/karyalabs/gpuicn/pull/286)
+and this workflow to their default branches before using the combined path.
+Use the existing Karya GitHub App installation for both repositories, with
+Contents and Pull requests write and metadata read. Keep the required
+`ci` check, squash queue, PR body in squash messages and auto-merge enabled.
+Restrict who can update workflow files and the bot state ref. The controller
+does not change repository settings.
 
-Use a protected GitHub environment on the trusted default branch for the
-release decision. Bind approval to the plan digest and workflow revision.
-New code, a new destination, unrelated base changes or a changed plan
-invalidate that approval. A generated version, checksum or notes update
-can proceed only if it matches the approved transformation. Never infer
-publication consent from a green check, label, comment or contributor reply.
+1. Use the [review queue](review-events.md) for ordinary changes. Finish the
+   reviews and let GitHub merge the selected PRs. A plan covers the resulting
+   default-branch commits. It cannot authorize pending contributor code.
+2. In Matty **Actions → Release train → Run workflow**, select **master** and
+   **preview**. Enter the exact version (no v), release notes without a version
+   heading and, if wanted, the next gpuicn version. Leave gpuicn blank for
+   Matty only. A library release needs a nonempty Unreleased section.
+3. Review the two commit IDs, versions, destinations and changelogs in the run
+   summary. Run **approve** with the same fields and the full preview digest.
+   Only the repository owner's existing GitHub ID can dispatch these operations.
+   An amended plan, a new UTC day, a new state revision or a moved branch
+   requires another preview. Preview uses read-only credentials.
+4. The controller generates drafts and marks them ready, then requests
+   normal queue enrollment for those precise heads. No extra review is
+   inferred for other changes. The GitHub queue is authoritative.
+   Under normal operation no further input is needed.
 
-## Execution after approval
+## Automatic sequence
 
-Use the existing Karya GitHub App and merge queues. Persist the plan and
-current step in a protected, bot-owned ref with compare-and-swap updates.
-Keep one active plan per target. Reject a second start instead of replacing
-a pending release. Use one GitHub check for progress and links to evidence.
+- For a combined plan, release gpuicn first. Its workflow tests the approved
+  Matty checkout against the candidate on a disposable hosted worker. The
+  library tag and registry publish depend on those tests.
+- The publication event wakes Matty. It verifies the GitHub tag, the
+  registry checksum, downloaded archive and Cargo source revision. Only
+  the exact dependency, its lock entry and the pin documentation can change.
+  A dependency graph change needs a separately reviewed compatibility PR.
+- The merged pin wakes the controller on master. The Matty-only path starts
+  here. Generate the release PR with the approved notes, manifest version
+  and workspace lock versions. If any other change landed, stop.
+- The release workflow builds and verifies the desktop artifacts, requires
+  signed updates and notarization for a train, and verifies the uploaded
+  draft before making it public. A known signing-chain failure on a private
+  Mac gets one hosted Mac retry. Other errors fail closed.
+- Publication reconciles the tag and updater assets and records completion
+  in the run summary. Web deployment, stable package channels and the
+  [Flathub candidate](flathub.md) report their own results independently.
+  Store submission requires review outside the release controller.
 
-| Verified event | Next action |
-| --- | --- |
-| Plan approved | Check reviews, head SHAs and dependencies. Enqueue independent approved PRs with expected head SHAs. Allow unrelated work to be reviewed during the freeze. |
-| Selected gpuicn tree green | Run Matty's two interaction suites against that exact candidate in isolation before publishing to crates.io. If a compatibility change is needed, require a revised plan. A compile-only canary cannot satisfy this gate. |
-| Consumer tests pass | Generate the gpuicn release PR, verify the allowed diff and let the queue merge it. Reuse the existing publish workflow. |
-| Crate available | Extend the existing bump-downstream action to include docs/PINS.md. Verify crate origin, version, checksum and lockfile diff. Never force-push over a maintainer fix. Queue the bot PR through normal checks. |
-| Pin merged and required Matty changes green | Verify the actual merged tree, including the exact pin. Generate the Matty release PR from that commit. Queue only version, workspace lock versions and approved notes. Block a stale release PR if its base moves. |
-| Release commit green | Build the approved commit in parallel. Verify all expected packages, signatures, notarization and checksums before publication. Skip stable-only destinations for RCs. |
-| Release published | Verify the public tag, manifest and downloads. Resume any failed distribution step independently. Send one summary and finish. |
+## Recovery and safeguards
 
-Match each event to its repository, workflow ID, ref, commit and plan.
-On an event, fetch current GitHub state once and advance only if the
-prerequisites hold. Replayed events must find the same PR, tag or uploaded
-artifact. Handle out-of-order events by checking already completed steps.
-A manual Resume rechecks the same state after a missed event. No agent
-watch loop, sleeping runner or scheduled full-repo scan. A blocked plan
-reports the first actionable failure, owner, failing job and next action.
+Commands and PR code never run inside the controller. It edits known text
+files through the Git data API and uses short-lived tokens. A single writer
+updates the `release-train-state` branch with non-force ref changes. The
+plan and notes are public, so never put secrets in them. A resumed plan
+must match the original owner dispatch and its digest. The queue verifies
+the plan is active and checks the generated branch's parent and tree on
+both the PR and merge group. A stale PR or a new head cannot inherit a
+release approval.
 
-### Trust boundaries
+Use GitHub Actions failure notifications. Follow the failing job link.
+Retry a transient failure with **Re-run failed jobs** on the original
+commit. Use **resume** with no version inputs to reconcile a missed event.
+Duplicate events look up the existing PR or tag. No scheduled watcher runs.
+Resume cannot fix a code failure or approve new code.
 
-- Keep fork CI on disposable GitHub-hosted workers with read-only permissions
-  and no secrets. Preserve GitHub's fork-run approvals. Never check out PR
-  code in a privileged event handler. Require review again after a push.
-- A trusted controller reads metadata only. Restrict App installation
-  tokens to the repo and operation being performed. Protect workflow,
-  dependency source, signing and permission changes with explicit review.
-- Keep required checks and queue protections. A green PR cannot substitute
-  for validation of the combined tree. Verify queue provenance and base
-  before reusing a result. Never promote fork caches into signing jobs.
+To abandon an approval, first remove any enrolled PR from the queue, disable
+its auto-merge and stop any release run that has not published. Then use
+**stop** with the active digest. It stops future transitions and leaves
+evidence intact. Never republish a crate or rewrite a public tag. If gpuicn
+already published, finish the pin separately and preview a Matty-only plan.
+Disable the Release train workflow to suspend coordination globally.
 
-## Rollout and recovery
-
-1. Record queue wait, execution time, time to first actionable failure,
-   job minutes per merge, duplicate builds and interventions per release.
-   Report p50 and p95 separately for cold and warm runners. Protect fast
-   feedback capacity from packaging jobs. Use the existing 3-minute PR,
-   8-minute queue and 30-minute release budgets as targets.
-2. Probe signing with a tiny disposable binary before expensive builds.
-   On a known runner failure retry only the Mac job once on a hosted Mac
-   at the same SHA. Keep successful platform artifacts with verified
-   digest and run provenance. Stop on invalid credentials, failed tests
-   or signature mismatches. Never retry a failed assertion to get green.
-3. Run the controller in read-only mode against RC2 events. Replay a stale
-   head, duplicate publication, late CI failure, missing artifact and
-   changed dependency. Expect zero writes. Then dry-run one prerelease
-   end to end with publishing disabled. Require zero manual transitions
-   after approval on the happy path before enabling writes.
-4. Disable the controller and revoke its write token to return to manual
-   release PRs. Keep a record of completed irreversible steps. Resume
-   from published versions without retagging or republishing them.
-
-## Flathub for v1
-
-The [local manifest](../packaging/linux/flatpak/dev.arya.matty.yml) wraps
-a prebuilt binary. Prepare a separate source build with pinned, vendored
-Cargo inputs, offline compilation, AppStream validation and permission
-review. Test sign-in, keyring, file dialogs, notifications and idle status
-inside the sandbox. Submit for Flathub review separately. Once accepted,
-open an update PR from each verified stable tag and track its result
-independently. Store review time must not tie up a desktop release runner.
+For a read-only smoke test run **preview**. For a local replay run
+`python3 -B scripts/ci/test_train.py`. Live App enrollment, hosting and
+signing require the deployed workflows. Check the first coordinated
+prerelease before using stable. CI summaries show runner wait, execution
+and first failure. Compare these with the RC2 baseline above.

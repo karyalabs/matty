@@ -1,5 +1,8 @@
 # Releasing Matty
 
+For the event-driven route see [One approval for an ordered release](release-pipeline.md).
+Use the following standalone procedure only outside an active plan.
+
 A release is a pull request. This follows D5 and D7 of
 [engineering-process.md](engineering-process.md): one release a week from a
 green master, plus a hotfix release when a release-blocking fix lands.
@@ -15,7 +18,7 @@ green master, plus a hotfix release when a release-blocking fix lands.
      bottom.
 2. Merging it is the go. `release.yml` sees an unreleased version on
    master and builds macOS (signed, notarized), Linux and Windows from that
-   commit, waits for that commit's `ci` check to pass, then creates the
+   commit, verifies push CI for that commit, then creates the
    tag `v<version>` and the GitHub release with the changelog entry on top,
    signs the update manifest, bumps and merges the Homebrew cask on
    karyalabs/homebrew-matty (stable versions only), opens a self-merging pull request that points the Nix flake at
@@ -29,20 +32,36 @@ Release workflow builds macOS, Linux, Windows and the web bundle side by
 side; the deploy after publishing only uploads the web bundle. Windows, on
 GitHub's runners, is the longest build; it restores CI's nightly cache.
 
-Every step skips work already done, so after a failure, fix master and run
-**Release** by hand with "Publish the release" ticked; it finishes the
-same version from the latest master. If the shared Mac or Windows
-runner caused the failure, tick
-"Use GitHub-hosted macOS and Windows runners for this run" to retry on
-clean machines without changing the runner settings for other jobs.
-A version that is already released
-never publishes again; bump the version instead.
+## Signing and recovery
 
-Before creating a stable tag, the workflow requires successful Linux and
-Windows jobs, a notarized Mac build, all eight desktop downloads, checksums
-and a signed update manifest with its public key configured. A missing
-download would break the website build. If this check fails, fix the
-reported problem and retry the same version as described above.
+Only master builds use Developer ID credentials. Before compiling either
+Mac architecture, the runner signs and verifies a temporary executable.
+If the shared Mac reports both a broken certificate chain and
+`errSecInternalComponent` on that probe, Release retries the Mac job
+once on GitHub's macos-15 runner with the same commit and signing steps.
+Linux, Windows and web keep their original builds. Other errors stop
+the Mac job. No retry switches a signed build to ad hoc signing.
+
+Before publishing, Release checks the latest `ci.yml` push run on master
+for the exact release SHA and the `ci` job in its current attempt. Both
+must have completed successfully. If CI is still running, use **Re-run
+failed jobs** in Release once CI passes. This keeps the built packages.
+If code needs fixing, merge the fix and run **Release** on master with
+**Publish the release** checked. The manual hosted desktop option still
+routes both Mac and Windows builds to GitHub.
+
+Release checks the exact filenames, nonzero sizes and checksums for each
+successful desktop build. Pre-releases may omit a failed Linux or Windows
+build. Stable releases require all eight desktop packages, a notarized Mac
+build and a signed update manifest with its public key configured.
+
+Release uploads a draft first, then compares every GitHub asset digest
+with the local file, including the checksum list and any update manifest
+and signature. A mismatch leaves the draft private. A retry can refresh
+a draft for the same commit and release channel. Inspect any draft from
+a different commit before retrying. Published releases are never replaced.
+After publication, the tag must resolve to the release SHA before the
+downstream jobs run.
 
 ## Restoring missing checksums
 
@@ -55,7 +74,7 @@ It does not overwrite an existing file or republish the release.
 
 ## Dry runs
 
-Running **Release** by hand without ticking "Publish the release" builds,
+Running **Release** on master without ticking "Publish the release" builds,
 signs and notarizes everything and publishes nothing. The same dry run
 runs every Monday at 03:17 UTC on master, so a broken step shows up before
 release day.
