@@ -106,7 +106,9 @@ jobs:
           tag="v$version"
           sha="$(git rev-parse HEAD)"
           [[ "$sha" == "$GITHUB_SHA" ]]
-          if git log -1 --format=%B | grep -Eq '^Train-Plan: [0-9a-f]{64}$'; then
+          # GitHub may wrap the digest onto the next line when squashing.
+          # The marker can only tighten publication requirements.
+          if grep -q '^Train-Plan:' <<<"$(git log -1 --format=%B)"; then
             echo planned=true >> "$GITHUB_OUTPUT"
           fi
           prerelease=false
