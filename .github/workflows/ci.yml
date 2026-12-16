@@ -72,6 +72,7 @@ jobs:
       deny: ${{ steps.plan.outputs.deny }}
       macos: ${{ steps.plan.outputs.macos }}
       macos-tests: ${{ steps.plan.outputs.macos-tests }}
+      gpuicn: ${{ steps.release.outputs.gpuicn }}
       macos-release: ${{ steps.plan.outputs.macos-release }}
       universal: ${{ steps.plan.outputs.universal }}
       linux-package: ${{ steps.plan.outputs.linux-package }}
@@ -227,7 +228,7 @@ jobs:
       # changelog entry. Its tree is the one master already checked, and the
       # Release workflow builds every platform from it anyway, so neither
       # the pull request nor the merge queue checks it again.
-      - name: Is this only a release bump
+      - name: Check release metadata and the gpuicn pin
         id: release
         if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         env:
@@ -236,6 +237,11 @@ jobs:
         run: |
           git fetch --no-tags --depth=1 origin "$BASE" "$HEAD"
           scripts/ci/release-only "$BASE" "$HEAD" | tee -a "$GITHUB_OUTPUT"
+          # Compare the PR merge tree with its base, including bot and manual bumps.
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            pin=$(git diff --name-only -G '^[[:space:]]*gpuicn[[:space:]]*=' "$BASE" HEAD -- Cargo.toml)
+            if [[ -n "$pin" ]]; then echo "gpuicn=true" >>"$GITHUB_OUTPUT"; fi
+          fi
       # Nightly runs only when master moved since the last good nightly.
       - name: Did master move since the last nightly
         id: moved
@@ -525,6 +531,9 @@ jobs:
           if-no-files-found: error
           retention-days: 3
       - run: cargo clippy --workspace --all-targets --locked --features matty/runtime_shaders -- -D warnings
+      - name: Exercise the new gpuicn pin before the merge queue
+        if: needs.changes.outputs.gpuicn == 'true' && needs.changes.outputs.macos-tests != 'true'
+        run: cargo test --locked -p matty-app --features runtime_shaders --test first_minutes --test new_message
       - if: needs.changes.outputs.macos-tests == 'true'
         run: cargo test --workspace --locked --features matty/runtime_shaders
       - if: needs.changes.outputs.macos-release == 'true'

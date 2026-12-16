@@ -23,6 +23,11 @@ good nightly. A manual run (`workflow_dispatch`) runs the nightly set.
 | `windows installer` and installer smoke test (#215) | `windows` label | when `packaging/windows/` or `scripts/windows-package` change | always |
 | `ci` | the one check to wait on | | |
 
+A PR changing the workspace `gpuicn` pin runs the existing `first_minutes`
+and `new_message` tests in the macOS job after clippy. A full macOS test
+run already includes both. The [release pipeline proposal](release-pipeline.md)
+explains why we check this interaction before queueing.
+
 The queue checks the combined diff. Changes to dependencies, toolchains,
 Cargo configuration or CI infrastructure run all three conditional suites.
 The web build includes shared app code, locales, assets and WASM dependencies.
