@@ -156,7 +156,8 @@ fn unread_math_uses_root_fields_under_crt_and_all_fields_otherwise() {
         Unreads {
             messages: 2,
             mentions: 1,
-            urgent_mentions: 1
+            urgent_mentions: 1,
+            wide_mentions: 0
         }
     );
     assert_eq!(
@@ -164,7 +165,8 @@ fn unread_math_uses_root_fields_under_crt_and_all_fields_otherwise() {
         Unreads {
             messages: 20,
             mentions: 5,
-            urgent_mentions: 1
+            urgent_mentions: 1,
+            wide_mentions: 0
         }
     );
 
@@ -803,4 +805,53 @@ fn threads_in_left_or_archived_channels_do_not_count() {
         .unwrap();
     // Town's own root mention, and the one thread mention left.
     assert_eq!(t1.mentions, 2);
+}
+
+/// The muted channels with unread mentions, by membership or category,
+/// and their unread posts, for telling channel-wide mentions apart.
+#[test]
+fn muted_channels_with_mentions_list_their_unread_posts() {
+    let store = seeded();
+    let conn = store.conn();
+    let mut noisy = member("noisy");
+    noisy.msg_count = 40;
+    noisy.msg_count_root = 40;
+    noisy.mention_count = 1;
+    noisy.mention_count_root = 1;
+    noisy.last_viewed_at = 100;
+    noisy.notify_props = HashMap::from([("mark_unread".into(), "mention".into())]);
+    sidebar::upsert_channel_members(conn, &[noisy]).unwrap();
+    let muted = sidebar::muted_mentions(conn, ME, UnreadMode::AllPosts).unwrap();
+    assert_eq!(
+        muted
+            .iter()
+            .map(|m| (m.channel_id.as_str(), m.team_id.as_str(), m.mentions))
+            .collect::<Vec<_>>(),
+        [("noisy", "t1", 1)],
+        "town has mentions but is not muted"
+    );
+    let post = |id: &str, user: &str, at: i64, root: &str| matty_api::models::Post {
+        id: id.into(),
+        channel_id: "noisy".into(),
+        user_id: user.into(),
+        root_id: root.into(),
+        create_at: at,
+        message: format!("{id} @here"),
+        ..Default::default()
+    };
+    matty_store::posts::insert_posts(
+        conn,
+        &[
+            post("seen", "u1", 90, ""),
+            post("new", "u1", 110, ""),
+            post("reply", "u1", 120, "new"),
+            post("mine", ME, 130, ""),
+        ],
+    )
+    .unwrap();
+    let unread = |roots_only| {
+        matty_store::posts::unread_messages(conn, "noisy", ME, 100, roots_only, 10).unwrap()
+    };
+    assert_eq!(unread(false), ["reply @here", "new @here"]);
+    assert_eq!(unread(true), ["new @here"]);
 }

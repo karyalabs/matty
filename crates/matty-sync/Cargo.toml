@@ -14,6 +14,7 @@ workspace = true
 [dependencies]
 async-channel.workspace = true
 matty-api.workspace = true
+matty-notify.workspace = true
 matty-store.workspace = true
 rusqlite.workspace = true
 serde_json.workspace = true

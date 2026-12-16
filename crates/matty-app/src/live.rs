@@ -171,6 +171,9 @@ pub struct Live {
     team_admins: HashMap<String, std::collections::HashSet<String>>,
     /// How people's names read (#156), from settings.
     names: crate::settings::NameFormat,
+    /// The rail counts `@channel`, `@all` and `@here` in muted channels,
+    /// from settings.
+    count_muted_wide: bool,
     /// Words that notify in one channel only (#1769), highlighted in that
     /// channel's messages and threads (#1770); from settings.
     channel_words: Vec<(String, Vec<String>)>,
@@ -1194,6 +1197,7 @@ impl Live {
                 guest_tags: true,
                 team_admins: HashMap::new(),
                 names: crate::settings::NameFormat::default(),
+                count_muted_wide: false,
                 channel_words: Vec::new(),
                 offline: crate::offline(),
                 zone: crate::clock::zone(),
@@ -2964,6 +2968,17 @@ impl Live {
             }
             None => std::borrow::Cow::Borrowed(&self.prefs.keys),
         }
+    }
+
+    /// Whether the team rail counts `@channel`, `@all` and `@here` in
+    /// muted channels, as the app icon does.
+    pub fn set_count_muted_wide(&mut self, count: bool) -> Update {
+        let mut update = Update::default();
+        if count != self.count_muted_wide {
+            self.count_muted_wide = count;
+            update.teams = Some(self.rail_teams());
+        }
+        update
     }
 
     pub fn set_names(&mut self, names: crate::settings::NameFormat) -> Update {
@@ -5736,6 +5751,8 @@ impl Live {
                         row.unread_count = usize::try_from(channel.unreads.messages).unwrap_or(0);
                         let mentions = usize::try_from(channel.unreads.mentions).unwrap_or(0);
                         row = row.mentions(mentions);
+                        row.wide_mentions =
+                            usize::try_from(channel.unreads.wide_mentions).unwrap_or(0);
                         row.urgent = mentions > 0 && channel.unreads.urgent_mentions > 0;
                         if channel.muted {
                             row = row.muted();
@@ -6646,6 +6663,7 @@ pub(crate) mod tests {
             has_unreads: false,
             mentions: 0,
             icon: 0,
+            wide_mentions: 0,
             group_constrained: false,
         }
     }
@@ -7286,6 +7304,7 @@ pub(crate) mod tests {
             has_unreads: false,
             mentions: 0,
             icon: 0,
+            wide_mentions: 0,
             group_constrained: false,
         };
         live.teams = vec![team("t1", "core"), team("t2", "design")];

@@ -697,6 +697,9 @@ pub struct Settings {
     /// mention, as the Mattermost desktop app's "Show red badge … to
     /// indicate unread messages" does; off, it shows mention counts only.
     pub unread_badge: bool,
+    /// The app icon's badge counts `@channel`, `@all` and `@here` in muted
+    /// channels too; off, only mentions of the user by name count there.
+    pub badge_muted_channel_wide: bool,
     /// The line under the composer says who is typing; off, as with the
     /// official client's "Disable 'User is typing…' messages", it stays
     /// empty.
@@ -1093,6 +1096,7 @@ impl Default for Settings {
             reaction_notifications: true,
             quiet_hours: crate::quiet_hours::QuietHours::default(),
             unread_badge: true,
+            badge_muted_channel_wide: false,
             show_typing: true,
             tint_own: false,
             show_positions: false,

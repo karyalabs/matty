@@ -465,6 +465,10 @@ pub struct Unreads {
     pub mentions: i64,
     /// Mentions in urgent-priority posts.
     pub urgent_mentions: i64,
+    /// In a muted channel, those of `mentions` that only `@channel`, `@all`
+    /// or `@here` made, as far as its cached posts tell; 0 elsewhere. The
+    /// sync engine fills it in, so the badge can leave them out.
+    pub wide_mentions: i64,
 }
 
 impl Unreads {
@@ -494,6 +498,7 @@ pub fn unreads(channel: &Channel, member: &ChannelMember, mode: UnreadMode) -> U
         messages: (total - seen).max(0),
         mentions: mentions.max(0),
         urgent_mentions: member.urgent_mention_count.max(0),
+        wide_mentions: 0,
     }
 }
 
@@ -720,6 +725,9 @@ pub struct TeamWithUnreads {
     /// Collapsed Reply Threads its followed threads, as the webapp counts
     /// them.
     pub mentions: i64,
+    /// Of `mentions`, those in muted channels that only `@channel`, `@all`
+    /// or `@here` made (see [`Unreads::wide_mentions`]).
+    pub wide_mentions: i64,
     /// The team's `last_team_icon_update`: 0 when it has no icon, else the
     /// version of the icon to show on the rail (#89).
     pub icon: i64,
@@ -751,6 +759,7 @@ pub fn teams_with_unreads(
                 display_name: row.get(2)?,
                 has_unreads: false,
                 mentions: 0,
+                wide_mentions: 0,
                 icon,
                 group_constrained,
             })
@@ -810,6 +819,57 @@ pub fn teams_with_unreads(
         }
     }
     Ok(result)
+}
+
+/// A muted channel with unread mentions, for telling the user's own
+/// mentions from channel-wide ones.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MutedMentions {
+    /// Channel id.
+    pub channel_id: String,
+    /// Its team; empty for a direct or group message.
+    pub team_id: String,
+    /// Unread mentions, in the requested mode.
+    pub mentions: i64,
+    /// When the user last read it: the unread posts are newer.
+    pub last_viewed_at: i64,
+    /// The user's notification preferences in it.
+    pub notify_props: std::collections::HashMap<String, String>,
+}
+
+/// The channels the user muted, by their membership or their category,
+/// that have unread mentions.
+pub fn muted_mentions(
+    conn: &Connection,
+    user_id: &str,
+    mode: UnreadMode,
+) -> Result<Vec<MutedMentions>> {
+    let mentions = match mode {
+        UnreadMode::CollapsedThreads => "m.mention_count_root",
+        UnreadMode::AllPosts => "m.mention_count",
+    };
+    let mut statement = conn.prepare_cached(&format!(
+        "SELECT ch.id, ch.team_id, {mentions}, m.last_viewed_at, m.notify_props
+         FROM channels ch JOIN channel_members m ON m.channel_id = ch.id AND m.user_id = ?1
+         WHERE ch.delete_at = 0 AND {mentions} > 0
+           AND (json_extract(m.notify_props, '$.mark_unread') = 'mention'
+                OR ch.id IN (SELECT cc.channel_id FROM category_channels cc
+                             JOIN categories cat ON cat.id = cc.category_id
+                             WHERE cat.muted = 1))"
+    ))?;
+    let muted = statement
+        .query_map([user_id], |row| {
+            let notify_props: String = row.get(4)?;
+            Ok(MutedMentions {
+                channel_id: row.get(0)?,
+                team_id: row.get(1)?,
+                mentions: row.get(2)?,
+                last_viewed_at: row.get(3)?,
+                notify_props: serde_json::from_str(&notify_props).unwrap_or_default(),
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(muted)
 }
 
 // Live updates from WebSocket events (#36).

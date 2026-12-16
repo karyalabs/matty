@@ -4,17 +4,23 @@
 use gpui_kit::SharedString;
 use matty_notify::Badge;
 
-use crate::sidebar::SidebarModel;
+use crate::sidebar::{ChannelRow, SidebarModel};
 use crate::teams::Team;
 
 /// The badge for what the sidebar shows of the current team, plus the
 /// other teams on the rail (the current one is in the sidebar already).
 ///
-/// Mentions in muted channels count, as the sidebar shows them; a muted
-/// channel's other unread posts do not. Mentions in followed threads'
-/// unread replies count, as the webapp's badge counts them; other unread
-/// replies count as unread.
-pub fn dock_badge(sidebar: &SidebarModel, teams: &[Team], current: Option<&SharedString>) -> Badge {
+/// Mentions in muted channels count, as the sidebar shows them, except
+/// those only `@channel`, `@all` or `@here` made, unless `count_wide`; a
+/// muted channel's other unread posts do not. Mentions in followed
+/// threads' unread replies count, as the webapp's badge counts them;
+/// other unread replies count as unread.
+pub fn dock_badge(
+    sidebar: &SidebarModel,
+    teams: &[Team],
+    current: Option<&SharedString>,
+    count_wide: bool,
+) -> Badge {
     if sidebar.loading {
         return Badge::Clear;
     }
@@ -29,7 +35,7 @@ pub fn dock_badge(sidebar: &SidebarModel, teams: &[Team], current: Option<&Share
         .iter()
         .any(|team| Some(&team.id) == current && team.muted);
     for row in rows {
-        mentions += row.mentions;
+        mentions += row_mentions(row, count_wide);
         unread |= row.unread && !row.muted && !muted;
     }
     for team in teams.iter().filter(|team| Some(&team.id) != current) {
@@ -37,6 +43,15 @@ pub fn dock_badge(sidebar: &SidebarModel, teams: &[Team], current: Option<&Share
         unread |= team.unread;
     }
     Badge::new(mentions, unread)
+}
+
+/// The mentions a sidebar row adds to the badge.
+fn row_mentions(row: &ChannelRow, count_wide: bool) -> usize {
+    if count_wide {
+        row.mentions
+    } else {
+        row.mentions.saturating_sub(row.wide_mentions)
+    }
 }
 
 /// `badge` with the other saved servers' mentions and unreads added
@@ -114,7 +129,7 @@ pub fn favicon(badge: Badge) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sidebar::{Category, ChannelKind, ChannelRow};
+    use crate::sidebar::{Category, ChannelKind};
 
     fn sidebar(rows: Vec<ChannelRow>) -> SidebarModel {
         SidebarModel {
@@ -187,32 +202,52 @@ mod tests {
             Team::new("t2", "Two").mentions(4),
         ];
         assert_eq!(
-            dock_badge(&model, &teams, Some(&current)),
+            dock_badge(&model, &teams, Some(&current), false),
             Badge::Mentions(7)
+        );
+    }
+
+    /// Mentions of the user by name punch through a mute; `@channel`,
+    /// `@all` and `@here` there count only when the user asks.
+    #[test]
+    fn channel_wide_mentions_in_muted_channels_count_only_when_asked() {
+        let mut muted = row("b").mentions(3).muted();
+        muted.wide_mentions = 2;
+        let model = sidebar(vec![muted]);
+        assert_eq!(dock_badge(&model, &[], None, false), Badge::Mentions(1));
+        assert_eq!(dock_badge(&model, &[], None, true), Badge::Mentions(3));
+        let mut only_wide = row("c").mentions(1).muted();
+        only_wide.wide_mentions = 1;
+        assert_eq!(
+            dock_badge(&sidebar(vec![only_wide]), &[], None, false),
+            Badge::Clear
         );
     }
 
     #[test]
     fn unread_without_mentions_is_a_dot_unless_muted() {
         assert_eq!(
-            dock_badge(&sidebar(vec![row("a")]), &[], None),
+            dock_badge(&sidebar(vec![row("a")]), &[], None, false),
             Badge::Clear
         );
         assert_eq!(
-            dock_badge(&sidebar(vec![row("a").unread()]), &[], None),
+            dock_badge(&sidebar(vec![row("a").unread()]), &[], None, false),
             Badge::Unread
         );
         assert_eq!(
-            dock_badge(&sidebar(vec![row("a").unread().muted()]), &[], None),
+            dock_badge(&sidebar(vec![row("a").unread().muted()]), &[], None, false),
             Badge::Clear
         );
         let threads = SidebarModel {
             unread_threads: 1,
             ..sidebar(vec![])
         };
-        assert_eq!(dock_badge(&threads, &[], None), Badge::Unread);
+        assert_eq!(dock_badge(&threads, &[], None, false), Badge::Unread);
         let other = [Team::new("t2", "Two").unread()];
-        assert_eq!(dock_badge(&sidebar(vec![]), &other, None), Badge::Unread);
+        assert_eq!(
+            dock_badge(&sidebar(vec![]), &other, None, false),
+            Badge::Unread
+        );
     }
 
     #[test]
@@ -221,13 +256,13 @@ mod tests {
         other.set_muted(true);
         assert!(!other.unread);
         assert_eq!(
-            dock_badge(&sidebar(vec![]), std::slice::from_ref(&other), None),
+            dock_badge(&sidebar(vec![]), std::slice::from_ref(&other), None, false),
             Badge::Clear
         );
         let mut mentioned = Team::new("t2", "Two").unread().mentions(2);
         mentioned.set_muted(true);
         assert_eq!(
-            dock_badge(&sidebar(vec![]), &[mentioned], None),
+            dock_badge(&sidebar(vec![]), &[mentioned], None, false),
             Badge::Mentions(2)
         );
         other.set_muted(false);
@@ -237,7 +272,12 @@ mod tests {
         let mut shown = Team::new("t1", "One");
         shown.set_muted(true);
         assert_eq!(
-            dock_badge(&sidebar(vec![row("a").unread()]), &[shown], Some(&current)),
+            dock_badge(
+                &sidebar(vec![row("a").unread()]),
+                &[shown],
+                Some(&current),
+                false
+            ),
             Badge::Clear
         );
     }
@@ -251,18 +291,18 @@ mod tests {
             thread_mentions: 3,
             ..sidebar(vec![row("a").mentions(1)])
         };
-        assert_eq!(dock_badge(&model, &[], None), Badge::Mentions(4));
+        assert_eq!(dock_badge(&model, &[], None, false), Badge::Mentions(4));
         let quiet = SidebarModel {
             thread_mentions: 0,
             ..model
         };
-        assert_eq!(dock_badge(&quiet, &[], None), Badge::Mentions(1));
+        assert_eq!(dock_badge(&quiet, &[], None, false), Badge::Mentions(1));
     }
 
     #[test]
     fn nothing_shows_while_loading_or_signed_out() {
         assert_eq!(
-            dock_badge(&SidebarModel::loading(), &[], None),
+            dock_badge(&SidebarModel::loading(), &[], None, false),
             Badge::Clear
         );
     }

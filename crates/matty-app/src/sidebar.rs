@@ -98,6 +98,10 @@ pub struct ChannelRow {
     /// user asks for it (#1879).
     pub unread_count: usize,
     pub mentions: usize,
+    /// In a muted channel, those of `mentions` that only `@channel`, `@all`
+    /// or `@here` made: the app icon's badge leaves them out unless the
+    /// user counts them.
+    pub wide_mentions: usize,
     /// One of the mentions is in an urgent message: the count turns red,
     /// as the official client's does.
     pub urgent: bool,
@@ -287,6 +291,7 @@ impl ChannelRow {
             unread: false,
             unread_count: 0,
             mentions: 0,
+            wide_mentions: 0,
             urgent: false,
             muted: false,
             person: None,

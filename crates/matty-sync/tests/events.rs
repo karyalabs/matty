@@ -755,6 +755,63 @@ async fn a_team_wide_thread_read_clears_the_teams_threads() {
     );
 }
 
+/// In a muted channel where the user takes `@channel`, `@all` and `@here`,
+/// the sidebar and the rail say which mentions only those made, so the
+/// app icon can leave them out; naming the user still counts.
+#[tokio::test]
+async fn channel_wide_mentions_in_a_muted_channel_are_told_apart() {
+    let me = User {
+        id: ME.into(),
+        username: "arya".into(),
+        notify_props: HashMap::from([("channel".to_owned(), "true".to_owned())]),
+        ..User::default()
+    };
+    let muted = ChannelMember {
+        channel_id: "c1".into(),
+        user_id: ME.into(),
+        msg_count: 2,
+        msg_count_root: 2,
+        notify_props: HashMap::from([
+            ("mark_unread".to_owned(), "mention".to_owned()),
+            ("ignore_channel_mentions".to_owned(), "off".to_owned()),
+        ]),
+        ..ChannelMember::default()
+    };
+    let mut wide = post("p2", "c1", "", "u2", 20);
+    wide.message = "@here standup".into();
+    let mut named = post("p3", "c1", "", "u2", 21);
+    named.message = "@arya can you look".into();
+    let (seen, _, _dir) = run(vec![
+        event(WsEvent::UserUpdated(Box::new(me))),
+        event(WsEvent::ChannelMemberUpdated(Box::new(muted))),
+        posted(wide, &[ME]),
+        posted(named, &[ME]),
+    ])
+    .await;
+    let row = seen
+        .iter()
+        .rev()
+        .find_map(|c| match c {
+            ChangeSet::Sidebar { team_id, sections } if team_id == "t1" => sections[0]
+                .channels
+                .iter()
+                .find(|channel| channel.id == "c1")
+                .cloned(),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!((row.unreads.mentions, row.unreads.wide_mentions), (2, 1));
+    let team = seen
+        .iter()
+        .rev()
+        .find_map(|c| match c {
+            ChangeSet::Unreads { teams } => teams.iter().find(|t| t.id == "t1").cloned(),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!((team.mentions, team.wide_mentions), (2, 1));
+}
+
 #[tokio::test]
 async fn open_threads_get_their_replies() {
     let (seen, _, _dir) = run(vec![

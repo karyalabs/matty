@@ -344,6 +344,7 @@ impl MainWindow {
             (servers, current)
         } else {
             let settings = self.settings.read(cx).get();
+            let count_wide = settings.badge_muted_channel_wide;
             let current = settings.current_server();
             let servers = settings
                 .servers
@@ -353,7 +354,7 @@ impl MainWindow {
                     let rail = Server::new(server.label().to_owned())
                         .key(server.data_key())
                         .host(crate::live::url_host(&server.server).to_owned());
-                    match self.watches.unreads(&server.data_key()) {
+                    match self.watches.unreads(&server.data_key(), count_wide) {
                         Some((mentions, unread)) if current != Some(index) => {
                             rail.unread(unread).mentions(mentions)
                         }

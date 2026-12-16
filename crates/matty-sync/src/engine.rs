@@ -23,6 +23,7 @@ use crate::change::{
 use crate::commands::{self, Write};
 use crate::events::{self, Fetch};
 use crate::load::{self, Loaded};
+use crate::muted;
 use crate::outbox;
 use crate::presence::StatusBatcher;
 use crate::typing::TypingThrottle;
@@ -2314,6 +2315,9 @@ pub(crate) struct Engine {
     floors: std::collections::HashMap<String, i64>,
     /// Thumbnails on their way from the server.
     fetching: BTreeSet<String>,
+    /// Muted channels whose unread posts were fetched to explain their
+    /// mentions, by read time and count (see [`muted::to_fetch`]).
+    muted_tried: std::collections::HashSet<(String, i64, i64)>,
     /// What the server said about each link asked for while composing.
     link_previews: std::collections::HashMap<String, Option<Arc<matty_api::models::OpenGraph>>>,
     /// Where GIPHY's API is: `MATTY_GIPHY_API` for a local stand-in.
@@ -2358,6 +2362,7 @@ impl Engine {
             uploads: std::collections::HashMap::new(),
             media: None,
             fetching: BTreeSet::new(),
+            muted_tried: std::collections::HashSet::new(),
             link_previews: std::collections::HashMap::new(),
             giphy_api: giphy_api(),
             history: std::collections::HashMap::new(),
@@ -5872,6 +5877,17 @@ impl Engine {
                 dirty.channels.insert(channel_id);
                 dirty.threads.extend(self.open_threads.iter().cloned());
             }
+            Loaded::UnreadPosts {
+                channel_id,
+                posts: list,
+            } => {
+                let tx = self.store.write()?;
+                let fresh: Vec<_> = list.posts.into_values().collect();
+                posts::insert_posts(&tx, &fresh)?;
+                events::touch_channel(&tx, &channel_id, dirty)?;
+                tx.commit()?;
+                dirty.channels.insert(channel_id);
+            }
             Loaded::Reset {
                 channel_id,
                 posts: list,
@@ -6172,6 +6188,7 @@ impl Engine {
             .position(|change| matches!(change, ChangeSet::Connection(Connection::Loaded)))
             .map(|at| changes.remove(at));
         let conn = self.store.conn();
+        let mut unexplained = Vec::new();
         let user_id = posts::cursor(conn, ME_KEY).ok().flatten();
         let mode = match cached_crt(conn) {
             Ok(true) => UnreadMode::CollapsedThreads,
@@ -6183,12 +6200,27 @@ impl Engine {
             } else {
                 dirty.teams.into_iter().collect()
             };
+            let unreads = dirty.unreads || !dirty.thread_lists.is_empty();
+            let split = if teams.is_empty() && !unreads {
+                muted::Split::default()
+            } else {
+                split_muted(conn, user_id, mode)
+            };
+            // Offline, the fetch waits for a session to ask in.
+            if self.session.is_some() {
+                unexplained = muted::to_fetch(&split, &mut self.muted_tried);
+            }
             for team_id in teams {
                 match sidebar::sidebar_snapshot(conn, &team_id, user_id, mode) {
-                    Ok(sections) => changes.push(ChangeSet::Sidebar {
-                        team_id,
-                        sections: Arc::from(sections),
-                    }),
+                    Ok(mut sections) => {
+                        for channel in sections.iter_mut().flat_map(|s| s.channels.iter_mut()) {
+                            channel.unreads.wide_mentions = split.wide_in(&channel.id);
+                        }
+                        changes.push(ChangeSet::Sidebar {
+                            team_id,
+                            sections: Arc::from(sections),
+                        });
+                    }
                     Err(error) => tracing::error!(%error, "could not read a sidebar snapshot"),
                 }
             }
@@ -6199,11 +6231,16 @@ impl Engine {
                 }
             }
             // A thread's unread state moves its team's badge too.
-            if dirty.unreads || !dirty.thread_lists.is_empty() {
+            if unreads {
                 match sidebar::teams_with_unreads(conn, user_id, mode) {
-                    Ok(teams) => changes.push(ChangeSet::Unreads {
-                        teams: Arc::from(teams),
-                    }),
+                    Ok(mut teams) => {
+                        for team in &mut teams {
+                            team.wide_mentions = split.wide_in_team(&team.id);
+                        }
+                        changes.push(ChangeSet::Unreads {
+                            teams: Arc::from(teams),
+                        });
+                    }
                     Err(error) => tracing::error!(%error, "could not read team unreads"),
                 }
             }
@@ -6366,6 +6403,12 @@ impl Engine {
         for change in changes {
             self.subscribers
                 .retain(|subscriber| subscriber.try_send(change.clone()).is_ok());
+        }
+        for channel_id in unexplained {
+            self.fetch(Fetch::UnreadPosts {
+                channel_id,
+                collapsed_threads: mode == UnreadMode::CollapsedThreads,
+            });
         }
     }
 
@@ -6878,6 +6921,23 @@ fn react_locally(
     }
     events::touch_posts(&post, dirty);
     Ok(())
+}
+
+/// The channel-wide mentions in the user's muted channels; none when the
+/// user or the store cannot say.
+fn split_muted(conn: &Db, user_id: &str, mode: UnreadMode) -> muted::Split {
+    let me = match sidebar::users(conn, &[user_id.to_owned()]) {
+        Ok(mut users) if !users.is_empty() => users.swap_remove(0),
+        Ok(_) => return muted::Split::default(),
+        Err(error) => {
+            tracing::error!(%error, "could not read the user");
+            return muted::Split::default();
+        }
+    };
+    muted::split(conn, &me, mode).unwrap_or_else(|error| {
+        tracing::error!(%error, "could not read muted channels' mentions");
+        muted::Split::default()
+    })
 }
 
 pub(crate) fn cached_crt(conn: &Db) -> Result<bool, StoreError> {

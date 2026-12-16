@@ -597,8 +597,13 @@ impl MainWindow {
                 let ask_images = store.read(cx).get().load_remote_images == RemoteImages::Ask;
                 let words = store.read(cx).get().channel_keywords.clone();
                 let image_sites = store.read(cx).get().image_sites.clone();
+                let count_wide = store.read(cx).get().badge_muted_channel_wide;
                 if let Some(live) = this.live.as_mut() {
                     let update = live.set_names(names);
+                    this.apply_update(update, window, cx);
+                }
+                if let Some(live) = this.live.as_mut() {
+                    let update = live.set_count_muted_wide(count_wide);
                     this.apply_update(update, window, cx);
                 }
                 if let Some(live) = this.live.as_mut() {
@@ -2719,6 +2724,7 @@ impl MainWindow {
         // Nothing is on screen yet, so the update has nothing to show.
         self.recall_places(&account.data_key(), &mut live, cx);
         let _ = live.set_names(self.settings.read(cx).get().name_format);
+        let _ = live.set_count_muted_wide(self.settings.read(cx).get().badge_muted_channel_wide);
         let _ = live.set_channel_words(&self.settings.read(cx).get().channel_keywords);
         let _ = live.set_ask_remote_images(
             self.settings.read(cx).get().load_remote_images == RemoteImages::Ask,
@@ -8337,8 +8343,13 @@ impl MainWindow {
     /// loading and the badge clears.
     fn update_badge(&mut self, cx: &mut Context<Self>) {
         let rail = self.teams_model.read(cx);
-        let badge =
-            crate::badge::dock_badge(self.sidebar.read(cx).model(), rail.teams(), rail.current());
+        let count_wide = self.settings.read(cx).get().badge_muted_channel_wide;
+        let badge = crate::badge::dock_badge(
+            self.sidebar.read(cx).model(),
+            rail.teams(),
+            rail.current(),
+            count_wide,
+        );
         let badge = crate::badge::with_servers(badge, rail.servers(), rail.current_server());
         let badge = crate::badge::shown(badge, self.settings.read(cx).get().unread_badge);
         if badge != self.badge {

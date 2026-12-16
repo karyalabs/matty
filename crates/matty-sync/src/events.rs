@@ -30,6 +30,12 @@ pub(crate) enum Fetch {
     /// A channel's counts, after someone else joined or left it; only an
     /// open channel's are asked for.
     Stats(String),
+    /// A muted channel's unread posts, to tell the user's own mentions in
+    /// it from channel-wide ones; with Collapsed Reply Threads, roots only.
+    UnreadPosts {
+        channel_id: String,
+        collapsed_threads: bool,
+    },
 }
 
 /// Asks once for a channel's new counts after someone else joined or left

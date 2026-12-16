@@ -953,6 +953,33 @@ pub fn threads(
     Ok(threads)
 }
 
+/// The text of up to `limit` cached posts in a channel newer than `after`
+/// that someone other than `user_id` wrote, newest first; with
+/// `roots_only`, thread replies are left out.
+pub fn unread_messages(
+    conn: &Connection,
+    channel_id: &str,
+    user_id: &str,
+    after: i64,
+    roots_only: bool,
+    limit: usize,
+) -> Result<Vec<String>> {
+    let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+    let messages = conn
+        .prepare_cached(
+            "SELECT message FROM posts
+             WHERE channel_id = ?1 AND user_id != ?2 AND create_at > ?3 AND delete_at = 0
+               AND (?4 = 0 OR root_id = '')
+             ORDER BY create_at DESC LIMIT ?5",
+        )?
+        .query_map(
+            params![channel_id, user_id, after, roots_only, limit],
+            |row| row.get(0),
+        )?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(messages)
+}
+
 /// The key under which a channel's `since` cursor is stored.
 pub fn channel_since_key(channel_id: &str) -> String {
     format!("posts_since:{channel_id}")
