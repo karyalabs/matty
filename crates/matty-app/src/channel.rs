@@ -4625,7 +4625,16 @@ impl ChannelView {
         let top = self.list.read(cx).logical_scroll_top().item_ix;
         let above = post_row(model, &self.rows, next).is_some_and(|row| row < top);
         let count = self.mention_hops.len();
-        Some(
+        // The rows tell which mentions came on screen as they lay out, after
+        // this renders: the pill shows only if one is still off screen, so
+        // a channel opened with its one mention in view never flashes it.
+        let (hops, seen) = (self.mention_hops.clone(), self.seen_hops.clone());
+        let off_screen = move || {
+            let seen = seen.borrow();
+            hops.iter().any(|hop| !seen.contains(hop))
+        };
+        Some(PaintWhen::new(
+            off_screen,
             div()
                 .absolute()
                 .bottom(theme.space(3.))
@@ -4649,7 +4658,7 @@ impl ChannelView {
                         )
                         .on_click(cx.listener(|this, _, _, cx| this.next_mention(cx))),
                 ),
-        )
+        ))
     }
 
     /// Scrolls to the reader's own newest message (#1553), keeping the
@@ -12987,6 +12996,78 @@ impl ChannelView {
                 .when_some(self.back_pill(cx), |list, pill| list.child(pill))
                 .when_some(self.mentions_pill(cx), |list, pill| list.child(pill))
                 .into_any_element()
+        }
+    }
+}
+
+/// `child`, prepainted and painted only if `visible` says so when its turn
+/// comes, after the elements before it: for an overlay that depends on
+/// where the rows above it land in this very frame. It always takes its
+/// layout, so it must not take room (an absolute overlay).
+struct PaintWhen {
+    visible: Box<dyn Fn() -> bool>,
+    child: gpui_kit::AnyElement,
+}
+
+impl PaintWhen {
+    fn new(visible: impl Fn() -> bool + 'static, child: impl IntoElement) -> Self {
+        Self {
+            visible: Box::new(visible),
+            child: child.into_any_element(),
+        }
+    }
+}
+
+impl gpui_kit::Element for PaintWhen {
+    type RequestLayoutState = ();
+    type PrepaintState = bool;
+
+    fn id(&self) -> Option<gpui_kit::ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&gpui_kit::GlobalElementId>,
+        _: Option<&gpui_kit::InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (gpui_kit::LayoutId, ()) {
+        (self.child.request_layout(window, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&gpui_kit::GlobalElementId>,
+        _: Option<&gpui_kit::InspectorElementId>,
+        _: gpui_kit::Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) -> bool {
+        let visible = (self.visible)();
+        if visible {
+            self.child.prepaint(window, cx);
+        }
+        visible
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&gpui_kit::GlobalElementId>,
+        _: Option<&gpui_kit::InspectorElementId>,
+        _: gpui_kit::Bounds<Pixels>,
+        _: &mut (),
+        visible: &mut bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if *visible {
+            self.child.paint(window, cx);
         }
     }
 }
