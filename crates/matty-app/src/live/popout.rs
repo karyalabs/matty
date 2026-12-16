@@ -152,6 +152,7 @@ impl Live {
             channel: None,
             member: None,
             stats: None,
+            known_stats: self.known_stats.clone(),
             members: None,
             extras: super::extras::Extras::fresh(),
             typing: Vec::new(),

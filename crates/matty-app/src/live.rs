@@ -206,6 +206,10 @@ pub struct Live {
     channel: Option<Arc<Channel>>,
     member: Option<Arc<ChannelMember>>,
     stats: Option<Arc<ChannelStats>>,
+    /// The last counts heard for each channel, so a channel opened again
+    /// shows its member and pinned counts in its first frame, before the
+    /// fresh ones come.
+    known_stats: HashMap<String, Arc<ChannelStats>>,
     /// The open channel's full member list once Channel info asked for it
     /// (#208): its people's ids, admins first, and which are admins.
     members: Option<Members>,
@@ -1248,6 +1252,7 @@ impl Live {
                 channel: None,
                 member: None,
                 stats: None,
+                known_stats: HashMap::new(),
                 members: None,
                 typing: Vec::new(),
                 thread_typing: Vec::new(),
@@ -1463,7 +1468,7 @@ impl Live {
         self.failed.clear();
         self.channel = None;
         self.member = None;
-        self.stats = None;
+        self.stats = self.known_stats.get(row.id.as_ref()).cloned();
         self.members = None;
         self.typing.clear();
         self.ask_bindings(&row.id);
@@ -1486,7 +1491,9 @@ impl Live {
                 self.channel = Some(channel);
                 self.member = member;
             }
-            self.stats = early.stats;
+            if early.stats.is_some() {
+                self.stats = early.stats;
+            }
         }
         self.open = Some(row);
         self.channel_model().expect("a channel is open")
@@ -4992,6 +4999,8 @@ impl Live {
                 update.history = Some((*at_start, *at_end, *failed));
             }
             ChangeSet::Stats(stats) if self.is_open(&stats.channel_id) => {
+                self.known_stats
+                    .insert(stats.channel_id.clone(), stats.clone());
                 self.stats = Some(stats.clone());
                 update.details = self.shown_details();
                 // Someone joined or left: a loaded member list follows.
@@ -8733,6 +8742,41 @@ pub(crate) mod tests {
             ..ChannelStats::default()
         })));
         assert_eq!(update.details, None);
+    }
+
+    /// A channel opened again shows the member and pinned counts last heard
+    /// for it in its first frame, rather than none until they are fetched
+    /// again; a channel never opened has none.
+    #[test]
+    fn a_channel_opened_again_has_its_counts_at_once() {
+        let mut live = live();
+        let model = live.open(ChannelRow::new("c1", "town", ChannelKind::Public));
+        assert_eq!((model.members, model.pinned), (0, 0));
+        let _ = live.apply(&ChangeSet::Stats(Arc::new(ChannelStats {
+            channel_id: "c1".into(),
+            member_count: 12,
+            pinnedpost_count: 4,
+            ..ChannelStats::default()
+        })));
+        let model = live.open(ChannelRow::new("c2", "random", ChannelKind::Public));
+        assert_eq!(
+            (model.members, model.pinned),
+            (0, 0),
+            "c2 was never counted"
+        );
+        let model = live.open(ChannelRow::new("c1", "town", ChannelKind::Public));
+        assert_eq!((model.members, model.pinned), (12, 4));
+        // Fresh counts replace the remembered ones.
+        let _ = live.apply(&ChangeSet::Stats(Arc::new(ChannelStats {
+            channel_id: "c1".into(),
+            member_count: 13,
+            pinnedpost_count: 4,
+            ..ChannelStats::default()
+        })));
+        assert_eq!(live.channel_model().map(|model| model.members), Some(13));
+        let _ = live.open(ChannelRow::new("c2", "random", ChannelKind::Public));
+        let model = live.open(ChannelRow::new("c1", "town", ChannelKind::Public));
+        assert_eq!(model.members, 13);
     }
 
     #[test]
