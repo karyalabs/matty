@@ -102,6 +102,10 @@ build() {
     export CARGO_UNSTABLE_BUILD_STD=std,panic_abort
     export CARGO_TARGET_DIR="$target_dir"
     export CFLAGS_wasm32_unknown_unknown="-matomics -mbulk-memory -mmutable-globals"
+    # Optimize SQLite for download size without changing the frame renderer.
+    if [[ "$profile" == web ]]; then
+        export CFLAGS_wasm32_unknown_unknown="$CFLAGS_wasm32_unknown_unknown -Oz"
+    fi
     # Shared memory for GPUI's worker threads, as gpuicn's showcase builds it.
     export CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS="-C target-feature=+atomics,+bulk-memory,+mutable-globals \
 -C link-arg=--shared-memory -C link-arg=--max-memory=1073741824 -C link-arg=--import-memory \
@@ -117,7 +121,7 @@ build() {
     if [[ "$profile" == web ]] && command -v wasm-opt >/dev/null; then
         # The features rustc's wasm32 target emits, plus threads. Not
         # --all-features: newer binaryen then emits imports browsers reject.
-        wasm-opt -Oz --enable-threads --enable-bulk-memory --enable-mutable-globals \
+        wasm-opt -Oz --merge-similar-functions --strip-debug --enable-threads --enable-bulk-memory --enable-mutable-globals \
             --enable-nontrapping-float-to-int --enable-sign-ext --enable-reference-types \
             --enable-multivalue "$app/matty-web_bg.wasm" -o "$app/matty-web_bg.wasm"
     fi

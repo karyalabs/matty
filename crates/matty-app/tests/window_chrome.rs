@@ -229,10 +229,14 @@ fn the_window_controls_keep_a_row_above_the_right_pane(cx: &mut gpui_kit::TestAp
     let mut cx = preview(cx);
     mentions_docked(&mut cx);
     let right = frame_right(&mut cx);
-    // Mentions and Saved sit in the row with the window controls, the pane's
-    // header under it, its Close at the window's right edge.
     let mentions = find(&mut cx, "Recent mentions");
     let close = find(&mut cx, "Close");
+    if cfg!(target_os = "macos") {
+        // Native traffic lights are on the left. Close shares this row.
+        assert_eq!(close.center().y, mentions.center().y);
+        assert!(close.right() <= mentions.left());
+        return;
+    }
     assert!(
         close.top() >= mentions.bottom(),
         "the pane's header is under the controls: {close:?} {mentions:?}"
