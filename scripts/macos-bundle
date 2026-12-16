@@ -46,7 +46,9 @@ app="$out/$name.app"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$bin" "$app/Contents/MacOS/matty"
-cp "$root/LICENSE" "$root/NOTICE" "$app/Contents/Resources/"
+# Matty's license, and NOTICE with the licenses of what the binary bundles.
+cp "$root/LICENSE" "$root/NOTICE" "$root/crates/matty-notify/assets/sounds/LICENSE-Apache-2.0.txt" \
+	"$root/crates/matty-app/assets/fonts/OFL.txt" "$app/Contents/Resources/"
 
 scheme_lines=""
 for scheme in ${schemes[@]+"${schemes[@]}"}; do

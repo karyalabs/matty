@@ -533,6 +533,17 @@ pub fn long_posts() -> Option<usize> {
     std::env::var("MATTY_PREVIEW_POSTS").ok()?.parse().ok()
 }
 
+/// `MATTY_PREVIEW_SEND_MS=<n>`: a message sent in the channel stays on its
+/// way for `n` milliseconds, then the server's copy takes its place under
+/// its own id, as sync's does, so a send's states show without a server.
+pub fn send_confirms_after() -> Option<std::time::Duration> {
+    if !enabled() {
+        return None;
+    }
+    let ms = std::env::var("MATTY_PREVIEW_SEND_MS").ok()?.parse().ok()?;
+    Some(std::time::Duration::from_millis(ms))
+}
+
 /// `posts` repeated to `count`, each copy with its own ids.
 fn repeat(posts: &[Post], count: usize) -> Vec<Post> {
     posts
@@ -1019,6 +1030,7 @@ pub fn channel(id: &str) -> Option<ChannelModel> {
             marks: std::sync::Arc::from([]),
         },
         edited: false,
+        edited_since_read: false,
         continues: false,
         mine: false,
         saved: false,
@@ -1175,6 +1187,7 @@ pub fn channel(id: &str) -> Option<ChannelModel> {
         },
         Post {
             edited: true,
+            edited_since_read: false,
             pinned: true,
             ..post(
                 "p4",
@@ -1939,6 +1952,7 @@ pub fn incoming(channel_id: &str) -> Vec<Post> {
         mentions_me: false,
         own_mentions: Default::default(),
         edited: false,
+        edited_since_read: false,
         continues: false,
         mine: false,
         saved: false,
@@ -2495,6 +2509,7 @@ pub(crate) fn thread_in(channel: &ChannelModel, post_id: &str) -> Option<ThreadM
         mentions_me: false,
         own_mentions: Default::default(),
         edited: false,
+        edited_since_read: false,
         continues,
         mine: author == "Arya",
         saved: false,

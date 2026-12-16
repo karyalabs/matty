@@ -381,6 +381,7 @@ const EDITED_SCHEME: &str = "matty-edited";
 /// table. On the user's own message a click opens the edit history.
 pub struct EditedMark {
     on_click: Option<OpenHistory>,
+    since_read: bool,
 }
 
 /// What a click on [`EditedMark`] does.
@@ -390,14 +391,28 @@ impl EditedMark {
     /// The marker; `on_click`, for the user's own message, opens its edit
     /// history.
     pub fn new(on_click: Option<OpenHistory>) -> Self {
-        Self { on_click }
+        Self {
+            on_click,
+            since_read: false,
+        }
+    }
+
+    /// Says the message changed after the user last read the channel
+    /// (#2038), in the link color.
+    pub fn since_read(mut self, since_read: bool) -> Self {
+        self.since_read = since_read;
+        self
     }
 
     fn element(&self, cx: &App) -> gpui_kit::AnyElement {
         use crate::style::TypeStyleExt as _;
         use gpui_kit::{InteractiveElement as _, StatefulInteractiveElement as _};
         let theme = UiTheme::read(cx).clone();
-        let muted = theme.colors.muted_foreground;
+        let muted = if self.since_read {
+            theme.colors.link()
+        } else {
+            theme.colors.muted_foreground
+        };
         let marker = div()
             .flex()
             .items_center()
@@ -413,7 +428,11 @@ impl EditedMark {
                     ))
                     .text_color(muted),
             )
-            .child(crate::t!("chan-edited"));
+            .child(if self.since_read {
+                crate::t!("chan-edited-since-read")
+            } else {
+                crate::t!("chan-edited")
+            });
         let Some(on_click) = self.on_click.clone() else {
             return marker.into_any_element();
         };

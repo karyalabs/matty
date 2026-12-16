@@ -664,8 +664,9 @@ impl PopOutView {
             Some((live, changes)) => (Some(live), Some(changes)),
             None => (None, None),
         };
-        let me: SharedString = match live.as_ref().and_then(Live::me_user) {
-            Some(user) => crate::transcript::display_name(user).into(),
+        // As sync names the user's posts, so a send's row keeps its header.
+        let me: SharedString = match live.as_ref().and_then(Live::my_display_name) {
+            Some(name) => name.into(),
             None if crate::preview::enabled() => "Arya".into(), // i18n-ignore: preview data
             None => t!("popout-you"),
         };

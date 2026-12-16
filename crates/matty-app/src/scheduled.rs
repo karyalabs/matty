@@ -200,7 +200,7 @@ pub(crate) fn when(
     } else if Some(at.date()) == today.tomorrow().ok() {
         ("tomorrow", String::new())
     } else {
-        ("other", at.strftime("%A, %B %-d").to_string())
+        ("other", crate::clock::long_date(at.date(), true, false))
     };
     Some((day, date, time))
 }

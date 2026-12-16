@@ -226,14 +226,21 @@ pub fn task_marker(done: usize, total: usize, theme: &UiTheme) -> gpui_kit::AnyE
 }
 
 /// Mattermost's "✎ Edited" marker, muted. On the user's own post it is a
-/// button that opens the edit history, as in the webapp.
+/// button that opens the edit history, as in the webapp. Edited since
+/// the user last read the channel, it says so in the link color
+/// (#2038).
 pub fn edited_marker(
     id: impl Into<gpui_kit::ElementId>,
     mine: bool,
+    since_read: bool,
     theme: &UiTheme,
     open_history: impl Fn(&mut Window, &mut App) + 'static,
 ) -> gpui_kit::AnyElement {
-    let muted = theme.colors.muted_foreground;
+    let muted = if since_read {
+        theme.colors.link()
+    } else {
+        theme.colors.muted_foreground
+    };
     let marker = div()
         .flex()
         .items_center()
@@ -245,7 +252,11 @@ pub fn edited_marker(
                 .size(scaled(theme, metrics::ICON_TINY))
                 .text_color(muted),
         )
-        .child(t!("chan-edited"));
+        .child(if since_read {
+            t!("chan-edited-since-read")
+        } else {
+            t!("chan-edited")
+        });
     if !mine {
         return marker.into_any_element();
     }
@@ -751,8 +762,13 @@ pub(crate) fn minutes_ago(created_ms: i64, now_ms: i64) -> Option<i64> {
 
 /// A sent post's time as the header shows it: "now" or "12 min" for a
 /// recent one when Preferences ask (#1805), else its clock time.
-pub(crate) fn shown_time(post: &Post, clock: &SharedString, cx: &App) -> SharedString {
-    let relative = post.status == PostStatus::Sent
+pub(crate) fn shown_time(
+    post: &Post,
+    status: PostStatus,
+    clock: &SharedString,
+    cx: &App,
+) -> SharedString {
+    let relative = status == PostStatus::Sent
         && SettingsStore::try_global(cx).is_some_and(|store| store.read(cx).get().relative_times);
     match relative
         .then(|| {
@@ -769,8 +785,10 @@ pub(crate) fn shown_time(post: &Post, clock: &SharedString, cx: &App) -> SharedS
     }
 }
 
-pub(crate) fn post_time(post: &Post, away: bool, cx: &App) -> SharedString {
-    match post.status {
+/// The time a row shows for `post`, drawn as `status` (see
+/// [`crate::post_row::SendGrace`]).
+pub(crate) fn post_time(post: &Post, status: PostStatus, away: bool, cx: &App) -> SharedString {
+    match status {
         PostStatus::Sent | PostStatus::Ephemeral => {
             ClockFormat::current(cx).format(post.time).into()
         }
@@ -1194,13 +1212,42 @@ pub enum PostStatus {
 
 impl PostStatus {
     pub(crate) fn outgoing() -> Self {
-        // Online fixtures have no sync response to replace the local row.
-        if crate::preview::enabled() && crate::preview::queued() == 0 {
+        // Online fixtures have no sync response to replace the local row,
+        // unless they stand in for one.
+        if crate::preview::enabled()
+            && crate::preview::queued() == 0
+            && crate::preview::send_confirms_after().is_none()
+        {
             Self::Sent
         } else {
             Self::Pending
         }
     }
+}
+
+/// The time, day and date of the composer's own row for a send made at
+/// `now` (ms), and whether it joins the run of `posts` above it, as sync's
+/// copy of the send and then the server's will have them: each takes the
+/// row's place without changing it.
+pub(crate) fn outgoing_stamp(posts: &[Post], now: i64) -> (u16, SharedString, SharedString, bool) {
+    let zone = crate::clock::zone();
+    let today = jiff::Timestamp::from_millisecond(now)
+        .map(|at| at.to_zoned(zone.clone()).date())
+        .unwrap_or_default();
+    let (time, day, date) = crate::transcript::when(now, &zone, today);
+    // As the transcript groups a run: the same author, under their own
+    // name, the same day and a few minutes apart.
+    let continues = posts.last().is_some_and(|last| {
+        last.mine
+            && last.kind == PostKind::Regular
+            && last.status != PostStatus::Ephemeral
+            && last.webhook.is_none()
+            && last.ai_generated.is_none()
+            && last.created_ms > 0
+            && now - last.created_ms < crate::transcript::GROUP_MS
+            && last.day == day
+    });
+    (time, day, date, continues)
 }
 
 /// Mattermost's default `MaxPostSize`, until the server's config arrives.
@@ -1348,6 +1395,9 @@ pub struct Post {
     /// Mattermost; other mentions read as links.
     pub own_mentions: crate::links::OwnMentions,
     pub edited: bool,
+    /// Someone else edited it after the user last read the channel
+    /// (#2038).
+    pub edited_since_read: bool,
     /// True when the previous post is from the same author within five
     /// minutes; the row then hides its avatar and header.
     pub continues: bool,
@@ -2108,11 +2158,75 @@ pub(crate) struct NextMessage(pub std::collections::HashSet<SharedString>);
 
 impl gpui_kit::Global for NextMessage {}
 
+/// "15:00 UTC is 20:30 your time" for a message holding a time written
+/// with its zone (#2037); choosing it copies the user's time.
+fn zoned_time_item(post: &Post, cx: &App) -> Option<MenuItem> {
+    let (written, minutes, offset) = outgoing::find_zoned_time(&post.body)?;
+    let (mine, days) = outgoing::zoned_in(post.created_ms, minutes, offset, &crate::clock::zone())?;
+    let clock = crate::settings::ClockFormat::current(cx).format(mine);
+    let mine = match days {
+        0 => clock,
+        1 => t!("chan-time-next-day", time = clock).to_string(),
+        _ => t!("chan-time-day-before", time = clock).to_string(),
+    };
+    let label = t!("chan-zoned-time", written = written, mine = mine.clone());
+    Some(
+        MenuItem::new("post.menu.zoned-time", label)
+            .icon(LucideIcon::Clock)
+            .on_click(move |_, _, cx| {
+                cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(mine.clone()))
+            }),
+    )
+}
+
+/// Links the user copied this session to messages in private channels
+/// and direct or group messages (#2035): post id to the channel's id and
+/// name.
+#[derive(Clone, Default)]
+pub(crate) struct PrivateLinks(pub HashMap<String, (String, String)>);
+
+impl gpui_kit::Global for PrivateLinks {}
+
+pub(crate) fn remember_private_link(post_id: &str, channel: String, name: String, cx: &mut App) {
+    let mut links = cx.try_global::<PrivateLinks>().cloned().unwrap_or_default();
+    links.0.insert(post_id.to_owned(), (channel, name));
+    cx.set_global(links);
+}
+
+/// The post ids of the permalinks in `text`: what follows `/pl/`.
+fn linked_posts(text: &str) -> impl Iterator<Item = &str> {
+    text.match_indices("/pl/").filter_map(|(at, _)| {
+        let rest = &text[at + 4..];
+        let end = rest
+            .find(|c: char| !c.is_ascii_alphanumeric())
+            .unwrap_or(rest.len());
+        (end > 0).then(|| &rest[..end])
+    })
+}
+
+/// The name of the private place a link in `text` leads to, when it is
+/// not `here` (#2035).
+fn private_link_elsewhere(
+    text: &str,
+    here: &str,
+    links: &HashMap<String, (String, String)>,
+) -> Option<String> {
+    linked_posts(text)
+        .filter_map(|post| links.get(post))
+        .find(|(channel, _)| channel != here)
+        .map(|(_, name)| name.clone())
+}
+
 /// Whether the next message in `channel` will notify (#1768).
 /// Whether `channel` alone notifies right now (#1898).
 pub(crate) fn notifies_alone(channel: &str, cx: &App) -> bool {
     SettingsStore::try_global(cx)
         .is_some_and(|store| store.read(cx).get().notify_only_from(now_ms()) == Some(channel))
+}
+
+/// Whether someone joining `channel` notifies (#2036).
+pub(crate) fn watches_joins(channel: &str, cx: &App) -> bool {
+    SettingsStore::try_global(cx).is_some_and(|store| store.read(cx).get().watches_joins(channel))
 }
 
 /// Whether a header change in `channel` notifies (#2032).
@@ -3270,6 +3384,9 @@ pub struct ChannelView {
     /// Asks before the same message goes twice in a row (#1537), holding
     /// it in `held_send`.
     duplicate: DialogHandle,
+    /// "Share a link to a private message?" (#2035), and where it leads.
+    private_link_check: DialogHandle,
+    private_link: Option<SharedString>,
     /// Asks "Did you mean @…?" before a mention that names nobody here
     /// but nearly names a member goes (#1853), holding the message in
     /// `held_send` and the handle typed and meant in `mistyped`.
@@ -3399,9 +3516,18 @@ pub struct ChannelView {
     me: SharedString,
     /// Characters in the composer, for the Send button and the counter.
     draft_len: usize,
-    /// The channel and when the user began writing in its empty box, for
-    /// "3 new messages since you started writing" (#1894).
-    writing_since: Option<(SharedString, i64)>,
+    /// The channel the user is writing in, and the server time of the
+    /// newest post there they have had in view since they began: others'
+    /// posts after it are "new since you started writing" (#1894).
+    writing_seen: Option<outgoing::WritingSeen>,
+    /// Whether the window is the active one: a post that lands while it is
+    /// and the newest messages show has been seen.
+    window_active: bool,
+    /// Whether the window shows the channel: not Threads, Drafts or a drawer
+    /// over it, and in split view the pane with the focus (#2006).
+    in_view: bool,
+    /// Which of the user's sends still look sent while on their way.
+    send_grace: crate::post_row::SendGrace,
     /// Words in the composer, counted once the draft is long (#1781).
     draft_words: usize,
     /// The message shows as it will post, above the composer (#219).
@@ -3744,6 +3870,10 @@ impl ChannelView {
             cx.notify();
         })
         .detach();
+        cx.observe_window_activation(window, |this, window, _| {
+            this.window_active = window.is_window_active();
+        })
+        .detach();
         // A color tag given or taken away shows beside the composer (#1667);
         // the name's menu lists the user's own links (#1685).
         cx.observe_global::<crate::user_notes::UserNotes>(|this, cx| {
@@ -4027,16 +4157,27 @@ impl ChannelView {
                         this.sent.edited(&text);
                         this.draft_changed(&text, cx);
                         let slash_changed = this.slash.edited(&text);
-                        if this.draft_len == 0 && this.writing_since.take().is_some() {
+                        if this.draft_len == 0 && this.writing_seen.take().is_some() {
                             cx.notify();
                         }
                         // A restored draft is not the user typing.
                         if !this.draft.is_saved(&text) {
-                            if this.draft_len > 0
-                                && this.writing_since.is_none()
-                                && let Some(model) = this.model.as_ref()
-                            {
-                                this.writing_since = Some((model.id.clone(), now_ms()));
+                            if this.draft_len > 0 {
+                                let began = this.writing_seen.as_ref().is_none_or(|seen| {
+                                    this.model
+                                        .as_ref()
+                                        .is_none_or(|model| model.id != seen.channel)
+                                });
+                                // Typing with the newest messages in view
+                                // is reading what arrived unseen.
+                                let caught_up = this
+                                    .writing_seen
+                                    .as_ref()
+                                    .is_some_and(outgoing::WritingSeen::missed)
+                                    && this.reading_here(cx);
+                                if began || caught_up {
+                                    this.seen_while_writing(cx);
+                                }
                             }
                             this.schedule_draft_save(cx);
                             if this.draft_len > 0 {
@@ -4145,6 +4286,8 @@ impl ChannelView {
             channel_wide: DialogHandle::new(false),
             no_attachment: DialogHandle::new(false),
             duplicate: DialogHandle::new(false),
+            private_link_check: DialogHandle::new(false),
+            private_link: None,
             mistyped_check: DialogHandle::new(false),
             mistyped: None,
             next_unread: None,
@@ -4207,7 +4350,10 @@ impl ChannelView {
             deleting_picked: Vec::new(),
             me: me.into(),
             draft_len: 0,
-            writing_since: None,
+            writing_seen: None,
+            window_active: window.is_window_active(),
+            in_view: true,
+            send_grace: Default::default(),
             draft_words: 0,
             previewing: false,
             bookmarks_open: false,
@@ -4278,6 +4424,7 @@ impl ChannelView {
             model.as_ref().map_or(0, |model| model.posts.len()),
         );
         let switched = model.as_ref().map(|m| &m.id) != self.model.as_ref().map(|m| &m.id);
+        let was_reading = self.reading_here(cx);
         if switched {
             self.find = None;
             self.spotlight = None;
@@ -4389,6 +4536,9 @@ impl ChannelView {
         self.refresh_find();
         if let Some(id) = add_members {
             self.add_members_to(id, window, cx);
+        }
+        if !switched {
+            self.follow_meanwhile(was_reading, cx);
         }
         cx.notify();
     }
@@ -4747,6 +4897,9 @@ impl ChannelView {
         if scrolled_up {
             self.unseen += arrived;
         }
+        // Landed in view above the box the user is writing in, or not.
+        let reading = self.window_active && self.in_view && !scrolled_up && self.history.at_end;
+        self.follow_meanwhile(reading, cx);
         self.apply_pending_jump(cx);
         self.refresh_find();
         self.keep_permalink(cx);
@@ -5044,9 +5197,12 @@ impl ChannelView {
         let theme = UiTheme::read(cx).clone();
         if self.history.at_end {
             // Read to the end: the next unread channel, one click on
-            // (#1857).
-            let Some((id, name, mentions)) = self.next_unread.clone() else {
-                return div().into_any_element();
+            // (#1857), unless the reader turned the link off.
+            let shown = SettingsStore::try_global(cx)
+                .is_none_or(|store| store.read(cx).get().next_unread_link);
+            let end = div().debug_selector(|| "channel.end".into());
+            let Some((id, name, mentions)) = self.next_unread.clone().filter(|_| shown) else {
+                return end.into_any_element();
             };
             let label = if mentions > 0 {
                 t!(
@@ -5057,7 +5213,7 @@ impl ChannelView {
             } else {
                 t!("chan-next-unread", channel = name.to_string())
             };
-            return div()
+            return end
                 .flex()
                 .justify_center()
                 .px(scaled(&theme, metrics::GUTTER))
@@ -5561,9 +5717,14 @@ impl ChannelView {
             this.update(cx, |this, cx| {
                 if let Some(model) = this.model().filter(|model| model.id == id) {
                     // Sending or revisiting can schedule the same demo batch again.
+                    // Stamped as they arrive, as the server stamps a post.
                     let fresh = incoming
                         .into_iter()
                         .filter(|post| !model.posts.iter().any(|seen| seen.id == post.id))
+                        .map(|post| Post {
+                            created_ms: now_ms(),
+                            ..post
+                        })
                         .collect();
                     this.append_posts(fresh, cx);
                 }
@@ -6483,6 +6644,17 @@ impl ChannelView {
 
     /// The channel's draft changed elsewhere; the composer follows unless
     /// the user has typed since it was saved.
+    #[cfg(test)]
+    pub(crate) fn composer_for_tests(&self) -> &Entity<ComposerState> {
+        &self.composer
+    }
+
+    /// Whether the composer shows `key`'s draft with something in it.
+    pub fn shows_draft(&self, key: &crate::composer_draft::DraftKey, cx: &gpui_kit::App) -> bool {
+        self.draft.key() == Some(key)
+            && (!self.composer.read(cx).value(cx).trim().is_empty() || !self.tray.is_empty())
+    }
+
     pub fn refresh_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self
             .draft
@@ -6528,7 +6700,15 @@ impl ChannelView {
     /// composer and tells sync (PLAN §4.3: optimistic send through the
     /// outbox). Blank text and text over the limit stay in the composer.
     fn send(&mut self, text: SharedString, window: &mut Window, cx: &mut Context<Self>) {
-        self.remind_send = self.remind_next.take();
+        self.remind_send = self.remind_next.take().or_else(|| {
+            // A question asks for an answer (#2039).
+            let on = SettingsStore::try_global(cx)
+                .is_some_and(|store| store.read(cx).get().remind_questions);
+            (on && outgoing::asks_question(&text)).then(|| {
+                let now = crate::clock::now();
+                crate::nudges::default_after(&now, cx).due_ms(&now)
+            })
+        });
         self.also_send = self.also_next.take();
         crate::composer_history::record(&text, cx);
         self.sent.reset();
@@ -6904,6 +7084,31 @@ impl ChannelView {
         }));
     }
 
+    fn watches_joins(&self, cx: &App) -> bool {
+        self.model
+            .as_ref()
+            .is_some_and(|model| watches_joins(&model.id, cx))
+    }
+
+    /// "Tell me when someone joins" (#2036): someone else joining or
+    /// being added notifies, whatever the channel's settings. On this
+    /// computer.
+    fn toggle_join_watch(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.model.as_ref().map(|model| model.id.to_string()) else {
+            return;
+        };
+        let watch = !self.watches_joins(cx);
+        SettingsStore::global(cx).update(cx, |store, cx| {
+            store.update(cx, |settings| settings.set_join_watch(&id, watch))
+        });
+        self.rebuild_header_menu(cx);
+        cx.emit(ChannelEvent::Notice(if watch {
+            t!("chan-join-watch-on")
+        } else {
+            t!("chan-join-watch-off")
+        }));
+    }
+
     fn watches_header(&self, cx: &App) -> bool {
         self.model
             .as_ref()
@@ -7013,9 +7218,29 @@ impl ChannelView {
         self.send_past_duplicate(text, window, cx);
     }
 
-    /// Sends past the duplicate check: the mistyped mention check
+    /// Sends past the duplicate check: the private link check (#2035),
+    /// the other questions, then the message.
+    pub(super) fn send_past_duplicate(
+        &mut self,
+        text: SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let elsewhere = self.model.as_ref().and_then(|model| {
+            private_link_elsewhere(&text, &model.id, &cx.try_global::<PrivateLinks>()?.0)
+        });
+        if let Some(name) = elsewhere {
+            self.held_send = Some(text);
+            self.private_link = Some(name.into());
+            self.private_link_check.open(window, cx);
+            return;
+        }
+        self.send_past_private_link(text, window, cx);
+    }
+
+    /// Sends past the private link check: the mistyped mention check
     /// (#1853), the other questions, then the message.
-    fn send_past_duplicate(
+    pub(super) fn send_past_private_link(
         &mut self,
         text: SharedString,
         window: &mut Window,
@@ -7105,13 +7330,15 @@ impl ChannelView {
             .map(PostFile::from_upload)
             .collect();
         let file_ids: Vec<SharedString> = files.iter().map(|file| file.id.clone()).collect();
-        let Some(mut model) = self.model.as_deref().cloned() else {
+        let Some(model) = self.model.as_deref() else {
             return;
         };
+        let now = now_ms();
+        let (time, day, date, continues) = outgoing_stamp(&model.posts, now);
+        let author_id = own_id(&model.posts);
         let priority = self.take_priority(cx);
         let burn = std::mem::take(&mut self.burn) && self.may_burn(cx);
         self.pending_seq += 1;
-        let last = model.posts.last();
         let post = Post {
             ai_generated: None,
             burn: burn.then_some(Burn::Mine),
@@ -7119,21 +7346,21 @@ impl ChannelView {
             webhook: None,
             tag: None,
             author_status: None,
-            created_ms: 0,
+            created_ms: now,
             id: format!("pending-{}", self.pending_seq).into(),
             author: self.me.clone(),
-            author_id: own_id(&model.posts),
+            author_id,
             kind: PostKind::Regular,
-            time: last.map_or(0, |post| post.time),
-            day: last.map_or_else(|| TODAY.into(), |post| post.day.clone()),
-            date: SharedString::default(),
+            time,
+            day,
+            date,
             body: body.clone(),
             reactions: vec![],
             mentions_me: false,
             own_mentions: Default::default(),
             edited: false,
-            // Keep the delivery status visible on the new row.
-            continues: false,
+            edited_since_read: false,
+            continues,
             mine: true,
             saved: false,
             pinned: false,
@@ -7147,8 +7374,9 @@ impl ChannelView {
             image_sizes: Vec::new(),
             priority: Self::shown_priority(priority.as_ref()),
         };
-        model.posts.push(post);
-        self.set_model(Some(model), window, cx);
+        // Only the new row joins the list: rebuilding it would measure every
+        // row again in the frame that should only add this one.
+        self.append_posts(vec![post], cx);
         // Your own message always shows, as in Mattermost, even when the
         // list was scrolled up (#678).
         self.unseen = 0;
@@ -7169,6 +7397,15 @@ impl ChannelView {
         self._link_task = None;
         let file_ids_empty = file_ids.is_empty();
         crate::settings::note_mentions(&body, cx);
+        if let Some(after) = crate::preview::send_confirms_after() {
+            let id: SharedString = format!("pending-{}", self.pending_seq).into();
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(after).await;
+                this.update(cx, |this, cx| this.confirm_in_preview(id, cx))
+                    .ok();
+            })
+            .detach();
+        }
         cx.emit(ChannelEvent::Send {
             text: body.clone(),
             files: file_ids,
@@ -7189,11 +7426,65 @@ impl ChannelView {
         }
     }
 
+    /// The preview's stand-in for sync taking a send
+    /// ([`crate::preview::send_confirms_after`]): the server's copy, under
+    /// its own id, replaces the composer's row as sync's patch does.
+    fn confirm_in_preview(&mut self, id: SharedString, cx: &mut Context<Self>) {
+        let Some(model) = self.model.as_ref() else {
+            return;
+        };
+        let Some(at) = model.posts.iter().position(|post| post.id == id) else {
+            return;
+        };
+        let post = model.posts[at].clone();
+        let sent = Post {
+            id: format!("{id}-sent").into(),
+            status: PostStatus::Sent,
+            // Grouped as the transcript groups the server's posts.
+            continues: outgoing_stamp(&model.posts[..at], post.created_ms).3,
+            ..post
+        };
+        self.remove_posts(&[id], cx);
+        self.append_posts(vec![sent], cx);
+    }
+
     fn retry(&mut self, id: SharedString, cx: &mut Context<Self>) {
         let changed = self.mutate_post(&id, |post| post.status = PostStatus::Pending, cx);
         if changed {
             cx.emit(ChannelEvent::Retry(id));
         }
+    }
+
+    /// The user's name as sync writes it on their posts, for the rows of
+    /// their sends.
+    pub fn set_my_name(&mut self, name: SharedString) {
+        self.me = name;
+    }
+
+    /// Whether the window shows this channel to the user, as it decides
+    /// before marking the channel read: on screen, uncovered and, in split
+    /// view, focused. A post arriving while it doesn't isn't seen.
+    pub fn set_in_view(&mut self, in_view: bool) {
+        self.in_view = in_view;
+    }
+
+    pub fn in_view(&self) -> bool {
+        self.in_view
+    }
+
+    /// Times the user's sends that still look sent ([`SendGrace`]).
+    ///
+    /// [`SendGrace`]: crate::post_row::SendGrace
+    fn watch_sends(&mut self, cx: &mut Context<Self>) {
+        let posts = self
+            .model
+            .as_ref()
+            .map(|model| &model.posts[..])
+            .unwrap_or_default();
+        // Unsent posts sit at the bottom.
+        let recent = &posts[posts.len().saturating_sub(50)..];
+        self.send_grace
+            .watch(recent, cx, |this| &mut this.send_grace, Self::watch_sends);
     }
 
     fn last_own_post(&self) -> Option<SharedString> {
@@ -7463,10 +7754,6 @@ impl ChannelView {
             frequent,
             clock,
         )
-    }
-
-    fn typing_line(channel: &ChannelModel, cx: &App) -> impl IntoElement + use<> {
-        typing_line(&channel.typing, cx)
     }
 
     /// Opens the picker for `target` (a post to react to, or the composer).
@@ -8152,6 +8439,12 @@ impl ChannelView {
             ) {
                 items.insert(1.min(items.len()), item);
             }
+        }
+        // A time written with its zone, in the user's (#2037).
+        if matches!(menu, PostMenu::Context)
+            && let Some(item) = zoned_time_item(&post, cx)
+        {
+            items.insert(0, item);
         }
         if let Some((query, shown)) = selection_search(&self.menu_selection) {
             items.insert(
@@ -9320,6 +9613,15 @@ impl ChannelView {
                 on_view(Self::toggle_header_watch),
             ),
             listed(
+                "channel.menu.join-watch",
+                if self.watches_joins(cx) {
+                    t!("chan-menu-join-watch-off")
+                } else {
+                    t!("chan-menu-join-watch")
+                },
+                on_view(Self::toggle_join_watch),
+            ),
+            listed(
                 "channel.menu.notify-only",
                 if model.is_some_and(|model| notifies_alone(&model.id, cx)) {
                     t!("chan-menu-notify-only-off")
@@ -10077,14 +10379,25 @@ impl ChannelView {
             Some(channel) => format!("#{}", channel.name).into(),
             None => t!("chan-this-channel"),
         };
+        // Leaving a private channel can't be undone by the user alone
+        // (#2043): say so, and offer muting, which is often what was meant.
+        let private = self
+            .model
+            .as_ref()
+            .is_some_and(|channel| channel.kind == ChannelKind::Private);
+        let mute_instead = private && !self.model.as_ref().is_some_and(|channel| channel.muted);
+        let handle = self.leave.clone();
         let popup = dialog_popup("channel.leave.popup", t!("chan-leave-label"), cx)
             .child(
                 dialog_title("channel.leave.title", cx)
                     .child(t!("chan-leave-title", name = name.to_string())),
             )
             .child(
-                dialog_description("channel.leave.description", cx)
-                    .child(t!("chan-leave-description")),
+                dialog_description("channel.leave.description", cx).child(if private {
+                    t!("chan-leave-description-private")
+                } else {
+                    t!("chan-leave-description")
+                }),
             )
             .child(
                 div()
@@ -10097,6 +10410,17 @@ impl ChannelView {
                             .variant(ButtonVariant::Outline)
                             .label(t!("chan-cancel")),
                     )
+                    .when(mute_instead, |row| {
+                        row.child(
+                            Button::new("channel.leave.mute")
+                                .variant(ButtonVariant::Outline)
+                                .label(t!("chan-leave-mute-instead"))
+                                .on_click(cx.listener(move |_, _, window, cx| {
+                                    handle.close(window, cx);
+                                    cx.emit(ChannelEvent::SetMuted(true));
+                                })),
+                        )
+                    })
                     .child(
                         alert_dialog_action("channel.leave.confirm")
                             .variant(ButtonVariant::Destructive)
@@ -10914,7 +11238,7 @@ impl ChannelView {
         editor: Option<&crate::post_row::EditBox>,
         highlight: MessageHighlight,
         (
-            away,
+            (away, settling),
             previews_collapsed,
             profile_card,
             no_reactions,
@@ -10924,7 +11248,7 @@ impl ChannelView {
             spotlight,
             compact,
         ): (
-            bool,
+            (bool, bool),
             bool,
             usize,
             bool,
@@ -10962,6 +11286,7 @@ impl ChannelView {
                 reactable: !no_reactions,
                 image_width,
                 author_zone: profile.and_then(|profile| profile.time_zone.as_deref()),
+                settling,
             },
             cx,
         )
@@ -11623,13 +11948,18 @@ impl ChannelView {
                                     &post.id,
                                     this.model.as_ref().map(|model| model.id.as_ref()),
                                 );
+                            let settling = crate::post_row::settling(
+                                post,
+                                away,
+                                this.send_grace.slow_through(),
+                            );
                             let row = Self::post_row(
                                 post,
                                 profile,
                                 editor.as_ref(),
                                 highlight,
                                 (
-                                    away,
+                                    (away, settling),
                                     previews_collapsed,
                                     this.profile_cards,
                                     !this.may_react(),
@@ -12064,7 +12394,6 @@ impl ChannelView {
             .children(self.scheduled_hint(cx))
             .children(self.held_hint(cx))
             .children(self.old_draft_hint(cx))
-            .children(self.written_meanwhile_hint(cx))
             .children(self.note_hint(cx))
             .children(self.reach_hint(cx))
             .children(self.time_hint(cx))
@@ -12242,7 +12571,11 @@ impl ChannelView {
         });
         composer_footer(
             &channel.typing,
-            counter.into_iter().chain(as_file).collect(),
+            self.written_meanwhile_hint(cx)
+                .into_iter()
+                .chain(counter)
+                .chain(as_file)
+                .collect(),
             cx,
         )
         .px(scaled(&theme, metrics::GUTTER))
@@ -12524,8 +12857,9 @@ impl Render for ChannelView {
                     || channel.rights.remote_conversation
                     || channel.rights.no_shared_team
                 {
-                    view.child(Self::archived_note(&channel, cx))
-                        .child(Self::typing_line(&channel, cx))
+                    view.child(Self::archived_note(&channel, cx)).child(
+                        typing_line(&channel.typing, cx).children(self.written_meanwhile_hint(cx)),
+                    )
                 } else {
                     let schedule = (!self.burn
                         && self.can_send()
@@ -12540,7 +12874,10 @@ impl Render for ChannelView {
                     .map(|view| match self.picking_bar(cx) {
                         Some(bar) => view
                             .child(centered_row(centered_width(cx), bar.into_any_element()))
-                            .child(Self::typing_line(&channel, cx)),
+                            .child(
+                                typing_line(&channel.typing, cx)
+                                    .children(self.written_meanwhile_hint(cx)),
+                            ),
                         None => view
                             .child(centered_row(
                                 centered_width(cx),
@@ -12579,6 +12916,7 @@ impl Render for ChannelView {
             .child(self.channel_wide_dialog(window, cx))
             .child(self.no_attachment_dialog(window, cx))
             .child(self.duplicate_dialog(window, cx))
+            .child(self.private_link_dialog(window, cx))
             .child(self.mistyped_dialog(window, cx))
             .child(self.link_check.dialog(
                 "channel.link-check",
@@ -12771,6 +13109,7 @@ impl ChannelView {
         if self.unseen > 0 && !self.list.read(cx).is_scrolled_up() {
             self.unseen = 0;
         }
+        self.watch_sends(cx);
         self.prune_seen_mentions();
         if channel.loading && channel.posts.is_empty() {
             Self::loading(cx).into_any_element()
@@ -13880,6 +14219,56 @@ mod tests {
         });
     }
 
+    /// #1857: read to the end, a channel offers the next unread one; with
+    /// the setting off it ends at the newest message, keeping no room.
+    #[gpui_kit::test]
+    fn next_unread_shows_at_the_end_unless_turned_off(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| {
+            crate::ui::theme::init(cx);
+            crate::settings::SettingsStore::init(None, cx);
+        });
+        let mut general = crate::preview::channel("general").unwrap();
+        general.first_unread = None;
+        let (view, cx) = cx.add_window_view(|window, cx| ChannelView::new(None, "me", window, cx));
+        cx.update(|window, cx| {
+            view.update(cx, |view, cx| view.set_model(Some(general), window, cx));
+            window.draw(cx).clear(cx);
+            view.read(cx)
+                .list
+                .clone()
+                .update(cx, |list, cx| list.scroll_to_end(cx));
+        });
+        let end = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                window.draw(cx).clear(cx);
+            });
+            cx.debug_bounds("channel.end")
+                .expect("the transcript drawn to its end")
+                .size
+                .height
+        };
+        assert_eq!(end(cx), px(0.), "nothing unread, nothing offered");
+        cx.update(|_, cx| {
+            view.update(cx, |view, cx| {
+                view.set_next_unread(Some(("random".into(), "random".into(), 0)), cx)
+            })
+        });
+        assert!(end(cx) > px(20.), "the link");
+        let set = |on: bool, cx: &mut gpui_kit::VisualTestContext| {
+            cx.update(|_, cx| {
+                SettingsStore::global(cx).update(cx, |store, cx| {
+                    store.update(cx, |s| s.next_unread_link = on)
+                })
+            })
+        };
+        set(false, cx);
+        assert_eq!(end(cx), px(0.), "turned off, it takes no room");
+        set(true, cx);
+        assert!(end(cx) > px(20.), "and comes back");
+    }
+
     #[test]
     fn reminders_land_at_the_offered_times() {
         let zone = jiff::tz::TimeZone::get("Asia/Kolkata").unwrap();
@@ -14550,6 +14939,7 @@ mod tests {
             mentions_me: false,
             own_mentions: Default::default(),
             edited: false,
+            edited_since_read: false,
             continues: false,
             mine: false,
             saved: false,
@@ -15235,6 +15625,25 @@ mod tests {
     }
 
     #[test]
+    fn a_private_link_is_asked_about_only_outside_its_channel() {
+        let links = HashMap::from([(
+            "p1abc".to_owned(),
+            ("secret".to_owned(), "Leads".to_owned()),
+        )]);
+        let text = "see https://chat.example.com/team/pl/p1abc, thanks";
+        assert_eq!(
+            private_link_elsewhere(text, "town", &links).as_deref(),
+            Some("Leads")
+        );
+        assert_eq!(private_link_elsewhere(text, "secret", &links), None);
+        assert_eq!(
+            private_link_elsewhere("https://chat.example.com/team/pl/other", "town", &links),
+            None
+        );
+        assert_eq!(private_link_elsewhere("a /pl/ alone", "town", &links), None);
+    }
+
+    #[test]
     fn picking_to_newest_takes_the_post_and_later_ones_but_no_system_lines() {
         let mut channel = crate::preview::channel("town-square")
             .or_else(|| crate::preview::channel("general"))
@@ -15777,6 +16186,319 @@ mod tests {
             [("general".to_owned(), String::new())]
         );
         assert!(cx.update(|_, cx| DraftBook::get(cx, &DraftKey::channel("general")).is_none()));
+    }
+
+    /// A channel view on the preview's #general with the composer focused.
+    fn writing_in_general(
+        cx: &mut gpui_kit::TestAppContext,
+    ) -> (Entity<ChannelView>, &mut gpui_kit::VisualTestContext) {
+        use gpui_kit::Focusable as _;
+        cx.update(|cx| {
+            crate::ui::theme::init(cx);
+            crate::settings::SettingsStore::init(None, cx);
+        });
+        let general = crate::preview::channel("general").unwrap();
+        let (view, cx) =
+            cx.add_window_view(|window, cx| ChannelView::new(Some(general), "me", window, cx));
+        cx.update(|window, cx| {
+            let input = view.read(cx).composer.read(cx).input().clone();
+            input.read(cx).focus_handle(cx).focus(window, cx);
+            // At the newest messages, past the New messages line it opens at.
+            let list = view.read(cx).list.clone();
+            list.update(cx, |list, cx| list.scroll_to_end(cx));
+            window.draw(cx).clear(cx);
+        });
+        (view, cx)
+    }
+
+    /// A message from someone else, `ms` after the newest one in `view`.
+    fn arrives(
+        view: &Entity<ChannelView>,
+        id: &str,
+        ms: i64,
+        cx: &mut gpui_kit::VisualTestContext,
+    ) {
+        cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                let model = view.model.as_ref().unwrap();
+                let last = model.posts.iter().rfind(|post| !post.mine).unwrap();
+                let post = Post {
+                    id: id.to_string().into(),
+                    body: "Are we still on for three?".into(),
+                    created_ms: outgoing::newest_post_ms(&model.posts) + ms,
+                    status: PostStatus::Sent,
+                    continues: false,
+                    ..last.clone()
+                };
+                view.append_posts(vec![post], cx);
+            });
+            window.draw(cx).clear(cx);
+        });
+    }
+
+    /// #1894, reworked: a message that lands while the user writes with
+    /// the newest messages in view is seen; one that lands while they look
+    /// away counts until they type with it in view, and the line saying so
+    /// takes the typing line's room, moving nothing.
+    #[gpui_kit::test]
+    fn new_messages_while_writing_count_only_what_was_out_of_view(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let (view, cx) = writing_in_general(cx);
+        let count = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.update(|_, cx| view.read(cx).written_meanwhile_count())
+        };
+        let transcript = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.update(|_, cx| view.read(cx).transcript_bounds.get())
+        };
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        assert!(cx.update(|_, cx| view.read(cx).window_active));
+        assert!(cx.update(|_, cx| view.read(cx).at_newest(cx)));
+        cx.simulate_input("on it");
+        assert_eq!(count(cx), 0);
+
+        // Read as it lands, above the box.
+        arrives(&view, "seen", 1_000, cx);
+        assert_eq!(count(cx), 0);
+
+        // Away in another window: it waits.
+        let before = transcript(cx);
+        cx.deactivate_window();
+        arrives(&view, "missed", 2_000, cx);
+        assert_eq!(count(cx), 1);
+        assert_eq!(transcript(cx), before, "the line moves nothing");
+
+        // Back, it still says so until the user types with it in view.
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        assert_eq!(count(cx), 1);
+        cx.simulate_input(", see you");
+        assert_eq!(count(cx), 0);
+    }
+
+    /// #2006: with Threads or Drafts over the channel, a message that
+    /// arrives isn't seen, although the window is active and the list is at
+    /// its end; back in the channel it counts until the user types.
+    #[gpui_kit::test]
+    fn new_messages_behind_threads_or_drafts_are_not_seen(cx: &mut gpui_kit::TestAppContext) {
+        let (view, cx) = writing_in_general(cx);
+        let count = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.update(|_, cx| view.read(cx).written_meanwhile_count())
+        };
+        // A full history window: 200 posts, the oldest dropped as one comes.
+        cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                let mut model = (**view.model.as_ref().unwrap()).clone();
+                let template = model.posts.iter().rfind(|post| !post.mine).unwrap().clone();
+                let start = outgoing::newest_post_ms(&model.posts);
+                let mut at = 0;
+                while model.posts.len() < 200 {
+                    at += 1;
+                    model.posts.push(Post {
+                        id: format!("filler-{at}").into(),
+                        created_ms: start + at,
+                        continues: false,
+                        ..template.clone()
+                    });
+                }
+                view.set_model(Some(model), window, cx);
+                let list = view.list.clone();
+                list.update(cx, |list, cx| list.scroll_to_end(cx));
+            });
+            window.draw(cx).clear(cx);
+        });
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        cx.simulate_input("on it");
+
+        // Threads opens over the channel: the window says so.
+        cx.update(|_, cx| view.update(cx, |view, _| view.set_in_view(false)));
+        // Sync's patch for the window: the oldest post out, the new one in.
+        let oldest = cx.update(|_, cx| view.read(cx).model.as_ref().unwrap().posts[0].id.clone());
+        cx.update(|_, cx| view.update(cx, |view, cx| view.remove_posts(&[oldest], cx)));
+        arrives(&view, "behind", 1_000, cx);
+        assert_eq!(
+            cx.update(|_, cx| view.read(cx).model.as_ref().unwrap().posts.len()),
+            200
+        );
+        assert!(cx.update(|_, cx| view.read(cx).at_newest(cx)));
+        assert_eq!(count(cx), 1);
+
+        // Back in the channel: still new until the user types there.
+        cx.update(|_, cx| view.update(cx, |view, _| view.set_in_view(true)));
+        assert_eq!(count(cx), 1);
+        cx.simulate_input(" now");
+        assert_eq!(count(cx), 0);
+    }
+
+    /// #1894: what the user has seen goes by the server's clock, so a
+    /// message the server stamped ahead of this computer's clock, already on
+    /// screen when writing began, isn't new.
+    #[test]
+    fn the_newest_post_seen_goes_by_the_servers_clock() {
+        let post = |id: &str, created_ms, mine| Post {
+            created_ms,
+            mine,
+            ..post(id, "Today")
+        };
+        let ahead = now_ms() + 30_000;
+        let posts = [post("a", 1_000, false), post("b", ahead, false)];
+        let seen = outgoing::newest_post_ms(&posts);
+        assert_eq!(seen, ahead);
+        assert_eq!(outgoing::written_meanwhile(&posts, seen), 0);
+        let later = [
+            posts[0].clone(),
+            posts[1].clone(),
+            post("c", ahead + 1, false),
+        ];
+        assert_eq!(outgoing::written_meanwhile(&later, seen), 1);
+    }
+
+    /// The composer's row for a send shows as sync's copy will: the time of
+    /// the send, and in the run of the user's own posts above it.
+    #[test]
+    fn an_outgoing_row_is_stamped_as_its_synced_copy_will_be() {
+        let now = now_ms();
+        let zone = crate::clock::zone();
+        let today = jiff::Timestamp::from_millisecond(now)
+            .unwrap()
+            .to_zoned(zone.clone())
+            .date();
+        let (time, day, date) = crate::transcript::when(now, &zone, today);
+        let mine = |ago: i64| Post {
+            mine: true,
+            created_ms: now - ago,
+            ..post("p", &day)
+        };
+        assert_eq!(
+            outgoing_stamp(&[mine(60_000)], now),
+            (time, day.clone(), date, true)
+        );
+        assert!(!outgoing_stamp(&[mine(crate::transcript::GROUP_MS)], now).3);
+        let theirs = Post {
+            mine: false,
+            ..mine(1_000)
+        };
+        assert!(!outgoing_stamp(&[theirs], now).3);
+        assert!(!outgoing_stamp(&[], now).3);
+    }
+
+    /// Enter puts the message up as sent in the same update that empties
+    /// the box, without rebuilding the list; sync's copy and the server's
+    /// take its place without changing it, and only a send the server
+    /// hasn't taken within the grace dims as pending.
+    #[gpui_kit::test]
+    fn a_send_looks_sent_at_once_and_dims_only_when_slow(cx: &mut gpui_kit::TestAppContext) {
+        use crate::post_row::{SEND_GRACE_MS, settling};
+        let (view, cx) = writing_in_general(cx);
+        // Sends made in the millisecond the pane opened count as older.
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        let list = cx.update(|_, cx| view.read(cx).list.entity_id());
+        let last = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.update(|_, cx| {
+                let view = view.read(cx);
+                let post = view.model.as_ref().unwrap().posts.last().unwrap().clone();
+                let looks_sent = settling(&post, false, view.send_grace.slow_through());
+                (post, looks_sent, view.rows.len())
+            })
+        };
+        let draw = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.update(|window, cx| window.draw(cx).clear(cx))
+        };
+
+        // The name sync writes on the user's posts, as the window passes it.
+        let own = cx.update(|_, cx| {
+            let view = view.read(cx);
+            let post = view
+                .model
+                .as_ref()
+                .unwrap()
+                .posts
+                .iter()
+                .find(|post| post.mine);
+            post.unwrap().clone()
+        });
+        cx.update(|_, cx| view.update(cx, |view, _| view.set_my_name(own.author.clone())));
+        let header = |post: &Post, cx: &mut gpui_kit::VisualTestContext| {
+            let profile = cx.update(|_, cx| view.read(cx).profile_index.get(&post.author).copied());
+            (post.author.clone(), post.author_id.clone(), profile)
+        };
+
+        cx.simulate_input("Looks good, shipping it");
+        cx.simulate_keystrokes("enter");
+        let (sent, looks_sent, rows) = last(cx);
+        assert_eq!(sent.body.as_ref(), "Looks good, shipping it");
+        assert!(!sent.continues, "it heads a group, so its header shows");
+        assert_eq!(
+            header(&sent, cx),
+            header(&own, cx),
+            "the header names the user, with their avatar, as the server's post will"
+        );
+        assert!(header(&sent, cx).2.is_some());
+        assert_eq!(sent.status, PostStatus::Pending);
+        assert!(looks_sent, "drawn as sent from the start");
+        assert_eq!(
+            cx.update(|_, cx| view.read(cx).composer.read(cx).value(cx)),
+            ""
+        );
+        assert_eq!(
+            cx.update(|_, cx| view.read(cx).list.entity_id()),
+            list,
+            "the list stays"
+        );
+        draw(cx);
+
+        // The server takes it within the grace: its post replaces the row
+        // under a new id, with the same time and place in the run.
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(300));
+        cx.update(|_, cx| {
+            view.update(cx, |view, cx| {
+                view.remove_posts(std::slice::from_ref(&sent.id), cx);
+                view.append_posts(
+                    vec![Post {
+                        id: "p-server".into(),
+                        status: PostStatus::Sent,
+                        created_ms: sent.created_ms + 40,
+                        // The server's post names its author as sync does.
+                        author: own.author.clone(),
+                        author_id: own.author_id.clone(),
+                        ..sent.clone()
+                    }],
+                    cx,
+                );
+            })
+        });
+        draw(cx);
+        let (confirmed, _, rows_after) = last(cx);
+        assert_eq!(rows_after, rows);
+        assert_eq!(header(&confirmed, cx), header(&sent, cx));
+        assert_eq!(
+            (&confirmed.time, &confirmed.day, confirmed.continues),
+            (&sent.time, &sent.day, sent.continues)
+        );
+
+        // One the server doesn't answer stays sent-looking through the
+        // grace, then dims.
+        cx.simulate_input("Release notes are in the doc");
+        cx.simulate_keystrokes("enter");
+        draw(cx);
+        let (slow, looks_sent, _) = last(cx);
+        assert!(looks_sent);
+        assert!(
+            slow.continues,
+            "it joins the user's run, as sync's copy will"
+        );
+        let grace = u64::try_from(SEND_GRACE_MS).unwrap();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(grace - 200));
+        cx.run_until_parked();
+        assert!(last(cx).1);
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(400));
+        cx.run_until_parked();
+        assert!(!last(cx).1, "past the grace it reads Sending…");
     }
 
     /// #188: the draft's link is asked about once typing pauses, once per

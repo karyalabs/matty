@@ -178,6 +178,7 @@ impl ClientBuilder {
             sleeper: self.sleeper,
             rate_limit: Arc::new(Mutex::new(RateLimit::default())),
             expired: None,
+            connection_id: None,
             #[cfg(target_family = "wasm")]
             timeout: self.timeout,
         })
@@ -261,6 +262,8 @@ pub struct Client {
     /// Called when the server says the session is over, see
     /// [`Client::on_session_expired`].
     expired: Option<Arc<dyn Fn() + Send + Sync>>,
+    /// The WebSocket's id for this session, see [`Client::with_connection_id`].
+    connection_id: Option<Arc<str>>,
     #[cfg(target_family = "wasm")]
     timeout: Duration,
 }
@@ -311,6 +314,37 @@ impl Client {
             expired: Some(Arc::new(hook)),
             ..self.clone()
         }
+    }
+
+    /// The same client, naming the WebSocket connection `id` on the writes
+    /// whose events the server then leaves off that connection, as the
+    /// official client does with its `Connection-Id` header. Without it a
+    /// change comes back as an event for something already superseded here,
+    /// such as a draft saved a moment before it was sent.
+    pub fn with_connection_id(&self, id: impl Into<Arc<str>>) -> Self {
+        let id = id.into();
+        Self {
+            connection_id: (!id.is_empty()).then_some(id),
+            ..self.clone()
+        }
+    }
+
+    /// The connection [`Client::with_connection_id`] named.
+    pub fn connection_id(&self) -> Option<&str> {
+        self.connection_id.as_deref()
+    }
+
+    /// The `Connection-Id` header for [`Client::with_connection_id`].
+    pub(crate) fn connection_header(&self) -> Vec<(header::HeaderName, String)> {
+        self.connection_id
+            .iter()
+            .map(|id| {
+                (
+                    header::HeaderName::from_static("connection-id"),
+                    id.to_string(),
+                )
+            })
+            .collect()
     }
 
     /// [`Client::checked`], telling [`Client::on_session_expired`]'s hook
@@ -586,7 +620,7 @@ impl Client {
         })
     }
 
-    async fn send_with(
+    pub(crate) async fn send_with(
         &self,
         method: Method,
         path: &str,

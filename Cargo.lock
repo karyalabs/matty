@@ -4888,6 +4888,7 @@ dependencies = [
  "async-executor",
  "async-io",
  "block2 0.6.2",
+ "dirs 6.0.0",
  "futures-lite",
  "notify-rust",
  "objc2 0.6.5",
