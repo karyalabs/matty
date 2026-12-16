@@ -2137,6 +2137,24 @@ pub(super) fn their_time(
     Some((theirs.hour() as u16 * 60 + theirs.minute() as u16, days))
 }
 
+/// Whether `text` ends in a question (#2039): its last line with words,
+/// outside code blocks, ends with a question mark.
+pub(super) fn asks_question(text: &str) -> bool {
+    let mut fenced = false;
+    let mut last = "";
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            fenced = !fenced;
+            continue;
+        }
+        if !fenced && !trimmed.is_empty() {
+            last = trimmed;
+        }
+    }
+    last.ends_with('?') && !last.ends_with("`?")
+}
+
 /// The first time in `text` written with its zone (#2037), such as
 /// "15:00 UTC", "9am PST" or "10:30 UTC+5:30": the words as written,
 /// minutes after midnight, and the zone's offset from UTC in seconds.
@@ -2258,6 +2276,15 @@ mod tests {
         assert_eq!(minutes("15:30 (10:00 for Grace)"), None);
         let (range, _) = find_time("meet 3 pm then").unwrap();
         assert_eq!(&"meet 3 pm then"[range], "3 pm");
+    }
+
+    #[test]
+    fn a_question_is_a_last_line_ending_in_a_question_mark() {
+        assert!(asks_question("can you review this?"));
+        assert!(asks_question("Context first.\n\nThoughts? "));
+        assert!(!asks_question("Why? Because it was late."));
+        assert!(!asks_question("try this:\n```\nmatch x?\n```"));
+        assert!(!asks_question("all done"));
     }
 
     #[test]

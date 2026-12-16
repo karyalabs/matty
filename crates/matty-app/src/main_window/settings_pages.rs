@@ -1397,6 +1397,17 @@ impl MainWindow {
                 .description(t!("prefs-reminders-default-detail"))
                 .control(select(&default, t!("prefs-reminders-default"), &theme)),
             )
+            .row({
+                let questions = t!("prefs-remind-questions");
+                Row::new("preferences.reply-reminders.questions", questions.clone())
+                    .description(t!("prefs-remind-questions-detail"))
+                    .control(self.local_switch(
+                        "preferences.reply-reminders.questions.switch",
+                        questions,
+                        settings.remind_questions,
+                        |s, v| s.remind_questions = v,
+                    ))
+            })
             .row(
                 Row::new(
                     "preferences.reply-reminders.mentions",

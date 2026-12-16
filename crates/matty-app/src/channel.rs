@@ -6613,7 +6613,15 @@ impl ChannelView {
     /// composer and tells sync (PLAN §4.3: optimistic send through the
     /// outbox). Blank text and text over the limit stay in the composer.
     fn send(&mut self, text: SharedString, window: &mut Window, cx: &mut Context<Self>) {
-        self.remind_send = self.remind_next.take();
+        self.remind_send = self.remind_next.take().or_else(|| {
+            // A question asks for an answer (#2039).
+            let on = SettingsStore::try_global(cx)
+                .is_some_and(|store| store.read(cx).get().remind_questions);
+            (on && outgoing::asks_question(&text)).then(|| {
+                let now = crate::clock::now();
+                crate::nudges::default_after(&now, cx).due_ms(&now)
+            })
+        });
         self.also_send = self.also_next.take();
         crate::composer_history::record(&text, cx);
         self.sent.reset();
