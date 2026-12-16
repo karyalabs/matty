@@ -72,14 +72,25 @@ pub(crate) fn open_at(
 ) {
     let name = target.into();
     let closed_by_press = closes(menu, &name, window, cx);
-    let targets = &mut cx.default_global::<Targets>().0;
-    targets.insert(
-        menu.entity_id(),
-        Target {
-            name,
-            pressed: None,
-        },
-    );
+    let id = menu.entity_id();
+    let known = cx
+        .default_global::<Targets>()
+        .0
+        .insert(
+            id,
+            Target {
+                name,
+                pressed: None,
+            },
+        )
+        .is_some();
+    if !known {
+        // The menu's entry goes with it, as a pop-out's does when it closes.
+        cx.observe_release(menu, move |_, cx| {
+            cx.default_global::<Targets>().0.remove(&id);
+        })
+        .detach();
+    }
     if closed_by_press {
         return;
     }
@@ -103,6 +114,13 @@ pub(crate) fn closes(menu: &Entity<MenuState>, target: &str, window: &Window, cx
             known.name.as_ref() == target
                 && known.pressed.is_some_and(|pressed| near(pressed, pointer))
         })
+}
+
+/// How many menus have a target, for tests.
+#[cfg(test)]
+fn tracked(cx: &App) -> usize {
+    cx.try_global::<Targets>()
+        .map_or(0, |targets| targets.0.len())
 }
 
 /// Whether a press at `pressed` and the pointer at `at` are the same
@@ -165,5 +183,36 @@ mod tests {
         assert!(right_click(20., cx), "and the third opens it again");
         assert!(right_click(60., cx), "another row's moves it there");
         assert!(right_click(22., cx), "back on the first row it moves again");
+    }
+
+    /// A menu's target goes when the menu does: opening menus in pop-out
+    /// after pop-out leaves nothing behind once they close.
+    #[gpui_kit::test]
+    fn a_closed_windows_menu_leaves_no_target(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(crate::ui::theme::init);
+        for _ in 0..3 {
+            let window = cx.add_window(|_, cx| Rows {
+                menu: cx.new(|cx| MenuState::new([], cx).compact().consume_dismissing_press()),
+            });
+            let cx = &mut VisualTestContext::from_window(window.into(), cx);
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            let at = point(px(20.), px(20.));
+            cx.simulate_mouse_move(at, None, Default::default());
+            cx.simulate_mouse_down(at, MouseButton::Right, Default::default());
+            cx.simulate_mouse_up(at, MouseButton::Right, Default::default());
+            cx.run_until_parked();
+            assert_eq!(
+                cx.update(|_, cx| super::tracked(cx)),
+                1,
+                "its menu has a target"
+            );
+            cx.update(|window, _| window.remove_window());
+            cx.run_until_parked();
+        }
+        assert_eq!(
+            cx.update(|cx| super::tracked(cx)),
+            0,
+            "every target went with its window"
+        );
     }
 }
