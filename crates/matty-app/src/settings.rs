@@ -715,6 +715,9 @@ pub struct Settings {
     /// A channel opened with more new messages than fit stays unread until
     /// the user scrolls down to its newest message (#1897).
     pub read_at_bottom: bool,
+    /// The end of a channel offers the next unread one (#1857); off, it
+    /// ends at the newest message, and only the shortcut goes on.
+    pub next_unread_link: bool,
     /// Once a day, read threads quiet for a month are unfollowed (#1899).
     pub auto_unfollow_quiet: bool,
     /// The day that last happened, as `YYYY-MM-DD`.
@@ -755,6 +758,9 @@ pub struct Settings {
     /// sound name (#1791); `None` plays the usual one. On this computer.
     pub direct_sound: Option<String>,
     pub vip_sound: Option<String>,
+    /// Notifications play the Mattermost apps' own sound files instead of
+    /// the computer's sounds, for ears trained on them. On this computer.
+    pub mattermost_sounds: bool,
     /// Checks for updates on its own every few hours, as the desktop
     /// app's "Automatically check for updates". Off, only Check now does.
     pub check_updates_automatically: bool,
@@ -1116,6 +1122,7 @@ impl Default for Settings {
             sidebar_times: false,
             sidebar_unread_counts: false,
             read_at_bottom: false,
+            next_unread_link: true,
             auto_unfollow_quiet: false,
             quiet_unfollowed_on: String::new(),
             keep_followed: Vec::new(),
@@ -1133,6 +1140,7 @@ impl Default for Settings {
             status_everywhere: false,
             direct_sound: None,
             vip_sound: None,
+            mattermost_sounds: false,
             check_updates_automatically: true,
             log_level: LogLevel::Info,
             load_remote_images: RemoteImages::Always,
@@ -1627,6 +1635,17 @@ impl Settings {
         self.recent_servers.truncate(RECENT_SERVERS);
     }
 
+    /// The sounds notifications play here: the system's where the
+    /// Mattermost ones would not keep to its notification rules
+    /// ([`matty_notify::MATTERMOST_SOUNDS`]), whatever was saved.
+    pub fn sound_style(&self) -> matty_notify::SoundStyle {
+        if self.mattermost_sounds && matty_notify::MATTERMOST_SOUNDS {
+            matty_notify::SoundStyle::Mattermost
+        } else {
+            matty_notify::SoundStyle::System
+        }
+    }
+
     /// The settings another computer can take (#1587): everything but
     /// what [`take_local`](Self::take_local) keeps to this one.
     pub fn portable(&self) -> Self {
@@ -1680,6 +1699,7 @@ impl Settings {
         self.status_everywhere = from.status_everywhere;
         self.direct_sound = from.direct_sound.clone();
         self.vip_sound = from.vip_sound.clone();
+        self.mattermost_sounds = from.mattermost_sounds;
         self.quiet_people = from.quiet_people.clone();
         self.due_told_on = from.due_told_on.clone();
         self.dnd_since = from.dnd_since.clone();
@@ -2361,6 +2381,43 @@ mod tests {
         };
         let saved: Settings = serde_json::from_str(&serde_json::to_string(&off)?)?;
         assert!(!saved.show_typing);
+        Ok(())
+    }
+
+    /// #1857: older files show Next unread, as before the setting.
+    #[test]
+    fn next_unread_shows_unless_switched_off() -> serde_json::Result<()> {
+        let older: Settings = serde_json::from_str("{}")?;
+        assert!(older.next_unread_link);
+        let off = Settings {
+            next_unread_link: false,
+            ..Settings::default()
+        };
+        let saved: Settings = serde_json::from_str(&serde_json::to_string(&off)?)?;
+        assert!(!saved.next_unread_link);
+        Ok(())
+    }
+
+    /// The system's sounds until the person picks Mattermost's, on this
+    /// computer only.
+    #[test]
+    fn mattermost_sounds_are_chosen_on_each_computer() -> serde_json::Result<()> {
+        let older: Settings = serde_json::from_str("{}")?;
+        assert_eq!(older.sound_style(), matty_notify::SoundStyle::System);
+        let chosen = Settings {
+            mattermost_sounds: true,
+            ..Settings::default()
+        };
+        // Windows keeps its own sound, so Focus Assist still silences it.
+        let expected = if cfg!(any(target_os = "linux", target_os = "macos")) {
+            matty_notify::SoundStyle::Mattermost
+        } else {
+            matty_notify::SoundStyle::System
+        };
+        assert_eq!(chosen.sound_style(), expected);
+        let saved: Settings = serde_json::from_str(&serde_json::to_string(&chosen)?)?;
+        assert!(saved.mattermost_sounds);
+        assert!(!chosen.portable().mattermost_sounds);
         Ok(())
     }
 

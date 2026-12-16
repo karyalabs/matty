@@ -45,8 +45,13 @@ wix build packaging/windows/matty.wxs \
 	-d "Version=$msi_version" -d "Binary=$binary" \
 	-o "$out/Matty-$version-x86_64.msi"
 
+# The zip carries the licenses the MSI installs beside matty.exe.
+notices=(LICENSE.txt NOTICE.txt LICENSE-Apache-2.0.txt OFL.txt)
 cp "$binary" "$out/matty.exe"
-(cd "$out" && 7z a -bd -bso0 "Matty-$version-windows-x86_64.zip" matty.exe && rm matty.exe)
+cp LICENSE "$out/LICENSE.txt"
+cp NOTICE "$out/NOTICE.txt"
+cp crates/matty-notify/assets/sounds/LICENSE-Apache-2.0.txt crates/matty-app/assets/fonts/OFL.txt "$out/"
+(cd "$out" && 7z a -bd -bso0 "Matty-$version-windows-x86_64.zip" matty.exe "${notices[@]}" && rm matty.exe "${notices[@]}")
 
 (cd "$out" && rm -f ./*.wixpdb && sha256sum -- * >SHA256SUMS)
 cat "$out/SHA256SUMS"

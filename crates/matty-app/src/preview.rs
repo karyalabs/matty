@@ -533,6 +533,17 @@ pub fn long_posts() -> Option<usize> {
     std::env::var("MATTY_PREVIEW_POSTS").ok()?.parse().ok()
 }
 
+/// `MATTY_PREVIEW_SEND_MS=<n>`: a message sent in the channel stays on its
+/// way for `n` milliseconds, then the server's copy takes its place under
+/// its own id, as sync's does, so a send's states show without a server.
+pub fn send_confirms_after() -> Option<std::time::Duration> {
+    if !enabled() {
+        return None;
+    }
+    let ms = std::env::var("MATTY_PREVIEW_SEND_MS").ok()?.parse().ok()?;
+    Some(std::time::Duration::from_millis(ms))
+}
+
 /// `posts` repeated to `count`, each copy with its own ids.
 fn repeat(posts: &[Post], count: usize) -> Vec<Post> {
     posts

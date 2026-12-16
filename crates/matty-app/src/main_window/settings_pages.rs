@@ -2572,6 +2572,16 @@ impl MainWindow {
                     )),
             )
             .row(
+                Row::new("preferences.next-unread", t!("prefs-next-unread"))
+                    .description(t!("prefs-next-unread-detail"))
+                    .control(self.local_switch(
+                        "preferences.next-unread.switch",
+                        t!("prefs-next-unread"),
+                        settings.next_unread_link,
+                        |s, v| s.next_unread_link = v,
+                    )),
+            )
+            .row(
                 Row::new("preferences.week-start", t!("prefs-week-start"))
                     .description(t!("prefs-week-start-detail"))
                     .control(week_start),
@@ -3989,6 +3999,31 @@ impl MainWindow {
                         )),
                 ),
         );
+        // Only where the system's notification rules still decide
+        // (matty_notify::MATTERMOST_SOUNDS): not in the browser, which plays
+        // its own chimes, nor on Windows.
+        let desktop_group = if !matty_notify::MATTERMOST_SOUNDS {
+            desktop_group
+        } else {
+            let view = view.clone();
+            desktop_group.row(
+                Row::new(
+                    "preferences.mattermost-sounds",
+                    t!("prefs-mattermost-sounds"),
+                )
+                .description(t!("prefs-mattermost-sounds-detail"))
+                .control(
+                    Switch::new("preferences.mattermost-sounds.switch")
+                        .checked(self.settings.read(cx).get().mattermost_sounds)
+                        .disabled(!user.desktop_sound)
+                        .aria_label(t!("prefs-mattermost-sounds"))
+                        .on_change(move |&next, _, cx| {
+                            view.update(cx, |this, cx| this.choose_sound_style(next, cx))
+                                .ok();
+                        }),
+                ),
+            )
+        };
         let first_name = self.account.read(cx).account().display_name.clone();
         let first_name = first_name
             .split_whitespace()

@@ -6,15 +6,25 @@
 //! `org.freedesktop.Notifications`. Everything runs on one thread with its
 //! own executor, so a slow or missing service never holds up the app: the
 //! app's calls only queue a command.
+//!
+//! With the Mattermost apps' sounds chosen, the sound file is written to the
+//! cache folder for the service to play through the `sound-file` hint, as
+//! GNOME's does, so its Do not disturb and mute rules decide. A service
+//! that plays no sounds (it lacks the `sound` capability, as KDE's and most
+//! others), or that cannot be asked, gets the theme's sound by name, as
+//! with the system's sounds chosen: a player beside it would sound through
+//! Do not disturb. Only the preview in Settings plays the file itself.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::process::Command as Process;
 use std::rc::Rc;
 
 use async_channel::{Receiver, Sender};
 use notify_rust::{Hint, NotificationHandle, NotificationResponse};
 
-use crate::{Badge, Clicked, Notification, Notifier};
+use crate::{Badge, Clicked, Notification, Notifier, Sound, SoundStyle};
 
 /// The desktop entry Matty installs, `packaging/linux/dev.arya.matty.desktop`,
 /// named for the app id the windows carry.
@@ -32,6 +42,7 @@ enum Command {
     Show(Notification),
     Withdraw(String),
     Badge(Badge),
+    SoundStyle(SoundStyle),
 }
 
 /// Posts to the freedesktop notification service.
@@ -69,6 +80,10 @@ impl Notifier for Freedesktop {
 
     fn set_badge(&self, badge: Badge) {
         self.send(Command::Badge(badge));
+    }
+
+    fn set_sound_style(&self, style: SoundStyle) {
+        self.send(Command::SoundStyle(style));
     }
 }
 
@@ -116,10 +131,25 @@ fn run(commands: Receiver<Command>, clicked: Sender<Clicked>) {
         let executor = executor.clone();
         async move {
             let mut session: Option<zbus::Connection> = None;
+            let mut style = SoundStyle::System;
+            // Whether the service plays sounds, asked until it answers.
+            let mut service_sounds: Option<bool> = None;
             while let Ok(command) = commands.recv().await {
                 match command {
-                    Command::Show(notification) => {
-                        let Some(handle) = show(&notification).await else {
+                    Command::Show(mut notification) => {
+                        notification.sound = crate::sound::throttled(notification.sound, style);
+                        let mut file = None;
+                        if let (SoundStyle::Mattermost, Some(sound)) = (style, notification.sound) {
+                            if service_sounds.is_none()
+                                && let Some(session) = connect(&mut session).await
+                            {
+                                service_sounds = plays_sounds(session).await;
+                            }
+                            if service_sounds == Some(true) {
+                                file = written(sound);
+                            }
+                        }
+                        let Some(handle) = show(&notification, file.as_deref()).await else {
                             continue;
                         };
                         let handle = Rc::new(handle);
@@ -154,16 +184,11 @@ fn run(commands: Receiver<Command>, clicked: Sender<Clicked>) {
                         }
                     }
                     Command::Badge(badge) => {
-                        if session.is_none() {
-                            session = zbus::Connection::session()
-                                .await
-                                .map_err(|error| tracing::debug!(%error, "no session bus"))
-                                .ok();
-                        }
-                        if let Some(session) = &session {
+                        if let Some(session) = connect(&mut session).await {
                             set_badge(session, badge).await;
                         }
                     }
+                    Command::SoundStyle(chosen) => style = chosen,
                 }
             }
         }
@@ -181,8 +206,37 @@ fn is_open(response: &NotificationResponse) -> bool {
     }
 }
 
-async fn show(notification: &Notification) -> Option<NotificationHandle> {
-    build(notification)
+/// The session bus, connected the first time it is needed.
+async fn connect(session: &mut Option<zbus::Connection>) -> Option<&zbus::Connection> {
+    if session.is_none() {
+        *session = zbus::Connection::session()
+            .await
+            .map_err(|error| tracing::debug!(%error, "no session bus"))
+            .ok();
+    }
+    session.as_ref()
+}
+
+/// Whether the notification service plays the sounds notifications ask
+/// for: the spec's `sound` capability. `None` when it cannot be asked.
+async fn plays_sounds(session: &zbus::Connection) -> Option<bool> {
+    session
+        .call_method(
+            Some("org.freedesktop.Notifications"),
+            "/org/freedesktop/Notifications",
+            Some("org.freedesktop.Notifications"),
+            "GetCapabilities",
+            &(),
+        )
+        .await
+        .map_err(|error| tracing::debug!(%error, "no capabilities"))
+        .ok()
+        .and_then(|reply| reply.body().deserialize::<Vec<String>>().ok())
+        .map(|capabilities| capabilities.iter().any(|name| name == "sound"))
+}
+
+async fn show(notification: &Notification, file: Option<&Path>) -> Option<NotificationHandle> {
+    build(notification, file)
         .show_async()
         .await
         .map_err(|error| tracing::debug!(%error, "no notification service"))
@@ -190,9 +244,9 @@ async fn show(notification: &Notification) -> Option<NotificationHandle> {
 }
 
 /// The freedesktop notification for `notification`. With a sound, the
-/// service plays the sound theme's new-message sound, since Linux has no
-/// one way for the app to play its own; without one it stays quiet.
-fn build(notification: &Notification) -> notify_rust::Notification {
+/// service plays `file`, or else the sound theme's new-message sound;
+/// without one it stays quiet.
+fn build(notification: &Notification, file: Option<&Path>) -> notify_rust::Notification {
     let mut built = notify_rust::Notification::new();
     built
         .appname("Matty")
@@ -202,9 +256,10 @@ fn build(notification: &Notification) -> notify_rust::Notification {
         .action("default", "Open")
         .hint(Hint::DesktopEntry(DESKTOP_ENTRY.into()))
         .hint(Hint::Category("im.received".into()));
-    match notification.sound {
-        Some(_) => built.hint(Hint::SoundName(SOUND_NAME.into())),
-        None => built.hint(Hint::SuppressSound(true)),
+    match (notification.sound, file.and_then(Path::to_str)) {
+        (Some(_), Some(file)) => built.hint(Hint::SoundFile(file.to_owned())),
+        (Some(_), None) => built.hint(Hint::SoundName(SOUND_NAME.into())),
+        (None, _) => built.hint(Hint::SuppressSound(true)),
     };
     // The author's picture beside the text, as GNOME, KDE and others draw
     // `image-path`; the app icon stays the notification's own icon.
@@ -212,6 +267,78 @@ fn build(notification: &Notification) -> notify_rust::Notification {
         built.hint(Hint::ImagePath(image.to_owned()));
     }
     built
+}
+
+/// Plays the Mattermost file for `sound` with a sound player, off the
+/// caller's thread: the preview in Settings.
+pub(crate) fn play(sound: Sound) {
+    if let Err(error) = std::thread::Builder::new()
+        .name("sound".into())
+        .spawn(move || {
+            if let Some(path) = written(sound) {
+                run_player(&path);
+            }
+        })
+    {
+        tracing::debug!(%error, "no sound thread");
+    }
+}
+
+/// Runs the first sound player installed on `path` until it ends. A player
+/// that runs and fails (event sounds turned off, say) is the answer: the
+/// next one would play over the person's choice.
+fn run_player(path: &Path) {
+    for mut player in players(path) {
+        match player.status() {
+            Ok(_) => return,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => {
+                tracing::debug!(%error, "the sound player failed");
+                return;
+            }
+        }
+    }
+    tracing::debug!("no sound player is installed");
+}
+
+/// The sound players to try on `path`, in order: libcanberra's, which
+/// keeps to the desktop's event sound settings, then PipeWire's and
+/// PulseAudio's, as notification sounds.
+fn players(path: &Path) -> [Process; 3] {
+    let mut canberra = Process::new("canberra-gtk-play");
+    canberra
+        .arg("--description=Notification")
+        .arg("--file")
+        .arg(path);
+    let mut pipewire = Process::new("pw-play");
+    pipewire.args(["--media-role", "Notification"]).arg(path);
+    let mut pulse = Process::new("paplay");
+    pulse.arg("--property=media.role=event").arg(path);
+    [canberra, pipewire, pulse]
+}
+
+/// The Mattermost file for `sound`, written to the cache folder once: the
+/// notification service plays it from there, which also works from inside
+/// Flatpak, whose cache folder is in the home folder.
+fn written(sound: Sound) -> Option<PathBuf> {
+    let dir = dirs::cache_dir()?.join("Matty").join("sounds"); // i18n-ignore: a folder
+    write_once(&dir, sound)
+}
+
+fn write_once(dir: &Path, sound: Sound) -> Option<PathBuf> {
+    let path = dir.join(sound.file_name());
+    let bytes = sound.mattermost_file();
+    let current = std::fs::metadata(&path)
+        .ok()
+        .is_some_and(|meta| meta.len() == bytes.len() as u64);
+    if !current {
+        let written = std::fs::create_dir_all(dir).and_then(|()| std::fs::write(&path, bytes));
+        if let Err(error) = written {
+            tracing::debug!(%error, "the sound file could not be written");
+            return None;
+        }
+    }
+    Some(path)
 }
 
 /// The body as plain text: services that support markup read `<`, `>` and
@@ -286,7 +413,7 @@ mod tests {
 
     #[test]
     fn a_notification_names_matty_and_its_desktop_entry() {
-        let built = build(&Notification {
+        let notification = Notification {
             title: "town-square".into(),
             body: "Ada: <hi>".into(),
             image: None,
@@ -295,26 +422,118 @@ mod tests {
             root_id: String::new(),
             mention: true,
             sound: None,
-        });
+        };
+        let built = build(&notification, None);
         assert_eq!(built.appname, "Matty");
         assert_eq!(built.summary, "town-square");
         assert_eq!(built.body, "Ada: &lt;hi&gt;");
         assert_eq!(built.actions, ["default", "Open"]);
         assert!(built.hints.contains(&Hint::SuppressSound(true)));
         assert!(!built.hints.contains(&Hint::SoundName(SOUND_NAME.into())));
+        // A file for a notification without a sound stays unplayed.
+        let built = build(&notification, Some(Path::new("/cache/bing.ogg")));
+        assert!(built.hints.contains(&Hint::SuppressSound(true)));
+        assert!(
+            !built
+                .hints
+                .iter()
+                .any(|hint| matches!(hint, Hint::SoundFile(_)))
+        );
     }
 
-    #[test]
-    fn a_notification_with_a_sound_asks_the_service_to_play_it() {
-        let built = build(&Notification {
+    fn ripple() -> Notification {
+        Notification {
             title: "town-square".into(),
             body: "Ada: hi".into(),
             channel_id: "c1".into(),
             post_id: "p1".into(),
             sound: Some(crate::Sound::Ripple),
             ..Notification::default()
-        });
+        }
+    }
+
+    #[test]
+    fn a_notification_with_a_sound_asks_the_service_to_play_it() {
+        let built = build(&ripple(), None);
         assert!(built.hints.contains(&Hint::SoundName(SOUND_NAME.into())));
         assert!(!built.hints.contains(&Hint::SuppressSound(true)));
+    }
+
+    /// With the Mattermost apps' sounds chosen, the service plays the
+    /// file instead of its theme's sound.
+    #[test]
+    fn a_mattermost_sound_goes_to_the_service_as_its_file() {
+        let built = build(&ripple(), Some(Path::new("/cache/Matty/sounds/ripple.ogg")));
+        assert!(
+            built
+                .hints
+                .contains(&Hint::SoundFile("/cache/Matty/sounds/ripple.ogg".into()))
+        );
+        assert!(!built.hints.contains(&Hint::SoundName(SOUND_NAME.into())));
+        assert!(!built.hints.contains(&Hint::SuppressSound(true)));
+    }
+
+    /// The file is written once, and again only when it changed.
+    #[test]
+    fn a_mattermost_sound_is_written_to_the_cache_once() {
+        let dir = std::env::temp_dir().join(format!("matty-sounds-{}", std::process::id()));
+        let path = write_once(&dir, crate::Sound::Ripple).unwrap();
+        assert_eq!(path, dir.join("ripple.ogg"));
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            crate::Sound::Ripple.mattermost_file()
+        );
+        std::fs::write(&path, b"stale").unwrap();
+        write_once(&dir, crate::Sound::Ripple).unwrap();
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            crate::Sound::Ripple.mattermost_file()
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The players are asked to play the file as an event sound; nothing
+    /// is run here.
+    #[test]
+    fn the_players_play_the_file_as_a_notification_sound() {
+        let path = Path::new("/cache/Matty/sounds/bing.ogg");
+        let commands: Vec<(String, Vec<String>)> = players(path)
+            .iter()
+            .map(|player| {
+                (
+                    player.get_program().to_string_lossy().into_owned(),
+                    player
+                        .get_args()
+                        .map(|arg| arg.to_string_lossy().into_owned())
+                        .collect(),
+                )
+            })
+            .collect();
+        let file = path.to_string_lossy().into_owned();
+        assert_eq!(
+            commands,
+            [
+                (
+                    "canberra-gtk-play".to_owned(),
+                    vec![
+                        "--description=Notification".to_owned(),
+                        "--file".to_owned(),
+                        file.clone(),
+                    ]
+                ),
+                (
+                    "pw-play".to_owned(),
+                    vec![
+                        "--media-role".to_owned(),
+                        "Notification".to_owned(),
+                        file.clone()
+                    ]
+                ),
+                (
+                    "paplay".to_owned(),
+                    vec!["--property=media.role=event".to_owned(), file]
+                ),
+            ]
+        );
     }
 }

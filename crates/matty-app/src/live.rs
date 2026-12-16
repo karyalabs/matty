@@ -3726,6 +3726,13 @@ impl Live {
         self.users.get(&self.me.0)
     }
 
+    /// The signed-in user's name as the transcript writes it on their posts,
+    /// in the user's name format, for the composers' own rows.
+    pub fn my_display_name(&self) -> Option<String> {
+        self.me_user()
+            .map(|user| crate::transcript::display_name_as(user, self.names))
+    }
+
     pub fn team(&self) -> Option<&str> {
         self.team.as_deref()
     }
@@ -7778,6 +7785,27 @@ pub(crate) mod tests {
         assert_eq!(update.resume_uploads, [SharedString::from("upload-2")]);
         // Resumed, it no longer goes as a local file.
         assert_eq!(live.take_files(&["upload-2".into()]), (vec![], vec![]));
+    }
+
+    /// The composers' own rows name the user as the transcript names their
+    /// posts, in their name format, not by the saved account's name.
+    #[test]
+    fn my_name_follows_the_name_format_as_my_posts_do() {
+        let mut live = live();
+        assert_eq!(live.my_display_name(), None);
+        live.users.insert(
+            "me".into(),
+            User {
+                id: "me".into(),
+                username: "ada".into(),
+                first_name: "Ada".into(),
+                last_name: "Lovelace".into(),
+                ..User::default()
+            },
+        );
+        assert_eq!(live.my_display_name().as_deref(), Some("Ada Lovelace"));
+        live.names = crate::settings::NameFormat::Username;
+        assert_eq!(live.my_display_name().as_deref(), Some("ada"));
     }
 
     #[test]
