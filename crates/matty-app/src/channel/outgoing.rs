@@ -1755,7 +1755,6 @@ impl ChannelView {
         self.writing_seen = Some(WritingSeen {
             channel: model.id.clone(),
             seen_ms: newest_post_ms(&model.posts),
-            posts: model.posts.len(),
             unseen: 0,
         });
         if shown {
@@ -1765,7 +1764,9 @@ impl ChannelView {
 
     /// The channel's posts changed while the user writes: seen when they
     /// landed in view (`reading`), counted otherwise. Only a change in the
-    /// posts is looked at, never a keystroke.
+    /// posts calls this, never a keystroke. The count is taken again rather
+    /// than told apart by length: a full history window drops its oldest
+    /// post as a new one comes (#2006).
     pub(super) fn follow_meanwhile(&mut self, reading: bool, cx: &mut Context<Self>) {
         let Some(model) = self.model.as_ref() else {
             return;
@@ -1773,15 +1774,17 @@ impl ChannelView {
         let Some(seen) = self.writing_seen.as_mut() else {
             return;
         };
-        if seen.channel != model.id || seen.posts == model.posts.len() {
+        if seen.channel != model.id {
             return;
         }
         if reading {
             return self.seen_while_writing(cx);
         }
-        seen.posts = model.posts.len();
-        seen.unseen = written_meanwhile(&model.posts, seen.seen_ms);
-        cx.notify();
+        let unseen = written_meanwhile(&model.posts, seen.seen_ms);
+        if unseen != seen.unseen {
+            seen.unseen = unseen;
+            cx.notify();
+        }
     }
 
     /// "3 new messages since you started writing · Show" (#1894): what
@@ -2038,8 +2041,6 @@ pub(super) struct WritingSeen {
     pub(super) channel: SharedString,
     /// The server time of the newest post there they have had in view.
     seen_ms: i64,
-    /// How many posts the channel had when this was last brought up to date.
-    posts: usize,
     /// Others' messages since `seen_ms`, for "N new messages since you
     /// started writing".
     unseen: usize,

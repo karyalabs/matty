@@ -15906,13 +15906,42 @@ mod tests {
         let count = |cx: &mut gpui_kit::VisualTestContext| {
             cx.update(|_, cx| view.read(cx).written_meanwhile_count())
         };
+        // A full history window: 200 posts, the oldest dropped as one comes.
+        cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                let mut model = (**view.model.as_ref().unwrap()).clone();
+                let template = model.posts.iter().rfind(|post| !post.mine).unwrap().clone();
+                let start = outgoing::newest_post_ms(&model.posts);
+                let mut at = 0;
+                while model.posts.len() < 200 {
+                    at += 1;
+                    model.posts.push(Post {
+                        id: format!("filler-{at}").into(),
+                        created_ms: start + at,
+                        continues: false,
+                        ..template.clone()
+                    });
+                }
+                view.set_model(Some(model), window, cx);
+                let list = view.list.clone();
+                list.update(cx, |list, cx| list.scroll_to_end(cx));
+            });
+            window.draw(cx).clear(cx);
+        });
         cx.update(|window, _| window.activate_window());
         cx.run_until_parked();
         cx.simulate_input("on it");
 
         // Threads opens over the channel: the window says so.
         cx.update(|_, cx| view.update(cx, |view, _| view.set_in_view(false)));
+        // Sync's patch for the window: the oldest post out, the new one in.
+        let oldest = cx.update(|_, cx| view.read(cx).model.as_ref().unwrap().posts[0].id.clone());
+        cx.update(|_, cx| view.update(cx, |view, cx| view.remove_posts(&[oldest], cx)));
         arrives(&view, "behind", 1_000, cx);
+        assert_eq!(
+            cx.update(|_, cx| view.read(cx).model.as_ref().unwrap().posts.len()),
+            200
+        );
         assert!(cx.update(|_, cx| view.read(cx).at_newest(cx)));
         assert_eq!(count(cx), 1);
 
