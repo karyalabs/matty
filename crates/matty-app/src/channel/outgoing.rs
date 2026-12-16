@@ -949,6 +949,40 @@ impl ChannelView {
         })
     }
 
+    /// "Share a link to a private message?" (#2035): Send anyway goes
+    /// on to the other questions, Go back keeps the draft.
+    pub(super) fn private_link_dialog(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl gpui_kit::IntoElement + use<> {
+        use crate::t;
+        let view = cx.entity().downgrade();
+        let place = self.private_link.clone().unwrap_or_default();
+        check_dialog(
+            "channel.private-link",
+            &self.private_link_check,
+            CheckTexts {
+                title: t!("chan-private-link-title"),
+                description: t!("chan-private-link-description", place = place.to_string()),
+                back: t!("chan-no-file-back"),
+                send: t!("chan-private-link-send"),
+            },
+            window,
+            cx,
+        )
+        .on_ok(move |_, window, cx| {
+            view.update(cx, |this, cx| {
+                this.private_link = None;
+                if let Some(text) = this.held_send.take() {
+                    this.send_past_private_link(text, window, cx);
+                }
+            })
+            .ok();
+            true
+        })
+    }
+
     /// "Did you mean @…?" (#1853): Use @… sends the message with the
     /// mention fixed, Send as written sends it as it is, Go back keeps
     /// it in the composer.
@@ -2185,6 +2219,126 @@ pub(super) fn their_time(
     Some((theirs.hour() as u16 * 60 + theirs.minute() as u16, days))
 }
 
+/// Whether `text` ends in a question (#2039): its last line with words,
+/// outside code blocks, ends with a question mark.
+pub(super) fn asks_question(text: &str) -> bool {
+    let mut fenced = false;
+    let mut last = "";
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            fenced = !fenced;
+            continue;
+        }
+        if !fenced && !trimmed.is_empty() {
+            last = trimmed;
+        }
+    }
+    last.ends_with('?') && !last.ends_with("`?")
+}
+
+/// The first time in `text` written with its zone (#2037), such as
+/// "15:00 UTC", "9am PST" or "10:30 UTC+5:30": the words as written,
+/// minutes after midnight, and the zone's offset from UTC in seconds.
+/// Abbreviations that name more than one zone, such as IST or CST, don't
+/// count.
+pub(super) fn find_zoned_time(text: &str) -> Option<(String, u16, i32)> {
+    let mut from = 0;
+    while let Some((range, minutes)) = text.get(from..).and_then(find_time) {
+        let (start, end) = (from + range.start, from + range.end);
+        if let Some((len, offset)) = zone_after(&text[end..]) {
+            return Some((text[start..end + len].to_string(), minutes, offset));
+        }
+        from = end;
+    }
+    None
+}
+
+/// A zone right after a time: its length in `rest`, with the space
+/// before it, and its offset in seconds.
+fn zone_after(rest: &str) -> Option<(usize, i32)> {
+    let word = rest.strip_prefix(' ').unwrap_or(rest);
+    let skipped = rest.len() - word.len();
+    let len = word
+        .find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | ':')))
+        .unwrap_or(word.len());
+    let word = word[..len].trim_end_matches(':').to_ascii_uppercase();
+    const NAMED: [(&str, i32); 18] = [
+        ("UTC", 0),
+        ("GMT", 0),
+        ("PST", -8 * 60),
+        ("PDT", -7 * 60),
+        ("MST", -7 * 60),
+        ("MDT", -6 * 60),
+        ("EST", -5 * 60),
+        ("EDT", -4 * 60),
+        ("CET", 60),
+        ("CEST", 2 * 60),
+        ("BST", 60),
+        ("EET", 2 * 60),
+        ("EEST", 3 * 60),
+        ("JST", 9 * 60),
+        ("AEST", 10 * 60),
+        ("AEDT", 11 * 60),
+        ("NZST", 12 * 60),
+        ("NZDT", 13 * 60),
+    ];
+    let minutes = match NAMED.iter().find(|(name, _)| *name == word) {
+        Some((_, minutes)) => *minutes,
+        None => {
+            let shift = word
+                .strip_prefix("UTC")
+                .or_else(|| word.strip_prefix("GMT"))?;
+            let (sign, amount) = match shift.split_at_checked(1)? {
+                ("+", amount) => (1, amount),
+                ("-", amount) => (-1, amount),
+                _ => return None,
+            };
+            let (hours, extra) = amount.split_once(':').unwrap_or((amount, "0"));
+            if hours.is_empty() || hours.len() > 2 || (extra != "0" && extra.len() != 2) {
+                return None;
+            }
+            let (hours, extra) = (hours.parse::<i32>().ok()?, extra.parse::<i32>().ok()?);
+            if hours > 14 || extra >= 60 {
+                return None;
+            }
+            sign * (hours * 60 + extra)
+        }
+    };
+    Some((skipped + word.len(), minutes * 60))
+}
+
+/// `minutes` after midnight at `offset` seconds from UTC, on the day the
+/// message was written there, as the time in `zone`, and whether that is
+/// a day later (1), earlier (-1) or the same (0). `None` when the zone
+/// keeps the same offset then.
+pub(super) fn zoned_in(
+    written_ms: i64,
+    minutes: u16,
+    offset: i32,
+    zone: &jiff::tz::TimeZone,
+) -> Option<(u16, i8)> {
+    let there = jiff::tz::TimeZone::fixed(jiff::tz::Offset::from_seconds(offset).ok()?);
+    let day = jiff::Timestamp::from_millisecond(written_ms)
+        .ok()?
+        .to_zoned(there.clone())
+        .date();
+    let stated = day
+        .at((minutes / 60) as i8, (minutes % 60) as i8, 0, 0)
+        .to_zoned(there)
+        .ok()?;
+    let mine = stated.with_time_zone(zone.clone());
+    if mine.offset() == stated.offset() {
+        return None;
+    }
+    let days = match mine.date().cmp(&stated.date()) {
+        std::cmp::Ordering::Greater => 1,
+        std::cmp::Ordering::Less => -1,
+        std::cmp::Ordering::Equal => 0,
+    };
+    Some((mine.hour() as u16 * 60 + mine.minute() as u16, days))
+}
+
 /// How long a draft sits untouched before the composer says how old it
 /// is (#1668).
 const OLD_DRAFT_MS: i64 = 24 * 60 * 60 * 1000;
@@ -2204,6 +2358,51 @@ mod tests {
         assert_eq!(minutes("15:30 (10:00 for Grace)"), None);
         let (range, _) = find_time("meet 3 pm then").unwrap();
         assert_eq!(&"meet 3 pm then"[range], "3 pm");
+    }
+
+    #[test]
+    fn a_question_is_a_last_line_ending_in_a_question_mark() {
+        assert!(asks_question("can you review this?"));
+        assert!(asks_question("Context first.\n\nThoughts? "));
+        assert!(!asks_question("Why? Because it was late."));
+        assert!(!asks_question("try this:\n```\nmatch x?\n```"));
+        assert!(!asks_question("all done"));
+    }
+
+    #[test]
+    fn a_time_with_its_zone_is_read_and_shown_in_mine() {
+        assert_eq!(
+            find_zoned_time("release at 15:00 UTC, ok?"),
+            Some(("15:00 UTC".into(), 15 * 60, 0))
+        );
+        assert_eq!(
+            find_zoned_time("call 9am pst"),
+            Some(("9am pst".into(), 9 * 60, -8 * 3600))
+        );
+        assert_eq!(
+            find_zoned_time("at 3pm, or 10:30 UTC+5:30."),
+            Some(("10:30 UTC+5:30".into(), 10 * 60 + 30, 5 * 3600 + 1800))
+        );
+        assert_eq!(find_zoned_time("standup 10:00 IST"), None);
+        assert_eq!(find_zoned_time("at 15:00 UTC+15"), None);
+        assert_eq!(find_zoned_time("at 15:00 sharp"), None);
+        let kolkata = jiff::tz::TimeZone::get("Asia/Kolkata").unwrap();
+        let written = jiff::civil::date(2026, 12, 9)
+            .at(12, 0, 0, 0)
+            .to_zoned(jiff::tz::TimeZone::UTC)
+            .unwrap()
+            .timestamp()
+            .as_millisecond();
+        // 15:00 UTC is 20:30 in Kolkata; 21:00 UTC is 02:30 the next day.
+        assert_eq!(
+            zoned_in(written, 15 * 60, 0, &kolkata),
+            Some((20 * 60 + 30, 0))
+        );
+        assert_eq!(
+            zoned_in(written, 21 * 60, 0, &kolkata),
+            Some((2 * 60 + 30, 1))
+        );
+        assert_eq!(zoned_in(written, 9 * 60, 5 * 3600 + 1800, &kolkata), None);
     }
 
     #[test]

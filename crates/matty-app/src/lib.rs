@@ -954,11 +954,15 @@ fn track_main_window(main: &Entity<main_window::MainWindow>, window: &Window, cx
 }
 
 /// View → Toggle dark mode: the opposite of what's on screen, which
-/// stops following the OS. The account's Mattermost theme is light or
-/// dark by itself, so it stays as it is.
+/// stops following the OS. A Mattermost theme, the account's or a pasted
+/// one, is light or dark by itself, so it stays as it is, unless the
+/// server shown has a style of its own on screen instead.
 pub(crate) fn toggle_dark_mode(cx: &mut App) {
     let store = SettingsStore::global(cx);
-    if store.read(cx).get().theme_source == ThemeSource::Mattermost {
+    let settings = store.read(cx).get();
+    if settings.theme_source == ThemeSource::Mattermost
+        || style::share::pasted_theme_shown(settings)
+    {
         return;
     }
     let choice = match UiTheme::read(cx).mode {
@@ -1002,9 +1006,11 @@ pub(crate) fn apply_theme(window: &Window, cx: &mut App) {
     // dark as chosen, whatever every other server shows.
     if let Some(preset) = settings.server_style() {
         style::install_style(&preset.style(), mode, cx);
-    } else if settings.theme_source == ThemeSource::Mattermost
-        && let Some(imported) = mattermost_theme::shown(&settings, cx)
-    {
+    } else if let Some(imported) = match settings.theme_source {
+        ThemeSource::Mattermost => mattermost_theme::shown(&settings, cx),
+        // A pasted Mattermost theme shows exactly as the account's would.
+        _ => style::share::pasted_theme(&settings),
+    } {
         let (theme, palette) = imported.ui();
         style::install_theme(theme, palette, cx);
     } else {

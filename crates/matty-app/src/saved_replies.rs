@@ -442,6 +442,31 @@ pub fn ordered(replies: &[Reply], pins: &[i64]) -> (Vec<Reply>, Vec<Reply>) {
     (first, rest)
 }
 
+/// The saved replies as the command palette lists them while a
+/// channel is open (#2033), to find one by typing its name: pinned to
+/// `channel` first, each as its slot, title and text.
+pub fn palette(channel: &str, cx: &App) -> Vec<(i64, SharedString, String)> {
+    let replies = replies(cx);
+    if !editable(cx) {
+        return Vec::new();
+    }
+    palette_order(&replies, &pinned(channel, &replies, cx))
+}
+
+fn palette_order(replies: &[Reply], pins: &[i64]) -> Vec<(i64, SharedString, String)> {
+    let (first, rest) = ordered(replies, pins);
+    first
+        .into_iter()
+        .chain(rest)
+        .map(|reply| (reply.slot, reply.title(), reply.text.to_string()))
+        .collect()
+}
+
+/// `text` filled in for `place` as of today (#1708).
+pub fn filled(text: &str, place: &Place, cx: &App) -> String {
+    fill(text, place, &today_text(cx))
+}
+
 fn pin(channel: &str, slot: i64, on: bool, cx: &mut App) {
     if let Some(store) = crate::settings::SettingsStore::try_global(cx) {
         let channel = channel.to_owned();
@@ -1001,6 +1026,19 @@ mod tests {
         let (first, rest) = ordered(&replies, &[3, 1, 9]);
         assert_eq!(first.iter().map(|r| r.slot).collect::<Vec<_>>(), vec![3, 1]);
         assert_eq!(rest.iter().map(|r| r.slot).collect::<Vec<_>>(), vec![2]);
+    }
+
+    #[test]
+    fn the_palette_lists_pinned_replies_first_by_title() {
+        let replies = vec![reply(1, "**Thanks**, on it"), reply(2, "Standup notes")];
+        let listed = palette_order(&replies, &[2]);
+        assert_eq!(
+            listed,
+            vec![
+                (2, "Standup notes".into(), "Standup notes".to_owned()),
+                (1, "Thanks, on it".into(), "**Thanks**, on it".to_owned()),
+            ]
+        );
     }
 
     #[test]

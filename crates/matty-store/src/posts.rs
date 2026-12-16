@@ -47,8 +47,11 @@ fn from_json<T: serde::de::DeserializeOwned + Default>(text: &str) -> T {
 /// for the post. Each channel's `since` cursor moves to the newest server
 /// time seen. Call inside a transaction for batches.
 pub fn insert_posts(conn: &Connection, posts: &[Post]) -> Result<()> {
-    let mut drop_pending = conn
-        .prepare_cached("DELETE FROM posts WHERE (pending_post_id = ?1 OR id = ?1) AND id != ?2")?;
+    // State the partial index predicate explicitly. The caller only binds nonempty ids.
+    let mut drop_pending = conn.prepare_cached(
+        "DELETE FROM posts WHERE id != ?2
+         AND (id = ?1 OR (pending_post_id != '' AND pending_post_id = ?1))",
+    )?;
     let mut upsert = conn.prepare_cached(
         "INSERT INTO posts (id, channel_id, user_id, root_id, create_at, update_at, edit_at,
              delete_at, kind, message, reply_count, is_pinned, pending_post_id, props, metadata,
@@ -73,34 +76,32 @@ pub fn insert_posts(conn: &Connection, posts: &[Post]) -> Result<()> {
     let now = now_ms();
     let mut clear_reactions = conn.prepare_cached("DELETE FROM reactions WHERE post_id = ?1")?;
     let mut clear_files = conn.prepare_cached("DELETE FROM files WHERE post_id = ?1")?;
-    let mut known = conn.prepare_cached("SELECT EXISTS (SELECT 1 FROM posts WHERE id = ?1)")?;
     let mut optimistic = conn.prepare_cached(
         "SELECT id FROM posts
          WHERE id = pending_post_id AND channel_id = ?1 AND user_id = ?2 AND root_id = ?3
-             AND message = ?4
+             AND message = ?4 AND NOT EXISTS (SELECT 1 FROM posts WHERE id = ?5)
          ORDER BY create_at, rowid LIMIT 1",
     )?;
     for post in posts {
-        let mut matched = None;
-        if post.pending_post_id.is_empty()
-            && post.delete_at == 0
-            && !known.query_row([&post.id], |row| row.get::<_, bool>(0))?
-        {
-            matched = optimistic
+        let matched = if post.pending_post_id.is_empty() && post.delete_at == 0 {
+            optimistic
                 .query_row(
-                    params![post.channel_id, post.user_id, post.root_id, post.message],
+                    params![
+                        post.channel_id,
+                        post.user_id,
+                        post.root_id,
+                        post.message,
+                        post.id
+                    ],
                     |row| row.get::<_, String>(0),
                 )
                 .optional()?
-                .map(|pending_post_id| Post {
-                    pending_post_id,
-                    ..post.clone()
-                });
-        }
-        let post = matched.as_ref().unwrap_or(post);
-        if !post.pending_post_id.is_empty() {
-            // The optimistic row's id is the pending id itself.
-            drop_pending.execute(params![post.pending_post_id, post.id])?;
+        } else {
+            None
+        };
+        let pending = matched.as_deref().unwrap_or(&post.pending_post_id);
+        if !pending.is_empty() {
+            drop_pending.execute(params![pending, post.id])?;
         }
         // Reactions and files live in their tables; keep the rest of metadata.
         let rest = PostMetadata {
@@ -121,7 +122,7 @@ pub fn insert_posts(conn: &Connection, posts: &[Post]) -> Result<()> {
             post.message,
             post.reply_count,
             post.is_pinned,
-            post.pending_post_id,
+            pending,
             json(&post.props),
             json(&rest),
             now,
@@ -134,7 +135,7 @@ pub fn insert_posts(conn: &Connection, posts: &[Post]) -> Result<()> {
         clear_files.execute([&post.id])?;
         // An optimistic row's times are the local clock's; cursors only
         // take the server's.
-        if post.id != post.pending_post_id {
+        if post.id != pending {
             note_seen(conn, post)?;
         }
         if post.delete_at == 0 {
@@ -186,9 +187,14 @@ pub fn replace_pending(conn: &Connection, pending_post_id: &str, post: &Post) ->
     insert_posts(conn, &[post])
 }
 
-/// Marks a deleted root's cached replies deleted too, as the server deletes
-/// them with it.
+/// Marks a deleted root's cached replies and its thread deleted too, as the
+/// server deletes them with it: the thread leaves the Threads list and its
+/// unread counts.
 pub fn mark_replies_deleted(conn: &Connection, root_id: &str, delete_at: i64) -> Result<()> {
+    conn.execute(
+        "UPDATE threads SET delete_at = ?2 WHERE id = ?1 AND delete_at = 0",
+        params![root_id, delete_at.max(1)],
+    )?;
     conn.execute(
         "DELETE FROM reactions WHERE post_id IN
          (SELECT id FROM posts WHERE root_id = ?1 AND delete_at = 0)",
@@ -484,55 +490,47 @@ pub fn mentioning(
     if terms.is_empty() {
         return Ok(Vec::new());
     }
-    let mut statement = conn.prepare_cached(&format!(
-        "SELECT {POST_COLUMNS} FROM posts
-         WHERE delete_at = 0 AND channel_id IN
-             (SELECT id FROM channels WHERE team_id = ?1 OR team_id = '')
-         ORDER BY create_at DESC"
-    ))?;
-    let mut found = Vec::new();
-    for post in statement.query_map([team_id], post_from_row)? {
-        let post = post?;
-        let text = post.message.to_lowercase();
-        if terms.iter().any(|term| mentions(&text, term)) {
-            found.push(post);
-            if found.len() == limit {
-                break;
-            }
-        }
-    }
-    attach(conn, &mut found)?;
-    Ok(found)
+    find(conn, Some(team_id), 0, limit, |_, _, message| {
+        let text = message.to_lowercase();
+        terms.iter().any(|term| mentions(&text, term))
+    })
 }
 
 /// Live cached posts in `team_id`'s channels and in direct and group
-/// messages (every team's with `team_id` `None`) for which `matches` holds,
-/// newest first, skipping the first `skip`: search without the server.
+/// messages (all teams for `None`), newest first. Skip the first `skip`
+/// results for which `matches(channel_id, user_id, message)` holds.
 pub fn find(
     conn: &Connection,
     team_id: Option<&str>,
     skip: usize,
     limit: usize,
-    mut matches: impl FnMut(&Post) -> bool,
+    mut matches: impl FnMut(&str, &str, &str) -> bool,
 ) -> Result<Vec<Post>> {
-    let mut statement = conn.prepare_cached(&format!(
-        "SELECT {POST_COLUMNS} FROM posts
+    // Keep JSON and other metadata out of the sort. Only decode the requested page.
+    let mut statement = conn.prepare_cached(
+        "SELECT rowid, channel_id, user_id, message FROM posts
          WHERE delete_at = 0 AND channel_id IN
              (SELECT id FROM channels WHERE ?1 IS NULL OR team_id = ?1 OR team_id = '')
-         ORDER BY create_at DESC"
+         ORDER BY create_at DESC",
+    )?;
+    let mut load = conn.prepare_cached(&format!(
+        "SELECT {POST_COLUMNS} FROM posts WHERE rowid = ?1"
     ))?;
     let mut found = Vec::new();
     let mut skipped = 0;
-    for post in statement.query_map([team_id], post_from_row)? {
-        let post = post?;
-        if !matches(&post) {
-            continue;
-        }
+    let rows = statement.query_map([team_id], |row| {
+        let channel = row.get_ref(1)?.as_str()?;
+        let author = row.get_ref(2)?.as_str()?;
+        let message = row.get_ref(3)?.as_str()?;
+        Ok(matches(channel, author, message).then_some(row.get::<_, i64>(0)?))
+    })?;
+    for row in rows {
+        let Some(id) = row? else { continue };
         if skipped < skip {
             skipped += 1;
             continue;
         }
-        found.push(post);
+        found.push(load.query_row([id], post_from_row)?);
         if found.len() == limit {
             break;
         }

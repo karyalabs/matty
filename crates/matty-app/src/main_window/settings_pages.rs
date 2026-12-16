@@ -20,6 +20,7 @@ use matty_api::models::Preference;
 use super::settings_view::PageSelects;
 use super::{MainWindow, TEXT_SIZES};
 use crate::actions::{self, Platform};
+use crate::clock::DateStyle;
 use crate::dnd;
 use crate::mattermost_theme::ServerThemes;
 use crate::settings::{
@@ -1397,6 +1398,17 @@ impl MainWindow {
                 .description(t!("prefs-reminders-default-detail"))
                 .control(select(&default, t!("prefs-reminders-default"), &theme)),
             )
+            .row({
+                let questions = t!("prefs-remind-questions");
+                Row::new("preferences.reply-reminders.questions", questions.clone())
+                    .description(t!("prefs-remind-questions-detail"))
+                    .control(self.local_switch(
+                        "preferences.reply-reminders.questions.switch",
+                        questions,
+                        settings.remind_questions,
+                        |s, v| s.remind_questions = v,
+                    ))
+            })
             .row(
                 Row::new(
                     "preferences.reply-reminders.mentions",
@@ -2185,6 +2197,36 @@ impl MainWindow {
                 }
             },
         );
+        let date_style = choices(
+            "preferences.date-style",
+            t!("prefs-date-style"),
+            match settings.date_style {
+                DateStyle::MonthFirst => "month",
+                DateStyle::DayFirst => "day",
+                DateStyle::Iso => "iso",
+            },
+            &[
+                ("month", t!("prefs-date-style-month")),
+                ("day", t!("prefs-date-style-day")),
+                ("iso", t!("prefs-date-style-iso")),
+            ],
+            {
+                let view = view.clone();
+                move |value, cx| {
+                    let style = match value {
+                        "day" => DateStyle::DayFirst,
+                        "iso" => DateStyle::Iso,
+                        _ => DateStyle::MonthFirst,
+                    };
+                    view.update(cx, |this, cx| {
+                        this.settings
+                            .update(cx, |store, cx| store.update(cx, |s| s.date_style = style));
+                        cx.notify();
+                    })
+                    .ok();
+                }
+            },
+        );
         let week_start = choices(
             "preferences.week-start",
             t!("prefs-week-start"),
@@ -2504,6 +2546,11 @@ impl MainWindow {
                     .control(select(&width, t!("prefs-width"), &theme)),
             )
             .row(Row::new("preferences.clock", t!("prefs-clock")).control(clock))
+            .row(
+                Row::new("preferences.date-style", t!("prefs-date-style"))
+                    .description(t!("prefs-date-style-detail"))
+                    .control(date_style),
+            )
             .row(
                 Row::new("preferences.relative-times", t!("prefs-relative-times"))
                     .description(t!("prefs-relative-times-detail"))
@@ -3799,6 +3846,19 @@ impl MainWindow {
         let status = Group::new("preferences.status", t!("prefs-status"))
             .synced()
             .row(self.dnd_row(cx));
+        let answer = t!("prefs-dnd-reply");
+        let dnd_reply = Group::new("preferences.dnd-reply", t!("prefs-dnd-reply-group"))
+            .note(t!("prefs-this-computer"))
+            .row(
+                Row::new("preferences.dnd-reply.row", answer.clone())
+                    .description(t!("prefs-dnd-reply-detail"))
+                    .control(self.local_switch(
+                        "preferences.dnd-reply.switch",
+                        answer,
+                        self.settings.read(cx).get().dnd_reply,
+                        |s, v| s.dnd_reply = v,
+                    )),
+            );
         let Some(props) = self.notify_props.clone() else {
             let offline = Group::new("preferences.desktop", t!("prefs-desktop"));
             let offline = match self.browser_permission_row(cx) {
@@ -3809,7 +3869,7 @@ impl MainWindow {
                 "preferences.desktop.offline",
                 t!("prefs-notifications-offline"),
             ));
-            return vec![status, offline];
+            return vec![status, dnd_reply, offline];
         };
         let user = matty_notify::UserPrefs::from_props(&self.username(cx), "", &props);
         let level = match user.desktop {
@@ -4049,7 +4109,15 @@ impl MainWindow {
                     .description(t!("prefs-vip-sound-detail"))
                     .control(sound_select(&vip_sound, t!("prefs-vip-sound"))),
             );
-        let mut groups = vec![status, desktop_group, sounds, privacy, bots, mentions];
+        let mut groups = vec![
+            status,
+            dnd_reply,
+            desktop_group,
+            sounds,
+            privacy,
+            bots,
+            mentions,
+        ];
         if features.push {
             let push = selects.get(
                 "preferences.push",
@@ -5168,7 +5236,11 @@ fn muted_word_ends_label(ends: &[(String, i64)], cx: &App) -> Option<SharedStrin
                 .ok()?
                 .to_zoned(now.time_zone().clone());
             let time = clock.format(end.hour() as u16 * 60 + end.minute() as u16);
-            let day = end.strftime("%a %-d %b").to_string();
+            let day = format!(
+                "{} {}",
+                end.strftime("%a"),
+                crate::clock::short_date(end.date())
+            );
             Some(
                 t!(
                     "prefs-muted-words-until",
@@ -5236,6 +5308,10 @@ impl MainWindow {
         }
         .into();
         let use_imported = settings.theme_source == ThemeSource::Mattermost;
+        let pasted = crate::style::share::pasted_theme(&settings);
+        // A server style of its own shows instead of the pasted theme, and
+        // takes light or dark from here.
+        let pasted_shown = crate::style::share::pasted_theme_shown(&settings);
         let theme_item =
             |id: &'static str, value: &'static str, glyph: LucideIcon, text: SharedString| {
                 ToggleGroupItem::new(id, value)
@@ -5253,7 +5329,7 @@ impl MainWindow {
         let mode = ToggleGroup::new("preferences.theme")
             .aria_label(t!("prefs-theme"))
             .segmented(true)
-            .disabled(use_imported)
+            .disabled(use_imported || pasted_shown)
             .value([theme_value])
             .item(theme_item(
                 "preferences.theme.system",
@@ -5285,6 +5361,8 @@ impl MainWindow {
             Row::new("preferences.theme", t!("prefs-light-dark"))
                 .description(if use_imported {
                     t!("prefs-theme-from-mattermost")
+                } else if pasted_shown {
+                    t!("prefs-theme-from-pasted")
                 } else {
                     t!("prefs-theme-detail")
                 })
@@ -5294,6 +5372,7 @@ impl MainWindow {
         let failing = imported
             .as_ref()
             .filter(|_| use_imported)
+            .or(pasted.as_ref())
             .map(|imported| imported.warnings())
             .unwrap_or_default();
         // The gallery: 4 cards a row at the default width, 3 at the least.
@@ -5490,10 +5569,7 @@ impl MainWindow {
                 .unwrap_or(1.);
             size_store.update(cx, |store, cx| store.update(cx, |s| s.text_scale = scale));
         });
-        let forks = !matches!(
-            super::style_library::chosen(&settings),
-            super::style_library::Choice::Saved(_)
-        );
+        let forks = super::style_library::forks(&settings);
         let readable = editor.readability.failing.is_empty();
         let verdict = if readable {
             Tag::new("preferences.readability.tag", t!("prefs-readability-good"))

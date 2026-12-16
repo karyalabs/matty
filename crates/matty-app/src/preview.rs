@@ -1030,6 +1030,7 @@ pub fn channel(id: &str) -> Option<ChannelModel> {
             marks: std::sync::Arc::from([]),
         },
         edited: false,
+        edited_since_read: false,
         continues: false,
         mine: false,
         saved: false,
@@ -1186,6 +1187,7 @@ pub fn channel(id: &str) -> Option<ChannelModel> {
         },
         Post {
             edited: true,
+            edited_since_read: false,
             pinned: true,
             ..post(
                 "p4",
@@ -1950,6 +1952,7 @@ pub fn incoming(channel_id: &str) -> Vec<Post> {
         mentions_me: false,
         own_mentions: Default::default(),
         edited: false,
+        edited_since_read: false,
         continues: false,
         mine: false,
         saved: false,
@@ -2506,6 +2509,7 @@ pub(crate) fn thread_in(channel: &ChannelModel, post_id: &str) -> Option<ThreadM
         mentions_me: false,
         own_mentions: Default::default(),
         edited: false,
+        edited_since_read: false,
         continues,
         mine: author == "Arya",
         saved: false,

@@ -30,6 +30,8 @@ pane-loading = Loading…
 
 pane-reply-placeholder = Reply…
 pane-reply = Reply
+# Sends the reply into the thread and the same text to its channel (#2029).
+pane-reply-to-channel = Reply and send to the channel
 pane-attach = Attach files
 pane-emoji = Emoji
 pane-drop = Files go into your reply.
@@ -282,6 +284,8 @@ pane-manage-done = Done
 pane-leave-this-channel = this channel
 pane-leave-title = Leave { $name }?
 pane-leave-description = You stop receiving its messages and it leaves your sidebar. You can join again later.
+pane-leave-description-private = You stop receiving its messages and it leaves your sidebar. This channel is private: to come back, someone in it has to add you again.
+pane-leave-mute-instead = Mute instead
 pane-leave-cancel = Cancel
 # Your private note on a channel (#1526).
 pane-note-add = Add a private note
@@ -313,9 +317,6 @@ pane-thread-only-show = Show only their replies
 pane-thread-only = Only { $name }'s replies ({ $count })
 pane-thread-only-partial = older replies not loaded
 pane-thread-only-clear = Show every reply
-pane-thread-people = Replies from
-pane-thread-person = { $name } { $count }
-pane-thread-people-more = and { $count } more
 pane-note-composer-show = Show above the message box
 pane-note-composer-hide = Hide from the message box
 

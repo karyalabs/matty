@@ -171,6 +171,8 @@ pub struct Live {
     team_admins: HashMap<String, std::collections::HashSet<String>>,
     /// How people's names read (#156), from settings.
     names: crate::settings::NameFormat,
+    /// How dates read (#2042), as the transcript last wrote them.
+    date_style: crate::clock::DateStyle,
     /// Words that notify in one channel only (#1769), highlighted in that
     /// channel's messages and threads (#1770); from settings.
     channel_words: Vec<(String, Vec<String>)>,
@@ -187,6 +189,9 @@ pub struct Live {
     /// was unread then: the "New messages" line goes above the first
     /// message after it, and stays until another channel opens.
     unread_since: Option<i64>,
+    /// When the user last viewed the open channel before opening it,
+    /// read or not (#2038).
+    viewed_before: Option<i64>,
     /// The post the "New messages" line sat above in what was last shown.
     shown_unread: Option<SharedString>,
     /// Ephemeral messages and interactive messages' waiting actions (#211).
@@ -657,6 +662,13 @@ pub struct Arrival {
     pub out_of_office: bool,
     /// The channel's team; empty for direct and group messages.
     pub team_id: String,
+    /// Someone changed the channel's header (#2032).
+    pub header_change: bool,
+    /// Someone else joined the channel or was added to it (#2036).
+    pub joined: bool,
+    /// An automatic answer, Matty's (#2041) or the server's out of office
+    /// one: never answered automatically.
+    pub auto_reply: bool,
 }
 
 impl Arrival {
@@ -711,7 +723,35 @@ impl Arrival {
                 .is_some_and(|priority| priority.is_urgent() && priority.persistent_notifications),
             out_of_office: false,
             team_id: arrived.team_id.clone(),
+            header_change: post.kind == "system_header_change",
+            joined: matches!(
+                post.kind.as_str(),
+                "system_join_channel" | "system_add_to_channel"
+            ) && !added(post, me),
+            auto_reply: post.kind == "system_auto_responder"
+                || post.props.contains_key(crate::dnd::AUTO_REPLY_PROP)
+                || post.props.get("from_auto_responder").is_some_and(truthy),
         }
+    }
+
+    /// The arrival as if its channel notified for everything: for a VIP
+    /// (#1496), and, past a muted channel, for a waited-on message
+    /// (#1768) or a watched header change (#2032), which is a system
+    /// note that otherwise never notifies.
+    pub(crate) fn raised(&self, unmute: bool, header: bool) -> Self {
+        let mut raised = self.clone();
+        raised.user.desktop = matty_notify::Level::All;
+        raised.user.desktop_threads = matty_notify::Level::All;
+        raised.channel.desktop = Some(matty_notify::Level::All);
+        raised.channel.desktop_threads = Some(matty_notify::Level::All);
+        raised.event.followed_thread = true;
+        if unmute {
+            raised.channel.muted = false;
+        }
+        if header {
+            raised.event.system = false;
+        }
+        raised
     }
 
     /// The notification to show, if any, given what the window shows.
@@ -786,7 +826,12 @@ pub enum ChannelUpdate {
     Replace(Box<ChannelModel>),
     /// Patch the posts on screen and keep the scroll.
     Patch {
+        /// Posts that left the snapshot: sent away by its bound (#786), or
+        /// unsent rows that come back in [`Self::Patch::appended`].
         removed: Vec<SharedString>,
+        /// Posts someone else deleted while they were on screen (#1683),
+        /// which leave a line saying so.
+        deleted: Vec<SharedString>,
         /// Older posts, to go above the first one shown.
         prepended: Vec<Post>,
         updated: Vec<Post>,
@@ -992,11 +1037,6 @@ fn patch(old: &[Post], new: &[Post]) -> Option<ChannelUpdate> {
     let kept: HashMap<&str, &Post> = old.iter().map(|post| (post.id.as_ref(), post)).collect();
     let present: std::collections::HashSet<&str> =
         new.iter().map(|post| post.id.as_ref()).collect();
-    let removed: Vec<SharedString> = old
-        .iter()
-        .filter(|post| !present.contains(post.id.as_ref()))
-        .map(|post| post.id.clone())
-        .collect();
     let remaining: Vec<&str> = old
         .iter()
         .map(|post| post.id.as_ref())
@@ -1020,7 +1060,7 @@ fn patch(old: &[Post], new: &[Post]) -> Option<ChannelUpdate> {
     if !remaining[matched..].iter().all(unsent) {
         return None;
     }
-    let mut removed = removed;
+    let (deleted, mut removed) = deleted_among(old, &present, !prepended.is_empty());
     removed.extend(
         remaining[matched..]
             .iter()
@@ -1034,10 +1074,56 @@ fn patch(old: &[Post], new: &[Post]) -> Option<ChannelUpdate> {
         .collect();
     Some(ChannelUpdate::Patch {
         removed,
+        deleted,
         prepended: prepended.to_vec(),
         updated,
         appended: tail.to_vec(),
     })
+}
+
+/// Splits the posts of `old` the snapshot no longer has (not in `present`)
+/// into the ones someone else deleted (#1683) and the ones its bound
+/// dropped.
+///
+/// The bound (#786) drops a run from one end only: the oldest posts when
+/// newer ones came in at the bottom, and the newest when an older page came
+/// in on top (`grew_older`). So a post with a kept one above it is a
+/// delete, unless it is in the run under the last kept post while the
+/// snapshot grew older. Ephemeral messages, merged in after the bound, do
+/// not count as kept posts. Only others' sent posts count: the user's own
+/// deletes say nothing, and unsent rows come and go.
+fn deleted_among(
+    old: &[Post],
+    present: &std::collections::HashSet<&str>,
+    grew_older: bool,
+) -> (Vec<SharedString>, Vec<SharedString>) {
+    let is_gone = |post: &Post| !present.contains(post.id.as_ref());
+    // Ephemeral messages are kept in memory and merged in by time after the
+    // snapshot is bounded, so they stay at an end the bound cut: only
+    // posts from the snapshot mark where it was cut.
+    let paged = |post: &Post| post.status != crate::channel::PostStatus::Ephemeral;
+    let first_kept = old.iter().position(|post| paged(post) && !is_gone(post));
+    let last_kept = old.iter().rposition(|post| paged(post) && !is_gone(post));
+    let mut deleted = Vec::new();
+    let mut removed = Vec::new();
+    for (at, post) in old.iter().enumerate() {
+        if !is_gone(post) {
+            continue;
+        }
+        let under_kept = first_kept.is_some_and(|first| first < at);
+        let dropped_below = grew_older && last_kept.is_some_and(|last| last < at);
+        if under_kept
+            && !dropped_below
+            && !post.mine
+            && post.status == crate::channel::PostStatus::Sent
+            && post.kind == crate::channel::PostKind::Regular
+        {
+            deleted.push(post.id.clone());
+        } else {
+            removed.push(post.id.clone());
+        }
+    }
+    (deleted, removed)
 }
 
 /// The channel the window will open at launch, opened in sync before its
@@ -1148,11 +1234,13 @@ impl Live {
                 guest_tags: true,
                 team_admins: HashMap::new(),
                 names: crate::settings::NameFormat::default(),
+                date_style: crate::clock::date_style(),
                 channel_words: Vec::new(),
                 offline: crate::offline(),
                 zone: crate::clock::zone(),
                 shown: None,
                 unread_since: None,
+                viewed_before: None,
                 shown_unread: None,
                 interactive: Default::default(),
                 failed: Default::default(),
@@ -1380,13 +1468,16 @@ impl Live {
         self.typing.clear();
         self.ask_bindings(&row.id);
         self.kept_unread = (row.unread || row.mentions > 0).then(|| row.id.clone());
-        self.unread_since = self
+        let opened = self
             .sections
             .values()
             .flat_map(|sections| sections.iter())
             .flat_map(|section| &section.channels)
             .find(|channel| channel.id == row.id.as_ref())
-            .filter(|channel| channel.unreads.is_unread() && channel.last_viewed_at > 0)
+            .filter(|channel| channel.last_viewed_at > 0);
+        self.viewed_before = opened.map(|channel| channel.last_viewed_at);
+        self.unread_since = opened
+            .filter(|channel| channel.unreads.is_unread())
             .map(|channel| channel.last_viewed_at);
         self.shown_unread = None;
         if let Some(early) = early {
@@ -1464,6 +1555,23 @@ impl Live {
             .iter()
             .filter(|post| post.create_at > since && post.user_id != me)
             .find_map(|post| rows.iter().position(|row| row.id.as_ref() == post.id))
+    }
+
+    /// Marks the messages someone else edited after the user last viewed
+    /// the channel, which they had seen before that (#2038).
+    fn mark_edited_since_read(&self, rows: &mut [crate::channel::Post]) {
+        let (Some(since), Some(posts)) = (self.viewed_before, self.posts.as_deref()) else {
+            return;
+        };
+        let me = self.me.0.as_str();
+        for post in posts
+            .iter()
+            .filter(|post| post.edit_at > since && post.create_at <= since && post.user_id != me)
+        {
+            if let Some(row) = rows.iter_mut().find(|row| row.id.as_ref() == post.id) {
+                row.edited_since_read = true;
+            }
+        }
     }
 
     fn channel_update(&mut self) -> Option<ChannelUpdate> {
@@ -1617,6 +1725,7 @@ impl Live {
             |channel| channel.delete_at != 0,
         );
         model.first_unread = self.first_unread(&model.posts);
+        self.mark_edited_since_read(&mut model.posts);
         // Below the line a message starts with its author again.
         if let Some(post) = model
             .first_unread
@@ -1812,8 +1921,8 @@ impl Live {
             .ok()
             .filter(|_| channel.create_at > 0)?
             .to_zoned(self.zone.clone())
-            .strftime("%B %-d, %Y")
-            .to_string();
+            .date();
+        let date = crate::clock::long_date(date, false, true);
         let creator = self
             .users
             .get(&channel.creator_id)
@@ -2921,13 +3030,31 @@ impl Live {
     }
 
     pub fn set_names(&mut self, names: crate::settings::NameFormat) -> Update {
-        let mut update = Update::default();
         if names == self.names {
-            return update;
+            return Update::default();
         }
         self.names = names;
+        self.rebuild_shown()
+    }
+
+    /// Writes every shown date again after the user picked another way
+    /// of writing them (#2042): posts keep their day lines as text.
+    pub fn set_date_style(&mut self, style: crate::clock::DateStyle) -> Update {
+        if style == self.date_style {
+            return Update::default();
+        }
+        self.date_style = style;
+        self.rebuild_shown()
+    }
+
+    /// Everything on screen built again, for a change in how names or
+    /// dates are written.
+    fn rebuild_shown(&mut self) -> Update {
         // A direct message's header takes the new format with its row.
-        update.categories = self.shown_categories();
+        let mut update = Update {
+            categories: self.shown_categories(),
+            ..Update::default()
+        };
         self.follow_open_name(&mut update);
         if self.posts.is_some() {
             update.channel = self.channel_update();
@@ -5098,6 +5225,17 @@ impl Live {
                 }
             }
             ChangeSet::Arrived(arrived) => {
+                // Someone who just posted where the user isn't looking has
+                // stopped typing there too: only the open channel's posts
+                // come as a snapshot.
+                if let Some(typing) = self.channel_typing.get_mut(&arrived.post.channel_id) {
+                    let before = typing.len();
+                    typing.retain(|(id, _)| *id != arrived.post.user_id);
+                    if typing.len() != before {
+                        self.channel_typing.retain(|_, typing| !typing.is_empty());
+                        update.channel_typing = Some(self.channel_typing_names());
+                    }
+                }
                 // A new mention refreshes an open Recent mentions pane.
                 if let Some((listing @ matty_sync::Listing::Mentions { .. }, Some(_))) =
                     &self.listing
@@ -5528,6 +5666,18 @@ impl Live {
     fn shown_categories(&self) -> Option<Vec<Category>> {
         let sections = self.sections.get(self.team.as_ref()?)?;
         Some(self.categories(sections))
+    }
+
+    /// The display name of a private channel, direct or group message in
+    /// the sidebar (#2035); `None` for a public channel or one not there.
+    pub fn private_channel_name(&self, channel_id: &str) -> Option<String> {
+        self.sections
+            .values()
+            .flat_map(|sections| sections.iter())
+            .flat_map(|section| section.channels.iter())
+            .find(|channel| channel.id == channel_id)
+            .filter(|channel| matches!(channel.kind.as_str(), "P" | "D" | "G"))
+            .map(|channel| channel.display_name.clone())
     }
 
     /// The link to a post, `{server}/{team}/pl/{post_id}` (#133). The team
@@ -7700,6 +7850,7 @@ pub(crate) mod tests {
             mentions_me: false,
             own_mentions: Default::default(),
             edited: false,
+            edited_since_read: false,
             continues: false,
             mine: false,
             saved: false,
@@ -7723,7 +7874,8 @@ pub(crate) mod tests {
         assert_eq!(
             patch(&old, &new),
             Some(ChannelUpdate::Patch {
-                removed: vec!["b".into()],
+                removed: vec![],
+                deleted: vec!["b".into()],
                 prepended: vec![],
                 updated: vec![shown("c", "3")],
                 appended: vec![shown("d", "four")],
@@ -7742,6 +7894,7 @@ pub(crate) mod tests {
             patch(&old, &new),
             Some(ChannelUpdate::Patch {
                 removed: vec!["d".into()],
+                deleted: vec![],
                 prepended: vec![shown("a", "one")],
                 updated: vec![],
                 appended: vec![],
@@ -7752,6 +7905,7 @@ pub(crate) mod tests {
             patch(&old, &new),
             Some(ChannelUpdate::Patch {
                 removed: vec!["b".into()],
+                deleted: vec![],
                 prepended: vec![],
                 updated: vec![],
                 appended: vec![shown("e", "five")],
@@ -7772,6 +7926,7 @@ pub(crate) mod tests {
             patch(&old, &new),
             Some(ChannelUpdate::Patch {
                 removed: vec![],
+                deleted: vec![],
                 prepended: vec![shown("a", "one"), shown("b", "two")],
                 updated: vec![],
                 appended: vec![],
@@ -7795,11 +7950,103 @@ pub(crate) mod tests {
             patch(&old, &new),
             Some(ChannelUpdate::Patch {
                 removed: vec!["me:1".into()],
+                deleted: vec![],
                 prepended: vec![],
                 updated: vec![],
                 appended: vec![shown("b", "two"), shown("c", "three"), failed],
             })
         );
+    }
+
+    #[test]
+    fn only_others_posts_under_a_kept_one_count_as_deleted() {
+        let mut own = shown("own", "mine");
+        own.mine = true;
+        let old = [
+            shown("old", "one"),
+            shown("kept", "two"),
+            shown("gone", "three"),
+            own,
+            shown("last", "five"),
+        ];
+        let new = [shown("kept", "two")];
+        let Some(ChannelUpdate::Patch {
+            removed, deleted, ..
+        }) = patch(&old, &new)
+        else {
+            panic!("patched");
+        };
+        assert_eq!(deleted, ["gone", "last"]);
+        assert_eq!(removed, ["old", "own"]);
+    }
+
+    /// Reading back months, down again and back up a month: the bound
+    /// (#786) drops the newest posts each time an older page comes in on
+    /// top, and the oldest each time a newer one comes in at the bottom.
+    /// Neither leaves a "message was deleted" line; a post someone deletes
+    /// still does, in the middle or as the newest.
+    #[test]
+    fn posts_the_bound_drops_are_not_deleted() {
+        let mut live = live();
+        live.open(ChannelRow::new("c1", "town", ChannelKind::Public));
+        let post = |index: usize| matty_api::models::Post {
+            id: format!("p{index:04}"),
+            channel_id: "c1".into(),
+            user_id: "ada".into(),
+            message: format!("Message {index}"),
+            create_at: 1_700_000_000_000 + index as i64 * 3_600_000,
+            ..Default::default()
+        };
+        let mut show = |range: std::ops::Range<usize>, skip: &[usize]| {
+            let posts: Vec<_> = range.filter(|i| !skip.contains(i)).map(post).collect();
+            live.apply(&ChangeSet::Posts {
+                channel_id: "c1".into(),
+                posts: Arc::from(posts),
+            })
+            .channel
+        };
+        const TOTAL: usize = 3000;
+        const PAGE: usize = 200;
+        const CAP: usize = 2000;
+        assert!(matches!(
+            show(TOTAL - PAGE..TOTAL, &[]),
+            Some(ChannelUpdate::Replace(_))
+        ));
+        // Up to the channel's first post, the newest posts leaving past
+        // the cap; down to the newest again; then back up a month.
+        let mut windows = Vec::new();
+        let mut top = TOTAL - PAGE;
+        while top > 0 {
+            top -= PAGE;
+            windows.push(top..(top + CAP).min(TOTAL));
+        }
+        while top + CAP < TOTAL {
+            top += PAGE;
+            windows.push(top..top + CAP);
+        }
+        for _ in 0..4 {
+            top -= PAGE;
+            windows.push(top..top + CAP);
+        }
+        for window in windows {
+            let label = format!("{window:?}");
+            let Some(ChannelUpdate::Patch { deleted, .. }) = show(window, &[]) else {
+                panic!("{label} patches");
+            };
+            assert!(deleted.is_empty(), "{label} marked {deleted:?} deleted");
+        }
+        // Someone deletes a post in the middle of what is shown.
+        let window = top..top + CAP;
+        let Some(ChannelUpdate::Patch { deleted, .. }) = show(window.clone(), &[top + 50]) else {
+            panic!("patches");
+        };
+        assert_eq!(deleted, [format!("p{:04}", top + 50)]);
+        // And, back at the newest posts, the newest one.
+        assert!(show(TOTAL - CAP..TOTAL, &[]).is_some());
+        let Some(ChannelUpdate::Patch { deleted, .. }) = show(TOTAL - CAP..TOTAL - 1, &[]) else {
+            panic!("patches");
+        };
+        assert_eq!(deleted, [format!("p{:04}", TOTAL - 1)]);
     }
 
     #[test]
@@ -8517,6 +8764,110 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_watched_header_change_notifies_even_in_a_muted_channel() {
+        let arrived = matty_sync::Arrived {
+            post: matty_api::models::Post {
+                id: "p1".into(),
+                channel_id: "c1".into(),
+                user_id: "bob".into(),
+                kind: "system_header_change".into(),
+                message: "@bob updated the channel header to: On call: Ada".into(),
+                ..Default::default()
+            },
+            channel_type: "O".into(),
+            channel_display_name: "Ops".into(),
+            sender_name: "@bob".into(),
+            team_display_name: String::new(),
+            team_id: String::new(),
+            mentioned: false,
+            followed: false,
+            channel_props: Default::default(),
+            collapsed_threads: false,
+        };
+        let user = matty_notify::UserPrefs::from_props("me", "", &HashMap::new());
+        let mut arrival = Arrival::new(&arrived, "me", &user);
+        arrival.channel.muted = true;
+        assert!(arrival.header_change);
+        let app = matty_notify::AppState {
+            show_preview: true,
+            ..Default::default()
+        };
+        assert!(arrival.decide(app.clone()).is_none());
+        assert!(arrival.raised(true, false).decide(app.clone()).is_none());
+        let shown = arrival.raised(true, true).decide(app);
+        assert!(shown.is_some_and(|shown| shown.body.contains("On call: Ada")));
+    }
+
+    #[test]
+    fn dnd_answers_each_person_once_and_never_an_automatic_answer() {
+        let arrived = |user: &str, kind: &str, props: &str| matty_sync::Arrived {
+            post: matty_api::models::Post {
+                id: "p1".into(),
+                channel_id: "dm".into(),
+                user_id: user.into(),
+                kind: kind.into(),
+                props: serde_json::from_str(props).unwrap_or_default(),
+                ..Default::default()
+            },
+            channel_type: "D".into(),
+            channel_display_name: String::new(),
+            sender_name: format!("@{user}"),
+            team_display_name: String::new(),
+            team_id: String::new(),
+            mentioned: false,
+            followed: false,
+            channel_props: Default::default(),
+            collapsed_threads: false,
+        };
+        let user = matty_notify::UserPrefs::from_props("me", "", &HashMap::new());
+        let mut answered = std::collections::HashSet::new();
+        let mut answers = |user_id: &str, kind: &str, props: &str, period: Option<i64>| {
+            let arrival = Arrival::new(&arrived(user_id, kind, props), "me", &user);
+            crate::dnd::answers(&arrival, period, &mut answered)
+        };
+        assert!(answers("bob", "", "{}", Some(1)));
+        assert!(!answers("bob", "", "{}", Some(1)), "once a period");
+        assert!(answers("bob", "", "{}", Some(2)), "again in the next");
+        assert!(!answers("me", "", "{}", None));
+        assert!(!answers("carol", "", r#"{"matty_auto_reply":true}"#, None));
+        assert!(!answers("carol", "", r#"{"from_bot":"true"}"#, None));
+        assert!(!answers("carol", "system_auto_responder", "{}", None));
+        assert!(answers("carol", "", "{}", None));
+    }
+
+    #[test]
+    fn a_join_counts_unless_it_adds_the_user() {
+        let arrived = |kind: &str, added: &str| matty_sync::Arrived {
+            post: matty_api::models::Post {
+                id: "p1".into(),
+                channel_id: "c1".into(),
+                user_id: "bob".into(),
+                kind: kind.into(),
+                props: serde_json::from_str(&format!(r#"{{"addedUserId":"{added}"}}"#))
+                    .unwrap_or_default(),
+                ..Default::default()
+            },
+            channel_type: "O".into(),
+            channel_display_name: "Ops".into(),
+            sender_name: "@bob".into(),
+            team_display_name: String::new(),
+            team_id: String::new(),
+            mentioned: false,
+            followed: false,
+            channel_props: Default::default(),
+            collapsed_threads: false,
+        };
+        let user = matty_notify::UserPrefs::from_props("me", "", &HashMap::new());
+        let joined =
+            |kind: &str, added: &str| Arrival::new(&arrived(kind, added), "me", &user).joined;
+        assert!(joined("system_join_channel", ""));
+        assert!(joined("system_add_to_channel", "carol"));
+        assert!(!joined("system_add_to_channel", "me"));
+        assert!(!joined("system_leave_channel", ""));
+        assert!(!joined("", ""));
+    }
+
+    #[test]
     fn typing_shows_names_and_runs_out() {
         let mut live = live();
         opened(&mut live);
@@ -8545,6 +8896,29 @@ pub(crate) mod tests {
                 ("c2".into(), vec!["Someone".into()]),
             ]))
         );
+        // Bob's message landing where the user isn't looking ends it there.
+        let landed = live.apply(&ChangeSet::Arrived(Arc::new(matty_sync::Arrived {
+            post: matty_api::models::Post {
+                id: "p9".into(),
+                channel_id: "c2".into(),
+                user_id: "bob".into(),
+                ..Default::default()
+            },
+            channel_type: "O".into(),
+            channel_display_name: String::new(),
+            sender_name: "@bob".into(),
+            team_display_name: String::new(),
+            team_id: String::new(),
+            mentioned: false,
+            followed: false,
+            channel_props: Default::default(),
+            collapsed_threads: false,
+        })));
+        assert_eq!(
+            landed.channel_typing,
+            Some(HashMap::from([("c1".into(), vec!["ada".into()])]))
+        );
+        live.apply(&typing("bob", "c2"));
         assert_eq!(live.expire_typing(Instant::now()), (None, None, None));
         assert_eq!(
             live.expire_typing(Instant::now() + TYPING_FOR),
@@ -8679,6 +9053,43 @@ pub(crate) mod tests {
         assert_eq!(names, ["ada", "me", "zed"]);
         // The user can message themselves, named as the web app names them.
         assert_eq!(people[1].display_name.as_ref(), "me (you)");
+    }
+
+    #[test]
+    fn a_message_edited_after_the_last_visit_says_so() {
+        let mut live = live();
+        live.open(ChannelRow::new("c1", "town", ChannelKind::Public));
+        live.viewed_before = Some(25);
+        let post = |id: &str, user: &str, at: i64, edited: i64| matty_api::models::Post {
+            id: id.into(),
+            channel_id: "c1".into(),
+            user_id: user.into(),
+            message: id.into(),
+            create_at: at,
+            edit_at: edited,
+            ..Default::default()
+        };
+        let Some(ChannelUpdate::Replace(model)) = live
+            .apply(&ChangeSet::Posts {
+                channel_id: "c1".into(),
+                posts: Arc::from(vec![
+                    post("seen-then-edited", "bob", 10, 30),
+                    post("edited-before", "bob", 11, 20),
+                    post("new", "bob", 30, 40),
+                    post("mine", live.me.0.as_str(), 12, 30),
+                ]),
+            })
+            .channel
+        else {
+            panic!("the channel shows");
+        };
+        let marked: Vec<&str> = model
+            .posts
+            .iter()
+            .filter(|post| post.edited_since_read)
+            .map(|post| post.id.as_ref())
+            .collect();
+        assert_eq!(marked, ["seen-then-edited"]);
     }
 
     /// Marked unread while open, here or on another device: the line moves

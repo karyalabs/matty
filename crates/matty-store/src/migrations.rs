@@ -17,6 +17,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0006_outbox_priority.sql"),
     include_str!("../migrations/0007_outbox_kind.sql"),
     include_str!("../migrations/0008_post_remote.sql"),
+    include_str!("../migrations/0009_optimistic_posts.sql"),
 ];
 
 /// The schema version a fresh database migrates to.
