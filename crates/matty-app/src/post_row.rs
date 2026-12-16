@@ -1388,16 +1388,7 @@ pub(crate) fn file_items<H: PostHost>(
                 t!("chan-copy-image"),
             )
             .icon(LucideIcon::Image)
-            .on_click(move |_, _, cx| {
-                // A shown picture is a handle without bytes (they wait in
-                // decoded_images); the handle itself pastes as a 0 B file.
-                match crate::decoded_images::bytes(&image) {
-                    Some(image) => {
-                        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_image(&image))
-                    }
-                    None => tracing::warn!("copy image: its bytes have left the store"),
-                }
-            }),
+            .on_click(move |_, _, cx| copy_image(&image, cx)),
         );
     }
     if crate::priority::Features::read(cx).public_links {
@@ -1416,6 +1407,102 @@ pub(crate) fn file_items<H: PostHost>(
     }
     items.push(MenuItem::separator());
     items
+}
+
+/// Puts `image` on the clipboard as a PNG, which every platform's
+/// clipboard and every app that pastes takes; another format is
+/// converted first, off the main thread (a GIF gives its first frame).
+pub(crate) fn copy_image(image: &std::sync::Arc<gpui_kit::Image>, cx: &mut App) {
+    // A shown picture is a handle without bytes (they wait in
+    // decoded_images); the handle itself pastes as a 0 B file.
+    let Some(image) = crate::decoded_images::bytes(image) else {
+        tracing::warn!("copy image: its bytes have left the store");
+        return;
+    };
+    if image.format == gpui_kit::ImageFormat::Png {
+        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_image(&image));
+        return;
+    }
+    let png = cx
+        .background_executor()
+        .spawn(async move { png_bytes(&image.bytes) });
+    cx.spawn(async move |cx| match png.await {
+        Some(bytes) => cx.update(|cx| {
+            let png = gpui_kit::Image::from_bytes(gpui_kit::ImageFormat::Png, bytes);
+            cx.write_to_clipboard(gpui_kit::ClipboardItem::new_image(&png))
+        }),
+        None => tracing::warn!("copy image: it could not be read"),
+    })
+    .detach();
+}
+
+/// `bytes`, an encoded picture, as a PNG.
+fn png_bytes(bytes: &[u8]) -> Option<Vec<u8>> {
+    let picture = image::load_from_memory(bytes).ok()?;
+    let mut png = std::io::Cursor::new(Vec::new());
+    picture.write_to(&mut png, image::ImageFormat::Png).ok()?;
+    Some(png.into_inner())
+}
+
+/// What one of [`LightboxMenu`]'s entries does.
+pub(crate) type MenuAction = Rc<dyn Fn(&mut App)>;
+
+/// What a right-click on a lightbox image offers, as its toolbar and the
+/// file's own menu do: Copy image, then saving it, its public link, and
+/// for a linked image its address and the page in the browser. `image`
+/// is the best copy Matty has of the picture.
+pub(crate) struct LightboxMenu {
+    pub image: Option<std::sync::Arc<gpui_kit::Image>>,
+    pub download: Option<MenuAction>,
+    pub public_link: Option<MenuAction>,
+    pub address: Option<SharedString>,
+}
+
+impl LightboxMenu {
+    pub(crate) fn items(self, prefix: &str) -> Vec<MenuItem> {
+        let id = |part: &str| gpui_kit::ElementId::Name(format!("{prefix}.lightbox.{part}").into());
+        let mut items = Vec::new();
+        if let Some(image) = self.image {
+            items.push(
+                MenuItem::new(id("copy-image"), t!("chan-copy-image"))
+                    .icon(LucideIcon::Image)
+                    .on_click(move |_, _, cx| copy_image(&image, cx)),
+            );
+        }
+        if let Some(address) = self.address.clone() {
+            items.push(
+                MenuItem::new(id("copy-address"), t!("chan-copy-image-address"))
+                    .icon(LucideIcon::Link)
+                    .on_click(move |_, _, cx| {
+                        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
+                            address.to_string(),
+                        ))
+                    }),
+            );
+        }
+        if let Some(public_link) = self.public_link {
+            items.push(
+                MenuItem::new(id("public-link"), t!("chan-copy-public-link"))
+                    .icon(LucideIcon::Link)
+                    .on_click(move |_, _, cx| public_link(cx)),
+            );
+        }
+        if let Some(download) = self.download {
+            items.push(
+                MenuItem::new(id("download"), t!("chan-download"))
+                    .icon(LucideIcon::Download)
+                    .on_click(move |_, _, cx| download(cx)),
+            );
+        }
+        if let Some(address) = self.address {
+            items.push(
+                MenuItem::new(id("open"), t!("chan-open-in-browser"))
+                    .icon(LucideIcon::ExternalLink)
+                    .on_click(move |_, _, cx| cx.open_url(&address)),
+            );
+        }
+        items
+    }
 }
 
 /// Where a press `event` was, or `None` for a key press, which has no
@@ -1485,4 +1572,29 @@ pub(crate) fn reaction_picker(
     )
     .with_priority(1)
     .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    /// Copy image puts a PNG on the clipboard whatever the picture was.
+    #[gpui_kit::test]
+    fn copy_image_puts_a_png_on_the_clipboard(cx: &mut gpui_kit::TestAppContext) {
+        let mut jpeg = std::io::Cursor::new(Vec::new());
+        image::RgbImage::new(4, 3)
+            .write_to(&mut jpeg, image::ImageFormat::Jpeg)
+            .unwrap();
+        let picture = std::sync::Arc::new(gpui_kit::Image::from_bytes(
+            gpui_kit::ImageFormat::Jpeg,
+            jpeg.into_inner(),
+        ));
+        cx.update(|cx| super::copy_image(&picture, cx));
+        cx.run_until_parked();
+        let copied = cx.read_from_clipboard().expect("something was copied");
+        let Some(gpui_kit::ClipboardEntry::Image(png)) = copied.entries().first() else {
+            panic!("not an image: {copied:?}");
+        };
+        assert_eq!(png.format, gpui_kit::ImageFormat::Png);
+        let decoded = image::load_from_memory(&png.bytes).unwrap();
+        assert_eq!((decoded.width(), decoded.height()), (4, 3));
+    }
 }

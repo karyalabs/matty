@@ -975,3 +975,79 @@ fn dismissing_emoji_over_a_reply_footer_only_closes_the_picker(cx: &mut TestAppC
     click_at(&mut cx, footer);
     assert!(find(&mut cx, "Expand").is_some());
 }
+
+fn right_click_at(cx: &mut VisualTestContext, at: Point<Pixels>) {
+    cx.simulate_mouse_move(at, None, Modifiers::none());
+    cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
+    cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
+    settle(cx);
+}
+
+fn copied_image(cx: &mut VisualTestContext) -> bool {
+    cx.read_from_clipboard().is_some_and(|item| {
+        item.entries()
+            .iter()
+            .any(|entry| matches!(entry, gpui_kit::ClipboardEntry::Image(_)))
+    })
+}
+
+/// In the image viewer a right-click on the picture offers Copy image,
+/// which puts the picture on the clipboard, and the viewer stays open.
+#[gpui_kit::test]
+fn a_right_click_in_the_image_viewer_copies_the_image(cx: &mut TestAppContext) {
+    let mut cx = open(cx);
+    // The newest message, Lena's, has the pictures: select it from the
+    // composer and open its images.
+    click(&mut cx, "Message");
+    cx.simulate_keystrokes("shift-tab enter");
+    settle(&mut cx);
+    assert!(find(&mut cx, "Close").is_some(), "the viewer opened");
+    let viewport = cx.update(|window, _| window.viewport_size());
+    right_click_at(&mut cx, point(viewport.width / 2., viewport.height / 2.));
+    let copy = last(&mut cx, "Copy image");
+    click_at(&mut cx, copy);
+    assert!(
+        copied_image(&mut cx),
+        "Copy image put the picture on the clipboard"
+    );
+    assert!(find(&mut cx, "Close").is_some(), "the viewer stays open");
+}
+
+/// The viewer opened from the keyboard has the picture focused: Shift+F10
+/// offers Copy image there and then, Escape closes only the menu, and Copy
+/// image chosen with Enter copies the picture.
+#[gpui_kit::test]
+fn the_image_viewers_menu_opens_from_the_keyboard(cx: &mut TestAppContext) {
+    let mut cx = open(cx);
+    click(&mut cx, "Message");
+    cx.simulate_keystrokes("shift-tab enter");
+    settle(&mut cx);
+    assert!(find(&mut cx, "Close").is_some(), "the viewer opened");
+    cx.simulate_keystrokes("shift-f10");
+    settle(&mut cx);
+    assert!(
+        find(&mut cx, "Copy image").is_some(),
+        "Shift+F10 offers Copy image"
+    );
+    cx.simulate_keystrokes("escape");
+    settle(&mut cx);
+    assert!(
+        find(&mut cx, "Copy image").is_none(),
+        "Escape closes the menu"
+    );
+    assert!(
+        find(&mut cx, "Close").is_some(),
+        "and leaves the viewer open"
+    );
+    cx.simulate_keystrokes("shift-f10");
+    settle(&mut cx);
+    cx.simulate_keystrokes("enter");
+    settle(&mut cx);
+    assert!(
+        copied_image(&mut cx),
+        "Copy image put the picture on the clipboard"
+    );
+    cx.simulate_keystrokes("escape");
+    settle(&mut cx);
+    assert!(find(&mut cx, "Close").is_none(), "Escape closes the viewer");
+}
