@@ -11056,6 +11056,7 @@ impl ChannelView {
                         "channel.more.tip",
                         t!("chan-actions"),
                         action("channel.more", t!("chan-actions"), LucideIcon::Ellipsis)
+                            .opens_menu()
                             .on_click(cx.listener(Self::channel_actions)),
                     )),
             )
@@ -17173,6 +17174,56 @@ mod tests {
         );
         click(thread_line, cx);
         assert_eq!(opened.get(), 2, "a further click opens it");
+    }
+
+    /// With one post's menu open, a click on another post's More actions
+    /// closes it and opens that post's menu in the same click; a second
+    /// click there closes it. A press on one's own More still toggles.
+    #[gpui_kit::test]
+    fn a_click_on_another_posts_more_moves_its_menu_there(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::MouseButton;
+        use gpui_kit::test::TestQueryExt as _;
+        let (view, cx) = lightbox_view(cx);
+        let draw = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+        };
+        let bounds = |name: &str, cx: &mut gpui_kit::VisualTestContext| {
+            cx.update(|window, _| {
+                window
+                    .elements()
+                    .into_iter()
+                    .find(|element| {
+                        element.path().last() == Some(&gpui_kit::ElementId::Name(name.into()))
+                    })
+                    .map(|element| element.bounds())
+            })
+        };
+        let open = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.update(|_, cx| view.read(cx).menu.read(cx).is_open())
+        };
+        // Hovers `post`, then clicks its More actions.
+        let more = |post: &str, cx: &mut gpui_kit::VisualTestContext| {
+            draw(cx);
+            let avatar = bounds(&format!("post.{post}.avatar"), cx).expect("the post is shown");
+            let size = cx.update(|window, _| window.viewport_size());
+            let on_post = gpui_kit::point(size.width - px(300.), avatar.center().y);
+            cx.simulate_mouse_move(on_post, None, gpui_kit::Modifiers::none());
+            draw(cx);
+            let at = bounds(&format!("post.{post}.more"), cx)
+                .expect("the post shows its hover bar")
+                .center();
+            cx.simulate_mouse_move(at, None, gpui_kit::Modifiers::none());
+            cx.simulate_mouse_down(at, MouseButton::Left, gpui_kit::Modifiers::none());
+            cx.simulate_mouse_up(at, MouseButton::Left, gpui_kit::Modifiers::none());
+            draw(cx);
+        };
+        more("p6", cx);
+        assert!(open(cx), "p6's menu opens");
+        more("p8", cx);
+        assert!(open(cx), "the click moved the menu to p8");
+        more("p8", cx);
+        assert!(!open(cx), "a second click on p8's More closes it");
     }
 
     /// Copy text and C copy the message as written, Markdown and all, as

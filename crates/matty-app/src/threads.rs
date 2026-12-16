@@ -1393,6 +1393,7 @@ impl ThreadsView {
                                 .size(scaled(&theme, metrics::ICON_SMALL))
                                 .text_color(theme.colors.foreground),
                         )
+                        .opens_menu()
                         .on_click(cx.listener(
                             move |this, event: &gpui_kit::ClickEvent, window, cx| {
                                 cx.stop_propagation();

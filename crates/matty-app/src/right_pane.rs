@@ -8750,6 +8750,7 @@ impl RightPaneView {
         .size(ButtonSize::Xs)
         .when(late, |button| button.text_color(theme.colors.warning))
         .label(label)
+        .opens_menu()
         .on_click(move |event: &gpui_kit::ClickEvent, window, cx| {
             let at = event.position();
             let items = due_menu(&post, due, today);
@@ -8817,6 +8818,7 @@ impl RightPaneView {
                 author = post.author.to_string()
             )
         })
+        .when(until.is_none(), |button| button.opens_menu())
         .on_click(move |event: &gpui_kit::ClickEvent, window, cx| {
             if until.is_some() {
                 crate::thread_snooze::set_mention(&post_id, None, cx);
@@ -10659,6 +10661,7 @@ impl RightPaneView {
                                                 .text_color(theme.colors.muted_foreground),
                                         ),
                                 )
+                                .opens_menu()
                                 .on_click(
                                     move |event: &gpui_kit::ClickEvent, window, cx| {
                                         cx.stop_propagation();

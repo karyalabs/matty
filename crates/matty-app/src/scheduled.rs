@@ -316,6 +316,7 @@ pub fn composer_button(
                         .size(scaled(theme, metrics::ICON))
                         .text_color(theme.colors.muted_foreground),
                 )
+                .opens_menu()
                 .on_click(move |event: &gpui_kit::ClickEvent, window, cx| {
                     on_open(event.position(), window, cx)
                 }),
@@ -888,6 +889,7 @@ impl ScheduledView {
                     .size(scaled(&theme, metrics::ICON))
                     .text_color(theme.colors.muted_foreground),
             )
+            .opens_menu()
             .on_click(cx.listener(move |this, event, window, cx| {
                 this.open_actions(&options, event, window, cx)
             })),

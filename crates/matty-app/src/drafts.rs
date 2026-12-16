@@ -542,6 +542,7 @@ impl DraftsView {
                         .size(scaled(theme, metrics::ICON))
                         .text_color(theme.colors.muted_foreground),
                 )
+                .opens_menu()
                 .on_click(cx.listener(move |this, event, window, cx| {
                     this.open_actions(draft.as_ref(), event, window, cx)
                 })),

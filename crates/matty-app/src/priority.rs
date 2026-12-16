@@ -730,6 +730,7 @@ pub fn composer_button(
                         .size(scaled(theme, metrics::ICON))
                         .text_color(color),
                 )
+                .opens_menu()
                 .on_click(move |event: &gpui_kit::ClickEvent, window, cx| {
                     on_open(event.position(), window, cx)
                 }),

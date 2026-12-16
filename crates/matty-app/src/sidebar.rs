@@ -3134,6 +3134,7 @@ impl SidebarView {
                 .size(scaled(&theme, metrics::ICON_SMALL))
                 .text_color(theme.colors.sidebar_muted_foreground()),
         )
+        .opens_menu()
         .on_click(
             cx.listener(move |this, event: &gpui_kit::ClickEvent, window, cx| {
                 // The button floats over the row, whose own click would
@@ -3410,6 +3411,7 @@ impl SidebarView {
             t!("sidebar-section-options", name = category.name.to_string()),
             LucideIcon::Ellipsis,
         )
+        .opens_menu()
         .on_click(
             cx.listener(move |this, event: &gpui_kit::ClickEvent, window, cx| {
                 cx.stop_propagation();

@@ -1136,12 +1136,14 @@ pub(crate) fn hover_actions<H: PostHost>(
             !menu_open,
             tip,
             label,
-            button.on_click(move |event: &gpui_kit::ClickEvent, window, cx| {
-                let at = event.position();
-                with(&more_view, cx, |this, cx| {
-                    this.open_post_menu_at(&more_post, at, window, cx)
-                })
-            }),
+            button
+                .opens_menu()
+                .on_click(move |event: &gpui_kit::ClickEvent, window, cx| {
+                    let at = event.position();
+                    with(&more_view, cx, |this, cx| {
+                        this.open_post_menu_at(&more_post, at, window, cx)
+                    })
+                }),
         ))
         .into_any_element()
 }
