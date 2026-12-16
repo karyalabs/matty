@@ -460,6 +460,11 @@ pub struct MainWindow {
     /// Reads the computer's idle time and tells the servers, for their
     /// automatic Away.
     _idle_task: gpui_kit::Task<()>,
+    /// What the servers heard of the user being at the computer, from the
+    /// idle time and from input in Matty.
+    presence: std::rc::Rc<std::cell::RefCell<crate::idle::Presence>>,
+    /// Notes key presses in any of Matty's windows for `presence`.
+    _keys_seen: gpui_kit::Subscription,
     /// What Do not disturb or quiet hours held back, summed up when they
     /// end (#1509), and the timer that looks for the end.
     paused: crate::paused_summary::Tally,
@@ -2260,6 +2265,8 @@ impl MainWindow {
             }
         })
         .detach();
+        let presence = std::rc::Rc::new(std::cell::RefCell::new(crate::idle::Presence::default()));
+        let weak_self = cx.entity().downgrade();
         let mut this = Self {
             settings,
             login,
@@ -2372,7 +2379,10 @@ impl MainWindow {
             history_at: 0,
             live: None,
             _live_task: None,
-            _idle_task: Self::watch_idle(cx),
+            _idle_task: Self::watch_idle(presence.clone(), cx),
+            presence: presence.clone(),
+            _keys_seen: cx
+                .intercept_keystrokes(move |_, _, cx| Self::input_seen(&weak_self, &presence, cx)),
             paused: crate::paused_summary::Tally::default(),
             quiet_dnd: (false, None),
             away: crate::paused_summary::Tally::default(),
@@ -2668,24 +2678,27 @@ impl MainWindow {
     /// Every [`crate::idle::CHECK_EVERY`], reads how long the computer has
     /// been idle and tells the servers when the user goes away or comes
     /// back.
-    fn watch_idle(cx: &mut Context<Self>) -> gpui_kit::Task<()> {
+    fn watch_idle(
+        presence: std::rc::Rc<std::cell::RefCell<crate::idle::Presence>>,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::Task<()> {
         cx.spawn(async move |this, cx| {
-            let mut reported = crate::idle::Reported::default();
             loop {
                 cx.background_executor()
                     .timer(crate::idle::CHECK_EVERY)
                     .await;
-                let Some(idle) = cx.background_spawn(crate::idle::system_idle()).await else {
-                    continue;
-                };
-                let long_idle = idle >= crate::idle::SUMMARY_AFTER;
-                if this
-                    .update(cx, |this, cx| this.look_away(long_idle, cx))
-                    .is_err()
-                {
-                    break;
+                let idle = cx.background_spawn(crate::idle::system_idle()).await;
+                if let Some(idle) = idle {
+                    let long_idle = idle >= crate::idle::SUMMARY_AFTER;
+                    if this
+                        .update(cx, |this, cx| this.look_away(long_idle, cx))
+                        .is_err()
+                    {
+                        break;
+                    }
                 }
-                let Some(active) = reported.next(idle, web_time::Instant::now()) else {
+                let next = presence.borrow_mut().check(idle, web_time::Instant::now());
+                let Some(active) = next else {
                     continue;
                 };
                 if this
@@ -2696,6 +2709,26 @@ impl MainWindow {
                 }
             }
         })
+    }
+
+    /// Input in one of Matty's windows: the servers hear the user is
+    /// active at once, as clicking into Matty should end an automatic Away
+    /// before the next idle check, and then at most once a minute.
+    fn input_seen(
+        this: &gpui_kit::WeakEntity<Self>,
+        presence: &std::cell::RefCell<crate::idle::Presence>,
+        cx: &mut gpui_kit::App,
+    ) {
+        if !presence.borrow_mut().input(web_time::Instant::now()) {
+            return;
+        }
+        // Input can arrive while the window is being updated, as from a
+        // keystroke it simulates; tell the servers once that is done.
+        let this = this.clone();
+        cx.defer(move |cx| {
+            this.update(cx, |this, cx| this.report_activity(true, cx))
+                .ok();
+        });
     }
 
     /// Applies what `started` sync publishes, for `account`.
@@ -11952,6 +11985,11 @@ impl Render for MainWindow {
             .font_family(theme.fonts.body.clone())
             .type_style(style::UI, &theme)
             .color_emoji()
+            .child(crate::idle::pointer_input({
+                let this = cx.entity().downgrade();
+                let presence = self.presence.clone();
+                move |cx| Self::input_seen(&this, &presence, cx)
+            }))
             // Signed in, the sidebar and the pane headers are the window's
             // top edge (spec §1); the sign-in card keeps a bar for the
             // window controls.
