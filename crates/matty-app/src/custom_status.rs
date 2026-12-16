@@ -85,7 +85,7 @@ impl StatusLine {
             ),
             _ => t!(
                 "until-day-short",
-                day = until.strftime("%b %-d").to_string(),
+                day = crate::clock::short_date(until.date()),
                 time = time
             ),
         })

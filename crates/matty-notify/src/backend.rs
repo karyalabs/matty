@@ -15,6 +15,9 @@ pub trait Notifier {
     fn withdraw(&self, channel_id: &str);
     /// Shows `badge` on the app icon: the dock on macOS (#141).
     fn set_badge(&self, badge: Badge);
+    /// Plays notification sounds in `style` from now on. Where the
+    /// backend plays no sound of its own, there is nothing to change.
+    fn set_sound_style(&self, _style: crate::SoundStyle) {}
 }
 
 /// What the app icon's badge shows (PLAN §4.6): the mention count, a dot

@@ -439,7 +439,7 @@ fn date_suggestions(prefix: &str, typed: &str, today: jiff::civil::Date) -> Vec<
                 Suggestion {
                     insert: format!("{prefix}{iso}").into(),
                     label: label.into(),
-                    detail: date.strftime("%B %-d").to_string().into(),
+                    detail: crate::clock::long_date(date, false, false).into(),
                     user_id: None,
                 }
             })
@@ -485,6 +485,20 @@ pub(crate) fn by_bot(post: &crate::channel::Post) -> bool {
 }
 
 impl SearchWith {
+    /// A new search's filters: none, but for the ones the user keeps on
+    /// (#2045). With files, links and the order belong to one search.
+    fn remembered(cx: &App) -> Self {
+        let (no_bots, per_thread) = SettingsStore::try_global(cx).map_or((false, false), |store| {
+            let settings = store.read(cx).get();
+            (settings.search_no_bots, settings.search_per_thread)
+        });
+        Self {
+            no_bots,
+            per_thread,
+            ..Self::default()
+        }
+    }
+
     fn keeps(self, post: &crate::channel::Post) -> bool {
         (!self.no_bots || !by_bot(post))
             && (!self.files || !post.files.is_empty())
@@ -1250,6 +1264,8 @@ pub struct RightPaneView {
     tray: UploadTray,
     _link_task: Option<gpui_kit::Task<()>>,
     pending_seq: usize,
+    /// Which of the user's replies still look sent while on their way.
+    send_grace: crate::post_row::SendGrace,
     /// The search field at the top of the Search listing.
     search: Entity<InputState>,
     /// Channel info's member search, and the channel it was typed for:
@@ -2354,6 +2370,7 @@ impl RightPaneView {
             tray: UploadTray::new(UPLOAD_PREFIX),
             _link_task: None,
             pending_seq: 0,
+            send_grace: Default::default(),
             search,
             member_filter,
             member_filter_channel: SharedString::default(),
@@ -2378,13 +2395,13 @@ impl RightPaneView {
             hints: SearchHints::default(),
             search_files_tab: false,
             search_channel: None,
-            search_with: SearchWith::default(),
+            search_with: SearchWith::remembered(cx),
             filters_open: false,
             file_kind,
             file_author: None,
             mention_date,
             mention_type,
-            mention_no_bots: false,
+            mention_no_bots: SearchWith::remembered(cx).no_bots,
             unreads_mentions: false,
             suggestions: Vec::new(),
             suggestion_at: None,
@@ -2731,6 +2748,20 @@ impl RightPaneView {
         }
     }
 
+    /// Times the user's replies that still look sent ([`SendGrace`]).
+    ///
+    /// [`SendGrace`]: crate::post_row::SendGrace
+    fn watch_sends(&mut self, cx: &mut Context<Self>) {
+        let replies = match &self.content {
+            Some(RightPaneContent::Thread(thread)) => &thread.replies[..],
+            _ => &[],
+        };
+        // Unsent replies sit at the bottom.
+        let recent = &replies[replies.len().saturating_sub(50)..];
+        self.send_grace
+            .watch(recent, cx, |this| &mut this.send_grace, Self::watch_sends);
+    }
+
     fn thread_mut(&mut self) -> Option<&mut ThreadModel> {
         match self.content.as_mut()? {
             RightPaneContent::Thread(thread) => Some(thread),
@@ -2947,10 +2978,10 @@ impl RightPaneView {
         };
         let root = thread.root.id.clone();
         let thread_channel_name = Some(thread.channel_name.clone());
-        let last = thread.replies.last().unwrap_or(&thread.root);
-        let own = crate::channel::own_id(
-            &[std::slice::from_ref(&thread.root), &thread.replies[..]].concat(),
-        );
+        let shown = [std::slice::from_ref(&thread.root), &thread.replies[..]].concat();
+        let own = crate::channel::own_id(&shown);
+        let now = crate::channel::now_ms();
+        let (time, day, date, continues) = crate::channel::outgoing_stamp(&shown, now);
         let reply = Post {
             ai_generated: None,
             burn: None,
@@ -2958,21 +2989,21 @@ impl RightPaneView {
             webhook: None,
             tag: None,
             author_status: None,
-            created_ms: 0,
+            created_ms: now,
             id: format!("{root}-pending-{seq}").into(),
             author: me.clone(),
             author_id: own,
             kind: crate::channel::PostKind::Regular,
-            time: last.time,
-            day: last.day.clone(),
-            date: SharedString::default(),
+            time,
+            day,
+            date,
             body: body.clone(),
             reactions: vec![],
             mentions_me: false,
             own_mentions: Default::default(),
             edited: false,
-            // Keep the delivery status visible on the new row.
-            continues: false,
+            edited_since_read: false,
+            continues,
             mine: true,
             saved: false,
             pinned: false,
@@ -2990,8 +3021,13 @@ impl RightPaneView {
         // (#1643): they move to Recent mentions' Handled tab.
         let answered = answered_mentions(thread);
         thread.replies.push(reply);
-        let content = self.content.clone();
-        self.set_content(content, cx);
+        // Only the new row joins the list: rebuilding it would measure every
+        // row again in the frame that should only add this one.
+        self.list.update(cx, |list, cx| {
+            list.append(1, cx);
+            list.scroll_to_end(cx);
+        });
+        cx.notify();
         if !answered.is_empty() {
             crate::saved_done::set_mentions(&answered, true, cx);
         }
@@ -3868,6 +3904,19 @@ impl RightPaneView {
         cx.notify();
     }
 
+    /// Keeps No bots and One per thread for the next search (#2045).
+    fn remember_search_with(&self, cx: &mut Context<Self>) {
+        let with = self.search_with;
+        if let Some(store) = SettingsStore::try_global(cx) {
+            store.update(cx, |store, cx| {
+                store.update(cx, |settings| {
+                    settings.search_no_bots = with.no_bots;
+                    settings.search_per_thread = with.per_thread;
+                })
+            });
+        }
+    }
+
     /// Shows a search: the field takes the query and focus, the listing the
     /// results. Sync calls this again when results arrive.
     pub fn set_search(&mut self, model: SearchModel, window: &mut Window, cx: &mut Context<Self>) {
@@ -3877,7 +3926,7 @@ impl RightPaneView {
         if model.searching {
             self.search_files_tab = false;
             self.search_channel = None;
-            self.search_with = SearchWith::default();
+            self.search_with = SearchWith::remembered(cx);
             self.filters_open = false;
         } else if model.results.is_empty() && !model.files.is_empty() {
             self.search_files_tab = true;
@@ -4179,6 +4228,12 @@ impl RightPaneView {
 
     /// The thread's draft changed elsewhere; the composer follows unless
     /// the user has typed since it was saved.
+    /// Whether the composer shows `key`'s draft with something in it.
+    pub fn shows_draft(&self, key: &crate::composer_draft::DraftKey, cx: &gpui_kit::App) -> bool {
+        self.draft.key() == Some(key)
+            && (!self.composer.read(cx).value(cx).trim().is_empty() || !self.tray.is_empty())
+    }
+
     pub fn refresh_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self
             .draft
@@ -4966,6 +5021,12 @@ impl RightPaneView {
             window,
             cx,
         ))
+    }
+
+    /// The user's name as sync writes it on their posts, for the rows of
+    /// their replies.
+    pub fn set_my_name(&mut self, name: SharedString) {
+        self.me = name;
     }
 
     /// The signed-in user's username, from the server.
@@ -6082,8 +6143,8 @@ impl RightPaneView {
         post: &Post,
         root: bool,
         highlight: MessageHighlight,
-        (away, editor, menus, in_thread, image_width): (
-            bool,
+        ((away, settling), editor, menus, in_thread, image_width): (
+            (bool, bool),
             Option<&crate::post_row::EditBox>,
             Option<&crate::interactive::Menus>,
             bool,
@@ -6125,6 +6186,7 @@ impl RightPaneView {
                     && view.upgrade().is_none_or(|pane| pane.read(cx).may_react()),
                 image_width,
                 author_zone: zone.as_deref(),
+                settling,
             },
             cx,
         )
@@ -6560,6 +6622,7 @@ impl RightPaneView {
             }
         };
         let away = self.away;
+        let slow_through = self.send_grace.slow_through();
         let editing = self.editing.as_ref().map(|editing| {
             (
                 editing.post.clone(),
@@ -6587,7 +6650,13 @@ impl RightPaneView {
                         &model.root,
                         true,
                         highlight(0, &model.root),
-                        (away, None, Some(&menus.borrow()), true, image_width),
+                        (
+                            (away, false),
+                            None,
+                            Some(&menus.borrow()),
+                            true,
+                            image_width,
+                        ),
                         Self::author_in(&view, &model.root.author, cx),
                         cx,
                     )
@@ -6623,7 +6692,13 @@ impl RightPaneView {
                                 reply,
                                 false,
                                 highlight(index, reply),
-                                (away, editor, Some(&menus.borrow()), true, image_width),
+                                (
+                                    (away, crate::post_row::settling(reply, away, slow_through)),
+                                    editor,
+                                    Some(&menus.borrow()),
+                                    true,
+                                    image_width,
+                                ),
                                 Self::author_in(&view, &reply.author, cx),
                                 cx,
                             );
@@ -7203,6 +7278,7 @@ impl RightPaneView {
                 .on_change(move |_, _, cx| {
                     view.update(cx, |this, cx| {
                         flip(&mut this.search_with);
+                        this.remember_search_with(cx);
                         cx.notify();
                     })
                     .ok();
@@ -7696,7 +7772,13 @@ impl RightPaneView {
                             },
                             true,
                             MessageHighlight::None,
-                            (false, None, None, false, self.inline_image_width(cx)),
+                            (
+                                (false, false),
+                                None,
+                                None,
+                                false,
+                                self.inline_image_width(cx),
+                            ),
                             self.author_of(&item.post.author),
                             cx,
                         ))
@@ -7890,6 +7972,12 @@ impl RightPaneView {
             .on_change(move |_, _, cx| {
                 view.update(cx, |this, cx| {
                     this.mention_no_bots = !this.mention_no_bots;
+                    let no_bots = this.mention_no_bots;
+                    if let Some(store) = SettingsStore::try_global(cx) {
+                        store.update(cx, |store, cx| {
+                            store.update(cx, |settings| settings.search_no_bots = no_bots)
+                        });
+                    }
                     cx.notify();
                 })
                 .ok();
@@ -8196,7 +8284,7 @@ impl RightPaneView {
                         // preview, attachments, link previews. Their menus
                         // keep no state here.
                         (
-                            false,
+                            (false, false),
                             None,
                             Some(&listing_menus),
                             false,
@@ -10788,14 +10876,27 @@ impl RightPaneView {
             Some(RightPaneContent::ChannelInfo(channel)) => format!("#{}", channel.name).into(),
             _ => t!("pane-leave-this-channel"),
         };
+        // A private channel needs an invite to come back (#2043).
+        let (private, mute_id) = match self.content.as_ref() {
+            Some(RightPaneContent::ChannelInfo(channel)) => (
+                channel.kind == ChannelKind::Private,
+                (!channel.muted).then(|| channel.id.clone()),
+            ),
+            _ => (false, None),
+        };
+        let mute_id = mute_id.filter(|_| private);
+        let handle = self.leave.clone();
         let popup = dialog_popup("channel.leave.popup", t!("pane-leave-channel"), cx)
             .child(
                 dialog_title("channel.leave.title", cx)
                     .child(t!("pane-leave-title", name = name.to_string())),
             )
             .child(
-                dialog_description("channel.leave.description", cx)
-                    .child(t!("pane-leave-description")),
+                dialog_description("channel.leave.description", cx).child(if private {
+                    t!("pane-leave-description-private")
+                } else {
+                    t!("pane-leave-description")
+                }),
             )
             .child(
                 div()
@@ -10808,6 +10909,21 @@ impl RightPaneView {
                             .variant(ButtonVariant::Outline)
                             .label(t!("pane-leave-cancel")),
                     )
+                    .when_some(mute_id, |row, channel| {
+                        row.child(
+                            Button::new("channel.leave.mute")
+                                .variant(ButtonVariant::Outline)
+                                .label(t!("pane-leave-mute-instead"))
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    handle.close(window, cx);
+                                    this.mutate_info(|channel| channel.muted = true, cx);
+                                    cx.emit(RightPaneEvent::ToggleMute {
+                                        channel: channel.clone(),
+                                        muted: true,
+                                    });
+                                })),
+                        )
+                    })
                     .child(
                         alert_dialog_action("channel.leave.confirm")
                             .variant(ButtonVariant::Destructive)
@@ -10979,6 +11095,7 @@ impl Render for RightPaneView {
             .bg(theme.colors.background)
             .border_l(style::hairline())
             .border_color(theme.colors.border);
+        self.watch_sends(cx);
         if let Some(RightPaneContent::Thread(thread)) = &self.content {
             let posts: Vec<Post> = std::iter::once(&thread.root)
                 .chain(&thread.replies)
@@ -11669,7 +11786,7 @@ fn due_label(date: jiff::civil::Date, today: jiff::civil::Date) -> SharedString 
     } else if Some(date) == today.tomorrow().ok() {
         t!("pane-saved-due-tomorrow")
     } else {
-        date.strftime("%b %-d").to_string().into()
+        crate::clock::short_date(date).into()
     }
 }
 
@@ -11954,6 +12071,7 @@ mod tests {
             mentions_me: false,
             own_mentions: Default::default(),
             edited: false,
+            edited_since_read: false,
             continues: false,
             mine: false,
             saved: false,

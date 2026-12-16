@@ -1,7 +1,8 @@
 //! Preferences' notification sound (#142): gpuicn's select over the web
 //! app's sound names, saved to the user's `desktop_notification_sound` so
-//! the web app and Matty agree. Choosing one plays it. Preferences'
-//! Notifications section shows it under the Sound switch.
+//! the web app and Matty agree. Choosing one plays it, in the style that
+//! notifications play it here. Preferences' Notifications section shows it
+//! under the Sound switch.
 
 use std::collections::HashMap;
 
@@ -51,7 +52,33 @@ pub(super) fn with_local_sounds(
     }
 }
 
+/// Plays `sound` the way notifications play it on this computer: the
+/// preview of a choice in Settings. The preview fixtures, in screenshots
+/// and tests, stay quiet.
+pub(crate) fn play(sound: Sound, cx: &gpui_kit::App) {
+    if crate::preview::enabled() {
+        return;
+    }
+    let style = crate::settings::SettingsStore::global(cx)
+        .read(cx)
+        .get()
+        .sound_style();
+    matty_notify::play_sound(sound, style);
+}
+
 impl MainWindow {
+    /// Turns the Mattermost apps' sounds on or off, and plays the chosen
+    /// sound the new way, as choosing a sound does.
+    pub(super) fn choose_sound_style(&mut self, mattermost: bool, cx: &mut Context<Self>) {
+        self.settings.update(cx, |store, cx| {
+            store.update(cx, |s| s.mattermost_sounds = mattermost)
+        });
+        play(
+            Sound::from_prop(Some(&chosen(self.notify_props.as_ref()))),
+            cx,
+        );
+    }
+
     /// Saves and plays a direct message or marked people sound (#1791).
     pub(super) fn choose_local_sound(
         &mut self,
@@ -61,7 +88,7 @@ impl MainWindow {
     ) {
         let value = (!value.is_empty()).then(|| value.to_owned());
         if let Some(value) = &value {
-            matty_notify::play_sound(Sound::from_prop(Some(value)));
+            play(Sound::from_prop(Some(value)), cx);
         }
         self.settings
             .update(cx, |store, cx| store.update(cx, |s| set(s, value)));
@@ -74,7 +101,7 @@ impl MainWindow {
             return;
         }
         let sound = Sound::from_prop(Some(value));
-        matty_notify::play_sound(sound);
+        play(sound, cx);
         self.set_notify_prop(PROP, sound.prop(), cx);
     }
 }

@@ -1033,7 +1033,7 @@ impl NotificationsView {
             if sound == this.sound_name(cx) {
                 return;
             }
-            matty_notify::play_sound(sound);
+            crate::main_window::sounds::play(sound, cx);
             this.prefs.sound_name = Some(sound);
             cx.notify();
         });
