@@ -659,6 +659,8 @@ pub struct Arrival {
     pub team_id: String,
     /// Someone changed the channel's header (#2032).
     pub header_change: bool,
+    /// Someone else joined the channel or was added to it (#2036).
+    pub joined: bool,
 }
 
 impl Arrival {
@@ -714,6 +716,10 @@ impl Arrival {
             out_of_office: false,
             team_id: arrived.team_id.clone(),
             header_change: post.kind == "system_header_change",
+            joined: matches!(
+                post.kind.as_str(),
+                "system_join_channel" | "system_add_to_channel"
+            ) && !added(post, me),
         }
     }
 
@@ -8709,6 +8715,38 @@ pub(crate) mod tests {
         assert!(arrival.raised(true, false).decide(app.clone()).is_none());
         let shown = arrival.raised(true, true).decide(app);
         assert!(shown.is_some_and(|shown| shown.body.contains("On call: Ada")));
+    }
+
+    #[test]
+    fn a_join_counts_unless_it_adds_the_user() {
+        let arrived = |kind: &str, added: &str| matty_sync::Arrived {
+            post: matty_api::models::Post {
+                id: "p1".into(),
+                channel_id: "c1".into(),
+                user_id: "bob".into(),
+                kind: kind.into(),
+                props: serde_json::from_str(&format!(r#"{{"addedUserId":"{added}"}}"#))
+                    .unwrap_or_default(),
+                ..Default::default()
+            },
+            channel_type: "O".into(),
+            channel_display_name: "Ops".into(),
+            sender_name: "@bob".into(),
+            team_display_name: String::new(),
+            team_id: String::new(),
+            mentioned: false,
+            followed: false,
+            channel_props: Default::default(),
+            collapsed_threads: false,
+        };
+        let user = matty_notify::UserPrefs::from_props("me", "", &HashMap::new());
+        let joined =
+            |kind: &str, added: &str| Arrival::new(&arrived(kind, added), "me", &user).joined;
+        assert!(joined("system_join_channel", ""));
+        assert!(joined("system_add_to_channel", "carol"));
+        assert!(!joined("system_add_to_channel", "me"));
+        assert!(!joined("system_leave_channel", ""));
+        assert!(!joined("", ""));
     }
 
     #[test]

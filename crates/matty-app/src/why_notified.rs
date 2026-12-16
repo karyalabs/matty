@@ -26,6 +26,8 @@ pub enum Reason {
     NextMessage,
     /// The user asked to hear when the channel's header changes (#2032).
     HeaderChange,
+    /// The user asked to hear when someone joins the channel (#2036).
+    Joined,
     /// The user muted the team for themself (#1855).
     MutedTeam,
     /// The user muted the thread (#1720).
@@ -45,7 +47,7 @@ impl Reason {
     pub fn notified(self) -> bool {
         match self {
             Reason::Rules(why) => why.notifies(),
-            Reason::Vip | Reason::NextMessage | Reason::HeaderChange => true,
+            Reason::Vip | Reason::NextMessage | Reason::HeaderChange | Reason::Joined => true,
             _ => false,
         }
     }
@@ -83,6 +85,7 @@ impl Reason {
             Reason::Vip => t!("why-vip"),
             Reason::NextMessage => t!("why-next-message"),
             Reason::HeaderChange => t!("why-header-change"),
+            Reason::Joined => t!("why-joined"),
             Reason::MutedTeam => t!("why-muted-team"),
             Reason::MutedThread => t!("why-muted-thread"),
             Reason::QuietPerson => t!("why-quiet-person"),

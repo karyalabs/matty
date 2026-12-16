@@ -2152,6 +2152,11 @@ pub(crate) fn notifies_alone(channel: &str, cx: &App) -> bool {
         .is_some_and(|store| store.read(cx).get().notify_only_from(now_ms()) == Some(channel))
 }
 
+/// Whether someone joining `channel` notifies (#2036).
+pub(crate) fn watches_joins(channel: &str, cx: &App) -> bool {
+    SettingsStore::try_global(cx).is_some_and(|store| store.read(cx).get().watches_joins(channel))
+}
+
 /// Whether a header change in `channel` notifies (#2032).
 pub(crate) fn watches_header(channel: &str, cx: &App) -> bool {
     SettingsStore::try_global(cx).is_some_and(|store| store.read(cx).get().watches_header(channel))
@@ -6949,6 +6954,31 @@ impl ChannelView {
         }));
     }
 
+    fn watches_joins(&self, cx: &App) -> bool {
+        self.model
+            .as_ref()
+            .is_some_and(|model| watches_joins(&model.id, cx))
+    }
+
+    /// "Tell me when someone joins" (#2036): someone else joining or
+    /// being added notifies, whatever the channel's settings. On this
+    /// computer.
+    fn toggle_join_watch(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.model.as_ref().map(|model| model.id.to_string()) else {
+            return;
+        };
+        let watch = !self.watches_joins(cx);
+        SettingsStore::global(cx).update(cx, |store, cx| {
+            store.update(cx, |settings| settings.set_join_watch(&id, watch))
+        });
+        self.rebuild_header_menu(cx);
+        cx.emit(ChannelEvent::Notice(if watch {
+            t!("chan-join-watch-on")
+        } else {
+            t!("chan-join-watch-off")
+        }));
+    }
+
     fn watches_header(&self, cx: &App) -> bool {
         self.model
             .as_ref()
@@ -9383,6 +9413,15 @@ impl ChannelView {
                     t!("chan-menu-header-watch")
                 },
                 on_view(Self::toggle_header_watch),
+            ),
+            listed(
+                "channel.menu.join-watch",
+                if self.watches_joins(cx) {
+                    t!("chan-menu-join-watch-off")
+                } else {
+                    t!("chan-menu-join-watch")
+                },
+                on_view(Self::toggle_join_watch),
             ),
             listed(
                 "channel.menu.notify-only",
