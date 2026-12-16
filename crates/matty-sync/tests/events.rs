@@ -671,6 +671,90 @@ async fn threads_and_drafts() {
     assert!(posts::draft(store.conn(), "c1", "").unwrap().is_none());
 }
 
+/// Another client marking direct and group messages read sends one
+/// `thread_read_changed` per conversation with no thread, only its channel
+/// (`MarkAllDirectAndGroupMessagesViewed`). Failing: the threads keep their
+/// unread mentions, so the dock badge keeps counting them.
+#[tokio::test]
+async fn a_channel_wide_thread_read_clears_its_threads() {
+    let thread = UserThread {
+        id: "d1".into(),
+        reply_count: 1,
+        last_reply_at: 30,
+        unread_replies: 1,
+        unread_mentions: 1,
+        post: post("d1", "dm", "", "u2", 10),
+        ..UserThread::default()
+    };
+    let (seen, store, _dir) = run(vec![
+        Command::OpenThreadList {
+            team_id: "t1".into(),
+        },
+        event(WsEvent::ThreadUpdated {
+            thread: Box::new(thread),
+            previous_unread_replies: 0,
+            previous_unread_mentions: 0,
+        }),
+        event(WsEvent::ThreadReadChanged(ThreadReadChanged {
+            channel_id: "dm".into(),
+            timestamp: 40,
+            ..ThreadReadChanged::default()
+        })),
+    ])
+    .await;
+    let list = seen
+        .iter()
+        .rev()
+        .find_map(|c| match c {
+            ChangeSet::ThreadList { threads, .. } => Some(threads.clone()),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(
+        (
+            list[0].id.as_str(),
+            list[0].unread_replies,
+            list[0].unread_mentions
+        ),
+        ("d1", 0, 0),
+        "the list the badge counts"
+    );
+    let stored = posts::threads(store.conn(), "t1", true, 10).unwrap();
+    assert!(stored.is_empty(), "still unread: {stored:?}");
+}
+
+/// "Mark all as read" in another client's Threads view names only the
+/// team (`UpdateThreadsReadForUser`), and no time.
+#[tokio::test]
+async fn a_team_wide_thread_read_clears_the_teams_threads() {
+    let thread = UserThread {
+        id: "r1".into(),
+        reply_count: 1,
+        last_reply_at: 30,
+        unread_replies: 1,
+        unread_mentions: 1,
+        post: post("r1", "c1", "", "u2", 10),
+        ..UserThread::default()
+    };
+    let (_, store, _dir) = run(vec![
+        event(WsEvent::ThreadUpdated {
+            thread: Box::new(thread),
+            previous_unread_replies: 0,
+            previous_unread_mentions: 0,
+        }),
+        event(WsEvent::ThreadReadChanged(ThreadReadChanged {
+            team_id: "t1".into(),
+            ..ThreadReadChanged::default()
+        })),
+    ])
+    .await;
+    assert!(
+        posts::threads(store.conn(), "t1", true, 10)
+            .unwrap()
+            .is_empty()
+    );
+}
+
 #[tokio::test]
 async fn open_threads_get_their_replies() {
     let (seen, _, _dir) = run(vec![

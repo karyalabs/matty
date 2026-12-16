@@ -375,6 +375,25 @@ pub(crate) fn apply(
             dirty.thread_lists.insert(team_id);
             dirty.threads.insert(thread.id.clone());
         }
+        WsEvent::ThreadReadChanged(read) if read.thread_id.is_empty() => {
+            // Another client's bulk read: the server sends no timestamp for
+            // "Mark all as read".
+            let viewed_at = if read.timestamp > 0 {
+                read.timestamp
+            } else {
+                posts::now_ms()
+            };
+            if !read.channel_id.is_empty() {
+                posts::mark_channel_threads_read(conn, &read.channel_id, viewed_at)?;
+                let team_id = sidebar::channel(conn, &read.channel_id)?
+                    .map(|channel| channel.team_id)
+                    .unwrap_or_default();
+                dirty.thread_lists.insert(team_id);
+            } else if !read.team_id.is_empty() {
+                posts::mark_team_threads_read(conn, &read.team_id, viewed_at)?;
+                dirty.thread_lists.insert(read.team_id);
+            }
+        }
         WsEvent::ThreadReadChanged(read) => {
             posts::mark_thread_read(
                 conn,
