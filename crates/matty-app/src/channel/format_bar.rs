@@ -1373,6 +1373,74 @@ pub(crate) fn grow_table(
     Some((span, text, caret))
 }
 
+/// A table with the caret's row or column taken out (#2022), tidied as
+/// [`tidy_table`] does, with the caret in the cell that took its place.
+/// The header row, the delimiter row and a table's only column stay.
+/// Returns the table's span in `value`, its new text, and the caret.
+/// `None` when there is nothing to take out, outside a table or inside
+/// code.
+pub(crate) fn shrink_table(
+    value: &str,
+    caret: usize,
+    column: bool,
+) -> Option<(Range<usize>, String, usize)> {
+    let (rows, here) = table_around(value, caret)?;
+    let span = rows[0].0..rows[rows.len() - 1].0 + rows[rows.len() - 1].1.len();
+    let has_delimiter = rows.get(1).is_some_and(|(_, line)| is_delimiter(line));
+    let (start, line) = rows[here];
+    let cells = table_cells(line, 0);
+    let index = cells
+        .iter()
+        .position(|cell| start + cell.start <= caret && caret <= start + cell.end)
+        .unwrap_or(cells.len().saturating_sub(1));
+    let mut lines: Vec<String> = rows.iter().map(|(_, line)| line.to_string()).collect();
+    let (caret_row, caret_column) = if column {
+        let columns = rows
+            .iter()
+            .map(|(_, line)| table_cells(line, 0).len())
+            .max()
+            .unwrap_or(0);
+        if columns <= 1 {
+            return None;
+        }
+        for line in &mut lines {
+            // The cell's text and the pipe that closes it.
+            if let Some(cell) = table_cells(line, 0).get(index) {
+                line.replace_range(cell.start..=cell.end, "");
+            }
+        }
+        (here, index.min(columns - 2))
+    } else {
+        if here == 0 || (has_delimiter && here == 1) {
+            return None;
+        }
+        lines.remove(here);
+        let below = here.min(lines.len() - 1);
+        // Under the delimiter with no body row left: back to the header.
+        let row = if has_delimiter && below == 1 {
+            0
+        } else {
+            below
+        };
+        (row, index)
+    };
+    let offset = lines[..caret_row]
+        .iter()
+        .map(|line| line.len() + 1)
+        .sum::<usize>()
+        + table_cells(&lines[caret_row], 0)
+            .get(caret_column)
+            .map_or(0, |cell| cell.start);
+    let edited = format!(
+        "{}{}{}",
+        &value[..span.start],
+        lines.join("\n"),
+        &value[span.end..]
+    );
+    let (_, text, caret) = tidy_table(&edited, span.start + offset)?;
+    Some((span, text, caret))
+}
+
 /// Grows the table around the composer's caret by a row or a column
 /// (#1837); see [`grow_table`].
 fn grow_composer_table(
@@ -1406,6 +1474,41 @@ fn add_table_column(
     cx: &mut Context<ComposerState>,
 ) {
     grow_composer_table(true, composer, window, cx);
+}
+
+/// Takes the caret's row or column out of the table around the composer's
+/// caret (#2022); see [`shrink_table`].
+fn shrink_composer_table(
+    column: bool,
+    composer: &mut ComposerState,
+    window: &mut Window,
+    cx: &mut Context<ComposerState>,
+) {
+    let value = composer.value(cx);
+    let at = composer.selection(cx).end;
+    if let Some((range, text, caret)) = shrink_table(&value, at, column) {
+        composer.input().update(cx, |input, cx| {
+            input.set_selected_range(range, cx);
+            input.replace(text, window, cx);
+            input.set_selected_range(caret..caret, cx);
+        });
+    }
+}
+
+fn remove_table_row(
+    composer: &mut ComposerState,
+    window: &mut Window,
+    cx: &mut Context<ComposerState>,
+) {
+    shrink_composer_table(false, composer, window, cx);
+}
+
+fn remove_table_column(
+    composer: &mut ComposerState,
+    window: &mut Window,
+    cx: &mut Context<ComposerState>,
+) {
+    shrink_composer_table(true, composer, window, cx);
 }
 
 /// Whether table row `line` is the delimiter row (`| --- | :-: |`).
@@ -2152,6 +2255,24 @@ pub(crate) fn format_row(
                     add_table_column,
                     &theme,
                 ))
+                .child(format_button(
+                    "composer.format.table-row-remove",
+                    t!("format-table-row-remove"),
+                    "",
+                    LucideIcon::ListMinus,
+                    composer,
+                    remove_table_row,
+                    &theme,
+                ))
+                .child(format_button(
+                    "composer.format.table-column-remove",
+                    t!("format-table-column-remove"),
+                    "",
+                    LucideIcon::SquareMinus,
+                    composer,
+                    remove_table_column,
+                    &theme,
+                ))
             })
             .child(format_button(
                 "composer.format.tasks",
@@ -2333,6 +2454,46 @@ mod tests {
         let ada = grown.find("| Ada  |").unwrap();
         assert_eq!(caret, ada + "| Ada  | ".len());
         assert!(grow_table("no table here", 3, true).is_none());
+    }
+
+    #[test]
+    fn a_table_loses_the_caret_s_row_or_column_but_keeps_its_header() {
+        let value =
+            "Plan:\n\n| Name | Role |\n| --- | --- |\n| Ada | engineer |\n| Bo | ops |\n\nThanks";
+        let apply = |value: &str, (range, text, caret): (Range<usize>, String, usize)| {
+            let shrunk = format!("{}{}{}", &value[..range.start], text, &value[range.end..]);
+            (shrunk, caret)
+        };
+        // Ada's row goes; the caret lands in the row that took its place.
+        let on_ada = value.find("engineer").unwrap();
+        let (shrunk, caret) = apply(value, shrink_table(value, on_ada, false).unwrap());
+        assert_eq!(
+            shrunk,
+            "Plan:\n\n| Name | Role |\n| ---- | ---- |\n| Bo   | ops  |\n\nThanks"
+        );
+        assert_eq!(caret, shrunk.find("ops").unwrap());
+        // The last body row going sends the caret back to the header.
+        let on_bo = shrunk.find("Bo").unwrap();
+        let (header_only, caret) = apply(&shrunk, shrink_table(&shrunk, on_bo, false).unwrap());
+        assert_eq!(
+            header_only,
+            "Plan:\n\n| Name | Role |\n| ---- | ---- |\n\nThanks"
+        );
+        assert_eq!(caret, header_only.find("Name").unwrap());
+        // The header and delimiter rows stay.
+        assert!(shrink_table(value, value.find("Name").unwrap(), false).is_none());
+        assert!(shrink_table(value, value.find("---").unwrap(), false).is_none());
+        // The Role column goes from every row, the delimiter row included.
+        let (shrunk, caret) = apply(value, shrink_table(value, on_ada, true).unwrap());
+        assert_eq!(
+            shrunk,
+            "Plan:\n\n| Name |\n| ---- |\n| Ada  |\n| Bo   |\n\nThanks"
+        );
+        assert_eq!(caret, shrunk.find("Ada").unwrap());
+        // A table's only column stays, and prose isn't a table.
+        let on_name = shrunk.find("Name").unwrap();
+        assert!(shrink_table(&shrunk, on_name, true).is_none());
+        assert!(shrink_table("no table here", 3, true).is_none());
     }
 
     #[test]
