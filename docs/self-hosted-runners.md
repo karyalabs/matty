@@ -1,7 +1,7 @@
 # Self-hosted runners
 
 Matty uses an Ubuntu server and a Mac mini for CI and releases. An organization
-Windows runner handles trusted CI and release builds.
+Windows runner handles trusted CI and release dry runs.
 
 ## How the switch works
 
@@ -34,8 +34,8 @@ What runs where with all three platforms configured:
 | CI `windows`, `windows installer` | Organization Windows runner for master and maintainer PRs to master. Hosted otherwise. |
 | CI `windows-tray` | When the VPS runs the workspace, GitHub-hosted Windows runs the native window visibility test in parallel. Hosted workspace runs already include it. |
 | CI `windows installer smoke test` | GitHub-hosted Windows, using the MSI from `windows installer` |
-| Release `macos universal` (signing, notarization) | Mac mini |
-| Release `linux x86_64` | OVH box |
+| Release `macos universal` (signing, notarization) | Hosted for publication, Mac mini for dry runs |
+| Release `linux x86_64` and web build | Hosted for publication, OVH box for dry runs |
 | Release `windows x86_64` | Organization Windows runner on master, hosted otherwise |
 | Release `GitHub Release`, `Homebrew cask bump` | GitHub's runners |
 | `record fixtures` (manual) | GitHub's Ubuntu |

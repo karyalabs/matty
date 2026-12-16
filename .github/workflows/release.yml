@@ -27,11 +27,8 @@ name: Release
 # Without the key the release carries no update manifest, and without the
 # variable the build does not check for updates.
 #
-# The macOS and Linux builds run on the self-hosted runners that the
-# organization variables KARYA_MACOS_RUNNER and KARYA_LINUX_RUNNER (or the
-# older MATTY_* repository variables) name, as in
-# CI (docs/self-hosted-runners.md), and on GitHub's runners while they are
-# unset. Windows uses MATTY_WINDOWS_RUNNER only on master.
+# Publication uses hosted workers so a missing private runner cannot
+# stall signing or packaging. Dry runs still exercise the configured pool.
 #
 # The Cloudflare deploy needs CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID
 # in the `release` environment; without them it only writes a notice.
@@ -201,7 +198,7 @@ jobs:
     name: macos universal
     needs: plan
     if: needs.plan.outputs.build == 'true'
-    runs-on: ${{ inputs.hosted_desktop && 'macos-15' || fromJSON(vars.KARYA_MACOS_RUNNER || vars.MATTY_MACOS_RUNNER || '"macos-15"') }}
+    runs-on: ${{ (needs.plan.outputs.publish == 'true' || inputs.hosted_desktop) && 'macos-15' || fromJSON(vars.KARYA_MACOS_RUNNER || vars.MATTY_MACOS_RUNNER || '"macos-15"') }}
     timeout-minutes: 90
     outputs:
       retry: ${{ steps.probe.outputs.retry }}
@@ -366,7 +363,7 @@ jobs:
     name: linux x86_64
     needs: plan
     if: needs.plan.outputs.build == 'true'
-    runs-on: ${{ fromJSON(vars.KARYA_LINUX_RUNNER || vars.MATTY_LINUX_RUNNER || '"ubuntu-latest"') }}
+    runs-on: ${{ needs.plan.outputs.publish == 'true' && 'ubuntu-latest' || fromJSON(vars.KARYA_LINUX_RUNNER || vars.MATTY_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -415,7 +412,7 @@ jobs:
     name: windows x86_64
     needs: plan
     if: needs.plan.outputs.build == 'true'
-    runs-on: ${{ inputs.hosted_desktop && 'windows-latest' || fromJSON(github.ref == 'refs/heads/master' && vars.MATTY_WINDOWS_RUNNER || '"windows-latest"') }}
+    runs-on: ${{ (needs.plan.outputs.publish == 'true' || inputs.hosted_desktop) && 'windows-latest' || fromJSON(github.ref == 'refs/heads/master' && vars.MATTY_WINDOWS_RUNNER || '"windows-latest"') }}
     timeout-minutes: 120
     defaults:
       run:
@@ -752,7 +749,7 @@ jobs:
     name: web build
     needs: plan
     if: needs.plan.outputs.build == 'true' || needs.plan.outputs.web_only == 'true'
-    runs-on: ${{ fromJSON(vars.KARYA_LINUX_RUNNER || vars.MATTY_LINUX_RUNNER || '"ubuntu-latest"') }}
+    runs-on: ${{ needs.plan.outputs.publish == 'true' && 'ubuntu-latest' || fromJSON(vars.KARYA_LINUX_RUNNER || vars.MATTY_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4

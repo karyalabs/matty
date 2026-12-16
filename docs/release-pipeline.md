@@ -66,8 +66,8 @@ does not change repository settings.
   and workspace lock versions. If any other change landed, stop.
 - The release workflow builds and verifies the desktop artifacts, requires
   signed updates and notarization for a train, and verifies the uploaded
-  draft before making it public. A known signing-chain failure on a private
-  Mac gets one hosted Mac retry. Other errors fail closed.
+  draft before making it public. Publication uses hosted builders. A confirmed
+  capacity failure can retry one unassigned build once. See [recovery](releasing.md).
 - Publication reconciles the tag and updater assets and records completion
   in the run summary. Web deployment, stable package channels and the
   [Flathub candidate](flathub.md) report their own results independently.

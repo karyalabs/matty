@@ -34,6 +34,12 @@ GitHub's runners, is the longest build; it restores CI's nightly cache.
 
 ## Signing and recovery
 
+Publication uses GitHub-hosted builders so an offline private worker cannot
+hold up a release. Dry runs retain the private pool. If GitHub reports a
+hosted capacity failure before a single build starts, Recover release runner
+retries that job and its dependants once on the same commit. A newer master,
+another failure, manual cancellation or any started build step blocks recovery.
+
 Only master builds use Developer ID credentials. Before compiling either
 Mac architecture, the runner signs and verifies a temporary executable.
 If the shared Mac reports both a broken certificate chain and
