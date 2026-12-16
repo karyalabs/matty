@@ -616,6 +616,7 @@ file-rename-earlier = Move earlier
 file-rename-later = Move later
 # "Select messages" (#1499): pick several messages to copy together.
 chan-select-messages = Select messages
+chan-select-to-newest = Select from here to newest
 chan-picked = { $count ->
         [one] { $count } message selected
        *[other] { $count } messages selected

@@ -317,6 +317,23 @@ fn unread_mentions(model: Option<&ChannelModel>, rows: &[Row]) -> Vec<SharedStri
         .collect()
 }
 
+/// Post `from` and every loaded message drawn below it, oldest first,
+/// leaving out system messages (#2026).
+fn posts_from(model: Option<&ChannelModel>, rows: &[Row], from: &str) -> Vec<SharedString> {
+    let Some(model) = model else {
+        return Vec::new();
+    };
+    rows.iter()
+        .filter_map(|row| match row {
+            Row::Post(index) => model.posts.get(*index),
+            _ => None,
+        })
+        .skip_while(|post| post.id.as_ref() != from)
+        .filter(|post| !matches!(post.kind, PostKind::System { .. }))
+        .map(|post| post.id.clone())
+        .collect()
+}
+
 /// The user's messages that didn't send, oldest first (#1882).
 fn failed_posts(model: &ChannelModel) -> Vec<SharedString> {
     model
@@ -7596,6 +7613,21 @@ impl ChannelView {
         self.remeasure_all(cx);
     }
 
+    /// "Select from here to newest" (#2026): picking starts with that post and
+    /// every loaded one below it.
+    fn start_picking_to_newest(
+        &mut self,
+        id: SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let picked = posts_from(self.model.as_deref(), &self.rows, &id);
+        self.start_picking(id, window, cx);
+        if !picked.is_empty() {
+            self.picking = Some(picked);
+        }
+    }
+
     fn toggle_picked(&mut self, id: &SharedString, cx: &mut Context<Self>) {
         let Some(picked) = self.picking.as_mut() else {
             return;
@@ -8404,6 +8436,14 @@ impl ChannelView {
             "select-messages",
             t!("chan-select-messages"),
             Box::new(move |this, window, cx| this.start_picking(pick_id.clone(), window, cx)),
+        ));
+        let newest_id = id.clone();
+        organize.push(act(
+            "select-to-newest",
+            t!("chan-select-to-newest"),
+            Box::new(move |this, window, cx| {
+                this.start_picking_to_newest(newest_id.clone(), window, cx)
+            }),
         ));
         let unread_id = id.clone();
         items.push(act(
@@ -15088,6 +15128,33 @@ mod tests {
         );
         channel.first_unread = None;
         assert!(unread_mentions(Some(&channel), &channel.rows()).is_empty());
+    }
+
+    #[test]
+    fn picking_to_newest_takes_the_post_and_later_ones_but_no_system_lines() {
+        let mut channel = crate::preview::channel("town-square")
+            .or_else(|| crate::preview::channel("general"))
+            .expect("a preview channel");
+        channel.posts = vec![
+            post("a", "Today"),
+            post("b", "Today"),
+            Post {
+                kind: PostKind::System {
+                    activity: true,
+                    change: false,
+                },
+                ..post("joined", "Today")
+            },
+            post("c", "Today"),
+        ];
+        channel.first_unread = None;
+        let rows = channel.rows();
+        assert_eq!(
+            posts_from(Some(&channel), &rows, "b"),
+            vec![SharedString::from("b"), SharedString::from("c")]
+        );
+        assert!(posts_from(Some(&channel), &rows, "gone").is_empty());
+        assert!(posts_from(None, &rows, "a").is_empty());
     }
 
     #[test]
