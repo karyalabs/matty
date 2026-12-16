@@ -62,6 +62,12 @@ pub fn saved_replies() -> Vec<matty_api::models::Preference> {
     ]
 }
 
+/// `MATTY_PREVIEW=expires`: how long after launch the shown server's
+/// session expires.
+pub fn expires_after() -> Option<std::time::Duration> {
+    (value().as_deref() == Some("expires")).then(|| std::time::Duration::from_secs(30))
+}
+
 /// Whether the preview fixtures are on for this process.
 pub fn enabled() -> bool {
     value().is_some_and(|value| !value.is_empty() && value != "0")

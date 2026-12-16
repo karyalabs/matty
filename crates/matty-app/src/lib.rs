@@ -567,6 +567,16 @@ pub mod test_support {
             .unwrap_or_else(|_| panic!("not the main window"))
     }
 
+    /// Sync says the shown server's session expired.
+    pub fn expire_session(view: &AnyView, window: &mut Window, cx: &mut App) {
+        main(view).update(cx, |main, cx| main.expire_session_for_tests(window, cx));
+    }
+
+    /// The sign-in card up, if any: whether it adds a server, and its error.
+    pub fn login_card(view: &AnyView, cx: &App) -> Option<(bool, Option<String>)> {
+        main(view).read(cx).login_card_for_tests(cx)
+    }
+
     /// Sync's teams became `teams` (by id, from the preview's), the first
     /// on screen with its sidebar.
     pub fn sync_teams(view: &AnyView, teams: &[&str], window: &mut Window, cx: &mut App) {

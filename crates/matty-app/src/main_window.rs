@@ -263,6 +263,9 @@ pub struct MainWindow {
     settings: Entity<SettingsStore>,
     /// Shown until a session exists; sync replaces it with the workspace.
     login: Option<Entity<LoginView>>,
+    /// The shown server's session expired behind Add server's card, which
+    /// asks to sign in to it again once cancelled.
+    expired_behind_card: bool,
     sidebar: Entity<SidebarView>,
     channel: Entity<ChannelView>,
     switcher: Entity<Switcher>,
@@ -2250,6 +2253,22 @@ impl MainWindow {
             }
         })
         .detach();
+        // `MATTY_PREVIEW=expires`: the shown session expires a while after
+        // launch, to see what each screen does then.
+        if let Some(after) = crate::preview::expires_after() {
+            cx.spawn_in(window, async move |this, cx| {
+                cx.background_executor().timer(after).await;
+                this.update_in(cx, |this, window, cx| {
+                    let expired = crate::live::Update {
+                        expired: true,
+                        ..Default::default()
+                    };
+                    this.apply_update(expired, window, cx)
+                })
+                .ok();
+            })
+            .detach();
+        }
         let (ui_font, code_font) = font_menus::menus(window, cx);
         let history: Vec<SharedString> = selected_channel.iter().cloned().collect();
         // A click on a notification opens its channel at its post (#139).
@@ -2316,6 +2335,7 @@ impl MainWindow {
             notify_props: preview_props,
             zone_checked: false,
             test_notification_sent: false,
+            expired_behind_card: false,
             collapsed_threads: crate::preview::enabled().then_some((true, true)),
             account_chose_names: false,
             browse,
@@ -5478,8 +5498,18 @@ impl MainWindow {
         }
         // The account's Mattermost theme, for the team on screen (#214).
         self.sync_server_theme(update.account_preferences.as_deref(), window, cx);
-        if update.expired && self.login.is_none() {
-            self.session_expired(window, cx);
+        if update.expired {
+            if self.login.is_none() {
+                self.session_expired(window, cx);
+            } else {
+                // Add server's card is up over the expired server: its
+                // session goes now, and cancelling the card asks to sign in
+                // to it again, as the expiry would have without the card.
+                if let Some(account) = self.settings.read(cx).get().account.clone() {
+                    crate::secrets::delete(&account);
+                }
+                self.expired_behind_card = true;
+            }
         }
         if let Some((key, draft)) = update.draft {
             self.draft_arrived(key, draft, window, cx);
