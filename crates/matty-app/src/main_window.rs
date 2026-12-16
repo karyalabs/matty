@@ -9033,22 +9033,28 @@ impl MainWindow {
         live.send(matty_sync::Command::EditPost {
             post_id: post.to_string(),
             message: text.to_string(),
-            file_ids,
+            file_ids: file_ids.clone(),
         });
         // A post still in the outbox has no server text to go back to.
-        let Some((message, files)) = before else {
+        let Some(before) = before else {
             return;
         };
-        if message == text.as_ref() && !files_changed {
+        if before.0 == text.as_ref() && !files_changed {
             return;
         }
+        // What this edit leaves on the server: its text, and its files when
+        // it changed them.
+        let saved = (
+            text.to_string(),
+            file_ids.unwrap_or_else(|| before.1.clone()),
+        );
         let restore = matty_sync::Command::EditPost {
             post_id: post.to_string(),
-            message,
-            file_ids: files_changed.then_some(files),
+            message: before.0.clone(),
+            file_ids: files_changed.then(|| before.1.clone()),
         };
         let view = cx.weak_entity();
-        let (post_id, revision) = (post.to_string(), text.to_string());
+        let post_id = post.to_string();
         crate::edit_undo::offer(
             post.clone(),
             move |cx| {
@@ -9056,16 +9062,10 @@ impl MainWindow {
                     let Some(live) = &this.live else {
                         return;
                     };
-                    // A newer edit, from a pop-out or another client, is
-                    // not undone back past: only the text this edit saved
-                    // gives way to the one before it.
-                    if live
-                        .post_content(&post_id)
-                        .is_some_and(|(message, _)| message != revision)
-                    {
-                        return;
+                    let current = live.post_content(&post_id);
+                    if crate::edit_undo::may_restore(current.as_ref(), &before, &saved) {
+                        live.send(restore);
                     }
-                    live.send(restore);
                 })
                 .ok();
             },

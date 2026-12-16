@@ -117,6 +117,18 @@ pub fn superseded(post: &str, cx: &mut App) {
     }
 }
 
+/// A post's text and file ids, as the server keeps them.
+pub type Revision = (String, Vec<String>);
+
+/// Whether Undo may put `before` back while the server holds `current`:
+/// when it has what the edit saved, or hasn't echoed the edit yet and still
+/// has `before` (the restore then follows the edit to the server, which
+/// applies them in order). Text or files that are neither are a newer edit
+/// from another window or client, which Undo doesn't go back over.
+pub fn may_restore(current: Option<&Revision>, before: &Revision, saved: &Revision) -> bool {
+    current.is_none_or(|current| current == saved || current == before)
+}
+
 /// Takes the offer away: the user moved on.
 pub fn dismiss(cx: &mut App) {
     let Some(mut undo) = cx.try_global::<EditUndo>().cloned() else {
@@ -163,6 +175,33 @@ mod tests {
             undo("p1", cx);
         });
         assert_eq!(runs.get(), 0, "A never goes back over C");
+    }
+
+    #[test]
+    fn undo_restores_before_and_after_the_echo_but_not_over_a_newer_edit() {
+        let revision = |text: &str, files: &[&str]| -> Revision {
+            (
+                text.to_owned(),
+                files.iter().map(|file| (*file).to_owned()).collect(),
+            )
+        };
+        let before = revision("A", &["f1"]);
+        let saved = revision("B", &["f1", "f2"]);
+        // Undo right after Enter: the row shows B, the server copy is
+        // still A until the edit comes back.
+        assert!(may_restore(Some(&before), &before, &saved));
+        // After the echo.
+        assert!(may_restore(Some(&saved), &before, &saved));
+        // A post no longer loaded: the restore still goes.
+        assert!(may_restore(None, &before, &saved));
+        // B to C elsewhere.
+        assert!(!may_restore(
+            Some(&revision("C", &["f1", "f2"])),
+            &before,
+            &saved
+        ));
+        // The same text, but a file taken off elsewhere.
+        assert!(!may_restore(Some(&revision("B", &["f1"])), &before, &saved));
     }
 
     #[gpui_kit::test]
