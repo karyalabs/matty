@@ -244,7 +244,8 @@ pub fn message_body(
     if emoji_only {
         view = view.text_size(UiTheme::read(cx).text(30.));
     }
-    ShowMore::new((id, "more"), view)
+    // As in Mattermost: a button on a rule, the whole row easy to hit.
+    ShowMore::new((id, "more"), view).divider_button()
 }
 
 /// `image_sizes` with the sizes `body` gives its images with Mattermost's
