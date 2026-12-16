@@ -246,6 +246,8 @@ pub(crate) fn apply(
         } => {
             touch_channel(conn, &channel_id, dirty)?;
             sidebar::set_channel_deleted(conn, &channel_id, delete_at.max(1))?;
+            // Its threads leave the lists.
+            dirty.thread_lists.insert(String::new());
         }
         WsEvent::ChannelMemberUpdated(member) => {
             if me_is(&member.user_id) {
@@ -288,6 +290,7 @@ pub(crate) fn apply(
                 }
                 touch_channel(conn, &channel_id, dirty)?;
                 sidebar::delete_channel(conn, &channel_id)?;
+                dirty.thread_lists.insert(String::new());
             } else {
                 stats_change(channel_id, fetches);
             }

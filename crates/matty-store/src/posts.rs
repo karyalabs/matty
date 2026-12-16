@@ -909,7 +909,10 @@ pub fn set_following(conn: &Connection, thread_id: &str, following: bool) -> Res
 
 /// Up to `limit` followed threads in a team, latest reply first, optionally
 /// only those with unread replies. Threads in direct and group messages
-/// belong to every team, as the server lists them.
+/// belong to every team, as the server lists them. Only threads in
+/// channels the user is in count: one the user left (perhaps while an
+/// older Matty kept its threads) or that was archived is left out, as the
+/// server's list leaves it.
 pub fn threads(
     conn: &Connection,
     team_id: &str,
@@ -927,6 +930,8 @@ pub fn threads(
          FROM threads
          WHERE (team_id = ?1 OR channel_id IN (SELECT id FROM channels WHERE team_id = ''))
            AND is_following = 1 AND delete_at = 0 {unread}
+           AND channel_id IN (SELECT ch.id FROM channels ch
+               JOIN channel_members m ON m.channel_id = ch.id WHERE ch.delete_at = 0)
          ORDER BY last_reply_at DESC, id LIMIT ?2"
     ))?;
     let limit = i64::try_from(limit).unwrap_or(i64::MAX);

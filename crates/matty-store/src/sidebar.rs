@@ -51,8 +51,13 @@ pub fn set_team_order(conn: &Connection, team_ids: &[String]) -> Result<()> {
     Ok(())
 }
 
-/// Removes a team the user left, with its channels and categories.
+/// Removes a team the user left, with its channels, categories and
+/// followed threads.
 pub fn delete_team(conn: &Connection, team_id: &str) -> Result<()> {
+    conn.execute(
+        "DELETE FROM threads WHERE channel_id IN (SELECT id FROM channels WHERE team_id = ?1)",
+        [team_id],
+    )?;
     conn.execute(
         "DELETE FROM channel_members WHERE channel_id IN (SELECT id FROM channels WHERE team_id = ?1)",
         [team_id],
@@ -115,8 +120,10 @@ pub fn upsert_channels(conn: &Connection, channels: &[Channel]) -> Result<bool> 
     Ok(left_messages)
 }
 
-/// Removes a channel the user left, and their membership.
+/// Removes a channel the user left, their membership and the threads they
+/// followed in it, as the web app drops them.
 pub fn delete_channel(conn: &Connection, channel_id: &str) -> Result<()> {
+    conn.execute("DELETE FROM threads WHERE channel_id = ?1", [channel_id])?;
     conn.execute(
         "DELETE FROM channel_members WHERE channel_id = ?1",
         [channel_id],
@@ -789,10 +796,11 @@ pub fn teams_with_unreads(
         let mut threads = conn.prepare_cached(
             "SELECT th.team_id, SUM(th.unread_mentions), MAX(th.unread_replies > 0)
              FROM threads th JOIN channels ch ON ch.id = th.channel_id AND ch.team_id = th.team_id
+             JOIN channel_members m ON m.channel_id = ch.id AND m.user_id = ?1
              WHERE th.is_following = 1 AND th.delete_at = 0 AND ch.delete_at = 0
              GROUP BY th.team_id",
         )?;
-        let mut rows = threads.query([])?;
+        let mut rows = threads.query([user_id])?;
         while let Some(row) = rows.next()? {
             let team_id: String = row.get(0)?;
             if let Some(team) = result.iter_mut().find(|team| team.id == team_id) {

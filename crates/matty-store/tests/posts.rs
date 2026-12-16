@@ -415,6 +415,26 @@ fn threads_list_with_unread_replies() {
         post: post(id, "c", 1),
         ..UserThread::default()
     };
+    // Threads count in channels the user is in.
+    matty_store::sidebar::upsert_channels(
+        conn,
+        &[matty_api::models::Channel {
+            id: "c".into(),
+            team_id: "t".into(),
+            kind: "O".into(),
+            ..Default::default()
+        }],
+    )
+    .unwrap();
+    matty_store::sidebar::upsert_channel_members(
+        conn,
+        &[matty_api::models::ChannelMember {
+            channel_id: "c".into(),
+            user_id: "me".into(),
+            ..Default::default()
+        }],
+    )
+    .unwrap();
     posts::upsert_threads(
         conn,
         "t",
@@ -462,6 +482,16 @@ fn threads_in_direct_messages_are_in_every_teams_list() {
             channel("ops", "t2", "O"),
             channel("dm", "", "D"),
         ],
+    )
+    .unwrap();
+    let member = |channel: &str| matty_api::models::ChannelMember {
+        channel_id: channel.into(),
+        user_id: "me".into(),
+        ..Default::default()
+    };
+    matty_store::sidebar::upsert_channel_members(
+        conn,
+        &[member("town"), member("ops"), member("dm")],
     )
     .unwrap();
     let thread = |id: &str, channel: &str| UserThread {

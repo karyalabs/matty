@@ -753,3 +753,54 @@ fn an_older_membership_keeps_a_newer_read() {
         (40, 1, 6)
     );
 }
+
+/// Followed threads in a channel the user left, or that was archived,
+/// count nowhere, as the server's thread list leaves them out.
+#[test]
+fn threads_in_left_or_archived_channels_do_not_count() {
+    let store = seeded();
+    let conn = store.conn();
+    let thread = |id: &str, channel_id: &str| UserThread {
+        id: id.into(),
+        unread_replies: 1,
+        unread_mentions: 1,
+        post: matty_api::models::Post {
+            id: id.into(),
+            channel_id: channel_id.into(),
+            ..Default::default()
+        },
+        ..UserThread::default()
+    };
+    matty_store::posts::upsert_threads(
+        conn,
+        "t1",
+        &[
+            thread("here", "town"),
+            thread("archived", "old"),
+            thread("left", "dev"),
+            thread("never", "other"),
+            thread("orphan", "gone-before"),
+        ],
+    )
+    .unwrap();
+    sidebar::delete_channel(conn, "dev").unwrap();
+    let listed: Vec<String> = matty_store::posts::threads(conn, "t1", true, 10)
+        .unwrap()
+        .into_iter()
+        .map(|thread| thread.id)
+        .collect();
+    assert_eq!(listed, ["here"]);
+    assert!(
+        matty_store::posts::thread_team(conn, "left")
+            .unwrap()
+            .is_none(),
+        "leaving drops the channel's threads"
+    );
+    let t1 = sidebar::teams_with_unreads(conn, ME, UnreadMode::CollapsedThreads)
+        .unwrap()
+        .into_iter()
+        .find(|team| team.id == "t1")
+        .unwrap();
+    // Town's own root mention, and the one thread mention left.
+    assert_eq!(t1.mentions, 2);
+}

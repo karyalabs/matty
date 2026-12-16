@@ -5100,6 +5100,8 @@ impl Engine {
                 sidebar::upsert_channel_members(&tx, &members)?;
                 sidebar::replace_categories(&tx, &team_id, &categories)?;
                 tx.commit()?;
+                // Its threads count once its channels are known.
+                dirty.thread_lists.insert(team_id.clone());
                 dirty.teams.insert(team_id);
                 dirty.unreads = true;
                 dirty
@@ -5736,6 +5738,7 @@ impl Engine {
                 sidebar::delete_channel(&tx, &channel_id)?;
                 tx.commit()?;
                 dirty.unreads = true;
+                dirty.thread_lists.insert(String::new());
             }
             Loaded::Channel { channel, member } => {
                 let tx = self.store.write()?;
@@ -5749,6 +5752,7 @@ impl Engine {
                 // A new channel lands in a category the server picked: for
                 // a direct or group message, the messages category of
                 // every team.
+                dirty.thread_lists.insert(channel.team_id.clone());
                 if channel.team_id.is_empty() || was_direct {
                     for team_id in cached_team_ids(self.store.conn())? {
                         self.fetch(Fetch::Categories(team_id));
