@@ -343,6 +343,9 @@ prefs-test-notification-failed = Couldn't send a test notification: { $error }
 prefs-notifications-offline = Notification settings show once Matty is connected to your server.
 prefs-status = Status
 prefs-dnd = Do not disturb
+prefs-dnd-reply-group = While on Do not disturb
+prefs-dnd-reply = Answer direct messages for me
+prefs-dnd-reply-detail = The first direct message from each person gets one reply saying you'll answer later. Only while Matty is running.
 prefs-desktop = Desktop notifications
 # In the browser, when it has not allowed Matty's notifications.
 prefs-browser-off = Browser notifications are off

@@ -3810,6 +3810,19 @@ impl MainWindow {
         let status = Group::new("preferences.status", t!("prefs-status"))
             .synced()
             .row(self.dnd_row(cx));
+        let answer = t!("prefs-dnd-reply");
+        let dnd_reply = Group::new("preferences.dnd-reply", t!("prefs-dnd-reply-group"))
+            .note(t!("prefs-this-computer"))
+            .row(
+                Row::new("preferences.dnd-reply.row", answer.clone())
+                    .description(t!("prefs-dnd-reply-detail"))
+                    .control(self.local_switch(
+                        "preferences.dnd-reply.switch",
+                        answer,
+                        self.settings.read(cx).get().dnd_reply,
+                        |s, v| s.dnd_reply = v,
+                    )),
+            );
         let Some(props) = self.notify_props.clone() else {
             let offline = Group::new("preferences.desktop", t!("prefs-desktop"));
             let offline = match self.browser_permission_row(cx) {
@@ -3820,7 +3833,7 @@ impl MainWindow {
                 "preferences.desktop.offline",
                 t!("prefs-notifications-offline"),
             ));
-            return vec![status, offline];
+            return vec![status, dnd_reply, offline];
         };
         let user = matty_notify::UserPrefs::from_props(&self.username(cx), "", &props);
         let level = match user.desktop {
@@ -4060,7 +4073,15 @@ impl MainWindow {
                     .description(t!("prefs-vip-sound-detail"))
                     .control(sound_select(&vip_sound, t!("prefs-vip-sound"))),
             );
-        let mut groups = vec![status, desktop_group, sounds, privacy, bots, mentions];
+        let mut groups = vec![
+            status,
+            dnd_reply,
+            desktop_group,
+            sounds,
+            privacy,
+            bots,
+            mentions,
+        ];
         if features.push {
             let push = selects.get(
                 "preferences.push",

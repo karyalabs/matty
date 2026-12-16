@@ -831,6 +831,9 @@ pub struct Settings {
     pub direct_reminder: bool,
     /// A question the user sends gets the default reply reminder (#2039).
     pub remind_questions: bool,
+    /// While on Do not disturb, the first direct message from each
+    /// person gets one automatic answer (#2041).
+    pub dnd_reply: bool,
     /// Asks before a message that looks like it holds a key or token
     /// goes (#1504).
     pub secret_check: bool,
@@ -1155,6 +1158,7 @@ impl Default for Settings {
             muted_word_ends: Vec::new(),
             direct_reminder: false,
             remind_questions: false,
+            dnd_reply: false,
             secret_check: true,
             paused_summary: true,
             away_summary: true,

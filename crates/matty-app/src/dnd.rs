@@ -103,6 +103,37 @@ pub fn until_label(end: i64, now: &Zoned, clock: ClockFormat) -> Option<SharedSt
     })
 }
 
+/// The prop that marks Matty's automatic answer while on Do not disturb
+/// (#2041), so no automatic answer goes back to it.
+pub const AUTO_REPLY_PROP: &str = "matty_auto_reply";
+
+/// Whether a direct message gets the automatic answer (#2041): someone
+/// else's, written by a person, not itself an automatic answer, and the
+/// first from them this Do not disturb period.
+pub fn answers(
+    arrival: &crate::live::Arrival,
+    period: Option<i64>,
+    answered: &mut std::collections::HashSet<(Option<i64>, String)>,
+) -> bool {
+    let event = &arrival.event;
+    event.channel_kind == matty_notify::ChannelKind::Direct
+        && event.author_id != arrival.me
+        && !event.system
+        && !event.from_bot
+        && !event.from_webhook
+        && !arrival.auto_reply
+        && answered.insert((period, event.author_id.clone()))
+}
+
+/// The automatic answer's words (#2041): with the end time when it is
+/// today.
+pub fn auto_reply_text(end: Option<i64>, now: &Zoned, clock: ClockFormat) -> String {
+    match end.and_then(|end| end_day(end, now, clock)) {
+        Some((EndDay::Today, time)) => t!("dnd-reply-until", time = time).to_string(),
+        _ => t!("dnd-reply").to_string(),
+    }
+}
+
 /// Whether Do not disturb is on now: set, and its end (if any) still ahead.
 /// The server restores the status at the end; until its event arrives the
 /// end already counts.

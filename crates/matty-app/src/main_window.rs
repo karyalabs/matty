@@ -471,6 +471,9 @@ pub struct MainWindow {
     /// Quiet hours showing Do not disturb (#1816): whether they are, and
     /// the presence they replaced, which comes back when they end.
     quiet_dnd: (bool, Option<crate::sidebar::Presence>),
+    /// Who got the automatic answer while on Do not disturb, by the
+    /// period's end (#2041).
+    dnd_answered: std::collections::HashSet<(Option<i64>, String)>,
     /// What notified while the computer sat idle (#1795), summed up when
     /// the user is back.
     away: crate::paused_summary::Tally,
@@ -2385,6 +2388,7 @@ impl MainWindow {
                 .intercept_keystrokes(move |_, _, cx| Self::input_seen(&weak_self, &presence, cx)),
             paused: crate::paused_summary::Tally::default(),
             quiet_dnd: (false, None),
+            dnd_answered: Default::default(),
             away: crate::paused_summary::Tally::default(),
             long_idle: false,
             _paused_task: Self::watch_paused(cx),
@@ -9603,6 +9607,7 @@ impl MainWindow {
             );
             return;
         }
+        self.answer_while_dnd(arrival, cx);
         let app = self.on_screen(window, cx);
         // The next message in a channel the user waits on (#1768)
         // notifies whatever the channel's settings, then the wait ends;
@@ -10657,6 +10662,60 @@ impl MainWindow {
         {
             self.account
                 .update(cx, |account, cx| account.set_presence(before, None, cx));
+        }
+    }
+
+    /// The automatic answer to a direct message while on Do not disturb,
+    /// if the user turned it on (#2041).
+    fn answer_while_dnd(&mut self, arrival: &crate::live::Arrival, cx: &mut Context<Self>) {
+        if !self.settings.read(cx).get().dnd_reply {
+            return;
+        }
+        let account = self.account.read(cx).account();
+        let now = crate::clock::now();
+        if !crate::dnd::is_on(
+            account.presence == crate::sidebar::Presence::Dnd,
+            account.dnd_end,
+            &now,
+        ) {
+            return;
+        }
+        let end = account.dnd_end;
+        if !crate::dnd::answers(arrival, end, &mut self.dnd_answered) {
+            return;
+        }
+        let Some(live) = &self.live else {
+            return;
+        };
+        let text =
+            crate::dnd::auto_reply_text(end, &now, crate::settings::ClockFormat::current(cx));
+        let mut props = crate::embeds::send_props(true);
+        props.insert(
+            crate::dnd::AUTO_REPLY_PROP.to_owned(),
+            serde_json::Value::Bool(true),
+        );
+        live.send(matty_sync::Command::SendPost {
+            pending_post_id: String::new(),
+            channel_id: arrival.event.channel_id.clone(),
+            root_id: String::new(),
+            message: text,
+            file_ids: Vec::new(),
+            local_files: Vec::new(),
+            props,
+            kind: String::new(),
+            priority: None,
+        });
+        // The server takes the user's answer as reading the channel; the
+        // message stays unread for when they're back, unless it's on
+        // screen.
+        if self
+            .selected_channel
+            .as_ref()
+            .is_none_or(|id| id.as_ref() != arrival.event.channel_id)
+        {
+            live.send(matty_sync::Command::MarkUnread {
+                post_id: arrival.event.post_id.clone(),
+            });
         }
     }
 
