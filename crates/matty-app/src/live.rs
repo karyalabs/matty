@@ -1049,7 +1049,8 @@ fn patch(old: &[Post], new: &[Post]) -> Option<ChannelUpdate> {
 /// newer ones came in at the bottom, and the newest when an older page came
 /// in on top (`grew_older`). So a post with a kept one above it is a
 /// delete, unless it is in the run under the last kept post while the
-/// snapshot grew older. Only others' sent posts count: the user's own
+/// snapshot grew older. Ephemeral messages, merged in after the bound, do
+/// not count as kept posts. Only others' sent posts count: the user's own
 /// deletes say nothing, and unsent rows come and go.
 fn deleted_among(
     old: &[Post],
@@ -1057,8 +1058,12 @@ fn deleted_among(
     grew_older: bool,
 ) -> (Vec<SharedString>, Vec<SharedString>) {
     let is_gone = |post: &Post| !present.contains(post.id.as_ref());
-    let first_kept = old.iter().position(|post| !is_gone(post));
-    let last_kept = old.iter().rposition(|post| !is_gone(post));
+    // Ephemeral messages are kept in memory and merged in by time after the
+    // snapshot is bounded, so they stay at an end the bound cut: only
+    // posts from the snapshot mark where it was cut.
+    let paged = |post: &Post| post.status != crate::channel::PostStatus::Ephemeral;
+    let first_kept = old.iter().position(|post| paged(post) && !is_gone(post));
+    let last_kept = old.iter().rposition(|post| paged(post) && !is_gone(post));
     let mut deleted = Vec::new();
     let mut removed = Vec::new();
     for (at, post) in old.iter().enumerate() {

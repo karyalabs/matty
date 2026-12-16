@@ -288,6 +288,51 @@ mod tests {
         assert_eq!(appended(popped.apply(&second).channel), ["again"]);
     }
 
+    /// A command's ephemeral reply stays at the bottom of the transcript
+    /// while an older page comes in on top and the bound drops the newest
+    /// post from the page: that post fell off the page, it was not deleted,
+    /// in the main window and in a pop-out alike.
+    #[test]
+    fn a_kept_ephemeral_reply_does_not_make_a_dropped_post_deleted() {
+        let mut main = with_sidebar();
+        let (mut popped, _changes) = main.fork();
+        let row = popped.row("c").expect("the fork knows the sidebar");
+        let _ = main.open(row.clone());
+        let _ = popped.open(row);
+        let at = |id: &str, minute: i64| matty_api::models::Post {
+            create_at: 1_700_000_000_000 + minute * 60_000,
+            ..post(id, "c", id)
+        };
+        let page = |ids: &[(&str, i64)]| ChangeSet::Posts {
+            channel_id: "c".into(),
+            posts: ids.iter().map(|(id, minute)| at(id, *minute)).collect(),
+        };
+        let reply = ChangeSet::Ephemeral(Arc::new(matty_api::models::Post {
+            kind: crate::interactive::EPHEMERAL.into(),
+            user_id: "me".into(),
+            ..at("e", 5)
+        }));
+        for (label, live) in [("main", &mut main), ("pop-out", &mut popped)] {
+            let _ = live.apply(&page(&[("p2", 2), ("p3", 3), ("p4", 4)]));
+            let _ = live.apply(&reply);
+            let update = live
+                .apply(&page(&[("p1", 1), ("p2", 2), ("p3", 3)]))
+                .channel;
+            let Some(ChannelUpdate::Patch {
+                removed,
+                deleted,
+                prepended,
+                ..
+            }) = update
+            else {
+                panic!("{label}: patched");
+            };
+            assert!(deleted.is_empty(), "{label}: {deleted:?} shown as deleted");
+            assert_eq!(removed, ["p4"], "{label}");
+            assert_eq!(prepended.len(), 1, "{label}");
+        }
+    }
+
     #[test]
     fn a_channel_closes_only_when_no_window_holds_it() {
         let main = OpenViews::default();
