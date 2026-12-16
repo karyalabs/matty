@@ -1809,6 +1809,12 @@ impl RightPaneView {
     }
 }
 
+impl crate::channel::CopyHost for RightPaneView {
+    fn copy_post(&self, id: &str) -> Option<&Post> {
+        crate::find_bar::FindHost::find_post(self, id)
+    }
+}
+
 impl PostHost for RightPaneView {
     const PREFIX: &'static str = "thread";
 
