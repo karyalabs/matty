@@ -32,7 +32,7 @@ impl Render for Root {
 }
 
 /// Rows that are not expected to run an action here, and why.
-const ELSEWHERE: [(&str, &str); 15] = [
+const ELSEWHERE: &[(&str, &str)] = &[
     // The composer reads these keys itself, so that the same keys format
     // an edit and a reply (`channel::format_shortcut`, tested there).
     ("Bold", "the composer handles the key"),
