@@ -27,6 +27,9 @@ finish-args:
   - --talk-name=org.kde.StatusNotifierWatcher
   # Saved sign-ins, through the Secret portal or the Secret Service.
   - --talk-name=org.freedesktop.secrets
+  # The idle time for the automatic Away, from GNOME or KDE Plasma.
+  - --talk-name=org.gnome.Mutter.IdleMonitor
+  - --talk-name=org.freedesktop.ScreenSaver
   # Downloads land in the user's Downloads folder.
   - --filesystem=xdg-download
 modules:
