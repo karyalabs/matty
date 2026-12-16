@@ -129,7 +129,9 @@ packaging and queue builds cannot claim the latter.
 
 `changes`, `deny` and `ci` always stay on GitHub's Ubuntu runners: they take
 seconds to a minute, and `changes` decides where the rest run. `integration`
-stays there too (see self-hosted-runners.md).
+stays there too (see self-hosted-runners.md). When the merge queue runs Linux
+packaging, it also sends the web build to GitHub’s Ubuntu runners so tests,
+packaging and web can start together.
 
 Windows CI runs nightly and on relevant code or packaging changes.
 The installer smoke test downloads the MSI from the packaging job and
@@ -138,7 +140,7 @@ This keeps the build service unprivileged.
 
 Set the repository variable `MATTY_WINDOWS_RUNNER` to
 `["self-hosted","Windows","X64","matty-win"]` to use the organization Windows runner
-for master CI and release builds, the maintainer’s same-repository PRs to
-master and merge groups containing only those PRs. A missing queue snapshot,
-forks and other contributors use hosted Windows. Delete the variable to
+for master CI, release builds and the maintainer’s same-repository PRs to
+master. Merge groups use hosted Windows for parallel Cargo builds and the
+native tray test. Forks and other contributors also use hosted Windows. Delete the variable to
 restore `windows-latest`. The MSI smoke test always runs on hosted Windows.

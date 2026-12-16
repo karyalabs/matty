@@ -27,11 +27,11 @@ What runs where with all three platforms configured:
 
 | Job | Runner |
 | --- | --- |
-| CI `linux`, `web`, `linux packages` | OVH box |
+| CI `linux`, `web`, `linux packages` | OVH box. During merge groups with Linux packaging, web runs on GitHub-hosted Ubuntu. |
 | CI `macos`, `macos universal bundle` | Mac mini |
 | CI `changes`, `deny`, `ci` | GitHub's Ubuntu (seconds to a minute each) |
 | CI `integration` (live Mattermost) | GitHub's Ubuntu: on the box the server could not reach the tests' integrations on the host, and four servers beside the builds broke timing-sensitive tests |
-| CI `windows`, `windows installer` | Organization Windows runner for master, maintainer PRs and trusted merge groups. Hosted otherwise. |
+| CI `windows`, `windows installer` | Organization Windows runner for master and maintainer PRs to master. Hosted otherwise. |
 | CI `windows-tray` | When the VPS runs the workspace, GitHub-hosted Windows runs the native window visibility test in parallel. Hosted workspace runs already include it. |
 | CI `windows installer smoke test` | GitHub-hosted Windows, using the MSI from `windows installer` |
 | Release `macos universal` (signing, notarization) | Mac mini |
@@ -83,9 +83,8 @@ control when the cache is evicted.
 
 The Windows service uses `ACTIONS_RUNNER_HOOK_JOB_STARTED` to run
 `C:\MattyPolicy\check.ps1` before job steps. Allow master pushes, scheduled and manual
-builds, same-repository PRs to master by devaryakjha (99560530), and master
-merge groups. CI checks the queue through the current commit before routing
-a group. Keep the service policy and repository selection in sync when
+builds and same-repository PRs to master by devaryakjha (99560530).
+CI routes every merge group to GitHub-hosted Windows. Keep the service policy and repository selection in sync when
 onboarding projects. Jobs share persistent disk and service credentials.
 Only add equally trusted projects. Keep fork code on GitHub-hosted machines.
 
