@@ -8951,6 +8951,33 @@ impl ChannelView {
                 },
             );
         }
+        // Each saved reply, found by typing its name (#2033).
+        if let Some(model) = self.model.as_ref() {
+            let place = crate::saved_replies::Place {
+                channel: model.id.to_string(),
+                channel_name: model.name.to_string(),
+                person: model
+                    .person
+                    .as_ref()
+                    .map(|person| person.display_name.to_string()),
+            };
+            for (slot, title, text) in crate::saved_replies::palette(&model.id, cx) {
+                let (composer, place) = (self.composer.downgrade(), place.clone());
+                commands.push(ChannelCommand {
+                    id: format!("channel.saved-reply.{slot}").into(),
+                    label: t!("palette-saved-reply", name = title.to_string()),
+                    run: Rc::new(move |window, cx| {
+                        let text = crate::saved_replies::filled(&text, &place, cx);
+                        composer
+                            .update(cx, |composer, cx| {
+                                composer.insert(&text, window, cx);
+                                composer.focus(window, cx);
+                            })
+                            .ok();
+                    }),
+                });
+            }
+        }
         // Lines on the clipboard can go in as a list (#1726).
         let lines = cx
             .read_from_clipboard()
