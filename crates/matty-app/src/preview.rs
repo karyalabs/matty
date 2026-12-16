@@ -527,6 +527,59 @@ pub fn downloads() -> crate::attachments::Downloads {
     Downloads([("f-notes".into(), state)].into_iter().collect())
 }
 
+/// Lena's notes in `gpui`: one message taller than Show more's limit.
+const LONG_POST: &str = "Notes from trying every example on the three desktops, so nobody has to repeat it:
+
+**Getting started**
+
+1. Clone the examples and run `cargo run --example hello` first; it checks the toolchain.
+2. The first build takes a while because it compiles the renderer; later ones are quick.
+3. On Linux, install the system libraries from the README before building.
+4. On Windows, use the Developer PowerShell so the linker is on the path.
+5. On macOS, install the Metal toolchain from Xcode once.
+
+**What worked everywhere**
+
+6. Buttons, inputs and checkboxes look and behave the same on all three.
+7. Keyboard focus moves in the order you would expect with Tab and Shift+Tab.
+8. Text selection, copy and paste work in every text field.
+9. Scrolling a long list stays smooth with a few thousand rows.
+10. Window resizing reflows the layout without flicker.
+11. Dark mode follows the system setting and switches live.
+12. Fonts fall back sensibly when a glyph is missing.
+
+**What needed a workaround**
+
+13. The tray example needs a desktop with a status area on Linux.
+14. Drag and drop between windows only works within one app for now.
+15. The file picker opens behind the window on one older Linux desktop.
+16. High contrast mode on Windows ignores two of the custom colors.
+17. The menu bar example shows its menu in the window on Linux and Windows.
+
+**Performance notes**
+
+18. Startup is under half a second on all three test machines.
+19. Memory stays flat while scrolling the long list back and forth.
+20. The animation example holds a steady frame rate on battery.
+21. Software rendering works but is noticeably slower; use it only for tests.
+
+**Things to try next**
+
+22. A settings window with a sidebar and search.
+23. A chat transcript with images, reactions and threads.
+24. A table with sorting, resizing and sticky headers.
+25. A command palette that filters as you type.
+26. Notifications that respect the system's do-not-disturb setting.
+
+**Open questions**
+
+27. Should the examples share one theme file, or keep their own?
+28. Do we want screenshots in the README, or a short video instead?
+29. Who owns keeping the examples building when the framework updates?
+30. Should we add an accessibility check to each example's tests?
+
+That's everything I found. I'll keep this updated as the examples change, so reply here if something behaves differently for you.";
+
 /// `MATTY_PREVIEW_POSTS=<n>` fills `general` with `n` posts, the fixtures
 /// over and over, for scrolling a long channel (`scripts/perf-run`, #174).
 pub fn long_posts() -> Option<usize> {
@@ -1439,14 +1492,18 @@ pub fn channel(id: &str) -> Option<ChannelModel> {
     let (posts, loading, first_unread) = match id {
         "town-square" => (activity(&row), false, None),
         "gpui" if value().as_deref() == Some("loading") => (vec![], true, None),
+        // A post long enough to collapse behind Show more.
         "gpui" => (
-            vec![post(
-                "gpui-intro",
-                "Sam Okafor",
-                "09:00",
-                "Today",
-                "The new GPUI examples are ready to try.",
-            )],
+            vec![
+                post(
+                    "gpui-intro",
+                    "Sam Okafor",
+                    "09:00",
+                    "Today",
+                    "The new GPUI examples are ready to try.",
+                ),
+                post("gpui-notes", "Lena Fischer", "09:20", "Today", LONG_POST),
+            ],
             false,
             None,
         ),
