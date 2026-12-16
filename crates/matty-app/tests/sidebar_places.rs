@@ -230,11 +230,17 @@ fn a_middle_click_pops_a_thread_out(cx: &mut gpui_kit::TestAppContext) {
             window
                 .elements()
                 .into_iter()
-                // The footer's Follow button; the footer runs to its left.
-                .find(|element| element.label().is_some_and(|l| l == "Follow"))
-                .map(|element| {
-                    let bounds = element.bounds();
-                    gpui_kit::point(bounds.left() - gpui_kit::px(40.), bounds.center().y)
+                // Virtualized rows can sit behind the header or composer.
+                // Aim at the reply footer itself in the middle of the view.
+                .filter(|element| {
+                    element
+                        .label()
+                        .is_some_and(|l| l.starts_with("Open thread,"))
+                })
+                .map(|element| element.bounds().center())
+                .find(|center| {
+                    let height = window.viewport_size().height;
+                    center.y > height * 0.25 && center.y < height * 0.65
                 })
         })
     };
