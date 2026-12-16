@@ -43,6 +43,8 @@ enum Command {
     Withdraw(String),
     Badge(Badge),
     SoundStyle(SoundStyle),
+    /// Runs once the commands before it are done.
+    Flush(Box<dyn FnOnce() + Send>),
 }
 
 /// Posts to the freedesktop notification service.
@@ -84,6 +86,32 @@ impl Notifier for Freedesktop {
 
     fn set_sound_style(&self, style: SoundStyle) {
         self.send(Command::SoundStyle(style));
+    }
+
+    /// Docks keep the last LauncherEntry count of an app that quit, so the
+    /// clear has to reach the bus before the process ends.
+    fn clear_on_quit(&self) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()>>> {
+        self.send(Command::Badge(Badge::Clear));
+        let (done, flushed) = async_channel::bounded(1);
+        self.send(Command::Flush(Box::new(move || {
+            let _ = done.try_send(());
+        })));
+        Box::pin(async move {
+            let _ = flushed.recv().await;
+        })
+    }
+}
+
+/// Closing the window can end the app without a quit to wait on: the
+/// badge clears here too, waiting a moment for the bus.
+impl Drop for Freedesktop {
+    fn drop(&mut self) {
+        self.send(Command::Badge(Badge::Clear));
+        let (done, flushed) = std::sync::mpsc::sync_channel(1);
+        self.send(Command::Flush(Box::new(move || {
+            let _ = done.try_send(());
+        })));
+        let _ = flushed.recv_timeout(std::time::Duration::from_millis(250));
     }
 }
 
@@ -189,6 +217,7 @@ fn run(commands: Receiver<Command>, clicked: Sender<Clicked>) {
                         }
                     }
                     Command::SoundStyle(chosen) => style = chosen,
+                    Command::Flush(done) => done(),
                 }
             }
         }

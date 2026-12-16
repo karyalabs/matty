@@ -209,6 +209,7 @@ const PREVIEW_SERVER: &str = "https://chat.example.com";
 /// What a toast's Retry button runs.
 type Retry = Box<dyn Fn(&mut Window, &mut gpui_kit::App)>;
 
+mod app_badge;
 mod background;
 pub(crate) use background::start_early;
 mod drafts;
@@ -263,6 +264,9 @@ pub struct MainWindow {
     settings: Entity<SettingsStore>,
     /// Shown until a session exists; sync replaces it with the workspace.
     login: Option<Entity<LoginView>>,
+    /// The shown server's session expired behind Add server's card, which
+    /// asks to sign in to it again once cancelled.
+    expired_behind_card: bool,
     sidebar: Entity<SidebarView>,
     channel: Entity<ChannelView>,
     switcher: Entity<Switcher>,
@@ -335,8 +339,13 @@ pub struct MainWindow {
     notifier: Box<dyn matty_notify::Notifier>,
     #[cfg(target_os = "windows")]
     taskbar_badge: Option<taskbar::TaskbarBadge>,
-    /// What the dock badge shows now (#141).
-    badge: matty_notify::Badge,
+    /// What the dock badge shows now (#141); `None` until the first one
+    /// goes out.
+    badge: Option<matty_notify::Badge>,
+    /// The tray tooltip's lines on what makes up the badge's count.
+    badge_detail: String,
+    /// The notifications on screen, to withdraw once read.
+    shown_notifications: app_badge::ShownNotifications,
     /// The Browse channels dialog, opened from the sidebar's plus menu.
     browse: Entity<BrowseView>,
     /// The Join a team dialog (#745), and the team joined that the window
@@ -607,12 +616,17 @@ impl MainWindow {
                 let ask_images = store.read(cx).get().load_remote_images == RemoteImages::Ask;
                 let words = store.read(cx).get().channel_keywords.clone();
                 let image_sites = store.read(cx).get().image_sites.clone();
+                let count_wide = store.read(cx).get().badge_muted_channel_wide;
                 if let Some(live) = this.live.as_mut() {
                     let update = live.set_names(names);
                     this.apply_update(update, window, cx);
                 }
                 if let Some(live) = this.live.as_mut() {
                     let update = live.set_date_style(crate::clock::date_style());
+                    this.apply_update(update, window, cx);
+                }
+                if let Some(live) = this.live.as_mut() {
+                    let update = live.set_count_muted_wide(count_wide);
                     this.apply_update(update, window, cx);
                 }
                 if let Some(live) = this.live.as_mut() {
@@ -2259,6 +2273,22 @@ impl MainWindow {
             }
         })
         .detach();
+        // `MATTY_PREVIEW=expires`: the shown session expires a while after
+        // launch, to see what each screen does then.
+        if let Some(after) = crate::preview::expires_after() {
+            cx.spawn_in(window, async move |this, cx| {
+                cx.background_executor().timer(after).await;
+                this.update_in(cx, |this, window, cx| {
+                    let expired = crate::live::Update {
+                        expired: true,
+                        ..Default::default()
+                    };
+                    this.apply_update(expired, window, cx)
+                })
+                .ok();
+            })
+            .detach();
+        }
         let (ui_font, code_font) = font_menus::menus(window, cx);
         let history: Vec<SharedString> = selected_channel.iter().cloned().collect();
         // A click on a notification opens its channel at its post (#139).
@@ -2321,10 +2351,13 @@ impl MainWindow {
             },
             #[cfg(target_os = "windows")]
             taskbar_badge: taskbar::TaskbarBadge::new(window),
-            badge: matty_notify::Badge::Clear,
+            badge: None,
+            badge_detail: String::new(),
+            shown_notifications: app_badge::ShownNotifications::default(),
             notify_props: preview_props,
             zone_checked: false,
             test_notification_sent: false,
+            expired_behind_card: false,
             collapsed_threads: crate::preview::enabled().then_some((true, true)),
             account_chose_names: false,
             browse,
@@ -2493,8 +2526,10 @@ impl MainWindow {
         .detach();
         cx.observe(&this.teams_model, |this, _, cx| this.update_badge(cx))
             .detach();
-        #[cfg(target_os = "windows")]
         this.update_badge(cx);
+        #[cfg(not(target_family = "wasm"))]
+        cx.on_app_quit(|this: &mut Self, _| this.clear_badge_on_quit())
+            .detach();
         this.restore_split(window, cx);
         // `matty --offline` opens the last account's cache without a session;
         // otherwise a saved session opens it and connects (PLAN §6.6).
@@ -2764,6 +2799,7 @@ impl MainWindow {
         // Nothing is on screen yet, so the update has nothing to show.
         self.recall_places(&account.data_key(), &mut live, cx);
         let _ = live.set_names(self.settings.read(cx).get().name_format);
+        let _ = live.set_count_muted_wide(self.settings.read(cx).get().badge_muted_channel_wide);
         let _ = live.set_channel_words(&self.settings.read(cx).get().channel_keywords);
         let _ = live.set_ask_remote_images(
             self.settings.read(cx).get().load_remote_images == RemoteImages::Ask,
@@ -5490,8 +5526,18 @@ impl MainWindow {
         }
         // The account's Mattermost theme, for the team on screen (#214).
         self.sync_server_theme(update.account_preferences.as_deref(), window, cx);
-        if update.expired && self.login.is_none() {
-            self.session_expired(window, cx);
+        if update.expired {
+            if self.login.is_none() {
+                self.session_expired(window, cx);
+            } else {
+                // Add server's card is up over the expired server: its
+                // session goes now, and cancelling the card asks to sign in
+                // to it again, as the expiry would have without the card.
+                if let Some(account) = self.settings.read(cx).get().account.clone() {
+                    crate::secrets::delete(&account);
+                }
+                self.expired_behind_card = true;
+            }
         }
         if let Some((key, draft)) = update.draft {
             self.draft_arrived(key, draft, window, cx);
@@ -8254,7 +8300,7 @@ impl MainWindow {
             None => "Matty".into(), // i18n-ignore: product name
         };
         // As the web app's tab title: mentions counted, other unreads starred.
-        let title = match self.badge {
+        let title = match self.badge.unwrap_or_default() {
             matty_notify::Badge::Mentions(count) => {
                 crate::t!(
                     "window-title-mentions",
@@ -8412,27 +8458,6 @@ impl MainWindow {
         TitleBar::new().page(true).h(px(metrics::TITLE_BAR_HEIGHT))
     }
 
-    /// Updates the app icon badge (#141); signed out, the sidebar is
-    /// loading and the badge clears.
-    fn update_badge(&mut self, cx: &mut Context<Self>) {
-        let rail = self.teams_model.read(cx);
-        let badge =
-            crate::badge::dock_badge(self.sidebar.read(cx).model(), rail.teams(), rail.current());
-        let badge = crate::badge::with_servers(badge, rail.servers(), rail.current_server());
-        let badge = crate::badge::shown(badge, self.settings.read(cx).get().unread_badge);
-        if badge != self.badge {
-            self.badge = badge;
-            self.notifier.set_badge(badge);
-            crate::badge_tray(badge, cx);
-            #[cfg(target_os = "windows")]
-            if let Some(taskbar) = &self.taskbar_badge {
-                taskbar.set(badge != matty_notify::Badge::Clear);
-            }
-        }
-        #[cfg(target_family = "wasm")]
-        self.set_page_title(cx);
-    }
-
     /// Names the browser tab after the open channel and what is unread,
     /// as the web app does; a browser has no dock badge.
     #[cfg(target_family = "wasm")]
@@ -8453,7 +8478,8 @@ impl MainWindow {
                 .find(|team| team.id == *current)
                 .map(|team| team.name.clone())
         });
-        let title = crate::badge::page_title(self.badge, channel.as_deref(), team.as_deref());
+        let badge = self.badge.unwrap_or_default();
+        let title = crate::badge::page_title(badge, channel.as_deref(), team.as_deref());
         let Some(document) = web_sys::window().and_then(|window| window.document()) else {
             return;
         };
@@ -8462,7 +8488,7 @@ impl MainWindow {
         }
         // The tab's icon gets the web app's dot too; the page's own icon
         // comes back when nothing waits.
-        let icon = crate::badge::favicon(self.badge).unwrap_or_else(|| "favicon.svg".to_owned());
+        let icon = crate::badge::favicon(badge).unwrap_or_else(|| "favicon.svg".to_owned());
         // The address follows the open channel, once a channel the address
         // named at load has opened.
         if self.web_path.is_none()
@@ -9812,8 +9838,20 @@ impl MainWindow {
             notification.image = crate::avatars::notification_file(&arrival.event.author_id, cx);
             self.notifier.show(&notification);
             self.remember_notification(&notification);
+            if let Some(account) = self.settings.read(cx).get().account.as_ref() {
+                let threads = self.collapsed_threads.is_some_and(|(_, on)| on);
+                self.shown_notifications
+                    .shown(&account.data_key(), &notification, threads);
+            }
             self.track_mention(&notification, cx);
-            if !window.is_window_active() && self.settings.read(cx).get().get_attention {
+            // Only the Dock's bounce and the taskbar's flash, which the
+            // setting names: on Linux, asking for attention marks the window
+            // urgent, which GNOME shows as a second notification ("Matty is
+            // ready") under the one just shown.
+            if cfg!(any(target_os = "macos", target_os = "windows"))
+                && !window.is_window_active()
+                && self.settings.read(cx).get().get_attention
+            {
                 window.request_attention();
             }
             self.repeat_if_persistent(arrival, notification, window, cx);
@@ -11728,6 +11766,7 @@ impl MainWindow {
                 "team-settings",
                 &self.team_settings.read(cx).handle().clone(),
                 dialog_popup("team-settings.popup", crate::t!("team-settings-title"), cx)
+                    .max_w(UiTheme::read(cx).space(120.))
                     .child(self.team_settings.clone()),
                 window,
                 cx,

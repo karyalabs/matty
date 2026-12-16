@@ -65,10 +65,14 @@ pub struct Posted {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(default)]
 pub struct ThreadReadChanged {
-    /// Thread id (the root post's id); empty when every thread was marked read.
+    /// Thread id (the root post's id); empty when every thread in
+    /// `channel_id`, or with no channel every thread in `team_id`, was
+    /// marked read.
     pub thread_id: String,
-    /// Channel.
+    /// Channel; for the bulk reads, from the broadcast.
     pub channel_id: String,
+    /// Team, from the broadcast; empty for a direct or group message's.
+    pub team_id: String,
     /// The new last-read time, in milliseconds since the epoch.
     pub timestamp: i64,
     /// Unread replies now.
@@ -570,7 +574,16 @@ fn decode_known(raw: &RawEvent) -> Result<Option<WsEvent>, String> {
             previous_unread_replies: number(data, "previous_unread_replies"),
             previous_unread_mentions: number(data, "previous_unread_mentions"),
         },
-        "thread_read_changed" => WsEvent::ThreadReadChanged(whole(data)?),
+        "thread_read_changed" => {
+            // The bulk reads ("Mark all as read", a conversation marked
+            // read) name no thread: only the broadcast says where.
+            let read: ThreadReadChanged = whole(data)?;
+            WsEvent::ThreadReadChanged(ThreadReadChanged {
+                channel_id: or_text(&read.channel_id, &b.channel_id),
+                team_id: or_text(&read.team_id, &b.team_id),
+                ..read
+            })
+        }
         "thread_follow_changed" => WsEvent::ThreadFollowChanged {
             thread_id: text(data, "thread_id"),
             following: data

@@ -889,6 +889,22 @@ pub fn mark_team_threads_read(conn: &Connection, team_id: &str, viewed_at: i64) 
     Ok(())
 }
 
+/// Records that the user read every followed thread in a channel up to
+/// `viewed_at`, as another client marking a conversation read does.
+pub fn mark_channel_threads_read(
+    conn: &Connection,
+    channel_id: &str,
+    viewed_at: i64,
+) -> Result<()> {
+    conn.prepare_cached(
+        "UPDATE threads SET last_viewed_at = MAX(last_viewed_at, ?2), unread_replies = 0,
+             unread_mentions = 0
+         WHERE channel_id = ?1 AND is_following = 1",
+    )?
+    .execute(params![channel_id, viewed_at])?;
+    Ok(())
+}
+
 /// Stops listing a thread the user unfollowed (`thread_follow_changed`).
 pub fn set_following(conn: &Connection, thread_id: &str, following: bool) -> Result<()> {
     conn.prepare_cached("UPDATE threads SET is_following = ?2 WHERE id = ?1")?
@@ -898,7 +914,10 @@ pub fn set_following(conn: &Connection, thread_id: &str, following: bool) -> Res
 
 /// Up to `limit` followed threads in a team, latest reply first, optionally
 /// only those with unread replies. Threads in direct and group messages
-/// belong to every team, as the server lists them.
+/// belong to every team, as the server lists them. Only threads in
+/// channels the user is in count: one the user left (perhaps while an
+/// older Matty kept its threads) or that was archived is left out, as the
+/// server's list leaves it.
 pub fn threads(
     conn: &Connection,
     team_id: &str,
@@ -916,6 +935,8 @@ pub fn threads(
          FROM threads
          WHERE (team_id = ?1 OR channel_id IN (SELECT id FROM channels WHERE team_id = ''))
            AND is_following = 1 AND delete_at = 0 {unread}
+           AND channel_id IN (SELECT ch.id FROM channels ch
+               JOIN channel_members m ON m.channel_id = ch.id WHERE ch.delete_at = 0)
          ORDER BY last_reply_at DESC, id LIMIT ?2"
     ))?;
     let limit = i64::try_from(limit).unwrap_or(i64::MAX);
@@ -935,6 +956,33 @@ pub fn threads(
         })?
         .collect::<rusqlite::Result<_>>()?;
     Ok(threads)
+}
+
+/// The text of up to `limit` cached posts in a channel newer than `after`
+/// that someone other than `user_id` wrote, newest first; with
+/// `roots_only`, thread replies are left out.
+pub fn unread_messages(
+    conn: &Connection,
+    channel_id: &str,
+    user_id: &str,
+    after: i64,
+    roots_only: bool,
+    limit: usize,
+) -> Result<Vec<String>> {
+    let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+    let messages = conn
+        .prepare_cached(
+            "SELECT message FROM posts
+             WHERE channel_id = ?1 AND user_id != ?2 AND create_at > ?3 AND delete_at = 0
+               AND (?4 = 0 OR root_id = '')
+             ORDER BY create_at DESC LIMIT ?5",
+        )?
+        .query_map(
+            params![channel_id, user_id, after, roots_only, limit],
+            |row| row.get(0),
+        )?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(messages)
 }
 
 /// The key under which a channel's `since` cursor is stored.

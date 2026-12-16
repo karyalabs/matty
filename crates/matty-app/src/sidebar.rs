@@ -98,6 +98,10 @@ pub struct ChannelRow {
     /// user asks for it (#1879).
     pub unread_count: usize,
     pub mentions: usize,
+    /// In a muted channel, those of `mentions` that only `@channel`, `@all`
+    /// or `@here` made: the app icon's badge leaves them out unless the
+    /// user counts them.
+    pub wide_mentions: usize,
     /// One of the mentions is in an urgent message: the count turns red,
     /// as the official client's does.
     pub urgent: bool,
@@ -287,6 +291,7 @@ impl ChannelRow {
             unread: false,
             unread_count: 0,
             mentions: 0,
+            wide_mentions: 0,
             urgent: false,
             muted: false,
             person: None,
@@ -3751,10 +3756,10 @@ impl Render for SidebarView {
     }
 }
 
-/// The rows a category shows: all of them when open, and only unread
-/// rows and the open channel when collapsed, as Mattermost does. With
-/// `collapse_unreads`, as Mattermost's "Collapse category with unread
-/// channels", a collapsed category shows only the open channel. A row
+/// The rows a category shows: all of them when open, and only unread or
+/// mentioning rows and the open channel when collapsed, as Mattermost
+/// does. With `collapse_unreads`, as Mattermost's "Collapse category with
+/// unread channels", a collapsed category shows only the open channel. A row
 /// in `hidden` shows only while open or mentioning the user (#1676).
 /// The Unreads filter's top group's id; no server category has it.
 const IMPORTANT_ID: &str = "matty-important";
@@ -3790,7 +3795,9 @@ fn shown_rows<'a>(
         .rows
         .iter()
         .filter(|row| {
-            !category.collapsed || (row.unread && !collapse_unreads) || selected == Some(&row.id)
+            !category.collapsed
+                || ((row.unread || row.mentions > 0) && !collapse_unreads)
+                || selected == Some(&row.id)
         })
         .filter(|row| {
             !hidden.contains(row.id.as_ref())
@@ -4005,6 +4012,9 @@ mod tests {
                 ChannelRow::new("d", "d", ChannelKind::Public),
             ],
         );
+        // A mention the read mark has not caught up with still shows, as
+        // the badge counts it.
+        category.rows[2].unread = false;
         category.collapsed = true;
         let ids = |rows: Vec<&ChannelRow>| {
             rows.iter()

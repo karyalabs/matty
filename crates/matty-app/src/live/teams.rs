@@ -189,9 +189,14 @@ impl Live {
             .teams
             .iter()
             .map(|team| {
+                let wide = if self.count_muted_wide {
+                    0
+                } else {
+                    team.wide_mentions
+                };
                 let rail = crate::teams::Team::new(team.id.clone(), team.display_name.clone())
                     .icon(team.icon)
-                    .mentions(usize::try_from(team.mentions).unwrap_or_default())
+                    .mentions(usize::try_from(team.mentions - wide).unwrap_or_default())
                     .manage(self.may_manage_team(&team.id))
                     .integrations(self.may_manage_integrations(&team.id))
                     .rights(self.team_rights(&team.id))

@@ -173,6 +173,9 @@ pub struct Live {
     names: crate::settings::NameFormat,
     /// How dates read (#2042), as the transcript last wrote them.
     date_style: crate::clock::DateStyle,
+    /// The rail counts `@channel`, `@all` and `@here` in muted channels,
+    /// from settings.
+    count_muted_wide: bool,
     /// Words that notify in one channel only (#1769), highlighted in that
     /// channel's messages and threads (#1770); from settings.
     channel_words: Vec<(String, Vec<String>)>,
@@ -206,6 +209,10 @@ pub struct Live {
     channel: Option<Arc<Channel>>,
     member: Option<Arc<ChannelMember>>,
     stats: Option<Arc<ChannelStats>>,
+    /// The last counts heard for each channel, so a channel opened again
+    /// shows its member and pinned counts in its first frame, before the
+    /// fresh ones come.
+    known_stats: HashMap<String, Arc<ChannelStats>>,
     /// The open channel's full member list once Channel info asked for it
     /// (#208): its people's ids, admins first, and which are admins.
     members: Option<Members>,
@@ -1235,6 +1242,7 @@ impl Live {
                 team_admins: HashMap::new(),
                 names: crate::settings::NameFormat::default(),
                 date_style: crate::clock::date_style(),
+                count_muted_wide: false,
                 channel_words: Vec::new(),
                 offline: crate::offline(),
                 zone: crate::clock::zone(),
@@ -1248,6 +1256,7 @@ impl Live {
                 channel: None,
                 member: None,
                 stats: None,
+                known_stats: HashMap::new(),
                 members: None,
                 typing: Vec::new(),
                 thread_typing: Vec::new(),
@@ -1463,7 +1472,7 @@ impl Live {
         self.failed.clear();
         self.channel = None;
         self.member = None;
-        self.stats = None;
+        self.stats = self.known_stats.get(row.id.as_ref()).cloned();
         self.members = None;
         self.typing.clear();
         self.ask_bindings(&row.id);
@@ -1486,7 +1495,9 @@ impl Live {
                 self.channel = Some(channel);
                 self.member = member;
             }
-            self.stats = early.stats;
+            if early.stats.is_some() {
+                self.stats = early.stats;
+            }
         }
         self.open = Some(row);
         self.channel_model().expect("a channel is open")
@@ -3029,6 +3040,17 @@ impl Live {
         }
     }
 
+    /// Whether the team rail counts `@channel`, `@all` and `@here` in
+    /// muted channels, as the app icon does.
+    pub fn set_count_muted_wide(&mut self, count: bool) -> Update {
+        let mut update = Update::default();
+        if count != self.count_muted_wide {
+            self.count_muted_wide = count;
+            update.teams = Some(self.rail_teams());
+        }
+        update
+    }
+
     pub fn set_names(&mut self, names: crate::settings::NameFormat) -> Update {
         if names == self.names {
             return Update::default();
@@ -3935,6 +3957,17 @@ impl Live {
             .into_iter()
             .flat_map(|category| category.rows)
             .find(|row| row.id.as_ref() == channel_id)
+    }
+
+    /// Whether each channel in the teams' sidebars has unread messages or
+    /// mentions, for withdrawing notifications once it is read.
+    pub fn channel_unreads(&self) -> HashMap<String, bool> {
+        self.sections
+            .values()
+            .flat_map(|sections| sections.iter())
+            .flat_map(|section| section.channels.iter())
+            .map(|channel| (channel.id.clone(), channel.unreads.is_unread()))
+            .collect()
     }
 
     /// The sidebar row for `channel_id` on any team, the shown one first;
@@ -4999,6 +5032,8 @@ impl Live {
                 update.history = Some((*at_start, *at_end, *failed));
             }
             ChangeSet::Stats(stats) if self.is_open(&stats.channel_id) => {
+                self.known_stats
+                    .insert(stats.channel_id.clone(), stats.clone());
                 self.stats = Some(stats.clone());
                 update.details = self.shown_details();
                 // Someone joined or left: a loaded member list follows.
@@ -5847,6 +5882,8 @@ impl Live {
                         row.unread_count = usize::try_from(channel.unreads.messages).unwrap_or(0);
                         let mentions = usize::try_from(channel.unreads.mentions).unwrap_or(0);
                         row = row.mentions(mentions);
+                        row.wide_mentions =
+                            usize::try_from(channel.unreads.wide_mentions).unwrap_or(0);
                         row.urgent = mentions > 0 && channel.unreads.urgent_mentions > 0;
                         if channel.muted {
                             row = row.muted();
@@ -6757,6 +6794,7 @@ pub(crate) mod tests {
             has_unreads: false,
             mentions: 0,
             icon: 0,
+            wide_mentions: 0,
             group_constrained: false,
         }
     }
@@ -7397,6 +7435,7 @@ pub(crate) mod tests {
             has_unreads: false,
             mentions: 0,
             icon: 0,
+            wide_mentions: 0,
             group_constrained: false,
         };
         live.teams = vec![team("t1", "core"), team("t2", "design")];
@@ -8761,6 +8800,41 @@ pub(crate) mod tests {
             ..ChannelStats::default()
         })));
         assert_eq!(update.details, None);
+    }
+
+    /// A channel opened again shows the member and pinned counts last heard
+    /// for it in its first frame, rather than none until they are fetched
+    /// again; a channel never opened has none.
+    #[test]
+    fn a_channel_opened_again_has_its_counts_at_once() {
+        let mut live = live();
+        let model = live.open(ChannelRow::new("c1", "town", ChannelKind::Public));
+        assert_eq!((model.members, model.pinned), (0, 0));
+        let _ = live.apply(&ChangeSet::Stats(Arc::new(ChannelStats {
+            channel_id: "c1".into(),
+            member_count: 12,
+            pinnedpost_count: 4,
+            ..ChannelStats::default()
+        })));
+        let model = live.open(ChannelRow::new("c2", "random", ChannelKind::Public));
+        assert_eq!(
+            (model.members, model.pinned),
+            (0, 0),
+            "c2 was never counted"
+        );
+        let model = live.open(ChannelRow::new("c1", "town", ChannelKind::Public));
+        assert_eq!((model.members, model.pinned), (12, 4));
+        // Fresh counts replace the remembered ones.
+        let _ = live.apply(&ChangeSet::Stats(Arc::new(ChannelStats {
+            channel_id: "c1".into(),
+            member_count: 13,
+            pinnedpost_count: 4,
+            ..ChannelStats::default()
+        })));
+        assert_eq!(live.channel_model().map(|model| model.members), Some(13));
+        let _ = live.open(ChannelRow::new("c2", "random", ChannelKind::Public));
+        let model = live.open(ChannelRow::new("c1", "town", ChannelKind::Public));
+        assert_eq!(model.members, 13);
     }
 
     #[test]

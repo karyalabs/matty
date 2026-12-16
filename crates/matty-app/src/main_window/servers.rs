@@ -71,6 +71,8 @@ impl MainWindow {
         if let Some(live) = self.live.take() {
             live.release();
         }
+        // Another server is shown now; the expired one asks when shown.
+        self.expired_behind_card = false;
         self._live_task = None;
         self._typing_task = None;
         self._view_task = None;
@@ -138,8 +140,30 @@ impl MainWindow {
         self.login = None;
         self.login_server = None;
         self.pending_page = None;
+        // The server shown behind the card lost its session meanwhile.
+        if std::mem::take(&mut self.expired_behind_card) {
+            return self.session_expired(window, cx);
+        }
         window.focus(&self.focus, cx);
         cx.notify();
+    }
+
+    /// Sync says the shown server refused its session.
+    pub(crate) fn expire_session_for_tests(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let expired = crate::live::Update {
+            expired: true,
+            ..Default::default()
+        };
+        self.apply_update(expired, window, cx);
+    }
+
+    /// The sign-in card up, if any: whether it adds a server, and its error.
+    pub(crate) fn login_card_for_tests(
+        &self,
+        cx: &gpui_kit::App,
+    ) -> Option<(bool, Option<String>)> {
+        let login = self.login.as_ref()?.read(cx).model();
+        Some((login.adding, login.error.as_ref().map(ToString::to_string)))
     }
 
     /// Cmd/Ctrl+number or a click on the rail: shows the `index`th saved
@@ -344,6 +368,7 @@ impl MainWindow {
             (servers, current)
         } else {
             let settings = self.settings.read(cx).get();
+            let count_wide = settings.badge_muted_channel_wide;
             let current = settings.current_server();
             let servers = settings
                 .servers
@@ -353,7 +378,7 @@ impl MainWindow {
                     let rail = Server::new(server.label().to_owned())
                         .key(server.data_key())
                         .host(crate::live::url_host(&server.server).to_owned());
-                    match self.watches.unreads(&server.data_key()) {
+                    match self.watches.unreads(&server.data_key(), count_wide) {
                         Some((mentions, unread)) if current != Some(index) => {
                             rail.unread(unread).mentions(mentions)
                         }

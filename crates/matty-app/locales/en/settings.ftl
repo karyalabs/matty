@@ -473,6 +473,26 @@ tray-tooltip-mentions = { $count ->
 prefs-unread-badge = Show a dot for unread messages
 prefs-unread-badge-dock = Show a dot on the Dock icon for unread messages
 prefs-unread-badge-detail = Off, the icon only shows how many times you were mentioned.
+prefs-badge-muted-wide = Count @channel, @all and @here in muted channels
+prefs-badge-muted-wide-detail = Mentions of you by name count even in muted channels; these only when this is on.
+# The tray icon's tooltip, under its title: what the mention count is made of.
+badge-source-channel-team = { $count ->
+    [one] 1 mention in { $channel } ({ $team })
+   *[other] { $count } mentions in { $channel } ({ $team })
+}
+badge-source-channel = { $count ->
+    [one] 1 mention in { $channel }
+   *[other] { $count } mentions in { $channel }
+}
+badge-source-threads = { $count ->
+    [one] 1 mention in threads
+   *[other] { $count } mentions in threads
+}
+badge-source-place = { $count ->
+    [one] { $place }: 1 mention
+   *[other] { $place }: { $count } mentions
+}
+badge-source-more = and { $count } more
 prefs-sound = Sound
 prefs-sound-detail = Play a sound with each notification.
 prefs-sound-usual = Usual sound

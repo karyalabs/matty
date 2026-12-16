@@ -352,6 +352,11 @@ pub(crate) enum Loaded {
     Capabilities(Box<ServerCapabilities>),
     /// Something from the WebSocket.
     Ws(WsSignal),
+    /// A muted channel's unread posts, for [`Fetch::UnreadPosts`].
+    UnreadPosts {
+        channel_id: String,
+        posts: PostList,
+    },
     /// What changed in a channel since its cursor, deletes included.
     Since {
         channel_id: String,
@@ -489,6 +494,19 @@ pub(crate) async fn fetch(
             Fetch::Stats(channel_id) => {
                 let stats = client.channel_stats(channel_id).await?;
                 let _ = results.send(Loaded::Stats(stats));
+            }
+            Fetch::UnreadPosts {
+                channel_id,
+                collapsed_threads,
+            } => {
+                let limit = u32::try_from(crate::muted::UNREAD_POSTS).unwrap_or(u32::MAX);
+                let posts = client
+                    .posts_around_unread(&user_id, channel_id, 0, limit, *collapsed_threads)
+                    .await?;
+                let _ = results.send(Loaded::UnreadPosts {
+                    channel_id: channel_id.clone(),
+                    posts,
+                });
             }
         }
         Ok(())

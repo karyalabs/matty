@@ -4375,6 +4375,16 @@ impl MainWindow {
                                 self.settings.read(cx).get().unread_badge,
                                 |s, v| s.unread_badge = v,
                             )),
+                    )
+                    .row(
+                        Row::new("preferences.badge-muted-wide", t!("prefs-badge-muted-wide"))
+                            .description(t!("prefs-badge-muted-wide-detail"))
+                            .control(self.local_switch(
+                                "preferences.badge-muted-wide.switch",
+                                t!("prefs-badge-muted-wide"),
+                                self.settings.read(cx).get().badge_muted_channel_wide,
+                                |s, v| s.badge_muted_channel_wide = v,
+                            )),
                     ),
             );
         }

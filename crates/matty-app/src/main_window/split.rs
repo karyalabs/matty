@@ -918,11 +918,13 @@ impl MainWindow {
             sidebar_hidden: !self.sidebar_visible || layout.sidebar_drawer,
             controls: false,
             drag: true,
-            hidden_mentions: match self.badge {
+            hidden_mentions: match self.badge.unwrap_or_default() {
                 matty_notify::Badge::Mentions(count) => count,
                 _ => 0,
             },
-            hidden_unread: self.badge != matty_notify::Badge::Clear,
+            hidden_unread: self
+                .badge
+                .is_some_and(|badge| badge != matty_notify::Badge::Clear),
             panel,
         };
         self.sidebar
