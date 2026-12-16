@@ -2107,6 +2107,27 @@ pub(crate) struct NextMessage(pub std::collections::HashSet<SharedString>);
 
 impl gpui_kit::Global for NextMessage {}
 
+/// "15:00 UTC is 20:30 your time" for a message holding a time written
+/// with its zone (#2037); choosing it copies the user's time.
+fn zoned_time_item(post: &Post, cx: &App) -> Option<MenuItem> {
+    let (written, minutes, offset) = outgoing::find_zoned_time(&post.body)?;
+    let (mine, days) = outgoing::zoned_in(post.created_ms, minutes, offset, &crate::clock::zone())?;
+    let clock = crate::settings::ClockFormat::current(cx).format(mine);
+    let mine = match days {
+        0 => clock,
+        1 => t!("chan-time-next-day", time = clock).to_string(),
+        _ => t!("chan-time-day-before", time = clock).to_string(),
+    };
+    let label = t!("chan-zoned-time", written = written, mine = mine.clone());
+    Some(
+        MenuItem::new("post.menu.zoned-time", label)
+            .icon(LucideIcon::Clock)
+            .on_click(move |_, _, cx| {
+                cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(mine.clone()))
+            }),
+    )
+}
+
 /// Links the user copied this session to messages in private channels
 /// and direct or group messages (#2035): post id to the channel's id and
 /// name.
@@ -8247,6 +8268,12 @@ impl ChannelView {
             ) {
                 items.insert(1.min(items.len()), item);
             }
+        }
+        // A time written with its zone, in the user's (#2037).
+        if matches!(menu, PostMenu::Context)
+            && let Some(item) = zoned_time_item(&post, cx)
+        {
+            items.insert(0, item);
         }
         if let Some((query, shown)) = selection_search(&self.menu_selection) {
             items.insert(

@@ -380,6 +380,7 @@ chan-dm-ooo = { $name } is out of office
 chan-dm-late = The time for { $name } is { $time }
 chan-dm-late-schedule = Schedule for { $time } { $user }’s time
 chan-time-hint = { $mine } your time is { $theirs } for { $name }
+chan-zoned-time = { $written } is { $mine } your time
 chan-time-add = Add
 chan-time-added = { $time } for { $name }
 chan-time-next-day = { $time } the next day
