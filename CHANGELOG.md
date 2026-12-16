@@ -33,7 +33,9 @@ the newer cache format.
 - Incoming messages and send confirmations use an index instead of
   scanning message history. Offline searches and mentions decode only
   the requested results.
-- Matty now uses official GPUI 0.3.0, GPUI Kit 1.0 and gpuicn 0.15.0.
+- Matty now uses official GPUI 0.3.0, GPUI Kit 1.0 and gpuicn 0.15.1.
+  Long menus scroll, and double-clicking image viewer controls keeps
+  the zoom level unchanged.
 
 ### Fixed
 
