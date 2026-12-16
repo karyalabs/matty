@@ -5137,6 +5137,17 @@ impl Live {
                 }
             }
             ChangeSet::Arrived(arrived) => {
+                // Someone who just posted where the user isn't looking has
+                // stopped typing there too: only the open channel's posts
+                // come as a snapshot.
+                if let Some(typing) = self.channel_typing.get_mut(&arrived.post.channel_id) {
+                    let before = typing.len();
+                    typing.retain(|(id, _)| *id != arrived.post.user_id);
+                    if typing.len() != before {
+                        self.channel_typing.retain(|_, typing| !typing.is_empty());
+                        update.channel_typing = Some(self.channel_typing_names());
+                    }
+                }
                 // A new mention refreshes an open Recent mentions pane.
                 if let Some((listing @ matty_sync::Listing::Mentions { .. }, Some(_))) =
                     &self.listing
@@ -8659,6 +8670,29 @@ pub(crate) mod tests {
                 ("c2".into(), vec!["Someone".into()]),
             ]))
         );
+        // Bob's message landing where the user isn't looking ends it there.
+        let landed = live.apply(&ChangeSet::Arrived(Arc::new(matty_sync::Arrived {
+            post: matty_api::models::Post {
+                id: "p9".into(),
+                channel_id: "c2".into(),
+                user_id: "bob".into(),
+                ..Default::default()
+            },
+            channel_type: "O".into(),
+            channel_display_name: String::new(),
+            sender_name: "@bob".into(),
+            team_display_name: String::new(),
+            team_id: String::new(),
+            mentioned: false,
+            followed: false,
+            channel_props: Default::default(),
+            collapsed_threads: false,
+        })));
+        assert_eq!(
+            landed.channel_typing,
+            Some(HashMap::from([("c1".into(), vec!["ada".into()])]))
+        );
+        live.apply(&typing("bob", "c2"));
         assert_eq!(live.expire_typing(Instant::now()), (None, None, None));
         assert_eq!(
             live.expire_typing(Instant::now() + TYPING_FOR),
