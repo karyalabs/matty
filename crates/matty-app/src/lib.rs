@@ -57,6 +57,8 @@ pub mod issue_link;
 pub mod link_check;
 pub mod links;
 pub mod live;
+#[cfg(test)]
+mod lockfile;
 pub mod logging;
 pub mod login;
 pub mod login_item;

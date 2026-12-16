@@ -6,6 +6,9 @@
 use std::path::Path;
 use std::process::Command;
 
+#[path = "src/lockfile.rs"]
+mod lockfile;
+
 fn main() {
     join_locales();
     build_info();
@@ -76,11 +79,14 @@ fn build_info() {
     let lock = std::fs::read_to_string(lock).unwrap_or_default();
     println!(
         "cargo:rustc-env=MATTY_BUILD_GPUI={}",
-        locked(&lock, "gpui-pre").unwrap_or_default()
+        // `gpui-pre` before the official crates.
+        lockfile::locked(&lock, "gpui")
+            .or_else(|| lockfile::locked(&lock, "gpui-pre"))
+            .unwrap_or_default()
     );
     println!(
         "cargo:rustc-env=MATTY_BUILD_GPUICN={}",
-        locked(&lock, "gpuicn").unwrap_or_default()
+        lockfile::locked(&lock, "gpuicn").unwrap_or_default()
     );
 }
 
@@ -116,28 +122,4 @@ fn rerun_on_head() {
         "cargo:rerun-if-changed={}",
         Path::new(&common).join("packed-refs").display()
     );
-}
-
-/// `name`'s version in `lock`, with the commit a git source is pinned to:
-/// `0.3.16 (ccda7dc2)`.
-fn locked(lock: &str, name: &str) -> Option<String> {
-    let start = lock.find(&format!("\nname = \"{name}\"\n"))?;
-    let package = &lock[start + 1..];
-    let package = &package[..package.find("\n\n").unwrap_or(package.len())];
-    let field = |key: &str| {
-        package.lines().find_map(|line| {
-            line.strip_prefix(key)?
-                .strip_prefix(" = \"")?
-                .strip_suffix('"')
-        })
-    };
-    let version = field("version")?;
-    Some(
-        match field("source").and_then(|source| source.split_once('#')) {
-            Some((source, commit)) if source.starts_with("git+") => {
-                format!("{version} ({})", &commit[..commit.len().min(8)])
-            }
-            _ => version.to_owned(),
-        },
-    )
 }
