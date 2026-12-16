@@ -27,8 +27,9 @@ impl Render for Root {
     }
 }
 
-fn preview(mode: &str, cx: &mut gpui_kit::TestAppContext) -> VisualTestContext {
-    matty_app::preview::set(mode.into());
+fn preview(cx: &mut gpui_kit::TestAppContext) -> VisualTestContext {
+    // Preview mode is set once per process, so every test needs the long group name.
+    matty_app::preview::set("long-names".into());
     cx.update(matty_app::test_support::init);
     let window = cx.add_window(|window, cx| Root(matty_app::test_support::main_window(window, cx)));
     let cx = VisualTestContext::from_window(window.into(), cx);
@@ -140,7 +141,7 @@ fn current(cx: &mut VisualTestContext) -> Vec<String> {
 
 #[gpui_kit::test]
 fn the_frame_keeps_its_edges_for_resizing(cx: &mut gpui_kit::TestAppContext) {
-    let mut cx = preview("1", cx);
+    let mut cx = preview(cx);
     client_decorated(&mut cx);
     let paddings = cx.update(|window, _| gpui_kit::component::window_paddings(window));
 
@@ -158,7 +159,7 @@ fn the_frame_keeps_its_edges_for_resizing(cx: &mut gpui_kit::TestAppContext) {
 
 #[gpui_kit::test]
 fn a_header_button_keeps_its_click_when_the_pointer_wobbles(cx: &mut gpui_kit::TestAppContext) {
-    let mut cx = preview("1", cx);
+    let mut cx = preview(cx);
     let star = find(&mut cx, "Add to favorites").center();
     press(&mut cx, star, 1);
     drag_to(&mut cx, star + point(px(1.), px(0.)));
@@ -179,7 +180,7 @@ fn a_header_button_keeps_its_click_when_the_pointer_wobbles(cx: &mut gpui_kit::T
 )]
 #[should_panic(expected = "not implemented")]
 fn dragging_a_header_button_past_the_threshold_moves_the_window(cx: &mut gpui_kit::TestAppContext) {
-    let mut cx = preview("1", cx);
+    let mut cx = preview(cx);
     let star = find(&mut cx, "Add to favorites").center();
     press(&mut cx, star, 1);
     drag_to(&mut cx, star + point(px(2.), px(1.)));
@@ -191,7 +192,7 @@ fn dragging_a_header_button_past_the_threshold_moves_the_window(cx: &mut gpui_ki
 fn dragging_the_sidebar_resize_handle_in_the_header_row_never_moves_the_window(
     cx: &mut gpui_kit::TestAppContext,
 ) {
-    let mut cx = preview("1", cx);
+    let mut cx = preview(cx);
     let handle = find(&mut cx, "Resize sidebar");
     let row = find(&mut cx, "Add to favorites").center().y;
     let from = point(handle.center().x, row);
@@ -204,7 +205,7 @@ fn dragging_the_sidebar_resize_handle_in_the_header_row_never_moves_the_window(
 
 #[gpui_kit::test]
 fn a_double_click_on_a_header_button_does_not_zoom(cx: &mut gpui_kit::TestAppContext) {
-    let mut cx = preview("1", cx);
+    let mut cx = preview(cx);
     let star = find(&mut cx, "Add to favorites").center();
     for count in 1..=2 {
         press(&mut cx, star, count);
@@ -225,7 +226,7 @@ fn mentions_docked(cx: &mut VisualTestContext) {
 
 #[gpui_kit::test]
 fn the_window_controls_keep_a_row_above_the_right_pane(cx: &mut gpui_kit::TestAppContext) {
-    let mut cx = preview("1", cx);
+    let mut cx = preview(cx);
     mentions_docked(&mut cx);
     let right = frame_right(&mut cx);
     // Mentions and Saved sit in the row with the window controls, the pane's
@@ -252,7 +253,7 @@ fn frame_right(cx: &mut VisualTestContext) -> Pixels {
 #[gpui_kit::test]
 #[should_panic(expected = "not implemented")]
 fn dragging_the_empty_row_above_the_right_pane_moves_the_window(cx: &mut gpui_kit::TestAppContext) {
-    let mut cx = preview("1", cx);
+    let mut cx = preview(cx);
     mentions_docked(&mut cx);
     // The row's empty start, left of Mentions and the window controls.
     let mentions = find(&mut cx, "Recent mentions");
@@ -265,7 +266,7 @@ fn dragging_the_empty_row_above_the_right_pane_moves_the_window(cx: &mut gpui_ki
 
 #[gpui_kit::test]
 fn a_tooltip_goes_when_the_pointer_leaves_the_window(cx: &mut gpui_kit::TestAppContext) {
-    let mut cx = preview("1", cx);
+    let mut cx = preview(cx);
     let star = find(&mut cx, "Add to favorites").center();
     cx.simulate_mouse_move(star, None, Modifiers::none());
     cx.executor()
@@ -286,7 +287,7 @@ fn a_tooltip_goes_when_the_pointer_leaves_the_window(cx: &mut gpui_kit::TestAppC
 
 #[gpui_kit::test]
 fn the_mouse_back_and_forward_buttons_step_through_history(cx: &mut gpui_kit::TestAppContext) {
-    let mut cx = preview("1", cx);
+    let mut cx = preview(cx);
     assert_eq!(current(&mut cx), vec!["general".to_owned()]);
     click(&mut cx, "random");
     assert_eq!(current(&mut cx), vec!["random".to_owned()]);
@@ -309,7 +310,7 @@ fn the_mouse_back_and_forward_buttons_step_through_history(cx: &mut gpui_kit::Te
 
 #[gpui_kit::test]
 fn a_long_channel_name_truncates_before_the_header_buttons(cx: &mut gpui_kit::TestAppContext) {
-    let mut cx = preview("long-names", cx);
+    let mut cx = preview(cx);
     cx.simulate_resize(size(px(900.), px(700.)));
     let group = starting(&mut cx, "Priya Nair, Sam Okafor, Lena Fischer").center();
     press(&mut cx, group, 1);
@@ -351,7 +352,7 @@ fn label_ending(cx: &mut VisualTestContext, suffix: &str) -> Option<String> {
 
 #[gpui_kit::test]
 fn the_channel_header_opens_members_pinned_and_files(cx: &mut gpui_kit::TestAppContext) {
-    let mut cx = preview("1", cx);
+    let mut cx = preview(cx);
     cx.simulate_resize(size(px(1400.), px(800.)));
     let members = label_ending(&mut cx, " members").expect("a members button");
     let pinned = label_ending(&mut cx, "pinned message")
@@ -376,7 +377,7 @@ fn the_channel_header_opens_members_pinned_and_files(cx: &mut gpui_kit::TestAppC
 
 #[gpui_kit::test]
 fn the_header_buttons_outlast_the_name_then_fold_into_the_menu(cx: &mut gpui_kit::TestAppContext) {
-    let mut cx = preview("long-names", cx);
+    let mut cx = preview(cx);
     cx.simulate_resize(size(px(860.), px(700.)));
     let group = starting(&mut cx, "Priya Nair, Sam Okafor, Lena Fischer").center();
     press(&mut cx, group, 1);
