@@ -1602,6 +1602,11 @@ impl PopOutView {
         cx: &mut Context<Self>,
     ) {
         let channel = self.target.channel().clone();
+        // A newer edit here: the main window's Undo for the post must not
+        // put an older text back over it.
+        if let ChannelEvent::SaveEdit { post, .. } = event {
+            crate::edit_undo::superseded(post, cx);
+        }
         match event {
             // A split pane's threads open in the right pane, as the main
             // pane's do.
@@ -2001,6 +2006,10 @@ impl PopOutView {
         cx: &mut Context<Self>,
     ) {
         let channel = self.target.channel().clone();
+        // As for the channel's edits: a newer one supersedes Undo.
+        if let RightPaneEvent::SaveEdit { post, .. } = event {
+            crate::edit_undo::superseded(post, cx);
+        }
         // A listing's own threads open and close in its window.
         match event {
             RightPaneEvent::OpenThread(root) => {

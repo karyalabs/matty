@@ -717,6 +717,60 @@ fn an_edit_offers_undo_beside_the_message(cx: &mut TestAppContext) {
     assert!(undo_offered(&mut cx).is_none(), "sending takes Undo away");
 }
 
+/// Undo can't put back the text from before an edit over a newer one made
+/// in a pop-out (A to B here, then B to C there, within the ten seconds):
+/// the pop-out's edit takes the main window's Undo away.
+#[gpui_kit::test]
+fn an_edit_in_a_pop_out_takes_the_main_windows_undo_away(cx: &mut TestAppContext) {
+    let mut cx = open(cx);
+    click(&mut cx, "Message");
+    cx.simulate_keystrokes("up");
+    settle(&mut cx);
+    click_editing(&mut cx);
+    cx.simulate_keystrokes(&primary("a"));
+    cx.simulate_input("Moved to Thursday");
+    cx.simulate_keystrokes("enter");
+    settle(&mut cx);
+    assert!(undo_offered(&mut cx).is_some(), "A to B offers Undo");
+
+    let before = cx.update(|_, cx| cx.windows());
+    click(&mut cx, "Message");
+    cx.simulate_keystrokes(&primary("shift-o"));
+    settle(&mut cx);
+    let popped = cx
+        .update(|_, cx| cx.windows())
+        .into_iter()
+        .find(|window| !before.contains(window))
+        .expect("the channel popped out");
+    let mut pop = VisualTestContext::from_window(popped, &cx.cx);
+    pop.update(|window, _| window.activate_window());
+    settle(&mut pop);
+    click(&mut pop, "Message");
+    pop.simulate_keystrokes("up");
+    settle(&mut pop);
+    click_editing(&mut pop);
+    pop.simulate_keystrokes(&primary("a"));
+    pop.simulate_input("Moved to Friday");
+    pop.simulate_keystrokes("enter");
+    settle(&mut pop);
+    assert!(
+        undo_offered(&mut cx).is_none(),
+        "B to C in the pop-out takes Undo away"
+    );
+
+    cx.update(|window, _| window.activate_window());
+    click(&mut cx, "Message");
+    cx.simulate_keystrokes(&primary("z"));
+    settle(&mut cx);
+    cx.simulate_keystrokes("up");
+    settle(&mut cx);
+    assert_eq!(
+        editing(&mut cx).as_deref(),
+        Some("Moved to Thursday"),
+        "Ctrl/Cmd+Z put nothing back"
+    );
+}
+
 /// The last control labelled `label`: a dialog draws over the window, after
 /// it.
 fn last(cx: &mut VisualTestContext, label: &str) -> Point<Pixels> {

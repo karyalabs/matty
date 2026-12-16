@@ -9048,13 +9048,24 @@ impl MainWindow {
             file_ids: files_changed.then_some(files),
         };
         let view = cx.weak_entity();
+        let (post_id, revision) = (post.to_string(), text.to_string());
         crate::edit_undo::offer(
             post.clone(),
             move |cx| {
                 view.update(cx, |this, _| {
-                    if let Some(live) = &this.live {
-                        live.send(restore);
+                    let Some(live) = &this.live else {
+                        return;
+                    };
+                    // A newer edit, from a pop-out or another client, is
+                    // not undone back past: only the text this edit saved
+                    // gives way to the one before it.
+                    if live
+                        .post_content(&post_id)
+                        .is_some_and(|(message, _)| message != revision)
+                    {
+                        return;
                     }
+                    live.send(restore);
                 })
                 .ok();
             },

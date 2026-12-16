@@ -108,6 +108,15 @@ pub fn status(id: impl Into<ElementId>) -> AnyElement {
         .into_any_element()
 }
 
+/// A newer edit of `post`, made where the offer's window doesn't see it (a
+/// pop-out, a split pane), takes Undo away, so the text before the
+/// offered edit can't go back over the newer one.
+pub fn superseded(post: &str, cx: &mut App) {
+    if offered(post, cx) {
+        dismiss(cx);
+    }
+}
+
 /// Takes the offer away: the user moved on.
 pub fn dismiss(cx: &mut App) {
     let Some(mut undo) = cx.try_global::<EditUndo>().cloned() else {
@@ -137,6 +146,23 @@ mod tests {
             assert_eq!(runs.get(), 1);
             assert!(!offered("p1", cx));
         });
+    }
+
+    #[gpui_kit::test]
+    fn a_newer_edit_elsewhere_takes_undo_away(cx: &mut gpui_kit::TestAppContext) {
+        let runs = Rc::new(std::cell::Cell::new(0));
+        cx.update(|cx| {
+            let counted = runs.clone();
+            offer("p1".into(), move |_| counted.set(counted.get() + 1), cx);
+            // Another post's edit in a pop-out leaves it.
+            superseded("p2", cx);
+            assert!(offered("p1", cx));
+            // The same post's, B to C there after A to B here, takes it.
+            superseded("p1", cx);
+            assert!(!offered("p1", cx));
+            undo("p1", cx);
+        });
+        assert_eq!(runs.get(), 0, "A never goes back over C");
     }
 
     #[gpui_kit::test]
