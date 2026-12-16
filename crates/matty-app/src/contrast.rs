@@ -80,6 +80,34 @@ pub fn ratio(a: Rgba, b: Rgba) -> f32 {
     la.max(lb) / la.min(lb)
 }
 
+/// The quietest opaque step of `fg` toward `page` that still reads at
+/// `minimum` on every one of `surfaces`, for secondary text that must stay
+/// readable; `fg` itself when even it falls short.
+pub fn quietest(fg: Rgba, page: Rgba, surfaces: &[Rgba], minimum: f32) -> Rgba {
+    let reads = |color: Rgba| surfaces.iter().all(|bg| ratio(color, *bg) >= minimum);
+    let mut quietest = over(fg, page);
+    for step in 1..=40 {
+        let next = over(fg.opacity(1. - step as f32 * 0.02), page);
+        if !reads(next) {
+            break;
+        }
+        quietest = next;
+    }
+    quietest
+}
+
+/// "Last reply …" in a thread's footer: quieter than the reply count, and
+/// 4.5:1 on the transcript, a hovered post and the hovered footer.
+pub fn thread_last_reply(c: &UiColors) -> Rgba {
+    let hovered_post = over(c.muted.opacity(0.5), c.background);
+    quietest(
+        c.muted_foreground,
+        c.background,
+        &[c.background, hovered_post, c.accent],
+        4.5,
+    )
+}
+
 /// Every pair the app draws in `mode`. Translucent fills (hover, mention
 /// and error tints) are composited over the surface they sit on.
 pub fn pairs(mode: ThemeMode) -> Vec<Pair> {
@@ -109,8 +137,16 @@ pub fn pairs_of(c: &UiColors, p: &Palette) -> Vec<Pair> {
         fg,
         bg,
     };
+    let last_reply = thread_last_reply(&c);
     vec![
         text("Message text", c.foreground, c.background),
+        text("Last reply in a thread footer", last_reply, c.background),
+        text("Last reply on a hovered post", last_reply, hover),
+        text(
+            "Last reply on a hovered thread footer",
+            last_reply,
+            c.accent,
+        ),
         text(
             "Timestamps and muted text",
             c.muted_foreground,
@@ -237,6 +273,33 @@ pub fn table() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// "Last reply" in a thread footer reads at 4.5:1 on the transcript, a
+    /// hovered post and the hovered footer in every built-in theme, light
+    /// and dark, and stays quieter than the reply count beside it.
+    #[test]
+    fn a_thread_last_reply_reads_on_every_row_it_sits_on() {
+        for preset in crate::style::Preset::ALL {
+            for mode in [ThemeMode::Light, ThemeMode::Dark] {
+                let c = crate::style::theme_for(preset, mode).colors;
+                let last = thread_last_reply(&c);
+                let hovered_post = over(c.muted.opacity(0.5), c.background);
+                for (surface, bg) in [
+                    ("page", c.background),
+                    ("hovered post", hovered_post),
+                    ("hovered footer", c.accent),
+                ] {
+                    let ratio = ratio(last, bg);
+                    assert!(ratio >= 4.5, "{preset:?} {mode:?} on {surface}: {ratio:.2}");
+                }
+                assert!(
+                    ratio(last, c.background)
+                        <= ratio(over(c.muted_foreground, c.background), c.background),
+                    "{preset:?} {mode:?}: no louder than the count"
+                );
+            }
+        }
+    }
 
     #[test]
     fn every_pair_has_a_translatable_name() {

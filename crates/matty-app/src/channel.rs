@@ -11472,7 +11472,7 @@ impl ChannelView {
                 )
             })
             // Secondary to the count, as Mattermost's timestamps are:
-            // smaller, regular and quieter, on the count's baseline. In a
+            // smaller, regular and quieter (but 4.5:1), on its baseline. In a
             // narrow pane it gives way first, so Follow stays on the row.
             .child(
                 div()
@@ -11487,7 +11487,7 @@ impl ChannelView {
                         style::META.size,
                         cx,
                     ))
-                    .text_color(quiet.opacity(0.8))
+                    .text_color(crate::contrast::thread_last_reply(&theme.colors))
                     .child(last),
             )
             .child(
