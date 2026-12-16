@@ -1264,6 +1264,8 @@ pub struct RightPaneView {
     tray: UploadTray,
     _link_task: Option<gpui_kit::Task<()>>,
     pending_seq: usize,
+    /// Which of the user's replies still look sent while on their way.
+    send_grace: crate::post_row::SendGrace,
     /// The search field at the top of the Search listing.
     search: Entity<InputState>,
     /// Channel info's member search, and the channel it was typed for:
@@ -2368,6 +2370,7 @@ impl RightPaneView {
             tray: UploadTray::new(UPLOAD_PREFIX),
             _link_task: None,
             pending_seq: 0,
+            send_grace: Default::default(),
             search,
             member_filter,
             member_filter_channel: SharedString::default(),
@@ -2745,6 +2748,20 @@ impl RightPaneView {
         }
     }
 
+    /// Times the user's replies that still look sent ([`SendGrace`]).
+    ///
+    /// [`SendGrace`]: crate::post_row::SendGrace
+    fn watch_sends(&mut self, cx: &mut Context<Self>) {
+        let replies = match &self.content {
+            Some(RightPaneContent::Thread(thread)) => &thread.replies[..],
+            _ => &[],
+        };
+        // Unsent replies sit at the bottom.
+        let recent = &replies[replies.len().saturating_sub(50)..];
+        self.send_grace
+            .watch(recent, cx, |this| &mut this.send_grace, Self::watch_sends);
+    }
+
     fn thread_mut(&mut self) -> Option<&mut ThreadModel> {
         match self.content.as_mut()? {
             RightPaneContent::Thread(thread) => Some(thread),
@@ -2961,10 +2978,10 @@ impl RightPaneView {
         };
         let root = thread.root.id.clone();
         let thread_channel_name = Some(thread.channel_name.clone());
-        let last = thread.replies.last().unwrap_or(&thread.root);
-        let own = crate::channel::own_id(
-            &[std::slice::from_ref(&thread.root), &thread.replies[..]].concat(),
-        );
+        let shown = [std::slice::from_ref(&thread.root), &thread.replies[..]].concat();
+        let own = crate::channel::own_id(&shown);
+        let now = crate::channel::now_ms();
+        let (time, day, date, continues) = crate::channel::outgoing_stamp(&shown, now);
         let reply = Post {
             ai_generated: None,
             burn: None,
@@ -2972,22 +2989,21 @@ impl RightPaneView {
             webhook: None,
             tag: None,
             author_status: None,
-            created_ms: 0,
+            created_ms: now,
             id: format!("{root}-pending-{seq}").into(),
             author: me.clone(),
             author_id: own,
             kind: crate::channel::PostKind::Regular,
-            time: last.time,
-            day: last.day.clone(),
-            date: SharedString::default(),
+            time,
+            day,
+            date,
             body: body.clone(),
             reactions: vec![],
             mentions_me: false,
             own_mentions: Default::default(),
             edited: false,
             edited_since_read: false,
-            // Keep the delivery status visible on the new row.
-            continues: false,
+            continues,
             mine: true,
             saved: false,
             pinned: false,
@@ -3005,8 +3021,13 @@ impl RightPaneView {
         // (#1643): they move to Recent mentions' Handled tab.
         let answered = answered_mentions(thread);
         thread.replies.push(reply);
-        let content = self.content.clone();
-        self.set_content(content, cx);
+        // Only the new row joins the list: rebuilding it would measure every
+        // row again in the frame that should only add this one.
+        self.list.update(cx, |list, cx| {
+            list.append(1, cx);
+            list.scroll_to_end(cx);
+        });
+        cx.notify();
         if !answered.is_empty() {
             crate::saved_done::set_mentions(&answered, true, cx);
         }
@@ -4207,6 +4228,12 @@ impl RightPaneView {
 
     /// The thread's draft changed elsewhere; the composer follows unless
     /// the user has typed since it was saved.
+    /// Whether the composer shows `key`'s draft with something in it.
+    pub fn shows_draft(&self, key: &crate::composer_draft::DraftKey, cx: &gpui_kit::App) -> bool {
+        self.draft.key() == Some(key)
+            && (!self.composer.read(cx).value(cx).trim().is_empty() || !self.tray.is_empty())
+    }
+
     pub fn refresh_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self
             .draft
@@ -4994,6 +5021,12 @@ impl RightPaneView {
             window,
             cx,
         ))
+    }
+
+    /// The user's name as sync writes it on their posts, for the rows of
+    /// their replies.
+    pub fn set_my_name(&mut self, name: SharedString) {
+        self.me = name;
     }
 
     /// The signed-in user's username, from the server.
@@ -6110,8 +6143,8 @@ impl RightPaneView {
         post: &Post,
         root: bool,
         highlight: MessageHighlight,
-        (away, editor, menus, in_thread, image_width): (
-            bool,
+        ((away, settling), editor, menus, in_thread, image_width): (
+            (bool, bool),
             Option<&crate::post_row::EditBox>,
             Option<&crate::interactive::Menus>,
             bool,
@@ -6153,6 +6186,7 @@ impl RightPaneView {
                     && view.upgrade().is_none_or(|pane| pane.read(cx).may_react()),
                 image_width,
                 author_zone: zone.as_deref(),
+                settling,
             },
             cx,
         )
@@ -6588,6 +6622,7 @@ impl RightPaneView {
             }
         };
         let away = self.away;
+        let slow_through = self.send_grace.slow_through();
         let editing = self.editing.as_ref().map(|editing| {
             (
                 editing.post.clone(),
@@ -6615,7 +6650,13 @@ impl RightPaneView {
                         &model.root,
                         true,
                         highlight(0, &model.root),
-                        (away, None, Some(&menus.borrow()), true, image_width),
+                        (
+                            (away, false),
+                            None,
+                            Some(&menus.borrow()),
+                            true,
+                            image_width,
+                        ),
                         Self::author_in(&view, &model.root.author, cx),
                         cx,
                     )
@@ -6651,7 +6692,13 @@ impl RightPaneView {
                                 reply,
                                 false,
                                 highlight(index, reply),
-                                (away, editor, Some(&menus.borrow()), true, image_width),
+                                (
+                                    (away, crate::post_row::settling(reply, away, slow_through)),
+                                    editor,
+                                    Some(&menus.borrow()),
+                                    true,
+                                    image_width,
+                                ),
                                 Self::author_in(&view, &reply.author, cx),
                                 cx,
                             );
@@ -7725,7 +7772,13 @@ impl RightPaneView {
                             },
                             true,
                             MessageHighlight::None,
-                            (false, None, None, false, self.inline_image_width(cx)),
+                            (
+                                (false, false),
+                                None,
+                                None,
+                                false,
+                                self.inline_image_width(cx),
+                            ),
                             self.author_of(&item.post.author),
                             cx,
                         ))
@@ -8231,7 +8284,7 @@ impl RightPaneView {
                         // preview, attachments, link previews. Their menus
                         // keep no state here.
                         (
-                            false,
+                            (false, false),
                             None,
                             Some(&listing_menus),
                             false,
@@ -11042,6 +11095,7 @@ impl Render for RightPaneView {
             .bg(theme.colors.background)
             .border_l(style::hairline())
             .border_color(theme.colors.border);
+        self.watch_sends(cx);
         if let Some(RightPaneContent::Thread(thread)) = &self.content {
             let posts: Vec<Post> = std::iter::once(&thread.root)
                 .chain(&thread.replies)

@@ -15,6 +15,10 @@ pub trait Notifier {
     fn withdraw(&self, channel_id: &str);
     /// Shows `badge` on the app icon: the dock on macOS (#141).
     fn set_badge(&self, badge: Badge);
+    /// Plays notification sounds in `style` from now on. Where the
+    /// backend plays no sound of its own, there is nothing to change.
+    fn set_sound_style(&self, _style: crate::SoundStyle) {}
+
     /// Clears the badge as the app quits; done once it has gone out, so the
     /// app can wait for that before it exits.
     fn clear_on_quit(&self) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()>>> {

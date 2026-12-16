@@ -8,20 +8,23 @@
 //!
 //! The dock badge (#141) needs no bundle, so it is set either way, and so
 //! is the sound (#142): NSSound plays the system sound that stands in for
-//! the user's Mattermost sound, since the notification center can only
-//! play the default sound or files shipped inside the bundle.
+//! the user's Mattermost sound, or the Mattermost apps' own file when the
+//! person chose those, since the notification center can only play the
+//! default sound or files shipped inside the bundle.
 
 #![allow(unsafe_code)]
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use block2::{DynBlock, RcBlock};
 use objc2::rc::Retained;
 use objc2::runtime::{Bool, NSObject, NSObjectProtocol, ProtocolObject};
 use objc2::{AllocAnyThread, DefinedClass, MainThreadMarker, define_class, msg_send};
 use objc2_app_kit::{NSApplication, NSSound};
-use objc2_foundation::{NSArray, NSBundle, NSError, NSString};
+use objc2_foundation::{NSArray, NSBundle, NSData, NSError, NSString};
 use objc2_user_notifications::{
     UNAuthorizationOptions, UNMutableNotificationContent, UNNotification,
     UNNotificationPresentationOptions, UNNotificationRequest, UNNotificationResponse,
@@ -29,7 +32,19 @@ use objc2_user_notifications::{
 };
 
 use crate::backend::{Badge, Clicked, Logged};
-use crate::{Notification, Notifier};
+use crate::{Notification, Notifier, Sound, SoundStyle};
+
+/// The Mattermost apps' sounds play instead of the system's stand-ins.
+static MATTERMOST_SOUNDS: AtomicBool = AtomicBool::new(false);
+
+/// The sound style notifications play in.
+fn style() -> SoundStyle {
+    if MATTERMOST_SOUNDS.load(Ordering::Relaxed) {
+        SoundStyle::Mattermost
+    } else {
+        SoundStyle::System
+    }
+}
 
 /// What the delegate holds: where clicks go.
 struct DelegateIvars {
@@ -140,8 +155,8 @@ impl Notifier for Center {
         content.setTitle(&NSString::from_str(&notification.title));
         content.setBody(&NSString::from_str(&notification.body));
         content.setThreadIdentifier(&NSString::from_str(&notification.channel_id));
-        if let Some(sound) = notification.sound {
-            play(sound);
+        if let Some(sound) = crate::sound::throttled(notification.sound, style()) {
+            play(sound, style());
         }
         let id = Clicked::identifier_of(notification);
         let request = UNNotificationRequest::requestWithIdentifier_content_trigger(
@@ -183,6 +198,14 @@ impl Notifier for Center {
     fn set_badge(&self, badge: Badge) {
         set_dock_badge(badge);
     }
+
+    fn set_sound_style(&self, style: SoundStyle) {
+        set_style(style);
+    }
+}
+
+fn set_style(style: SoundStyle) {
+    MATTERMOST_SOUNDS.store(style == SoundStyle::Mattermost, Ordering::Relaxed);
 }
 
 /// Outside a bundle: notifications are logged, the dock badge still shows.
@@ -191,8 +214,8 @@ pub struct DockOnly;
 impl Notifier for DockOnly {
     fn show(&self, notification: &Notification) {
         Logged.show(notification);
-        if let Some(sound) = notification.sound {
-            play(sound);
+        if let Some(sound) = crate::sound::throttled(notification.sound, style()) {
+            play(sound, style());
         }
     }
 
@@ -203,13 +226,37 @@ impl Notifier for DockOnly {
     fn set_badge(&self, badge: Badge) {
         set_dock_badge(badge);
     }
+
+    fn set_sound_style(&self, style: SoundStyle) {
+        set_style(style);
+    }
 }
 
-/// Plays the system sound standing in for `sound`, restarting it when it is
-/// already playing. A missing system sound is logged and skipped.
-pub(crate) fn play(sound: crate::Sound) {
-    let Some(player) = NSSound::soundNamed(&NSString::from_str(sound.system_name())) else {
-        tracing::warn!(?sound, "the system sound is missing");
+thread_local! {
+    /// The Mattermost sounds loaded so far. NSSound plays only while it is
+    /// alive, so they are kept, as `soundNamed` keeps the system's.
+    static MATTERMOST: RefCell<HashMap<Sound, Retained<NSSound>>> =
+        RefCell::new(HashMap::new());
+}
+
+/// Plays the system sound standing in for `sound`, or the Mattermost apps'
+/// own file for it, restarting it when it is already playing. A sound that
+/// cannot load is logged and skipped.
+pub(crate) fn play(sound: Sound, style: SoundStyle) {
+    let player = match style {
+        SoundStyle::System => NSSound::soundNamed(&NSString::from_str(sound.system_name())),
+        SoundStyle::Mattermost => MATTERMOST.with_borrow_mut(|loaded| {
+            if let Some(player) = loaded.get(&sound) {
+                return Some(player.clone());
+            }
+            let data = NSData::with_bytes(sound.mattermost_file());
+            let player = NSSound::initWithData(NSSound::alloc(), &data)?;
+            loaded.insert(sound, player.clone());
+            Some(player)
+        }),
+    };
+    let Some(player) = player else {
+        tracing::warn!(?sound, ?style, "the sound could not be loaded");
         return;
     };
     player.stop();

@@ -21,7 +21,7 @@ use crate::sidebar::ChannelRow;
 const BURN_ON_READ: &str = "burn_on_read";
 
 /// Posts by one person within this many milliseconds share a header.
-const GROUP_MS: i64 = 5 * 60 * 1000;
+pub(crate) const GROUP_MS: i64 = 5 * 60 * 1000;
 
 /// Who is looking, and where.
 pub struct Viewer<'a> {

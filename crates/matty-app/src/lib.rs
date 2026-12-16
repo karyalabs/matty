@@ -553,6 +553,12 @@ pub mod test_support {
             .is_ok_and(|main| main.read(cx).is_unread_for_tests(id, cx))
     }
 
+    /// Whether the main window's channel view counts itself shown: on
+    /// screen, uncovered and focused, as for marking it read (#2006).
+    pub fn channel_in_view(view: &AnyView, cx: &App) -> bool {
+        main(view).read(cx).channel_in_view_for_tests(cx)
+    }
+
     /// Split view's second channel and the bodies of its posts (#222).
     pub fn split(view: &AnyView, cx: &App) -> Option<(String, Vec<String>)> {
         let main = view

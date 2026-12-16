@@ -774,6 +774,11 @@ impl MainWindow {
         self.sidebar.read(cx).is_unread(id)
     }
 
+    /// Whether the channel view counts itself shown to the user (#2006).
+    pub(crate) fn channel_in_view_for_tests(&self, cx: &gpui_kit::App) -> bool {
+        self.channel.read(cx).in_view()
+    }
+
     /// The second pane's channel and the bodies of its posts.
     pub(crate) fn split_for_tests(&self, cx: &gpui_kit::App) -> Option<(String, Vec<String>)> {
         let pane = self.split.pane.as_ref()?.read(cx);
