@@ -2342,9 +2342,11 @@ impl MainWindow {
             ui_font,
             code_font,
             font_error: None,
-            // The preview's fixtures, in screenshots and tests, never reach
-            // the desktop's notifications.
-            notifier: if crate::preview::enabled() {
+            // Signed-out tests also open windows without preview data. A real
+            // notification worker would wake GPUI's test scheduler off-thread.
+            notifier: if crate::preview::enabled()
+                || cx.has_global::<crate::test_support::TestWindow>()
+            {
                 Box::new(matty_notify::backend::Logged)
             } else {
                 matty_notify::backend::platform(clicked_tx)

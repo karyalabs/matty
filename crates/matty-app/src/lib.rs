@@ -500,8 +500,12 @@ fn follow_links(links: async_channel::Receiver<String>, cx: &mut App) {
 pub mod test_support {
     use gpui_kit::{AnyView, App, AppContext as _, Window};
 
+    pub(crate) struct TestWindow;
+    impl gpui_kit::Global for TestWindow {}
+
     /// Themes, fonts, settings (in memory) and key bindings.
     pub fn init(cx: &mut App) {
+        cx.set_global(TestWindow);
         crate::ui::theme::init(cx);
         crate::style::install(
             crate::style::Preset::default(),

@@ -1448,9 +1448,16 @@ mod tests {
                 .filter_map(|element| element.label().map(str::to_owned))
                 .collect()
         });
-        // The button, then three servers, Invite, Team, Add a server and
-        // Manage servers.
-        assert_eq!(labels.len(), 8, "{labels:?}");
+        // The eight server controls precede the app items. macOS puts
+        // the latter in the system menu, and the browser has no Quit.
+        let app = if cfg!(target_os = "macos") {
+            0
+        } else if cfg!(target_family = "wasm") {
+            3
+        } else {
+            4
+        };
+        assert_eq!(labels.len(), 8 + app, "{labels:?}");
         assert!(labels.iter().any(|label| label == "Team"), "{labels:?}");
         for page in ["Manage members", "Team settings\u{2026}", "System Console"] {
             assert!(!labels.iter().any(|label| label == page), "{labels:?}");
