@@ -2946,7 +2946,9 @@ impl Engine {
                         let now = posts::now_ms();
                         for viewed in [&channel_id, &prev_channel_id] {
                             if !viewed.is_empty() {
-                                sidebar::mark_viewed(&tx, viewed, me, now)?;
+                                // The server's own time comes back with
+                                // multiple_channels_viewed.
+                                sidebar::mark_viewed(&tx, viewed, me, now, None)?;
                                 events::touch_channel(&tx, viewed, dirty)?;
                             }
                         }

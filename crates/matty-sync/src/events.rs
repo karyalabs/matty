@@ -212,16 +212,14 @@ pub(crate) fn apply(
         }
         WsEvent::ChannelViewed { channel_id } => {
             if let Some(me) = me {
-                // It names no time: the read is now, and an older
-                // membership landing later must not undo it.
-                sidebar::mark_viewed(conn, &channel_id, me, posts::now_ms())?;
+                sidebar::mark_viewed(conn, &channel_id, me, 0, None)?;
                 touch_channel(conn, &channel_id, dirty)?;
             }
         }
         WsEvent::MultipleChannelsViewed { channel_times } => {
             if let Some(me) = me {
                 for (channel_id, viewed_at) in channel_times {
-                    sidebar::mark_viewed(conn, &channel_id, me, viewed_at)?;
+                    sidebar::mark_viewed(conn, &channel_id, me, viewed_at, Some(viewed_at))?;
                     touch_channel(conn, &channel_id, dirty)?;
                 }
             }

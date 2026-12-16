@@ -729,7 +729,7 @@ fn an_older_membership_keeps_a_newer_read() {
         ..member("town")
     };
     sidebar::upsert_channel_members(conn, std::slice::from_ref(&stale)).unwrap();
-    sidebar::mark_viewed(conn, "town", ME, 100).unwrap();
+    sidebar::mark_viewed(conn, "town", ME, 100, Some(100)).unwrap();
     sidebar::upsert_channel_members(conn, std::slice::from_ref(&stale)).unwrap();
     let read = sidebar::channel_member(conn, "town", ME).unwrap().unwrap();
     assert_eq!(
@@ -753,6 +753,43 @@ fn an_older_membership_keeps_a_newer_read() {
             unread.msg_count
         ),
         (40, 1, 6)
+    );
+}
+
+/// Opening a channel in Matty reads it at the local clock's time. A clock
+/// running ahead must not order that read after a later change the server
+/// made, such as a post marked unread in another client.
+#[test]
+fn a_fast_local_clock_cannot_hide_a_later_mark_unread() {
+    let store = seeded();
+    let conn = store.conn();
+    let known = ChannelMember {
+        last_viewed_at: 50,
+        last_update_at: 50,
+        msg_count: 7,
+        mention_count: 2,
+        ..member("town")
+    };
+    sidebar::upsert_channel_members(conn, std::slice::from_ref(&known)).unwrap();
+    // Read here, by a clock ten seconds fast.
+    sidebar::mark_viewed(conn, "town", ME, 10_100, None).unwrap();
+    // Marked unread elsewhere at server time 200, before the local "now".
+    let marked_unread = ChannelMember {
+        last_viewed_at: 60,
+        last_update_at: 200,
+        msg_count: 9,
+        mention_count: 1,
+        ..member("town")
+    };
+    sidebar::upsert_channel_members(conn, std::slice::from_ref(&marked_unread)).unwrap();
+    let member = sidebar::channel_member(conn, "town", ME).unwrap().unwrap();
+    assert_eq!(
+        (
+            member.last_viewed_at,
+            member.mention_count,
+            member.msg_count
+        ),
+        (60, 1, 9)
     );
 }
 

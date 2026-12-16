@@ -1060,12 +1060,16 @@ pub fn count_post(
 }
 
 /// The user read the channel up to `viewed_at` (`channel_viewed`,
-/// `multiple_channels_viewed`): everything in it counts as seen.
+/// `multiple_channels_viewed`): everything in it counts as seen. `server_at`
+/// is the server's time of the read, when it said; only a server time moves
+/// `last_update_at`, which orders the server's memberships, so a fast local
+/// clock cannot put a read after a later change made elsewhere.
 pub fn mark_viewed(
     conn: &Connection,
     channel_id: &str,
     user_id: &str,
     viewed_at: i64,
+    server_at: Option<i64>,
 ) -> Result<()> {
     conn.prepare_cached(
         "UPDATE channel_members SET
@@ -1073,11 +1077,16 @@ pub fn mark_viewed(
              msg_count_root = (SELECT total_msg_count_root FROM channels WHERE id = ?1),
              mention_count = 0, mention_count_root = 0, urgent_mention_count = 0,
              last_viewed_at = MAX(last_viewed_at, ?3),
-             last_update_at = MAX(last_update_at, ?3)
+             last_update_at = MAX(last_update_at, ?4)
          WHERE channel_id = ?1 AND user_id = ?2
            AND EXISTS (SELECT 1 FROM channels WHERE id = ?1)",
     )?
-    .execute(params![channel_id, user_id, viewed_at])?;
+    .execute(params![
+        channel_id,
+        user_id,
+        viewed_at,
+        server_at.unwrap_or(0)
+    ])?;
     Ok(())
 }
 
