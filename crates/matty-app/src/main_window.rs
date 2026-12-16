@@ -11627,6 +11627,7 @@ impl MainWindow {
                 "team-settings",
                 &self.team_settings.read(cx).handle().clone(),
                 dialog_popup("team-settings.popup", crate::t!("team-settings-title"), cx)
+                    .max_w(UiTheme::read(cx).space(120.))
                     .child(self.team_settings.clone()),
                 window,
                 cx,

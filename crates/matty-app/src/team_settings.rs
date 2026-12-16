@@ -3,9 +3,9 @@
 //! its invite link.
 
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, EventEmitter, Focusable as _, IntoElement,
-    ParentElement as _, Render, SharedString, Styled as _, StyledImage as _, Window, div,
-    prelude::FluentBuilder as _,
+    App, AppContext as _, Context, Entity, EventEmitter, Focusable as _, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, SharedString, Styled as _, StyledImage as _, Window,
+    div, prelude::FluentBuilder as _,
 };
 
 use crate::style::{self, TypeStyleExt as _};
@@ -311,7 +311,11 @@ impl TeamSettingsView {
             .gap(theme.space(3.))
             .child(square)
             .child(
+                // The hint wraps beside the icon rather than running past
+                // the dialog's edge.
                 div()
+                    .flex_1()
+                    .min_w_0()
                     .flex()
                     .flex_col()
                     .gap(theme.space(1.))
@@ -338,6 +342,7 @@ impl TeamSettingsView {
                     )
                     .child(
                         div()
+                            .debug_selector(|| "team-settings-icon-hint".into())
                             .type_style(style::META, theme)
                             .text_color(match self.icon_error {
                                 Some(_) => theme.colors.destructive,
@@ -537,7 +542,46 @@ fn normalize_domains(domains: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::normalize_domains;
+    use super::{TeamSettingsView, normalize_domains};
+    use gpui_kit::{AppContext as _, Entity, ParentElement as _, Styled as _, div, px};
+
+    /// The dialog's content box, at its 480 px width less its padding.
+    const CONTENT: f32 = 448.;
+
+    struct Dialog(Entity<TeamSettingsView>);
+
+    impl gpui_kit::Render for Dialog {
+        fn render(
+            &mut self,
+            _: &mut gpui_kit::Window,
+            _: &mut gpui_kit::Context<Self>,
+        ) -> impl gpui_kit::IntoElement {
+            div().w(px(CONTENT)).child(self.0.clone())
+        }
+    }
+
+    /// The hint under Upload icon wraps beside the icon instead of running
+    /// past the dialog's edge.
+    #[gpui_kit::test]
+    fn the_icon_hint_stays_inside_the_dialog(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| {
+            crate::ui::theme::init(cx);
+            crate::settings::SettingsStore::init(None, cx);
+        });
+        let window =
+            cx.add_window(|window, cx| Dialog(cx.new(|cx| TeamSettingsView::new(window, cx))));
+        let mut cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let hint = cx
+            .debug_bounds("team-settings-icon-hint")
+            .expect("the hint draws");
+        assert!(
+            hint.right() <= px(CONTENT),
+            "the hint ends at {:?}, past the dialog's {CONTENT} px",
+            hint.right()
+        );
+        assert!(hint.size.height > px(20.), "it wraps onto a second line");
+    }
 
     #[test]
     fn domains_are_kept_as_the_server_keeps_them() {
