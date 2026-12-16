@@ -61,8 +61,11 @@ rustix.workspace = true
 # The tray icon for "Keep running when closed" (#634).
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus.workspace = true
-# The computer's idle time under X11, for the automatic Away.
+# The computer's idle time under X11, and from the compositor under Wayland,
+# for the automatic Away. GPUI already builds both Wayland crates.
 x11rb = { version = "0.13", default-features = false, features = ["screensaver"] }
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 raw-window-handle = "0.6"

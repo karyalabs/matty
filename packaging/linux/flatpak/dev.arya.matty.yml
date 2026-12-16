@@ -27,6 +27,10 @@ finish-args:
   - --talk-name=org.kde.StatusNotifierWatcher
   # Saved sign-ins, through the Secret portal or the Secret Service.
   - --talk-name=org.freedesktop.secrets
+  # The idle time for the automatic Away needs no grant under X11 (the X
+  # server) or on Wayland desktops with ext-idle-notify-v1 (KDE Plasma,
+  # wlroots): it comes over the display socket above, and the compositor only
+  # says when there has been no input for a minute and when input is back.
   # Downloads land in the user's Downloads folder.
   - --filesystem=xdg-download
 modules:
