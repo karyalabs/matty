@@ -566,24 +566,34 @@ impl MainWindow {
         self.refresh_drafts(cx);
     }
 
-    /// The drafts in a composer on screen: the channel in the main pane
-    /// and in split view's, the thread in the right pane, and the one
-    /// Threads shows.
-    pub(super) fn shown_drafts(&self, cx: &App) -> HashSet<DraftKey> {
-        let selected = self.sidebar.read(cx).model().selected.clone();
+    /// The drafts in a composer on screen in this frame's layout: the
+    /// channel in each pane drawn (both side by side, only the focused one
+    /// when the split folds), the thread in the right pane, and the one
+    /// Threads shows. `split` says the panes fit side by side.
+    pub(super) fn shown_drafts(&self, split: bool, cx: &App) -> HashSet<DraftKey> {
         let mut shown = HashSet::new();
-        if let Some(key) = self.channel.read(cx).draft_key()
-            && selected.as_ref() == Some(&key.channel_id)
-        {
-            shown.insert(key);
+        // An expanded right pane, Threads, Drafts or sign-in takes the
+        // channels' place.
+        let channels = !self.right_pane_expanded()
+            && !self.threads_open
+            && !self.drafts_open
+            && self.login.is_none();
+        if channels {
+            let second = self.shown_split();
+            let folded = second.is_some() && !split;
+            if !folded || !self.second_focused() {
+                shown.extend(self.channel.read(cx).draft_key());
+            }
+            if let Some(pane) = second
+                && (!folded || self.second_focused())
+            {
+                shown.extend(pane.read(cx).draft_key(cx));
+            }
         }
-        if let Some(pane) = &self.split.pane {
-            shown.extend(pane.read(cx).draft_key(cx));
-        }
-        if self.right_pane_open {
+        if self.right_pane_open && !self.threads_open && !self.drafts_open {
             shown.extend(self.right_pane.read(cx).draft_key());
         }
-        if selected.as_deref() == Some(crate::sidebar::THREADS_ID) {
+        if self.threads_open {
             shown.extend(self.threads.read(cx).detail().read(cx).draft_key());
         }
         shown

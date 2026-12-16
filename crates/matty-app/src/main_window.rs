@@ -11703,12 +11703,6 @@ enum PeekPart {
 impl Render for MainWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::decoded_images::frame_drawn(window, cx);
-        // A channel or thread opened or left: its draft mark follows.
-        let shown = self.shown_drafts(cx);
-        if shown != self.shown_drafts {
-            self.shown_drafts = shown;
-            self.refresh_drafts(cx);
-        }
         let reduce_motion = self.settings.read(cx).get().reduce_motion;
         style::set_reduced_motion(reduce_motion, cx);
         let theme = UiTheme::read(cx).clone();
@@ -11725,6 +11719,13 @@ impl Render for MainWindow {
                 .then_some(prefs.right_pane_width),
             self.shown_split().is_some() && !self.right_pane_expanded(),
         );
+        // A channel or thread opened, left, or folded out of sight: its
+        // draft mark follows what this frame draws.
+        let shown = self.shown_drafts(layout.split, cx);
+        if shown != self.shown_drafts {
+            self.shown_drafts = shown;
+            self.refresh_drafts(cx);
+        }
         let sidebar_width = px(layout.sidebar);
         let settings = self.settings.clone();
         self.sync_drawers(layout, window, cx);
