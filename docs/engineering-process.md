@@ -308,26 +308,17 @@ Arya decided all of these on 2026-11-06: "go with the recommendations".
 ### 7.1 The dependency chain
 
 ```
-karyalabs/zed (GPUI fork) ──▶ gpuicn, matty, gpui-av (through [patch.crates-io])
+zed-industries/gpui ──▶ Matty’s local patch series ──▶ matty
 gpui-icons ──▶ gpuicn ──▶ matty ──▶ homebrew-matty
                   │
                   └──▶ ui.imajha.com (gpuicn's site)
 karyalabs/.github: shared actions used by all of them
 ```
 
-GPUI is the official release from zed-industries/gpui (crates.io `gpui`,
-`gpui_platform` and friends, which GPUI Kit 1.0 builds on). Matty takes the
-crates our patches touch from Karya Labs' fork `karyalabs/zed`, branch
-`gpui/<version>`: upstream's `v<version>` tag plus additive patches, an
-ordinary GPUI workspace with the official names and versions, swapped in
-with `[patch.crates-io]`. A GPUI pin bump therefore also means starting
-`gpui/<new version>` at the new tag and cherry-picking the patches onto it,
-before the consumers move their patch branch. Matty's steps are in `docs/PINS.md`; the plan of record is the
-fork's `karya/README.md` and gpui-av `docs/spec.md` section 4.3.
-
-Today each link is crossed by hand: a gpuicn release needs a hand-made
-Matty pin bump PR, and nothing tells gpuicn that a change will break Matty
-until Matty bumps the pin.
+gpuicn uses upstream GPUI. Matty prepares its own pinned sources as
+described in [PINS.md](PINS.md). The gpuicn consumer check builds Matty
+before publication. See the [release train](release-pipeline.md) for
+the approved publication, pin and release sequence.
 
 ### 7.2 Shared building blocks in `karyalabs/.github`
 

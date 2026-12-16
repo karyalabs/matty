@@ -1,5 +1,6 @@
 [workspace]
 members = ["crates/*", "spikes/*"]
+exclude = ["vendor/gpui"]
 default-members = ["crates/matty"]
 resolver = "3"
 
@@ -84,35 +85,28 @@ matty-app = { path = "crates/matty-app" }
 matty-update = { path = "crates/matty-update" }
 matty-spell = { path = "crates/matty-spell" }
 
-# GPUI comes from Karya Labs' fork (karyalabs/zed branch gpui/<version>): the
-# official GPUI release (zed-industries/gpui tag v<version>) with patches:
-# 10-bit and HDR video surfaces on macOS, redraws scoped to the views a click,
-# tooltip or focus change affects, color emoji from a fallback emoji font on
-# Linux, and a smaller web build (shader source embedded once, browser image
-# formats only). Every GPUI crate comes from the revision, not only the
-# patched ones: inside the fork's workspace they depend on each other by path,
-# so a crate left on crates.io would be a second copy with its own types.
-# A GPUI pin bump also moves this branch; see docs/PINS.md.
+# Run scripts/prepare-gpui.py before Cargo. Keep the whole runtime on one
+# source so sibling path dependencies all share the same Rust types.
 [patch.crates-io]
-gpui = { git = "https://github.com/zed-industries/zed", rev = "9bc643af558d0716ea846b1e7379f825dcdb0187" }
-gpui-macros = { git = "https://github.com/zed-industries/zed", rev = "9bc643af558d0716ea846b1e7379f825dcdb0187" }
-gpui_bench_metrics = { git = "https://github.com/zed-industries/zed", rev = "9bc643af558d0716ea846b1e7379f825dcdb0187" }
-gpui_derive_refineable = { git = "https://github.com/zed-industries/zed", rev = "9bc643af558d0716ea846b1e7379f825dcdb0187" }
-gpui_http_client = { git = "https://github.com/zed-industries/zed", rev = "9bc643af558d0716ea846b1e7379f825dcdb0187" }
-gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "9bc643af558d0716ea846b1e7379f825dcdb0187" }
-gpui_platform_apple = { git = "https://github.com/zed-industries/zed", rev = "9bc643af558d0716ea846b1e7379f825dcdb0187" }
-gpui_platform_ios = { git = "https://github.com/zed-industries/zed", rev = "9bc643af558d0716ea846b1e7379f825dcdb0187" }
-gpui_platform_linux = { git = "https://github.com/zed-industries/zed", rev = "9bc643af558d0716ea846b1e7379f825dcdb0187" }
-gpui_platform_macos = { git = "https://github.com/zed-industries/zed", rev = "9bc643af558d0716ea846b1e7379f825dcdb0187" }
-gpui_platform_web = { git = "https://github.com/zed-industries/zed", rev = "9bc643af558d0716ea846b1e7379f825dcdb0187" }
-gpui_platform_windows = { git = "https://github.com/zed-industries/zed", rev = "9bc643af558d0716ea846b1e7379f825dcdb0187" }
-gpui_refineable = { git = "https://github.com/zed-industries/zed", rev = "9bc643af558d0716ea846b1e7379f825dcdb0187" }
-gpui_renderer_d3d11 = { git = "https://github.com/zed-industries/zed", rev = "9bc643af558d0716ea846b1e7379f825dcdb0187" }
-gpui_renderer_wgpu = { git = "https://github.com/zed-industries/zed", rev = "9bc643af558d0716ea846b1e7379f825dcdb0187" }
-gpui_scheduler = { git = "https://github.com/zed-industries/zed", rev = "9bc643af558d0716ea846b1e7379f825dcdb0187" }
-gpui_shared_string = { git = "https://github.com/zed-industries/zed", rev = "9bc643af558d0716ea846b1e7379f825dcdb0187" }
-gpui_sum_tree = { git = "https://github.com/zed-industries/zed", rev = "9bc643af558d0716ea846b1e7379f825dcdb0187" }
-gpui_util = { git = "https://github.com/zed-industries/zed", rev = "9bc643af558d0716ea846b1e7379f825dcdb0187" }
+gpui = { path = "vendor/gpui/crates/gpui" }
+gpui-macros = { path = "vendor/gpui/crates/gpui_macros" }
+gpui_bench_metrics = { path = "vendor/gpui/crates/bench_metrics" }
+gpui_derive_refineable = { path = "vendor/gpui/crates/refineable/derive_refineable" }
+gpui_http_client = { path = "vendor/gpui/crates/http_client" }
+gpui_platform = { path = "vendor/gpui/crates/gpui_platform" }
+gpui_platform_apple = { path = "vendor/gpui/crates/gpui_platform_apple" }
+gpui_platform_ios = { path = "vendor/gpui/crates/gpui_platform_ios" }
+gpui_platform_linux = { path = "vendor/gpui/crates/gpui_platform_linux" }
+gpui_platform_macos = { path = "vendor/gpui/crates/gpui_platform_macos" }
+gpui_platform_web = { path = "vendor/gpui/crates/gpui_platform_web" }
+gpui_platform_windows = { path = "vendor/gpui/crates/gpui_platform_windows" }
+gpui_refineable = { path = "vendor/gpui/crates/refineable" }
+gpui_renderer_d3d11 = { path = "vendor/gpui/crates/gpui_renderer_d3d11" }
+gpui_renderer_wgpu = { path = "vendor/gpui/crates/gpui_renderer_wgpu" }
+gpui_scheduler = { path = "vendor/gpui/crates/gpui_scheduler" }
+gpui_shared_string = { path = "vendor/gpui/crates/gpui_shared_string" }
+gpui_sum_tree = { path = "vendor/gpui/crates/sum_tree" }
+gpui_util = { path = "vendor/gpui/crates/gpui_util" }
 
 [workspace.lints.rust]
 missing_docs = "warn"

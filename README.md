@@ -243,9 +243,12 @@ message text by default, but look before you attach one.
 ## Building
 
 Matty builds with the Rust toolchain pinned in `rust-toolchain.toml`
-(rustup installs it on first build).
+(rustup installs it on first build). With Git and Python 3 installed, prepare
+GPUI once per checkout and again when the patch series changes. On Windows
+use `python` for Python 3.
 
 ```sh
+python3 scripts/prepare-gpui.py
 cargo run -p matty
 ```
 

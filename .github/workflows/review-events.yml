@@ -165,7 +165,7 @@ jobs:
           for f in files:
               for path in (f['filename'], f.get('previous_filename', '')):
                   if path in ('Cargo.toml', 'Cargo.lock', 'release-pins.toml') or path.startswith(
-                      ('.github/', 'scripts/', 'docs/releases/')):
+                      ('.github/', 'patches/', 'scripts/', 'docs/releases/')):
                       finish('Queue release, pin or automation changes manually.')
 
           if 'QUEUE_REQUEST' not in os.environ:

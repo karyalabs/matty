@@ -14,6 +14,7 @@ cd "$root"
 
 binary="${2:-}"
 if [[ -z "$binary" ]]; then
+	python scripts/prepare-gpui.py
 	cargo build --release --locked --bin matty
 	binary="target/release/matty.exe"
 fi

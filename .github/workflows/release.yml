@@ -272,6 +272,8 @@ jobs:
         run: |
           mkdir -p "$HOME/.rustup-matty/$RUNNER_NAME"
           echo "RUSTUP_HOME=$HOME/.rustup-matty/$RUNNER_NAME" >> "$GITHUB_ENV"
+      - run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} scripts/prepare-gpui.py
+        if: steps.probe.outputs.retry != 'true'
       - uses: karyalabs/.github/actions/rust-toolchain@v1
         if: steps.probe.outputs.retry != 'true'
         with:
@@ -385,6 +387,7 @@ jobs:
           curl -sSfL --retry 5 --retry-all-errors --retry-delay 5 -o "$RUNNER_TEMP/appimage-runtime-x86_64" \
             https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64
           echo "MATTY_APPIMAGE_RUNTIME=$RUNNER_TEMP/appimage-runtime-x86_64" >> "$GITHUB_ENV"
+      - run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} scripts/prepare-gpui.py
       - uses: karyalabs/.github/actions/rust-toolchain@v1
       - name: Build the packages
         env:
@@ -425,6 +428,7 @@ jobs:
         env:
           # Git Bash must pass the literal /target/ exclusion to git clean.
           MSYS2_ARG_CONV_EXCL: /target/
+      - run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} scripts/prepare-gpui.py
       - uses: karyalabs/.github/actions/rust-toolchain@v1
       # Self-hosted runners keep target/ instead.
       - if: runner.environment == 'github-hosted'
@@ -754,6 +758,7 @@ jobs:
           ref: ${{ needs.plan.outputs.sha }}
           clean: ${{ runner.environment != 'self-hosted' }}
       - uses: karyalabs/.github/actions/self-hosted-prep@v1
+      - run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} scripts/prepare-gpui.py
       - uses: karyalabs/.github/actions/rust-toolchain@v1
         with:
           toolchain: nightly-2026-11-28

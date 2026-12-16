@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import subprocess
 import tomllib
 
@@ -64,8 +65,13 @@ contents, count = re.subn(
 if count != 1:
     raise SystemExit("Expected a single release in Matty's AppStream template")
 (out / metadata).write_text(contents)
-module["sources"] = [source, "cargo-sources.json", {"type": "file", "path": metadata}]
+# Path dependencies are absent from flatpak-cargo-generator's archive list.
+series = json.loads(Path("patches/gpui/series.json").read_text())
+gpui = {"type": "git", "url": series["upstream"], "commit": series["commit"], "dest": "vendor/gpui"}
+patches = [f"patches/gpui/{name}" for name in series["patches"]]
+module["sources"] = [source, gpui, "cargo-sources.json", {"type": "file", "path": metadata}]
 module["build-commands"] = [
+    "git apply --directory=vendor/gpui --whitespace=error " + shlex.join(patches),
     "cargo build --frozen --release --bin matty",
     "install -Dm755 target/release/matty /app/bin/matty",
     f"install -Dm644 {linux}/{app}.desktop /app/share/applications/{app}.desktop",
