@@ -263,6 +263,10 @@ pub struct Live {
     asked_thumbnails: std::collections::HashSet<String>,
     /// Image files whose preview and file both failed to load.
     missing_images: std::collections::HashSet<String>,
+    /// Image files' originals, kept for Copy image, and the files Copy
+    /// image waits for (its original is on its way).
+    originals: HashMap<String, Arc<gpui_kit::Image>>,
+    copying: std::collections::HashSet<String>,
     /// Roles' permissions as the server sent them, by role name, and the
     /// names already asked for (#208).
     roles: HashMap<String, Vec<String>>,
@@ -619,6 +623,10 @@ pub struct Update {
     pub deleting: Option<Arc<[String]>>,
     /// A file's full-size image, for the lightbox.
     pub full_image: Option<(SharedString, Arc<gpui_kit::Image>)>,
+    /// The original of a file Copy image asked for, now here to copy; or
+    /// that it couldn't be had.
+    pub copy_image: Option<Arc<gpui_kit::Image>>,
+    pub copy_failed: bool,
     /// A download's progress, where it was saved, or the failure, by file id.
     pub download: Option<(SharedString, matty_sync::DownloadState)>,
     /// A tray file's progress, by the tray's id.
@@ -1302,6 +1310,8 @@ impl Live {
                 thumbnails: HashMap::new(),
                 asked_thumbnails: std::collections::HashSet::new(),
                 missing_images: std::collections::HashSet::new(),
+                originals: HashMap::new(),
+                copying: std::collections::HashSet::new(),
                 roles: HashMap::new(),
                 asked_roles: std::collections::HashSet::new(),
                 team_roles: None,
@@ -1958,6 +1968,34 @@ impl Live {
             }
         }
         here
+    }
+
+    /// Copy image for file `file_id`: its original, the full-resolution
+    /// file, when Matty has it; else sync fetches it, and it comes as
+    /// [`Update::copy_image`] (or [`Update::copy_failed`]).
+    pub fn copy_original(&mut self, file_id: &str) -> Option<Arc<gpui_kit::Image>> {
+        // The kept original is a handle; its bytes wait in the decoded
+        // images' cache, which lets them go when it is full. Then it is
+        // fetched again.
+        if let Some(original) = self.originals.get(file_id)
+            && crate::decoded_images::bytes(original).is_some()
+        {
+            return Some(original.clone());
+        }
+        if self.copying.insert(file_id.to_owned()) {
+            self.sync.send(Command::LoadImage {
+                file_id: file_id.to_owned(),
+                size: ImageSize::Original,
+            });
+        }
+        None
+    }
+
+    /// Copy image can't have `file_id`'s original.
+    fn copy_failed(&mut self, file_id: &str, size: ImageSize, update: &mut Update) {
+        if size == ImageSize::Original && self.copying.remove(file_id) {
+            update.copy_failed = true;
+        }
     }
 
     /// Asks sync for the cards' outside images not yet asked for.
@@ -4451,6 +4489,7 @@ impl Live {
                         len = bytes.len(),
                         "a file's image is in no known format"
                     );
+                    self.copy_failed(file_id, *size, &mut update);
                     if self.missing_images.insert(file_id.clone()) {
                         self.file_image_changed(file_id, &mut update);
                     }
@@ -4486,6 +4525,12 @@ impl Live {
                         }),
                     );
                 }
+                if *size == ImageSize::Original {
+                    self.originals.insert(file_id.clone(), image.clone());
+                    if self.copying.remove(file_id) {
+                        update.copy_image = Some(image.clone());
+                    }
+                }
                 if matches!(size, ImageSize::Preview | ImageSize::Original) {
                     self.full_images.insert(file_id.clone(), image.clone());
                     update.full_image = Some((file_id.as_str().into(), image.clone()));
@@ -4497,7 +4542,8 @@ impl Live {
                 self.missing_images.remove(file_id);
                 self.file_image_changed(file_id, &mut update);
             }
-            ChangeSet::ImageMissing { file_id, .. } => {
+            ChangeSet::ImageMissing { file_id, size } => {
+                self.copy_failed(file_id, *size, &mut update);
                 // A tile that has an image keeps showing it unless that
                 // image would not decode either (see `PostFile::shown_as`).
                 if self.missing_images.insert(file_id.clone()) {
@@ -10516,6 +10562,70 @@ pub(crate) mod tests {
         });
         assert_eq!(live.file_name("f1").as_deref(), Some("notes.pdf"));
         assert_eq!(live.file_name("f2"), None);
+    }
+
+    /// A PNG `width` × `height`, as a file's image arrives from sync.
+    fn png_of(width: u32, height: u32) -> Arc<[u8]> {
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::RgbImage::new(width, height)
+            .write_to(&mut png, image::ImageFormat::Png)
+            .unwrap();
+        Arc::from(png.into_inner())
+    }
+
+    fn decoded_size(image: &Arc<gpui_kit::Image>) -> (u32, u32) {
+        let bytes = crate::decoded_images::bytes(image).unwrap();
+        let picture = image::load_from_memory(&bytes.bytes).unwrap();
+        (picture.width(), picture.height())
+    }
+
+    /// Copy image copies the original, which differs from the preview the
+    /// tile and the viewer show: it waits for it, then keeps it.
+    #[test]
+    fn copy_image_fetches_and_copies_the_original_not_the_preview() {
+        let mut live = live();
+        let image = |size, bytes| ChangeSet::Image {
+            file_id: "f1".into(),
+            size,
+            bytes,
+            content_type: "image/png".into(),
+        };
+        // The preview is here; the original isn't.
+        live.apply(&image(ImageSize::Preview, png_of(8, 5)));
+        assert!(live.copy_original("f1").is_none(), "it's fetched first");
+        // A preview arriving meanwhile isn't copied.
+        let update = live.apply(&image(ImageSize::Preview, png_of(8, 5)));
+        assert!(update.copy_image.is_none());
+        let update = live.apply(&image(ImageSize::Original, png_of(32, 20)));
+        let copied = update.copy_image.expect("the original came to copy");
+        assert_eq!(decoded_size(&copied), (32, 20));
+        // Kept: the next Copy image needs no fetch.
+        let again = live.copy_original("f1").expect("kept");
+        assert_eq!(decoded_size(&again), (32, 20));
+        // Once the cache of encoded pictures lets its bytes go, the kept
+        // handle has nothing to copy: it is fetched again, not copied empty.
+        for n in 0..3 {
+            crate::decoded_images::hold(
+                Arc::new(gpui_kit::Image::from_bytes(
+                    gpui_kit::ImageFormat::Png,
+                    vec![n; crate::decoded_images::ENCODED_BUDGET / 3 + 1],
+                )),
+                std::rc::Rc::new(|| {}),
+            );
+        }
+        let kept = live.originals.get("f1").cloned().unwrap();
+        assert!(crate::decoded_images::bytes(&kept).is_none(), "evicted");
+        assert!(live.copy_original("f1").is_none(), "fetched again");
+        let update = live.apply(&image(ImageSize::Original, png_of(32, 20)));
+        let copied = update.copy_image.expect("the original came again to copy");
+        assert_eq!(decoded_size(&copied), (32, 20));
+        // An original that can't be had says so.
+        assert!(live.copy_original("f2").is_none());
+        let update = live.apply(&ChangeSet::ImageMissing {
+            file_id: "f2".into(),
+            size: ImageSize::Original,
+        });
+        assert!(update.copy_failed);
     }
 
     #[test]

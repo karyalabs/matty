@@ -912,6 +912,14 @@ pub enum RightPaneEvent {
     OpenFile(SharedString),
     /// The user asked for a file's public link, to copy.
     CopyPublicLink(SharedString),
+    /// Copy image for a file, as `ChannelEvent::CopyImage`.
+    CopyImage {
+        file: SharedString,
+        preview: Option<std::sync::Arc<gpui_kit::Image>>,
+    },
+    /// Copy image for a picture already here whole, as
+    /// `ChannelEvent::CopyLoadedImage`.
+    CopyLoadedImage(std::sync::Arc<gpui_kit::Image>),
     /// The lightbox opened on these image files; the window hands their
     /// full size back through `set_full_image`.
     ViewImages(Vec<SharedString>),
@@ -1608,30 +1616,27 @@ impl RightPaneView {
         })
     }
 
-    /// A right-click on the lightbox's image `index`: Copy image with the
-    /// copy the thread shows, then what the file or link offers.
+    /// The thread's posts, whose images the lightbox shows.
+    fn lightbox_posts(&self) -> Vec<&Post> {
+        match &self.content {
+            Some(RightPaneContent::Thread(thread)) => std::iter::once(&thread.root)
+                .chain(thread.replies.iter())
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// A right-click on the lightbox's image `index`: Copy image (a file's
+    /// original, fetched if need be), then what the file or link offers.
     fn lightbox_menu(
         &self,
         view: &gpui_kit::WeakEntity<Self>,
         index: usize,
         cx: &App,
     ) -> Vec<crate::ui::menu::MenuItem> {
-        let posts: Vec<&Post> = match &self.content {
-            Some(RightPaneContent::Thread(thread)) => std::iter::once(&thread.root)
-                .chain(thread.replies.iter())
-                .collect(),
-            _ => Vec::new(),
-        };
+        let posts = self.lightbox_posts();
         let menu = match self.lightbox_items.get(index) {
             Some(LightboxItem::File(file)) => {
-                let image = posts
-                    .iter()
-                    .flat_map(|post| post.files.iter())
-                    .find(|shown| shown.id == *file)
-                    .and_then(|shown| match &shown.preview {
-                        Some(crate::attachments::UploadSource::Image(image)) => Some(image.clone()),
-                        _ => None,
-                    });
                 let action = |run: fn(&mut Self, SharedString, &mut Context<Self>)| {
                     let (view, file) = (view.clone(), file.clone());
                     Rc::new(move |cx: &mut App| {
@@ -1639,7 +1644,7 @@ impl RightPaneView {
                     }) as crate::post_row::MenuAction
                 };
                 crate::post_row::LightboxMenu {
-                    image,
+                    copy: Some(action(Self::copy_post_image)),
                     download: Some(action(Self::open_post_file)),
                     public_link: crate::priority::Features::read(cx)
                         .public_links
@@ -1648,14 +1653,25 @@ impl RightPaneView {
                 }
             }
             Some(LightboxItem::Link(url)) => crate::post_row::LightboxMenu {
-                image: posts.iter().flat_map(|post| post.embeds.iter()).find_map(
-                    |embed| match embed {
+                copy: posts
+                    .iter()
+                    .flat_map(|post| post.embeds.iter())
+                    .find_map(|embed| match embed {
                         crate::embeds::Embed::Image(image) if image.url == *url => {
                             image.loaded.clone()
                         }
                         _ => None,
-                    },
-                ),
+                    })
+                    .map(|image| {
+                        let view = view.clone();
+                        Rc::new(move |cx: &mut App| {
+                            let image = image.clone();
+                            view.update(cx, |_, cx| {
+                                cx.emit(RightPaneEvent::CopyLoadedImage(image))
+                            })
+                            .ok();
+                        }) as crate::post_row::MenuAction
+                    }),
                 download: None,
                 public_link: None,
                 address: Some(url.clone()),
@@ -1819,6 +1835,19 @@ impl PostHost for RightPaneView {
 
     fn copy_post_file_link(&mut self, file: SharedString, cx: &mut Context<Self>) {
         cx.emit(RightPaneEvent::CopyPublicLink(file));
+    }
+
+    fn copy_post_image(&mut self, file: SharedString, cx: &mut Context<Self>) {
+        let preview = self.lightbox_posts().into_iter().find_map(|post| {
+            post.files
+                .iter()
+                .find(|shown| shown.id == file)
+                .and_then(|shown| match &shown.preview {
+                    Some(crate::attachments::UploadSource::Image(image)) => Some(image.clone()),
+                    _ => None,
+                })
+        });
+        cx.emit(RightPaneEvent::CopyImage { file, preview });
     }
 
     fn open_file_menu(

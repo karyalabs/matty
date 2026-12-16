@@ -1891,6 +1891,10 @@ impl MainWindow {
                     ChannelEvent::OpenFile(id) => this.download_file(id, cx),
                     ChannelEvent::SaveFile(id) => this.save_file(id, cx),
                     ChannelEvent::CopyPublicLink(id) => this.copy_public_link(id, cx),
+                    ChannelEvent::CopyImage { file, preview } => {
+                        this.copy_file_image(file, preview.clone(), cx)
+                    }
+                    ChannelEvent::CopyLoadedImage(image) => this.copy_image(image, cx),
                     ChannelEvent::ViewImages(ids) => {
                         let here = this
                             .live
@@ -4749,6 +4753,36 @@ impl MainWindow {
         });
     }
 
+    /// Copy image for a file: its original, at full resolution, now when
+    /// Matty has it, else once sync has fetched it (`Update::copy_image`).
+    /// The preview data has no server, so its picture is the file.
+    fn copy_file_image(
+        &mut self,
+        file_id: &SharedString,
+        preview: Option<std::sync::Arc<gpui_kit::Image>>,
+        cx: &mut Context<Self>,
+    ) {
+        let image = match &mut self.live {
+            Some(live) => live.copy_original(file_id),
+            None => preview,
+        };
+        if let Some(image) = image {
+            self.copy_image(&image, cx);
+        }
+    }
+
+    /// Puts `image` on the clipboard, or says it couldn't.
+    fn copy_image(&self, image: &std::sync::Arc<gpui_kit::Image>, cx: &mut Context<Self>) {
+        let toasts = self.toasts.downgrade();
+        crate::post_row::copy_image(
+            image,
+            move |cx| {
+                toasts.update(cx, copy_image_failed).ok();
+            },
+            cx,
+        );
+    }
+
     /// Asks the server for a file's public link; it's copied when it comes.
     fn copy_public_link(&mut self, file_id: &SharedString, cx: &mut Context<Self>) {
         if self.refused_offline("get a public link", cx) {
@@ -5416,6 +5450,12 @@ impl MainWindow {
         }
         if let Some((file_id, state)) = update.download {
             self.on_download(file_id, state, cx);
+        }
+        if let Some(image) = update.copy_image {
+            self.copy_image(&image, cx);
+        }
+        if update.copy_failed {
+            self.toasts.update(cx, copy_image_failed);
         }
         if let Some((id, status)) = update.upload {
             self.set_upload_status(&id, status, window, cx);
@@ -7664,6 +7704,10 @@ impl MainWindow {
             RightPaneEvent::Leave(channel) => self.leave_channel(channel.clone(), window, cx),
             RightPaneEvent::OpenFile(id) => self.download_file(id, cx),
             RightPaneEvent::CopyPublicLink(id) => self.copy_public_link(id, cx),
+            RightPaneEvent::CopyImage { file, preview } => {
+                self.copy_file_image(file, preview.clone(), cx)
+            }
+            RightPaneEvent::CopyLoadedImage(image) => self.copy_image(image, cx),
             RightPaneEvent::ViewImages(ids) => {
                 let here = self
                     .live
@@ -13099,6 +13143,18 @@ mod banner_tests {
     }
 }
 
+/// The toast for a Copy image that had nothing to copy. Pop-outs show it
+/// in their own stack.
+pub(crate) fn copy_image_failed(
+    toasts: &mut crate::ui::toast::ToastState,
+    cx: &mut Context<crate::ui::toast::ToastState>,
+) {
+    toasts.push(
+        "copy-image",
+        Notice::new(crate::t!("chan-copy-image-failed")).timeout(std::time::Duration::from_secs(4)),
+        cx,
+    );
+}
 #[cfg(test)]
 mod tests {
     /// matty#2005: the shown server's session expires while Add server's

@@ -194,6 +194,8 @@ chan-old-draft-discard = Discard
 chan-search-day = Search messages from this day
 chan-copy-id = Copy message ID
 chan-copy-image = Copy image
+# When the full-size image to copy couldn't be fetched.
+chan-copy-image-failed = Couldn't copy the image
 # A linked image's right-click menu in the image viewer.
 chan-copy-image-address = Copy image address
 chan-copy-public-link = Copy public link

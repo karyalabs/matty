@@ -99,6 +99,9 @@ pub(crate) trait PostHost: Sized + 'static {
     fn open_post_file(&mut self, file: SharedString, cx: &mut Context<Self>);
     /// Copies a public link to one of a post's files.
     fn copy_post_file_link(&mut self, file: SharedString, cx: &mut Context<Self>);
+    /// Copies one of a post's images at full resolution (`copy_image`
+    /// once the original is here).
+    fn copy_post_image(&mut self, file: SharedString, cx: &mut Context<Self>);
     /// Opens the right-click menu of post `id` for its `file`:
     /// [`file_items`] first, then the post's own menu.
     fn open_file_menu(
@@ -1374,21 +1377,27 @@ pub(crate) fn file_items<H: PostHost>(
             }),
         );
     }
-    let image = files
+    let is_image = files
         .iter()
         .find(|shown| shown.id == *file)
-        .and_then(|shown| match &shown.preview {
-            Some(crate::attachments::UploadSource::Image(image)) => Some(image.clone()),
-            _ => None,
+        .is_some_and(|shown| {
+            matches!(
+                shown.preview,
+                Some(crate::attachments::UploadSource::Image(_))
+            )
         });
-    if let Some(image) = image {
+    if is_image {
+        let (view, file) = (view.clone(), file.clone());
         items.push(
             MenuItem::new(
                 gpui_kit::ElementId::Name(format!("{}.file.copy-image", H::PREFIX).into()),
                 t!("chan-copy-image"),
             )
             .icon(LucideIcon::Image)
-            .on_click(move |_, _, cx| copy_image(&image, cx)),
+            .on_click(move |_, _, cx| {
+                let file = file.clone();
+                with(&view, cx, |this, cx| this.copy_post_image(file, cx))
+            }),
         );
     }
     if crate::priority::Features::read(cx).public_links {
@@ -1412,11 +1421,18 @@ pub(crate) fn file_items<H: PostHost>(
 /// Puts `image` on the clipboard as a PNG, which every platform's
 /// clipboard and every app that pastes takes; another format is
 /// converted first, off the main thread (a GIF gives its first frame).
-pub(crate) fn copy_image(image: &std::sync::Arc<gpui_kit::Image>, cx: &mut App) {
+/// `failed` runs when there is nothing to copy, such as an SVG, which
+/// does not convert, so the window can say so.
+pub(crate) fn copy_image(
+    image: &std::sync::Arc<gpui_kit::Image>,
+    failed: impl FnOnce(&mut App) + 'static,
+    cx: &mut App,
+) {
     // A shown picture is a handle without bytes (they wait in
     // decoded_images); the handle itself pastes as a 0 B file.
     let Some(image) = crate::decoded_images::bytes(image) else {
         tracing::warn!("copy image: its bytes have left the store");
+        failed(cx);
         return;
     };
     if image.format == gpui_kit::ImageFormat::Png {
@@ -1431,7 +1447,10 @@ pub(crate) fn copy_image(image: &std::sync::Arc<gpui_kit::Image>, cx: &mut App) 
             let png = gpui_kit::Image::from_bytes(gpui_kit::ImageFormat::Png, bytes);
             cx.write_to_clipboard(gpui_kit::ClipboardItem::new_image(&png))
         }),
-        None => tracing::warn!("copy image: it could not be read"),
+        None => {
+            tracing::warn!("copy image: it could not be read");
+            cx.update(failed);
+        }
     })
     .detach();
 }
@@ -1449,10 +1468,9 @@ pub(crate) type MenuAction = Rc<dyn Fn(&mut App)>;
 
 /// What a right-click on a lightbox image offers, as its toolbar and the
 /// file's own menu do: Copy image, then saving it, its public link, and
-/// for a linked image its address and the page in the browser. `image`
-/// is the best copy Matty has of the picture.
+/// for a linked image its address and the page in the browser.
 pub(crate) struct LightboxMenu {
-    pub image: Option<std::sync::Arc<gpui_kit::Image>>,
+    pub copy: Option<MenuAction>,
     pub download: Option<MenuAction>,
     pub public_link: Option<MenuAction>,
     pub address: Option<SharedString>,
@@ -1462,11 +1480,11 @@ impl LightboxMenu {
     pub(crate) fn items(self, prefix: &str) -> Vec<MenuItem> {
         let id = |part: &str| gpui_kit::ElementId::Name(format!("{prefix}.lightbox.{part}").into());
         let mut items = Vec::new();
-        if let Some(image) = self.image {
+        if let Some(copy) = self.copy {
             items.push(
                 MenuItem::new(id("copy-image"), t!("chan-copy-image"))
                     .icon(LucideIcon::Image)
-                    .on_click(move |_, _, cx| copy_image(&image, cx)),
+                    .on_click(move |_, _, cx| copy(cx)),
             );
         }
         if let Some(address) = self.address.clone() {
@@ -1587,8 +1605,11 @@ mod tests {
             gpui_kit::ImageFormat::Jpeg,
             jpeg.into_inner(),
         ));
-        cx.update(|cx| super::copy_image(&picture, cx));
+        let failed = std::rc::Rc::new(std::cell::Cell::new(false));
+        let noted = failed.clone();
+        cx.update(|cx| super::copy_image(&picture, move |_| noted.set(true), cx));
         cx.run_until_parked();
+        assert!(!failed.get());
         let copied = cx.read_from_clipboard().expect("something was copied");
         let Some(gpui_kit::ClipboardEntry::Image(png)) = copied.entries().first() else {
             panic!("not an image: {copied:?}");
@@ -1596,5 +1617,21 @@ mod tests {
         assert_eq!(png.format, gpui_kit::ImageFormat::Png);
         let decoded = image::load_from_memory(&png.bytes).unwrap();
         assert_eq!((decoded.width(), decoded.height()), (4, 3));
+    }
+
+    /// A picture that won't convert to a PNG, such as an SVG original,
+    /// copies nothing and says so.
+    #[gpui_kit::test]
+    fn a_picture_that_wont_convert_reports_the_failure(cx: &mut gpui_kit::TestAppContext) {
+        let svg = std::sync::Arc::new(gpui_kit::Image::from_bytes(
+            gpui_kit::ImageFormat::Svg,
+            br#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"/>"#.to_vec(),
+        ));
+        let failed = std::rc::Rc::new(std::cell::Cell::new(false));
+        let noted = failed.clone();
+        cx.update(|cx| super::copy_image(&svg, move |_| noted.set(true), cx));
+        cx.run_until_parked();
+        assert!(failed.get(), "the failure is reported");
+        assert!(cx.read_from_clipboard().is_none(), "nothing was copied");
     }
 }
