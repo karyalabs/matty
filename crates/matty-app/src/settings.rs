@@ -982,6 +982,8 @@ pub struct Settings {
     /// Channels that stay unread when opened, until marked read, by
     /// channel id (#1852).
     pub keep_unread: Vec<String>,
+    /// Channels whose header changes notify, by channel id (#2032).
+    pub header_watch: Vec<String>,
     /// Teams muted for the user, by id (#1855): no unread mark, and only
     /// mentions notify.
     pub muted_teams: Vec<String>,
@@ -1196,6 +1198,7 @@ impl Default for Settings {
             guard_outside: false,
             unguarded_channels: Vec::new(),
             keep_unread: Vec::new(),
+            header_watch: Vec::new(),
             muted_teams: Vec::new(),
             notify_only: None,
             keywords_ignored: Vec::new(),
@@ -1374,6 +1377,19 @@ impl Settings {
         self.keep_unread.retain(|id| id != channel_id);
         if keep {
             self.keep_unread.push(channel_id.to_owned());
+        }
+    }
+
+    /// Whether a header change in `channel_id` notifies (#2032).
+    pub fn watches_header(&self, channel_id: &str) -> bool {
+        self.header_watch.iter().any(|id| id == channel_id)
+    }
+
+    /// Notifies about header changes in `channel_id`, or stops (#2032).
+    pub fn set_header_watch(&mut self, channel_id: &str, watch: bool) {
+        self.header_watch.retain(|id| id != channel_id);
+        if watch {
+            self.header_watch.push(channel_id.to_owned());
         }
     }
 

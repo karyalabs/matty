@@ -657,6 +657,8 @@ pub struct Arrival {
     pub out_of_office: bool,
     /// The channel's team; empty for direct and group messages.
     pub team_id: String,
+    /// Someone changed the channel's header (#2032).
+    pub header_change: bool,
 }
 
 impl Arrival {
@@ -711,7 +713,28 @@ impl Arrival {
                 .is_some_and(|priority| priority.is_urgent() && priority.persistent_notifications),
             out_of_office: false,
             team_id: arrived.team_id.clone(),
+            header_change: post.kind == "system_header_change",
         }
+    }
+
+    /// The arrival as if its channel notified for everything: for a VIP
+    /// (#1496), and, past a muted channel, for a waited-on message
+    /// (#1768) or a watched header change (#2032), which is a system
+    /// note that otherwise never notifies.
+    pub(crate) fn raised(&self, unmute: bool, header: bool) -> Self {
+        let mut raised = self.clone();
+        raised.user.desktop = matty_notify::Level::All;
+        raised.user.desktop_threads = matty_notify::Level::All;
+        raised.channel.desktop = Some(matty_notify::Level::All);
+        raised.channel.desktop_threads = Some(matty_notify::Level::All);
+        raised.event.followed_thread = true;
+        if unmute {
+            raised.channel.muted = false;
+        }
+        if header {
+            raised.event.system = false;
+        }
+        raised
     }
 
     /// The notification to show, if any, given what the window shows.
@@ -8639,6 +8662,41 @@ pub(crate) mod tests {
             ..ChannelStats::default()
         })));
         assert_eq!(update.details, None);
+    }
+
+    #[test]
+    fn a_watched_header_change_notifies_even_in_a_muted_channel() {
+        let arrived = matty_sync::Arrived {
+            post: matty_api::models::Post {
+                id: "p1".into(),
+                channel_id: "c1".into(),
+                user_id: "bob".into(),
+                kind: "system_header_change".into(),
+                message: "@bob updated the channel header to: On call: Ada".into(),
+                ..Default::default()
+            },
+            channel_type: "O".into(),
+            channel_display_name: "Ops".into(),
+            sender_name: "@bob".into(),
+            team_display_name: String::new(),
+            team_id: String::new(),
+            mentioned: false,
+            followed: false,
+            channel_props: Default::default(),
+            collapsed_threads: false,
+        };
+        let user = matty_notify::UserPrefs::from_props("me", "", &HashMap::new());
+        let mut arrival = Arrival::new(&arrived, "me", &user);
+        arrival.channel.muted = true;
+        assert!(arrival.header_change);
+        let app = matty_notify::AppState {
+            show_preview: true,
+            ..Default::default()
+        };
+        assert!(arrival.decide(app.clone()).is_none());
+        assert!(arrival.raised(true, false).decide(app.clone()).is_none());
+        let shown = arrival.raised(true, true).decide(app);
+        assert!(shown.is_some_and(|shown| shown.body.contains("On call: Ada")));
     }
 
     #[test]

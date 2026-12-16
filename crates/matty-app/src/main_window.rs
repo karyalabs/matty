@@ -9615,21 +9615,18 @@ impl MainWindow {
                     .update(cx, |channel, cx| channel.rebuild_header_menu(cx));
             }
         }
+        // A header change in a channel the user watches (#2032) notifies
+        // like a waited-on message, though it's a system note.
+        let header = arrival.header_change
+            && arrival.event.author_id != arrival.me
+            && crate::channel::watches_header(&arrival.event.channel_id, cx);
+        let next = next || header;
         // Every message from a VIP notifies, unless the channel is muted
         // (#1496).
         let vip_arrival;
         let vip = crate::vip::is_vip(&arrival.event.author_id, cx);
         let arrival = if vip || next {
-            let mut raised = arrival.clone();
-            raised.user.desktop = matty_notify::Level::All;
-            raised.user.desktop_threads = matty_notify::Level::All;
-            raised.channel.desktop = Some(matty_notify::Level::All);
-            raised.channel.desktop_threads = Some(matty_notify::Level::All);
-            raised.event.followed_thread = true;
-            if next {
-                raised.channel.muted = false;
-            }
-            vip_arrival = raised;
+            vip_arrival = arrival.raised(next, header);
             &vip_arrival
         } else {
             arrival
@@ -9650,6 +9647,9 @@ impl MainWindow {
         // raise is the reason.
         let post_id = arrival.event.post_id.clone();
         let reason = match arrival.why(app.clone()) {
+            matty_notify::Why::AllActivity | matty_notify::Why::FollowedThread if header => {
+                crate::why_notified::Reason::HeaderChange
+            }
             matty_notify::Why::AllActivity | matty_notify::Why::FollowedThread if next => {
                 crate::why_notified::Reason::NextMessage
             }

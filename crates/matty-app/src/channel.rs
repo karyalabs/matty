@@ -2114,6 +2114,11 @@ pub(crate) fn notifies_alone(channel: &str, cx: &App) -> bool {
         .is_some_and(|store| store.read(cx).get().notify_only_from(now_ms()) == Some(channel))
 }
 
+/// Whether a header change in `channel` notifies (#2032).
+pub(crate) fn watches_header(channel: &str, cx: &App) -> bool {
+    SettingsStore::try_global(cx).is_some_and(|store| store.read(cx).get().watches_header(channel))
+}
+
 pub(crate) fn watching_next(channel: &str, cx: &App) -> bool {
     cx.try_global::<NextMessage>()
         .is_some_and(|next| next.0.iter().any(|id| id.as_ref() == channel))
@@ -6901,6 +6906,31 @@ impl ChannelView {
         }));
     }
 
+    fn watches_header(&self, cx: &App) -> bool {
+        self.model
+            .as_ref()
+            .is_some_and(|model| watches_header(&model.id, cx))
+    }
+
+    /// "Tell me when the header changes" (#2032): a header change by
+    /// someone else notifies, whatever the channel's settings. On this
+    /// computer.
+    fn toggle_header_watch(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.model.as_ref().map(|model| model.id.to_string()) else {
+            return;
+        };
+        let watch = !self.watches_header(cx);
+        SettingsStore::global(cx).update(cx, |store, cx| {
+            store.update(cx, |settings| settings.set_header_watch(&id, watch))
+        });
+        self.rebuild_header_menu(cx);
+        cx.emit(ChannelEvent::Notice(if watch {
+            t!("chan-header-watch-on")
+        } else {
+            t!("chan-header-watch-off")
+        }));
+    }
+
     /// Whether this channel stays unread when opened (#1852).
     fn keeps_unread(&self, cx: &App) -> bool {
         self.model.as_ref().is_some_and(|model| {
@@ -9254,6 +9284,15 @@ impl ChannelView {
                     t!("chan-menu-next-message")
                 },
                 on_view(Self::toggle_next_message),
+            ),
+            listed(
+                "channel.menu.header-watch",
+                if self.watches_header(cx) {
+                    t!("chan-menu-header-watch-off")
+                } else {
+                    t!("chan-menu-header-watch")
+                },
+                on_view(Self::toggle_header_watch),
             ),
             listed(
                 "channel.menu.notify-only",

@@ -24,6 +24,8 @@ pub enum Reason {
     Vip,
     /// The user waited on the channel's next message (#1768).
     NextMessage,
+    /// The user asked to hear when the channel's header changes (#2032).
+    HeaderChange,
     /// The user muted the team for themself (#1855).
     MutedTeam,
     /// The user muted the thread (#1720).
@@ -43,7 +45,7 @@ impl Reason {
     pub fn notified(self) -> bool {
         match self {
             Reason::Rules(why) => why.notifies(),
-            Reason::Vip | Reason::NextMessage => true,
+            Reason::Vip | Reason::NextMessage | Reason::HeaderChange => true,
             _ => false,
         }
     }
@@ -80,6 +82,7 @@ impl Reason {
             Reason::Hidden => t!("why-hidden"),
             Reason::Vip => t!("why-vip"),
             Reason::NextMessage => t!("why-next-message"),
+            Reason::HeaderChange => t!("why-header-change"),
             Reason::MutedTeam => t!("why-muted-team"),
             Reason::MutedThread => t!("why-muted-thread"),
             Reason::QuietPerson => t!("why-quiet-person"),
@@ -128,6 +131,7 @@ mod tests {
     fn overrides_say_whether_they_notified() {
         assert!(Reason::Vip.notified());
         assert!(Reason::NextMessage.notified());
+        assert!(Reason::HeaderChange.notified());
         assert!(Reason::Rules(Why::Mentioned).notified());
         assert!(!Reason::Rules(Why::Muted).notified());
         assert!(!Reason::Spaced.notified());
