@@ -11,7 +11,7 @@ silently**: a pin change is its own pull request that updates this table.
 | gpuicn | `=0.15.1` (tag `v0.15.1`), crate mode, `syntect` on native | crates.io `gpuicn` | 2026-12-16, Codex for Arya |
 | GPUI Kit | `gpui-kit =1.0.0` (`9c586e3`), features `gpui-pre` (Kit's name for "use GPUI"; it pulls the official crates), `x11` and `component` | gpuicn `release-pins.toml` `[gpui_kit]` | 2026-12-16, Claude for Arya |
 | GPUI runtime | `gpui_platform =0.3.0` (official GPUI, zed-industries/gpui tag `v0.3.0`, `531fd5d`) | gpuicn `release-pins.toml` `[gpui]` | 2026-12-16, Claude for Arya |
-| GPUI fork | every GPUI crate (the patches touch `gpui`, `gpui_platform_apple`, `gpui_platform_macos` and `gpui_renderer_wgpu`) from `karyalabs/zed` branch `gpui/0.3.0` (`9bc643a`, upstream `v0.3.0` plus our patches), through `[patch.crates-io]` in `Cargo.toml` | `karyalabs/zed` `karya/README.md` on that branch; gpui-av `docs/spec.md` 4.3 | 2026-12-16, Claude for Arya |
+| GPUI fork | every GPUI crate (the patches touch `gpui`, `gpui_platform_apple`, `gpui_platform_macos` and `gpui_renderer_wgpu`) from the Zed fork network at `9bc643af558d0716ea846b1e7379f825dcdb0187` (`9bc643a`, upstream `v0.3.0` plus our patches), through `[patch.crates-io]` in `Cargo.toml` | [karya/README.md](https://github.com/zed-industries/zed/blob/9bc643af558d0716ea846b1e7379f825dcdb0187/karya/README.md); gpui-av `docs/spec.md` 4.3 | 2026-12-16, Claude for Arya |
 | gpui-icons | `=0.11.0` (Lucide 1.89.0) | gpuicn `release-pins.toml` `[gpui_icons]` | 2026-12-16, Claude for Arya |
 | IBM Plex Sans and Mono fonts | Google Fonts static instances (Plex Sans v23, Plex Mono v20; Mono Medium given the typographic family name "IBM Plex Mono" so it joins its family), `crates/matty-app/assets/fonts` | Google Fonts API, OFL | 2026-11-07, Claude for Arya |
 | Web toolchain | `nightly-2026-11-28` with `rust-src` (atomics, `-Z build-std`), wasm-bindgen CLI = Cargo.lock's `wasm-bindgen`, binaryen 132 | gpuicn `release-pins.toml` `[wasm]`; `scripts/web` | 2026-12-09, Claude for Arya |
@@ -32,8 +32,9 @@ types.
 ## Karya Labs' GPUI fork
 
 GPUI is the official release from zed-industries/gpui; Matty takes the crates
-our patches touch from Karya Labs' fork, `karyalabs/zed`, branch
-`gpui/<version>`. That branch is upstream's `v<version>` tag plus our patches,
+our patches touch from the exact Karya commit in the Zed fork network.
+The former `karyalabs/zed` remote stopped resolving. Keep the full revision
+until it has a durable mirror. The commit is upstream's `v<version>` tag plus our patches,
 an ordinary GPUI workspace with the official crate names and versions, so
 `[patch.crates-io]` in the root `Cargo.toml` swaps every GPUI crate in
 straight from git. All of them, not only the patched ones: inside the fork's
@@ -56,10 +57,10 @@ also offered upstream and dropped once it lands there.
    and the CI toolchain together, then this table with the date and who
    checked.
 3. When the GPUI version moves, move the fork with it before this PR: on
-   `karyalabs/zed`, start `gpui/<new version>` at zed-industries/gpui's
+   the maintained GPUI fork, start `gpui/<new version>` at zed-industries/gpui's
    `v<new version>` tag, cherry-pick the fork's patches onto it, run
    `cargo test -p gpui --features test-support --lib` there, push, then point
-   the `[patch.crates-io]` entries at that branch and update the fork row
+   the `[patch.crates-io]` entries at its verified SHA and update the fork row
    above. The release profiles name the same crates; rename them too if
    upstream renames a crate. A patch that no longer applies blocks the bump; never drop
    it silently.

@@ -89,30 +89,30 @@ matty-spell = { path = "crates/matty-spell" }
 # 10-bit and HDR video surfaces on macOS, redraws scoped to the views a click,
 # tooltip or focus change affects, color emoji from a fallback emoji font on
 # Linux, and a smaller web build (shader source embedded once, browser image
-# formats only). Every GPUI crate comes from the branch, not only the
+# formats only). Every GPUI crate comes from the revision, not only the
 # patched ones: inside the fork's workspace they depend on each other by path,
 # so a crate left on crates.io would be a second copy with its own types.
 # A GPUI pin bump also moves this branch; see docs/PINS.md.
 [patch.crates-io]
-gpui = { git = "https://github.com/karyalabs/zed", branch = "gpui/0.3.0" }
-gpui-macros = { git = "https://github.com/karyalabs/zed", branch = "gpui/0.3.0" }
-gpui_bench_metrics = { git = "https://github.com/karyalabs/zed", branch = "gpui/0.3.0" }
-gpui_derive_refineable = { git = "https://github.com/karyalabs/zed", branch = "gpui/0.3.0" }
-gpui_http_client = { git = "https://github.com/karyalabs/zed", branch = "gpui/0.3.0" }
-gpui_platform = { git = "https://github.com/karyalabs/zed", branch = "gpui/0.3.0" }
-gpui_platform_apple = { git = "https://github.com/karyalabs/zed", branch = "gpui/0.3.0" }
-gpui_platform_ios = { git = "https://github.com/karyalabs/zed", branch = "gpui/0.3.0" }
-gpui_platform_linux = { git = "https://github.com/karyalabs/zed", branch = "gpui/0.3.0" }
-gpui_platform_macos = { git = "https://github.com/karyalabs/zed", branch = "gpui/0.3.0" }
-gpui_platform_web = { git = "https://github.com/karyalabs/zed", branch = "gpui/0.3.0" }
-gpui_platform_windows = { git = "https://github.com/karyalabs/zed", branch = "gpui/0.3.0" }
-gpui_refineable = { git = "https://github.com/karyalabs/zed", branch = "gpui/0.3.0" }
-gpui_renderer_d3d11 = { git = "https://github.com/karyalabs/zed", branch = "gpui/0.3.0" }
-gpui_renderer_wgpu = { git = "https://github.com/karyalabs/zed", branch = "gpui/0.3.0" }
-gpui_scheduler = { git = "https://github.com/karyalabs/zed", branch = "gpui/0.3.0" }
-gpui_shared_string = { git = "https://github.com/karyalabs/zed", branch = "gpui/0.3.0" }
-gpui_sum_tree = { git = "https://github.com/karyalabs/zed", branch = "gpui/0.3.0" }
-gpui_util = { git = "https://github.com/karyalabs/zed", branch = "gpui/0.3.0" }
+gpui = { git = "https://github.com/zed-industries/zed", rev = "9bc643af558d0716ea846b1e7379f825dcdb0187" }
+gpui-macros = { git = "https://github.com/zed-industries/zed", rev = "9bc643af558d0716ea846b1e7379f825dcdb0187" }
+gpui_bench_metrics = { git = "https://github.com/zed-industries/zed", rev = "9bc643af558d0716ea846b1e7379f825dcdb0187" }
+gpui_derive_refineable = { git = "https://github.com/zed-industries/zed", rev = "9bc643af558d0716ea846b1e7379f825dcdb0187" }
+gpui_http_client = { git = "https://github.com/zed-industries/zed", rev = "9bc643af558d0716ea846b1e7379f825dcdb0187" }
+gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "9bc643af558d0716ea846b1e7379f825dcdb0187" }
+gpui_platform_apple = { git = "https://github.com/zed-industries/zed", rev = "9bc643af558d0716ea846b1e7379f825dcdb0187" }
+gpui_platform_ios = { git = "https://github.com/zed-industries/zed", rev = "9bc643af558d0716ea846b1e7379f825dcdb0187" }
+gpui_platform_linux = { git = "https://github.com/zed-industries/zed", rev = "9bc643af558d0716ea846b1e7379f825dcdb0187" }
+gpui_platform_macos = { git = "https://github.com/zed-industries/zed", rev = "9bc643af558d0716ea846b1e7379f825dcdb0187" }
+gpui_platform_web = { git = "https://github.com/zed-industries/zed", rev = "9bc643af558d0716ea846b1e7379f825dcdb0187" }
+gpui_platform_windows = { git = "https://github.com/zed-industries/zed", rev = "9bc643af558d0716ea846b1e7379f825dcdb0187" }
+gpui_refineable = { git = "https://github.com/zed-industries/zed", rev = "9bc643af558d0716ea846b1e7379f825dcdb0187" }
+gpui_renderer_d3d11 = { git = "https://github.com/zed-industries/zed", rev = "9bc643af558d0716ea846b1e7379f825dcdb0187" }
+gpui_renderer_wgpu = { git = "https://github.com/zed-industries/zed", rev = "9bc643af558d0716ea846b1e7379f825dcdb0187" }
+gpui_scheduler = { git = "https://github.com/zed-industries/zed", rev = "9bc643af558d0716ea846b1e7379f825dcdb0187" }
+gpui_shared_string = { git = "https://github.com/zed-industries/zed", rev = "9bc643af558d0716ea846b1e7379f825dcdb0187" }
+gpui_sum_tree = { git = "https://github.com/zed-industries/zed", rev = "9bc643af558d0716ea846b1e7379f825dcdb0187" }
+gpui_util = { git = "https://github.com/zed-industries/zed", rev = "9bc643af558d0716ea846b1e7379f825dcdb0187" }
 
 [workspace.lints.rust]
 missing_docs = "warn"
