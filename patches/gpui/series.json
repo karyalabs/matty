@@ -1,13 +1,14 @@
 {
   "upstream": "https://github.com/zed-industries/gpui.git",
   "commit": "531fd5df2f7fb9c6f8406f885c5254dfa5755ba9",
-  "tree": "879fbd9cf10417a850f489882b53f1922cbb22a5",
+  "tree": "495a06127eb74ff79ec52fc3844c28275b6caacd",
   "patches": [
     "01-apple-video.patch",
     "02-scoped-redraw.patch",
     "03-color-emoji.patch",
     "04-shader-source.patch",
     "05-web-images.patch",
-    "06-image-downscale.patch"
+    "06-image-downscale.patch",
+    "07-linux-clipboard-images.patch"
   ]
 }
