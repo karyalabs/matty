@@ -2971,8 +2971,8 @@ impl MainWindow {
                     .control(self.local_switch(
                         "preferences.format-bar.switch",
                         t!("prefs-format-bar"),
-                        settings.format_bar,
-                        |s, v| s.format_bar = v,
+                        !settings.hide_formatting,
+                        |s, v| s.hide_formatting = !v,
                     )),
             )
             .row(
@@ -5094,7 +5094,6 @@ pub(super) fn reset_all_local(settings: &mut Settings) {
         recent_servers: kept.recent_servers,
         saved_styles: kept.saved_styles,
         window: kept.window,
-        settings_window: kept.settings_window,
         popouts: kept.popouts,
         mattermost_theme: kept.mattermost_theme,
         ..Settings::default()
@@ -5435,7 +5434,11 @@ impl MainWindow {
         let share = selects
             .share_menu
             .get_or_insert_with(|| {
-                cx.new(|cx| MenuState::new(super::style_library::share_items(&store), cx))
+                cx.new(|cx| {
+                    MenuState::new(super::style_library::share_items(&store), cx)
+                        .compact()
+                        .consume_dismissing_press()
+                })
             })
             .clone();
         let (_, shown_name) = super::style_library::shown(&settings, cx);
@@ -5752,7 +5755,11 @@ impl MainWindow {
                 selects.delete_style.clone(),
             ),
         ];
-        let menu = cx.new(|cx| MenuState::new(items, cx));
+        let menu = cx.new(|cx| {
+            MenuState::new(items, cx)
+                .compact()
+                .consume_dismissing_press()
+        });
         selects.style_menus.insert(name.to_owned(), menu.clone());
         menu
     }
@@ -6012,7 +6019,11 @@ impl MainWindow {
                 menu
             }
             None => {
-                let menu = cx.new(|cx| MenuState::new(items, cx));
+                let menu = cx.new(|cx| {
+                    MenuState::new(items, cx)
+                        .compact()
+                        .consume_dismissing_press()
+                });
                 selects.team_menus.insert(team.id.clone(), menu.clone());
                 menu
             }
@@ -6178,7 +6189,11 @@ impl MainWindow {
                 menu.update(cx, |menu, cx| menu.set_items(items, cx));
                 menu
             }
-            None => cx.new(|cx| MenuState::new(items, cx)),
+            None => cx.new(|cx| {
+                MenuState::new(items, cx)
+                    .compact()
+                    .consume_dismissing_press()
+            }),
         };
         selects
             .server_menus

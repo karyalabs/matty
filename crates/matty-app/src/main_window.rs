@@ -8,8 +8,8 @@
 use gpui_icons::{LucideIcon, lucide};
 use gpui_kit::{
     AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
-    ParentElement as _, Pixels, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Window, div, prelude::FluentBuilder as _, px,
+    MouseButton, NavigationDirection, ParentElement as _, Pixels, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 
 use crate::account::{Account, AccountEvent, AccountView};
@@ -191,9 +191,10 @@ impl Seen {
     }
 }
 
-/// The width of gpuicn's Resizable handle, counted when turning the
-/// persisted right-pane width into the channel width the split wants.
-const SPLIT_HANDLE: f32 = 8.;
+/// The width gpuicn's Resizable handle takes in the layout (its 1px line;
+/// its hit area lies over the panes), counted when turning the persisted
+/// right-pane width into the channel width the split wants.
+const SPLIT_HANDLE: f32 = 1.;
 /// The text size presets the Preferences sheet offers, within the
 /// 0.8–1.5 range settings accept.
 const TEXT_SIZES: &[(&str, f32)] = &[
@@ -570,6 +571,9 @@ pub struct MainWindow {
     /// Drafts the Drafts view deleted, for its Undo (#1570), until the
     /// toast goes.
     deleted_drafts: Vec<(crate::composer_draft::DraftKey, crate::composer_draft::Kept)>,
+    /// The drafts a composer on screen holds: the sidebar marks them only
+    /// once the user moves away (see `shown_drafts`).
+    shown_drafts: std::collections::HashSet<crate::composer_draft::DraftKey>,
     _deleted_drafts_task: Option<gpui_kit::Task<()>>,
     mark_all_quiet: bool,
     /// Asks at sign-in whether to leave a status set by hand.
@@ -609,6 +613,8 @@ impl MainWindow {
                 crate::apply_theme(window, cx);
                 this.send_cache_limit(cx);
                 this.refresh_servers(cx);
+                // A server signed out of leaves an open About Matty.
+                this.refresh_about(cx);
                 this.update_badge(cx);
                 this.notifier
                     .set_sound_style(store.read(cx).get().sound_style());
@@ -657,15 +663,6 @@ impl MainWindow {
                     // Matty speaks English only so far.
                     lang: "en".into(),
                 });
-            }
-        })
-        .detach();
-        // Settings goes with the window it sets.
-        cx.on_release(|this: &mut Self, cx| {
-            if let Some(handle) = this.settings_host.window.take() {
-                handle
-                    .update(cx, |_, window, _| window.remove_window())
-                    .ok();
             }
         })
         .detach();
@@ -1095,6 +1092,11 @@ impl MainWindow {
         });
         let toasts = cx.new(ToastState::new);
         let updater = crate::updater::UpdatePrompt::start(toasts.clone(), window, cx);
+        let updates_itself = !matches!(
+            updater.read(cx).status(),
+            crate::updater::UpdateStatus::Unsupported
+        );
+        teams_model.update(cx, |teams, cx| teams.set_updates_itself(updates_itself, cx));
         let drafts_model = if crate::preview::enabled() {
             crate::preview::drafts()
         } else {
@@ -1337,9 +1339,6 @@ impl MainWindow {
                         this.search_day(&id, day, window, cx);
                     }
                 }
-                ChannelEvent::SetCustomStatus => this
-                    .account
-                    .update(cx, |account, cx| account.open_status(window, cx)),
                 ChannelEvent::ManageMembers => {
                     this.show_channel_info(cx);
                     if let Some(id) = this.selected_channel.clone() {
@@ -1429,6 +1428,7 @@ impl MainWindow {
                     burn,
                     remind,
                 } => {
+                    crate::edit_undo::dismiss(cx);
                     let held = match &this.selected_channel {
                         Some(channel) if files.is_empty() => {
                             this.hold_for_undo(channel.clone(), SharedString::default(), text, cx)
@@ -2462,6 +2462,7 @@ impl MainWindow {
             closing_read: Vec::new(),
             resaving: None,
             deleted_drafts: Vec::new(),
+            shown_drafts: Default::default(),
             _deleted_drafts_task: None,
             mark_all_quiet: false,
             reset_dialog: DialogHandle::new(false),
@@ -4244,7 +4245,62 @@ impl MainWindow {
         );
     }
 
+    /// What each signed-in server says about its build, in rail order,
+    /// for About Matty.
+    fn about_servers(&self, cx: &gpui_kit::App) -> Vec<crate::about::ServerAbout> {
+        if crate::preview::enabled() {
+            return crate::preview::about();
+        }
+        let settings = self.settings.read(cx).get();
+        let saved = settings.servers.iter().filter_map(|account| {
+            let config = self.watches.get(&account.data_key())?.config()?;
+            Some(crate::about::ServerAbout::of(&account.server, config))
+        });
+        crate::about::servers_shown(
+            saved,
+            cx.try_global::<crate::about::ServerAbout>(),
+            settings
+                .account
+                .as_ref()
+                .map(|account| account.server.as_str()),
+        )
+    }
+
+    /// Forgets what the shown server said about itself, its session over
+    /// or another server shown, and takes it out of an open About Matty.
+    fn forget_server_about(&mut self, cx: &mut Context<Self>) {
+        crate::about::forget_server(cx);
+        self.refresh_about(cx);
+    }
+
+    /// An open About Matty lists the servers signed in now.
+    fn refresh_about(&mut self, cx: &mut Context<Self>) {
+        let servers = self.about_servers(cx);
+        self.about
+            .update(cx, |about, cx| about.set_servers(servers, cx));
+    }
+
+    /// The palette's Matty commands: the signed-in account's, then About
+    /// Matty, which the server menu and Help offer too, signed in or not.
     fn app_commands(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> Option<(SharedString, Vec<crate::channel::ChannelCommand>)> {
+        let (group, mut commands) = self
+            .account_commands(cx)
+            .unwrap_or_else(|| (crate::t!("palette-group-matty"), Vec::new()));
+        let run: crate::channel::CommandRun = std::rc::Rc::new(|window, cx| {
+            window.dispatch_action(Box::new(crate::about::ShowAbout), cx)
+        });
+        commands.push(crate::channel::ChannelCommand {
+            id: "app.about".into(),
+            label: crate::t!("about-label"),
+            run,
+        });
+        Some((group, commands))
+    }
+
+    fn account_commands(
         &self,
         cx: &mut Context<Self>,
     ) -> Option<(SharedString, Vec<crate::channel::ChannelCommand>)> {
@@ -5501,6 +5557,7 @@ impl MainWindow {
             cx.refresh_windows();
         }
         if update.signed_out {
+            self.forget_server_about(cx);
             cx.set_global(crate::avatars::Avatars::default());
             cx.set_global(crate::remote_images::RemoteImages::default());
             cx.set_global(crate::composer_draft::DraftBook::default());
@@ -5527,6 +5584,9 @@ impl MainWindow {
         // The account's Mattermost theme, for the team on screen (#214).
         self.sync_server_theme(update.account_preferences.as_deref(), window, cx);
         if update.expired {
+            // Also under a sign-in card, as Add server's, which leaves the
+            // expired server shown behind it until it is cancelled.
+            self.forget_server_about(cx);
             if self.login.is_none() {
                 self.session_expired(window, cx);
             } else {
@@ -5947,6 +6007,7 @@ impl MainWindow {
     ) {
         // A notification, link, draft or Back may name another team's channel.
         self.show_team_of(&id, window, cx);
+        crate::edit_undo::dismiss(cx);
         if std::mem::take(&mut self.threads_open) {
             self.leave_thread();
         }
@@ -6014,7 +6075,10 @@ impl MainWindow {
             self.channel
                 .update(cx, |view, cx| view.wait_for_newest(wait, cx));
         }
-        if crate::preview::enabled() {
+        // The open channel's row clicked again keeps the transcript as it
+        // is, as in Mattermost.
+        let reopen = previous.as_ref() != Some(&id) || !self.channel.read(cx).shows_latest(&id);
+        if reopen && crate::preview::enabled() {
             if let Some(current) = self.channel.read(cx).preview_snapshot() {
                 self.preview_history.insert(current.id.clone(), current);
             }
@@ -6026,7 +6090,9 @@ impl MainWindow {
                 .or_else(|| self.joined.iter().find(|c| c.id == id).cloned());
             self.channel
                 .update(cx, |view, cx| view.set_model(model, window, cx));
-        } else if let Some(row) = self.live.as_ref().and_then(|live| live.row_to_open(&id)) {
+        } else if reopen
+            && let Some(row) = self.live.as_ref().and_then(|live| live.row_to_open(&id))
+        {
             self.load_live_channel(row, window, cx);
         }
         // Pinned messages and files follow the channel, as in the
@@ -7408,6 +7474,7 @@ impl MainWindow {
                 remind,
                 to_channel,
             } => {
+                crate::edit_undo::dismiss(cx);
                 let channel = self.live.as_ref().and_then(|live| live.thread_channel());
                 let held = match &channel {
                     Some(channel) if files.is_empty() => {
@@ -8551,6 +8618,7 @@ impl MainWindow {
         self.recent_notified.clear();
         self.unanswered.clear();
         self.mention_timer = None;
+        self.forget_server_about(cx);
         let account = self.settings.read(cx).get().account.clone();
         if let Some(account) = &account
             && !crate::preview::enabled()
@@ -8592,7 +8660,7 @@ impl MainWindow {
             return cx.notify();
         }
         // Signed out of the last server: nothing is left to set.
-        self.close_settings(cx);
+        self.close_settings(window, cx);
         self.selected_channel = None;
         self.sidebar.update(cx, |sidebar, cx| {
             sidebar.set_model(SidebarModel::loading(), cx)
@@ -8620,6 +8688,7 @@ impl MainWindow {
             crate::secrets::delete(&account);
         }
         self.live = None;
+        self.forget_server_about(cx);
         cx.set_global(MuteExpiries::default());
         cx.set_global(crate::dnd_allow::DndAllowed::default());
         self.paused = crate::paused_summary::Tally::default();
@@ -9014,12 +9083,9 @@ impl MainWindow {
         self.live.as_ref()?.unread_since(id)
     }
 
-    /// "Marked Town Square as read" with Undo, which marks it unread from
-    /// the first message after the user last viewed it; the server counts
-    /// unreads and mentions again from there.
-    /// Sends an edit, then offers "Message edited · Undo", which puts the
-    /// text (and, when the edit changed them, the files) back as the
-    /// server had them.
+    /// Sends an edit, then offers Undo beside the message
+    /// (`edit_undo`), which puts the text (and, when the edit changed
+    /// them, the files) back as the server had them.
     fn save_edit(
         &mut self,
         post: &SharedString,
@@ -9028,7 +9094,12 @@ impl MainWindow {
         uploads: &[SharedString],
         cx: &mut Context<Self>,
     ) {
+        // A new edit is the user moving on from the last one's Undo.
+        crate::edit_undo::dismiss(cx);
         let Some(live) = &mut self.live else {
+            if crate::preview::enabled() {
+                self.offer_preview_edit_undo(post, cx);
+            }
             return;
         };
         let before = live.post_content(post);
@@ -9037,43 +9108,72 @@ impl MainWindow {
         live.send(matty_sync::Command::EditPost {
             post_id: post.to_string(),
             message: text.to_string(),
-            file_ids,
+            file_ids: file_ids.clone(),
         });
         // A post still in the outbox has no server text to go back to.
-        let Some((message, files)) = before else {
+        let Some(before) = before else {
             return;
         };
-        if message == text.as_ref() && !files_changed {
+        if before.0 == text.as_ref() && !files_changed {
             return;
         }
+        // What this edit leaves on the server: its text, and its files when
+        // it changed them.
+        let saved = (
+            text.to_string(),
+            file_ids.unwrap_or_else(|| before.1.clone()),
+        );
         let restore = matty_sync::Command::EditPost {
             post_id: post.to_string(),
-            message,
-            file_ids: files_changed.then_some(files),
+            message: before.0.clone(),
+            file_ids: files_changed.then(|| before.1.clone()),
         };
         let view = cx.weak_entity();
-        let restore = std::cell::RefCell::new(Some(restore));
-        self.toasts.update(cx, |toasts, cx| {
-            toasts.push(
-                "undo-edit",
-                Notice::new(crate::t!("undo-edit-done"))
-                    .action(crate::t!("undo-read-undo"), move |_, cx| {
-                        let Some(restore) = restore.borrow_mut().take() else {
-                            return;
-                        };
-                        view.update(cx, |this, _| {
-                            if let Some(live) = &this.live {
-                                live.send(restore);
-                            }
-                        })
-                        .ok();
-                    })
-                    .timeout(std::time::Duration::from_secs(8)),
-                cx,
-            );
-        });
+        let post_id = post.to_string();
+        crate::edit_undo::offer(
+            post.clone(),
+            move |cx| {
+                view.update(cx, |this, _| {
+                    let Some(live) = &this.live else {
+                        return;
+                    };
+                    let current = live.post_content(&post_id);
+                    if crate::edit_undo::may_restore(current.as_ref(), &before, &saved) {
+                        live.send(restore);
+                    }
+                })
+                .ok();
+            },
+            cx,
+        );
     }
 
+    /// Undo for an edit in the preview, which has no server copy: the
+    /// fixture is the text before.
+    fn offer_preview_edit_undo(&mut self, post: &SharedString, cx: &mut Context<Self>) {
+        let Some(before) = self
+            .selected_channel
+            .as_deref()
+            .and_then(crate::preview::channel)
+            .and_then(|model| model.posts.into_iter().find(|shown| shown.id == *post))
+        else {
+            return;
+        };
+        let channel = self.channel.downgrade();
+        crate::edit_undo::offer(
+            post.clone(),
+            move |cx| {
+                channel
+                    .update(cx, |view, cx| view.update_post(before, cx))
+                    .ok();
+            },
+            cx,
+        );
+    }
+
+    /// "Marked Town Square as read" with Undo, which marks it unread from
+    /// the first message after the user last viewed it; the server counts
+    /// unreads and mentions again from there.
     fn offer_undo_read(&mut self, id: SharedString, since: Option<i64>, cx: &mut Context<Self>) {
         let Some(since) = since else {
             return;
@@ -11844,7 +11944,7 @@ impl Render for MainWindow {
         let theme = UiTheme::read(cx).clone();
         let prefs = self.settings.read(cx).get();
         let layout = Layout::fit(
-            f32::from(window.viewport_size().width),
+            f32::from(crate::chrome::content_width(window)),
             theme.text_scale,
             prefs.sidebar_width,
             self.sidebar_visible,
@@ -11855,6 +11955,13 @@ impl Render for MainWindow {
                 .then_some(prefs.right_pane_width),
             self.shown_split().is_some() && !self.right_pane_expanded(),
         );
+        // A channel or thread opened, left, or folded out of sight: its
+        // draft mark follows what this frame draws.
+        let shown = self.shown_drafts(layout.split, cx);
+        if shown != self.shown_drafts {
+            self.shown_drafts = shown;
+            self.refresh_drafts(cx);
+        }
         let sidebar_width = px(layout.sidebar);
         let settings = self.settings.clone();
         self.sync_drawers(layout, window, cx);
@@ -11882,6 +11989,7 @@ impl Render for MainWindow {
         };
         let narrow_sidebar = layout.sidebar_drawer;
         self.sync_chrome(layout, inset, cx);
+        self.expect_channel_width(layout, cx);
         self.sync_title(window, cx);
         let content = self.content(layout, cx);
         let frame = if self.sidebar_visible && !narrow_sidebar {
@@ -11907,7 +12015,7 @@ impl Render for MainWindow {
         let palette_element = self.palette.update(cx, |palette, cx| {
             palette.element(window, cx).into_any_element()
         });
-        div()
+        let root = div()
             .key_context(actions::MAIN_WINDOW)
             .track_focus(&self.focus)
             .map(|root| Self::on_server_actions(root, cx))
@@ -11959,7 +12067,10 @@ impl Render for MainWindow {
             .on_action(|_: &crate::actions::ToggleDarkMode, _, cx| crate::toggle_dark_mode(cx))
             .on_action(
                 cx.listener(|this, _: &crate::about::ShowAbout, window, cx| {
-                    this.about.update(cx, |about, cx| about.open(window, cx));
+                    let app = crate::about::AppAbout::current(cx);
+                    let servers = this.about_servers(cx);
+                    this.about
+                        .update(cx, |about, cx| about.open(app, servers, window, cx));
                 }),
             )
             .on_action(
@@ -11983,6 +12094,16 @@ impl Render for MainWindow {
             )
             .on_action(
                 cx.listener(|this, _: &HistoryForward, window, cx| this.go_history(1, window, cx)),
+            )
+            // The mouse's back and forward buttons step through the same
+            // history, as in a browser.
+            .on_mouse_down(
+                MouseButton::Navigate(NavigationDirection::Back),
+                cx.listener(|this, _, window, cx| this.go_history(-1, window, cx)),
+            )
+            .on_mouse_down(
+                MouseButton::Navigate(NavigationDirection::Forward),
+                cx.listener(|this, _, window, cx| this.go_history(1, window, cx)),
             )
             .on_action(cx.listener(|this, _: &PreviousChannel, window, cx| {
                 this.step_channel(Step::Previous, false, window, cx)
@@ -12187,7 +12308,7 @@ impl Render for MainWindow {
             })
             .child(self.right_drawer(layout.panel))
             .child(self.sidebar_drawer(layout.sidebar))
-            .children(self.settings_overlay())
+            .child(self.settings_dialog(window, cx))
             .child(self.browse(window, cx))
             .child(self.team_dialogs(window, cx))
             .child(self.directory_dialogs(window, cx))
@@ -12211,7 +12332,8 @@ impl Render for MainWindow {
                     .as_ref()
                     .map(|(dialog, _)| dialog.clone()),
             )
-            .child(self.toasts.clone())
+            .child(self.toasts.clone());
+        crate::chrome::window_frame(root)
     }
 }
 
@@ -12480,6 +12602,56 @@ fn week_range(today: jiff::civil::Date, first_day: u8, weeks_back: i64) -> Optio
 
 #[cfg(test)]
 mod tests {
+    /// matty#2005: the shown server's session expires while Add server's
+    /// sign-in card is up, which holds the sign-in prompt back until the
+    /// card is cancelled. Its details still leave About Matty, and an open
+    /// dialog drops them at once, so Copy details cannot copy them.
+    #[gpui_kit::test]
+    fn an_expired_server_leaves_about_while_add_server_is_up(cx: &mut gpui_kit::TestAppContext) {
+        use crate::about::{AppAbout, ServerAbout};
+        cx.update(crate::test_support::init);
+        let alpha = ServerAbout {
+            site: "Alpha".into(),
+            server: "https://alpha.example.com".into(),
+            version: "10.11.4".into(),
+            licensed_to: Some("Alpha Inc.".into()),
+            ..ServerAbout::default()
+        };
+        let window = cx.add_window(super::MainWindow::new);
+        window
+            .update(cx, |main, window, cx| {
+                // Add server's card, over the server shown.
+                main.login = None;
+                main.add_server(None, window, cx);
+                assert!(main.login.as_ref().unwrap().read(cx).model().adding);
+                cx.set_global(alpha.clone());
+                main.about.update(cx, |about, cx| {
+                    about.open(AppAbout::default(), vec![alpha.clone()], window, cx)
+                });
+
+                main.apply_update(
+                    crate::live::Update {
+                        expired: true,
+                        ..Default::default()
+                    },
+                    window,
+                    cx,
+                );
+                assert!(!cx.has_global::<ServerAbout>(), "the expired details stay");
+                assert!(
+                    main.about.read(cx).servers().is_empty(),
+                    "the open dialog keeps the expired server"
+                );
+
+                // Cancelling the card asks to sign in to the expired server
+                // again (#2048); About still lists no server.
+                main.cancel_add_server(window, cx);
+                assert!(!main.login.as_ref().unwrap().read(cx).model().adding);
+                assert!(main.about_servers(cx).is_empty());
+            })
+            .unwrap();
+    }
+
     #[test]
     fn weeks_start_where_preferences_say() {
         // A Wednesday.

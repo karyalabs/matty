@@ -17,7 +17,7 @@ use crate::ui::{
     dialog::{DialogHandle, dialog_description, dialog_popup, dialog_title},
     input::{Input, InputEvent, InputState},
     input_group::{InputGroup, InputGroupAddon, InputGroupAddonAlignment, InputGroupButton},
-    menu::{Menu, MenuItem, MenuState},
+    menu::{MenuItem, MenuState},
     theme::UiTheme,
 };
 
@@ -409,40 +409,50 @@ impl DraftsView {
         if let Some(draft) = draft {
             let open = draft.clone();
             let send = draft.clone();
-            items.push(MenuItem::new("draft.open", t!("drafts-resume")).on_click(
-                cx.listener(move |_, _, _, cx| cx.emit(DraftsEvent::Open(open.clone()))),
-            ));
             items.push(
-                MenuItem::new("draft.send", t!("drafts-send")).on_click(cx.listener(
-                    move |this, _, window, cx| this.ask(Confirm::Send(send.clone()), window, cx),
-                )),
+                MenuItem::new("draft.open", t!("drafts-resume"))
+                    .icon(LucideIcon::Pencil)
+                    .on_click(
+                        cx.listener(move |_, _, _, cx| cx.emit(DraftsEvent::Open(open.clone()))),
+                    ),
+            );
+            items.push(
+                MenuItem::new("draft.send", t!("drafts-send"))
+                    .icon(LucideIcon::Send)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.ask(Confirm::Send(send.clone()), window, cx)
+                    })),
             );
             let body = draft.body.clone();
             items.push(
-                MenuItem::new("draft.copy", t!("drafts-copy")).on_click(cx.listener(
-                    move |_, _, _, cx| {
+                MenuItem::new("draft.copy", t!("drafts-copy"))
+                    .icon(LucideIcon::Copy)
+                    .on_click(cx.listener(move |_, _, _, cx| {
                         cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
                             body.to_string(),
                         ));
                         cx.emit(DraftsEvent::Copied);
-                    },
-                )),
+                    })),
             );
             if draft.aside.is_none() {
                 if draft.thread_root.is_none() {
                     let moving = draft.clone();
-                    items.push(MenuItem::new("draft.move", t!("drafts-move")).on_click(
-                        cx.listener(move |_, _, _, cx| cx.emit(DraftsEvent::Move(moving.clone()))),
-                    ));
+                    items.push(
+                        MenuItem::new("draft.move", t!("drafts-move"))
+                            .icon(LucideIcon::MoveRight)
+                            .on_click(cx.listener(move |_, _, _, cx| {
+                                cx.emit(DraftsEvent::Move(moving.clone()))
+                            })),
+                    );
                 }
                 if crate::priority::Features::read(cx).scheduled {
                     let schedule = draft.clone();
                     items.push(
-                        MenuItem::new("draft.schedule", t!("drafts-schedule")).on_click(
-                            cx.listener(move |this, _, window, cx| {
+                        MenuItem::new("draft.schedule", t!("drafts-schedule"))
+                            .icon(LucideIcon::CalendarClock)
+                            .on_click(cx.listener(move |this, _, window, cx| {
                                 this.pick_time(schedule.clone(), window, cx)
-                            }),
-                        ),
+                            })),
                     );
                 }
             }
@@ -450,6 +460,7 @@ impl DraftsView {
             items.push(MenuItem::separator());
             items.push(
                 MenuItem::new("draft.delete", t!("drafts-delete"))
+                    .icon(LucideIcon::Trash2)
                     .destructive()
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.ask(Confirm::Delete(delete.clone()), window, cx)
@@ -479,6 +490,7 @@ impl DraftsView {
                 if stale > 0 {
                     items.push(
                         MenuItem::new("drafts.delete-old", t!("drafts-delete-old", count = stale))
+                            .icon(LucideIcon::Trash2)
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.ask(Confirm::DeleteOld, window, cx)
                             })),
@@ -486,6 +498,7 @@ impl DraftsView {
                 }
                 items.push(
                     MenuItem::new("drafts.delete-all", t!("drafts-delete-all"))
+                        .icon(LucideIcon::Trash2)
                         .destructive()
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.ask(Confirm::DeleteAll, window, cx)
@@ -494,10 +507,12 @@ impl DraftsView {
             }
         }
         if let Some(menu) = &self.actions {
-            menu.update(cx, |menu, cx| {
-                menu.set_items(items, cx);
-                menu.open_at(Some(event.position()), window, cx);
-            });
+            // One menu per draft, and the header's for all of them.
+            let target = draft.map_or_else(
+                || "drafts".to_string(),
+                |draft| format!("{}.{:?}", draft.channel_id, draft.thread_root),
+            );
+            crate::pointer_menu::open_at(menu, target, items, event.position(), window, cx);
         }
     }
 
@@ -527,6 +542,7 @@ impl DraftsView {
                         .size(scaled(theme, metrics::ICON))
                         .text_color(theme.colors.muted_foreground),
                 )
+                .opens_menu()
                 .on_click(cx.listener(move |this, event, window, cx| {
                     this.open_actions(draft.as_ref(), event, window, cx)
                 })),
@@ -829,7 +845,9 @@ impl Render for DraftsView {
         let theme = UiTheme::read(cx).clone();
         let actions = self
             .actions
-            .get_or_insert_with(|| cx.new(|cx| MenuState::new([], cx)))
+            .get_or_insert_with(|| {
+                cx.new(|cx| MenuState::new([], cx).compact().consume_dismissing_press())
+            })
             .clone();
         let scheduled = self.scheduled_tab(cx).filter(|_| self.scheduled_tab);
         if self.model.drafts.is_empty() {
@@ -841,11 +859,7 @@ impl Render for DraftsView {
             .flex()
             .flex_col()
             .bg(theme.colors.background)
-            .child(
-                Menu::new(&actions, t!("drafts-menu"))
-                    .context_area(div())
-                    .disabled(true),
-            )
+            .child(crate::pointer_menu::host(&actions, t!("drafts-menu")))
             .child(self.confirm_dialog(window, cx))
             .children(self.schedule.as_ref().map(|(dialog, _)| dialog.clone()))
             .child({

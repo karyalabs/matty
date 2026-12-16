@@ -226,7 +226,7 @@ prefs-names-username-hint = Usernames only.
 prefs-names-locked = Your server sets how names show.
 prefs-motion = Motion
 prefs-reduce-motion = Reduce motion
-prefs-reduce-motion-detail = Panes and banners change without sliding.
+prefs-reduce-motion-detail = Panes and banners change without sliding, and animated emoji hold still.
 
 ## Messages
 
@@ -323,7 +323,7 @@ prefs-next-unread-detail = Under the newest message, a link to the next channel 
 prefs-writing = Writing
 prefs-privacy = Privacy
 prefs-format-bar = Formatting bar
-prefs-format-bar-detail = Strikethrough, link, heading, quote and list buttons above the message box.
+prefs-format-bar-detail = Bold, italic, link, list and other buttons under the message box. Aa beside Send shows or hides it too.
 prefs-check-spelling = Check spelling
 prefs-check-spelling-detail = Underlines misspelled words as you write. Right-click one for suggestions.
 prefs-dictionary = Words I added

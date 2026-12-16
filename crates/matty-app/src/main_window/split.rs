@@ -87,6 +87,19 @@ impl MainWindow {
             .filter(|_| !self.threads_open && !self.drafts_open && self.login.is_none())
     }
 
+    /// The sidebar's model, as drawn.
+    pub(crate) fn sidebar_model_for_tests<'a>(
+        &'a self,
+        cx: &'a gpui_kit::App,
+    ) -> &'a crate::sidebar::SidebarModel {
+        self.sidebar.read(cx).model()
+    }
+
+    /// Whether the messaging help is open.
+    pub(crate) fn messaging_help_open_for_tests(&self, cx: &gpui_kit::App) -> bool {
+        self.messaging_help.read(cx).handle().is_open()
+    }
+
     /// Whether the second pane shows and has focus.
     pub(super) fn second_focused(&self) -> bool {
         self.shown_split().is_some() && self.split.focused == Pane::Second
@@ -652,6 +665,17 @@ impl MainWindow {
         cx.notify();
     }
 
+    /// Tells the main pane's channel view the width it is about to get, so
+    /// that it lays out for it in the same frame. Beside a second pane its
+    /// share is the user's, and the view measures it.
+    pub(super) fn expect_channel_width(&self, layout: Layout, cx: &mut Context<Self>) {
+        if self.shown_split().is_some() && layout.split {
+            return;
+        }
+        self.channel
+            .update(cx, |channel, _| channel.expect_width(px(layout.channels)));
+    }
+
     /// The channel view, or both panes side by side with gpuicn's
     /// Resizable between them. The divider's place is kept as the first
     /// pane's share, so it holds as the window changes size.
@@ -917,6 +941,7 @@ impl MainWindow {
             forward: self.history_at + 1 < self.history.len(),
             sidebar_hidden: !self.sidebar_visible || layout.sidebar_drawer,
             controls: false,
+            controls_row: false,
             drag: true,
             hidden_mentions: match self.badge.unwrap_or_default() {
                 matty_notify::Badge::Mentions(count) => count,
@@ -941,12 +966,18 @@ impl MainWindow {
         let (mut main, mut second, mut pane) = (nav, plain, plain);
         if self.right_pane_expanded() {
             // Alone in the channel's place, the pane is the whole top row.
-            pane = ends(nav);
+            // Its header stays under the controls' row, so Collapse is
+            // where Expand was.
+            pane = ends(PaneChrome {
+                controls_row: true,
+                ..nav
+            });
         } else if !full {
             if right {
                 main.destinations = false;
                 pane = ends(PaneChrome {
                     destinations: true,
+                    controls_row: true,
                     panel,
                     ..pane
                 });

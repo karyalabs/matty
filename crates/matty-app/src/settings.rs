@@ -644,8 +644,6 @@ impl Default for HoverButtons {
 #[serde(default)]
 pub struct Settings {
     pub window: Option<WindowGeometry>,
-    /// Where the Settings window was (#732).
-    pub settings_window: Option<WindowGeometry>,
     pub sidebar_width: f32,
     pub right_pane_width: f32,
     pub theme: ThemeChoice,
@@ -872,9 +870,11 @@ pub struct Settings {
     /// Others see when the user is typing; off, Matty sends no typing
     /// events, while still showing other people's.
     pub send_typing: bool,
-    /// The composer shows its formatting row: strikethrough, link,
-    /// heading, quote and lists (#219).
-    pub format_bar: bool,
+    /// The composer's formatting bar is hidden (Aa, Cmd/Ctrl+Alt+T), as
+    /// Mattermost's "advanced_text_editor" preference. Shown by default
+    /// (#219); the earlier `format_bar` key, off by default, is dropped so
+    /// everyone starts from the new default.
+    pub hide_formatting: bool,
     /// Misspelled words in drafts get a wavy underline, as the desktop
     /// app's "Check spelling" does.
     pub check_spelling: bool,
@@ -888,8 +888,9 @@ pub struct Settings {
     pub display: MessageDisplay,
     /// How people's names read in messages, threads and profiles.
     pub name_format: NameFormat,
-    /// Turns off the eases on panes, banners and disclosures (DESIGN.md §1);
-    /// the OS reduced-motion setting does the same on its own.
+    /// Turns off the eases on panes, banners and disclosures (DESIGN.md §1)
+    /// and holds animated emoji still; the OS reduced-motion setting does
+    /// the same on its own.
     pub reduce_motion: bool,
     /// Link previews start collapsed: the account's `collapse_previews`
     /// display setting (#187).
@@ -1098,7 +1099,6 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             window: None,
-            settings_window: None,
             sidebar_width: SIDEBAR_DEFAULT,
             right_pane_width: RIGHT_PANE_DEFAULT,
             theme: ThemeChoice::System,
@@ -1152,7 +1152,7 @@ impl Default for Settings {
             date_style: crate::clock::DateStyle::MonthFirst,
             week_start: WeekStart::System,
             send_on: SendKey::Enter,
-            format_bar: false,
+            hide_formatting: false,
             undo_send: 0,
             attachment_check: true,
             undo_delete: 0,
@@ -1672,7 +1672,6 @@ impl Settings {
         self.welcome_seen = from.welcome_seen;
         self.graphite_default_restored = from.graphite_default_restored;
         self.window = from.window;
-        self.settings_window = from.settings_window;
         self.download_folder = from.download_folder.clone();
         self.launch_at_login = from.launch_at_login;
         self.launch_minimized = from.launch_minimized;

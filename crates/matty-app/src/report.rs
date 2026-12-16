@@ -187,7 +187,7 @@ fn home_dir() -> Option<String> {
 
 /// The OS, its version where it is cheap to learn, and the architecture.
 #[cfg(not(target_family = "wasm"))]
-fn system() -> String {
+pub(crate) fn system() -> String {
     let arch = std::env::consts::ARCH;
     let os = os_name().unwrap_or_else(|| std::env::consts::OS.to_owned());
     format!("{os} ({arch})")
@@ -218,14 +218,48 @@ fn os_name() -> Option<String> {
     })
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "linux", target_family = "wasm")))]
+/// Windows and its build, as `ver` prints it: Windows 11 still says 10.0,
+/// so the build number tells the two apart.
+#[cfg(target_os = "windows")]
+fn os_name() -> Option<String> {
+    use std::os::windows::process::CommandExt as _;
+    /// Keeps `cmd` from flashing a console window.
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let output = std::process::Command::new("cmd")
+        .args(["/c", "ver"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .ok()?;
+    windows_name(&String::from_utf8_lossy(&output.stdout))
+}
+
+/// `Windows 11 (10.0.22631.4602)` from `ver`'s
+/// `Microsoft Windows [Version 10.0.22631.4602]`.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn windows_name(ver: &str) -> Option<String> {
+    let version = ver.split("Version ").nth(1)?.split(']').next()?.trim();
+    let build: u32 = version.split('.').nth(2)?.parse().ok()?;
+    let name = match version.starts_with("10.0.") {
+        true if build >= 22000 => "Windows 11", // i18n-ignore: the OS's name
+        true => "Windows 10",                   // i18n-ignore: the OS's name
+        false => "Windows",                     // i18n-ignore: the OS's name
+    };
+    Some(format!("{name} ({version})"))
+}
+
+#[cfg(not(any(
+    target_os = "macos",
+    target_os = "linux",
+    target_os = "windows",
+    target_family = "wasm"
+)))]
 fn os_name() -> Option<String> {
     None
 }
 
 /// The browser, as its user agent names it and the OS under it.
 #[cfg(target_family = "wasm")]
-fn system() -> String {
+pub(crate) fn system() -> String {
     let agent = web_sys::window()
         .and_then(|window| window.navigator().user_agent().ok())
         .unwrap_or_default();
@@ -323,5 +357,18 @@ mod tests {
             .find(|(key, _)| key == "what-happened")
             .unwrap();
         assert!(what.contains("src/sidebar.rs:10:5"), "{what}");
+    }
+
+    #[test]
+    fn windows_is_named_by_its_build() {
+        assert_eq!(
+            windows_name("\r\nMicrosoft Windows [Version 10.0.22631.4602]\r\n").as_deref(),
+            Some("Windows 11 (10.0.22631.4602)")
+        );
+        assert_eq!(
+            windows_name("Microsoft Windows [Version 10.0.19045.5247]").as_deref(),
+            Some("Windows 10 (10.0.19045.5247)")
+        );
+        assert_eq!(windows_name("unexpected"), None);
     }
 }

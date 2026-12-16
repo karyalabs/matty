@@ -28,7 +28,7 @@ pane-loading = Loading…
 
 ## The thread
 
-pane-reply-placeholder = Reply…
+pane-reply-placeholder = Reply to this thread…
 pane-reply = Reply
 # Sends the reply into the thread and the same text to its channel (#2029).
 pane-reply-to-channel = Reply and send to the channel
@@ -65,6 +65,7 @@ pane-discard-place = the channel
 pane-add-reaction-menu = Add reaction…
 pane-copy-text = Copy text
 pane-copy-markdown = Copy as Markdown
+pane-copy-plain = Copy as plain text
 pane-copy-table = Copy table
 pane-copy-quote = Copy as quote
 pane-local-times = Local time

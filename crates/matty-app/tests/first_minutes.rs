@@ -590,10 +590,10 @@ fn hovering_my_message_keeps_the_transcript_still(cx: &mut TestAppContext) {
         |cx: &mut VisualTestContext| ["Arya, online", "Priya Nair"].map(|label| center(cx, label));
     let before = positions(&mut cx);
     hover(&mut cx, before[0] + point(px(180.), px(0.)));
-    assert!(find(&mut cx, "Update your status").is_some());
+    assert!(find(&mut cx, "Unsave").is_some());
     assert_eq!(positions(&mut cx), before);
     hover(&mut cx, AWAY);
-    assert!(find(&mut cx, "Update your status").is_none());
+    assert!(find(&mut cx, "Unsave").is_none());
     assert_eq!(positions(&mut cx), before);
 }
 
@@ -619,4 +619,234 @@ fn my_messages_runs_a_search_and_clear_returns_to_the_field(cx: &mut TestAppCont
             .as_deref(),
         Some("design")
     );
+}
+
+/// A thread's footer says when the last reply came, on screen and in its
+/// name, as it did before it took Mattermost's look.
+#[gpui_kit::test]
+fn a_thread_footer_names_its_last_reply(cx: &mut TestAppContext) {
+    use gpui_kit::test::TestQueryExt as _;
+    let mut cx = open(cx);
+    let named = cx.update(|window, _| {
+        window.elements().into_iter().any(|element| {
+            element
+                .label()
+                .is_some_and(|label| label.starts_with("Open thread, 2 replies, Last reply "))
+        })
+    });
+    assert!(named, "the footer's name includes when the last reply came");
+}
+
+/// The text being edited: the "Message" field that isn't the empty
+/// composer.
+fn editing(cx: &mut VisualTestContext) -> Option<String> {
+    use gpui_kit::test::TestQueryExt as _;
+    cx.update(|window, _| {
+        window
+            .elements()
+            .into_iter()
+            .filter(|element| element.label() == Some("Message"))
+            .filter_map(|element| element.value().map(str::to_owned))
+            .find(|value| !value.is_empty())
+    })
+}
+
+/// Clicks into the text being edited.
+fn click_editing(cx: &mut VisualTestContext) {
+    use gpui_kit::test::TestQueryExt as _;
+    let at = cx
+        .update(|window, _| {
+            window
+                .elements()
+                .into_iter()
+                .filter(|element| element.label() == Some("Message"))
+                .find(|element| element.value().is_some_and(|value| !value.is_empty()))
+                .map(|element| element.bounds().center())
+        })
+        .expect("a message is being edited");
+    click_at(cx, at);
+}
+
+/// The post Undo is offered beside, after an edit.
+fn undo_offered(cx: &mut VisualTestContext) -> Option<gpui_kit::SharedString> {
+    cx.update(|_, cx| matty_app::edit_undo::offered_post(cx))
+}
+
+/// Undo for an edit is offered beside the message, not in a toast over the
+/// composer (the toast is gone), and Cmd/Ctrl+Z in the empty composer
+/// does the same; a screen reader hears so. It puts the old text back,
+/// and goes by itself after a while or when the user moves on. (The Undo
+/// button sits inside the message's text, where element queries don't
+/// reach; the keys run the same undo.)
+#[gpui_kit::test]
+fn an_edit_offers_undo_beside_the_message(cx: &mut TestAppContext) {
+    let mut cx = open(cx);
+    click(&mut cx, "Message");
+    cx.simulate_keystrokes("up");
+    settle(&mut cx);
+    let original = editing(&mut cx).expect("Up edits the last message");
+    click_editing(&mut cx);
+    cx.simulate_keystrokes(&primary("a"));
+    cx.simulate_input("Moved to Thursday");
+    cx.simulate_keystrokes("enter");
+    settle(&mut cx);
+    assert!(editing(&mut cx).is_none(), "Enter saved the edit");
+    assert!(find(&mut cx, "Message edited").is_none(), "no toast");
+    assert!(undo_offered(&mut cx).is_some(), "Undo is offered");
+    let keys = matty_app::actions::shortcut_for("Undo edit").unwrap();
+    let notice = format!("Message edited. {keys} in the empty message box undoes it.");
+    assert!(find(&mut cx, &notice).is_some(), "a screen reader hears it");
+    click(&mut cx, "Message");
+    cx.simulate_keystrokes(&primary("z"));
+    settle(&mut cx);
+    assert!(undo_offered(&mut cx).is_none(), "Undo is used once");
+    assert!(find(&mut cx, &notice).is_none());
+    click(&mut cx, "Message");
+    cx.simulate_keystrokes("up");
+    settle(&mut cx);
+    assert_eq!(editing(&mut cx), Some(original), "the old text is back");
+
+    click_editing(&mut cx);
+    cx.simulate_keystrokes(&primary("a"));
+    cx.simulate_input("Moved to Friday");
+    cx.simulate_keystrokes("enter");
+    settle(&mut cx);
+    assert!(undo_offered(&mut cx).is_some());
+    cx.executor()
+        .advance_clock(matty_app::edit_undo::SHOWN_FOR + Duration::from_secs(1));
+    settle(&mut cx);
+    assert!(undo_offered(&mut cx).is_none(), "Undo goes by itself");
+
+    // Sending a message is moving on.
+    cx.simulate_keystrokes("up");
+    settle(&mut cx);
+    click_editing(&mut cx);
+    cx.simulate_keystrokes(&primary("a"));
+    cx.simulate_input("Moved to Monday");
+    cx.simulate_keystrokes("enter");
+    settle(&mut cx);
+    assert!(undo_offered(&mut cx).is_some());
+    click(&mut cx, "Message");
+    cx.simulate_input("See you then");
+    cx.simulate_keystrokes("enter");
+    settle(&mut cx);
+    assert!(undo_offered(&mut cx).is_none(), "sending takes Undo away");
+}
+
+/// Undo can't put back the text from before an edit over a newer one made
+/// in a pop-out (A to B here, then B to C there, within the ten seconds):
+/// the pop-out's edit takes the main window's Undo away.
+#[gpui_kit::test]
+fn an_edit_in_a_pop_out_takes_the_main_windows_undo_away(cx: &mut TestAppContext) {
+    let mut cx = open(cx);
+    click(&mut cx, "Message");
+    cx.simulate_keystrokes("up");
+    settle(&mut cx);
+    click_editing(&mut cx);
+    cx.simulate_keystrokes(&primary("a"));
+    cx.simulate_input("Moved to Thursday");
+    cx.simulate_keystrokes("enter");
+    settle(&mut cx);
+    assert!(undo_offered(&mut cx).is_some(), "A to B offers Undo");
+
+    let before = cx.update(|_, cx| cx.windows());
+    click(&mut cx, "Message");
+    cx.simulate_keystrokes(&primary("shift-o"));
+    settle(&mut cx);
+    let popped = cx
+        .update(|_, cx| cx.windows())
+        .into_iter()
+        .find(|window| !before.contains(window))
+        .expect("the channel popped out");
+    let mut pop = VisualTestContext::from_window(popped, &cx.cx);
+    pop.update(|window, _| window.activate_window());
+    settle(&mut pop);
+    click(&mut pop, "Message");
+    pop.simulate_keystrokes("up");
+    settle(&mut pop);
+    click_editing(&mut pop);
+    pop.simulate_keystrokes(&primary("a"));
+    pop.simulate_input("Moved to Friday");
+    pop.simulate_keystrokes("enter");
+    settle(&mut pop);
+    assert!(
+        undo_offered(&mut cx).is_none(),
+        "B to C in the pop-out takes Undo away"
+    );
+
+    cx.update(|window, _| window.activate_window());
+    click(&mut cx, "Message");
+    cx.simulate_keystrokes(&primary("z"));
+    settle(&mut cx);
+    cx.simulate_keystrokes("up");
+    settle(&mut cx);
+    assert_eq!(
+        editing(&mut cx).as_deref(),
+        Some("Moved to Thursday"),
+        "Ctrl/Cmd+Z put nothing back"
+    );
+}
+
+/// The last control labelled `label`: a dialog draws over the window, after
+/// it.
+fn last(cx: &mut VisualTestContext, label: &str) -> Point<Pixels> {
+    use gpui_kit::test::TestQueryExt as _;
+    cx.update(|window, _| {
+        window
+            .elements()
+            .into_iter()
+            .rev()
+            .find(|element| element.label() == Some(label))
+            .map(|element| element.bounds().center())
+    })
+    .unwrap_or_else(|| panic!("nothing is labelled {label:?}"))
+}
+
+/// Settings is a panel over the window, not a window of its own: Ctrl+,
+/// from the composer opens it with its sections beside the page; Esc
+/// clears a search before it closes it; a click beside the panel and its
+/// close button close it too, and the composer has the caret again.
+#[gpui_kit::test]
+fn settings_opens_over_the_window_and_closes_like_a_dialog(cx: &mut TestAppContext) {
+    let mut cx = open(cx);
+    cx.simulate_resize(gpui_kit::size(px(1200.), px(800.)));
+    settle(&mut cx);
+    let windows = cx.update(|_, cx| cx.windows().len());
+    let open_settings = |cx: &mut VisualTestContext| {
+        click(cx, "Message");
+        cx.simulate_keystrokes(&primary(","));
+        settle(cx);
+        assert!(find(cx, "Search settings").is_some(), "Settings opened");
+    };
+    let shown = |cx: &mut VisualTestContext| find(cx, "Search settings").is_some();
+
+    open_settings(&mut cx);
+    assert_eq!(cx.update(|_, cx| cx.windows().len()), windows);
+    // The sections sit beside the page at this size, not behind a menu.
+    assert!(find(&mut cx, "Appearance").is_some());
+    cx.simulate_keystrokes(&primary("f"));
+    cx.simulate_input("theme");
+    settle(&mut cx);
+    assert_eq!(
+        find(&mut cx, "Search settings")
+            .and_then(|field| field.value().map(str::to_owned))
+            .as_deref(),
+        Some("theme")
+    );
+    cx.simulate_keystrokes("escape");
+    settle(&mut cx);
+    assert!(shown(&mut cx), "the first Esc clears the search");
+    cx.simulate_keystrokes("escape");
+    settle(&mut cx);
+    assert!(!shown(&mut cx), "the second closes Settings");
+    assert!(in_text_field(&mut cx), "the caret is back in the composer");
+
+    open_settings(&mut cx);
+    click_at(&mut cx, point(px(30.), px(400.)));
+    assert!(!shown(&mut cx), "a click beside the panel closes it");
+
+    open_settings(&mut cx);
+    let close = last(&mut cx, "Close");
+    click_at(&mut cx, close);
+    assert!(!shown(&mut cx), "its close button closes it");
 }

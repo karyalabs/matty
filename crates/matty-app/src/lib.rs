@@ -34,6 +34,7 @@ pub mod dnd;
 pub mod dnd_allow;
 pub mod draft_link;
 pub mod drafts;
+pub mod edit_undo;
 pub mod embeds;
 pub mod emoji;
 pub mod emoji_manager;
@@ -57,6 +58,8 @@ pub mod issue_link;
 pub mod link_check;
 pub mod links;
 pub mod live;
+#[cfg(test)]
+mod lockfile;
 pub mod logging;
 pub mod login;
 pub mod login_item;
@@ -75,6 +78,7 @@ pub mod online_watch;
 pub mod palette;
 pub mod paused_summary;
 pub mod perf;
+mod pointer_menu;
 pub mod popout;
 mod post_row;
 pub mod preview;
@@ -604,6 +608,20 @@ pub mod test_support {
         main(view).read(cx).reply_previewed_for_tests(cx)
     }
 
+    /// The channels the sidebar marks with a draft, and its Drafts count.
+    pub fn sidebar_drafts(view: &AnyView, cx: &App) -> (Vec<String>, usize) {
+        let main = main(view).read(cx);
+        let model = main.sidebar_model_for_tests(cx);
+        let mut drafted: Vec<String> = model.drafted.iter().map(|id| id.to_string()).collect();
+        drafted.sort();
+        (drafted, model.drafts)
+    }
+
+    /// Whether the messaging help is open.
+    pub fn messaging_help_open(view: &AnyView, cx: &App) -> bool {
+        main(view).read(cx).messaging_help_open_for_tests(cx)
+    }
+
     /// Whether split view's second pane shows and has focus.
     pub fn second_pane_focused(view: &AnyView, cx: &App) -> bool {
         main(view).read(cx).second_focused_for_tests()
@@ -786,8 +804,8 @@ fn follow_close_to_tray(settings: &Entity<SettingsStore>, cx: &mut App) {
                 .try_global::<Shown>()
                 .map(|shown| (shown.badge, shown.detail.clone()))
                 .unwrap_or_default();
-            // Settings can be open in a separate window. Don't leave the
-            // main window hidden when Settings removes its tray icon.
+            // Don't leave the main window hidden when its tray icon goes:
+            // nothing would bring it back.
             #[cfg(target_os = "windows")]
             if let Some(handle) = cx.try_global::<MainHandle>().map(|main| main.window) {
                 let _ = handle.update(cx, |_, window, _| tray_window::show_if_hidden(window));

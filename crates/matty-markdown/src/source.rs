@@ -131,22 +131,26 @@ pub fn link_keys_in_source(text: &str, rules: &[(&str, &str)]) -> String {
 /// to their `matty://` URLs, and the emoji `is_emoji` knows as
 /// `![:name:](emoji:name)` images, the form gpuicn's `CustomEmoji` draws.
 pub fn link_entities_in_source(text: &str, is_emoji: &dyn Fn(&str) -> bool) -> String {
-    link_entities_and_emoji_in_source(text, is_emoji, &|_| None)
+    link_entities_and_emoji_in_source(text, is_emoji, &|_| None, &|_| None)
 }
 
-/// [`link_entities_in_source`], with the emoji `glyph` knows (system emoji,
-/// such as `:clown_face:`) written as their glyph instead of an image link.
-/// `is_emoji` must know them too.
+/// [`link_entities_in_source`], with system emoji drawn from the font
+/// rather than as images, but still as `![🤡](emoji:clown_face)` images so
+/// the application can name each on hover: the `:clown_face:` codes
+/// `glyph` knows (`is_emoji` must know them too), and the 🤡 glyphs typed
+/// as they are that `glyph_name` names.
 pub fn link_entities_and_emoji_in_source(
     text: &str,
     is_emoji: &dyn Fn(&str) -> bool,
     glyph: &dyn Fn(&str) -> Option<String>,
+    glyph_name: &dyn Fn(&str) -> Option<String>,
 ) -> String {
     let mut out = String::with_capacity(text.len());
     let mut copied = 0;
     for run in text_runs(text) {
         let run_text = &text[run.clone()];
         let urls = link_spans(run_text);
+        let mut spans: Vec<(Range<usize>, String)> = Vec::new();
         for entity in find(run_text, is_emoji) {
             if urls
                 .iter()
@@ -154,42 +158,92 @@ pub fn link_entities_and_emoji_in_source(
             {
                 continue;
             }
-            let start = run.start + entity.start;
-            let end = run.start + entity.end;
             // `\@ana`: the writer escaped it, so it stays text.
-            if text[..start].ends_with('\\') {
+            if text[..run.start + entity.start].ends_with('\\') {
                 continue;
             }
-            out.push_str(&text[copied..start]);
+            let written = &run_text[entity.start..entity.end];
             let emoji = entity.url.strip_prefix("matty://emoji/");
-            if let Some(glyph) = emoji.and_then(glyph) {
-                out.push_str(&glyph);
-                copied = end;
-                continue;
+            let replacement = match (emoji, emoji.and_then(glyph)) {
+                (Some(name), Some(glyph)) => format!("![{glyph}](emoji:{name})"),
+                (Some(name), None) => format!("![{}](emoji:{name})", escaped(written)),
+                (None, _) => format!("[{}]({})", escaped(written), entity.url),
+            };
+            spans.push((entity.start..entity.end, replacement));
+        }
+        let taken = |at: usize| {
+            spans.iter().any(|(span, _)| span.contains(&at))
+                || urls.iter().any(|url| url.contains(&at))
+        };
+        let mut glyphs = Vec::new();
+        let mut from = 0;
+        while let Some((at, found, name)) = next_glyph(run_text, from, glyph_name) {
+            from = at + found.len();
+            if !taken(at) {
+                glyphs.push((at..from, format!("![{found}](emoji:{name})")));
             }
-            if emoji.is_some() {
-                out.push('!');
-            }
-            out.push('[');
-            for c in text[start..end].chars() {
-                if matches!(c, '\\' | '*' | '_' | '[' | ']' | '`') {
-                    out.push('\\');
-                }
-                out.push(c);
-            }
-            out.push_str("](");
-            match emoji {
-                Some(name) => {
-                    out.push_str("emoji:");
-                    out.push_str(name);
-                }
-                None => out.push_str(&entity.url),
-            }
-            out.push(')');
-            copied = end;
+        }
+        spans.extend(glyphs);
+        spans.sort_by_key(|(span, _)| span.start);
+        for (span, replacement) in spans {
+            out.push_str(&text[copied..run.start + span.start]);
+            out.push_str(&replacement);
+            copied = run.start + span.end;
         }
     }
     out.push_str(&text[copied..]);
+    out
+}
+
+/// The longest emoji ZWJ sequence, in code points, that a glyph is looked
+/// up by (a family with skin tones).
+const LONGEST_GLYPH: usize = 12;
+
+/// The first emoji glyph in `text` from byte `from` that `glyph_name`
+/// names, with where it starts and its name: the longest sequence it
+/// knows, so 👍🏽 is one emoji and not 👍 then a tone.
+fn next_glyph<'a>(
+    text: &'a str,
+    from: usize,
+    glyph_name: &dyn Fn(&str) -> Option<String>,
+) -> Option<(usize, &'a str, String)> {
+    let rest = &text[from..];
+    for (offset, c) in rest.char_indices() {
+        // Letters of any script, spaces and ASCII are never emoji on their
+        // own, and skipping them keeps long messages cheap.
+        if c.is_ascii() || c.is_alphanumeric() || c.is_whitespace() {
+            continue;
+        }
+        let at = from + offset;
+        let ends: Vec<usize> = text[at..]
+            .char_indices()
+            .skip(1)
+            .map(|(end, _)| at + end)
+            .chain(std::iter::once(text.len()))
+            .take(LONGEST_GLYPH)
+            .collect();
+        for &end in ends.iter().rev() {
+            let found = &text[at..end];
+            // ©, ™ or ↔ alone are text unless U+FE0F asks for the emoji.
+            let symbol = found.chars().count() == 1 && u32::from(c) < 0x1f000;
+            if !symbol && let Some(name) = glyph_name(found) {
+                return Some((at, found, name));
+            }
+        }
+    }
+    None
+}
+
+/// `text` with the characters that would end or mark up a link's label
+/// escaped.
+fn escaped(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if matches!(c, '\\' | '*' | '_' | '[' | ']' | '`') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
     out
 }
 
@@ -617,10 +671,17 @@ mod tests {
     }
 
     #[test]
-    fn system_emoji_become_glyphs() {
+    fn system_emoji_become_named_glyphs() {
         let glyph = |name: &str| match name {
             "clown_face" => Some("🤡".to_owned()),
             "+1_medium_skin_tone" => Some("👍🏽".to_owned()),
+            _ => None,
+        };
+        let glyph_name = |glyph: &str| match glyph {
+            "🤡" => Some("clown_face".to_owned()),
+            "👍" => Some("+1".to_owned()),
+            "©" => Some("copyright".to_owned()),
+            "👍🏽" => Some("+1_medium_skin_tone".to_owned()),
             _ => None,
         };
         let known = |name: &str| glyph(name).is_some() || name == "tada";
@@ -628,9 +689,17 @@ mod tests {
             link_entities_and_emoji_in_source(
                 "lol :clown_face: :+1_medium_skin_tone: :tada: :nope: `:clown_face:`",
                 &known,
-                &glyph
+                &glyph,
+                &glyph_name,
             ),
-            "lol 🤡 👍🏽 ![:tada:](emoji:tada) :nope: `:clown_face:`"
+            "lol ![🤡](emoji:clown_face) ![👍🏽](emoji:+1_medium_skin_tone) \
+             ![:tada:](emoji:tada) :nope: `:clown_face:`"
+        );
+        // Typed as glyphs: the longest one known, never inside code, and
+        // other scripts' letters stay as they are.
+        assert_eq!(
+            link_entities_and_emoji_in_source("ок 👍🏽👍 — `🤡` 🤡 ©", &known, &glyph, &glyph_name,),
+            "ок ![👍🏽](emoji:+1_medium_skin_tone)![👍](emoji:+1) — `🤡` ![🤡](emoji:clown_face) ©"
         );
     }
 

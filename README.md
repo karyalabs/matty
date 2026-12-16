@@ -265,7 +265,8 @@ The demo opens at the latest message in #general. Use
 `MATTY_PREVIEW=activity` to show the unread divider, simulated typing and new arrivals.
 Use `MATTY_PREVIEW=failures` to try Retry all in #general. Use
 `MATTY_PREVIEW=loading` to inspect loading states in #gpui and Threads. Use
-`MATTY_PREVIEW=expires` to have the session expire 30 seconds after launch.
+`MATTY_PREVIEW=expires` to have the session expire 30 seconds after launch. Use
+`MATTY_PREVIEW=long-names` for a group message named after its eight members.
 
 On macOS, notifications only show from an app bundle. `scripts/dev-bundle`
 builds an ad-hoc signed `target/Matty Dev.app` with its own bundle id and

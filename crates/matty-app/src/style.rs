@@ -375,8 +375,11 @@ pub fn install_theme(mut next: UiTheme, palette: Palette, cx: &mut App) {
 }
 
 /// Applies the "Reduce motion" preference to the installed theme, so every
-/// gpuicn transition snaps to its target; a no-op when nothing changes.
+/// gpuicn transition snaps to its target, and to GPUI, so animated images
+/// (a custom emoji's GIF) hold their first frame; a no-op when nothing
+/// changes.
 pub fn set_reduced_motion(reduced: bool, cx: &mut App) {
+    cx.set_reduce_motion(reduced);
     let theme = UiTheme::read(cx);
     if theme.motion.reduced != reduced {
         let mut next = theme.clone();
@@ -396,6 +399,11 @@ pub struct TypeStyle {
     /// Font weight.
     pub weight: FontWeight,
 }
+
+/// The flex shrink factor of secondary text in a header row, such as a
+/// channel's purpose beside its name: so much more than the default 1 that it
+/// shrinks away entirely before the title beside it starts to truncate.
+pub const YIELD_FIRST: f32 = 1000.;
 
 /// Channel names in headers and dialog titles. A clear step above
 /// everything else, so the page has one loudest line.
@@ -419,19 +427,19 @@ pub const GROUP_LABEL: TypeStyle = TypeStyle {
 };
 /// Post text and the composer, set for reading.
 pub const BODY: TypeStyle = TypeStyle {
-    size: 14.5,
+    size: 15.,
     line: 22.,
     weight: FontWeight::NORMAL,
 };
 /// Sidebar rows, buttons, menus and the title bar.
 pub const UI: TypeStyle = TypeStyle {
-    size: 13.5,
+    size: 14.,
     line: 20.,
     weight: FontWeight::NORMAL,
 };
 /// Unread rows, author names and labels. The only bold step; keep it rare.
 pub const UI_STRONG: TypeStyle = TypeStyle {
-    size: 13.5,
+    size: 14.,
     line: 20.,
     weight: FontWeight::SEMIBOLD,
 };
@@ -443,7 +451,7 @@ pub const META: TypeStyle = TypeStyle {
 };
 /// Sidebar category names, rendered uppercase.
 pub const LABEL: TypeStyle = TypeStyle {
-    size: 11.,
+    size: 12.,
     line: 16.,
     weight: FontWeight::MEDIUM,
 };

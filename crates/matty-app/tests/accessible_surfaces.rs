@@ -133,9 +133,6 @@ fn the_new_surfaces_have_no_unnamed_controls(cx: &mut gpui_kit::TestAppContext) 
         ("Post menu", "More actions", "Copy link"),
     ];
     for (surface, opener, expected) in menus {
-        if opener == "Message priority" {
-            click(&mut cx, "More writing tools");
-        }
         if opener == "More actions" {
             // A post draws its actions while the mouse is over it.
             hover(&mut cx, "Acknowledge");
@@ -145,11 +142,10 @@ fn the_new_surfaces_have_no_unnamed_controls(cx: &mut gpui_kit::TestAppContext) 
         close(&mut cx);
     }
 
-    // The composer's formatting row (#219), and its preview of a message
+    // The composer's formatting bar (#219), and its preview of a message
     // with a link in it. The preview draws no controls of its own, so its
     // audit covers the composer around it.
-    click(&mut cx, "Show formatting");
-    audit(&mut cx, "Formatting row", "Numbered list", &mut failures);
+    audit(&mut cx, "Formatting bar", "Numbered list", &mut failures);
     cx.dispatch_action(actions::FocusComposer);
     cx.run_until_parked();
     cx.simulate_input("See **the plan** at https://example.com/plan");
@@ -158,6 +154,13 @@ fn the_new_surfaces_have_no_unnamed_controls(cx: &mut gpui_kit::TestAppContext) 
     audit(&mut cx, "Message preview", "Preview", &mut failures);
     click(&mut cx, "Preview");
     click(&mut cx, "Hide formatting");
+    audit(
+        &mut cx,
+        "Hidden formatting bar",
+        "Show formatting",
+        &mut failures,
+    );
+    click(&mut cx, "Show formatting");
     cx.dispatch_action(actions::FocusComposer);
     cx.simulate_keystrokes(if cfg!(target_os = "macos") {
         "cmd-a backspace"

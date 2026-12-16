@@ -1,79 +1,77 @@
-//! The Settings window (#732, docs/specs/settings-window-and-team-switcher.md
-//! §1): a window of its own on the desktop, a full-window overlay on the web.
-//! Both host one [`SettingsView`]: a section list with a search field on the
-//! left, the chosen section's page on the right. The pages are the main
-//! window's (`settings_pages.rs`); this view only hosts and lays them out, so
-//! every change applies to the main window at once.
+//! Settings (#732, docs/specs/settings-window-and-team-switcher.md §1): a
+//! modal panel over the main window, as in Mattermost, with the section
+//! list and a search field on the left and the chosen section's page on the
+//! right. The pages are the main window's (`settings_pages.rs`); this view
+//! only hosts and lays them out, so every change applies to the window at
+//! once. Being part of the window, it stays in front of it while its
+//! toasts are used, and the window's own toasts show over it.
 
 use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui_icons::{LucideIcon, lucide};
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Bounds, Context, Entity, FocusHandle, Focusable,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
-    Subscription, WeakEntity, Window, WindowBounds, WindowHandle, WindowOptions, div, point, px,
-    size,
+    AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable,
+    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, SharedString, Size,
+    Styled as _, Subscription, WeakEntity, Window, div, size,
 };
 
 use super::MainWindow;
 use super::settings_pages::{Section, section_list};
 use crate::actions::{self, CloseWindow, FocusSearch};
-use crate::settings::{SettingsChanged, SettingsStore, WindowGeometry};
+use crate::settings::{SettingsChanged, SettingsStore};
 use crate::style::{self, TypeStyleExt as _, metrics, scaled};
 use crate::t;
 use crate::ui::{
     button::{Button, ButtonSize, ButtonVariant},
-    dialog::DialogHandle,
+    dialog::{DialogHandle, dialog_close, dialog_popup, dialog_title, dialog_with},
     input::{Input, InputEvent, InputState},
     input_group::{InputGroup, InputGroupAddon},
     menu::MenuState,
     scroll_area::ScrollArea,
     select::{SelectEvent, SelectItem, SelectState},
-    theme::UiTheme,
-    title_bar::TitleBar,
+    theme::{UiTheme, primitives::dismiss},
     toast::ToastState,
 };
 
-/// The window's size the first time it opens, in logical px.
-const DEFAULT_SIZE: (f32, f32) = (880., 640.);
-/// The smallest the window gets.
-const MIN_SIZE: (f32, f32) = (720., 520.);
+/// The panel's largest size, in px at zoom 1. A smaller window gets a
+/// smaller panel, inside a margin.
+const MAX_SIZE: (f32, f32) = (1040., 760.);
 /// The section list's width, in px at zoom 1.
 pub(super) const SECTION_LIST_WIDTH: f32 = 212.;
+/// The narrowest page shown beside the section list; a narrower panel puts
+/// the list behind a menu button.
+const PAGE_MIN_WIDTH: f32 = 440.;
 
-/// Where a [`SettingsView`] is shown.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Host {
-    /// A window of its own (macOS, Linux, Windows).
-    Window,
-    /// Over the main window's workspace (the web, which has one window).
-    Overlay,
+/// The panel's size in a window `viewport` big: [`MAX_SIZE`], or less to
+/// keep a margin around it.
+fn panel_size(viewport: Size<Pixels>, theme: &UiTheme) -> Size<Pixels> {
+    let margin = theme.space(6.) * 2.;
+    size(
+        scaled(theme, MAX_SIZE.0).min(viewport.width - margin),
+        scaled(theme, MAX_SIZE.1).min(viewport.height - margin),
+    )
 }
 
-impl Host {
-    /// The host this build uses: GPUI on the web has one window.
-    pub(crate) fn current() -> Self {
-        if cfg!(target_family = "wasm") {
-            Self::Overlay
-        } else {
-            Self::Window
+/// What the main window keeps of Settings.
+pub(super) struct SettingsHost {
+    /// The open Settings.
+    pub(super) view: Option<Entity<SettingsView>>,
+    /// Opens and closes the panel; Esc, its close button and a click beside
+    /// it close it.
+    pub(super) dialog: DialogHandle,
+    /// Settings just opened: focus goes into it once it draws.
+    focus_view: bool,
+}
+
+impl Default for SettingsHost {
+    fn default() -> Self {
+        Self {
+            view: None,
+            dialog: DialogHandle::new(false),
+            focus_view: false,
         }
     }
-}
-
-/// What the main window keeps of an open Settings.
-#[derive(Default)]
-pub(super) struct SettingsHost {
-    /// The open window, on the desktop.
-    pub(super) window: Option<WindowHandle<SettingsView>>,
-    /// The open overlay, on the web.
-    pub(super) overlay: Option<Entity<SettingsView>>,
-    /// The section to show in a window asked for that has not opened yet,
-    /// so a second quick request doesn't open a second window.
-    pub(super) opening: Option<Section>,
-    /// A search to show once a window asked for has opened (#1626).
-    pub(super) search_on_open: Option<SharedString>,
 }
 
 /// What a page select does with the value picked.
@@ -213,27 +211,24 @@ impl PageSelects {
 /// Settings: the section list and search on the left, a page on the right.
 pub(crate) struct SettingsView {
     main: WeakEntity<MainWindow>,
-    host: Host,
     section: Section,
     sections_open: bool,
     search: Entity<InputState>,
     focus: FocusHandle,
     pub(super) selects: PageSelects,
-    /// What the style actions did, as toasts (spec §1.3).
-    toasts: Entity<ToastState>,
     _subscriptions: Vec<Subscription>,
 }
 
 impl SettingsView {
     fn new(
         main: &Entity<MainWindow>,
-        host: Host,
+        toasts: WeakEntity<ToastState>,
         section: Section,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(t!("settings-search")));
-        let mut subscriptions = vec![
+        let subscriptions = vec![
             // A setting changed here or anywhere else redraws the page.
             cx.observe(main, |_, _, cx| cx.notify()),
             cx.subscribe(
@@ -247,27 +242,16 @@ impl SettingsView {
                 }
             }),
         ];
-        if host == Host::Window {
-            subscriptions.push(
-                cx.observe_window_appearance(window, |_, window, cx| {
-                    crate::apply_theme(window, cx)
-                }),
-            );
-            subscriptions.push(
-                cx.observe_window_bounds(window, |_, window, cx| remember_bounds(window, cx)),
-            );
-        }
-        let toasts = cx.new(ToastState::new);
-        cx.set_global(super::style_library::StyleToasts(toasts.downgrade()));
+        // What the style actions did shows in the window's toasts (spec
+        // §1.3), over the panel.
+        cx.set_global(super::style_library::StyleToasts(toasts));
         Self {
             main: main.downgrade(),
-            host,
             section,
             sections_open: false,
             search,
             focus: cx.focus_handle(),
             selects: PageSelects::default(),
-            toasts,
             _subscriptions: subscriptions,
         }
     }
@@ -302,29 +286,25 @@ impl SettingsView {
     }
 
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        match self.host {
-            Host::Window => window.remove_window(),
-            Host::Overlay => {
-                self.main
-                    .update(cx, |main, cx| main.close_settings(cx))
-                    .ok();
-            }
-        }
+        self.main
+            .update(cx, |main, cx| main.close_settings(window, cx))
+            .ok();
     }
 
-    /// Esc clears a search, else closes Settings. Popovers and dialogs in
-    /// the page take Esc first.
-    fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Esc closes the section menu, else clears a search; returns whether
+    /// it did, else Esc closes Settings. Popovers and dialogs in the page
+    /// take Esc first.
+    fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.sections_open {
             self.sections_open = false;
-            cx.notify();
-        } else if self.query(cx).is_empty() {
-            self.close(window, cx);
-        } else {
+        } else if !self.query(cx).is_empty() {
             self.search
                 .update(cx, |search, cx| search.set_value("", window, cx));
-            cx.notify();
+        } else {
+            return false;
         }
+        cx.notify();
+        true
     }
 
     fn search_field(&self, theme: &UiTheme) -> impl IntoElement {
@@ -371,6 +351,21 @@ impl SettingsView {
             .children(signed_in.map(|line| div().truncate().child(line)))
             .child(div().truncate().child(version))
     }
+
+    /// The title and the close button across the top of the panel.
+    fn header(&self, theme: &UiTheme, cx: &App) -> impl IntoElement {
+        div()
+            .relative()
+            .flex_none()
+            .flex()
+            .items_center()
+            .h(scaled(theme, 44.))
+            .px(theme.space(4.))
+            .border_b_1()
+            .border_color(theme.colors.border)
+            .child(dialog_title("settings.title", cx).child(t!("prefs-title")))
+            .child(dialog_close("settings.close", cx))
+    }
 }
 
 impl Focusable for SettingsView {
@@ -385,7 +380,8 @@ impl Render for SettingsView {
         let Some(main) = self.main.upgrade() else {
             return div().into_any_element();
         };
-        let compact = window.viewport_size().width < scaled(&theme, SECTION_LIST_WIDTH + 480.);
+        let panel = panel_size(window.viewport_size(), &theme);
+        let compact = panel.width < scaled(&theme, SECTION_LIST_WIDTH + PAGE_MIN_WIDTH);
         self.sections_open &= compact;
         let query = self.query(cx);
         let section = self.section;
@@ -410,16 +406,6 @@ impl Render for SettingsView {
                 },
                 cx,
             )
-        });
-        let done = (self.host == Host::Overlay).then(|| {
-            let view = cx.entity().downgrade();
-            Button::new("settings.done")
-                .variant(ButtonVariant::Outline)
-                .size(ButtonSize::Sm)
-                .label(t!("prefs-done"))
-                .on_click(move |_, window, cx| {
-                    view.update(cx, |this, cx| this.close(window, cx)).ok();
-                })
         });
         let search = div()
             .flex()
@@ -449,8 +435,7 @@ impl Render for SettingsView {
                         })),
                 )
             }))
-            .child(div().flex_1().min_w_0().child(self.search_field(&theme)))
-            .children(done);
+            .child(div().flex_1().min_w_0().child(self.search_field(&theme)));
         let sidebar = div()
             .flex_shrink_0()
             .flex()
@@ -490,8 +475,6 @@ impl Render for SettingsView {
         let layout = div().flex_1().min_h_0().flex();
         let layout = if compact { layout.flex_col() } else { layout };
         let layout = layout.child(sidebar).children(body);
-        let view = cx.entity().downgrade();
-        let escape = view.clone();
         let root = div()
             .key_context(actions::SETTINGS)
             .track_focus(&self.focus)
@@ -501,108 +484,26 @@ impl Render for SettingsView {
                 window.focus(&focus, cx);
             }))
             .on_action(cx.listener(|_, _: &actions::OpenSettings, _, _| {}))
-            .on_key_down(move |event, window, cx| {
-                if event.keystroke.key == "escape" && !event.keystroke.modifiers.modified() {
-                    escape.update(cx, |this, cx| this.escape(window, cx)).ok();
-                }
-            })
             .size_full()
             .flex()
             .flex_col()
-            .bg(theme.colors.background)
             .text_color(theme.colors.foreground)
             .font_family(theme.fonts.body.clone())
             .type_style(style::UI, &theme)
-            .color_emoji();
-        match self.host {
-            Host::Window => root
-                .child(
-                    TitleBar::new()
-                        .page(true)
-                        .h(px(metrics::TITLE_BAR_HEIGHT))
-                        .on_close(move |_, window, cx| {
-                            view.update(cx, |this, cx| this.close(window, cx)).ok();
-                        })
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .flex()
-                                .justify_center()
-                                .text_color(theme.colors.muted_foreground)
-                                .child(t!("prefs-title")),
-                        ),
-                )
-                .child(layout)
-                .child(self.toasts.clone())
-                .into_any_element(),
-            // Over the whole page: signed in, the main window draws no title
-            // bar to stay clear of. `occlude` keeps clicks, hovers and
-            // scrolling from reaching the workspace underneath.
-            Host::Overlay => root
-                .absolute()
-                .inset_0()
-                .occlude()
-                .child(layout)
-                .child(self.toasts.clone())
-                .into_any_element(),
-        }
+            .color_emoji()
+            .child(self.header(&theme, cx))
+            .child(layout);
+        // Esc first closes the section menu or clears a search; its own key
+        // context, around the view's, takes it before the panel does.
+        let escape = cx.entity().downgrade();
+        dismiss::on_escape(div().size_full(), move |window, cx| {
+            escape
+                .update(cx, |this, cx| this.escape(window, cx))
+                .unwrap_or(false)
+        })
+        .child(root)
+        .into_any_element()
     }
-}
-
-/// Saves where the Settings window is, for next time.
-fn remember_bounds(window: &mut Window, cx: &mut App) {
-    if window.is_fullscreen() {
-        return;
-    }
-    let bounds = window.window_bounds().get_bounds();
-    let geometry = WindowGeometry {
-        x: f32::from(bounds.origin.x),
-        y: f32::from(bounds.origin.y),
-        width: f32::from(bounds.size.width),
-        height: f32::from(bounds.size.height),
-        maximized: window.is_maximized(),
-        fullscreen: false,
-    };
-    SettingsStore::global(cx).update(cx, |store, cx| {
-        if store.get().settings_window != Some(geometry) {
-            store.update(cx, |s| s.settings_window = Some(geometry));
-        }
-    });
-}
-
-fn window_options(saved: Option<WindowGeometry>, cx: &App) -> WindowOptions {
-    let bounds = match saved {
-        Some(geometry) => {
-            let bounds = Bounds::new(
-                point(px(geometry.x), px(geometry.y)),
-                size(
-                    px(geometry.width.max(MIN_SIZE.0)),
-                    px(geometry.height.max(MIN_SIZE.1)),
-                ),
-            );
-            if geometry.maximized {
-                WindowBounds::Maximized(bounds)
-            } else {
-                WindowBounds::Windowed(bounds)
-            }
-        }
-        None => WindowBounds::Windowed(Bounds::centered(
-            None,
-            size(px(DEFAULT_SIZE.0), px(DEFAULT_SIZE.1)),
-            cx,
-        )),
-    };
-    let mut options = WindowOptions {
-        window_bounds: Some(bounds),
-        window_min_size: Some(size(px(MIN_SIZE.0), px(MIN_SIZE.1))),
-        app_id: Some(crate::APP_ID.into()),
-        ..style::title_bar_window_options()
-    };
-    if let Some(titlebar) = options.titlebar.as_mut() {
-        titlebar.title = Some(t!("prefs-title"));
-    }
-    options
 }
 
 impl MainWindow {
@@ -613,78 +514,17 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(handle) = self.settings_host.window
-            && handle
-                .update(cx, |view, window, cx| {
-                    window.activate_window();
-                    view.show(section, window, cx);
-                })
-                .is_ok()
-        {
-            return;
-        }
-        if let Some(overlay) = &self.settings_host.overlay {
-            overlay.update(cx, |view, cx| view.show(section, window, cx));
-            return;
-        }
-        if let Some(opening) = self.settings_host.opening.as_mut() {
-            *opening = section;
+        if let Some(view) = &self.settings_host.view {
+            view.update(cx, |view, cx| view.show(section, window, cx));
             return;
         }
         let main = cx.entity();
-        match Host::current() {
-            Host::Overlay => {
-                let view =
-                    cx.new(|cx| SettingsView::new(&main, Host::Overlay, section, window, cx));
-                let focus = view.read(cx).focus.clone();
-                window.focus(&focus, cx);
-                self.settings_host.overlay = Some(view);
-                cx.notify();
-            }
-            Host::Window => {
-                let saved = self.settings.read(cx).get().settings_window;
-                let options = window_options(saved, cx);
-                self.settings_host.opening = Some(section);
-                cx.defer(move |cx| {
-                    let opened = cx.open_window(options, {
-                        let main = main.clone();
-                        move |window, cx| {
-                            crate::apply_theme(window, cx);
-                            let view = cx.new(|cx| {
-                                SettingsView::new(&main, Host::Window, section, window, cx)
-                            });
-                            let focus = view.read(cx).focus.clone();
-                            window.focus(&focus, cx);
-                            view
-                        }
-                    });
-                    cx.spawn(async move |cx| match opened.await {
-                        Ok(handle) => main.update(cx, |main, cx| {
-                            let asked = main.settings_host.opening.take();
-                            main.settings_host.window = Some(handle);
-                            if let Some(query) = main.settings_host.search_on_open.take()
-                                && let Err(error) = handle.update(cx, |view, window, cx| {
-                                    view.search_for(query, window, cx)
-                                })
-                            {
-                                tracing::warn!(%error, "could not search Settings");
-                            }
-                            if let Some(asked) = asked.filter(|asked| *asked != section)
-                                && let Err(error) = handle
-                                    .update(cx, |view, window, cx| view.show(asked, window, cx))
-                            {
-                                tracing::warn!(%error, "could not show a Settings section");
-                            }
-                        }),
-                        Err(error) => {
-                            main.update(cx, |main, _| main.settings_host.opening = None);
-                            tracing::warn!(%error, "could not open Settings");
-                        }
-                    })
-                    .detach();
-                });
-            }
-        }
+        let toasts = self.toasts.downgrade();
+        let view = cx.new(|cx| SettingsView::new(&main, toasts, section, window, cx));
+        self.settings_host.view = Some(view);
+        self.settings_host.focus_view = true;
+        self.settings_host.dialog.open(window, cx);
+        cx.notify();
     }
 
     /// Opens Settings on the rows matching `query` (#1626): the search
@@ -696,39 +536,58 @@ impl MainWindow {
         cx: &mut Context<Self>,
     ) {
         self.open_settings(Section::Notifications, window, cx);
-        if let Some(handle) = self.settings_host.window {
-            let query = query.clone();
-            if handle
-                .update(cx, |view, window, cx| view.search_for(query, window, cx))
-                .is_ok()
-            {
-                return;
-            }
+        if let Some(view) = &self.settings_host.view {
+            view.update(cx, |view, cx| view.search_for(query, window, cx));
         }
-        if let Some(overlay) = &self.settings_host.overlay {
-            overlay.update(cx, |view, cx| view.search_for(query, window, cx));
-            return;
-        }
-        self.settings_host.search_on_open = Some(query);
     }
 
-    /// Closes Settings wherever it is open.
-    pub(crate) fn close_settings(&mut self, cx: &mut Context<Self>) {
-        if let Some(handle) = self.settings_host.window.take() {
-            handle
-                .update(cx, |_, window, _| window.remove_window())
-                .ok();
-        }
-        if self.settings_host.overlay.take().is_some() {
+    /// Closes Settings.
+    pub(crate) fn close_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.settings_host.dialog.close(window, cx);
+        if self.settings_host.view.take().is_some() {
             cx.notify();
         }
     }
 
-    /// The overlay to draw over the workspace, on the web.
-    pub(super) fn settings_overlay(&self) -> Option<AnyElement> {
-        self.settings_host
-            .overlay
-            .clone()
-            .map(|view| view.into_any_element())
+    /// The Settings panel, drawn over the workspace while it is open.
+    pub(super) fn settings_dialog(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let host = &mut self.settings_host;
+        if !host.dialog.is_open() {
+            // Esc, the close button or a click beside the panel closed it.
+            host.view = None;
+        }
+        let view = host.view.clone();
+        let panel = panel_size(window.viewport_size(), UiTheme::read(cx));
+        let shown = view.clone();
+        let element = dialog_with(
+            "settings",
+            &host.dialog,
+            move |_, cx| {
+                dialog_popup("settings.panel", t!("prefs-title"), cx)
+                    .p_0()
+                    .gap_0()
+                    .w(panel.width)
+                    .max_w(panel.width)
+                    .h(panel.height)
+                    .overflow_hidden()
+                    .children(shown)
+            },
+            window,
+            cx,
+        )
+        .accessibility_label(t!("prefs-title"));
+        // Opening moves focus onto the panel; the view takes it from there
+        // in the same frame, so its shortcuts work at once.
+        if std::mem::take(&mut host.focus_view)
+            && let Some(view) = view
+        {
+            let focus = view.read(cx).focus.clone();
+            window.focus(&focus, cx);
+        }
+        element.into_any_element()
     }
 }

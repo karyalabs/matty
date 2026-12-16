@@ -1172,8 +1172,10 @@ impl ChannelView {
                         .ok();
                     }),
                 );
-                view.update(cx, |this, cx| this.open_menu(items, at, window, cx))
-                    .ok();
+                view.update(cx, |this, cx| {
+                    this.open_menu("composer.priority", items, at, window, cx)
+                })
+                .ok();
             },
             cx,
         )
@@ -1292,15 +1294,18 @@ impl ChannelView {
                         );
                     }
                     items.push(crate::ui::menu::MenuItem::separator());
-                    items.push(crate::ui::menu::MenuItem::submenu(
-                        "composer.send-remind",
-                        crate::t!("nudge-send-and-remind"),
-                        this.send_and_remind_items(false, cx),
-                    ));
+                    items.push(
+                        crate::ui::menu::MenuItem::submenu(
+                            "composer.send-remind",
+                            crate::t!("nudge-send-and-remind"),
+                            this.send_and_remind_items(false, cx),
+                        )
+                        .icon(gpui_icons::LucideIcon::Clock),
+                    );
                     items.extend(this.send_online_item(cx));
                     items.extend(this.also_send_item(cx));
                     items.extend(this.set_aside_item(cx));
-                    this.open_menu(items, at, window, cx)
+                    this.open_menu("composer.schedule", items, at, window, cx)
                 })
                 .ok();
             },
@@ -1349,7 +1354,7 @@ impl ChannelView {
                         },
                         cx,
                     );
-                    this.open_menu(items, at, window, cx);
+                    this.open_menu("composer.saved-replies", items, at, window, cx);
                 })
                 .ok();
             },
@@ -1545,6 +1550,7 @@ impl ChannelView {
                     name = person.display_name.to_string()
                 ),
             )
+            .icon(gpui_icons::LucideIcon::UserCheck)
             .on_click(move |_, window, cx| {
                 view.update(cx, |this, cx| this.hold_for_online(window, cx))
                     .ok();
@@ -1564,6 +1570,7 @@ impl ChannelView {
         let view = cx.entity().downgrade();
         Some(
             crate::ui::menu::MenuItem::new("composer.set-aside", crate::t!("chan-set-draft-aside"))
+                .icon(gpui_icons::LucideIcon::FilePenLine)
                 .on_click(move |_, window, cx| {
                     view.update(cx, |this, cx| this.set_draft_aside(window, cx))
                         .ok();
@@ -1600,6 +1607,7 @@ impl ChannelView {
         let pick = cx.entity().downgrade();
         Some(
             crate::ui::menu::MenuItem::new("composer.also-send", crate::t!("chan-also-send"))
+                .icon(gpui_icons::LucideIcon::Share2)
                 .on_click(move |_, _, cx| {
                     pick.update(cx, |_, cx| cx.emit(ChannelEvent::PickAlsoSend))
                         .ok();

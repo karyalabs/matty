@@ -506,16 +506,19 @@ pub(crate) fn post_message<H: PostHost>(
     }
     if post.edited && !edited_in_text(post, cx) && parts.editor.is_none() {
         let (history, history_id) = (view.clone(), id.clone());
-        row = row.header_child(crate::channel::edited_marker(
-            element_id::<H>(&id, "edited"),
-            post.mine,
-            post.edited_since_read,
-            &theme,
-            move |_, cx| {
+        let open_history = post.mine.then(|| {
+            Rc::new(move |_: &mut Window, cx: &mut App| {
                 with(&history, cx, |this, cx| {
                     this.open_edit_history(history_id.clone(), cx)
                 })
-            },
+            }) as crate::channel::OpenEditHistory
+        });
+        row = row.header_child(crate::channel::edited_hint(
+            element_id::<H>(&id, "edited"),
+            open_history,
+            post.edited_since_read,
+            undo_offered(post, cx).then(|| id.clone()),
+            &theme,
         ));
     }
     let ack_view = view.clone();
@@ -881,6 +884,7 @@ fn body<H: PostHost>(
                 open
             }))
             .since_read(post.edited_since_read)
+            .undo(undo_offered(post, cx).then(|| id.clone()))
         }),
         image_width,
         cx,
@@ -922,6 +926,11 @@ fn folded_body<H: PostHost>(
                 }),
         )
         .into_any_element()
+}
+
+/// Whether Undo follows the Edited marker of the user's post, just edited.
+fn undo_offered(post: &Post, cx: &App) -> bool {
+    post.mine && crate::edit_undo::offered(&post.id, cx)
 }
 
 /// Whether an edited post says so after its words, as Mattermost does;
@@ -1136,12 +1145,14 @@ pub(crate) fn hover_actions<H: PostHost>(
             !menu_open,
             tip,
             label,
-            button.on_click(move |event: &gpui_kit::ClickEvent, window, cx| {
-                let at = event.position();
-                with(&more_view, cx, |this, cx| {
-                    this.open_post_menu_at(&more_post, at, window, cx)
-                })
-            }),
+            button
+                .opens_menu()
+                .on_click(move |event: &gpui_kit::ClickEvent, window, cx| {
+                    let at = event.position();
+                    with(&more_view, cx, |this, cx| {
+                        this.open_post_menu_at(&more_post, at, window, cx)
+                    })
+                }),
         ))
         .into_any_element()
 }
@@ -1186,6 +1197,7 @@ pub(crate) fn link_items<H: PostHost>(
             gpui_kit::ElementId::Name(format!("{}.link.open", H::PREFIX).into()),
             t!("chan-open-link"),
         )
+        .icon(LucideIcon::ExternalLink)
         .on_click(move |_, _, cx| {
             let url = url.clone();
             with(&view, cx, |this, cx| this.open_post_link(url, cx))
@@ -1201,6 +1213,7 @@ pub(crate) fn link_items<H: PostHost>(
                 gpui_kit::ElementId::Name(format!("{}.link.open-all", H::PREFIX).into()),
                 t!("chan-open-all-links", count = count),
             )
+            .icon(LucideIcon::ExternalLink)
             .on_click(move |_, _, cx| {
                 for url in &all {
                     let url = url.clone();
@@ -1216,6 +1229,7 @@ pub(crate) fn link_items<H: PostHost>(
                 gpui_kit::ElementId::Name(format!("{}.link.copy", H::PREFIX).into()),
                 t!("chan-copy-link-address"),
             )
+            .icon(LucideIcon::Link)
             .on_click(move |_, _, cx| {
                 cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(url.to_string()))
             }),
@@ -1227,6 +1241,7 @@ pub(crate) fn link_items<H: PostHost>(
                 gpui_kit::ElementId::Name(format!("{}.link.mute-previews", H::PREFIX).into()),
                 t!("chan-mute-previews", host = host.clone()),
             )
+            .icon(LucideIcon::EyeOff)
             .on_click(move |_, _, cx| {
                 let Some(store) = crate::settings::SettingsStore::try_global(cx) else {
                     return;
@@ -1243,6 +1258,7 @@ pub(crate) fn link_items<H: PostHost>(
                 gpui_kit::ElementId::Name(format!("{}.link.trust-images", H::PREFIX).into()),
                 t!("chan-trust-images", host = host.clone()),
             )
+            .icon(LucideIcon::ShieldCheck)
             .on_click(move |_, _, cx| {
                 let Some(store) = crate::settings::SettingsStore::try_global(cx) else {
                     return;
@@ -1331,6 +1347,7 @@ pub(crate) fn file_items<H: PostHost>(
             gpui_kit::ElementId::Name(format!("{}.file.download", H::PREFIX).into()),
             t!("chan-download"),
         )
+        .icon(LucideIcon::Download)
         .on_click(move |_, _, cx| {
             let file = file.clone();
             with(&view, cx, |this, cx| this.open_post_file(file, cx))
@@ -1348,6 +1365,7 @@ pub(crate) fn file_items<H: PostHost>(
                 gpui_kit::ElementId::Name(format!("{}.file.download-all", H::PREFIX).into()),
                 t!("chan-download-all", count = files.len()),
             )
+            .icon(LucideIcon::Download)
             .on_click(move |_, _, cx| {
                 let waiting = quiet_downloads(&ids, cx);
                 with(&view, cx, |this, cx| {
@@ -1371,6 +1389,7 @@ pub(crate) fn file_items<H: PostHost>(
                 gpui_kit::ElementId::Name(format!("{}.file.copy-image", H::PREFIX).into()),
                 t!("chan-copy-image"),
             )
+            .icon(LucideIcon::Image)
             .on_click(move |_, _, cx| {
                 // A shown picture is a handle without bytes (they wait in
                 // decoded_images); the handle itself pastes as a 0 B file.
@@ -1390,6 +1409,7 @@ pub(crate) fn file_items<H: PostHost>(
                 gpui_kit::ElementId::Name(format!("{}.file.public-link", H::PREFIX).into()),
                 t!("chan-copy-public-link"),
             )
+            .icon(LucideIcon::Link)
             .on_click(move |_, _, cx| {
                 let file = file.clone();
                 with(&view, cx, |this, cx| this.copy_post_file_link(file, cx))

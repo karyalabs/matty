@@ -64,6 +64,9 @@ gpui_kit::actions!(
         UploadFiles,
         /// Edit your last message, from an empty composer. (MM)
         EditLastMessage,
+        /// Undo the edit just saved, from an empty composer, while its Undo
+        /// shows. (Matty)
+        UndoEdit,
         /// Reply to the last message, from an empty composer. (MM)
         ReplyToLastMessage,
         /// Bring back an older sent message in the composer. (MM)
@@ -422,6 +425,7 @@ impl Binding {
             | "Emoji picker"
             | "Formatting bar"
             | "Edit last message"
+            | "Undo edit"
             | "Reply to last message"
             | "Previous sent message"
             | "Next sent message"
@@ -476,6 +480,18 @@ pub fn shortcut_for(label: &str) -> Option<gpui_kit::SharedString> {
         .map(|row| row.keys(platform))
         .filter(|keys| !browser_keeps(keys))
         .map(|keys| format_shortcut(keys, platform.os()))
+}
+
+/// The keys bound to the row labelled `label` on this platform, written
+/// as a binding (`ctrl-,`) for a menu item to show, or `None` when the
+/// keymap has no such row or the browser keeps its keys.
+pub fn keys_for(label: &str) -> Option<&'static str> {
+    let platform = Platform::current();
+    bindings()
+        .into_iter()
+        .find(|row| row.label == label)
+        .map(|row| row.keys(platform))
+        .filter(|keys| !browser_keeps(keys))
 }
 
 /// Whether the browser Matty runs in keeps `keys` for itself, so the page
@@ -616,7 +632,7 @@ macro_rules! row {
 /// The PLAN §4.4 table. Cmd on macOS, Ctrl elsewhere, unless noted.
 pub fn bindings() -> Vec<Binding> {
     let main = Some(MAIN_WINDOW);
-    vec![
+    let mut rows = vec![
         row!("Quick switcher", QuickSwitcher, main, "cmd-k", "ctrl-k"),
         row!(
             "Command palette",
@@ -847,6 +863,13 @@ pub fn bindings() -> Vec<Binding> {
             "up"
         ),
         row!(
+            "Undo edit",
+            UndoEdit,
+            Some(COMPOSER_EMPTY),
+            "cmd-z",
+            "ctrl-z"
+        ),
+        row!(
             "Reply to last message",
             ReplyToLastMessage,
             Some(COMPOSER_EMPTY),
@@ -1005,7 +1028,15 @@ pub fn bindings() -> Vec<Binding> {
         row!("Focus other pane", FocusOtherPane, main, "f6", "f6"),
         row!("Swap panes", SwapPanes, main, "cmd-alt-\\", "ctrl-alt-\\"),
         row!("Close pane", ClosePane, main, "cmd-alt-w", "ctrl-alt-w"),
-    ]
+    ];
+    // Quits even while "Keep running when closed" keeps Matty running
+    // after its window closes; Ctrl+Q as in the Mattermost desktop app.
+    // A browser tab has nothing to quit.
+    if !cfg!(target_family = "wasm") {
+        use crate::menu::Quit;
+        rows.push(row!("Quit Matty", Quit, None, "cmd-q", "ctrl-q"));
+    }
+    rows
 }
 
 /// A window row's context as a predicate that matches at the depth of the
@@ -1398,7 +1429,7 @@ mod tests {
         names.sort_unstable();
         names.dedup();
         assert_eq!(names.len(), count, "an action appears in two rows");
-        assert_eq!(count, 71);
+        assert_eq!(count, 72);
     }
 
     #[test]

@@ -93,6 +93,11 @@ impl ServerWatch {
         &self.data_key
     }
 
+    /// What the server said about itself, once it has.
+    pub fn config(&self) -> Option<&ServerCapabilities> {
+        self.config.as_deref()
+    }
+
     /// The engine, for a window to show the server over.
     pub fn sync(&self) -> SyncHandle {
         self.sync.clone()

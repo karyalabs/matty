@@ -94,13 +94,13 @@ chan-remind-custom = Custom…
 
 ## A message's menus and hover toolbar
 
-chan-share-menu = Share and reply
-chan-organize-menu = Organize
+chan-more-menu = More
 chan-copy-more = Copy and view options
 chan-copy-text = Copy text
 chan-copy-links = Copy links
 chan-forward-picked = Forward
 chan-copy-markdown = Copy as Markdown
+chan-copy-plain = Copy as plain text
 chan-copy-table = Copy table
 chan-save-table = Save table as a file…
 chan-save-table-first = Saved the first table as { $file }.
@@ -208,7 +208,6 @@ chan-add-reaction-menu = Add reaction…
 chan-add-reaction = Add reaction
 chan-more-actions = More actions
 chan-actions = Channel actions
-chan-writing-tools = More writing tools
 chan-message-actions = Message actions
 
 ## Threads under a post
@@ -217,8 +216,8 @@ chan-replies = { $count ->
         [one] { $count } reply
        *[other] { $count } replies
     }
-chan-open-thread = Open thread, { $replies }
 chan-last-reply = Last reply { $when }
+chan-open-thread = Open thread, { $replies }, { $last }
 chan-following = Following
 chan-follow = Follow
 chan-replying-label = Open thread: commented on { $name }'s message: { $excerpt }
@@ -274,6 +273,9 @@ chan-download-all = Download all { $count } files
 
 chan-menu = Channel menu
 chan-menu-notifications = Notification preferences…
+chan-menu-find = Find in here
+chan-menu-alerts = Alerts and reminders
+chan-menu-shown = View options
 chan-menu-mute-channel = Mute channel
 chan-menu-unmute-channel = Unmute channel
 chan-menu-mute-conversation = Mute conversation
@@ -287,7 +289,6 @@ chan-menu-manage-members = Manage members
 chan-menu-create-like = New channel like this…
 chan-threads-here = Threads here
 chan-saved-here = Saved here
-chan-update-status = Update your status
 chan-menu-leave = Leave channel…
 chan-menu-convert = Convert to private channel…
 chan-menu-archive = Archive channel…
@@ -359,8 +360,9 @@ chan-leave = Leave
 
 ## The composer
 
-chan-placeholder-direct = Message { $name }
-chan-placeholder-channel = Message #{ $name }
+# The composer's placeholder: the channel's name, or the person's in a
+# direct message, as Mattermost's "Write to Town Square".
+chan-placeholder = Write to { $name }
 chan-placeholder-none = Write a message…
 chan-emoji = Emoji
 chan-attach = Attach files
@@ -372,6 +374,8 @@ chan-hide-formatting = Hide formatting
 chan-preview = Preview
 chan-mention = Mention someone
 chan-send = Send
+# Under the composer, at its right end: opens the messaging help.
+chan-help = Help
 chan-drop = Files go into the message you are writing.
 chan-typing-one = { $name } is typing…
 chan-typing-two = { $first } and { $second } are typing…
@@ -456,6 +460,13 @@ chan-groups-description = { $count ->
        *[other] { $count } people are in { $mentions }. Each of them in this channel gets a notification.
     }
 chan-edit-history = View edit history
+# After the Edited marker of a message the user just edited, for a few
+# seconds: puts the old text back.
+chan-edit-undo = Undo
+chan-edit-undo-label = Undo your edit
+# Read out by screen readers when an edit is saved; { $keys } is the key,
+# such as Ctrl+Z.
+chan-edit-undo-status = Message edited. { $keys } in the empty message box undoes it.
 
 ## File preview (#1002)
 
@@ -574,8 +585,6 @@ palette-read-except = { $count ->
        *[other] Mark read except mentions ({ $count } channels)
     }
 undo-read-undo = Undo
-# After saving an edit to a message, with Undo to put the old text back.
-undo-edit-done = Message edited
 chan-deleting = Deleting…
 chan-deleting-undo = Undo
 chan-deleting-now = Delete now

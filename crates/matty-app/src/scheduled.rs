@@ -28,7 +28,7 @@ use crate::ui::{
     button::{Button, ButtonSize, ButtonVariant},
     dialog::{DialogHandle, dialog, dialog_description, dialog_popup, dialog_title},
     input::{Textarea, TextareaState},
-    menu::{Menu, MenuItem, MenuState},
+    menu::{MenuItem, MenuState},
     theme::UiTheme,
 };
 
@@ -313,9 +313,10 @@ pub fn composer_button(
                 .disabled(!enabled)
                 .child(
                     lucide(LucideIcon::CalendarClock)
-                        .size(scaled(theme, metrics::ICON))
+                        .size(scaled(theme, metrics::ICON_SMALL))
                         .text_color(theme.colors.muted_foreground),
                 )
+                .opens_menu()
                 .on_click(move |event: &gpui_kit::ClickEvent, window, cx| {
                     on_open(event.position(), window, cx)
                 }),
@@ -713,7 +714,7 @@ impl ScheduledView {
         );
         Self {
             rows: Vec::new(),
-            actions: cx.new(|cx| MenuState::new([], cx)),
+            actions: cx.new(|cx| MenuState::new([], cx).compact().consume_dismissing_press()),
             dialog,
             editing: None,
             confirm: DialogHandle::new(false),
@@ -834,27 +835,39 @@ impl ScheduledView {
         let delete = row.clone();
         let items = [
             MenuItem::new("scheduled.edit", t!("scheduled-edit"))
+                .icon(LucideIcon::Pencil)
                 .on_click(cx.listener(move |this, _, window, cx| this.edit(&edit, window, cx))),
-            MenuItem::new("scheduled.send", t!("scheduled-send-now")).on_click(cx.listener(
-                move |this, _, window, cx| this.ask(send.clone(), Confirm::Send, window, cx),
-            )),
-            MenuItem::new("scheduled.open", t!("scheduled-open")).on_click(
-                cx.listener(move |_, _, _, cx| cx.emit(ScheduledEvent::Open(open.clone()))),
-            ),
-            MenuItem::new("scheduled.copy", t!("scheduled-copy")).on_click(move |_, _, cx| {
-                cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text.clone()))
-            }),
+            MenuItem::new("scheduled.send", t!("scheduled-send-now"))
+                .icon(LucideIcon::Send)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.ask(send.clone(), Confirm::Send, window, cx)
+                })),
+            MenuItem::new("scheduled.open", t!("scheduled-open"))
+                .icon(LucideIcon::ExternalLink)
+                .on_click(
+                    cx.listener(move |_, _, _, cx| cx.emit(ScheduledEvent::Open(open.clone()))),
+                ),
+            MenuItem::new("scheduled.copy", t!("scheduled-copy"))
+                .icon(LucideIcon::Copy)
+                .on_click(move |_, _, cx| {
+                    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text.clone()))
+                }),
             MenuItem::separator(),
             MenuItem::new("scheduled.delete", t!("scheduled-delete"))
+                .icon(LucideIcon::Trash2)
                 .destructive()
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.ask(delete.clone(), Confirm::Delete, window, cx)
                 })),
         ];
-        self.actions.update(cx, |menu, cx| {
-            menu.set_items(items, cx);
-            menu.open_at(Some(event.position()), window, cx);
-        });
+        crate::pointer_menu::open_at(
+            &self.actions,
+            row.post.id.clone(),
+            items.into(),
+            event.position(),
+            window,
+            cx,
+        );
     }
 
     fn row(&self, index: usize, row: &Row, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -876,6 +889,7 @@ impl ScheduledView {
                     .size(scaled(&theme, metrics::ICON))
                     .text_color(theme.colors.muted_foreground),
             )
+            .opens_menu()
             .on_click(cx.listener(move |this, event, window, cx| {
                 this.open_actions(&options, event, window, cx)
             })),
@@ -923,11 +937,10 @@ impl Render for ScheduledView {
             .min_h_0()
             .flex()
             .flex_col()
-            .child(
-                Menu::new(&self.actions, t!("scheduled-options"))
-                    .context_area(div())
-                    .disabled(true),
-            )
+            .child(crate::pointer_menu::host(
+                &self.actions,
+                t!("scheduled-options"),
+            ))
             .child(self.dialog.clone())
             .child(self.confirm_dialog(window, cx));
         if self.rows.is_empty() {

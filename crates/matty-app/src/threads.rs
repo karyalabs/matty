@@ -21,7 +21,7 @@ use crate::ui::{
     button::{Button, ButtonSize, ButtonVariant},
     input::{Input, InputEvent, InputState},
     input_group::{InputGroup, InputGroupAddon, InputGroupAddonAlignment, InputGroupButton},
-    menu::{Menu, MenuItem, MenuState},
+    menu::{MenuItem, MenuState},
     spinner::Spinner,
     theme::UiTheme,
     toggle::{Toggle, ToggleSize},
@@ -231,7 +231,7 @@ impl ThreadsView {
             expanded: false,
             scroll: gpui_kit::ScrollHandle::new(),
             loading_more: false,
-            row_menu: cx.new(|cx| MenuState::new([], cx)),
+            row_menu: cx.new(|cx| MenuState::new([], cx).compact().consume_dismissing_press()),
             middle_down: None,
             is_saved: None,
             filter,
@@ -1124,12 +1124,26 @@ impl ThreadsView {
             return;
         };
         let view = cx.entity().downgrade();
+        let saved = self
+            .is_saved
+            .as_ref()
+            .is_some_and(|is_saved| is_saved(row.id(), cx));
         let emit = |id: &'static str, label: SharedString, event: ThreadsEvent| {
             let view = view.clone();
-            MenuItem::new(id, label).on_click(move |_, _, cx| {
+            let item = MenuItem::new(id, label).on_click(move |_, _, cx| {
                 view.update(cx, |this, cx| this.on_row_menu(event.clone(), cx))
                     .ok();
-            })
+            });
+            match id {
+                "threads.row.open-in-channel" => item.icon(LucideIcon::MessageSquareShare),
+                "threads.row.open-in-window" => item.icon(LucideIcon::AppWindow),
+                "threads.row.copy-link" => item.icon(LucideIcon::Link),
+                "threads.row.read" => item.icon(LucideIcon::CheckCheck),
+                "threads.row.unread" => item.icon(LucideIcon::MailOpen),
+                "threads.row.save" => item.icon(crate::channel::save_icon(saved)),
+                "threads.row.unfollow" => item.icon(crate::channel::follow_icon(true)),
+                _ => item,
+            }
         };
         let (channel, root) = (row.channel_id.clone(), row.id().clone());
         let mut items = vec![
@@ -1171,10 +1185,6 @@ impl ThreadsView {
                 ThreadsEvent::Unread(root.clone()),
             )
         });
-        let saved = self
-            .is_saved
-            .as_ref()
-            .is_some_and(|is_saved| is_saved(&root, cx));
         items.push(emit(
             "threads.row.save",
             if saved {
@@ -1191,12 +1201,15 @@ impl ThreadsView {
             let pin_root = root.to_string();
             items.push(if crate::thread_snooze::pinned_at(&root, cx).is_some() {
                 MenuItem::new("threads.row.unpin", t!("threads-unpin"))
+                    .icon(crate::channel::pin_icon(true))
                     .on_click(move |_, _, cx| crate::thread_snooze::set_pin(&pin_root, None, cx))
             } else {
-                MenuItem::new("threads.row.pin", t!("threads-pin")).on_click(move |_, _, cx| {
-                    let now = jiff::Timestamp::now().as_millisecond();
-                    crate::thread_snooze::set_pin(&pin_root, Some(now), cx)
-                })
+                MenuItem::new("threads.row.pin", t!("threads-pin"))
+                    .icon(crate::channel::pin_icon(false))
+                    .on_click(move |_, _, cx| {
+                        let now = jiff::Timestamp::now().as_millisecond();
+                        crate::thread_snooze::set_pin(&pin_root, Some(now), cx)
+                    })
             });
             let now = crate::clock::now();
             items.push(
@@ -1205,6 +1218,7 @@ impl ThreadsView {
                 {
                     let root = root.to_string();
                     MenuItem::new("threads.row.unsnooze", t!("threads-unsnooze"))
+                        .icon(LucideIcon::AlarmClockOff)
                         .on_click(move |_, _, cx| crate::thread_snooze::set(&root, None, cx))
                 } else {
                     let choices = crate::nudges::After::offered(&now)
@@ -1223,6 +1237,7 @@ impl ThreadsView {
                         })
                         .collect::<Vec<_>>();
                     MenuItem::submenu("threads.row.snooze", t!("threads-snooze"), choices)
+                        .icon(LucideIcon::AlarmClock)
                 },
             );
         }
@@ -1230,12 +1245,9 @@ impl ThreadsView {
         items.push(emit(
             "threads.row.unfollow",
             t!("threads-unfollow"),
-            ThreadsEvent::Unfollow(root),
+            ThreadsEvent::Unfollow(root.clone()),
         ));
-        self.row_menu.update(cx, |menu, cx| {
-            menu.set_items(items, cx);
-            menu.open_at(Some(at), window, cx);
-        });
+        crate::pointer_menu::open_at(&self.row_menu, root, items, at, window, cx);
     }
 
     fn on_row_menu(&mut self, event: ThreadsEvent, cx: &mut Context<Self>) {
@@ -1381,6 +1393,7 @@ impl ThreadsView {
                                 .size(scaled(&theme, metrics::ICON_SMALL))
                                 .text_color(theme.colors.foreground),
                         )
+                        .opens_menu()
                         .on_click(cx.listener(
                             move |this, event: &gpui_kit::ClickEvent, window, cx| {
                                 cx.stop_propagation();
@@ -1880,11 +1893,10 @@ impl Render for ThreadsView {
             .flex()
             .bg(theme.colors.background)
             .child(list)
-            .child(
-                Menu::new(&self.row_menu, t!("threads-options"))
-                    .context_area(div())
-                    .disabled(true),
-            )
+            .child(crate::pointer_menu::host(
+                &self.row_menu,
+                t!("threads-options"),
+            ))
             .when(!self.compact, |row| {
                 row.child(div().flex_1().min_w_0().h_full().child(if show_detail {
                     self.detail.clone().into_any_element()

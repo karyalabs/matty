@@ -620,6 +620,14 @@ pub struct PopOutView {
 impl EventEmitter<PaneEvent> for PopOutView {}
 
 impl PopOutView {
+    /// The draft its composer holds, a channel's or a thread's.
+    pub(crate) fn draft_key(&self, cx: &App) -> Option<crate::composer_draft::DraftKey> {
+        match &self.content {
+            Content::Channel(view) => view.read(cx).draft_key(),
+            Content::Thread(view) => view.read(cx).draft_key(),
+        }
+    }
+
     /// `channel` as the second pane of split view, in the main window.
     /// `live` is a fork of the main window's sync; `None` in the preview.
     /// Its toasts join the main window's `toasts`, so there is one stack.
@@ -1602,6 +1610,11 @@ impl PopOutView {
         cx: &mut Context<Self>,
     ) {
         let channel = self.target.channel().clone();
+        // A newer edit here: the main window's Undo for the post must not
+        // put an older text back over it.
+        if let ChannelEvent::SaveEdit { post, .. } = event {
+            crate::edit_undo::superseded(post, cx);
+        }
         match event {
             // A split pane's threads open in the right pane, as the main
             // pane's do.
@@ -2001,6 +2014,10 @@ impl PopOutView {
         cx: &mut Context<Self>,
     ) {
         let channel = self.target.channel().clone();
+        // As for the channel's edits: a newer one supersedes Undo.
+        if let RightPaneEvent::SaveEdit { post, .. } = event {
+            crate::edit_undo::superseded(post, cx);
+        }
         // A listing's own threads open and close in its window.
         match event {
             RightPaneEvent::OpenThread(root) => {
@@ -2396,7 +2413,7 @@ impl Render for PopOutView {
             Content::Channel(view) => view.clone().into_any_element(),
             Content::Thread(pane) => pane.clone().into_any_element(),
         };
-        div()
+        let root = div()
             .key_context(actions::POP_OUT)
             .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &CloseWindow, window, cx| this.close(window, cx)))
@@ -2437,8 +2454,8 @@ impl Render for PopOutView {
                 ),
             )
             .child(self.interactive_dialog.clone())
-            .child(self.toasts.clone())
-            .into_any_element()
+            .child(self.toasts.clone());
+        crate::chrome::window_frame(root).into_any_element()
     }
 }
 
