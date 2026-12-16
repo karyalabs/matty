@@ -4875,6 +4875,7 @@ name = "matty-markdown"
 version = "1.0.0-rc.2"
 dependencies = [
  "insta",
+ "markdown",
  "pulldown-cmark",
  "serde",
  "serde_json",

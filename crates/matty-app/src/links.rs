@@ -852,9 +852,11 @@ fn body_source_with(
 /// stays, and links still link.
 fn plain_source(body: &str) -> String {
     let mut out = String::with_capacity(body.len() + body.len() / 8);
+    let mut after_url = false;
     for (index, line) in body.split('\n').enumerate() {
         if index > 0 {
-            out.push_str("\\\n");
+            // A backslash right after a URL would go into its link.
+            out.push_str(if after_url { " \\\n" } else { "\\\n" });
         }
         // Leading spaces would make a code block: they stay as spaces that
         // Markdown does not read.
@@ -871,7 +873,8 @@ fn plain_source(body: &str) -> String {
             if at > 0 {
                 out.push(' ');
             }
-            if word.starts_with("http://") || word.starts_with("https://") {
+            after_url = word.starts_with("http://") || word.starts_with("https://");
+            if after_url {
                 out.push_str(word);
                 continue;
             }
@@ -1222,6 +1225,10 @@ mod tests {
             plain_source("see https://a.com/x_y"),
             "see https://a.com/x_y"
         );
+        assert_eq!(
+            plain_source("see https://a.com/x\nnext"),
+            "see https://a.com/x \\\nnext"
+        );
         assert!(!plain_source("    indented").starts_with(' '));
     }
 
@@ -1259,7 +1266,7 @@ mod tests {
     fn bold_closed_on_the_next_line_is_bold() {
         assert_eq!(
             body_source("**Release notes\n** 1. Faster search", true, &|_| false),
-            "**Release notes**\\\n 1\\. Faster search"
+            "**Release notes**  \n 1\\. Faster search"
         );
         assert_eq!(
             crate::channel::plain_text("**Release notes\n** 1. Faster search"),
