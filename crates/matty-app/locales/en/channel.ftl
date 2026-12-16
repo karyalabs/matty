@@ -353,6 +353,8 @@ chan-convert = Make private
 chan-leave-label = Leave channel
 chan-leave-title = Leave { $name }?
 chan-leave-description = You stop receiving its messages and it leaves your sidebar. You can join again later.
+chan-leave-description-private = You stop receiving its messages and it leaves your sidebar. This channel is private: to come back, someone in it has to add you again.
+chan-leave-mute-instead = Mute instead
 chan-leave = Leave
 
 ## The composer

@@ -10789,14 +10789,27 @@ impl RightPaneView {
             Some(RightPaneContent::ChannelInfo(channel)) => format!("#{}", channel.name).into(),
             _ => t!("pane-leave-this-channel"),
         };
+        // A private channel needs an invite to come back (#2043).
+        let (private, mute_id) = match self.content.as_ref() {
+            Some(RightPaneContent::ChannelInfo(channel)) => (
+                channel.kind == ChannelKind::Private,
+                (!channel.muted).then(|| channel.id.clone()),
+            ),
+            _ => (false, None),
+        };
+        let mute_id = mute_id.filter(|_| private);
+        let handle = self.leave.clone();
         let popup = dialog_popup("channel.leave.popup", t!("pane-leave-channel"), cx)
             .child(
                 dialog_title("channel.leave.title", cx)
                     .child(t!("pane-leave-title", name = name.to_string())),
             )
             .child(
-                dialog_description("channel.leave.description", cx)
-                    .child(t!("pane-leave-description")),
+                dialog_description("channel.leave.description", cx).child(if private {
+                    t!("pane-leave-description-private")
+                } else {
+                    t!("pane-leave-description")
+                }),
             )
             .child(
                 div()
@@ -10809,6 +10822,21 @@ impl RightPaneView {
                             .variant(ButtonVariant::Outline)
                             .label(t!("pane-leave-cancel")),
                     )
+                    .when_some(mute_id, |row, channel| {
+                        row.child(
+                            Button::new("channel.leave.mute")
+                                .variant(ButtonVariant::Outline)
+                                .label(t!("pane-leave-mute-instead"))
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    handle.close(window, cx);
+                                    this.mutate_info(|channel| channel.muted = true, cx);
+                                    cx.emit(RightPaneEvent::ToggleMute {
+                                        channel: channel.clone(),
+                                        muted: true,
+                                    });
+                                })),
+                        )
+                    })
                     .child(
                         alert_dialog_action("channel.leave.confirm")
                             .variant(ButtonVariant::Destructive)

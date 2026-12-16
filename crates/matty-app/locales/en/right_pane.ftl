@@ -284,6 +284,8 @@ pane-manage-done = Done
 pane-leave-this-channel = this channel
 pane-leave-title = Leave { $name }?
 pane-leave-description = You stop receiving its messages and it leaves your sidebar. You can join again later.
+pane-leave-description-private = You stop receiving its messages and it leaves your sidebar. This channel is private: to come back, someone in it has to add you again.
+pane-leave-mute-instead = Mute instead
 pane-leave-cancel = Cancel
 # Your private note on a channel (#1526).
 pane-note-add = Add a private note

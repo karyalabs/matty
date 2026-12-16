@@ -10231,14 +10231,25 @@ impl ChannelView {
             Some(channel) => format!("#{}", channel.name).into(),
             None => t!("chan-this-channel"),
         };
+        // Leaving a private channel can't be undone by the user alone
+        // (#2043): say so, and offer muting, which is often what was meant.
+        let private = self
+            .model
+            .as_ref()
+            .is_some_and(|channel| channel.kind == ChannelKind::Private);
+        let mute_instead = private && !self.model.as_ref().is_some_and(|channel| channel.muted);
+        let handle = self.leave.clone();
         let popup = dialog_popup("channel.leave.popup", t!("chan-leave-label"), cx)
             .child(
                 dialog_title("channel.leave.title", cx)
                     .child(t!("chan-leave-title", name = name.to_string())),
             )
             .child(
-                dialog_description("channel.leave.description", cx)
-                    .child(t!("chan-leave-description")),
+                dialog_description("channel.leave.description", cx).child(if private {
+                    t!("chan-leave-description-private")
+                } else {
+                    t!("chan-leave-description")
+                }),
             )
             .child(
                 div()
@@ -10251,6 +10262,17 @@ impl ChannelView {
                             .variant(ButtonVariant::Outline)
                             .label(t!("chan-cancel")),
                     )
+                    .when(mute_instead, |row| {
+                        row.child(
+                            Button::new("channel.leave.mute")
+                                .variant(ButtonVariant::Outline)
+                                .label(t!("chan-leave-mute-instead"))
+                                .on_click(cx.listener(move |_, _, window, cx| {
+                                    handle.close(window, cx);
+                                    cx.emit(ChannelEvent::SetMuted(true));
+                                })),
+                        )
+                    })
                     .child(
                         alert_dialog_action("channel.leave.confirm")
                             .variant(ButtonVariant::Destructive)
