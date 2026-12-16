@@ -724,6 +724,12 @@ pub struct Settings {
     pub keep_followed: Vec<String>,
     /// Search results leave out messages from muted channels.
     pub search_hide_muted: bool,
+    /// Search and Recent mentions leave out bots and integrations until
+    /// the user turns it off (#2045).
+    pub search_no_bots: bool,
+    /// Search shows one result per thread until the user turns it off
+    /// (#2045).
+    pub search_per_thread: bool,
     /// Bots and webhooks notify only when they name the user or write to
     /// them directly.
     pub quiet_bots: bool,
@@ -1114,6 +1120,8 @@ impl Default for Settings {
             quiet_unfollowed_on: String::new(),
             keep_followed: Vec::new(),
             search_hide_muted: false,
+            search_no_bots: false,
+            search_per_thread: false,
             quiet_bots: false,
             paused_servers: std::collections::BTreeMap::new(),
             hover_buttons: HoverButtons::default(),

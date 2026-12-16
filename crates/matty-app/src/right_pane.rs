@@ -485,6 +485,20 @@ pub(crate) fn by_bot(post: &crate::channel::Post) -> bool {
 }
 
 impl SearchWith {
+    /// A new search's filters: none, but for the ones the user keeps on
+    /// (#2045). With files, links and the order belong to one search.
+    fn remembered(cx: &App) -> Self {
+        let (no_bots, per_thread) = SettingsStore::try_global(cx).map_or((false, false), |store| {
+            let settings = store.read(cx).get();
+            (settings.search_no_bots, settings.search_per_thread)
+        });
+        Self {
+            no_bots,
+            per_thread,
+            ..Self::default()
+        }
+    }
+
     fn keeps(self, post: &crate::channel::Post) -> bool {
         (!self.no_bots || !by_bot(post))
             && (!self.files || !post.files.is_empty())
@@ -2378,13 +2392,13 @@ impl RightPaneView {
             hints: SearchHints::default(),
             search_files_tab: false,
             search_channel: None,
-            search_with: SearchWith::default(),
+            search_with: SearchWith::remembered(cx),
             filters_open: false,
             file_kind,
             file_author: None,
             mention_date,
             mention_type,
-            mention_no_bots: false,
+            mention_no_bots: SearchWith::remembered(cx).no_bots,
             unreads_mentions: false,
             suggestions: Vec::new(),
             suggestion_at: None,
@@ -3869,6 +3883,19 @@ impl RightPaneView {
         cx.notify();
     }
 
+    /// Keeps No bots and One per thread for the next search (#2045).
+    fn remember_search_with(&self, cx: &mut Context<Self>) {
+        let with = self.search_with;
+        if let Some(store) = SettingsStore::try_global(cx) {
+            store.update(cx, |store, cx| {
+                store.update(cx, |settings| {
+                    settings.search_no_bots = with.no_bots;
+                    settings.search_per_thread = with.per_thread;
+                })
+            });
+        }
+    }
+
     /// Shows a search: the field takes the query and focus, the listing the
     /// results. Sync calls this again when results arrive.
     pub fn set_search(&mut self, model: SearchModel, window: &mut Window, cx: &mut Context<Self>) {
@@ -3878,7 +3905,7 @@ impl RightPaneView {
         if model.searching {
             self.search_files_tab = false;
             self.search_channel = None;
-            self.search_with = SearchWith::default();
+            self.search_with = SearchWith::remembered(cx);
             self.filters_open = false;
         } else if model.results.is_empty() && !model.files.is_empty() {
             self.search_files_tab = true;
@@ -7204,6 +7231,7 @@ impl RightPaneView {
                 .on_change(move |_, _, cx| {
                     view.update(cx, |this, cx| {
                         flip(&mut this.search_with);
+                        this.remember_search_with(cx);
                         cx.notify();
                     })
                     .ok();
@@ -7891,6 +7919,12 @@ impl RightPaneView {
             .on_change(move |_, _, cx| {
                 view.update(cx, |this, cx| {
                     this.mention_no_bots = !this.mention_no_bots;
+                    let no_bots = this.mention_no_bots;
+                    if let Some(store) = SettingsStore::try_global(cx) {
+                        store.update(cx, |store, cx| {
+                            store.update(cx, |settings| settings.search_no_bots = no_bots)
+                        });
+                    }
                     cx.notify();
                 })
                 .ok();
