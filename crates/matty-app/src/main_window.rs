@@ -4255,26 +4255,19 @@ impl MainWindow {
         if crate::preview::enabled() {
             return crate::preview::about();
         }
-        let mut servers: Vec<crate::about::ServerAbout> = Vec::new();
-        // The shown server's too, should its engine not have said yet.
-        let shown = cx.try_global::<crate::about::ServerAbout>().cloned();
-        let saved = self
-            .settings
-            .read(cx)
-            .get()
-            .servers
-            .iter()
-            .filter_map(|account| {
-                let config = self.watches.get(&account.data_key())?.config()?;
-                Some(crate::about::ServerAbout::of(&account.server, config))
-            });
-        for about in saved.chain(shown) {
-            // Two accounts on one server show it once.
-            if !servers.iter().any(|known| known.server == about.server) {
-                servers.push(about);
-            }
-        }
-        servers
+        let settings = self.settings.read(cx).get();
+        let saved = settings.servers.iter().filter_map(|account| {
+            let config = self.watches.get(&account.data_key())?.config()?;
+            Some(crate::about::ServerAbout::of(&account.server, config))
+        });
+        crate::about::servers_shown(
+            saved,
+            cx.try_global::<crate::about::ServerAbout>(),
+            settings
+                .account
+                .as_ref()
+                .map(|account| account.server.as_str()),
+        )
     }
 
     /// The palette's Matty commands: the signed-in account's, then About
@@ -5554,6 +5547,7 @@ impl MainWindow {
             cx.refresh_windows();
         }
         if update.signed_out {
+            crate::about::forget_server(cx);
             cx.set_global(crate::avatars::Avatars::default());
             cx.set_global(crate::remote_images::RemoteImages::default());
             cx.set_global(crate::composer_draft::DraftBook::default());
@@ -8604,6 +8598,7 @@ impl MainWindow {
         self.recent_notified.clear();
         self.unanswered.clear();
         self.mention_timer = None;
+        crate::about::forget_server(cx);
         let account = self.settings.read(cx).get().account.clone();
         if let Some(account) = &account
             && !crate::preview::enabled()
@@ -8673,6 +8668,7 @@ impl MainWindow {
             crate::secrets::delete(&account);
         }
         self.live = None;
+        crate::about::forget_server(cx);
         cx.set_global(MuteExpiries::default());
         cx.set_global(crate::dnd_allow::DndAllowed::default());
         self.paused = crate::paused_summary::Tally::default();

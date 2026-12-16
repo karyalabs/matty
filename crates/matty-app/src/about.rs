@@ -170,6 +170,37 @@ impl ServerAbout {
     }
 }
 
+/// Forgets what the shown server said about its build, once its session
+/// ends or another server is shown, so neither About Matty nor a problem
+/// report names a server the user left.
+pub fn forget_server(cx: &mut App) {
+    if cx.has_global::<ServerAbout>() {
+        cx.remove_global::<ServerAbout>();
+    }
+}
+
+/// The servers About Matty lists: each signed-in server whose engine has
+/// said what it runs (`saved`), then the shown server's own word
+/// (`shown`), should its engine not have said yet, but only while that
+/// server is still the signed-in one (`current`, its address). Each
+/// server once.
+pub fn servers_shown(
+    saved: impl IntoIterator<Item = ServerAbout>,
+    shown: Option<&ServerAbout>,
+    current: Option<&str>,
+) -> Vec<ServerAbout> {
+    let current = current.map(|server| server.trim_end_matches('/'));
+    let shown = shown.filter(|shown| current == Some(shown.server.as_ref()));
+    let mut servers: Vec<ServerAbout> = Vec::new();
+    for about in saved.into_iter().chain(shown.cloned()) {
+        // Two accounts on one server show it once.
+        if !servers.iter().any(|known| known.server == about.server) {
+            servers.push(about);
+        }
+    }
+    servers
+}
+
 /// The dialog's sections: Matty, then each server under its site name.
 fn sections(
     app: &AppAbout,
@@ -388,6 +419,54 @@ mod tests {
         assert!(details(&app(), &[licensed]).contains(
             "Edition: Enterprise Edition\nPlan: Enterprise Advanced\nLicensed to: Example Inc.\n"
         ));
+    }
+
+    fn server(site: &str, address: &str) -> ServerAbout {
+        ServerAbout {
+            site: site.to_owned().into(),
+            server: address.to_owned().into(),
+            version: "10.11.4".into(),
+            ..ServerAbout::default()
+        }
+    }
+
+    #[test]
+    fn only_the_signed_in_servers_are_listed() {
+        let a = server("Alpha", "https://alpha.example.com");
+        let b = server("Beta", "https://beta.example.com");
+        let sites = |servers: Vec<ServerAbout>| -> Vec<String> {
+            servers.iter().map(|about| about.site.to_string()).collect()
+        };
+        // Signed in to A, whose engine has not said yet: its session's word.
+        assert_eq!(
+            sites(servers_shown(
+                [],
+                Some(&a),
+                Some("https://alpha.example.com/")
+            )),
+            ["Alpha"]
+        );
+        // Signed out of A, before another server answers: nothing of A.
+        assert!(servers_shown([], Some(&a), None).is_empty());
+        // Signed out of A with B signed in: B alone, never A's leftover.
+        assert!(servers_shown([], Some(&a), Some("https://beta.example.com")).is_empty());
+        assert_eq!(
+            sites(servers_shown(
+                [b.clone()],
+                Some(&a),
+                Some("https://beta.example.com")
+            )),
+            ["Beta"]
+        );
+        // The shown server's engine and session say it once.
+        assert_eq!(
+            sites(servers_shown(
+                [a.clone(), b],
+                Some(&a),
+                Some("https://alpha.example.com")
+            )),
+            ["Alpha", "Beta"]
+        );
     }
 
     #[test]
