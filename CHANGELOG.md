@@ -9,6 +9,50 @@ Fixed, Removed.
 
 ## [Unreleased]
 
+## [1.0.0-rc.2] - 2026-12-16
+
+This is the second release candidate for Matty 1.0. Please report any
+problems with upgrades, scrolling or notifications on GitHub.
+
+**Cache compatibility** — RC2 upgrades the local message cache. RC1 cannot open
+the newer cache format.
+
+### Added
+
+- Send a thread reply to the channel too. Find saved replies by typing,
+  remove a row or column while writing a table, and renumber a list.
+- Choose a date format, keep search filters between searches, and set
+  an automatic reply for direct messages while on Do Not Disturb.
+- Matty asks before sharing a private link and can notify you when a channel
+  header changes. Choose a notification sound or turn off Next unread.
+
+### Changed
+
+- Threads open with the conversation in view. The reply menu still lets
+  you filter by author.
+- Incoming messages and send confirmations use an index instead of
+  scanning message history. Offline searches and mentions decode only
+  the requested results.
+- Matty now uses official GPUI 0.3.0, GPUI Kit 1.0 and gpuicn 0.15.0.
+
+### Fixed
+
+- Sending shows the outgoing message immediately. Messages already in
+  view no longer count toward the new-message hint while you type.
+- Paging through history no longer labels posts that leave the loaded
+  window as deleted. Live updates keep Threads and typing indicators in sync.
+- Draft sync avoids echoing your own changes. A remote deletion no longer
+  interrupts you with a toast.
+- App icon badges respect muted conversations, and unread counts and
+  mentions stay steady while you open a channel.
+- Activity in Matty clears automatic Away. A status you set by hand stays
+  put. The Flatpak can now detect desktop activity on GNOME Wayland.
+- Pasted Mattermost themes retain their colors. The team icon hint fits
+  in Team settings.
+- Cancelling Add server returns you to sign-in when your session expired.
+
+Thanks to @francislavoie for contributions across Matty and gpuicn.
+
 ## [1.0.0-rc.1] - 2026-12-14
 
 This is the first release candidate for Matty 1.0. Please report any
@@ -1066,7 +1110,8 @@ karyalabs organization.
 The beta 3 review fixes (#612). Earlier betas: see the
 [GitHub releases](https://github.com/karyalabs/matty/releases).
 
-[Unreleased]: https://github.com/karyalabs/matty/compare/v1.0.0-rc.1...HEAD
+[Unreleased]: https://github.com/karyalabs/matty/compare/v1.0.0-rc.2...HEAD
+[1.0.0-rc.2]: https://github.com/karyalabs/matty/releases/tag/v1.0.0-rc.2
 [1.0.0-rc.1]: https://github.com/karyalabs/matty/releases/tag/v1.0.0-rc.1
 [0.1.1-alpha.2]: https://github.com/karyalabs/matty/releases/tag/v0.1.1-alpha.2
 [0.1.1-alpha.1]: https://github.com/karyalabs/matty/releases/tag/v0.1.1-alpha.1
