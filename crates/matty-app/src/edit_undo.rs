@@ -122,8 +122,8 @@ pub type Revision = (String, Vec<String>);
 
 /// Whether Undo may put `before` back while the server holds `current`:
 /// when it has what the edit saved, or hasn't echoed the edit yet and still
-/// has `before` (the restore then follows the edit to the server, which
-/// applies them in order). Text or files that are neither are a newer edit
+/// has `before` (sync sends a post's edits one after another, so the
+/// restore reaches the server only once the edit has been answered). Text or files that are neither are a newer edit
 /// from another window or client, which Undo doesn't go back over.
 pub fn may_restore(current: Option<&Revision>, before: &Revision, saved: &Revision) -> bool {
     current.is_none_or(|current| current == saved || current == before)

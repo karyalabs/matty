@@ -2297,6 +2297,11 @@ pub(crate) struct Engine {
     deleting: BTreeSet<String>,
     /// Scheduled rows stay visible until the server confirms cancellation.
     cancelling: BTreeSet<String>,
+    /// The newest edit of each post still on its way: it closes when that
+    /// edit's request is done. Each write runs as its own task, so two
+    /// edits of one post (an edit and its Undo) could otherwise reach the
+    /// server in either order; each waits for the one before it instead.
+    editing: std::collections::HashMap<String, async_channel::Receiver<()>>,
     /// Uploads still sending, by the caller's id; aborting one cancels it.
     uploads: std::collections::HashMap<String, JoinHandle<()>>,
     /// Where images are kept between runs; without it they are fetched
@@ -2362,6 +2367,7 @@ impl Engine {
             holds: std::collections::HashMap::new(),
             deleting: BTreeSet::new(),
             cancelling: BTreeSet::new(),
+            editing: std::collections::HashMap::new(),
             uploads: std::collections::HashMap::new(),
             media: None,
             fetching: BTreeSet::new(),
@@ -4686,12 +4692,30 @@ impl Engine {
             }));
             return;
         };
-        matty_api::rt::spawn(commands::run(
+        // A post's edits go to the server one after another, in the order
+        // they were made.
+        let (before, done) = match &write {
+            Write::Edit { post_id, .. } => {
+                self.editing.retain(|_, done| !done.is_closed());
+                let (done, finished) = async_channel::bounded::<()>(1);
+                (self.editing.insert(post_id.clone(), finished), Some(done))
+            }
+            _ => (None, None),
+        };
+        let run = commands::run(
             session.client.clone(),
             session.user_id.clone(),
             write,
             self.loaded.clone(),
-        ));
+        );
+        matty_api::rt::spawn(async move {
+            if let Some(before) = before {
+                // Closed once the previous edit's request is done.
+                let _ = before.recv().await;
+            }
+            run.await;
+            drop(done);
+        });
     }
 
     /// Fetches an open channel's posts once per session, after the account
