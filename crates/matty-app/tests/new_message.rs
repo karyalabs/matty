@@ -101,6 +101,43 @@ fn click(cx: &mut VisualTestContext, name: &str) {
     cx.run_until_parked();
 }
 
+/// Clicks `name` in the open menu, wheeling the menu to it first as a
+/// person would: a long menu shows only as much as its cap, and scrolls.
+fn click_in_menu(cx: &mut VisualTestContext, name: &str) {
+    for _ in 0..20 {
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let menu = cx
+            .debug_bounds("menu-popup-0")
+            .unwrap_or_else(|| panic!("no menu is open to find {name} in"));
+        // The row, once all of it shows inside the menu.
+        let shown = cx.update(|window, _| {
+            use gpui_kit::test::TestQueryExt as _;
+            window
+                .elements()
+                .iter()
+                .rev()
+                .find(|element| element.label() == Some(name))
+                .map(|element| element.bounds())
+                .filter(|row| menu.contains(&row.origin) && menu.contains(&row.bottom_right()))
+        });
+        if let Some(row) = shown {
+            cx.simulate_click(row.center(), Modifiers::none());
+            cx.run_until_parked();
+            return;
+        }
+        cx.simulate_event(gpui_kit::ScrollEvent {
+            position: menu.center(),
+            delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(
+                gpui_kit::px(0.),
+                gpui_kit::px(-120.),
+            )),
+            ..Default::default()
+        });
+        cx.run_until_parked();
+    }
+    panic!("{name} never showed in the menu");
+}
+
 #[gpui_kit::test]
 fn ticking_people_and_go_opens_their_group_message(cx: &mut gpui_kit::TestAppContext) {
     let mut cx = open_new_message(cx);
@@ -169,11 +206,7 @@ fn add_members_on_a_group_starts_a_bigger_one(cx: &mut gpui_kit::TestAppContext)
     click(&mut cx, "Message 2 people");
     assert!(shows_conversation_with(&mut cx, "Lena Fischer, Sam Okafor"));
     click(&mut cx, "Channel menu");
-    // The menu scrolls in gpuicn 0.15.1. Reveal the last group actions
-    // before clicking, since the label query also finds clipped rows.
-    cx.simulate_keystrokes("end");
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-    click(&mut cx, "Add members…");
+    click_in_menu(&mut cx, "Add members…");
     assert!(drew(&mut cx, "Search people"), "New message opened");
     assert!(
         drew(&mut cx, "Remove Lena Fischer"),
