@@ -240,6 +240,9 @@ starts early.
   read. "Mark as unread" from a message.
 - **Files:** upload by picker, drag and drop and paste, with progress; download
   to the user's Downloads folder with "Show in folder"; image lightbox.
+  Desktop file previews play supported saved media and local composer
+  files in one dialog ([#1987](https://github.com/karyalabs/matty/issues/1987)).
+  See [playback checks](PINS.md#desktop-attachment-playback-check).
 - **Settings:** theme (system/light/dark), message display (standard/compact),
   send-on-Enter behavior, notification preferences mirrored from the server,
   sign out.

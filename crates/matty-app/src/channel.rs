@@ -3341,6 +3341,8 @@ pub struct ChannelView {
     /// The image viewer over the clicked post's images.
     lightbox: Entity<LightboxState>,
     _tray_preview: Option<gpui_kit::Subscription>,
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) media_preview: Option<gpui_kit::WeakEntity<crate::file_preview::FilePreviewView>>,
     lightbox_handle: DialogHandle,
     /// What is behind each of the lightbox's images, for its actions.
     lightbox_items: Vec<LightboxItem>,
@@ -4177,6 +4179,8 @@ impl ChannelView {
             transcript: None,
             lightbox: cx.new(|_| LightboxState::new([])),
             _tray_preview: None,
+            #[cfg(not(target_family = "wasm"))]
+            media_preview: None,
             lightbox_handle: DialogHandle::new(false),
             lightbox_items: Vec::new(),
             lightbox_post: None,
@@ -6382,6 +6386,10 @@ impl ChannelView {
         let Some(index) = uploads.iter().position(|upload| &upload.id == id) else {
             return;
         };
+        #[cfg(not(target_family = "wasm"))]
+        if crate::file_preview::preview_upload(&self.media_preview, &uploads[index], window, cx) {
+            return;
+        }
         let items = uploads
             .iter()
             .map(|upload| LightboxItem::Upload(upload.id.clone()))

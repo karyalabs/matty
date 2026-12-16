@@ -1,5 +1,4 @@
-//! A text or code file's contents in a dialog (#1002), as the official
-//! client previews them, instead of handing a source file to the OS.
+//! Preview text, code and desktop media in the file dialog.
 
 use gpui_kit::{
     Context, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render,
@@ -15,6 +14,40 @@ use crate::ui::{
     markdown::markdown,
     theme::UiTheme,
 };
+
+/// Match the media extensions Matty already allows opening externally.
+#[cfg(not(target_family = "wasm"))]
+fn audio_only(path: &std::path::Path) -> Option<bool> {
+    match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
+        "mp3" | "m4a" | "wav" | "ogg" => Some(true),
+        "mp4" | "mov" | "webm" => Some(false),
+        _ => None,
+    }
+}
+
+/// A composer preview uses only a local file. Server-only drafts and
+/// popouts without a preview owner keep the regular lightbox.
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn preview_upload(
+    owner: &Option<gpui_kit::WeakEntity<FilePreviewView>>,
+    upload: &crate::attachments::Upload,
+    window: &mut Window,
+    cx: &mut gpui_kit::App,
+) -> bool {
+    let crate::attachments::UploadSource::Path(path) = &upload.source else {
+        return false;
+    };
+    let Some(owner) = owner.as_ref().and_then(|weak| weak.upgrade()) else {
+        return false;
+    };
+    owner.update(cx, |preview, cx| {
+        if !preview.show_media(path, cx) {
+            return false;
+        }
+        preview.open_pending(window, cx);
+        true
+    })
+}
 
 /// Larger files open with the system instead.
 pub const MAX_BYTES: u64 = 512 * 1024;
@@ -281,6 +314,9 @@ fn fenced(text: &str, language: &str) -> (String, bool) {
 }
 
 pub struct FilePreviewView {
+    expected_download: Option<SharedString>,
+    #[cfg(not(target_family = "wasm"))]
+    media: gpui_av_player::AttachmentPlayer<()>,
     name: SharedString,
     path: std::path::PathBuf,
     source: SharedString,
@@ -331,6 +367,9 @@ impl FilePreviewView {
             cut: false,
             text: SharedString::default(),
             copied: false,
+            expected_download: None,
+            #[cfg(not(target_family = "wasm"))]
+            media: gpui_av_player::AttachmentPlayer::default().release_on_close(),
             handle: DialogHandle::new(false),
             pending: false,
         }
@@ -348,6 +387,8 @@ impl FilePreviewView {
         language: &str,
         cx: &mut Context<Self>,
     ) {
+        #[cfg(not(target_family = "wasm"))]
+        self.media.close(cx);
         let (source, cut) = fenced(text, language);
         self.name = path
             .file_name()
@@ -397,10 +438,64 @@ impl FilePreviewView {
         cx.notify();
     }
 
+    pub(crate) fn expect_download(&mut self, id: SharedString) {
+        self.expected_download = Some(id);
+    }
+
+    // A slow download must not interrupt a newer preview. The saved
+    // attachment remains on the card for an explicit open.
+    pub(crate) fn accept_download(&mut self, id: &SharedString) -> bool {
+        if self.expected_download.as_ref() == Some(id) {
+            self.expected_download = None;
+            return true;
+        }
+        cfg!(target_family = "wasm")
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn show_media(&mut self, path: &std::path::Path, cx: &mut Context<Self>) -> bool {
+        let Some(voice) = audio_only(path) else {
+            return false;
+        };
+        if !path.is_file() {
+            return false;
+        }
+        self.expected_download = None;
+        self.name = path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned()
+            .into();
+        self.path = path.to_owned();
+        let source = gpui_av_player::Source::file(path);
+        self.media
+            .open((), if voice { source.audio_only() } else { source }, cx);
+        self.pending = true;
+        cx.notify();
+        true
+    }
+
+    pub(crate) fn leave(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.expected_download = None;
+        #[cfg(not(target_family = "wasm"))]
+        if self.media.view_for(&()).is_some() {
+            self.pending = false;
+            self.media.close(cx);
+            self.handle.close(window, cx);
+        }
+        #[cfg(target_family = "wasm")]
+        let _ = (window, cx);
+    }
+
     /// Opens the dialog when [`Self::show`] asked for it.
     pub fn open_pending(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if std::mem::take(&mut self.pending) {
             self.handle.open(window, cx);
+        }
+        #[cfg(not(target_family = "wasm"))]
+        if !self.handle.is_open() {
+            self.media.close(cx);
         }
     }
 }
@@ -409,6 +504,45 @@ impl Render for FilePreviewView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = UiTheme::read(cx).clone();
         let path = self.path.clone();
+        #[cfg(not(target_family = "wasm"))]
+        if let Some(view) = self.media.view_for(&()) {
+            let voice = view.read(cx).player().read(cx).is_audio_only();
+            let height = if voice {
+                px(108.)
+            } else {
+                (_window.viewport_size().height * 0.62).min(px(500.))
+            };
+            return div()
+                .flex()
+                .flex_col()
+                .gap(theme.space(3.))
+                .child(dialog_title("file-preview.title", cx).child(self.name.clone()))
+                .child(div().h(height).w_full().child(view))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_end()
+                        .gap(theme.space(2.))
+                        .child(
+                            Button::new("file-preview.external")
+                                .variant(ButtonVariant::Outline)
+                                .label(t!("file-preview-external"))
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.leave(window, cx);
+                                    crate::main_window::open_download(&path, cx);
+                                })),
+                        )
+                        .child(
+                            Button::new("file-preview.close")
+                                .variant(ButtonVariant::Default)
+                                .label(t!("file-preview-close"))
+                                .on_click(
+                                    cx.listener(|this, _, window, cx| this.leave(window, cx)),
+                                ),
+                        ),
+                );
+        }
         let shown = match &self.rendered {
             Some(rendered) if !self.code => rendered.clone(),
             _ => self.source.clone(),
@@ -556,9 +690,102 @@ impl Render for FilePreviewView {
     }
 }
 
+// Rust runs unit tests on worker threads. Exercise real GPUI preview ownership
+// here and leave native playback to the main-thread media_device harness.
+#[cfg(test)]
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn preview_files(cx: &mut gpui_kit::TestAppContext) -> tempfile::TempDir {
+    use gpui_av_platform::{
+        Backend, Error, EventSink, Placement, Session, Source, set_default_backend,
+    };
+    use gpui_kit::App;
+    use std::time::Duration;
+
+    struct Fixture;
+    impl Backend for Fixture {
+        fn name(&self) -> &'static str {
+            "fixture"
+        }
+        fn open(&self, _: Source, _: EventSink, _: &mut App) -> Result<Box<dyn Session>, Error> {
+            Ok(Box::new(Fixture))
+        }
+    }
+    impl Session for Fixture {
+        fn play(&mut self) {}
+        fn pause(&mut self) {}
+        fn seek(&mut self, _: Duration) {}
+        fn set_volume(&mut self, _: f32) {}
+        fn set_muted(&mut self, _: bool) {}
+        fn set_looping(&mut self, _: bool) {}
+        fn position(&self) -> Duration {
+            Duration::ZERO
+        }
+        fn paint(&mut self, _: Placement, _: &mut Window, _: &mut App) {}
+    }
+    cx.update(|cx| set_default_backend(std::rc::Rc::new(Fixture), cx));
+    let folder = tempfile::tempdir().expect("preview folder");
+    for name in ["clip.mp4", "voice.wav"] {
+        std::fs::File::create(folder.path().join(name)).expect("preview file");
+    }
+    folder
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn only_the_latest_requested_media_can_open_on_completion() {
+        let mut preview = FilePreviewView::new();
+        let video = std::path::Path::new("recording.MP4");
+        let voice = std::path::Path::new("voice.Wav");
+        assert_eq!(audio_only(video), Some(false));
+        assert_eq!(audio_only(voice), Some(true));
+        assert_eq!(audio_only(std::path::Path::new("movie.mp4.exe")), None);
+        preview.expect_download("old".into());
+        preview.expect_download("new".into());
+        assert!(!preview.accept_download(&"old".into()));
+        assert!(preview.accept_download(&"new".into()));
+        assert!(!preview.accept_download(&"new".into()));
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[gpui_kit::test]
+    fn switching_and_dismissing_release_retained_players(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_av_player::PlaybackState;
+        use gpui_kit::AppContext as _;
+        let files = preview_files(cx);
+        let preview = cx.new(|_| FilePreviewView::new());
+        let open = |name: &str, cx: &mut gpui_kit::TestAppContext| {
+            let path = files.path().join(name);
+            preview.update(cx, |view, cx| {
+                assert!(view.show_media(&path, cx));
+                view.media
+                    .view_for(&())
+                    .expect("active preview")
+                    .read(cx)
+                    .player()
+                    .clone()
+            })
+        };
+        let first = open("clip.mp4", cx);
+        let video = open("clip.mp4", cx);
+        first.read_with(cx, |p, _| assert_eq!(p.state(), &PlaybackState::Closed));
+        video.read_with(cx, |p, _| assert!(!p.is_audio_only()));
+        let audio = open("voice.wav", cx);
+        video.read_with(cx, |p, _| assert_eq!(p.state(), &PlaybackState::Closed));
+        audio.read_with(cx, |p, _| assert!(p.is_audio_only()));
+        cx.add_empty_window().update(|window, cx| {
+            preview.update(cx, |view, cx| {
+                view.open_pending(window, cx);
+                view.handle.close(window, cx);
+                view.open_pending(window, cx);
+                assert!(view.media.view_for(&()).is_none());
+            });
+        });
+        audio.read_with(cx, |p, _| assert_eq!(p.state(), &PlaybackState::Closed));
+    }
 
     #[test]
     fn json_is_laid_out_keeping_its_order_and_strings() {

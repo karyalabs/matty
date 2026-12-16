@@ -803,6 +803,15 @@ impl MainWindow {
             .detach();
         let team_settings = cx.new(|cx| crate::team_settings::TeamSettingsView::new(window, cx));
         let file_preview = cx.new(|_| crate::file_preview::FilePreviewView::new());
+        #[cfg(not(target_family = "wasm"))]
+        {
+            channel.update(cx, |view, _| {
+                view.media_preview = Some(file_preview.downgrade())
+            });
+            right_pane.update(cx, |view, _| {
+                view.media_preview = Some(file_preview.downgrade())
+            });
+        }
         let about = cx.new(|_| crate::about::AboutView::new());
         let crash_prompt = cx.new(|cx| crate::crash::CrashPrompt::new(window, cx));
         let messaging_help = cx.new(|_| crate::messaging_help::MessagingHelpView::new());
@@ -3120,6 +3129,10 @@ impl MainWindow {
     }
 
     fn download_file(&mut self, file_id: &SharedString, cx: &mut Context<Self>) {
+        if !crate::attachments::QuietDownloads::contains(cx, file_id) {
+            self.file_preview
+                .update(cx, |preview, _| preview.expect_download(file_id.clone()));
+        }
         use crate::attachments::{Downloads, FileDownload};
         match Downloads::get(cx, file_id) {
             Some(FileDownload::Downloading { .. }) => return,
@@ -3175,9 +3188,17 @@ impl MainWindow {
         self.right_pane.update(cx, |_, cx| cx.notify());
     }
 
-    /// Opens a downloaded file: text and code in Matty's preview (#1002),
+    /// Opens supported media, text and code in Matty’s preview,
     /// anything else with the system.
     fn open_saved(&mut self, path: std::path::PathBuf, cx: &mut Context<Self>) {
+        #[cfg(not(target_family = "wasm"))]
+        if self
+            .file_preview
+            .update(cx, |preview, cx| preview.show_media(&path, cx))
+        {
+            cx.notify();
+            return;
+        }
         let text = crate::file_preview::language(&path).and_then(|language| {
             let small = std::fs::metadata(&path)
                 .is_ok_and(|meta| meta.len() <= crate::file_preview::MAX_BYTES);
@@ -3211,9 +3232,13 @@ impl MainWindow {
             }
             matty_sync::DownloadState::Done(path) => {
                 let quiet = crate::attachments::QuietDownloads::take(cx, &file_id);
-                self.set_download(file_id, FileDownload::Saved(path.clone()), cx);
+                self.set_download(file_id.clone(), FileDownload::Saved(path.clone()), cx);
                 self.push_download_toast(&path, cx);
-                if !quiet {
+                if !quiet
+                    && self
+                        .file_preview
+                        .update(cx, |preview, _| preview.accept_download(&file_id))
+                {
                     self.open_saved(path, cx);
                 }
             }
@@ -5878,6 +5903,8 @@ impl MainWindow {
         let mut kept = None;
         let mut read_down = None;
         if previous.as_ref() != Some(&id) {
+            self.file_preview
+                .update(cx, |preview, cx| preview.leave(window, cx));
             kept = self.kept_unread.take();
             read_down = self.reading_down.take();
         }
@@ -8488,6 +8515,8 @@ impl MainWindow {
         if self.login.is_some() {
             return;
         }
+        self.file_preview
+            .update(cx, |preview, cx| preview.leave(window, cx));
         self.recent_notified.clear();
         self.unanswered.clear();
         self.mention_timer = None;

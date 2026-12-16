@@ -68,6 +68,8 @@ impl MainWindow {
     /// Empties what the window showed of the shown server, before it shows
     /// another. The server's sync runs on for its badges.
     pub(super) fn leave_server(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.file_preview
+            .update(cx, |preview, cx| preview.leave(window, cx));
         if let Some(live) = self.live.take() {
             live.release();
         }

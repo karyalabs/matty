@@ -42,6 +42,7 @@ skrifa.workspace = true
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 # Syntax-highlighted code blocks; gpuicn has no highlighter on the web.
 gpuicn = { workspace = true, features = ["syntect"] }
+gpui-av-player.workspace = true
 matty-spell.workspace = true
 tracing-appender.workspace = true
 sys-locale.workspace = true
@@ -117,6 +118,15 @@ jiff = { workspace = true, features = ["js", "tzdb-bundle-always"] }
 gpui-av-platform.workspace = true
 tokio.workspace = true
 wiremock.workspace = true
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+objc2-foundation = { workspace = true, features = ["NSRunLoop", "NSDate"] }
+
+[[test]]
+name = "media_device"
+path = "tests/media/device.rs"
+harness = false
+test = false
 
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }

@@ -45,5 +45,5 @@ allow-wildcard-paths = true
 unknown-registry = "deny"
 unknown-git = "deny"
 # Karya Labs' GPUI fork, patched in by the root Cargo.toml (docs/PINS.md).
-# Desktop attachment tests use an exact revision of the unpublished media library.
+# Desktop attachment previews and tests use an exact revision of the unpublished media library.
 allow-git = ["https://github.com/karyalabs/zed", "https://github.com/karyalabs/gpui-av"]

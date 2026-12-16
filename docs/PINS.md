@@ -12,7 +12,7 @@ silently**: a pin change is its own pull request that updates this table.
 | GPUI Kit | `gpui-kit =0.13.0` (`24bbe05`), features `gpui-pre`, `x11` and `component` | gpuicn `release-pins.toml` `[gpui_kit]` | 2026-12-09, Claude for Arya |
 | GPUI runtime | `gpui-pre-platform =0.3.16` (`gpui-pre` `344bcda`) | gpuicn `release-pins.toml` `[gpui]` | 2026-12-09, Claude for Arya |
 | GPUI fork | `gpui-pre`, `gpui-pre-apple`, `gpui-pre-macos` and `gpui-pre-wgpu` from `karyalabs/zed` branch `crates/gpui-pre-0.3.16-perf` (`ccda7dc`, from `7714165`), through `[patch.crates-io]` in `Cargo.toml` | `karyalabs/zed` `karya/README.md`; gpui-av `docs/spec.md` 4.3 | 2026-12-09, Claude for Arya |
-| Desktop media tests | `gpui-av-platform` at `b4f2eb5` | [gpui-av #134](https://github.com/karyalabs/gpui-av/pull/134) | 2026-12-14, Codex |
+| Desktop media | `gpui-av-player` and `gpui-av-platform` at `b6a5517` (0.1.0 candidate) | [gpui-av revision](https://github.com/karyalabs/gpui-av/commit/b6a5517255851ffe3f1560f0547cec526cb22b20) | 2026-12-15, Codex |
 | gpui-icons | `=0.10.0` (Lucide 1.89.0) | gpuicn `release-pins.toml` `[gpui_icons]` | 2026-12-09, Claude for Arya |
 | IBM Plex Sans and Mono fonts | Google Fonts static instances (Plex Sans v23, Plex Mono v20; Mono Medium given the typographic family name "IBM Plex Mono" so it joins its family), `crates/matty-app/assets/fonts` | Google Fonts API, OFL | 2026-11-07, Claude for Arya |
 | Web toolchain | `nightly-2026-11-28` with `rust-src` (atomics, `-Z build-std`), wasm-bindgen CLI = Cargo.lock's `wasm-bindgen`, binaryen 132 | gpuicn `release-pins.toml` `[wasm]`; `scripts/web` | 2026-12-09, Claude for Arya |
@@ -41,7 +41,7 @@ HDR video surfaces on macOS, redraws scoped to the views a click, tooltip
 or focus change affects, color emoji from a fallback emoji font on Linux, with `App::set_nested_view_caching` as the one new
 call), so gpuicn and GPUI Kit build unchanged, and each one is also offered
 upstream to Zed and dropped once it lands there.
-`deny.toml` allows this fork and the pinned desktop media test dependency. The plan of record is the fork's
+`deny.toml` allows this fork and the pinned desktop media dependencies. The plan of record is the fork's
 `karya/README.md` and gpui-av `docs/spec.md` section 4.3.
 
 ## Changing a pin
@@ -65,9 +65,9 @@ upstream to Zed and dropped once it lands there.
 ## Desktop attachment playback check
 
 [Matty #1987](https://github.com/karyalabs/matty/issues/1987) needs the
-same GPUI runtime for Matty and gpui-av. The desktop app tests consume
-`gpui-av-platform` at an exact Git revision while the crate is
-unpublished. The sync, API and store crates remain independent of GPUI.
+same GPUI runtime for Matty and gpui-av. The desktop preview uses `gpui-av-player`.
+The integration test exercises `gpui-av-platform` directly without
+controls. Both use the same exact Git revision until publication. The sync, API and store crates remain independent of GPUI.
 Run `cargo tree --locked -p matty-app -i gpui-pre` to confirm a single
 runtime. No renderer changes are needed for this check.
 
@@ -83,12 +83,51 @@ run the following from the Matty root.
 export MATTY_VIDEO_CLIP="$PWD/../gpui-av/clips/real/Big Buck Bunny.mp4"
 export MATTY_AUDIO_CLIP="$(mktemp -d)/voice.wav"
 ffmpeg -v error -i "$MATTY_VIDEO_CLIP" -map 0:a:0 -t 8 -ac 1 -ar 44100 -c:a pcm_s16le "$MATTY_AUDIO_CLIP"
-cargo test --locked -p matty-app --test media_attachments -- --include-ignored --test-threads=1
+cargo test --locked -p matty-app --test media_attachments
+cargo test --locked -p matty-app --test media_device -- --play
+cargo test --locked -p matty-app --lib -- file_preview::tests changing_channel_or_server --test-threads=1
 ```
 
 This uses [Big Buck Bunny](https://www.bigbuckbunny.org/) © 2008 Blender
 Foundation, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/),
 and a local eight-second mono conversion of its soundtrack. Neither file
 is distributed. The muted test checks transport and cleanup without a
-view. Visible rendering, speaker output and live accounts require
-separate validation.
+view. The device target runs on the process main thread and services
+the macOS run loop between polls so AVFoundation can finish opening
+and seeking. It only plays fixtures with the explicit `--play` argument.
+The device test also switches a live AttachmentPlayer from the saved
+video to the WAV and checks retained handles after replacement and close.
+The dialog and channel tests run in ordinary CI with temporary files and
+a test backend. This keeps native decoders off Rust test worker threads.
+
+For a manual check, add both files to a channel or thread composer.
+Open the MP4, seek, dismiss with Escape and play the WAV. Close it and
+confirm playback stops. Open the same files from posted message cards.
+Matty downloads through its authenticated sync client before opening
+the local path. A separate Save should never start playback. Scroll
+away and back, reopen, leave the channel and confirm no sound continues.
+Check Open with system on a machine with an external player. Playback
+depends on installed codecs. Web, popouts and server-only drafts keep
+their existing previews.
+
+### Check against the local Mattermost server
+
+Only use a disposable [seeded development server](dev-server.md).
+This opt-in test signs in as the seed's tester, uploads each clip, creates
+a post in a public test channel, verifies that anonymous download fails,
+and downloads with a second session through the sync engine. After
+logout that session must get HTTP 401 for the same file while the
+publishing session can still fetch the original bytes. The test deletes
+the post, signs out the publisher and plays the saved file. The server can
+retain uploads and deleted posts until its data is removed.
+
+With the clip variables above, the seed password in
+`MATTY_TEST_PASSWORD` and the server running locally, run
+
+```sh
+MATTY_MEDIA_TEST_PORT="${MATTY_MM_PORT:-8065}" cargo test --locked -p matty-app \
+  --test media_device -- --play
+```
+
+The port selects a server on 127.0.0.1 only. With the variable unset,
+the test uses the authenticated mock even if MATTY_TEST_SERVER is set.

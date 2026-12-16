@@ -917,6 +917,12 @@ impl QuietDownloads {
         cx.default_global::<Self>().0.insert(file_id);
     }
 
+    /// A save or Download all must not replace a pending preview.
+    pub fn contains(cx: &App, file_id: &str) -> bool {
+        cx.try_global::<Self>()
+            .is_some_and(|quiet| quiet.0.contains(file_id))
+    }
+
     /// Whether `file_id` was marked, forgetting the mark.
     pub fn take(cx: &mut App, file_id: &str) -> bool {
         cx.default_global::<Self>().0.remove(file_id)
