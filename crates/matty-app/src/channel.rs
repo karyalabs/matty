@@ -2107,6 +2107,44 @@ pub(crate) struct NextMessage(pub std::collections::HashSet<SharedString>);
 
 impl gpui_kit::Global for NextMessage {}
 
+/// Links the user copied this session to messages in private channels
+/// and direct or group messages (#2035): post id to the channel's id and
+/// name.
+#[derive(Clone, Default)]
+pub(crate) struct PrivateLinks(pub HashMap<String, (String, String)>);
+
+impl gpui_kit::Global for PrivateLinks {}
+
+pub(crate) fn remember_private_link(post_id: &str, channel: String, name: String, cx: &mut App) {
+    let mut links = cx.try_global::<PrivateLinks>().cloned().unwrap_or_default();
+    links.0.insert(post_id.to_owned(), (channel, name));
+    cx.set_global(links);
+}
+
+/// The post ids of the permalinks in `text`: what follows `/pl/`.
+fn linked_posts(text: &str) -> impl Iterator<Item = &str> {
+    text.match_indices("/pl/").filter_map(|(at, _)| {
+        let rest = &text[at + 4..];
+        let end = rest
+            .find(|c: char| !c.is_ascii_alphanumeric())
+            .unwrap_or(rest.len());
+        (end > 0).then(|| &rest[..end])
+    })
+}
+
+/// The name of the private place a link in `text` leads to, when it is
+/// not `here` (#2035).
+fn private_link_elsewhere(
+    text: &str,
+    here: &str,
+    links: &HashMap<String, (String, String)>,
+) -> Option<String> {
+    linked_posts(text)
+        .filter_map(|post| links.get(post))
+        .find(|(channel, _)| channel != here)
+        .map(|(_, name)| name.clone())
+}
+
 /// Whether the next message in `channel` will notify (#1768).
 /// Whether `channel` alone notifies right now (#1898).
 pub(crate) fn notifies_alone(channel: &str, cx: &App) -> bool {
@@ -3269,6 +3307,9 @@ pub struct ChannelView {
     /// Asks before the same message goes twice in a row (#1537), holding
     /// it in `held_send`.
     duplicate: DialogHandle,
+    /// "Share a link to a private message?" (#2035), and where it leads.
+    private_link_check: DialogHandle,
+    private_link: Option<SharedString>,
     /// Asks "Did you mean @…?" before a mention that names nobody here
     /// but nearly names a member goes (#1853), holding the message in
     /// `held_send` and the handle typed and meant in `mistyped`.
@@ -4145,6 +4186,8 @@ impl ChannelView {
             channel_wide: DialogHandle::new(false),
             no_attachment: DialogHandle::new(false),
             duplicate: DialogHandle::new(false),
+            private_link_check: DialogHandle::new(false),
+            private_link: None,
             mistyped_check: DialogHandle::new(false),
             mistyped: None,
             next_unread: None,
@@ -7015,9 +7058,29 @@ impl ChannelView {
         self.send_past_duplicate(text, window, cx);
     }
 
-    /// Sends past the duplicate check: the mistyped mention check
+    /// Sends past the duplicate check: the private link check (#2035),
+    /// the other questions, then the message.
+    pub(super) fn send_past_duplicate(
+        &mut self,
+        text: SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let elsewhere = self.model.as_ref().and_then(|model| {
+            private_link_elsewhere(&text, &model.id, &cx.try_global::<PrivateLinks>()?.0)
+        });
+        if let Some(name) = elsewhere {
+            self.held_send = Some(text);
+            self.private_link = Some(name.into());
+            self.private_link_check.open(window, cx);
+            return;
+        }
+        self.send_past_private_link(text, window, cx);
+    }
+
+    /// Sends past the private link check: the mistyped mention check
     /// (#1853), the other questions, then the message.
-    fn send_past_duplicate(
+    pub(super) fn send_past_private_link(
         &mut self,
         text: SharedString,
         window: &mut Window,
@@ -12588,6 +12651,7 @@ impl Render for ChannelView {
             .child(self.channel_wide_dialog(window, cx))
             .child(self.no_attachment_dialog(window, cx))
             .child(self.duplicate_dialog(window, cx))
+            .child(self.private_link_dialog(window, cx))
             .child(self.mistyped_dialog(window, cx))
             .child(self.link_check.dialog(
                 "channel.link-check",
@@ -15194,6 +15258,25 @@ mod tests {
         );
         channel.first_unread = None;
         assert!(unread_mentions(Some(&channel), &channel.rows()).is_empty());
+    }
+
+    #[test]
+    fn a_private_link_is_asked_about_only_outside_its_channel() {
+        let links = HashMap::from([(
+            "p1abc".to_owned(),
+            ("secret".to_owned(), "Leads".to_owned()),
+        )]);
+        let text = "see https://chat.example.com/team/pl/p1abc, thanks";
+        assert_eq!(
+            private_link_elsewhere(text, "town", &links).as_deref(),
+            Some("Leads")
+        );
+        assert_eq!(private_link_elsewhere(text, "secret", &links), None);
+        assert_eq!(
+            private_link_elsewhere("https://chat.example.com/team/pl/other", "town", &links),
+            None
+        );
+        assert_eq!(private_link_elsewhere("a /pl/ alone", "town", &links), None);
     }
 
     #[test]

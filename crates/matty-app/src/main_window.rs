@@ -4169,6 +4169,17 @@ impl MainWindow {
 
     fn copy_link(&mut self, post_id: &str, cx: &mut Context<Self>) {
         let link = self.permalink(post_id);
+        // A private message's link, to ask before it goes elsewhere (#2035).
+        let private = self.live.as_ref().and_then(|live| {
+            let channel = live
+                .post_channel(post_id)
+                .or_else(|| self.selected_channel.as_ref().map(|id| id.to_string()))?;
+            let name = live.private_channel_name(&channel)?;
+            Some((channel, name))
+        });
+        if let Some((channel, name)) = private {
+            crate::channel::remember_private_link(post_id, channel, name, cx);
+        }
         self.copy_to_clipboard(link, cx);
     }
 

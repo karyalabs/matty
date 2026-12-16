@@ -949,6 +949,40 @@ impl ChannelView {
         })
     }
 
+    /// "Share a link to a private message?" (#2035): Send anyway goes
+    /// on to the other questions, Go back keeps the draft.
+    pub(super) fn private_link_dialog(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl gpui_kit::IntoElement + use<> {
+        use crate::t;
+        let view = cx.entity().downgrade();
+        let place = self.private_link.clone().unwrap_or_default();
+        check_dialog(
+            "channel.private-link",
+            &self.private_link_check,
+            CheckTexts {
+                title: t!("chan-private-link-title"),
+                description: t!("chan-private-link-description", place = place.to_string()),
+                back: t!("chan-no-file-back"),
+                send: t!("chan-private-link-send"),
+            },
+            window,
+            cx,
+        )
+        .on_ok(move |_, window, cx| {
+            view.update(cx, |this, cx| {
+                this.private_link = None;
+                if let Some(text) = this.held_send.take() {
+                    this.send_past_private_link(text, window, cx);
+                }
+            })
+            .ok();
+            true
+        })
+    }
+
     /// "Did you mean @…?" (#1853): Use @… sends the message with the
     /// mention fixed, Send as written sends it as it is, Go back keeps
     /// it in the composer.

@@ -5603,6 +5603,18 @@ impl Live {
         Some(self.categories(sections))
     }
 
+    /// The display name of a private channel, direct or group message in
+    /// the sidebar (#2035); `None` for a public channel or one not there.
+    pub fn private_channel_name(&self, channel_id: &str) -> Option<String> {
+        self.sections
+            .values()
+            .flat_map(|sections| sections.iter())
+            .flat_map(|section| section.channels.iter())
+            .find(|channel| channel.id == channel_id)
+            .filter(|channel| matches!(channel.kind.as_str(), "P" | "D" | "G"))
+            .map(|channel| channel.display_name.clone())
+    }
+
     /// The link to a post, `{server}/{team}/pl/{post_id}` (#133). The team
     /// is the one whose sidebar holds the channel; direct and group
     /// messages, which belong to no team, use the team on screen, as the
