@@ -225,14 +225,21 @@ pub fn task_marker(done: usize, total: usize, theme: &UiTheme) -> gpui_kit::AnyE
 }
 
 /// Mattermost's "✎ Edited" marker, muted. On the user's own post it is a
-/// button that opens the edit history, as in the webapp.
+/// button that opens the edit history, as in the webapp. Edited since
+/// the user last read the channel, it says so in the link color
+/// (#2038).
 pub fn edited_marker(
     id: impl Into<gpui_kit::ElementId>,
     mine: bool,
+    since_read: bool,
     theme: &UiTheme,
     open_history: impl Fn(&mut Window, &mut App) + 'static,
 ) -> gpui_kit::AnyElement {
-    let muted = theme.colors.muted_foreground;
+    let muted = if since_read {
+        theme.colors.link()
+    } else {
+        theme.colors.muted_foreground
+    };
     let marker = div()
         .flex()
         .items_center()
@@ -244,7 +251,11 @@ pub fn edited_marker(
                 .size(scaled(theme, metrics::ICON_TINY))
                 .text_color(muted),
         )
-        .child(t!("chan-edited"));
+        .child(if since_read {
+            t!("chan-edited-since-read")
+        } else {
+            t!("chan-edited")
+        });
     if !mine {
         return marker.into_any_element();
     }
@@ -1347,6 +1358,9 @@ pub struct Post {
     /// Mattermost; other mentions read as links.
     pub own_mentions: crate::links::OwnMentions,
     pub edited: bool,
+    /// Someone else edited it after the user last read the channel
+    /// (#2038).
+    pub edited_since_read: bool,
     /// True when the previous post is from the same author within five
     /// minutes; the row then hides its avatar and header.
     pub continues: bool,
@@ -7248,6 +7262,7 @@ impl ChannelView {
             mentions_me: false,
             own_mentions: Default::default(),
             edited: false,
+            edited_since_read: false,
             // Keep the delivery status visible on the new row.
             continues: false,
             mine: true,
@@ -14642,6 +14657,7 @@ mod tests {
             mentions_me: false,
             own_mentions: Default::default(),
             edited: false,
+            edited_since_read: false,
             continues: false,
             mine: false,
             saved: false,

@@ -2971,6 +2971,7 @@ impl RightPaneView {
             mentions_me: false,
             own_mentions: Default::default(),
             edited: false,
+            edited_since_read: false,
             // Keep the delivery status visible on the new row.
             continues: false,
             mine: true,
@@ -11954,6 +11955,7 @@ mod tests {
             mentions_me: false,
             own_mentions: Default::default(),
             edited: false,
+            edited_since_read: false,
             continues: false,
             mine: false,
             saved: false,

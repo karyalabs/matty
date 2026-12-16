@@ -33,6 +33,7 @@ chan-tick-tasks-too-long = The message would be too long to save with that task.
 chan-tasks-done = { $done } of { $total } done
 chan-saved = Saved
 chan-edited = Edited
+chan-edited-since-read = Edited since you last read it
 chan-pending-offline = Will send when back online
 chan-sending = Sending…
 chan-not-sent = Not sent

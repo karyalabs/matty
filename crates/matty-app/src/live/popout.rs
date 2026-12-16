@@ -144,6 +144,7 @@ impl Live {
             zone: self.zone.clone(),
             shown: None,
             unread_since: None,
+            viewed_before: None,
             shown_unread: None,
             failed: Default::default(),
             queued: self.queued.clone(),

@@ -414,6 +414,7 @@ pub(crate) fn post_message<H: PostHost>(
         row = row.header_child(crate::channel::edited_marker(
             element_id::<H>(&id, "edited"),
             post.mine,
+            post.edited_since_read,
             &theme,
             move |_, cx| {
                 with(&history, cx, |this, cx| {
@@ -784,6 +785,7 @@ fn body<H: PostHost>(
                 });
                 open
             }))
+            .since_read(post.edited_since_read)
         }),
         image_width,
         cx,
