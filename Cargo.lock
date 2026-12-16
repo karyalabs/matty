@@ -4751,7 +4751,7 @@ dependencies = [
 
 [[package]]
 name = "matty"
-version = "1.0.0-rc.2"
+version = "1.0.0-rc.3"
 dependencies = [
  "embed-resource",
  "matty-app",
@@ -4760,7 +4760,7 @@ dependencies = [
 
 [[package]]
 name = "matty-api"
-version = "1.0.0-rc.2"
+version = "1.0.0-rc.3"
 dependencies = [
  "bytes",
  "futures-util",
@@ -4787,7 +4787,7 @@ dependencies = [
 
 [[package]]
 name = "matty-app"
-version = "1.0.0-rc.2"
+version = "1.0.0-rc.3"
 dependencies = [
  "async-channel",
  "base64 0.22.1",
@@ -4842,7 +4842,7 @@ dependencies = [
 
 [[package]]
 name = "matty-demo"
-version = "1.0.0-rc.2"
+version = "1.0.0-rc.3"
 dependencies = [
  "async-channel",
  "matty-api",
@@ -4855,7 +4855,7 @@ dependencies = [
 
 [[package]]
 name = "matty-markdown"
-version = "1.0.0-rc.2"
+version = "1.0.0-rc.3"
 dependencies = [
  "insta",
  "pulldown-cmark",
@@ -4865,7 +4865,7 @@ dependencies = [
 
 [[package]]
 name = "matty-notify"
-version = "1.0.0-rc.2"
+version = "1.0.0-rc.3"
 dependencies = [
  "async-channel",
  "async-executor",
@@ -4888,7 +4888,7 @@ dependencies = [
 
 [[package]]
 name = "matty-spell"
-version = "1.0.0-rc.2"
+version = "1.0.0-rc.3"
 dependencies = [
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
@@ -4897,7 +4897,7 @@ dependencies = [
 
 [[package]]
 name = "matty-store"
-version = "1.0.0-rc.2"
+version = "1.0.0-rc.3"
 dependencies = [
  "dirs 6.0.0",
  "matty-api",
@@ -4913,7 +4913,7 @@ dependencies = [
 
 [[package]]
 name = "matty-sync"
-version = "1.0.0-rc.2"
+version = "1.0.0-rc.3"
 dependencies = [
  "async-channel",
  "block2 0.6.2",
@@ -4941,7 +4941,7 @@ dependencies = [
 
 [[package]]
 name = "matty-update"
-version = "1.0.0-rc.2"
+version = "1.0.0-rc.3"
 dependencies = [
  "aws-lc-rs",
  "base64 0.22.1",
@@ -4960,7 +4960,7 @@ dependencies = [
 
 [[package]]
 name = "matty-web"
-version = "1.0.0-rc.2"
+version = "1.0.0-rc.3"
 dependencies = [
  "js-sys",
  "matty-app",
@@ -7668,7 +7668,7 @@ dependencies = [
 
 [[package]]
 name = "spike-s1"
-version = "1.0.0-rc.2"
+version = "1.0.0-rc.3"
 dependencies = [
  "gpui-icons",
  "gpui-kit",

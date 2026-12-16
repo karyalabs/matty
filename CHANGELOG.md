@@ -9,6 +9,18 @@ Fixed, Removed.
 
 ## [Unreleased]
 
+## [1.0.0-rc.3] - 2026-12-16
+
+This is the third release candidate for Matty 1.0.
+
+### Fixed
+
+- On KDE Plasma, Sway and other Wayland desktops that support idle notifications, Matty now keeps you online while you work in other apps. The desktop reports when input stops and resumes. Matty does not read what you type.
+- When a conversation opens above its latest message, the Jump to latest button appears immediately.
+- Screen readers now announce the name of a profile dialog when it takes focus.
+
+If you're upgrading from RC1, the local message cache changes format. RC1 cannot open the newer cache.
+
 ## [1.0.0-rc.2] - 2026-12-16
 
 This is the second release candidate for Matty 1.0. Please report any
@@ -1112,7 +1124,8 @@ karyalabs organization.
 The beta 3 review fixes (#612). Earlier betas: see the
 [GitHub releases](https://github.com/karyalabs/matty/releases).
 
-[Unreleased]: https://github.com/karyalabs/matty/compare/v1.0.0-rc.2...HEAD
+[Unreleased]: https://github.com/karyalabs/matty/compare/v1.0.0-rc.3...HEAD
+[1.0.0-rc.3]: https://github.com/karyalabs/matty/releases/tag/v1.0.0-rc.3
 [1.0.0-rc.2]: https://github.com/karyalabs/matty/releases/tag/v1.0.0-rc.2
 [1.0.0-rc.1]: https://github.com/karyalabs/matty/releases/tag/v1.0.0-rc.1
 [0.1.1-alpha.2]: https://github.com/karyalabs/matty/releases/tag/v0.1.1-alpha.2
