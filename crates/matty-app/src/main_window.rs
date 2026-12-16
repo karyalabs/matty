@@ -9721,7 +9721,14 @@ impl MainWindow {
             self.remember_notification(&notification);
             self.track_shown(&notification);
             self.track_mention(&notification, cx);
-            if !window.is_window_active() && self.settings.read(cx).get().get_attention {
+            // Only the Dock's bounce and the taskbar's flash, which the
+            // setting names: on Linux, asking for attention marks the window
+            // urgent, which GNOME shows as a second notification ("Matty is
+            // ready") under the one just shown.
+            if cfg!(any(target_os = "macos", target_os = "windows"))
+                && !window.is_window_active()
+                && self.settings.read(cx).get().get_attention
+            {
                 window.request_attention();
             }
             self.repeat_if_persistent(arrival, notification, window, cx);
