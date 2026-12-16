@@ -744,7 +744,8 @@ machine falls back to Plex, and Settings says so.
   stops. Focus brightens the box's grey border a step (45% of the text
   color over the box, not the blue ring) and keeps it while focus is
   anywhere inside the box. The placeholder says "Write to <channel>" (or
-  the person) and "Reply to this thread…", at 40% of the text color.
+  the person) and "Reply to this thread…", in the quietest step of the
+  text color that still reads at 4.5:1.
   Help, under the box at the right, opens the messaging help, whose pages
   scroll in a ScrollArea with its scrollbar. Close Preview directly in its
   header.

@@ -2,6 +2,7 @@
 ## Preferences contrast warning, so they start in lower case.
 
 contrast-message-text = message text
+contrast-composer-placeholder = the message box's placeholder
 contrast-timestamps-and-muted-text = timestamps and muted text
 contrast-message-text-on-a-mention-row = message text on a mention row
 contrast-timestamps-on-a-mention-row = timestamps on a mention row

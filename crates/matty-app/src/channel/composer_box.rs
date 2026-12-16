@@ -306,9 +306,9 @@ impl RenderOnce for ComposerBox {
             .read(cx)
             .clone();
         let ringed = focus.contains_focused(window, cx);
-        // The placeholder recedes well behind typed text, as Mattermost's
-        // does, further than a form field's muted hint.
-        let hint = theme.colors.foreground.opacity(0.4);
+        // The placeholder recedes behind typed text, as Mattermost's does,
+        // as far as it can while it still reads at 4.5:1.
+        let hint = crate::contrast::composer_placeholder(&theme.colors);
         self.composer.update(cx, |composer, cx| {
             composer.set_placeholder_color(Some(hint), cx)
         });

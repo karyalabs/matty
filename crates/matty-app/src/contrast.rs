@@ -80,6 +80,21 @@ pub fn ratio(a: Rgba, b: Rgba) -> f32 {
     la.max(lb) / la.min(lb)
 }
 
+/// The composer's placeholder: the quietest step of the text color toward
+/// the composer's surface that still reads at 4.5:1 on it, as WCAG holds
+/// placeholders to, so it stays a step quieter than typed text.
+pub fn composer_placeholder(c: &UiColors) -> Rgba {
+    let mut quietest = over(c.foreground, c.background);
+    for step in 1..100 {
+        let next = over(c.foreground.opacity(1. - step as f32 * 0.01), c.background);
+        if ratio(next, c.background) < 4.5 {
+            break;
+        }
+        quietest = next;
+    }
+    quietest
+}
+
 /// Every pair the app draws in `mode`. Translucent fills (hover, mention
 /// and error tints) are composited over the surface they sit on.
 pub fn pairs(mode: ThemeMode) -> Vec<Pair> {
@@ -111,6 +126,11 @@ pub fn pairs_of(c: &UiColors, p: &Palette) -> Vec<Pair> {
     };
     vec![
         text("Message text", c.foreground, c.background),
+        text(
+            "Composer placeholder",
+            composer_placeholder(&c),
+            c.background,
+        ),
         text(
             "Timestamps and muted text",
             c.muted_foreground,
@@ -237,6 +257,24 @@ pub fn table() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The placeholder reads at 4.5:1 in every built-in theme, light and
+    /// dark, and stays quieter than the text typed over it.
+    #[test]
+    fn the_composer_placeholder_reads_and_stays_quieter_than_text() {
+        for preset in crate::style::Preset::ALL {
+            for mode in [ThemeMode::Light, ThemeMode::Dark] {
+                let c = crate::style::theme_for(preset, mode).colors;
+                let hint = ratio(composer_placeholder(&c), c.background);
+                let text = ratio(c.foreground, c.background);
+                assert!(hint >= 4.5, "{preset:?} {mode:?}: {hint:.2}");
+                assert!(
+                    hint < text - 1.,
+                    "{preset:?} {mode:?}: {hint:.2} against the text's {text:.2}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn every_pair_has_a_translatable_name() {
