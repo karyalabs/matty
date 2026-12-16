@@ -225,7 +225,7 @@ fn line_width(text: &str, theme: &UiTheme, window: &Window) -> Pixels {
         underline: None,
         strikethrough: None,
     };
-    let size = theme.text_style(theme.typography.sm).size;
+    let size = theme.text(style::BODY.size);
     window
         .text_system()
         .shape_line(SharedString::from(text.to_string()), size, &[run], None)
