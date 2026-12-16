@@ -341,10 +341,8 @@ pub struct MainWindow {
     badge: Option<matty_notify::Badge>,
     /// The tray tooltip's lines on what makes up the badge's count.
     badge_detail: String,
-    /// The badge before the unread-dot setting, last time it was counted.
-    waiting_badge: matty_notify::Badge,
-    /// The channels with notifications on screen, to withdraw once read.
-    shown_notifications: std::collections::HashMap<String, app_badge::Shown>,
+    /// The notifications on screen, to withdraw once read.
+    shown_notifications: app_badge::ShownNotifications,
     /// The Browse channels dialog, opened from the sidebar's plus menu.
     browse: Entity<BrowseView>,
     /// The Join a team dialog (#745), and the team joined that the window
@@ -2320,8 +2318,7 @@ impl MainWindow {
             taskbar_badge: taskbar::TaskbarBadge::new(window),
             badge: None,
             badge_detail: String::new(),
-            waiting_badge: matty_notify::Badge::Clear,
-            shown_notifications: std::collections::HashMap::new(),
+            shown_notifications: app_badge::ShownNotifications::default(),
             notify_props: preview_props,
             zone_checked: false,
             test_notification_sent: false,
@@ -9719,7 +9716,11 @@ impl MainWindow {
             notification.image = crate::avatars::notification_file(&arrival.event.author_id, cx);
             self.notifier.show(&notification);
             self.remember_notification(&notification);
-            self.track_shown(&notification);
+            if let Some(account) = self.settings.read(cx).get().account.as_ref() {
+                let threads = self.collapsed_threads.is_some_and(|(_, on)| on);
+                self.shown_notifications
+                    .shown(&account.data_key(), &notification, threads);
+            }
             self.track_mention(&notification, cx);
             // Only the Dock's bounce and the taskbar's flash, which the
             // setting names: on Linux, asking for attention marks the window

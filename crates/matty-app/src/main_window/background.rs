@@ -272,6 +272,8 @@ impl MainWindow {
         }
         self.notifier.show(&notification);
         self.remember_notification(&notification);
+        self.shown_notifications
+            .shown(data_key, &notification, arrival.collapsed_threads);
         let notified = &mut self.watches.notified;
         notified.push_back((notification.post_id, data_key.to_owned()));
         while notified.len() > NOTIFIED {

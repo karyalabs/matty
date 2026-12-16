@@ -138,6 +138,17 @@ impl ServerWatch {
         (mentions, unread || mentions > 0)
     }
 
+    /// Whether each channel in the server's sidebars has unread messages
+    /// or mentions, for withdrawing notifications once it is read.
+    pub fn channel_unreads(&self) -> HashMap<String, bool> {
+        self.sections
+            .values()
+            .flat_map(|sections| sections.iter())
+            .flat_map(|section| section.channels.iter())
+            .map(|channel| (channel.id.clone(), channel.unreads.is_unread()))
+            .collect()
+    }
+
     /// The server's channels, each with its team's name, in rail then
     /// sidebar order, for the quick switcher's "Search all servers"
     /// (#206). Direct messages are left out.

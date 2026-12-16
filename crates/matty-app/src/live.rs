@@ -3864,6 +3864,17 @@ impl Live {
             .find(|row| row.id.as_ref() == channel_id)
     }
 
+    /// Whether each channel in the teams' sidebars has unread messages or
+    /// mentions, for withdrawing notifications once it is read.
+    pub fn channel_unreads(&self) -> HashMap<String, bool> {
+        self.sections
+            .values()
+            .flat_map(|sections| sections.iter())
+            .flat_map(|section| section.channels.iter())
+            .map(|channel| (channel.id.clone(), channel.unreads.is_unread()))
+            .collect()
+    }
+
     /// The sidebar row for `channel_id` on any team, the shown one first;
     /// with whether the teams' sidebars have arrived, so a missing row
     /// can be told from one not loaded yet.
