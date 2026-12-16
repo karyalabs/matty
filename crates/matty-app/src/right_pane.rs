@@ -809,6 +809,8 @@ pub enum RightPaneEvent {
         unfurl: bool,
         /// Remind the user at this time (ms) if no one replies (#1603).
         remind: Option<i64>,
+        /// Also post the text in the thread's channel, named so (#2029).
+        to_channel: Option<SharedString>,
     },
     /// The user scheduled the reply composer's text and these uploads for
     /// `at` (ms since the epoch) under `root` in `channel` (#220); the
@@ -1229,6 +1231,10 @@ pub struct RightPaneView {
     /// composer: set for the next reply, kept through its checks.
     remind_next: Option<i64>,
     remind_send: Option<i64>,
+    /// "Reply and send to the channel" (#2029): set for the next reply, and
+    /// what it carries to the channel.
+    to_channel_next: bool,
+    to_channel_send: bool,
     /// Whether the reply's preview shows above its composer (#906).
     previewing: bool,
     more_tools: bool,
@@ -2337,6 +2343,8 @@ impl RightPaneView {
             draft_len: 0,
             remind_next: None,
             remind_send: None,
+            to_channel_next: false,
+            to_channel_send: false,
             previewing: false,
             more_tools: false,
             draft: Default::default(),
@@ -2744,6 +2752,7 @@ impl RightPaneView {
 
     fn reply(&mut self, text: SharedString, window: &mut Window, cx: &mut Context<Self>) {
         self.remind_send = self.remind_next.take();
+        self.to_channel_send = std::mem::take(&mut self.to_channel_next);
         crate::composer_history::record(&text, cx);
         self.sent.reset();
         if self.run_slash(&text, window, cx) {
@@ -2937,6 +2946,7 @@ impl RightPaneView {
             return;
         };
         let root = thread.root.id.clone();
+        let thread_channel_name = Some(thread.channel_name.clone());
         let last = thread.replies.last().unwrap_or(&thread.root);
         let own = crate::channel::own_id(
             &[std::slice::from_ref(&thread.root), &thread.replies[..]].concat(),
@@ -3001,6 +3011,9 @@ impl RightPaneView {
             files: file_ids,
             unfurl,
             remind: self.remind_send.take(),
+            to_channel: std::mem::take(&mut self.to_channel_send)
+                .then(|| thread_channel_name.clone())
+                .flatten(),
         });
     }
 
@@ -4857,14 +4870,36 @@ impl RightPaneView {
         cx: &mut Context<Self>,
     ) -> Vec<MenuItem> {
         let view = cx.entity().downgrade();
-        crate::nudges::send_menu_items("right-pane", heading, move |due, window, cx| {
-            view.update(cx, |this, cx| {
-                this.remind_next = Some(due);
-                let text = this.composer.read(cx).value(cx);
-                this.reply(text, window, cx)
-            })
-            .ok();
-        })
+        let mut items =
+            crate::nudges::send_menu_items("right-pane", heading, move |due, window, cx| {
+                view.update(cx, |this, cx| {
+                    this.remind_next = Some(due);
+                    let text = this.composer.read(cx).value(cx);
+                    this.reply(text, window, cx)
+                })
+                .ok();
+            });
+        let open = match &self.content {
+            Some(RightPaneContent::Thread(thread)) => thread.closed.is_none(),
+            _ => false,
+        };
+        if open {
+            let view = cx.entity().downgrade();
+            items.push(MenuItem::separator());
+            items.push(
+                MenuItem::new("right-pane.send.to-channel", t!("pane-reply-to-channel")).on_click(
+                    move |_, window, cx| {
+                        view.update(cx, |this, cx| {
+                            this.to_channel_next = true;
+                            let text = this.composer.read(cx).value(cx);
+                            this.reply(text, window, cx)
+                        })
+                        .ok();
+                    },
+                ),
+            );
+        }
+        items
     }
 
     /// Opens the shared menu at the pointer with `items`.
@@ -12886,6 +12921,47 @@ mod tests {
             events.borrow().as_slice(),
             [RightPaneEvent::Reply { unfurl: false, .. }]
         ));
+    }
+
+    /// #2029: "Reply and send to the channel" names the thread's channel on
+    /// that reply only.
+    #[gpui_kit::test]
+    fn a_reply_can_also_go_to_the_channel_once(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| {
+            crate::ui::theme::init(cx);
+            crate::settings::SettingsStore::init(None, cx);
+        });
+        let posts = crate::preview::channel("general").unwrap().posts;
+        let model = crate::preview::thread("general", &posts[0].id).unwrap();
+        let name = model.channel_name.clone();
+        let thread = RightPaneContent::Thread(Box::new(model));
+        let (pane, cx) = cx.add_window_view(|window, cx| RightPaneView::new("me", window, cx));
+        let sent = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        cx.update(|window, cx| {
+            let sent = sent.clone();
+            cx.subscribe(&pane, move |_, event: &RightPaneEvent, _| {
+                if let RightPaneEvent::Reply { to_channel, .. } = event {
+                    sent.borrow_mut().push(to_channel.clone());
+                }
+            })
+            .detach();
+            pane.update(cx, |pane, cx| pane.set_content(Some(thread), cx));
+            let composer = pane.read(cx).composer.clone();
+            composer.update(cx, |composer, cx| composer.focus(window, cx));
+        });
+        cx.run_until_parked();
+        for (to_channel, text) in [(true, "Shipped it"), (false, "Thanks all")] {
+            cx.simulate_input(text);
+            cx.update(|window, cx| {
+                pane.update(cx, |pane, cx| {
+                    pane.to_channel_next = to_channel;
+                    let text = pane.composer.read(cx).value(cx);
+                    pane.reply(text, window, cx);
+                })
+            });
+            cx.run_until_parked();
+        }
+        assert_eq!(*sent.borrow(), [Some(name), None]);
     }
 
     /// A reply whose attachment has an Approve button and a region menu.

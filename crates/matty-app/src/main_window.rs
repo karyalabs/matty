@@ -7326,6 +7326,7 @@ impl MainWindow {
                 files,
                 unfurl,
                 remind,
+                to_channel,
             } => {
                 let channel = self.live.as_ref().and_then(|live| live.thread_channel());
                 let held = match &channel {
@@ -7366,6 +7367,17 @@ impl MainWindow {
                         kind: String::new(),
                         priority: None,
                     });
+                }
+                // "Reply and send to the channel" (#2029): the same text, at
+                // the channel's top level.
+                if let (Some(name), Some(channel)) = (to_channel, channel) {
+                    self.send_also_to(
+                        channel.into(),
+                        name.clone(),
+                        text.to_string(),
+                        !files.is_empty(),
+                        cx,
+                    );
                 }
             }
             RightPaneEvent::Schedule {

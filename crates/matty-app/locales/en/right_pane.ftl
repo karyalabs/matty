@@ -30,6 +30,8 @@ pane-loading = Loading…
 
 pane-reply-placeholder = Reply…
 pane-reply = Reply
+# Sends the reply into the thread and the same text to its channel (#2029).
+pane-reply-to-channel = Reply and send to the channel
 pane-attach = Attach files
 pane-emoji = Emoji
 pane-drop = Files go into your reply.
