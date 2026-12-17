@@ -15848,34 +15848,25 @@ mod tests {
                 (post, top.offset_in_item)
             })
         };
-        cx.update(|_, cx| {
-            view.update(cx, |view, cx| {
-                let row = post_row(view.model.as_ref().unwrap(), &view.rows, "p060").unwrap();
-                view.list.update(cx, |list, cx| {
-                    list.scroll_to_offset(
-                        gpui_kit::ListOffset {
-                            item_ix: row,
-                            offset_in_item: px(7.),
-                        },
-                        cx,
-                    )
-                });
-            })
-        });
-        draw(&mut cx);
-        // Scroll the cached transcript as a reader would. Moving the list
-        // anchor alone does not invalidate the transcript view.
+        // Wheel input moves the actual viewport and redraws the cached
+        // transcript. Stop well outside the list's 400 px overdraw.
         let position = cx.update(|_, cx| view.read(cx).transcript_bounds.get().center());
-        cx.simulate_event(gpui_kit::ScrollEvent {
-            position,
-            delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(1.))),
-            ..Default::default()
-        });
-        draw(&mut cx);
+        let top_row = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.update(|_, cx| view.read(cx).list.read(cx).logical_scroll_top().item_ix)
+        };
+        for _ in 0..100 {
+            if top_row(&mut cx) <= 25 {
+                break;
+            }
+            cx.simulate_event(gpui_kit::ScrollEvent {
+                position,
+                delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(40.))),
+                ..Default::default()
+            });
+            draw(&mut cx);
+        }
+        assert!((20..=25).contains(&top_row(&mut cx)));
         let before = top_post(&mut cx);
-        assert_eq!(before, (SharedString::from("p060"), px(6.)));
-        // Twenty posts remain above the reader, well outside the list's
-        // overdraw. The request should already be in flight.
         assert!(cx.update(|_, cx| view.read(cx).history.loading));
         cx.update(|_, cx| view.update(cx, |view, cx| view.prepend_posts(posts(0..40), cx)));
         draw(&mut cx);
