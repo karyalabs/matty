@@ -631,14 +631,6 @@ jobs:
           fi
       - *failure-summary
 
-  # TEMPORARY (drop before merge): the icon step on GitHub's hosted macos-15.
-  icon-hosted-check:
-    runs-on: macos-15
-    steps:
-      - uses: actions/checkout@v4
-      - run: scripts/macos-icon "$RUNNER_TEMP/icon" && ls -l "$RUNNER_TEMP/icon"
-      - run: ls -d /Applications/Xcode_26.*.app; sw_vers
-
   macos-universal:
     # The release bundle (#177): both slices, lipo, Info.plist, ad hoc
     # signature. The release workflow builds the same thing from a tag and
