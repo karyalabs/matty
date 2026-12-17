@@ -9,6 +9,17 @@ Fixed, Removed.
 
 ## [Unreleased]
 
+## [1.0.0-rc.5] - 2026-12-17
+
+This is the fifth release candidate for Matty 1.0.
+
+### Changed
+
+- Scroll through long conversations with less work on each frame. Matty starts loading older messages sooner so you can keep scrolling while the next page arrives.
+- Consecutive replies from the same person share a name and avatar when sent up to five minutes apart. A new day or unread divider starts a fresh group.
+
+If you're upgrading from RC1, the local message cache changes format. RC1 cannot open the updated cache.
+
 ## [1.0.0-rc.4] - 2026-12-16
 
 This is the fourth release candidate for Matty 1.0.
@@ -1145,7 +1156,8 @@ karyalabs organization.
 The beta 3 review fixes (#612). Earlier betas: see the
 [GitHub releases](https://github.com/karyalabs/matty/releases).
 
-[Unreleased]: https://github.com/karyalabs/matty/compare/v1.0.0-rc.4...HEAD
+[Unreleased]: https://github.com/karyalabs/matty/compare/v1.0.0-rc.5...HEAD
+[1.0.0-rc.5]: https://github.com/karyalabs/matty/releases/tag/v1.0.0-rc.5
 [1.0.0-rc.4]: https://github.com/karyalabs/matty/releases/tag/v1.0.0-rc.4
 [1.0.0-rc.3]: https://github.com/karyalabs/matty/releases/tag/v1.0.0-rc.3
 [1.0.0-rc.2]: https://github.com/karyalabs/matty/releases/tag/v1.0.0-rc.2
