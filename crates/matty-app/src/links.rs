@@ -216,7 +216,7 @@ pub fn message_body(
     cx: &App,
 ) -> ShowMore {
     let id = id.into();
-    let source = cached_source(body, cx);
+    let (source, emoji_only) = cached_source(body, cx);
     let source = if own.marks.is_empty() {
         source
     } else {
@@ -226,8 +226,6 @@ pub fn message_body(
         Some(edited) => edited_source(source, edited.undo.is_some()),
         None => source,
     };
-    let emoticons = crate::settings::SettingsStore::try_global(cx)
-        .is_none_or(|store| store.read(cx).get().emoticons);
     let sized = sized_images(body, image_sizes);
     let mut view = markdown_from_source(
         id.clone(),
@@ -243,15 +241,7 @@ pub fn message_body(
         view = view.plugin(edited);
     }
     // As in Mattermost, a message of nothing but emoji shows them large.
-    let custom = cx.try_global::<crate::emoji::CustomEmoji>();
-    let body = if emoticons {
-        matty_markdown::emoticons_as_emoji_codes(body)
-    } else {
-        body.to_string()
-    };
-    if only_emoji(&body, &|name| {
-        crate::emoji::lookup(name).is_some() || custom.is_some_and(|known| known.contains(name))
-    }) {
+    if emoji_only {
         view = view.text_size(UiTheme::read(cx).text(30.));
     }
     ShowMore::new((id, "more"), view)
@@ -361,7 +351,8 @@ struct SourceCache {
     emoticons: bool,
     /// The issue-key rules the sources were made with (#1507).
     rules: Vec<crate::settings::LinkRule>,
-    sources: std::collections::HashMap<SharedString, SharedString>,
+    // The source and whether to lay it out at the large emoji size.
+    sources: std::collections::HashMap<SharedString, (SharedString, bool)>,
 }
 
 thread_local! {
@@ -551,7 +542,7 @@ fn marked_source(source: SharedString, marks: &Arc<[String]>) -> SharedString {
 /// emoji list (#788): a hash lookup a frame instead of the fence, emoji
 /// and line-break passes. The same `SharedString` comes back each frame,
 /// so the text view recognizes a long one by pointer.
-fn cached_source(body: &SharedString, cx: &App) -> SharedString {
+fn cached_source(body: &SharedString, cx: &App) -> (SharedString, bool) {
     let custom = cx.try_global::<crate::emoji::CustomEmoji>();
     let emoji = custom.map_or((0, 0), crate::emoji::CustomEmoji::identity);
     let channel_names = cx.try_global::<ChannelNames>();
@@ -594,8 +585,20 @@ fn cached_source(body: &SharedString, cx: &App) -> SharedString {
             plain_source(body)
         }
         .into();
-        cache.sources.insert(body.clone(), source.clone());
-        source
+        let converted;
+        let text = if emoticons {
+            converted = matty_markdown::emoticons_as_emoji_codes(body);
+            converted.as_str()
+        } else {
+            body.as_ref()
+        };
+        let emoji_only = only_emoji(text, &|name| {
+            crate::emoji::lookup(name).is_some() || is_custom(name)
+        });
+        cache
+            .sources
+            .insert(body.clone(), (source.clone(), emoji_only));
+        (source, emoji_only)
     })
 }
 
@@ -1300,7 +1303,10 @@ mod tests {
         cx.update(|cx| cx.set_global(emoji.clone()));
         // Long enough to live on the heap rather than inline.
         let body: SharedString = format!("hi :partyparrot: {}", "and more ".repeat(8)).into();
-        let (first, second) = cx.update(|cx| (cached_source(&body, cx), cached_source(&body, cx)));
+        let (first, second) =
+            cx.update(|cx| (cached_source(&body, cx).0, cached_source(&body, cx).0));
+        let single: SharedString = ":partyparrot:".into();
+        assert!(!cx.update(|cx| cached_source(&single, cx).1));
         assert!(first.starts_with("hi :partyparrot: and more"));
         assert_eq!(
             first.as_ptr(),
@@ -1311,7 +1317,8 @@ mod tests {
             name: "partyparrot".into(),
             ..Default::default()
         }]);
-        let third = cx.update(|cx| cached_source(&body, cx));
+        let third = cx.update(|cx| cached_source(&body, cx).0);
+        assert!(cx.update(|cx| cached_source(&single, cx).1));
         assert!(third.starts_with("hi ![:partyparrot:](emoji:partyparrot) and more"));
     }
 

@@ -3807,6 +3807,7 @@ pub struct ChannelView {
     split_controls: bool,
     /// Interactive messages' menus (#211).
     action_menus: crate::interactive::Menus,
+    menus_for: std::rc::Weak<ChannelModel>,
     /// The bookmarks bar under the header, and what Apps add here (#226).
     bookmarks: Entity<crate::bookmarks::BookmarksBar>,
     apps: crate::apps::ChannelApps,
@@ -4636,6 +4637,7 @@ impl ChannelView {
             profile_index: Rc::default(),
             split_controls: false,
             action_menus: Default::default(),
+            menus_for: Default::default(),
             bookmarks,
             apps: Default::default(),
             slash: Default::default(),
@@ -10506,30 +10508,32 @@ impl ChannelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let theme = UiTheme::read(cx).clone();
-        let element_id = |part: &str| gpui_kit::ElementId::Name(format!("{id}.{part}").into());
-        let popup = dialog_popup(element_id("popup"), title.clone(), cx)
-            .child(dialog_title(element_id("title"), cx).child(title))
-            .child(dialog_description(element_id("description"), cx).child(description))
-            .child(
-                div()
-                    .flex()
-                    .justify_end()
-                    .gap(theme.space(2.))
-                    .pt(theme.space(2.))
-                    .child(
-                        alert_dialog_cancel(element_id("cancel"))
-                            .variant(ButtonVariant::Outline)
-                            .label(t!("chan-cancel")),
-                    )
-                    .child(
-                        alert_dialog_action(element_id("confirm"))
-                            .variant(ButtonVariant::Destructive)
-                            .label(action),
-                    ),
-            );
         let view = cx.entity().downgrade();
-        alert_dialog(id, handle, popup, window, cx).on_ok(move |_, _, cx| {
+        let popup = |_: &mut Window, cx: &mut gpui_kit::App| {
+            let theme = UiTheme::read(cx).clone();
+            let element_id = |part: &str| gpui_kit::ElementId::Name(format!("{id}.{part}").into());
+            dialog_popup(element_id("popup"), title.clone(), cx)
+                .child(dialog_title(element_id("title"), cx).child(title))
+                .child(dialog_description(element_id("description"), cx).child(description))
+                .child(
+                    div()
+                        .flex()
+                        .justify_end()
+                        .gap(theme.space(2.))
+                        .pt(theme.space(2.))
+                        .child(
+                            alert_dialog_cancel(element_id("cancel"))
+                                .variant(ButtonVariant::Outline)
+                                .label(t!("chan-cancel")),
+                        )
+                        .child(
+                            alert_dialog_action(element_id("confirm"))
+                                .variant(ButtonVariant::Destructive)
+                                .label(action),
+                        ),
+                )
+        };
+        alert_dialog_with(id, handle, popup, window, cx).on_ok(move |_, _, cx| {
             view.update(cx, |_, cx| cx.emit(event.clone())).ok();
             true
         })
@@ -11703,7 +11707,7 @@ impl ChannelView {
     }
 
     fn post_row(
-        post: &Post,
+        (channel, post_index, continuation): (&Rc<ChannelModel>, usize, bool),
         profile: Option<&UserProfile>,
         editor: Option<&crate::post_row::EditBox>,
         highlight: MessageHighlight,
@@ -11729,6 +11733,7 @@ impl ChannelView {
         menus: &crate::interactive::Menus,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
+        let post = &channel.posts[post_index];
         let theme = UiTheme::read(cx).clone();
         let id = post.id.clone();
         let view = cx.entity().downgrade();
@@ -11745,7 +11750,7 @@ impl ChannelView {
             RowParts {
                 away,
                 highlight,
-                continuation: post.continues,
+                continuation,
                 avatar,
                 author,
                 editor,
@@ -11808,8 +11813,10 @@ impl ChannelView {
         // No toolbar while picking messages: a click picks (#1499).
         .when(!picking, |row| {
             row.actions_with({
-                let (view, post) = (view.clone(), post.clone());
-                move |_, cx| Self::hover_actions(&view, &post, cx)
+                // Keep the same snapshot as the row, without cloning a post
+                // (including files and reactions) for every layout pass.
+                let (view, channel) = (view.clone(), channel.clone());
+                move |_, cx| Self::hover_actions(&view, &channel.posts[post_index], cx)
             })
         })
         .px(scaled(&theme, metrics::GUTTER));
@@ -12411,23 +12418,14 @@ impl ChannelView {
                         let posts = channel.posts.get(*first..=*last).unwrap_or_default();
                         view.update(cx, |_, cx| Self::fold_row(posts, cx).into_any_element())
                     }
-                    Some(Row::Post(post)) => {
-                        let post = &channel.posts[*post];
+                    Some(Row::Post(post_index)) => {
+                        let post = &channel.posts[*post_index];
                         // The post after a fold heads its own group (#1724).
-                        let unfolded;
-                        let post = if post.continues
-                            && matches!(
+                        let continuation = post.continues
+                            && !matches!(
                                 index.checked_sub(1).and_then(|at| rows.get(at)),
                                 Some(Row::Fold { .. })
-                            ) {
-                            unfolded = Post {
-                                continues: false,
-                                ..post.clone()
-                            };
-                            &unfolded
-                        } else {
-                            post
-                        };
+                            );
                         // A webhook posts under its own name; its card
                         // names the person who made it.
                         let profile = if post.webhook.is_some() {
@@ -12465,7 +12463,7 @@ impl ChannelView {
                                 this.send_grace.slow_through(),
                             );
                             let row = Self::post_row(
-                                post,
+                                (&channel, *post_index, continuation),
                                 profile,
                                 editor.as_ref(),
                                 highlight,
@@ -13613,10 +13611,16 @@ impl ChannelView {
         let Some(channel) = self.model.clone() else {
             return div().into_any_element();
         };
-        self.action_menus
-            .sync(&channel.posts, window, cx, |_, choice, cx| {
-                cx.emit(ChannelEvent::PostAction(choice))
-            });
+        // Scrolling redraws this view without changing the posts. Rc::make_mut
+        // detaches weak pointers even for an edit with no other strong owner.
+        // A weak key also avoids forcing a clone of the entire channel on edit.
+        if !std::ptr::eq(self.menus_for.as_ptr(), Rc::as_ptr(&channel)) {
+            self.action_menus
+                .sync(&channel.posts, window, cx, |_, choice, cx| {
+                    cx.emit(ChannelEvent::PostAction(choice))
+                });
+            self.menus_for = Rc::downgrade(&channel);
+        }
         // Back at the end, everything has been seen.
         if self.unseen > 0 && !self.list.read(cx).is_scrolled_up() {
             self.unseen = 0;

@@ -9390,54 +9390,59 @@ impl MainWindow {
     }
 
     fn mark_all_dialog(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        use crate::ui::alert_dialog::{alert_dialog, alert_dialog_action, alert_dialog_cancel};
+        use crate::ui::alert_dialog::{
+            alert_dialog_action, alert_dialog_cancel, alert_dialog_with,
+        };
         use crate::ui::dialog::{dialog_description, dialog_title};
-        let theme = UiTheme::read(cx).clone();
         let main = cx.entity().downgrade();
-        let quiet = self.mark_all_quiet;
-        let shortcut = crate::actions::shortcut_for("Mark all read").unwrap_or_default();
-        let title = crate::t!("mark-all-read-title");
-        let popup = dialog_popup("mark-all-read.popup", title.clone(), cx)
-            .child(dialog_title("mark-all-read.title", cx).child(title))
-            .child(
-                dialog_description("mark-all-read.description", cx).child(crate::t!(
-                    "mark-all-read-detail",
-                    shortcut = shortcut.to_string()
-                )),
-            )
-            .child({
-                let main = main.clone();
-                crate::ui::field::Field::from_control(
-                    "mark-all-read.quiet",
-                    crate::ui::checkbox::Checkbox::new("mark-all-read.quiet.box")
-                        .checked(quiet)
-                        .on_change(move |&next, _, cx| {
-                            main.update(cx, |this, cx| {
-                                this.mark_all_quiet = next;
-                                cx.notify();
-                            })
-                            .ok();
-                        }),
+        let popup = |_: &mut Window, cx: &mut gpui_kit::App| {
+            let theme = UiTheme::read(cx).clone();
+
+            let quiet = self.mark_all_quiet;
+            let shortcut = crate::actions::shortcut_for("Mark all read").unwrap_or_default();
+            let title = crate::t!("mark-all-read-title");
+            dialog_popup("mark-all-read.popup", title.clone(), cx)
+                .child(dialog_title("mark-all-read.title", cx).child(title))
+                .child(
+                    dialog_description("mark-all-read.description", cx).child(crate::t!(
+                        "mark-all-read-detail",
+                        shortcut = shortcut.to_string()
+                    )),
                 )
-                .label(crate::t!("mark-all-read-quiet"))
-            })
-            .child(
-                div()
-                    .flex()
-                    .justify_end()
-                    .gap(theme.space(2.))
-                    .pt(theme.space(2.))
-                    .child(
-                        alert_dialog_cancel("mark-all-read.cancel")
-                            .variant(ButtonVariant::Outline)
-                            .label(crate::t!("prefs-cancel")),
+                .child({
+                    let main = main.clone();
+                    crate::ui::field::Field::from_control(
+                        "mark-all-read.quiet",
+                        crate::ui::checkbox::Checkbox::new("mark-all-read.quiet.box")
+                            .checked(quiet)
+                            .on_change(move |&next, _, cx| {
+                                main.update(cx, |this, cx| {
+                                    this.mark_all_quiet = next;
+                                    cx.notify();
+                                })
+                                .ok();
+                            }),
                     )
-                    .child(
-                        alert_dialog_action("mark-all-read.confirm")
-                            .label(crate::t!("mark-all-read-confirm")),
-                    ),
-            );
-        alert_dialog(
+                    .label(crate::t!("mark-all-read-quiet"))
+                })
+                .child(
+                    div()
+                        .flex()
+                        .justify_end()
+                        .gap(theme.space(2.))
+                        .pt(theme.space(2.))
+                        .child(
+                            alert_dialog_cancel("mark-all-read.cancel")
+                                .variant(ButtonVariant::Outline)
+                                .label(crate::t!("prefs-cancel")),
+                        )
+                        .child(
+                            alert_dialog_action("mark-all-read.confirm")
+                                .label(crate::t!("mark-all-read-confirm")),
+                        ),
+                )
+        };
+        alert_dialog_with(
             "mark-all-read.dialog",
             &self.mark_all_dialog,
             popup,
@@ -9459,34 +9464,39 @@ impl MainWindow {
     }
 
     fn close_read_dialog(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        use crate::ui::alert_dialog::{alert_dialog, alert_dialog_action, alert_dialog_cancel};
+        use crate::ui::alert_dialog::{
+            alert_dialog_action, alert_dialog_cancel, alert_dialog_with,
+        };
         use crate::ui::dialog::{dialog_description, dialog_title};
-        let theme = UiTheme::read(cx).clone();
         let main = cx.entity().downgrade();
-        let title = crate::t!("close-read-title", count = self.closing_read.len());
-        let popup = dialog_popup("close-read.popup", title.clone(), cx)
-            .child(dialog_title("close-read.title", cx).child(title))
-            .child(
-                dialog_description("close-read.description", cx)
-                    .child(crate::t!("close-read-detail")),
-            )
-            .child(
-                div()
-                    .flex()
-                    .justify_end()
-                    .gap(theme.space(2.))
-                    .pt(theme.space(2.))
-                    .child(
-                        alert_dialog_cancel("close-read.cancel")
-                            .variant(ButtonVariant::Outline)
-                            .label(crate::t!("prefs-cancel")),
-                    )
-                    .child(
-                        alert_dialog_action("close-read.confirm")
-                            .label(crate::t!("close-read-confirm")),
-                    ),
-            );
-        alert_dialog(
+        let popup = |_: &mut Window, cx: &mut gpui_kit::App| {
+            let theme = UiTheme::read(cx).clone();
+
+            let title = crate::t!("close-read-title", count = self.closing_read.len());
+            dialog_popup("close-read.popup", title.clone(), cx)
+                .child(dialog_title("close-read.title", cx).child(title))
+                .child(
+                    dialog_description("close-read.description", cx)
+                        .child(crate::t!("close-read-detail")),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .justify_end()
+                        .gap(theme.space(2.))
+                        .pt(theme.space(2.))
+                        .child(
+                            alert_dialog_cancel("close-read.cancel")
+                                .variant(ButtonVariant::Outline)
+                                .label(crate::t!("prefs-cancel")),
+                        )
+                        .child(
+                            alert_dialog_action("close-read.confirm")
+                                .label(crate::t!("close-read-confirm")),
+                        ),
+                )
+        };
+        alert_dialog_with(
             "close-read.dialog",
             &self.close_read_dialog,
             popup,
@@ -9577,55 +9587,60 @@ impl MainWindow {
     /// The official client's "Your status is set to Away" prompt at
     /// sign-in, for a status the user set themselves.
     fn reset_status_dialog(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        use crate::ui::alert_dialog::{alert_dialog, alert_dialog_action, alert_dialog_cancel};
+        use crate::ui::alert_dialog::{
+            alert_dialog_action, alert_dialog_cancel, alert_dialog_with,
+        };
         use crate::ui::dialog::{dialog_description, dialog_title};
-        let theme = UiTheme::read(cx).clone();
         let main = cx.entity().downgrade();
-        let from = crate::account::presence_label(self.reset_from);
-        let online = crate::account::presence_label(crate::sidebar::Presence::Online);
-        let title = crate::t!("reset-status-title", status = from.to_string());
-        let popup = dialog_popup("reset-status.popup", title.clone(), cx)
-            .child(dialog_title("reset-status.title", cx).child(title))
-            .child(
-                dialog_description("reset-status.description", cx).child(crate::t!(
-                    "reset-status-detail",
-                    status = online.to_string()
-                )),
-            )
-            .child({
-                let main = main.clone();
-                crate::ui::field::Field::from_control(
-                    "reset-status.quiet",
-                    crate::ui::checkbox::Checkbox::new("reset-status.quiet.box")
-                        .checked(self.reset_quiet)
-                        .on_change(move |&next, _, cx| {
-                            main.update(cx, |this, cx| {
-                                this.reset_quiet = next;
-                                cx.notify();
-                            })
-                            .ok();
-                        }),
-                )
-                .label(crate::t!("reset-status-quiet"))
-            })
-            .child(
-                div()
-                    .flex()
-                    .justify_end()
-                    .gap(theme.space(2.))
-                    .pt(theme.space(2.))
-                    .child(
-                        alert_dialog_cancel("reset-status.cancel")
-                            .variant(ButtonVariant::Outline)
-                            .label(crate::t!("reset-status-keep", status = from.to_string())),
-                    )
-                    .child(alert_dialog_action("reset-status.confirm").label(crate::t!(
-                        "reset-status-confirm",
-                        status = online.to_string()
-                    ))),
-            );
         let keep = main.clone();
-        alert_dialog("reset-status.dialog", &self.reset_dialog, popup, window, cx)
+        let popup = |_: &mut Window, cx: &mut gpui_kit::App| {
+            let theme = UiTheme::read(cx).clone();
+
+            let from = crate::account::presence_label(self.reset_from);
+            let online = crate::account::presence_label(crate::sidebar::Presence::Online);
+            let title = crate::t!("reset-status-title", status = from.to_string());
+            dialog_popup("reset-status.popup", title.clone(), cx)
+                .child(dialog_title("reset-status.title", cx).child(title))
+                .child(
+                    dialog_description("reset-status.description", cx).child(crate::t!(
+                        "reset-status-detail",
+                        status = online.to_string()
+                    )),
+                )
+                .child({
+                    let main = main.clone();
+                    crate::ui::field::Field::from_control(
+                        "reset-status.quiet",
+                        crate::ui::checkbox::Checkbox::new("reset-status.quiet.box")
+                            .checked(self.reset_quiet)
+                            .on_change(move |&next, _, cx| {
+                                main.update(cx, |this, cx| {
+                                    this.reset_quiet = next;
+                                    cx.notify();
+                                })
+                                .ok();
+                            }),
+                    )
+                    .label(crate::t!("reset-status-quiet"))
+                })
+                .child(
+                    div()
+                        .flex()
+                        .justify_end()
+                        .gap(theme.space(2.))
+                        .pt(theme.space(2.))
+                        .child(
+                            alert_dialog_cancel("reset-status.cancel")
+                                .variant(ButtonVariant::Outline)
+                                .label(crate::t!("reset-status-keep", status = from.to_string())),
+                        )
+                        .child(alert_dialog_action("reset-status.confirm").label(crate::t!(
+                            "reset-status-confirm",
+                            status = online.to_string()
+                        ))),
+                )
+        };
+        alert_dialog_with("reset-status.dialog", &self.reset_dialog, popup, window, cx)
             .on_ok(move |_, _, cx| {
                 main.update(cx, |this, cx| {
                     if this.reset_quiet {

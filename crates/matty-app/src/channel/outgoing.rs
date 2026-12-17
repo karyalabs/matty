@@ -583,31 +583,33 @@ pub(crate) fn check_dialog(
     cx: &mut gpui_kit::App,
 ) -> crate::ui::alert_dialog::AlertDialog {
     use crate::ui::{
-        alert_dialog::{alert_dialog, alert_dialog_action, alert_dialog_cancel},
+        alert_dialog::{alert_dialog_action, alert_dialog_cancel, alert_dialog_with},
         button::ButtonVariant,
         dialog::{dialog_description, dialog_popup, dialog_title},
         theme::UiTheme,
     };
     use gpui_kit::{ElementId, ParentElement as _, Styled as _, div};
-    let id = |part: &str| ElementId::Name(format!("{prefix}.{part}").into());
-    let theme = UiTheme::read(cx).clone();
-    let popup = dialog_popup(id("popup"), texts.title.clone(), cx)
-        .child(dialog_title(id("title"), cx).child(texts.title))
-        .child(dialog_description(id("description"), cx).child(texts.description))
-        .child(
-            div()
-                .flex()
-                .justify_end()
-                .gap(theme.space(2.))
-                .pt(theme.space(2.))
-                .child(
-                    alert_dialog_cancel(id("cancel"))
-                        .variant(ButtonVariant::Outline)
-                        .label(texts.back),
-                )
-                .child(alert_dialog_action(id("confirm")).label(texts.send)),
-        );
-    alert_dialog(
+    let popup = |_: &mut Window, cx: &mut gpui_kit::App| {
+        let id = |part: &str| ElementId::Name(format!("{prefix}.{part}").into());
+        let theme = UiTheme::read(cx).clone();
+        dialog_popup(id("popup"), texts.title.clone(), cx)
+            .child(dialog_title(id("title"), cx).child(texts.title))
+            .child(dialog_description(id("description"), cx).child(texts.description))
+            .child(
+                div()
+                    .flex()
+                    .justify_end()
+                    .gap(theme.space(2.))
+                    .pt(theme.space(2.))
+                    .child(
+                        alert_dialog_cancel(id("cancel"))
+                            .variant(ButtonVariant::Outline)
+                            .label(texts.back),
+                    )
+                    .child(alert_dialog_action(id("confirm")).label(texts.send)),
+            )
+    };
+    alert_dialog_with(
         ElementId::Name(prefix.to_string().into()),
         handle,
         popup,
@@ -706,82 +708,86 @@ impl ChannelView {
     ) -> impl gpui_kit::IntoElement + use<> {
         use crate::t;
         use crate::ui::{
-            alert_dialog::{alert_dialog, alert_dialog_action, alert_dialog_cancel},
+            alert_dialog::{alert_dialog_action, alert_dialog_cancel, alert_dialog_with},
             button::ButtonVariant,
             dialog::{dialog_description, dialog_popup, dialog_title},
             theme::UiTheme,
         };
         use gpui_kit::{ParentElement as _, Styled as _, div, prelude::FluentBuilder as _};
-        let theme = UiTheme::read(cx).clone();
-        let interval = Features::read(cx).interval_minutes;
-        let ask = self.persistent_ask.clone().unwrap_or(PersistentAsk::TooFew);
-        let (title, description, sends) = match &ask {
-            PersistentAsk::Confirm {
-                person: Some(person),
-            } => (
-                t!("persistent-confirm-title"),
-                t!(
-                    "persistent-confirm-person",
-                    person = person.to_string(),
-                    count = interval
-                ),
-                true,
-            ),
-            PersistentAsk::Confirm { person: None } => (
-                t!("persistent-confirm-title"),
-                t!("persistent-confirm-description", count = interval),
-                true,
-            ),
-            PersistentAsk::ChannelWide(mention) => (
-                t!("persistent-channel-wide", mention = mention.clone()),
-                SharedString::default(),
-                false,
-            ),
-            PersistentAsk::TooFew => (
-                t!("persistent-too-few-title"),
-                t!("persistent-too-few-description"),
-                false,
-            ),
-            PersistentAsk::TooMany { max, count } => (
-                t!("persistent-too-many-title"),
-                t!(
-                    "persistent-too-many-description",
-                    max = *max,
-                    count = *count
-                ),
-                false,
-            ),
-        };
-        let mut buttons = div()
-            .flex()
-            .justify_end()
-            .gap(theme.space(2.))
-            .pt(theme.space(2.));
-        if sends {
-            buttons = buttons
-                .child(
-                    alert_dialog_cancel("channel.persistent.cancel")
-                        .variant(ButtonVariant::Outline)
-                        .label(t!("chan-cancel")),
-                )
-                .child(
-                    alert_dialog_action("channel.persistent.confirm").label(t!("persistent-send")),
-                );
-        } else {
-            buttons = buttons.child(
-                alert_dialog_action("channel.persistent.confirm").label(t!("persistent-got-it")),
-            );
-        }
-        let popup = dialog_popup("channel.persistent.popup", t!("priority-persistent"), cx)
-            .child(dialog_title("channel.persistent.title", cx).child(title))
-            .when(!description.is_empty(), |popup| {
-                popup.child(
-                    dialog_description("channel.persistent.description", cx).child(description),
-                )
-            })
-            .child(buttons);
         let view = cx.entity().downgrade();
-        alert_dialog("channel.persistent", &self.persistent, popup, window, cx).on_ok(
+        let popup = |_: &mut Window, cx: &mut gpui_kit::App| {
+            let theme = UiTheme::read(cx).clone();
+            let interval = Features::read(cx).interval_minutes;
+            let ask = self.persistent_ask.clone().unwrap_or(PersistentAsk::TooFew);
+            let (title, description, sends) = match &ask {
+                PersistentAsk::Confirm {
+                    person: Some(person),
+                } => (
+                    t!("persistent-confirm-title"),
+                    t!(
+                        "persistent-confirm-person",
+                        person = person.to_string(),
+                        count = interval
+                    ),
+                    true,
+                ),
+                PersistentAsk::Confirm { person: None } => (
+                    t!("persistent-confirm-title"),
+                    t!("persistent-confirm-description", count = interval),
+                    true,
+                ),
+                PersistentAsk::ChannelWide(mention) => (
+                    t!("persistent-channel-wide", mention = mention.clone()),
+                    SharedString::default(),
+                    false,
+                ),
+                PersistentAsk::TooFew => (
+                    t!("persistent-too-few-title"),
+                    t!("persistent-too-few-description"),
+                    false,
+                ),
+                PersistentAsk::TooMany { max, count } => (
+                    t!("persistent-too-many-title"),
+                    t!(
+                        "persistent-too-many-description",
+                        max = *max,
+                        count = *count
+                    ),
+                    false,
+                ),
+            };
+            let mut buttons = div()
+                .flex()
+                .justify_end()
+                .gap(theme.space(2.))
+                .pt(theme.space(2.));
+            if sends {
+                buttons = buttons
+                    .child(
+                        alert_dialog_cancel("channel.persistent.cancel")
+                            .variant(ButtonVariant::Outline)
+                            .label(t!("chan-cancel")),
+                    )
+                    .child(
+                        alert_dialog_action("channel.persistent.confirm")
+                            .label(t!("persistent-send")),
+                    );
+            } else {
+                buttons = buttons.child(
+                    alert_dialog_action("channel.persistent.confirm")
+                        .label(t!("persistent-got-it")),
+                );
+            }
+            dialog_popup("channel.persistent.popup", t!("priority-persistent"), cx)
+                .child(dialog_title("channel.persistent.title", cx).child(title))
+                .when(!description.is_empty(), |popup| {
+                    popup.child(
+                        dialog_description("channel.persistent.description", cx).child(description),
+                    )
+                })
+                .child(buttons)
+        };
+        alert_dialog_with("channel.persistent", &self.persistent, popup, window, cx).on_ok(
             move |_, window, cx| {
                 view.update(cx, |this, cx| {
                     let ask = this.persistent_ask.take();
@@ -803,89 +809,96 @@ impl ChannelView {
     ) -> impl gpui_kit::IntoElement + use<> {
         use crate::t;
         use crate::ui::{
-            alert_dialog::{alert_dialog, alert_dialog_action, alert_dialog_cancel},
+            alert_dialog::{alert_dialog_action, alert_dialog_cancel, alert_dialog_with},
             button::ButtonVariant,
             dialog::{dialog_description, dialog_popup, dialog_title},
             theme::UiTheme,
         };
         use gpui_kit::{ParentElement as _, Styled as _, div};
-        let theme = UiTheme::read(cx).clone();
-        let members = self.model.as_ref().map_or(0, |channel| channel.members);
-        let timezones = self.model.as_ref().map_or(0, |channel| channel.timezones);
-        let groups = self
-            .held_send
-            .as_ref()
-            .filter(|text| !mentions_channel_wide(text))
-            .and_then(|text| groups_to_ask_about(text, crate::user_groups::UserGroups::read(cx)));
-        let asks_groups = groups.is_some();
-        let (title, description) = match groups {
-            Some((names, people)) => (
-                t!(
-                    "chan-groups-title",
-                    count = names.len(),
-                    mention = names.first().cloned().unwrap_or_default()
-                ),
-                t!(
-                    "chan-groups-description",
-                    mentions = names.join(", "),
-                    count = people
-                ),
-            ),
-            // The web app also says how many time zones they are in, so
-            // nobody pings a team that is asleep without knowing.
-            None if timezones > 0 => (
-                t!("chan-wide-title"),
-                t!(
-                    "chan-wide-description-zones",
-                    count = members,
-                    zones = timezones
-                ),
-            ),
-            None => (
-                t!("chan-wide-title"),
-                t!("chan-wide-description", count = members),
-            ),
-        };
-        // Who won't see it soon (#1808): counted among loaded members.
-        let away = self
-            .model
-            .as_ref()
-            .filter(|_| !asks_groups)
-            .and_then(|channel| {
-                let out = channel
-                    .profiles
-                    .iter()
-                    .filter(|profile| {
-                        !profile.own && profile.presence == crate::sidebar::Presence::OutOfOffice
-                    })
-                    .count();
-                (out > 0).then(|| {
-                    if channel.profiles.len() < channel.members {
-                        t!("chan-wide-ooo-at-least", count = out)
-                    } else {
-                        t!("chan-wide-ooo", count = out)
-                    }
-                })
-            });
-        let popup = dialog_popup("channel.wide.popup", t!("chan-wide-label"), cx)
-            .child(dialog_title("channel.wide.title", cx).child(title))
-            .child(dialog_description("channel.wide.description", cx).child(description))
-            .children(away.map(|away| dialog_description("channel.wide.away", cx).child(away)))
-            .child(
-                div()
-                    .flex()
-                    .justify_end()
-                    .gap(theme.space(2.))
-                    .pt(theme.space(2.))
-                    .child(
-                        alert_dialog_cancel("channel.wide.cancel")
-                            .variant(ButtonVariant::Outline)
-                            .label(t!("chan-cancel")),
-                    )
-                    .child(alert_dialog_action("channel.wide.confirm").label(t!("chan-wide-send"))),
-            );
         let view = cx.entity().downgrade();
-        alert_dialog("channel.wide", &self.channel_wide, popup, window, cx).on_ok(
+        let popup = |_: &mut Window, cx: &mut gpui_kit::App| {
+            let theme = UiTheme::read(cx).clone();
+            let members = self.model.as_ref().map_or(0, |channel| channel.members);
+            let timezones = self.model.as_ref().map_or(0, |channel| channel.timezones);
+            let groups = self
+                .held_send
+                .as_ref()
+                .filter(|text| !mentions_channel_wide(text))
+                .and_then(|text| {
+                    groups_to_ask_about(text, crate::user_groups::UserGroups::read(cx))
+                });
+            let asks_groups = groups.is_some();
+            let (title, description) = match groups {
+                Some((names, people)) => (
+                    t!(
+                        "chan-groups-title",
+                        count = names.len(),
+                        mention = names.first().cloned().unwrap_or_default()
+                    ),
+                    t!(
+                        "chan-groups-description",
+                        mentions = names.join(", "),
+                        count = people
+                    ),
+                ),
+                // The web app also says how many time zones they are in, so
+                // nobody pings a team that is asleep without knowing.
+                None if timezones > 0 => (
+                    t!("chan-wide-title"),
+                    t!(
+                        "chan-wide-description-zones",
+                        count = members,
+                        zones = timezones
+                    ),
+                ),
+                None => (
+                    t!("chan-wide-title"),
+                    t!("chan-wide-description", count = members),
+                ),
+            };
+            // Who won't see it soon (#1808): counted among loaded members.
+            let away = self
+                .model
+                .as_ref()
+                .filter(|_| !asks_groups)
+                .and_then(|channel| {
+                    let out = channel
+                        .profiles
+                        .iter()
+                        .filter(|profile| {
+                            !profile.own
+                                && profile.presence == crate::sidebar::Presence::OutOfOffice
+                        })
+                        .count();
+                    (out > 0).then(|| {
+                        if channel.profiles.len() < channel.members {
+                            t!("chan-wide-ooo-at-least", count = out)
+                        } else {
+                            t!("chan-wide-ooo", count = out)
+                        }
+                    })
+                });
+            dialog_popup("channel.wide.popup", t!("chan-wide-label"), cx)
+                .child(dialog_title("channel.wide.title", cx).child(title))
+                .child(dialog_description("channel.wide.description", cx).child(description))
+                .children(away.map(|away| dialog_description("channel.wide.away", cx).child(away)))
+                .child(
+                    div()
+                        .flex()
+                        .justify_end()
+                        .gap(theme.space(2.))
+                        .pt(theme.space(2.))
+                        .child(
+                            alert_dialog_cancel("channel.wide.cancel")
+                                .variant(ButtonVariant::Outline)
+                                .label(t!("chan-cancel")),
+                        )
+                        .child(
+                            alert_dialog_action("channel.wide.confirm").label(t!("chan-wide-send")),
+                        ),
+                )
+        };
+        alert_dialog_with("channel.wide", &self.channel_wide, popup, window, cx).on_ok(
             move |_, window, cx| {
                 view.update(cx, |this, cx| {
                     if let Some(text) = this.held_send.take() {

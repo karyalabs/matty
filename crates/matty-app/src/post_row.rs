@@ -380,6 +380,7 @@ pub(crate) fn post_message<H: PostHost>(
     let tasks = matches!(post.kind, PostKind::Regular)
         .then(|| crate::channel::task_progress(&post.body))
         .flatten();
+    let shown_time = crate::channel::shown_time(post, status, &time, cx);
     let row = Message::new(gpui_kit::ElementId::Name(
         format!("{}.{id}", H::PREFIX).into(),
     ))
@@ -408,8 +409,8 @@ pub(crate) fn post_message<H: PostHost>(
         }),
         |row, name| row.author_element(name),
     )
-    .timestamp(crate::channel::shown_time(post, status, &time, cx))
-    .gutter_time(crate::channel::shown_time(post, status, &time, cx))
+    .timestamp(shown_time.clone())
+    .gutter_time(shown_time)
     .copy_prefix(copy_prefix(post, cx))
     .when(
         matches!(status, PostStatus::Sent | PostStatus::Ephemeral) && !post.date.is_empty(),
