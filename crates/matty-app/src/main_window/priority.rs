@@ -77,7 +77,7 @@ impl MainWindow {
     /// once nothing repeats.
     fn repeat_due(&mut self, window: &mut gpui_kit::Window, cx: &mut Context<Self>) -> bool {
         let shown = (window.is_window_active() && !self.threads_open && !self.drafts_open)
-            .then(|| self.selected_channel.clone())
+            .then(|| self.shown_channel(cx))
             .flatten();
         if let Some(channel) = shown {
             self.persistent.stop_channel(&channel);

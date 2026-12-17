@@ -444,8 +444,9 @@ impl MainWindow {
 
     /// The composer's "Set draft aside" (#1886): its text waits in Drafts.
     pub(super) fn set_draft_aside(&mut self, text: &SharedString, cx: &mut Context<Self>) {
-        let (Some(channel), Some(account)) =
-            (self.selected_channel.clone(), self.nudge_account(cx))
+        // The text is the composer's on screen, whose channel a held switch
+        // can leave behind the selected one.
+        let (Some(channel), Some(account)) = (self.shown_channel(cx), self.nudge_account(cx))
         else {
             return;
         };

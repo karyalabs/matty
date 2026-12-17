@@ -5106,6 +5106,23 @@ impl ChannelView {
         cx.notify();
     }
 
+    /// The jump waiting for its post, the post asked of sync, and the post
+    /// tinted as a permalink target.
+    #[cfg(test)]
+    pub(crate) fn jump_for_tests(
+        &self,
+    ) -> (
+        Option<SharedString>,
+        Option<SharedString>,
+        Option<SharedString>,
+    ) {
+        (
+            self.pending_jump.clone(),
+            self.jump_asked.clone(),
+            self.permalink.clone(),
+        )
+    }
+
     fn jump_without_back(&mut self, post: SharedString, cx: &mut Context<Self>) {
         let row = self.rows.iter().position(|row| {
             matches!(row, Row::Post(index)

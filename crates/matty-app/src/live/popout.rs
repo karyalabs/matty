@@ -89,6 +89,9 @@ impl Live {
             sections: self.sections.clone(),
             switcher_rows: Default::default(),
             early: None,
+            recent: Vec::new(),
+            #[cfg(test)]
+            sent: Default::default(),
             presence: self.presence.clone(),
             last_active: self.last_active.clone(),
             attributes: self.attributes.clone(),
