@@ -2119,6 +2119,11 @@ enum Row {
 /// newest of them stays out of the fold.
 const FOLD_RUN: usize = 4;
 
+/// Start fetching with half a history page left to scroll. The list lays
+/// out only 400 px beyond the viewport, too little for a network round trip
+/// when scrolling quickly.
+const HISTORY_PREFETCH_ROWS: usize = 30;
+
 /// Where the transcript stands in the channel's history.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct History {
@@ -3195,7 +3200,7 @@ pub enum ChannelEvent {
     OpenInBrowser(SharedString),
     /// Reveal, burn now, or drop a burn-on-read post.
     Burn(crate::burn::BurnRequest),
-    /// The transcript showed its top row and wants an older page; sync
+    /// The reader is near the top and needs an older page. Sync
     /// answers with `prepend_posts` and `set_history`. Fired once per page:
     /// the view marks itself loading until one of those arrives.
     NearTop,
@@ -5571,7 +5576,7 @@ impl ChannelView {
         }
     }
 
-    /// Asks for an older page when the top row shows and nothing stops it.
+    /// Asks for an older page as the reader approaches the top.
     fn request_older(&mut self, cx: &mut Context<Self>) {
         if self.model.is_none()
             || self.history.at_start
@@ -5582,7 +5587,7 @@ impl ChannelView {
         }
         self.history.loading = true;
         cx.emit(ChannelEvent::NearTop);
-        // This runs while the list lays out its top row, so the remeasure
+        // This can run while the list lays out its top row, so remeasurement
         // waits until the list has let go of its state.
         let view = cx.entity().downgrade();
         cx.defer(move |cx| {
@@ -13633,6 +13638,16 @@ impl ChannelView {
             self.shown_posts = true;
             if !channel.loading {
                 self.check_newest(window, cx);
+                // Prefetch only away from the tail. Keep the History row's
+                // own request for short lists and jumps straight to the top.
+                let list = self.list.read(cx);
+                if !self.history.at_start
+                    && !self.history.loading_newer
+                    && list.logical_scroll_top().item_ix <= HISTORY_PREFETCH_ROWS
+                    && list.is_scrolled_up()
+                {
+                    self.request_older(cx);
+                }
             }
             // Back at the newest messages by hand: nothing to go back to,
             // once the jump's own scroll has settled (its tint shows).
@@ -15818,7 +15833,9 @@ mod tests {
             cx.update(|window, cx| window.draw(cx).clear(cx));
             cx.run_until_parked();
         };
+        cx.update(|_, cx| view.update(cx, |view, cx| view.set_history(false, true, false, cx)));
         draw(&mut cx);
+        assert!(!cx.update(|_, cx| view.read(cx).history.loading));
         let top_post = |cx: &mut gpui_kit::VisualTestContext| {
             cx.update(|_, cx| {
                 let view = view.read(cx);
@@ -15848,6 +15865,9 @@ mod tests {
         draw(&mut cx);
         let before = top_post(&mut cx);
         assert_eq!(before, (SharedString::from("p060"), px(7.)));
+        // Twenty posts remain above the reader, well outside the list's
+        // overdraw. The request should already be in flight.
+        assert!(cx.update(|_, cx| view.read(cx).history.loading));
         cx.update(|_, cx| view.update(cx, |view, cx| view.prepend_posts(posts(0..40), cx)));
         draw(&mut cx);
         assert_eq!(top_post(&mut cx), before);
