@@ -850,3 +850,28 @@ fn settings_opens_over_the_window_and_closes_like_a_dialog(cx: &mut TestAppConte
     click_at(&mut cx, close);
     assert!(!shown(&mut cx), "its close button closes it");
 }
+
+#[gpui_kit::test]
+fn dismissing_emoji_over_a_reply_footer_only_closes_the_picker(cx: &mut TestAppContext) {
+    use gpui_kit::test::TestQueryExt as _;
+    let mut cx = open(cx);
+    let footer = cx.update(|window, _| {
+        window
+            .elements()
+            .into_iter()
+            .find(|el| {
+                el.label()
+                    .is_some_and(|name| name.starts_with("Open thread, 2 replies"))
+            })
+            .expect("a thread footer")
+            .bounds()
+            .center()
+    });
+    click(&mut cx, "Emoji");
+    assert!(find(&mut cx, ":grinning:").is_some());
+    click_at(&mut cx, footer);
+    assert!(find(&mut cx, ":grinning:").is_none());
+    assert!(find(&mut cx, "Expand").is_none());
+    click_at(&mut cx, footer);
+    assert!(find(&mut cx, "Expand").is_some());
+}

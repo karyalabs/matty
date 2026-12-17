@@ -1444,7 +1444,8 @@ pub(crate) fn outgoing_stamp(posts: &[Post], now: i64) -> (u16, SharedString, Sh
             && last.webhook.is_none()
             && last.ai_generated.is_none()
             && last.created_ms > 0
-            && now - last.created_ms < crate::transcript::GROUP_MS
+            && last.burn.is_none()
+            && crate::transcript::within_group(last.created_ms, now)
             && last.day == day
     });
     (time, day, date, continues)
@@ -13425,7 +13426,10 @@ impl Render for ChannelView {
             )
             .children(self.find_bar(cx))
             .children(self.spotlight_bar(cx))
-            .child(div().flex_1().min_h_0().child(body))
+            .child(transcript_area(
+                body,
+                self.picker_open && self.picker_at.is_none(),
+            ))
             .children(self.failed_bar(cx))
             .map(|view| {
                 if channel.archived
@@ -13485,6 +13489,19 @@ impl Render for ChannelView {
             .child(self.links_dialog.clone())
             .child(self.remind_dialog.clone())
     }
+}
+
+/// A click dismissing the composer's picker must not also open a thread,
+/// link or day picker underneath it. Leave wheel events with the list.
+pub(crate) fn transcript_area(body: impl IntoElement, picking: bool) -> impl IntoElement {
+    div()
+        .relative()
+        .flex_1()
+        .min_h_0()
+        .child(body)
+        .when(picking, |area| {
+            area.child(div().absolute().inset_0().block_mouse_except_scroll())
+        })
 }
 
 /// A [`ChannelView`]'s messages as a view of their own, drawn from the
@@ -17110,7 +17127,8 @@ mod tests {
             outgoing_stamp(&[mine(60_000)], now),
             (time, day.clone(), date, true)
         );
-        assert!(!outgoing_stamp(&[mine(crate::transcript::GROUP_MS)], now).3);
+        assert!(outgoing_stamp(&[mine(crate::transcript::GROUP_MS)], now).3);
+        assert!(!outgoing_stamp(&[mine(crate::transcript::GROUP_MS + 1)], now).3);
         let theirs = Post {
             mine: false,
             ..mine(1_000)

@@ -87,9 +87,7 @@ pub fn channel_model(
 ) -> ChannelModel {
     let today = viewer.now.to_zoned(viewer.zone.clone()).date();
     let mut rows: Vec<Post> = Vec::new();
-    // Who wrote the last message row (user and webhook name), when, and on
-    // which day.
-    let mut previous: Option<(Author<'_>, i64, SharedString)> = None;
+    let mut run = MessageRun::default();
     // Joins and leaves since the last other row, combined into one row.
     let mut activity: Vec<Activity> = Vec::new();
     let mention = viewer.keys;
@@ -140,7 +138,7 @@ pub fn channel_model(
                     ));
                 }
             }
-            previous = None;
+            run = MessageRun::default();
             thread = None;
             continue;
         }
@@ -152,7 +150,7 @@ pub fn channel_model(
         }
         if is_system(&post.kind) && !ephemeral {
             // A system row breaks the run of one author's posts.
-            previous = None;
+            run = MessageRun::default();
             thread = None;
             if let Some(text) = system_text(post, users, viewer) {
                 let change = matches!(
@@ -176,26 +174,10 @@ pub fn channel_model(
             })
             .flatten();
         thread = Some(root_id);
-        // A reply under its own "Commented on" line starts a new run, and
-        // an ephemeral message always shows who it is from and that only
-        // the viewer sees it.
-        // A webhook posts in the name of whoever made it, but under a name
-        // of its own, so its posts and theirs do not run together.
-        // So does an AI agent's post, whose mark is in the header.
-        let who = (
-            post.user_id.as_str(),
-            webhook_name(post),
-            post.props
-                .get("ai_generated_by")
-                .and_then(serde_json::Value::as_str),
-        );
-        let continues = reply_to.is_none()
-            && !ephemeral
-            && previous.as_ref().is_some_and(|(user, at, last_day)| {
-                *user == who && post.create_at - at < GROUP_MS && *last_day == day
-            });
-        previous = (!ephemeral).then(|| (who, post.create_at, day.clone()));
-        let mut shown = display_post(post, users, viewer, mention, stamp, continues);
+        let mut shown = display_post(post, users, viewer, mention, stamp);
+        run.push(post, &mut shown);
+        // A visible reply context always introduces its own author.
+        shown.continues &= reply_to.is_none();
         shown.reply_to = reply_to;
         if viewer.collapsed_threads && post.reply_count > 0 {
             shown.replies = Some(reply_summary(post, users, viewer, today));
@@ -292,9 +274,47 @@ fn reply_summary(
     }
 }
 
-/// Who a post is from as runs of posts group them: its user, the name a
-/// webhook posted it under, and the AI agent that wrote it.
-type Author<'a> = (&'a str, Option<&'a str>, Option<&'a str>);
+pub(crate) fn within_group(previous: i64, current: i64) -> bool {
+    current >= previous && current.abs_diff(previous) <= GROUP_MS as u64
+}
+
+#[derive(Default)]
+struct MessageRun<'a>(Option<(&'a str, i64, SharedString)>);
+
+impl<'a> MessageRun<'a> {
+    fn push(&mut self, post: &'a ApiPost, shown: &mut Post) {
+        // Preserve headers carrying their own identity or visibility marker.
+        let eligible = !post.user_id.is_empty()
+            && !is_system(&post.kind)
+            && shown.status != PostStatus::Ephemeral
+            && shown.webhook.is_none()
+            && shown.ai_generated.is_none()
+            && shown.burn.is_none();
+        shown.continues = eligible
+            && self.0.as_ref().is_some_and(|(user, at, day)| {
+                *user == post.user_id && *day == shown.day && within_group(*at, post.create_at)
+            });
+        self.0 = eligible.then(|| (post.user_id.as_str(), post.create_at, shown.day.clone()));
+    }
+}
+
+/// The root and the first reply each have their own header.
+pub(crate) fn thread_replies(
+    posts: &[ApiPost],
+    users: &HashMap<String, User>,
+    viewer: &Viewer<'_>,
+) -> Vec<Post> {
+    let mut run = MessageRun::default();
+    posts
+        .iter()
+        .filter(|post| post.delete_at == 0)
+        .map(|post| {
+            let mut shown = listed_post(post, users, viewer);
+            run.push(post, &mut shown);
+            shown
+        })
+        .collect()
+}
 
 /// The name a webhook or a slash command's integration posts under
 /// (`override_username`), as the server keeps it only where it allows
@@ -359,7 +379,6 @@ fn display_post(
     viewer: &Viewer<'_>,
     mention: &MentionKeys,
     (time, day, date): (u16, SharedString, SharedString),
-    continues: bool,
 ) -> Post {
     let ephemeral = crate::interactive::is_ephemeral(post);
     let known = users.get(&post.user_id);
@@ -444,7 +463,7 @@ fn display_post(
         own_mentions: crate::links::OwnMentions::of(mention),
         edited: post.edit_at != 0,
         edited_since_read: false,
-        continues,
+        continues: false,
         mine: post.user_id == viewer.user_id && !ephemeral,
         saved: viewer.saved.contains(&post.id),
         pinned: post.is_pinned,
@@ -818,7 +837,6 @@ pub fn listed_post(post: &ApiPost, users: &HashMap<String, User>, viewer: &Viewe
         viewer,
         mention,
         when(post.create_at, viewer.zone, today),
-        false,
     )
 }
 
@@ -1085,6 +1103,21 @@ mod tests {
     }
 
     const NOON: i64 = 1_793_793_600_000;
+
+    #[test]
+    fn thread_groups_follow_visible_neighbors_and_restart_after_a_gap() {
+        let posts = [
+            post("a", "sam", NOON, "One"),
+            post("b", "sam", NOON + GROUP_MS, "Two"),
+            post("c", "sam", NOON + 2 * GROUP_MS + 1, "Three"),
+            post("d", "ada", NOON + 2 * GROUP_MS + 2, "Four"),
+        ];
+        let replies = thread_replies(&posts, &people(), &viewer(&TimeZone::UTC));
+        assert_eq!(
+            replies.iter().map(|p| p.continues).collect::<Vec<_>>(),
+            [false, true, false, false]
+        );
+    }
 
     #[test]
     fn posts_get_names_times_days_and_groups() {
@@ -1801,7 +1834,7 @@ mod tests {
             [
                 ("Ada", false),
                 ("ci-bot", false),
-                ("ci-bot", true),
+                ("ci-bot", false),
                 ("Ada", false)
             ]
         );

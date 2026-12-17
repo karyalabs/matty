@@ -101,6 +101,17 @@ pub struct ThreadModel {
 }
 
 impl ThreadModel {
+    fn remove_reply(&mut self, id: &SharedString) {
+        if let Some(index) = self.replies.iter().position(|post| &post.id == id) {
+            let removed = self.replies.remove(index);
+            if !removed.continues
+                && let Some(next) = self.replies.get_mut(index)
+            {
+                next.continues = false;
+            }
+        }
+    }
+
     /// Where the thread is, as its header names it: `#channel`, or a
     /// direct or group message's people as they are.
     pub fn place(&self) -> SharedString {
@@ -3019,10 +3030,12 @@ impl RightPaneView {
         };
         let root = thread.root.id.clone();
         let thread_channel_name = Some(thread.channel_name.clone());
-        let shown = [std::slice::from_ref(&thread.root), &thread.replies[..]].concat();
-        let own = crate::channel::own_id(&shown);
+        let mut own = crate::channel::own_id(&thread.replies);
+        if own.is_empty() && thread.root.mine {
+            own = thread.root.author_id.clone();
+        }
         let now = crate::channel::now_ms();
-        let (time, day, date, continues) = crate::channel::outgoing_stamp(&shown, now);
+        let (time, day, date, continues) = crate::channel::outgoing_stamp(&thread.replies, now);
         let reply = Post {
             ai_generated: None,
             burn: None,
@@ -3420,7 +3433,7 @@ impl RightPaneView {
             cx.emit(RightPaneEvent::Delete(id));
             return;
         }
-        thread.replies.retain(|post| post.id != id);
+        thread.remove_reply(&id);
         if self
             .editing
             .as_ref()
@@ -3452,7 +3465,7 @@ impl RightPaneView {
         let Some(thread) = self.thread_mut() else {
             return;
         };
-        thread.replies.retain(|post| post.id != id);
+        thread.remove_reply(&id);
         let content = self.content.clone();
         self.set_content(content, cx);
         cx.emit(RightPaneEvent::DismissEphemeral(id));
@@ -6914,7 +6927,10 @@ impl RightPaneView {
                 this.add_sources(paths.paths().iter().cloned().map(UploadSource::Path), cx)
             }))
             .children(crate::find_bar::bar(self, "pane", cx))
-            .child(div().flex_1().min_h_0().child(transcript))
+            .child(crate::channel::transcript_area(
+                transcript,
+                self.picker_open && self.picker_at.is_none(),
+            ))
             .map(|pane| match (self.picking_bar(cx), &thread.closed) {
                 (Some(bar), _) => pane
                     .child(div().px(theme.space(4.)).pt(theme.space(1.)).child(bar))
@@ -12984,7 +13000,10 @@ mod tests {
             closed: None,
             root: post("root"),
             replies: vec![
-                waiting("me:1", "First."),
+                Post {
+                    continues: false,
+                    ..waiting("me:1", "First.")
+                },
                 waiting("me:2", "Pushing the fix now."),
             ],
             following: true,
@@ -13050,6 +13069,7 @@ mod tests {
                 let id = view.discarding.take().unwrap();
                 view.discard(id, cx);
                 assert_eq!(body(view, "me:1"), None);
+                assert!(!view.reply_post(&"me:2".into()).unwrap().continues);
             })
         });
         // The thread draws with the queued reply in it.
