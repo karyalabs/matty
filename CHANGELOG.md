@@ -9,6 +9,22 @@ Fixed, Removed.
 
 ## [Unreleased]
 
+## [1.0.0-rc.6] - 2026-12-17
+
+This is the sixth release candidate for Matty 1.0.
+
+### Changed
+
+- Threads scrolls smoothly however many threads you follow. Opening a thread shows it with its replies at once, instead of its first message alone.
+- A long message you expanded with Show more stays expanded when you scroll away and come back.
+
+### Fixed
+
+- Clicking outside the emoji picker to close it no longer also opens a thread or a date dialog underneath.
+- On Linux desktops where Matty draws the window controls, they stay at the window's right edge in Threads when no thread is open.
+
+Thanks to @francislavoie for these improvements.
+
 ## [1.0.0-rc.5] - 2026-12-17
 
 This is the fifth release candidate for Matty 1.0.
@@ -1156,7 +1172,8 @@ karyalabs organization.
 The beta 3 review fixes (#612). Earlier betas: see the
 [GitHub releases](https://github.com/karyalabs/matty/releases).
 
-[Unreleased]: https://github.com/karyalabs/matty/compare/v1.0.0-rc.5...HEAD
+[Unreleased]: https://github.com/karyalabs/matty/compare/v1.0.0-rc.6...HEAD
+[1.0.0-rc.6]: https://github.com/karyalabs/matty/releases/tag/v1.0.0-rc.6
 [1.0.0-rc.5]: https://github.com/karyalabs/matty/releases/tag/v1.0.0-rc.5
 [1.0.0-rc.4]: https://github.com/karyalabs/matty/releases/tag/v1.0.0-rc.4
 [1.0.0-rc.3]: https://github.com/karyalabs/matty/releases/tag/v1.0.0-rc.3
