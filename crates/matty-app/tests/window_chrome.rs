@@ -400,3 +400,54 @@ fn the_header_buttons_outlast_the_name_then_fold_into_the_menu(cx: &mut gpui_kit
         "the menu still offers them"
     );
 }
+
+/// The window controls end the window's top row in a place that fills the
+/// window, whatever its detail side shows: Threads with no thread picked
+/// (its list header ends mid-window), Threads with one open, and Drafts,
+/// wide and narrow.
+#[gpui_kit::test]
+fn the_window_controls_stay_at_the_window_edge_in_threads_and_drafts(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    if cfg!(target_os = "macos") {
+        // Native traffic lights, on the left.
+        return;
+    }
+    let mut cx = preview(cx);
+    cx.simulate_resize(size(px(1400.), px(800.)));
+    client_decorated(&mut cx);
+    let at_the_edge = |cx: &mut VisualTestContext, place: &str| {
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let right = frame_right(cx);
+        let controls = cx
+            .debug_bounds("window-controls")
+            .unwrap_or_else(|| panic!("{place}: no window controls"));
+        assert!(
+            right - controls.right() < px(2.),
+            "{place}: the controls end the top row: {controls:?} {right:?}"
+        );
+        assert!(
+            controls.top() < px(40.),
+            "{place}: on the top row: {controls:?}"
+        );
+    };
+    at_the_edge(&mut cx, "the channel");
+    click(&mut cx, "Threads");
+    at_the_edge(&mut cx, "Threads, no thread picked");
+    cx.simulate_resize(size(px(900.), px(700.)));
+    at_the_edge(&mut cx, "Threads, no thread picked, narrow");
+    cx.simulate_resize(size(px(1400.), px(800.)));
+    // The first thread row, beside its author's picture (the rows aren't
+    // labelled for queries; the picture is).
+    let avatar = all(&mut cx, "Sam Okafor")
+        .into_iter()
+        .find(|bounds| bounds.left() > px(266.))
+        .expect("the first thread's author");
+    let row = point(avatar.right() + px(120.), avatar.center().y);
+    cx.simulate_click(row, Modifiers::none());
+    cx.run_until_parked();
+    assert!(shown(&mut cx, "Following"), "the thread opened");
+    at_the_edge(&mut cx, "Threads, a thread open");
+    click(&mut cx, "Drafts");
+    at_the_edge(&mut cx, "Drafts");
+}
