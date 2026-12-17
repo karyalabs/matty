@@ -17,27 +17,38 @@ mkdir -p "$out"
 partial="$(mktemp -t matty-icon).plist"
 trap 'rm -f "$partial"' EXIT
 
-# Hosted macos-15 defaults to Xcode 16, which silently skips .icon files.
-# Select the installed Xcode 26 for this step only.
-if [[ "${GITHUB_ACTIONS:-}" == true && -z "${DEVELOPER_DIR:-}" ]] && [[ "$(xcodebuild -version)" == "Xcode 16."* ]]; then
-	for xcode in /Applications/Xcode_26.*.app; do
-		if [[ -d "$xcode/Contents/Developer" ]]; then
-			export DEVELOPER_DIR="$xcode/Contents/Developer"
-		fi
-	done
-fi
+compile() {
+	xcrun actool "$root/packaging/macos/AppIcon.icon" \
+		--compile "$out" \
+		--app-icon AppIcon \
+		--include-all-app-icons \
+		--enable-on-demand-resources NO \
+		--development-region en \
+		--target-device mac \
+		--platform macosx \
+		--minimum-deployment-target 13.0 \
+		--output-partial-info-plist "$partial" \
+		--errors --warnings --notices --output-format human-readable-text
+}
 
-xcrun actool "$root/packaging/macos/AppIcon.icon" \
-	--compile "$out" \
-	--app-icon AppIcon \
-	--include-all-app-icons \
-	--enable-on-demand-resources NO \
-	--development-region en \
-	--target-device mac \
-	--platform macosx \
-	--minimum-deployment-target 13.0 \
-	--output-partial-info-plist "$partial" \
-	--errors --warnings --notices --output-format human-readable-text
+# Hosted macos-15 defaults to Xcode 16, which silently skips .icon files.
+# Use an installed Xcode 26 for this step only, newest first. An image can
+# carry an Xcode 26 newer than its macOS supports, whose actool crashes
+# (IBPlatformToolFailureException, macos-15 image 20261215): try the next.
+if [[ "${GITHUB_ACTIONS:-}" == true && -z "${DEVELOPER_DIR:-}" ]] && [[ "$(xcodebuild -version)" == "Xcode 16."* ]]; then
+	compiled=false
+	while IFS= read -r xcode; do
+		[[ -d "$xcode/Contents/Developer" ]] || continue
+		echo "macos-icon: trying $xcode" >&2
+		if DEVELOPER_DIR="$xcode/Contents/Developer" compile; then
+			compiled=true
+			break
+		fi
+	done < <(ls -d /Applications/Xcode_26.*.app 2>/dev/null | sort -rV)
+	$compiled || { echo "macos-icon: no installed Xcode 26 compiled the icon" >&2; exit 1; }
+else
+	compile
+fi
 
 for file in Assets.car AppIcon.icns; do
 	[[ -s "$out/$file" ]] || { echo "macos-icon: actool wrote no $file" >&2; exit 1; }
