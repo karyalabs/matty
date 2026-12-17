@@ -601,6 +601,11 @@ const LONG_POST: &str = "Notes from trying every example on the three desktops, 
 
 That's everything I found. I'll keep this updated as the examples change, so reply here if something behaves differently for you.";
 
+/// `MATTY_PREVIEW_THREADS=<n>`: how many followed threads Threads lists.
+pub fn long_threads() -> Option<usize> {
+    std::env::var("MATTY_PREVIEW_THREADS").ok()?.parse().ok()
+}
+
 /// `MATTY_PREVIEW_POSTS=<n>` fills `general` with `n` posts, the fixtures
 /// over and over, for scrolling a long channel (`scripts/perf-run`, #174).
 pub fn long_posts() -> Option<usize> {
@@ -2558,16 +2563,33 @@ pub fn threads() -> ThreadsModel {
             thread,
         })
     };
+    let threads: Vec<ThreadRow> = [
+        row("general", "p2", &["Lena Fischer"], (1, 0)),
+        row("design", "p6", &["Priya Nair", "Sam Okafor"], (2, 1)),
+        row("general", "p5", &["Arya", "Jonas Weber"], (3, 0)),
+        row("help-desk", "p8", &["Arya", "Sam Okafor"], (0, 0)),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    // `MATTY_PREVIEW_THREADS=<n>` repeats them to `n`, each its own thread,
+    // for scrolling a long list.
+    let threads = match long_threads() {
+        Some(count) => threads
+            .iter()
+            .cycle()
+            .take(count)
+            .enumerate()
+            .map(|(index, row)| {
+                let mut row = row.clone();
+                row.thread.root.id = format!("{}-{index}", row.thread.root.id).into();
+                row
+            })
+            .collect(),
+        None => threads,
+    };
     ThreadsModel {
-        threads: [
-            row("general", "p2", &["Lena Fischer"], (1, 0)),
-            row("design", "p6", &["Priya Nair", "Sam Okafor"], (2, 1)),
-            row("general", "p5", &["Arya", "Jonas Weber"], (3, 0)),
-            row("help-desk", "p8", &["Arya", "Sam Okafor"], (0, 0)),
-        ]
-        .into_iter()
-        .flatten()
-        .collect(),
+        threads,
         loading: false,
         more: value().as_deref() == Some("loading"),
         failed: false,
