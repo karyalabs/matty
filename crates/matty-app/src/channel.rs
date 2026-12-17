@@ -15863,8 +15863,17 @@ mod tests {
             })
         });
         draw(&mut cx);
+        // Scroll the cached transcript as a reader would. Moving the list
+        // anchor alone does not invalidate the transcript view.
+        let position = cx.update(|_, cx| view.read(cx).transcript_bounds.get().center());
+        cx.simulate_event(gpui_kit::ScrollEvent {
+            position,
+            delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(1.))),
+            ..Default::default()
+        });
+        draw(&mut cx);
         let before = top_post(&mut cx);
-        assert_eq!(before, (SharedString::from("p060"), px(7.)));
+        assert_eq!(before, (SharedString::from("p060"), px(6.)));
         // Twenty posts remain above the reader, well outside the list's
         // overdraw. The request should already be in flight.
         assert!(cx.update(|_, cx| view.read(cx).history.loading));
