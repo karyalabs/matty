@@ -6927,7 +6927,10 @@ impl RightPaneView {
                 this.add_sources(paths.paths().iter().cloned().map(UploadSource::Path), cx)
             }))
             .children(crate::find_bar::bar(self, "pane", cx))
-            .child(div().flex_1().min_h_0().child(transcript))
+            .child(crate::channel::transcript_area(
+                transcript,
+                self.picker_open && self.picker_at.is_none(),
+            ))
             .map(|pane| match (self.picking_bar(cx), &thread.closed) {
                 (Some(bar), _) => pane
                     .child(div().px(theme.space(4.)).pt(theme.space(1.)).child(bar))
