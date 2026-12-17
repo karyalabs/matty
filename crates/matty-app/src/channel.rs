@@ -3591,6 +3591,7 @@ pub struct ChannelView {
     spotlight: Option<(SharedString, SharedString)>,
     /// Redraws revealed burn-on-read posts' countdowns.
     burn_ticker: crate::burn::Ticker,
+    dialogs: Option<Entity<crate::dialog_layer::DialogLayer<Self>>>,
     /// The messages, drawn as a view of their own so that typing, which
     /// redraws the composer and this view, does not lay them out again.
     /// Made at the first render, when this view's entity exists.
@@ -4588,6 +4589,7 @@ impl ChannelView {
             people: PeopleAsk::default(),
             known_people: std::collections::HashMap::new(),
             tray: UploadTray::new("upload"),
+            dialogs: None,
             transcript: None,
             lightbox: cx.new(|_| LightboxState::new([])),
             _tray_preview: None,
@@ -10508,32 +10510,30 @@ impl ChannelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
+        let theme = UiTheme::read(cx).clone();
+        let element_id = |part: &str| gpui_kit::ElementId::Name(format!("{id}.{part}").into());
+        let popup = dialog_popup(element_id("popup"), title.clone(), cx)
+            .child(dialog_title(element_id("title"), cx).child(title))
+            .child(dialog_description(element_id("description"), cx).child(description))
+            .child(
+                div()
+                    .flex()
+                    .justify_end()
+                    .gap(theme.space(2.))
+                    .pt(theme.space(2.))
+                    .child(
+                        alert_dialog_cancel(element_id("cancel"))
+                            .variant(ButtonVariant::Outline)
+                            .label(t!("chan-cancel")),
+                    )
+                    .child(
+                        alert_dialog_action(element_id("confirm"))
+                            .variant(ButtonVariant::Destructive)
+                            .label(action),
+                    ),
+            );
         let view = cx.entity().downgrade();
-        let popup = |_: &mut Window, cx: &mut gpui_kit::App| {
-            let theme = UiTheme::read(cx).clone();
-            let element_id = |part: &str| gpui_kit::ElementId::Name(format!("{id}.{part}").into());
-            dialog_popup(element_id("popup"), title.clone(), cx)
-                .child(dialog_title(element_id("title"), cx).child(title))
-                .child(dialog_description(element_id("description"), cx).child(description))
-                .child(
-                    div()
-                        .flex()
-                        .justify_end()
-                        .gap(theme.space(2.))
-                        .pt(theme.space(2.))
-                        .child(
-                            alert_dialog_cancel(element_id("cancel"))
-                                .variant(ButtonVariant::Outline)
-                                .label(t!("chan-cancel")),
-                        )
-                        .child(
-                            alert_dialog_action(element_id("confirm"))
-                                .variant(ButtonVariant::Destructive)
-                                .label(action),
-                        ),
-                )
-        };
-        alert_dialog_with(id, handle, popup, window, cx).on_ok(move |_, _, cx| {
+        alert_dialog(id, handle, popup, window, cx).on_ok(move |_, _, cx| {
             view.update(cx, |_, cx| cx.emit(event.clone())).ok();
             true
         })
@@ -13274,6 +13274,66 @@ fn empty_text(connected: bool) -> (SharedString, SharedString) {
     }
 }
 
+impl ChannelView {
+    fn render_dialogs(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::AnyElement {
+        div()
+            .child(self.delete_dialog(window, cx))
+            .child(crate::source_view::source_dialog(
+                "channel.source",
+                &self.source,
+                self.source_body.as_ref(),
+                self.source_wide,
+                window,
+                cx,
+            ))
+            .child(self.edit_dialog(window, cx))
+            .child(self.banner_dialog(window, cx))
+            .child(self.notifications_dialog(window, cx))
+            .child(self.add_members_dialog(window, cx))
+            .child(self.leave_dialog(window, cx))
+            .child(self.channel_wide_dialog(window, cx))
+            .child(self.no_attachment_dialog(window, cx))
+            .child(self.duplicate_dialog(window, cx))
+            .child(self.private_link_dialog(window, cx))
+            .child(self.mistyped_dialog(window, cx))
+            .child(self.link_check.dialog(
+                "channel.link-check",
+                cx.entity().downgrade(),
+                |this| &mut this.link_check,
+                Self::open_post_link,
+                window,
+                cx,
+            ))
+            .child(self.secret_dialog(window, cx))
+            .child(self.guard_dialog(window, cx))
+            .child({
+                let handle = self.file_rename.read(cx).handle().clone();
+                let popup = dialog_popup("file-rename.popup", t!("file-rename-title"), cx)
+                    .child(self.file_rename.clone());
+                crate::ui::dialog::dialog("file-rename", &handle, popup, window, cx)
+            })
+            .child({
+                let handle = self.reply_editor.read(cx).handle().clone();
+                let popup = dialog_popup(
+                    "saved-replies.editor.popup",
+                    t!("saved-replies-edit-title"),
+                    cx,
+                )
+                .child(self.reply_editor.clone());
+                crate::ui::dialog::dialog("saved-replies.editor", &handle, popup, window, cx)
+            })
+            .child(self.persistent_dialog(window, cx))
+            .child(self.archive_dialog(window, cx))
+            .child(self.tick_dialog(window, cx))
+            .child(self.convert_dialog(window, cx))
+            .into_any_element()
+    }
+}
+
 impl Render for ChannelView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.composer_cap = style::composer_cap(window, self.previewing);
@@ -13409,55 +13469,11 @@ impl Render for ChannelView {
                 &self.menu,
                 t!("chan-message-actions"),
             ))
-            .child(self.delete_dialog(window, cx))
-            .child(crate::source_view::source_dialog(
-                "channel.source",
-                &self.source,
-                self.source_body.as_ref(),
-                self.source_wide,
-                window,
+            .child(crate::dialog_layer::DialogLayer::cached(
+                &mut self.dialogs,
                 cx,
+                Self::render_dialogs,
             ))
-            .child(self.edit_dialog(window, cx))
-            .child(self.banner_dialog(window, cx))
-            .child(self.notifications_dialog(window, cx))
-            .child(self.add_members_dialog(window, cx))
-            .child(self.leave_dialog(window, cx))
-            .child(self.channel_wide_dialog(window, cx))
-            .child(self.no_attachment_dialog(window, cx))
-            .child(self.duplicate_dialog(window, cx))
-            .child(self.private_link_dialog(window, cx))
-            .child(self.mistyped_dialog(window, cx))
-            .child(self.link_check.dialog(
-                "channel.link-check",
-                cx.entity().downgrade(),
-                |this| &mut this.link_check,
-                Self::open_post_link,
-                window,
-                cx,
-            ))
-            .child(self.secret_dialog(window, cx))
-            .child(self.guard_dialog(window, cx))
-            .child({
-                let handle = self.file_rename.read(cx).handle().clone();
-                let popup = dialog_popup("file-rename.popup", t!("file-rename-title"), cx)
-                    .child(self.file_rename.clone());
-                crate::ui::dialog::dialog("file-rename", &handle, popup, window, cx)
-            })
-            .child({
-                let handle = self.reply_editor.read(cx).handle().clone();
-                let popup = dialog_popup(
-                    "saved-replies.editor.popup",
-                    t!("saved-replies-edit-title"),
-                    cx,
-                )
-                .child(self.reply_editor.clone());
-                crate::ui::dialog::dialog("saved-replies.editor", &handle, popup, window, cx)
-            })
-            .child(self.persistent_dialog(window, cx))
-            .child(self.archive_dialog(window, cx))
-            .child(self.tick_dialog(window, cx))
-            .child(self.convert_dialog(window, cx))
             .child(self.lightbox(window, cx))
             .child(self.schedule_dialog.clone())
             .child(self.jump_date.clone())

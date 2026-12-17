@@ -294,6 +294,7 @@ pub struct MainWindow {
     /// Focus mode (#1602): whether the sidebar and the right pane were
     /// open before it hid them, to bring them back.
     focus_saved: Option<(bool, bool)>,
+    dialogs: Option<Entity<crate::dialog_layer::DialogLayer<Self>>>,
     /// Settings, while open (#732).
     settings_host: settings_view::SettingsHost,
     /// This window, for what Settings' pages do in it.
@@ -2326,6 +2327,7 @@ impl MainWindow {
             window_title: SharedString::default(),
             sidebar_visible: true,
             focus_saved: None,
+            dialogs: None,
             settings_host: Default::default(),
             window_handle: window.window_handle(),
             cache_limit_sent: None,
@@ -9390,59 +9392,54 @@ impl MainWindow {
     }
 
     fn mark_all_dialog(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        use crate::ui::alert_dialog::{
-            alert_dialog_action, alert_dialog_cancel, alert_dialog_with,
-        };
+        use crate::ui::alert_dialog::{alert_dialog, alert_dialog_action, alert_dialog_cancel};
         use crate::ui::dialog::{dialog_description, dialog_title};
+        let theme = UiTheme::read(cx).clone();
         let main = cx.entity().downgrade();
-        let popup = |_: &mut Window, cx: &mut gpui_kit::App| {
-            let theme = UiTheme::read(cx).clone();
-
-            let quiet = self.mark_all_quiet;
-            let shortcut = crate::actions::shortcut_for("Mark all read").unwrap_or_default();
-            let title = crate::t!("mark-all-read-title");
-            dialog_popup("mark-all-read.popup", title.clone(), cx)
-                .child(dialog_title("mark-all-read.title", cx).child(title))
-                .child(
-                    dialog_description("mark-all-read.description", cx).child(crate::t!(
-                        "mark-all-read-detail",
-                        shortcut = shortcut.to_string()
-                    )),
+        let quiet = self.mark_all_quiet;
+        let shortcut = crate::actions::shortcut_for("Mark all read").unwrap_or_default();
+        let title = crate::t!("mark-all-read-title");
+        let popup = dialog_popup("mark-all-read.popup", title.clone(), cx)
+            .child(dialog_title("mark-all-read.title", cx).child(title))
+            .child(
+                dialog_description("mark-all-read.description", cx).child(crate::t!(
+                    "mark-all-read-detail",
+                    shortcut = shortcut.to_string()
+                )),
+            )
+            .child({
+                let main = main.clone();
+                crate::ui::field::Field::from_control(
+                    "mark-all-read.quiet",
+                    crate::ui::checkbox::Checkbox::new("mark-all-read.quiet.box")
+                        .checked(quiet)
+                        .on_change(move |&next, _, cx| {
+                            main.update(cx, |this, cx| {
+                                this.mark_all_quiet = next;
+                                cx.notify();
+                            })
+                            .ok();
+                        }),
                 )
-                .child({
-                    let main = main.clone();
-                    crate::ui::field::Field::from_control(
-                        "mark-all-read.quiet",
-                        crate::ui::checkbox::Checkbox::new("mark-all-read.quiet.box")
-                            .checked(quiet)
-                            .on_change(move |&next, _, cx| {
-                                main.update(cx, |this, cx| {
-                                    this.mark_all_quiet = next;
-                                    cx.notify();
-                                })
-                                .ok();
-                            }),
+                .label(crate::t!("mark-all-read-quiet"))
+            })
+            .child(
+                div()
+                    .flex()
+                    .justify_end()
+                    .gap(theme.space(2.))
+                    .pt(theme.space(2.))
+                    .child(
+                        alert_dialog_cancel("mark-all-read.cancel")
+                            .variant(ButtonVariant::Outline)
+                            .label(crate::t!("prefs-cancel")),
                     )
-                    .label(crate::t!("mark-all-read-quiet"))
-                })
-                .child(
-                    div()
-                        .flex()
-                        .justify_end()
-                        .gap(theme.space(2.))
-                        .pt(theme.space(2.))
-                        .child(
-                            alert_dialog_cancel("mark-all-read.cancel")
-                                .variant(ButtonVariant::Outline)
-                                .label(crate::t!("prefs-cancel")),
-                        )
-                        .child(
-                            alert_dialog_action("mark-all-read.confirm")
-                                .label(crate::t!("mark-all-read-confirm")),
-                        ),
-                )
-        };
-        alert_dialog_with(
+                    .child(
+                        alert_dialog_action("mark-all-read.confirm")
+                            .label(crate::t!("mark-all-read-confirm")),
+                    ),
+            );
+        alert_dialog(
             "mark-all-read.dialog",
             &self.mark_all_dialog,
             popup,
@@ -9464,39 +9461,34 @@ impl MainWindow {
     }
 
     fn close_read_dialog(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        use crate::ui::alert_dialog::{
-            alert_dialog_action, alert_dialog_cancel, alert_dialog_with,
-        };
+        use crate::ui::alert_dialog::{alert_dialog, alert_dialog_action, alert_dialog_cancel};
         use crate::ui::dialog::{dialog_description, dialog_title};
+        let theme = UiTheme::read(cx).clone();
         let main = cx.entity().downgrade();
-        let popup = |_: &mut Window, cx: &mut gpui_kit::App| {
-            let theme = UiTheme::read(cx).clone();
-
-            let title = crate::t!("close-read-title", count = self.closing_read.len());
-            dialog_popup("close-read.popup", title.clone(), cx)
-                .child(dialog_title("close-read.title", cx).child(title))
-                .child(
-                    dialog_description("close-read.description", cx)
-                        .child(crate::t!("close-read-detail")),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .justify_end()
-                        .gap(theme.space(2.))
-                        .pt(theme.space(2.))
-                        .child(
-                            alert_dialog_cancel("close-read.cancel")
-                                .variant(ButtonVariant::Outline)
-                                .label(crate::t!("prefs-cancel")),
-                        )
-                        .child(
-                            alert_dialog_action("close-read.confirm")
-                                .label(crate::t!("close-read-confirm")),
-                        ),
-                )
-        };
-        alert_dialog_with(
+        let title = crate::t!("close-read-title", count = self.closing_read.len());
+        let popup = dialog_popup("close-read.popup", title.clone(), cx)
+            .child(dialog_title("close-read.title", cx).child(title))
+            .child(
+                dialog_description("close-read.description", cx)
+                    .child(crate::t!("close-read-detail")),
+            )
+            .child(
+                div()
+                    .flex()
+                    .justify_end()
+                    .gap(theme.space(2.))
+                    .pt(theme.space(2.))
+                    .child(
+                        alert_dialog_cancel("close-read.cancel")
+                            .variant(ButtonVariant::Outline)
+                            .label(crate::t!("prefs-cancel")),
+                    )
+                    .child(
+                        alert_dialog_action("close-read.confirm")
+                            .label(crate::t!("close-read-confirm")),
+                    ),
+            );
+        alert_dialog(
             "close-read.dialog",
             &self.close_read_dialog,
             popup,
@@ -9587,60 +9579,55 @@ impl MainWindow {
     /// The official client's "Your status is set to Away" prompt at
     /// sign-in, for a status the user set themselves.
     fn reset_status_dialog(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        use crate::ui::alert_dialog::{
-            alert_dialog_action, alert_dialog_cancel, alert_dialog_with,
-        };
+        use crate::ui::alert_dialog::{alert_dialog, alert_dialog_action, alert_dialog_cancel};
         use crate::ui::dialog::{dialog_description, dialog_title};
+        let theme = UiTheme::read(cx).clone();
         let main = cx.entity().downgrade();
-        let keep = main.clone();
-        let popup = |_: &mut Window, cx: &mut gpui_kit::App| {
-            let theme = UiTheme::read(cx).clone();
-
-            let from = crate::account::presence_label(self.reset_from);
-            let online = crate::account::presence_label(crate::sidebar::Presence::Online);
-            let title = crate::t!("reset-status-title", status = from.to_string());
-            dialog_popup("reset-status.popup", title.clone(), cx)
-                .child(dialog_title("reset-status.title", cx).child(title))
-                .child(
-                    dialog_description("reset-status.description", cx).child(crate::t!(
-                        "reset-status-detail",
-                        status = online.to_string()
-                    )),
+        let from = crate::account::presence_label(self.reset_from);
+        let online = crate::account::presence_label(crate::sidebar::Presence::Online);
+        let title = crate::t!("reset-status-title", status = from.to_string());
+        let popup = dialog_popup("reset-status.popup", title.clone(), cx)
+            .child(dialog_title("reset-status.title", cx).child(title))
+            .child(
+                dialog_description("reset-status.description", cx).child(crate::t!(
+                    "reset-status-detail",
+                    status = online.to_string()
+                )),
+            )
+            .child({
+                let main = main.clone();
+                crate::ui::field::Field::from_control(
+                    "reset-status.quiet",
+                    crate::ui::checkbox::Checkbox::new("reset-status.quiet.box")
+                        .checked(self.reset_quiet)
+                        .on_change(move |&next, _, cx| {
+                            main.update(cx, |this, cx| {
+                                this.reset_quiet = next;
+                                cx.notify();
+                            })
+                            .ok();
+                        }),
                 )
-                .child({
-                    let main = main.clone();
-                    crate::ui::field::Field::from_control(
-                        "reset-status.quiet",
-                        crate::ui::checkbox::Checkbox::new("reset-status.quiet.box")
-                            .checked(self.reset_quiet)
-                            .on_change(move |&next, _, cx| {
-                                main.update(cx, |this, cx| {
-                                    this.reset_quiet = next;
-                                    cx.notify();
-                                })
-                                .ok();
-                            }),
+                .label(crate::t!("reset-status-quiet"))
+            })
+            .child(
+                div()
+                    .flex()
+                    .justify_end()
+                    .gap(theme.space(2.))
+                    .pt(theme.space(2.))
+                    .child(
+                        alert_dialog_cancel("reset-status.cancel")
+                            .variant(ButtonVariant::Outline)
+                            .label(crate::t!("reset-status-keep", status = from.to_string())),
                     )
-                    .label(crate::t!("reset-status-quiet"))
-                })
-                .child(
-                    div()
-                        .flex()
-                        .justify_end()
-                        .gap(theme.space(2.))
-                        .pt(theme.space(2.))
-                        .child(
-                            alert_dialog_cancel("reset-status.cancel")
-                                .variant(ButtonVariant::Outline)
-                                .label(crate::t!("reset-status-keep", status = from.to_string())),
-                        )
-                        .child(alert_dialog_action("reset-status.confirm").label(crate::t!(
-                            "reset-status-confirm",
-                            status = online.to_string()
-                        ))),
-                )
-        };
-        alert_dialog_with("reset-status.dialog", &self.reset_dialog, popup, window, cx)
+                    .child(alert_dialog_action("reset-status.confirm").label(crate::t!(
+                        "reset-status-confirm",
+                        status = online.to_string()
+                    ))),
+            );
+        let keep = main.clone();
+        alert_dialog("reset-status.dialog", &self.reset_dialog, popup, window, cx)
             .on_ok(move |_, _, cx| {
                 main.update(cx, |this, cx| {
                     if this.reset_quiet {
@@ -11955,6 +11942,32 @@ enum PeekPart {
     Panel,
 }
 
+impl MainWindow {
+    fn render_dialogs(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::AnyElement {
+        div()
+            .child(self.browse(window, cx))
+            .child(self.team_dialogs(window, cx))
+            .child(self.directory_dialogs(window, cx))
+            .child(self.link_join_dialog(window, cx))
+            .child(self.forward_dialog(window, cx))
+            .child(self.note_dialog(window, cx))
+            .child(self.self_note_dialog(window, cx))
+            .child(self.memo_dialog(window, cx))
+            .child(self.flag_dialog(window, cx))
+            .child(self.burn_dialog(window, cx))
+            .child(self.mark_all_dialog(window, cx))
+            .child(self.close_read_dialog(window, cx))
+            .child(self.reset_status_dialog(window, cx))
+            .child(self.crash_prompt.clone())
+            .child(self.move_thread_dialog(window, cx))
+            .into_any_element()
+    }
+}
+
 impl Render for MainWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::decoded_images::frame_drawn(window, cx);
@@ -12328,21 +12341,11 @@ impl Render for MainWindow {
             .child(self.right_drawer(layout.panel))
             .child(self.sidebar_drawer(layout.sidebar))
             .child(self.settings_dialog(window, cx))
-            .child(self.browse(window, cx))
-            .child(self.team_dialogs(window, cx))
-            .child(self.directory_dialogs(window, cx))
-            .child(self.link_join_dialog(window, cx))
-            .child(self.forward_dialog(window, cx))
-            .child(self.note_dialog(window, cx))
-            .child(self.self_note_dialog(window, cx))
-            .child(self.memo_dialog(window, cx))
-            .child(self.flag_dialog(window, cx))
-            .child(self.burn_dialog(window, cx))
-            .child(self.mark_all_dialog(window, cx))
-            .child(self.close_read_dialog(window, cx))
-            .child(self.reset_status_dialog(window, cx))
-            .child(self.crash_prompt.clone())
-            .child(self.move_thread_dialog(window, cx))
+            .child(crate::dialog_layer::DialogLayer::cached(
+                &mut self.dialogs,
+                cx,
+                Self::render_dialogs,
+            ))
             .child(self.interactive_dialog.clone())
             .child(switcher_element)
             .child(palette_element)

@@ -29,6 +29,7 @@ pub mod crash;
 pub mod custom_status;
 pub mod decoded_images;
 pub mod deeplink;
+mod dialog_layer;
 pub mod directory;
 pub mod dnd;
 pub mod dnd_allow;
