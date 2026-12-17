@@ -1214,9 +1214,14 @@ impl MainWindow {
                         // Only while on screen: the view keeps its selection
                         // when the user goes back to a channel.
                         if this.threads_open {
-                            live.open_thread(root);
+                            // A thread kept from before shows its replies
+                            // in the frame that opens it.
+                            let kept = live.open_thread(root);
                             if *unread {
                                 live.read_thread(root);
+                            }
+                            if let Some(thread) = kept {
+                                threads.update(cx, |view, cx| view.set_thread(thread, cx));
                             }
                         }
                     }
@@ -7037,10 +7042,15 @@ impl MainWindow {
         }
         if let Some(live) = &mut self.live {
             // Sync publishes the thread from the cache at once and again as
-            // replies arrive; until then the pane is empty.
-            live.open_thread(&post_id);
-            self.right_pane
-                .update(cx, |pane, cx| pane.set_content(None, cx));
+            // replies arrive; until then the pane is empty, unless the thread
+            // was open before and shows as it was.
+            let kept = live.open_thread(&post_id);
+            self.right_pane.update(cx, |pane, cx| {
+                pane.set_content(
+                    kept.map(|thread| RightPaneContent::Thread(Box::new(thread))),
+                    cx,
+                )
+            });
             self.right_pane_open = true;
             cx.notify();
             return;
@@ -7144,6 +7154,14 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // The channel of the thread the pane shows, which its composer and
+        // tray belong to: Threads can keep one thread on screen for a moment
+        // while sync opens the next (`threads::PendingThread`).
+        let thread_channel = match pane.read(cx).content() {
+            Some(RightPaneContent::Thread(thread)) => Some(thread.channel_id.to_string()),
+            _ => None,
+        }
+        .or_else(|| self.live.as_ref().and_then(|live| live.thread_channel()));
         match event {
             RightPaneEvent::OpenScheduled => self.show_scheduled(cx),
             RightPaneEvent::WaitingPutAway(root) => {
@@ -7318,7 +7336,7 @@ impl MainWindow {
                     live.send(matty_sync::Command::SuggestPeople {
                         term: term.to_string(),
                         team_id: live.team().map(str::to_string),
-                        channel_id: live.thread_channel(),
+                        channel_id: thread_channel.clone(),
                     });
                 }
             }
@@ -7481,7 +7499,7 @@ impl MainWindow {
                 to_channel,
             } => {
                 crate::edit_undo::dismiss(cx);
-                let channel = self.live.as_ref().and_then(|live| live.thread_channel());
+                let channel = thread_channel.clone();
                 let held = match &channel {
                     Some(channel) if files.is_empty() => {
                         self.hold_for_undo(channel.clone().into(), root.clone(), text, cx)
@@ -7506,7 +7524,7 @@ impl MainWindow {
                     _ => held,
                 };
                 if let Some(live) = &mut self.live
-                    && let Some(channel_id) = live.thread_channel()
+                    && let Some(channel_id) = thread_channel.clone()
                 {
                     let (file_ids, local_files) = live.take_files(files);
                     live.send(matty_sync::Command::SendPost {
@@ -7547,7 +7565,7 @@ impl MainWindow {
                 cx,
             ),
             RightPaneEvent::Upload { id, name, source } => {
-                if let Some(channel) = self.live.as_ref().and_then(|live| live.thread_channel()) {
+                if let Some(channel) = thread_channel.clone() {
                     let job =
                         crate::live::UploadJob::new(channel, name.to_string(), source.clone());
                     self.start_upload(id.clone(), job, window, cx);

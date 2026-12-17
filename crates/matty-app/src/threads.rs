@@ -127,7 +127,49 @@ pub enum ThreadsEvent {
 const ROW_GROUP: &str = "threads-row";
 
 /// How close to the end of the list, in pixels, the next page is asked for.
-const LOAD_MORE_WITHIN: f32 = 240.;
+const LOAD_MORE_ROWS: usize = 12;
+
+/// One row of the Threads list.
+#[derive(Clone)]
+enum ListEntry {
+    /// "N snoozed" at the top.
+    Snoozed(usize),
+    /// The quiet threads' offer to unfollow them.
+    Quiet,
+    Thread(Box<ThreadRow>),
+    /// Under a filtered list: no matches, or load more to search them.
+    FilteredEnd(bool),
+    /// Loading or Retry while the server has more.
+    More,
+    /// Every thread is listed.
+    End,
+}
+
+impl ListEntry {
+    fn key(&self) -> SharedString {
+        match self {
+            Self::Snoozed(_) => "snoozed".into(),
+            Self::Quiet => "quiet".into(),
+            Self::Thread(row) => row.id().clone(),
+            Self::FilteredEnd(_) => "filtered-end".into(),
+            Self::More => "more".into(),
+            Self::End => "end".into(),
+        }
+    }
+}
+
+/// The longest a picked thread waits for its replies before it shows with
+/// its root alone ([`PendingThread`]).
+const THREAD_HOLD: std::time::Duration = std::time::Duration::from_millis(150);
+
+/// A thread picked in the list whose replies sync hasn't sent yet. The
+/// detail pane keeps the thread it showed (or the "pick a thread" page)
+/// and shows the new one whole in the frame its replies come in; after
+/// [`THREAD_HOLD`] it shows the root alone, as before.
+struct PendingThread {
+    root: SharedString,
+    _timeout: gpui_kit::Task<()>,
+}
 
 pub struct ThreadsView {
     /// Its part in the window's chrome (`crate::chrome`).
@@ -151,12 +193,23 @@ pub struct ThreadsView {
     my_id: SharedString,
     /// The open thread, drawn by the same view as the right pane.
     detail: Entity<RightPaneView>,
+    /// The thread `detail` shows. While the selected thread's replies are
+    /// on their way ([`PendingThread`]) it is still the one before.
+    shown: Option<SharedString>,
+    /// A thread picked whose replies sync hasn't sent yet.
+    pending: Option<PendingThread>,
     /// A narrow view shows the list or the thread. Explicit expansion is
     /// separate so widening the window restores the split automatically.
     compact: bool,
     expanded: bool,
-    /// Where the list is scrolled, to ask for more threads near its end.
-    scroll: gpui_kit::ScrollHandle,
+    /// The list, virtualized: only the rows on screen are built and laid
+    /// out, and each row's height is kept once measured, so scrolling a
+    /// long list costs what scrolling a short one does.
+    list: gpui_kit::ListState,
+    /// What the list shows, row by row, as of the last render.
+    items: std::rc::Rc<Vec<ListEntry>>,
+    /// `items` by identity, to tell the list which rows changed.
+    listed: Vec<SharedString>,
     /// A page of threads is on its way (#122).
     loading_more: bool,
     /// A row's options, from its ⋯ button or a right click (#1014).
@@ -219,6 +272,8 @@ impl ThreadsView {
             chrome: Default::default(),
             model: ThreadsModel::default(),
             selected: None,
+            shown: None,
+            pending: None,
             left_unread: false,
             unread_only: false,
             filters_open: false,
@@ -229,7 +284,20 @@ impl ThreadsView {
             detail,
             compact: false,
             expanded: false,
-            scroll: gpui_kit::ScrollHandle::new(),
+            list: {
+                let list = gpui_kit::ListState::new(0, gpui_kit::ListAlignment::Top, px(400.));
+                // Scrolling the list draws it again without rendering the
+                // view; near its end, the view renders to ask for more.
+                let view = cx.weak_entity();
+                list.set_scroll_handler(move |event, _, cx| {
+                    if event.visible_range.end + LOAD_MORE_ROWS >= event.count {
+                        view.update(cx, |_, cx| cx.notify()).ok();
+                    }
+                });
+                list
+            },
+            items: std::rc::Rc::default(),
+            listed: Vec::new(),
             loading_more: false,
             row_menu: cx.new(|cx| MenuState::new([], cx).compact().consume_dismissing_press()),
             middle_down: None,
@@ -332,11 +400,13 @@ impl ThreadsView {
         let changed = self.selected != id;
         if changed {
             self.left_unread = false;
+            self.pending = None;
         }
         self.selected = id.clone();
         let row = id.and_then(|id| self.model.threads.iter_mut().find(|row| *row.id() == id));
         let Some(row) = row else {
             self.expanded = false;
+            self.shown = None;
             self.detail
                 .update(cx, |pane, cx| pane.set_content(None, cx));
             cx.notify();
@@ -349,10 +419,22 @@ impl ThreadsView {
             row.summary.mark_read();
         }
         let root = row.id().clone();
-        if changed {
-            let content = Some(RightPaneContent::Thread(Box::new(row.thread.clone())));
-            self.detail
-                .update(cx, |pane, cx| pane.set_content(content, cx));
+        // A thread whose replies aren't here yet keeps what the pane shows
+        // until sync sends them, rather than its root alone for a frame or
+        // two; the window hands over a thread kept from before at once.
+        let thread = row.thread.clone();
+        let waits = thread.replies.is_empty() && thread.reply_count > 0;
+        if changed && waits {
+            let timeout = cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(THREAD_HOLD).await;
+                this.update(cx, |this, cx| this.show_pending(cx)).ok();
+            });
+            self.pending = Some(PendingThread {
+                root: root.clone(),
+                _timeout: timeout,
+            });
+        } else if changed {
+            self.show(thread, cx);
         }
         if changed || unread {
             cx.emit(ThreadsEvent::Open { root, unread });
@@ -374,10 +456,47 @@ impl ThreadsView {
 
     /// Sync's latest of the open thread, with its replies.
     pub fn set_thread(&mut self, thread: ThreadModel, cx: &mut Context<Self>) {
-        if self.selected.as_ref() == Some(&thread.root.id) {
+        if self.selected.as_ref() != Some(&thread.root.id) {
+            return;
+        }
+        if self.pending.take().is_some() || self.shown.as_ref() != Some(&thread.root.id) {
+            self.show(thread, cx);
+        } else {
             self.detail
                 .update(cx, |pane, cx| pane.set_thread(thread, cx));
         }
+    }
+
+    /// Shows `thread` in the detail pane.
+    fn show(&mut self, thread: ThreadModel, cx: &mut Context<Self>) {
+        self.shown = Some(thread.root.id.clone());
+        let content = Some(RightPaneContent::Thread(Box::new(thread)));
+        self.detail
+            .update(cx, |pane, cx| pane.set_content(content, cx));
+        cx.notify();
+    }
+
+    /// The pending thread's replies took too long: it shows with what the
+    /// list has of it, and they follow when they come.
+    fn show_pending(&mut self, cx: &mut Context<Self>) {
+        let Some(pending) = self.pending.take() else {
+            return;
+        };
+        if let Some(thread) = self
+            .model
+            .threads
+            .iter()
+            .find(|row| *row.id() == pending.root)
+            .map(|row| row.thread.clone())
+        {
+            self.show(thread, cx);
+        }
+    }
+
+    /// The thread the detail pane shows, which a held pick can leave behind
+    /// the selected one for a moment.
+    pub fn shown(&self) -> Option<&SharedString> {
+        self.shown.as_ref()
     }
 
     /// Asks for the next page when the list's end is in reach and nothing
@@ -389,20 +508,67 @@ impl ThreadsView {
         if !self.model.more || self.model.failed || self.loading_more || filtered {
             return;
         }
-        if self.scroll.bounds().size.height <= px(0.) {
+        // Before the list is laid out its scroll is unknown, so the check
+        // waits a frame.
+        if self.list.viewport_bounds().size.height <= px(0.) {
             window.request_animation_frame();
             return;
         }
-        let left = self.scroll.max_offset().y + self.scroll.offset().y;
-        if left > px(LOAD_MORE_WITHIN) {
+        let top = self.list.logical_scroll_top().item_ix;
+        if self.items.len().saturating_sub(top) > LOAD_MORE_ROWS {
             return;
         }
         self.loading_more = true;
         cx.emit(ThreadsEvent::LoadMore);
     }
 
-    /// The list's last row while more threads are on the server: the next
-    /// page's progress, or its failure with Retry.
+    /// Tells the list which of its rows changed since the last render: the
+    /// run between the rows that stayed at the start and those that stayed
+    /// at the end. Rows paged in at the end, or one unfollowed, keep the
+    /// rest measured and the list where it was.
+    fn sync_list(&mut self, items: Vec<ListEntry>) {
+        let keys: Vec<SharedString> = items.iter().map(ListEntry::key).collect();
+        if keys != self.listed {
+            let old = &self.listed;
+            let start = old.iter().zip(&keys).take_while(|(a, b)| a == b).count();
+            let end = old[start..]
+                .iter()
+                .rev()
+                .zip(keys[start..].iter().rev())
+                .take_while(|(a, b)| a == b)
+                .count();
+            self.list
+                .splice(start..old.len() - end, keys.len() - start - end);
+            self.listed = keys;
+        }
+        self.items = std::rc::Rc::new(items);
+    }
+
+    /// Row `index` of the list.
+    fn list_entry(&mut self, index: usize, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+        let theme = UiTheme::read(cx).clone();
+        let items = self.items.clone();
+        let entry = match items.get(index) {
+            Some(ListEntry::Snoozed(count)) => Some(self.snoozed_row(*count, cx)),
+            Some(ListEntry::Quiet) => self.quiet_row(cx),
+            Some(ListEntry::Thread(row)) => Some(self.row(row, cx).into_any_element()),
+            Some(ListEntry::FilteredEnd(none)) => self.filtered_end(*none, cx),
+            Some(ListEntry::More) => self.more_row(cx),
+            Some(ListEntry::End) => self.end_row(cx),
+            None => None,
+        };
+        // The list's padding and the gap between rows ride on the rows.
+        div()
+            .when(index == 0, |row| row.pt(theme.space(2.)))
+            .pb(if index + 1 == items.len() {
+                theme.space(2.)
+            } else {
+                theme.space(0.5)
+            })
+            .children(entry)
+            .into_any_element()
+    }
+
     fn more_row(&self, cx: &mut Context<Self>) -> Option<gpui_kit::AnyElement> {
         if !self.model.more {
             return None;
@@ -1792,7 +1958,7 @@ fn snippet(body: &str) -> String {
 impl Render for ThreadsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let single = self.compact || self.expanded;
-        let show_detail = self.selected.is_some();
+        let show_detail = self.selected.is_some() && self.shown.is_some();
         let detail_chrome = if single {
             self.chrome
         } else {
@@ -1814,7 +1980,6 @@ impl Render for ThreadsView {
         let filtering = !query.is_empty();
         let narrowed = self.mine || self.mentions || self.no_bots || self.channel.is_some();
         let filtered = filtering || narrowed;
-        self.request_more(filtered, window, cx);
         let now_ms = jiff::Timestamp::now().as_millisecond();
         self.wake_for_snoozes(now_ms, cx);
         let mut snoozed = 0;
@@ -1840,7 +2005,33 @@ impl Render for ThreadsView {
         rows.sort_by_key(|row| {
             std::cmp::Reverse(crate::thread_snooze::pinned_at(row.id(), cx).unwrap_or(i64::MIN))
         });
-        let snoozed_row = (snoozed > 0 && !filtering).then(|| self.snoozed_row(snoozed, cx));
+        let mut items = Vec::with_capacity(rows.len() + 4);
+        if snoozed > 0 && !filtering {
+            items.push(ListEntry::Snoozed(snoozed));
+        }
+        if !filtered && self.quiet_row(cx).is_some() {
+            items.push(ListEntry::Quiet);
+        }
+        let empty = rows.is_empty() && snoozed == 0;
+        items.extend(
+            rows.iter()
+                .cloned()
+                .map(|row| ListEntry::Thread(Box::new(row))),
+        );
+        if filtered {
+            if self.filtered_end(empty, cx).is_some() {
+                items.push(ListEntry::FilteredEnd(empty));
+            }
+        } else {
+            if self.more_row(cx).is_some() {
+                items.push(ListEntry::More);
+            }
+            if self.end_row(cx).is_some() {
+                items.push(ListEntry::End);
+            }
+        }
+        self.sync_list(items);
+        self.request_more(filtered, window, cx);
         let list = div()
             .when(self.compact, |list| list.w_full())
             .when(!self.compact, |list| {
@@ -1869,21 +2060,13 @@ impl Render for ThreadsView {
                         .id("threads.list")
                         .flex_1()
                         .min_h_0()
-                        .overflow_y_scroll()
-                        .track_scroll(&self.scroll)
-                        .py(theme.space(2.))
-                        .flex()
-                        .flex_col()
-                        .gap(theme.space(0.5))
-                        .children(snoozed_row)
-                        .when(!filtered, |list| list.children(self.quiet_row(cx)))
-                        .children(rows.iter().map(|row| self.row(row, cx)))
-                        .when(filtered, |list| {
-                            list.children(self.filtered_end(rows.is_empty() && snoozed == 0, cx))
-                        })
-                        .when(!filtered, |list| {
-                            list.children(self.more_row(cx)).children(self.end_row(cx))
-                        })
+                        .child(
+                            gpui_kit::list(
+                                self.list.clone(),
+                                cx.processor(|this, index, _, cx| this.list_entry(index, cx)),
+                            )
+                            .size_full(),
+                        )
                         .into_any_element()
                 },
             );
@@ -1999,6 +2182,132 @@ mod tests {
         let unfollowed = unfollowed.borrow();
         assert_eq!(unfollowed.len(), 1, "once a day");
         assert_eq!(unfollowed[0], roots[1..].to_vec());
+    }
+
+    /// `n` threads, the preview's over and over, each its own.
+    fn many_threads(n: usize) -> ThreadsModel {
+        let base = crate::preview::threads();
+        let threads = (0..n)
+            .map(|index| {
+                let mut row = base.threads[index % base.threads.len()].clone();
+                row.thread.root.id = format!("t{index}").into();
+                row
+            })
+            .collect();
+        ThreadsModel { threads, ..base }
+    }
+
+    /// The thread rows drawn in the last frame.
+    fn drawn_rows(cx: &mut gpui_kit::VisualTestContext) -> Vec<String> {
+        use gpui_kit::test::TestQueryExt as _;
+        cx.update(|window, _| {
+            window
+                .elements()
+                .into_iter()
+                // Each row draws its author's avatar under its own id.
+                .filter_map(|element| match element.path().last() {
+                    Some(gpui_kit::ElementId::Name(name)) if name.starts_with("threads.t") => {
+                        name.strip_suffix(".avatar").map(ToString::to_string)
+                    }
+                    _ => None,
+                })
+                .collect()
+        })
+    }
+
+    /// A long list builds and lays out only the rows on screen, so a
+    /// frame of scrolling costs the same with 300 threads as with 10.
+    #[gpui_kit::test]
+    fn a_long_list_builds_only_the_rows_on_screen(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| {
+            crate::ui::theme::init(cx);
+            crate::settings::SettingsStore::init(None, cx);
+        });
+        let window =
+            cx.add_window(|window, cx| ThreadsView::new(many_threads(300), "me", window, cx));
+        let mut cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+        for _ in 0..2 {
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.run_until_parked();
+        }
+        let drawn = drawn_rows(&mut cx);
+        assert!(
+            drawn.iter().any(|row| row == "threads.t0"),
+            "the first row shows"
+        );
+        assert!(
+            (1..60).contains(&drawn.len()),
+            "{} of 300 rows drawn",
+            drawn.len()
+        );
+    }
+
+    /// A thread picked before its replies are here keeps the thread the
+    /// pane shows, rather than its root alone for a frame or two, and
+    /// shows whole when they come; without them in time, it shows with
+    /// what the list has of it.
+    #[gpui_kit::test]
+    fn a_picked_thread_shows_once_its_replies_come(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| {
+            crate::ui::theme::init(cx);
+            crate::settings::SettingsStore::init(None, cx);
+        });
+        let mut model = many_threads(3);
+        // t1 and t2 come from the server without their replies.
+        for row in &mut model.threads[1..] {
+            row.thread.replies.clear();
+        }
+        let full = |id: &str| {
+            let mut thread = many_threads(3)
+                .threads
+                .iter()
+                .find(|row| row.id().as_ref() == id)
+                .unwrap()
+                .thread
+                .clone();
+            thread.root.id = id.into();
+            thread
+        };
+        let window = cx.add_window(|window, cx| ThreadsView::new(model, "me", window, cx));
+        let view = window.root(cx).unwrap();
+        let mut cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+        let shown = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.update(|_, cx| view.read(cx).shown().map(ToString::to_string))
+        };
+        let pick = |id: &str, cx: &mut gpui_kit::VisualTestContext| {
+            let id = SharedString::from(id.to_string());
+            cx.update(|_, cx| view.update(cx, |view, cx| view.select(Some(id), cx)));
+        };
+
+        pick("t0", &mut cx);
+        assert_eq!(
+            shown(&mut cx).as_deref(),
+            Some("t0"),
+            "its replies are here"
+        );
+        pick("t1", &mut cx);
+        assert_eq!(
+            shown(&mut cx).as_deref(),
+            Some("t0"),
+            "t0 stays until t1's replies come"
+        );
+        cx.update(|_, cx| view.update(cx, |view, cx| view.set_thread(full("t1"), cx)));
+        assert_eq!(shown(&mut cx).as_deref(), Some("t1"));
+        let replies = cx.update(|_, cx| match view.read(cx).detail().read(cx).content() {
+            Some(RightPaneContent::Thread(thread)) => thread.replies.len(),
+            _ => 0,
+        });
+        assert!(replies > 0, "t1 shows with its replies");
+
+        pick("t2", &mut cx);
+        assert_eq!(shown(&mut cx).as_deref(), Some("t1"));
+        cx.executor().advance_clock(THREAD_HOLD);
+        cx.run_until_parked();
+        assert_eq!(
+            shown(&mut cx).as_deref(),
+            Some("t2"),
+            "the root alone, in time"
+        );
     }
 
     #[gpui_kit::test]

@@ -827,7 +827,9 @@ impl PopOutView {
                 let model = live.open(row);
                 view.update(cx, |view, cx| view.set_model(Some(model), window, cx));
             }
-            (Target::Thread { root, .. }, Content::Thread(_)) => live.open_thread(root),
+            (Target::Thread { root, .. }, Content::Thread(_)) => {
+                live.open_thread(root);
+            }
             (Target::Listing(PoppedListing::Saved), Content::Thread(_)) => live.show_saved(),
             (Target::Pinned(channel), Content::Thread(_)) => live.show_pinned(channel),
             (Target::Files(channel), Content::Thread(_)) => {

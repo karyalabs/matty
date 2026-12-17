@@ -121,6 +121,11 @@ pub struct Live {
     /// The thread in the right pane: its root, and its posts once sync
     /// has published them (root first).
     thread: Option<(String, Option<Arc<[matty_api::models::Post]>>)>,
+    /// The posts of the last few threads closed, root first, and whether
+    /// older replies were left to page in, newest last, so a thread opened
+    /// again shows its replies in its first frame rather than its root
+    /// alone until sync sends them.
+    recent_threads: Vec<(String, Arc<[matty_api::models::Post]>, bool)>,
     /// Whether the open thread has older replies to page in, and whether
     /// the last page failed (#122).
     thread_pages: (bool, bool),
@@ -1133,6 +1138,9 @@ fn deleted_among(
     (deleted, removed)
 }
 
+/// How many closed threads [`Live::recent_threads`] keeps.
+const RECENT_THREADS: usize = 16;
+
 /// The channel the window will open at launch, opened in sync before its
 /// sidebar row is known (#791): its cached posts, row and counts wait
 /// here, so the frame that draws the first sidebar draws the messages too.
@@ -1222,6 +1230,7 @@ impl Live {
                 flagging: HashMap::new(),
                 asked_flagging: Default::default(),
                 thread: None,
+                recent_threads: Vec::new(),
                 thread_pages: (false, false),
                 thread_read_at: None,
                 reply_roots: Arc::from([]),
@@ -2868,17 +2877,60 @@ impl Live {
         self.thread.as_ref().map(|(root, _)| root.as_str())
     }
 
-    pub fn open_thread(&mut self, root_id: &str) {
+    /// Drops what [`Self::recent_threads`] kept of a thread once it may no
+    /// longer be what the thread shows: a reply arrived, a post in it was
+    /// edited, deleted or reacted to, or the user left its channel.
+    fn forget_recent_threads(&mut self, change: &ChangeSet) {
+        if self.recent_threads.is_empty() {
+            return;
+        }
+        let holds =
+            |posts: &[matty_api::models::Post], id: &str| posts.iter().any(|post| post.id == id);
+        match change {
+            ChangeSet::Arrived(arrived) => {
+                let post = &arrived.post;
+                self.recent_threads.retain(|(root, posts, _)| {
+                    *root != post.root_id && *root != post.id && !holds(posts, &post.id)
+                });
+            }
+            ChangeSet::PostChanged(post) => self
+                .recent_threads
+                .retain(|(root, posts, _)| *root != post.root_id && !holds(posts, &post.id)),
+            ChangeSet::ReactionChanged { reaction, .. } => self
+                .recent_threads
+                .retain(|(_, posts, _)| !holds(posts, &reaction.post_id)),
+            ChangeSet::LeftChannel { channel_id }
+            | ChangeSet::RemovedFromChannel { channel_id, .. } => {
+                self.recent_threads.retain(|(_, posts, _)| {
+                    posts
+                        .first()
+                        .is_none_or(|root| root.channel_id != *channel_id)
+                });
+            }
+            _ => {}
+        }
+    }
+
+    /// Opens the thread under `root_id` in sync, which publishes its posts
+    /// now and as they change. A thread kept from before (see
+    /// [`Self::recent_threads`]) comes back at once, as its model, for its
+    /// first frame.
+    pub fn open_thread(&mut self, root_id: &str) -> Option<crate::right_pane::ThreadModel> {
         if self
             .thread
             .as_ref()
             .is_some_and(|(open, _)| open == root_id)
         {
-            return;
+            return None;
         }
         self.close_thread();
-        self.thread = Some((root_id.to_owned(), None));
-        self.thread_pages = (false, false);
+        let kept = self
+            .recent_threads
+            .iter()
+            .find(|(root, ..)| root == root_id)
+            .map(|(_, posts, older)| (posts.clone(), *older));
+        self.thread_pages = (kept.as_ref().is_some_and(|(_, older)| *older), false);
+        self.thread = Some((root_id.to_owned(), kept.map(|(posts, _)| posts)));
         self.thread_read_at = self
             .thread_list
             .as_ref()
@@ -2888,6 +2940,7 @@ impl Live {
         self.send(Command::OpenThread {
             root_id: root_id.to_owned(),
         });
+        self.thread_model()
     }
 
     /// Whether the user reads with collapsed reply threads.
@@ -2987,7 +3040,15 @@ impl Live {
 
     pub fn close_thread(&mut self) {
         self.thread_typing.clear();
-        if let Some((root_id, _)) = self.thread.take() {
+        if let Some((root_id, posts)) = self.thread.take() {
+            if let Some(posts) = posts {
+                self.recent_threads.retain(|(root, ..)| *root != root_id);
+                if self.recent_threads.len() >= RECENT_THREADS {
+                    self.recent_threads.remove(0);
+                }
+                self.recent_threads
+                    .push((root_id.clone(), posts, self.thread_pages.0));
+            }
             self.send(Command::CloseThread { root_id });
         }
     }
@@ -4020,6 +4081,7 @@ impl Live {
 
     pub fn apply(&mut self, change: &ChangeSet) -> Update {
         let mut update = self.apply_change(change);
+        self.forget_recent_threads(change);
         self.follow_open_name(&mut update);
         update
     }
@@ -8128,6 +8190,52 @@ pub(crate) mod tests {
         assert_eq!(live.apply(&thread("other")).thread, None);
         live.close_thread();
         assert_eq!(live.apply(&thread("root")).thread, None, "closed");
+    }
+
+    /// A thread opened again comes back with its replies from what it
+    /// showed, for its first frame, until sync's posts replace them; a
+    /// thread never opened, or one a reply came to since, waits for sync.
+    #[test]
+    fn a_thread_opened_again_has_its_replies_at_once() {
+        let mut live = live();
+        let post = |id: &str, root: &str| matty_api::models::Post {
+            id: id.into(),
+            channel_id: "c1".into(),
+            user_id: "ada".into(),
+            message: format!("post {id}"),
+            root_id: root.into(),
+            ..Default::default()
+        };
+        let thread = |root: &str| ChangeSet::Thread {
+            root_id: root.into(),
+            posts: Arc::from(vec![post(root, ""), post(&format!("{root}-r1"), root)]),
+            older: false,
+            failed: false,
+        };
+        assert!(live.open_thread("a").is_none(), "never opened");
+        live.apply(&thread("a"));
+        assert!(live.open_thread("b").is_none(), "never opened");
+        live.apply(&thread("b"));
+        let again = live.open_thread("a").expect("kept from before");
+        assert_eq!(again.replies.len(), 1);
+        assert_eq!(live.thread_channel().as_deref(), Some("c1"));
+
+        // A reply to b while it is closed: b waits for sync's posts.
+        live.open_thread("c");
+        let reply = post("b-r2", "b");
+        live.apply(&ChangeSet::Arrived(Arc::new(matty_sync::Arrived {
+            post: reply,
+            channel_type: "O".into(),
+            channel_display_name: "town".into(),
+            sender_name: "@ada".into(),
+            team_display_name: String::new(),
+            team_id: "t1".into(),
+            mentioned: false,
+            followed: true,
+            channel_props: HashMap::new(),
+            collapsed_threads: true,
+        })));
+        assert!(live.open_thread("b").is_none(), "a reply came since");
     }
 
     #[test]

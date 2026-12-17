@@ -120,6 +120,7 @@ impl Live {
             flagging: self.flagging.clone(),
             asked_flagging: self.asked_flagging.clone(),
             thread: None,
+            recent_threads: Vec::new(),
             thread_pages: (false, false),
             thread_read_at: None,
             reply_roots: Arc::from([]),
