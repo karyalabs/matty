@@ -399,9 +399,12 @@ fn downloads(cx: &App) -> Option<AnyElement> {
 /// the platform draws its own.
 pub fn trailing(chrome: PaneChrome, window: &Window) -> Option<AnyElement> {
     (chrome.controls && draws_window_controls(window)).then(|| {
-        WindowControls::new()
+        div()
             .h_full()
+            .flex()
             .flex_shrink_0()
+            .debug_selector(|| "window-controls".into())
+            .child(WindowControls::new().h_full())
             .into_any_element()
     })
 }

@@ -1797,7 +1797,7 @@ impl Render for ThreadsView {
             self.chrome
         } else {
             crate::chrome::PaneChrome {
-                controls: self.chrome.controls && show_detail,
+                controls: self.chrome.controls,
                 drag: self.chrome.drag,
                 ..Default::default()
             }
@@ -1855,7 +1855,9 @@ impl Render for ThreadsView {
             .child({
                 let header = self.header(cx);
                 let mut chrome = self.chrome;
-                if show_detail {
+                // Beside the detail side, the window controls end its top
+                // row, at the window's edge, thread open or not.
+                if !self.compact {
                     chrome.controls = false;
                 }
                 crate::chrome::frame("threads.header", chrome, header, window, cx)
@@ -1901,7 +1903,31 @@ impl Render for ThreadsView {
                 row.child(div().flex_1().min_w_0().h_full().child(if show_detail {
                     self.detail.clone().into_any_element()
                 } else {
-                    self.pick_a_thread(&rows, cx)
+                    // An empty top row over the picker, as the thread's
+                    // header would be, holds the window controls and drags
+                    // the window.
+                    let top = div()
+                        .h(scaled(&theme, metrics::HEADER_HEIGHT))
+                        .border_b(style::hairline())
+                        .border_color(theme.colors.border);
+                    div()
+                        .size_full()
+                        .flex()
+                        .flex_col()
+                        .child(crate::chrome::frame(
+                            "threads.pick.header",
+                            detail_chrome,
+                            top,
+                            window,
+                            cx,
+                        ))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_h_0()
+                                .child(self.pick_a_thread(&rows, cx)),
+                        )
+                        .into_any_element()
                 }))
             })
     }
