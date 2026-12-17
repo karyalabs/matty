@@ -1444,7 +1444,8 @@ pub(crate) fn outgoing_stamp(posts: &[Post], now: i64) -> (u16, SharedString, Sh
             && last.webhook.is_none()
             && last.ai_generated.is_none()
             && last.created_ms > 0
-            && now - last.created_ms < crate::transcript::GROUP_MS
+            && last.burn.is_none()
+            && crate::transcript::within_group(last.created_ms, now)
             && last.day == day
     });
     (time, day, date, continues)
@@ -17070,7 +17071,8 @@ mod tests {
             outgoing_stamp(&[mine(60_000)], now),
             (time, day.clone(), date, true)
         );
-        assert!(!outgoing_stamp(&[mine(crate::transcript::GROUP_MS)], now).3);
+        assert!(outgoing_stamp(&[mine(crate::transcript::GROUP_MS)], now).3);
+        assert!(!outgoing_stamp(&[mine(crate::transcript::GROUP_MS + 1)], now).3);
         let theirs = Post {
             mine: false,
             ..mine(1_000)

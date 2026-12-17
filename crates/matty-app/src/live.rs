@@ -3278,11 +3278,7 @@ impl Live {
             },
             channel_id: channel_id.into(),
             root: root_shown,
-            replies: replies
-                .iter()
-                .filter(|post| post.delete_at == 0)
-                .map(shown)
-                .collect(),
+            replies: crate::transcript::thread_replies(replies, &self.users, &viewer),
             // The server marks a root the user follows; the Follow button
             // starts from it.
             following: root.is_following.unwrap_or(false),
