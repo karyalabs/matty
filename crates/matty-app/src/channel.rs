@@ -13644,7 +13644,7 @@ impl ChannelView {
                 if !self.history.at_start
                     && !self.history.loading_newer
                     && list.logical_scroll_top().item_ix <= HISTORY_PREFETCH_ROWS
-                    && list.is_scrolled_up()
+                    && !list.is_following_tail()
                 {
                     self.request_older(cx);
                 }
