@@ -111,6 +111,30 @@ pub(crate) fn announcement_text(text: &str) -> (String, Vec<(std::ops::Range<usi
     (plain, links)
 }
 
+/// How long the connection stays lost before the banner says so. A
+/// network change (sleep, Wi-Fi, VPN) drops the socket several times a day,
+/// and sync is usually back within a second or two; a banner for that only
+/// slides down and straight back up. Five seconds covers those and the
+/// first quick retries, while a real outage still shows soon. Mattermost's
+/// web app waits longer still: its "Please check connection" bar shows only
+/// after seven failed reconnects in a row.
+const RECONNECTING_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
+/// Offline is the system saying there is no network, not a retry in
+/// progress, so it shows sooner; the grace only rides out a change of
+/// network that briefly reports none.
+const OFFLINE_GRACE: std::time::Duration = std::time::Duration::from_millis(1500);
+/// Once open, the banner stays at least this long, so it never flashes.
+const BANNER_SHOWN_AT_LEAST: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// How long `state` lasts before the banner shows it.
+fn banner_grace(state: &ConnectionState) -> std::time::Duration {
+    match state {
+        ConnectionState::Online | ConnectionState::Demo => std::time::Duration::ZERO,
+        ConnectionState::Offline => OFFLINE_GRACE,
+        ConnectionState::Reconnecting { .. } => RECONNECTING_GRACE,
+    }
+}
+
 /// What the connection banner says for `state` with `queued` messages
 /// waiting, and whether it is the offline one (with Retry now); `None`
 /// when online (#162).
@@ -449,8 +473,18 @@ pub struct MainWindow {
     drafts: Entity<DraftsView>,
     drafts_open: bool,
     connection: ConnectionState,
+    /// What the connection banner shows: `connection`, once it has been lost
+    /// for a grace period (`banner_grace`), and `Online` while the banner is
+    /// closed. Only the banner waits; everything else follows `connection`.
+    banner: ConnectionState,
     /// What the banner last said, kept while it slides away after reconnecting.
     banner_last: ConnectionState,
+    /// Since when the connection has been lost, for the banner's grace.
+    lost_at: Option<web_time::Instant>,
+    /// When the banner opened, so it stays at least `BANNER_SHOWN_AT_LEAST`.
+    banner_at: Option<web_time::Instant>,
+    /// Opens or closes the banner when its grace or its minimum time is up.
+    banner_timer: Option<gpui_kit::Task<()>>,
     /// Messages waiting to send, for the banner (#195).
     queued: usize,
     /// The system console's announcement banner, when an admin set one.
@@ -2421,7 +2455,11 @@ impl MainWindow {
             drafts,
             drafts_open: false,
             connection: crate::preview::connection(),
+            banner: crate::preview::connection(),
             banner_last: crate::preview::connection(),
+            lost_at: None,
+            banner_at: None,
+            banner_timer: None,
             announcement: None,
             announcement_closed: None,
             asked_public_link: None,
@@ -8762,7 +8800,6 @@ impl MainWindow {
     pub fn set_connection(&mut self, state: ConnectionState, cx: &mut Context<Self>) {
         if self.connection != state {
             if state != ConnectionState::Online {
-                self.banner_last = state.clone();
                 self.connection_lost_ms = crate::channel::now_ms();
             }
             self.connection = state;
@@ -8776,8 +8813,73 @@ impl MainWindow {
                 view.set_away(away, cx);
                 view.set_offline(offline, cx);
             });
+            self.update_banner(cx);
             cx.notify();
         }
+    }
+
+    /// Opens, updates or closes the connection banner for `connection`. A
+    /// connection lost for less than its grace never opens it, so the
+    /// routine reconnects after a network change (back within a second or
+    /// so) don't slide it down and straight back up. Once open, it follows
+    /// the state at once and stays at least `BANNER_SHOWN_AT_LEAST`.
+    fn update_banner(&mut self, cx: &mut Context<Self>) {
+        let now = cx.background_executor().now();
+        match (&self.connection, &self.banner) {
+            (ConnectionState::Online, ConnectionState::Online) => {
+                self.lost_at = None;
+                self.banner_timer = None;
+            }
+            (ConnectionState::Online, _) => {
+                self.lost_at = None;
+                let open_for = self.banner_at.map(|at| now.saturating_duration_since(at));
+                match open_for {
+                    Some(open_for) if open_for < BANNER_SHOWN_AT_LEAST => {
+                        self.banner_later(BANNER_SHOWN_AT_LEAST - open_for, cx);
+                    }
+                    _ => {
+                        self.banner = ConnectionState::Online;
+                        self.banner_at = None;
+                        self.banner_timer = None;
+                        cx.notify();
+                    }
+                }
+            }
+            (state, ConnectionState::Online) => {
+                let lost = *self.lost_at.get_or_insert(now);
+                let waited = now.saturating_duration_since(lost);
+                let grace = banner_grace(state);
+                if waited >= grace {
+                    self.open_banner(now, cx);
+                } else {
+                    self.banner_later(grace - waited, cx);
+                }
+            }
+            (state, shown) => {
+                if state != shown {
+                    self.banner = state.clone();
+                    self.banner_last = state.clone();
+                    cx.notify();
+                }
+                self.banner_timer = None;
+            }
+        }
+    }
+
+    fn open_banner(&mut self, now: web_time::Instant, cx: &mut Context<Self>) {
+        self.banner = self.connection.clone();
+        self.banner_last = self.connection.clone();
+        self.banner_at = Some(now);
+        self.banner_timer = None;
+        cx.notify();
+    }
+
+    /// Looks at the banner again after `after`, on the app's clock.
+    fn banner_later(&mut self, after: std::time::Duration, cx: &mut Context<Self>) {
+        self.banner_timer = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(after).await;
+            this.update(cx, |this, cx| this.update_banner(cx)).ok();
+        }));
     }
 
     /// The offline banner's Retry now: the socket redials at once and the
@@ -8787,6 +8889,11 @@ impl MainWindow {
             live.send(matty_sync::Command::Reconnect);
         }
         self.set_connection(ConnectionState::Reconnecting { attempt: 1 }, cx);
+        // Asked for, so the attempt shows at once, grace or not.
+        if self.banner == ConnectionState::Online && self.connection != ConnectionState::Online {
+            let now = cx.background_executor().now();
+            self.open_banner(now, cx);
+        }
     }
 
     /// Starts or stops screen sharing mode (#1686): notification text,
@@ -8960,7 +9067,7 @@ impl MainWindow {
         // The strip slides open and closed (DESIGN.md §1 motion); its row keeps
         // its full height inside and is clipped, so the text never squashes.
         let full = f32::from(theme.space(8.));
-        let shown = self.connection != ConnectionState::Online;
+        let shown = self.banner != ConnectionState::Online;
         let height = transition_value(
             "banner.height",
             if shown { full } else { 0. },
@@ -8972,7 +9079,7 @@ impl MainWindow {
             return None;
         }
         let state = if shown {
-            &self.connection
+            &self.banner
         } else {
             &self.banner_last
         };
@@ -9056,6 +9163,7 @@ impl MainWindow {
                 .flex_shrink_0()
                 .w_full()
                 .h(px(height))
+                .debug_selector(|| "connection-banner".into())
                 .overflow_hidden()
                 .flex()
                 .flex_col()
@@ -12638,6 +12746,165 @@ fn week_range(today: jiff::civil::Date, first_day: u8, weeks_back: i64) -> Optio
     }
     let before = start.checked_add(jiff::Span::new().days(7)).ok()?;
     Some(format!("after:{after} before:{before}")) // i18n-ignore
+}
+
+/// The connection banner's grace: a connection lost for a moment
+/// shows nothing, a real outage shows after a few seconds, and once open the
+/// banner never flashes.
+#[cfg(test)]
+mod banner_tests {
+    use super::{ConnectionState, MainWindow};
+    use gpui_kit::{Entity, VisualTestContext, px};
+    use std::time::Duration;
+
+    fn window(cx: &mut gpui_kit::TestAppContext) -> (Entity<MainWindow>, &mut VisualTestContext) {
+        cx.update(crate::test_support::init);
+        let (main, cx) = cx.add_window_view(MainWindow::new);
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            main.update(cx, |main, cx| {
+                main.login = None;
+                cx.notify();
+            })
+        });
+        assert!(!shown(cx), "no banner while online");
+        (main, cx)
+    }
+
+    /// Whether this frame paints any of the banner.
+    fn shown(cx: &mut VisualTestContext) -> bool {
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.debug_bounds("connection-banner")
+            .is_some_and(|bounds| bounds.size.height > px(0.))
+    }
+
+    fn set(main: &Entity<MainWindow>, state: ConnectionState, cx: &mut VisualTestContext) {
+        cx.update(|_, cx| main.update(cx, |main, cx| main.set_connection(state, cx)));
+        cx.run_until_parked();
+    }
+
+    /// Whether the banner is open (sliding in or shown). The slide itself
+    /// runs on the frame clock, which tests don't advance, so an open banner
+    /// is checked here and a closed one in the frames too.
+    fn open(main: &Entity<MainWindow>, cx: &mut VisualTestContext) -> bool {
+        cx.update(|_, cx| main.read(cx).banner != ConnectionState::Online)
+    }
+
+    /// Lets `ms` pass in 100ms steps, drawing a frame at each and asserting
+    /// whether the banner is open; a closed one paints nothing at all.
+    fn frames(
+        main: &Entity<MainWindow>,
+        cx: &mut VisualTestContext,
+        ms: u64,
+        expect: bool,
+        what: &str,
+    ) {
+        for step in 0..ms / 100 {
+            cx.executor().advance_clock(Duration::from_millis(100));
+            cx.run_until_parked();
+            let at = (step + 1) * 100;
+            assert_eq!(open(main, cx), expect, "{what}, at {at}ms");
+            if !expect {
+                assert!(!shown(cx), "{what}: painted at {at}ms");
+            }
+        }
+    }
+
+    const RECONNECTING: ConnectionState = ConnectionState::Reconnecting { attempt: 1 };
+
+    #[gpui_kit::test]
+    fn a_reconnect_within_the_grace_shows_nothing(cx: &mut gpui_kit::TestAppContext) {
+        let (main, cx) = window(cx);
+        set(&main, RECONNECTING, cx);
+        frames(&main, cx, 1200, false, "reconnecting");
+        // A second attempt keeps counting from the first loss.
+        set(&main, ConnectionState::Reconnecting { attempt: 2 }, cx);
+        frames(&main, cx, 2500, false, "still reconnecting");
+        set(&main, ConnectionState::Online, cx);
+        frames(&main, cx, 6000, false, "back online");
+    }
+
+    #[gpui_kit::test]
+    fn a_longer_outage_shows_after_the_grace(cx: &mut gpui_kit::TestAppContext) {
+        let (main, cx) = window(cx);
+        set(&main, RECONNECTING, cx);
+        frames(&main, cx, 4900, false, "within the grace");
+        frames(&main, cx, 200, true, "past the grace");
+        set(&main, ConnectionState::Reconnecting { attempt: 3 }, cx);
+        assert_eq!(
+            cx.update(|_, cx| main.read(cx).banner.clone()),
+            ConnectionState::Reconnecting { attempt: 3 },
+            "the open banner follows the attempts at once"
+        );
+        set(&main, ConnectionState::Online, cx);
+        frames(&main, cx, 800, true, "back, but open less than a second");
+        cx.executor().advance_clock(Duration::from_millis(500));
+        cx.run_until_parked();
+        frames(&main, cx, 300, false, "it slid away");
+    }
+
+    #[gpui_kit::test]
+    fn offline_shows_after_a_shorter_grace(cx: &mut gpui_kit::TestAppContext) {
+        let (main, cx) = window(cx);
+        set(&main, ConnectionState::Offline, cx);
+        frames(&main, cx, 1400, false, "offline, within its grace");
+        frames(&main, cx, 200, true, "offline, past its grace");
+    }
+
+    #[gpui_kit::test]
+    fn offline_after_a_while_reconnecting_shows_at_once(cx: &mut gpui_kit::TestAppContext) {
+        let (main, cx) = window(cx);
+        set(&main, RECONNECTING, cx);
+        frames(&main, cx, 2000, false, "reconnecting");
+        set(&main, ConnectionState::Offline, cx);
+        assert!(
+            open(&main, cx),
+            "lost for longer than offline's grace already"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn retry_now_shows_the_attempt_at_once(cx: &mut gpui_kit::TestAppContext) {
+        let (main, cx) = window(cx);
+        set(&main, ConnectionState::Offline, cx);
+        frames(&main, cx, 1400, false, "offline, within its grace");
+        frames(&main, cx, 200, true, "offline");
+        // Retry now's handler: the button is in the strip, which the test
+        // clock never slides open far enough to paint.
+        cx.update(|_, cx| main.update(cx, |main, cx| main.retry_connection(cx)));
+        cx.run_until_parked();
+        assert_eq!(
+            cx.update(|_, cx| main.read(cx).banner.clone()),
+            RECONNECTING
+        );
+    }
+
+    #[gpui_kit::test]
+    fn flapping_never_flashes_the_banner(cx: &mut gpui_kit::TestAppContext) {
+        let (main, cx) = window(cx);
+        // Lost and back every 800ms: the connection works in between, and
+        // no loss lasts the grace.
+        for _ in 0..8 {
+            set(&main, RECONNECTING, cx);
+            frames(&main, cx, 800, false, "a short loss");
+            set(&main, ConnectionState::Online, cx);
+            frames(&main, cx, 200, false, "back");
+        }
+        // Once open, a quick reconnect and loss keep it open; it closes no
+        // sooner than a second after it opened.
+        set(&main, RECONNECTING, cx);
+        frames(&main, cx, 4900, false, "within the grace");
+        frames(&main, cx, 100, true, "open");
+        set(&main, ConnectionState::Online, cx);
+        frames(&main, cx, 300, true, "back, but only just open");
+        set(&main, RECONNECTING, cx);
+        frames(&main, cx, 300, true, "lost again");
+        set(&main, ConnectionState::Online, cx);
+        frames(&main, cx, 300, true, "back, within its second");
+        cx.executor().advance_clock(Duration::from_millis(1000));
+        cx.run_until_parked();
+        frames(&main, cx, 500, false, "closed");
+    }
 }
 
 #[cfg(test)]
