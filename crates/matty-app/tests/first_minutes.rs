@@ -386,6 +386,106 @@ fn opening_a_thread_to_reply_focuses_the_reply_box(cx: &mut TestAppContext) {
     assert_eq!(message(&mut cx), "", "the channel's composer is untouched");
 }
 
+/// The text of every message box with text in it: an edit shows its
+/// message's text in one.
+fn message_texts(cx: &mut VisualTestContext) -> Vec<String> {
+    use gpui_kit::test::TestQueryExt as _;
+    cx.update(|window, _| {
+        window
+            .elements()
+            .into_iter()
+            .filter(|element| element.label() == Some("Message"))
+            .filter_map(|element| element.value().map(str::to_owned))
+            .filter(|value| !value.is_empty())
+            .collect()
+    })
+}
+
+/// Up in a thread's empty reply box edits the user's latest reply there,
+/// as Up in the channel's empty composer edits their latest message:
+/// right after sending, with the caret still in the reply box. While only
+/// the root is theirs it edits nothing here (the root is edited in its
+/// channel), and with text typed Up stays in the text.
+#[gpui_kit::test]
+fn up_in_an_empty_reply_box_edits_my_latest_reply(cx: &mut TestAppContext) {
+    let mut cx = open(cx);
+    click(&mut cx, "Message");
+    cx.simulate_input("A thread to reply in");
+    cx.simulate_keystrokes("enter");
+    settle(&mut cx);
+    // Shift+Up opens the thread of the latest message, caret in its reply box.
+    cx.simulate_keystrokes("shift-up");
+    settle(&mut cx);
+    cx.simulate_keystrokes("up");
+    settle(&mut cx);
+    assert!(message_texts(&mut cx).is_empty(), "only the root is mine");
+    for reply in ["First reply", "Second reply"] {
+        cx.simulate_input(reply);
+        cx.simulate_keystrokes("enter");
+        settle(&mut cx);
+    }
+    cx.simulate_keystrokes("up");
+    settle(&mut cx);
+    assert_eq!(
+        message_texts(&mut cx),
+        ["Second reply"],
+        "Up edits the latest reply"
+    );
+    cx.simulate_keystrokes("escape");
+    settle(&mut cx);
+    assert!(message_texts(&mut cx).is_empty(), "Escape leaves the edit");
+    cx.simulate_input("not yet");
+    cx.simulate_keystrokes("up");
+    settle(&mut cx);
+    assert!(
+        !message_texts(&mut cx).contains(&"Second reply".to_owned()),
+        "with text typed, Up stays in it"
+    );
+}
+
+/// The same from a thread picked in Threads, which shows its own reply box
+/// beside the list: clicked into while empty, Up edits the user's latest
+/// reply in that thread. (One thread holds a draft, where Up stays in the
+/// text; one has no reply of the user's.)
+#[gpui_kit::test]
+fn up_in_a_threads_reply_box_edits_my_latest_reply(cx: &mut TestAppContext) {
+    use gpui_kit::test::TestQueryExt as _;
+    let mut cx = open(cx);
+    click(&mut cx, "Threads");
+    settle(&mut cx);
+    let rows = cx.update(|window, _| window.find_all_by_label("Thread options").len());
+    assert!(rows >= 2, "threads are listed");
+    let mut edited = None;
+    for row in 0..rows {
+        // The row, left of its options button.
+        let at = cx.update(|window, _| {
+            window.find_all_by_label("Thread options")[row]
+                .bounds()
+                .center()
+                - point(px(160.), px(0.))
+        });
+        click_at(&mut cx, at);
+        settle(&mut cx);
+        // The first is the header's options, which opens no thread.
+        if find(&mut cx, "Message").is_none() {
+            continue;
+        }
+        click(&mut cx, "Message");
+        if !message_texts(&mut cx).is_empty() {
+            continue; // a draft: Up is the text's
+        }
+        cx.simulate_keystrokes("up");
+        settle(&mut cx);
+        let texts = message_texts(&mut cx);
+        if !texts.is_empty() {
+            edited = Some(texts);
+            break;
+        }
+    }
+    let edited = edited.expect("Up edited the user's latest reply in a thread");
+    assert_eq!(edited.len(), 1, "{edited:?}");
+}
+
 /// A thread's reply box previews the reply as the channel's composer does,
 /// by its shortcut and by its toolbar button (#906).
 #[gpui_kit::test]

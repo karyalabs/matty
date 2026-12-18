@@ -2117,6 +2117,25 @@ impl RightPaneView {
                         })
                         .unwrap_or(false);
                 }
+                // Up in an empty reply box edits the user's latest reply in
+                // the thread, as Up in the channel's composer does
+                // (`actions::EditLastMessage`); the editor would take it.
+                let mods = &keystroke.modifiers;
+                if keystroke.key == "up"
+                    && !(mods.shift || mods.alt || mods.control || mods.platform)
+                {
+                    return keys
+                        .update(cx, |this, cx| {
+                            if this.draft_len > 0 {
+                                return false;
+                            }
+                            if let Some(id) = this.last_own_reply() {
+                                this.start_edit(id, window, cx);
+                            }
+                            true
+                        })
+                        .unwrap_or(false);
+                }
                 if keystroke.key != "enter"
                     || !(keystroke.modifiers.control || keystroke.modifiers.platform)
                 {
@@ -3544,6 +3563,33 @@ impl RightPaneView {
     fn author_in(view: &gpui_kit::WeakEntity<Self>, author: &str, cx: &App) -> Author {
         view.upgrade()
             .and_then(|pane| pane.read(cx).author_of(author))
+    }
+
+    /// The reply box's key context: a composer, empty while nothing is
+    /// typed in it, for the bindings `actions::COMPOSER` and
+    /// `actions::COMPOSER_EMPTY` name.
+    fn composer_context(&self, cx: &App) -> gpui_kit::KeyContext {
+        let mut key = gpui_kit::KeyContext::new_with_defaults(cx.platform_info().os);
+        key.add(actions::COMPOSER);
+        if self.draft_len == 0 {
+            key.add("empty"); // i18n-ignore: a key context
+        }
+        key
+    }
+
+    /// The user's latest reply in the thread that Up in the empty reply box
+    /// edits: sent, or waiting to send, as in the channel. The root is
+    /// edited in its channel, as the row's E does.
+    fn last_own_reply(&self) -> Option<SharedString> {
+        let Some(RightPaneContent::Thread(thread)) = &self.content else {
+            return None;
+        };
+        thread.replies.iter().rev().find_map(|post| {
+            (post.mine
+                && post.kind == PostKind::Regular
+                && (post.status == PostStatus::Sent || waiting_to_send(post, self.away)))
+            .then(|| post.id.clone())
+        })
     }
 
     fn reply_post(&self, id: &SharedString) -> Option<&Post> {
@@ -6944,6 +6990,25 @@ impl RightPaneView {
                 (None, None) => pane.child(
                     div()
                         .flex_shrink_0()
+                        // The reply box is a composer as the channel's is:
+                        // its shortcuts in `actions::bindings()` reach it,
+                        // and Up in it empty edits the user's latest reply.
+                        .key_context(self.composer_context(cx))
+                        .on_action(
+                            cx.listener(|this, _: &actions::EditLastMessage, window, cx| {
+                                if let Some(id) = this.last_own_reply() {
+                                    this.start_edit(id, window, cx);
+                                }
+                            }),
+                        )
+                        .on_action(cx.listener(|this, _: &actions::UndoEdit, window, cx| {
+                            let Some(post) = crate::edit_undo::offered_post(cx).filter(|post| {
+                                this.draft_len == 0 && this.thread_post(post).is_some()
+                            }) else {
+                                return;
+                            };
+                            window.defer(cx, move |_, cx| crate::edit_undo::undo(&post, cx));
+                        }))
                         .on_action(cx.listener(|this, _: &UploadFiles, window, cx| {
                             this.choose_files(window, cx)
                         }))
