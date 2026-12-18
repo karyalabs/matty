@@ -887,6 +887,7 @@ fn body<H: PostHost>(
             .since_read(post.edited_since_read)
             .undo(undo_offered(post, cx).then(|| id.clone()))
         }),
+        &post.channel_mentions,
         image_width,
         cx,
     )

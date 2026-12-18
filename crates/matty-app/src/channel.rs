@@ -1595,6 +1595,9 @@ pub struct Post {
     /// Which of the body's mentions are the viewer's, to fill as in
     /// Mattermost; other mentions read as links.
     pub own_mentions: crate::links::OwnMentions,
+    /// The channels the server found the body mentions, which link even
+    /// when the user is not in them.
+    pub channel_mentions: crate::links::ChannelMentions,
     pub edited: bool,
     /// Someone else edited it after the user last read the channel
     /// (#2038).
@@ -7673,6 +7676,7 @@ impl ChannelView {
             body: body.clone(),
             reactions: vec![],
             mentions_me: false,
+            channel_mentions: Default::default(),
             own_mentions: Default::default(),
             edited: false,
             edited_since_read: false,
@@ -15597,6 +15601,7 @@ mod tests {
             body: "hi".into(),
             reactions: vec![],
             mentions_me: false,
+            channel_mentions: Default::default(),
             own_mentions: Default::default(),
             edited: false,
             edited_since_read: false,

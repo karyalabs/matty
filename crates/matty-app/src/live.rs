@@ -7063,10 +7063,14 @@ pub(crate) mod tests {
                 ],
             )]),
         });
+        // A direct message is no channel to mention.
         assert_eq!(
-            live.channel_names
-                .label("[~town-square](matty://channel/town-square) [~ada](matty://channel/ada)"),
-            "[~Town Square](matty://channel/town-square) [~ada](matty://channel/ada)"
+            crate::links::resolve_channels(
+                "[~town-square](matty://channel/town-square) [~ada](matty://channel/ada)",
+                Some(&live.channel_names),
+                &Default::default(),
+            ),
+            "[~Town Square](matty://channel/town-square) \\~ada"
         );
         let seen = live.channel_names.identity();
         live.apply(&ChangeSet::Sidebar {
@@ -7945,6 +7949,7 @@ pub(crate) mod tests {
             body: body.into(),
             reactions: vec![],
             mentions_me: false,
+            channel_mentions: Default::default(),
             own_mentions: Default::default(),
             edited: false,
             edited_since_read: false,
