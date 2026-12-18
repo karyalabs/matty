@@ -1,0 +1,123 @@
+name: After merge
+
+# Runs on every push to master and blocks nobody (docs/CI.md). It repeats
+# the pull request check on the merged commit, which catches two pull
+# requests that pass alone but break together, and adds the slower suites:
+# the web build and the live tests against Mattermost 12.0. A failure opens
+# (or comments on) one "master is failing" issue. Fix it before merging more.
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+# Merges in quick succession: a running check finishes, and only the
+# newest waiting one is kept.
+concurrency:
+  group: after-merge
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    uses: ./.github/workflows/check.yml
+
+  # The browser build (docs/web.md): it compiles, links and fits
+  # Cloudflare's 25 MiB file limit.
+  web:
+    runs-on: ${{ fromJSON(vars.KARYA_LINUX_RUNNER || '"ubuntu-latest"') }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          clean: ${{ runner.environment != 'self-hosted' }}
+      - uses: karyalabs/.github/actions/self-hosted-prep@v1
+      - run: python3 scripts/prepare-gpui.py
+      - uses: karyalabs/.github/actions/rust-toolchain@v1
+        with:
+          toolchain: nightly-2026-11-28
+          components: rust-src
+          targets: wasm32-unknown-unknown
+      - if: runner.environment == 'github-hosted'
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: web
+          cache-directories: target/web
+      - name: Install wasm-bindgen and wasm-opt
+        run: |
+          version="$(awk '/^name = "wasm-bindgen"$/ { getline; gsub(/version = |"/, ""); print; exit }' Cargo.lock)"
+          scripts/ci/fetch-tool wasm-bindgen "$version" \
+            "https://github.com/rustwasm/wasm-bindgen/releases/download/$version/wasm-bindgen-$version-x86_64-unknown-linux-musl.tar.gz" - \
+            "wasm-bindgen-$version-x86_64-unknown-linux-musl/wasm-bindgen" 1
+          scripts/ci/fetch-tool wasm-opt 132 \
+            https://github.com/WebAssembly/binaryen/releases/download/version_132/binaryen-version_132-x86_64-linux.tar.gz - \
+            binaryen-version_132/bin/wasm-opt 2
+      - run: scripts/web build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matty-web
+          path: crates/matty-web/dist
+          if-no-files-found: error
+          retention-days: 7
+
+  # The live suites of the plain-Rust crates against a seeded Mattermost
+  # 12.0 in Docker (docs/dev-server.md). Nightly runs every supported version.
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      MATTY_MM_VERSION: "12.0"
+      MATTY_TEST_PASSWORD: Password1!
+      MATTY_MM_PORT: "8065"
+      MATTY_TEST_SERVER: http://localhost:8065
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 scripts/prepare-gpui.py
+      - uses: karyalabs/.github/actions/rust-toolchain@v1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: integration
+      - name: Start the server in the background
+        # Docker Hub now and then refuses an anonymous pull, so retry.
+        run: |
+          for attempt in 1 2 3 4; do
+            docker compose -f docker/compose.yml up -d --quiet-pull && break
+            [ "$attempt" = 4 ] && exit 1
+            sleep $((attempt * 15))
+          done
+      - name: Build the tests while it starts
+        run: cargo test --locked -p matty-api -p matty-store -p matty-sync --no-run
+      - run: scripts/dev-server up
+      - run: python3 scripts/seed.py --server "$MATTY_TEST_SERVER"
+      - run: cargo test --locked -p matty-api -p matty-store -p matty-sync
+      - name: Show the server logs
+        if: failure()
+        run: docker compose -f docker/compose.yml logs --no-color | tail -n 200
+
+  report:
+    needs: [check, web, integration]
+    if: failure()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          RESULTS: check=${{ needs.check.result }}, web=${{ needs.web.result }}, integration=${{ needs.integration.result }}
+        run: |
+          title="Master is failing"
+          body="After merge failed on ${GITHUB_SHA::7} ($RESULTS): $RUN_URL"
+          open=$(gh issue list --state open --search "in:title \"$title\"" --json number --jq '.[0].number')
+          if [ -n "$open" ]; then
+            gh issue comment "$open" --body "$body"
+          else
+            gh issue create --title "$title" --body "$body"
+          fi
