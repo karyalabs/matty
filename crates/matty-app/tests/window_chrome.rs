@@ -451,3 +451,40 @@ fn the_window_controls_stay_at_the_window_edge_in_threads_and_drafts(
     click(&mut cx, "Drafts");
     at_the_edge(&mut cx, "Drafts");
 }
+
+/// In a narrow window the right pane is a drawer over the channel. Once
+/// Escape closes it, the drawer only fades out: the very next click, on
+/// the channel's actions under the fading panel, opens their menu.
+#[gpui_kit::test]
+fn a_click_right_after_closing_the_right_pane_drawer_lands(cx: &mut gpui_kit::TestAppContext) {
+    let mut cx = preview(cx);
+    cx.simulate_resize(size(px(700.), px(800.)));
+    click(&mut cx, "Channel files");
+    assert_eq!(pressed(&mut cx, "Channel files"), Some(true));
+    // Let the drawer finish sliding in.
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(400));
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    let panel = cx
+        .debug_bounds("drawer-panel")
+        .expect("the pane is a drawer");
+    let actions = find(&mut cx, "Channel actions");
+    assert!(
+        panel.contains(&actions.center()),
+        "the drawer covers the channel's actions"
+    );
+    let saved = all(&mut cx, "Saved messages").len();
+    cx.simulate_keystrokes("escape");
+    assert_eq!(
+        pressed(&mut cx, "Channel files"),
+        Some(false),
+        "Escape closes the pane"
+    );
+    // No clock moves on: the drawer is still fading out.
+    assert!(cx.debug_bounds("drawer-panel").is_some());
+    click(&mut cx, "Channel actions");
+    assert!(
+        all(&mut cx, "Saved messages").len() > saved,
+        "the first click opens the channel's actions"
+    );
+}
