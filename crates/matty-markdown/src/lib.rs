@@ -8,6 +8,7 @@ mod ast;
 mod autolink;
 mod diff;
 mod entities;
+mod fence;
 mod flavor;
 mod html;
 mod line;
@@ -18,6 +19,7 @@ mod source;
 pub use ast::{Alignment, Block, Document, Inline, ListItem};
 pub use diff::{Change, DIFF_MAX_TOKENS, word_diff};
 pub use entities::{SPECIAL_MENTIONS, link_entities};
+pub use fence::{Fences, code_fence};
 pub use flavor::{
     ImageDimensions, close_fences_with_trailing_text, hard_line_breaks, image_dimensions,
     mattermost_strong,

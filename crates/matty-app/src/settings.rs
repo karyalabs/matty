@@ -144,8 +144,8 @@ pub enum SendKey {
     Enter,
     /// Ctrl+Enter, or Cmd+Enter on macOS.
     ModEnter,
-    /// Enter, except in a code block that is still open (an odd number of
-    /// ``` fences), where Enter starts a new line and Ctrl+Enter sends.
+    /// Enter, except in a code block that is still open, where Enter starts
+    /// a new line and Ctrl+Enter sends.
     CodeBlocks,
 }
 
@@ -155,7 +155,7 @@ impl SendKey {
         match self {
             Self::Enter => true,
             Self::ModEnter => false,
-            Self::CodeBlocks => text.matches("```").count().is_multiple_of(2),
+            Self::CodeBlocks => !matty_markdown::Fences::open_at_end(text),
         }
     }
 }
@@ -2863,6 +2863,11 @@ mod tests {
         assert!(!key.submits_on_enter("```rust\nfn main() {}"));
         assert!(key.submits_on_enter("```rust\nfn main() {}\n```"));
         assert!(SendKey::Enter.submits_on_enter("```"));
+        // A long fence holds shorter ones: ``` lines inside it close
+        // nothing, and only a fence as long closes it.
+        assert!(!key.submits_on_enter("````\n```rust\nx\n```"));
+        assert!(key.submits_on_enter("````\n```rust\nx\n```\n````"));
+        assert!(key.submits_on_enter("~~~~\n```\n~~~~"));
         assert!(!SendKey::ModEnter.submits_on_enter("plain"));
     }
 

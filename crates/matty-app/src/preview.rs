@@ -2773,7 +2773,9 @@ pub(crate) fn thread_in(channel: &ChannelModel, post_id: &str) -> Option<ThreadM
                 "r2",
                 "Sam Okafor",
                 "08:35",
-                "Yes, use a fenced block with the language name.",
+                "Yes, use a fenced block with the language name. To show the fences \
+                 themselves, wrap them in four backticks:\n\n````\n```md\n\
+                 ![Diagram](https://example.com/diagram.png =300x200)\n```\n````",
                 false,
             ),
             reply("r3", "Arya", "08:36", "That worked, thanks!", false),

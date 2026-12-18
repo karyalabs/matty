@@ -31,7 +31,7 @@ pub struct Task {
 /// nested ones do.
 pub fn tasks(body: &str) -> Vec<Task> {
     let mut found = Vec::new();
-    let mut fence = None::<&str>;
+    let mut fences = matty_markdown::Fences::new();
     let mut start = 0;
     for raw in body.split_inclusive('\n') {
         let line_start = start;
@@ -39,14 +39,7 @@ pub fn tasks(body: &str) -> Vec<Task> {
         let line = raw.trim_end_matches(['\n', '\r']);
         let trimmed = line.trim_start();
         let indent = line.len() - trimmed.len();
-        if let Some(open) = fence {
-            if trimmed.starts_with(open) {
-                fence = None;
-            }
-            continue;
-        }
-        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
-            fence = Some(&trimmed[..3]);
+        if fences.code_line(line) {
             continue;
         }
         let item = trimmed
@@ -329,6 +322,19 @@ impl ChannelView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tasks_in_a_long_fence_are_code() {
+        let body = "````\n```\n- [ ] code\n```\n- [ ] still code\n````\n- [ ] Ship";
+        let found = tasks(body);
+        assert_eq!(
+            found
+                .iter()
+                .map(|task| task.text.as_str())
+                .collect::<Vec<_>>(),
+            ["Ship"]
+        );
+    }
 
     #[test]
     fn reticking_changes_only_the_marks() {

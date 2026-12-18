@@ -174,7 +174,8 @@ fn code_block(rest: &str, trigger: &str) -> String {
         .unwrap_or(&rest[trigger.len()..]);
     let text = text.trim_end();
     let text = text.strip_prefix('\n').unwrap_or(text);
-    format!("```\n{text}\n```")
+    let fence = matty_markdown::code_fence(text);
+    format!("{fence}\n{text}\n{fence}")
 }
 
 /// A request a view makes of its window.
@@ -788,6 +789,11 @@ mod tests {
             Line::Local(Local::Code("```\nfn main() {}\n    run();\n```".into()))
         );
         assert_eq!(parse("/code", Channel), Line::Server("/code".into()));
+        // Code that holds a fence gets a longer one.
+        assert_eq!(
+            parse("/code ```\nx\n```", Channel),
+            Line::Local(Local::Code("````\n```\nx\n```\n````".into()))
+        );
     }
 
     #[test]

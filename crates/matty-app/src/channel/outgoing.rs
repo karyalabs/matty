@@ -73,15 +73,9 @@ pub(crate) fn mentions_channel_wide(text: &str) -> bool {
 
 /// The parts of `text` outside code fences and code spans.
 fn outside_code(text: &str) -> impl Iterator<Item = &str> {
-    let mut in_fence = false;
+    let mut fences = matty_markdown::Fences::new();
     text.lines()
-        .filter(move |line| {
-            if line.trim_start().starts_with("```") {
-                in_fence = !in_fence;
-                return false;
-            }
-            !in_fence
-        })
+        .filter(move |line| !fences.code_line(line))
         .flat_map(|line| line.split('`').step_by(2))
 }
 
@@ -440,16 +434,12 @@ pub(crate) fn repeats_recent<'a>(
 /// dot is punctuation.
 fn typed_handles(text: &str) -> Vec<(std::ops::Range<usize>, &str)> {
     let mut found = Vec::new();
-    let mut fence = false;
+    let mut fences = matty_markdown::Fences::new();
     let mut offset = 0;
     for line in text.split_inclusive('\n') {
         let start = offset;
         offset += line.len();
-        if line.trim_start().starts_with("```") || line.trim_start().starts_with("~~~") {
-            fence = !fence;
-            continue;
-        }
-        if fence {
+        if fences.code_line(line) {
             continue;
         }
         let mut code = false;
@@ -620,20 +610,13 @@ pub(crate) fn check_dialog(
 /// does: "attached", "attachment(s)" or "attaching" outside quotes and
 /// code. English only.
 pub(crate) fn mentions_attachment(text: &str) -> bool {
-    let mut fence: Option<&str> = None;
+    let mut fences = matty_markdown::Fences::new();
     text.lines().any(|line| {
         let trimmed = line.trim_start();
-        if let Some(mark) = ["```", "~~~"].into_iter().find(|m| trimmed.starts_with(m)) {
-            match fence {
-                Some(open) if open == mark => fence = None,
-                Some(_) => {}
-                // A fence closed on its own line holds no prose.
-                None if trimmed.len() > 3 && trimmed[3..].contains(mark) => {}
-                None => fence = Some(mark),
-            }
+        if fences.code_line(line) {
             return false;
         }
-        if fence.is_some() || trimmed.starts_with('>') || line.starts_with("    ") {
+        if trimmed.starts_with('>') || line.starts_with("    ") {
             return false;
         }
         // Inline code spans: every other piece between backticks. Links
@@ -2230,15 +2213,11 @@ pub(super) fn their_time(
 /// Whether `text` ends in a question (#2039): its last line with words,
 /// outside code blocks, ends with a question mark.
 pub(super) fn asks_question(text: &str) -> bool {
-    let mut fenced = false;
+    let mut fences = matty_markdown::Fences::new();
     let mut last = "";
     for line in text.lines() {
         let trimmed = line.trim();
-        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
-            fenced = !fenced;
-            continue;
-        }
-        if !fenced && !trimmed.is_empty() {
+        if !fences.code_line(line) && !trimmed.is_empty() {
             last = trimmed;
         }
     }
@@ -2374,6 +2353,8 @@ mod tests {
         assert!(asks_question("Context first.\n\nThoughts? "));
         assert!(!asks_question("Why? Because it was late."));
         assert!(!asks_question("try this:\n```\nmatch x?\n```"));
+        assert!(!asks_question("try this:\n````\n```\nmatch x?\n```\n````"));
+        assert!(asks_question("````\n```\nx\n```\n````\nlike that?"));
         assert!(!asks_question("all done"));
     }
 
@@ -2479,6 +2460,11 @@ mod tests {
     #[test]
     fn channel_wide_mentions_outside_code_only() {
         assert!(mentions_channel_wide("@channel lunch is here"));
+        // Code that shows fences, in a longer fence, mentions no one.
+        assert!(!mentions_channel_wide(
+            "````\n```\n@channel\n```\n@all\n````"
+        ));
+        assert!(mentions_channel_wide("````\n```\n````\n@here"));
         assert!(mentions_channel_wide("heads up @HERE."));
         assert!(mentions_channel_wide("ping @all, thanks"));
         assert!(!mentions_channel_wide("@channels and @hereford"));
@@ -2626,6 +2612,11 @@ mod tests {
         assert!(!mentions_attachment("~~~\nattached\n~~~"));
         assert!(!mentions_attachment("    attached = true"));
         assert!(mentions_attachment("```x```\nlog attached"));
+        // ``` lines inside a long fence close nothing.
+        assert!(!mentions_attachment(
+            "````\n```\nattached\n```\nattached\n````"
+        ));
+        assert!(mentions_attachment("````\n```\n````\nattached"));
     }
     use crate::priority::Level;
     use std::{cell::RefCell, rc::Rc};
