@@ -1410,6 +1410,17 @@ pub fn channel(id: &str) -> Option<ChannelModel> {
                 height: 0,
                 missing: false,
             },
+            // A name too long for its card, which shows it whole on hover.
+            PostFile {
+                id: "f-checklist".into(),
+                name: "Sidebar review checklist for the design guild, with open questions.pdf"
+                    .into(),
+                size: 184_320,
+                preview: None,
+                width: 0,
+                height: 0,
+                missing: false,
+            },
         ],
         ..post(
             "p8b",
