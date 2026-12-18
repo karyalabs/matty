@@ -721,21 +721,17 @@ fn edit_box<H: PostHost>(
             },
         )
     }));
-    let mut tools = Vec::new();
-    if sent && !features.no_attachments {
+    let attach = (sent && !features.no_attachments).then(|| {
         let attach = view.clone();
-        tools.push(edit_tool(
-            &prefix,
-            "attach",
-            t!("chan-attach"),
-            LucideIcon::Paperclip,
-            move |_, window, cx| with(&attach, cx, |this, cx| this.attach_edit_files(window, cx)),
-            &theme,
-        ));
-    }
-    if !features.no_emoji_picker {
+        Box::new(
+            move |_: &gpui_kit::ClickEvent, window: &mut Window, cx: &mut App| {
+                with(&attach, cx, |this, cx| this.attach_edit_files(window, cx))
+            },
+        ) as crate::channel::EditAttach
+    });
+    let emoji = (!features.no_emoji_picker).then(|| {
         let (emoji, emoji_id) = (view.clone(), post.id.clone());
-        tools.push(edit_tool(
+        edit_tool(
             &prefix,
             "emoji",
             t!("chan-emoji"),
@@ -747,13 +743,13 @@ fn edit_box<H: PostHost>(
                 })
             },
             &theme,
-        ));
-    }
+        )
+    });
     post_editor(
         &prefix,
         editor,
         files,
-        tools,
+        crate::channel::EditTools { attach, emoji },
         move |window, cx| with(&cancel, cx, |this, cx| this.cancel_post_edit(window, cx)),
         move |text, window, cx| with(&save, cx, |this, cx| this.save_post_edit(text, window, cx)),
         cx,
@@ -792,7 +788,7 @@ fn waiting_marker<H: PostHost>(id: &str, due_ms: i64, theme: &UiTheme, cx: &App)
     .into_any_element()
 }
 
-/// An icon button above the edit box, with its tooltip.
+/// An icon button in the edit box's bar, with its tooltip.
 fn edit_tool(
     prefix: &str,
     name: &str,
@@ -810,7 +806,7 @@ fn edit_tool(
             .aria_label(label)
             .child(
                 gpui_icons::lucide(icon)
-                    .size(style::scaled(theme, style::metrics::ICON))
+                    .size(style::scaled(theme, style::metrics::ICON_SMALL))
                     .text_color(theme.colors.muted_foreground),
             )
             .on_click(on_click),

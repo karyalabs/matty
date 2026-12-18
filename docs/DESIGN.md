@@ -497,10 +497,14 @@ machine falls back to Plex, and Settings says so.
   before Close, and Escape returning focus. The thread pane and the Saved,
   Pinned, Mentions and Search listings show the same chips and lightbox.
 - **Editing in place** (PLAN §4.3 edit): Edit in a post's menu, or Up in
-  an empty composer for the last own post, swaps the post body for a
-  `Composer` holding the text with the caret at the end, a `meta` hint
-  "Enter to save · Escape to cancel" and Ghost Cancel and Default Save
-  buttons, and scrolls the row into view (`design-25`). Enter or Save
+  an empty composer for the last own post, swaps the post body for an
+  edit box laid out as the composer: one bordered box with the text (caret
+  at the end), the formatting bar and its Aa (Cmd/Ctrl+Alt+T, the same
+  setting as the composer's), attach and emoji, and Ghost Cancel and
+  Default Save at its right end. The post's files and the `meta` hint
+  "Enter to save · Escape to cancel" sit under it, as Mattermost puts its
+  helper text under its edit box. The row scrolls into view
+  (`design-25`). Enter or Save
   keeps the text and adds "(edited)" at once; Escape, Cancel, an unchanged
   or emptied body closes the editor with nothing sent. Shift+Up in an
   empty composer still opens the newest post's thread. Focus returns to
