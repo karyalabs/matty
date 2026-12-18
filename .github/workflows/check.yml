@@ -3,7 +3,9 @@ name: Check
 # The one check a pull request needs (docs/CI.md). Every pull request runs
 # the same jobs: no tiers, no labels, no path filters.
 #
-# - linux: fmt, clippy, the workspace tests and the plain-Rust checks.
+# - linux: fmt, clippy and the plain-Rust checks; the workspace tests only
+#   after merge (macos already runs them on every pull request, and the
+#   Linux machine takes about 7 minutes for them).
 # - macos: clippy and the workspace tests with the macOS code compiled in,
 #   and the app icon through actool.
 # - deny: advisories, bans, licenses and sources.
@@ -13,7 +15,7 @@ name: Check
 # their build output warm between jobs. Pull requests from forks run the same
 # jobs on GitHub's machines, so outside code never runs on ours.
 #
-# Heavier work (web build, live Mattermost, packages, Windows) runs after
+# Heavier work (Linux tests, web build, live Mattermost, packages, Windows) runs after
 # merge and nightly, and reports a failure as an issue without blocking
 # anyone: see after-merge.yml and the nightly run of ci.yml.
 on:
@@ -74,7 +76,9 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/master' }}
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - run: cargo test --workspace --locked
+      - name: cargo test --workspace (after merge only)
+        if: github.event_name != 'pull_request'
+        run: cargo test --workspace --locked
       - name: Plain-Rust crates do not depend on GPUI
         run: scripts/check-no-gpui.sh
       - name: The app never opens the database itself

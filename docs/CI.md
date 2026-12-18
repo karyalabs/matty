@@ -6,15 +6,16 @@ Two new workflows run next to the old `ci.yml` while they prove themselves.
 Once they do, `check` becomes the required check, the merge queue and labels
 go, and `ci.yml` keeps only its nightly run.
 
-- `check.yml`, on every pull request: Linux fmt, clippy, tests and the
-  plain-Rust checks; macOS clippy and tests; cargo-deny. The same jobs for
+- `check.yml`, on every pull request: Linux fmt, clippy and the plain-Rust
+  checks; macOS clippy and the workspace tests; cargo-deny. The same jobs for
   every pull request, with no tiers, labels or path filters. `check` is the
   one result to wait on. Pull requests from this repository run on Karya's
   machines (macOS on the `karya-ci-macos` runners, which run as a separate
   `ci` user on the Mac mini); pull requests from forks run the same jobs on
   GitHub's machines.
 - `after-merge.yml`, on every push to master: `check` again on the merged
-  commit, the web build and the live tests against Mattermost 12.0. It
+  commit, this time with the Linux workspace tests, the web build and the
+  live tests against Mattermost 12.0. It
   blocks nobody. A failure opens or comments on a "Master is failing" issue.
 
 The rest of this page describes the old `ci.yml`.

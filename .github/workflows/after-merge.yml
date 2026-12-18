@@ -3,7 +3,8 @@ name: After merge
 # Runs on every push to master and blocks nobody (docs/CI.md). It repeats
 # the pull request check on the merged commit, which catches two pull
 # requests that pass alone but break together, and adds the slower suites:
-# the web build and the live tests against Mattermost 12.0. A failure opens
+# the Linux workspace tests (inside check), the web build and the live tests
+# against Mattermost 12.0. A failure opens
 # (or comments on) one "master is failing" issue. Fix it before merging more.
 on:
   push:
