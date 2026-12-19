@@ -1,0 +1,762 @@
+diff --git a/crates/gpui/src/app.rs b/crates/gpui/src/app.rs
+index f1a55cb5ca1072fa240d45749ed747b538642663..83a875614928c7cf6eaa280451ddb9cf7e14920b 100644
+--- a/crates/gpui/src/app.rs
++++ b/crates/gpui/src/app.rs
+@@ -1045,6 +1045,7 @@ pub struct App {
+     pub(crate) window_invalidators_by_entity:
+         FxHashMap<EntityId, FxHashMap<WindowId, WindowInvalidator>>,
+     pub(crate) tracked_entities: FxHashMap<WindowId, FxHashSet<EntityId>>,
++    pub(crate) nested_view_caching: bool,
+     pub(crate) current_window_by_entity: FxHashMap<EntityId, WindowId>,
+     #[cfg(any(feature = "inspector", debug_assertions))]
+     pub(crate) inspector_renderer: Option<crate::InspectorRenderer>,
+@@ -1144,6 +1145,7 @@ impl App {
+                 pending_global_notifications: Default::default(),
+                 observers: SubscriberSet::new(),
+                 tracked_entities: FxHashMap::default(),
++                nested_view_caching: false,
+                 window_invalidators_by_entity: FxHashMap::default(),
+                 current_window_by_entity: FxHashMap::default(),
+                 event_listeners: SubscriberSet::new(),
+@@ -1554,6 +1556,22 @@ impl App {
+             })
+     }
+
++    /// Sets whether a cached view keeps its cache while a cached view that
++    /// contains it is redrawn. Off by default: redrawing a cached view also
++    /// redraws every cached view inside it.
++    ///
++    /// When on, a cached view is only redrawn when it was notified itself, when
++    /// its bounds, content mask, text style or opacity changed, or when the
++    /// window is refreshed. A view that draws from state it does not own must
++    /// then observe that state and notify, exactly as a cached view inside an
++    /// uncached parent already has to.
++    ///
++    /// The view is still redrawn once when the cached view that contains it
++    /// is redrawn after having been reused whole.
++    pub fn set_nested_view_caching(&mut self, enabled: bool) {
++        self.nested_view_caching = enabled;
++    }
++
+     #[inline(always)]
+     pub(crate) fn update<R>(&mut self, update: impl FnOnce(&mut Self) -> R) -> R {
+         self.start_update();
+diff --git a/crates/gpui/src/elements/div.rs b/crates/gpui/src/elements/div.rs
+index 7d67693d128285165dba673c886d3674cf29dcd1..babccfd631e468536b585c5ed808be0626110997 100644
+--- a/crates/gpui/src/elements/div.rs
++++ b/crates/gpui/src/elements/div.rs
+@@ -3074,6 +3074,11 @@ impl Interactivity {
+                     .get_or_insert_with(Default::default)
+                     .clone();
+
++                // A pending mouse down, like the pressed state below, only changes
++                // how this element's view is drawn, so only that view is redrawn
++                // and cached views elsewhere in the window are kept.
++                let current_view = window.current_view();
++
+                 window.on_mouse_event({
+                     let pending_mouse_down = pending_mouse_down.clone();
+                     let hitbox = hitbox.clone();
+@@ -3084,7 +3089,7 @@ impl Interactivity {
+                             && hitbox.is_hovered(window)
+                         {
+                             *pending_mouse_down.borrow_mut() = Some(event.clone());
+-                            window.refresh();
++                            window.redraw_view(current_view);
+                         }
+                     }
+                 });
+@@ -3212,7 +3217,7 @@ impl Interactivity {
+                             let mut pending_mouse_down = pending_mouse_down.borrow_mut();
+                             if pending_mouse_down.is_some() && hitbox.is_hovered(window) {
+                                 captured_mouse_down = pending_mouse_down.take();
+-                                window.refresh();
++                                window.redraw_view(current_view);
+                             } else if pending_mouse_down.is_some() {
+                                 // Clear the pending mouse down event (without firing click handlers)
+                                 // if the hitbox is not being hovered.
+@@ -3220,7 +3225,7 @@ impl Interactivity {
+                                 // immediately after being clicked.
+                                 // See https://github.com/zed-industries/zed/issues/24600 for more details
+                                 pending_mouse_down.take();
+-                                window.refresh();
++                                window.redraw_view(current_view);
+                             }
+                         }
+                         // Fire click handlers during the bubble phase.
+@@ -3361,12 +3366,14 @@ impl Interactivity {
+                 .get_or_insert_with(Default::default)
+                 .clone();
+
++            let current_view = window.current_view();
++
+             {
+                 let active_state = active_state.clone();
+                 window.on_mouse_event(move |_: &MouseUpEvent, phase, window, _cx| {
+                     if phase == DispatchPhase::Capture && active_state.borrow().is_clicked() {
+                         *active_state.borrow_mut() = ElementClickedState::default();
+-                        window.refresh();
++                        window.redraw_view(current_view);
+                     }
+                 });
+             }
+@@ -3387,7 +3394,7 @@ impl Interactivity {
+                                 group: group_hovered,
+                                 element: element_hovered,
+                             };
+-                            window.refresh();
++                            window.redraw_view(current_view);
+                         }
+                     }
+                 });
+@@ -3562,7 +3569,7 @@ impl Interactivity {
+             if let Some(group_hover) = self.group_hover_style.as_ref() {
+                 let is_group_hovered =
+                     if let Some(group_hitbox_id) = GroupHitboxes::get(&group_hover.group, cx) {
+-                        !window.last_input_was_touch() && group_hitbox_id.is_hovered(window)
++                        group_hitbox_id.is_hovered(window) && !window.last_input_was_touch()
+                     } else if let Some(element_state) = element_state.as_ref() {
+                         !window.last_input_was_touch()
+                             && element_state
+@@ -3581,7 +3588,7 @@ impl Interactivity {
+
+             if let Some(hover_style) = self.hover_style.as_ref() {
+                 let is_hovered = if let Some(hitbox) = hitbox {
+-                    !window.last_input_was_touch() && hitbox.is_hovered(window)
++                    hitbox.is_hovered(window) && !window.last_input_was_touch()
+                 } else if let Some(element_state) = element_state.as_ref() {
+                     !window.last_input_was_touch()
+                         && element_state
+@@ -3795,20 +3802,24 @@ pub(crate) enum ActiveTooltip {
+     },
+ }
+
++/// Hides the tooltip. Only `view`, the view of the element that owns the
++/// tooltip, is redrawn: a tooltip is requested by its element's prepaint.
+ pub(crate) fn clear_active_tooltip(
+     active_tooltip: &Rc<RefCell<Option<ActiveTooltip>>>,
++    view: EntityId,
+     window: &mut Window,
+ ) {
+     match active_tooltip.borrow_mut().take() {
+         None => {}
+         Some(ActiveTooltip::WaitingForShow { .. }) => {}
+-        Some(ActiveTooltip::Visible { .. }) => window.refresh(),
+-        Some(ActiveTooltip::WaitingForHide { .. }) => window.refresh(),
++        Some(ActiveTooltip::Visible { .. }) => window.redraw_view(view),
++        Some(ActiveTooltip::WaitingForHide { .. }) => window.redraw_view(view),
+     }
+ }
+
+ pub(crate) fn clear_active_tooltip_if_not_hoverable(
+     active_tooltip: &Rc<RefCell<Option<ActiveTooltip>>>,
++    view: EntityId,
+     window: &mut Window,
+ ) {
+     let should_clear = match active_tooltip.borrow().as_ref() {
+@@ -3819,7 +3830,7 @@ pub(crate) fn clear_active_tooltip_if_not_hoverable(
+     };
+     if should_clear {
+         active_tooltip.borrow_mut().take();
+-        window.refresh();
++        window.redraw_view(view);
+     }
+ }
+
+@@ -3874,7 +3885,7 @@ pub(crate) fn register_tooltip_mouse_handlers(
+         let active_tooltip = active_tooltip.clone();
+         move |_: &MouseDownEvent, _phase, window: &mut Window, _cx| {
+             if !tooltip_id.is_some_and(|tooltip_id| tooltip_id.is_hovered(window)) {
+-                clear_active_tooltip_if_not_hoverable(&active_tooltip, window);
++                clear_active_tooltip_if_not_hoverable(&active_tooltip, current_view, window);
+             }
+         }
+     });
+@@ -3895,6 +3906,7 @@ pub(crate) fn register_tooltip_mouse_handlers(
+                         &build_tooltip,
+                         &check_is_hovered_during_prepaint,
+                         Some(long_press_tooltip_active.clone()),
++                        current_view,
+                         window,
+                         cx,
+                     ) {
+@@ -3906,7 +3918,7 @@ pub(crate) fn register_tooltip_mouse_handlers(
+                 TouchPhase::Ended | TouchPhase::Cancelled
+                     if long_press_tooltip_active.replace(false) =>
+                 {
+-                    clear_active_tooltip(&active_tooltip, window);
++                    clear_active_tooltip(&active_tooltip, current_view, window);
+                     cx.stop_propagation();
+                 }
+                 TouchPhase::Started
+@@ -3929,7 +3941,7 @@ pub(crate) fn register_tooltip_mouse_handlers(
+             if is_waiting_for_show {
+                 active_tooltip.borrow_mut().take();
+             } else if !tooltip_id.is_some_and(|tooltip_id| tooltip_id.is_hovered(window)) {
+-                clear_active_tooltip_if_not_hoverable(&active_tooltip, window);
++                clear_active_tooltip_if_not_hoverable(&active_tooltip, current_view, window);
+             }
+         }
+     });
+@@ -4033,6 +4045,7 @@ fn handle_tooltip_mouse_move(
+                             &build_tooltip,
+                             &check_is_hovered_during_prepaint,
+                             None,
++                            current_view,
+                             window,
+                             cx,
+                         );
+@@ -4055,6 +4068,7 @@ fn show_tooltip(
+     build_tooltip: &Rc<dyn Fn(&mut Window, &mut App) -> Option<(AnyView, bool)>>,
+     check_is_hovered_during_prepaint: &Rc<dyn Fn(&Window) -> bool>,
+     long_press_tooltip_active: Option<Rc<Cell<bool>>>,
++    owner_view: EntityId,
+     window: &mut Window,
+     cx: &mut App,
+ ) -> bool {
+@@ -4080,6 +4094,7 @@ fn show_tooltip(
+                         tooltip_is_hoverable,
+                         &check_is_hovered_during_prepaint,
+                         tooltip_bounds,
++                        owner_view,
+                         window,
+                         cx,
+                     )
+@@ -4090,7 +4105,7 @@ fn show_tooltip(
+     });
+     let did_show = new_tooltip.is_some();
+     *active_tooltip.borrow_mut() = new_tooltip;
+-    window.refresh();
++    window.redraw_view(owner_view);
+     did_show
+ }
+
+@@ -4102,6 +4117,7 @@ fn handle_tooltip_check_visible_and_update(
+     tooltip_is_hoverable: bool,
+     check_is_hovered: &Rc<dyn Fn(&Window) -> bool>,
+     tooltip_bounds: Bounds<Pixels>,
++    owner_view: EntityId,
+     window: &mut Window,
+     cx: &mut App,
+ ) -> bool {
+@@ -4140,7 +4156,7 @@ fn handle_tooltip_check_visible_and_update(
+
+     match action {
+         Action::None => {}
+-        Action::Hide => clear_active_tooltip(active_tooltip, window),
++        Action::Hide => clear_active_tooltip(active_tooltip, owner_view, window),
+         Action::ScheduleHide(tooltip) => {
+             let delayed_hide_task = window.spawn(cx, {
+                 let weak_active_tooltip = Rc::downgrade(active_tooltip);
+@@ -4152,7 +4168,7 @@ fn handle_tooltip_check_visible_and_update(
+                         return;
+                     };
+                     if active_tooltip.borrow_mut().take().is_some() {
+-                        cx.update(|window, _cx| window.refresh()).ok();
++                        cx.update(|window, _cx| window.redraw_view(owner_view)).ok();
+                     }
+                 }
+             });
+diff --git a/crates/gpui/src/elements/text.rs b/crates/gpui/src/elements/text.rs
+index 096e3040f22bd90ab5d5af3e1c762bbfa3e0984f..4829c517516ed7293384b199b53e3800cd2ed39e 100644
+--- a/crates/gpui/src/elements/text.rs
++++ b/crates/gpui/src/elements/text.rs
+@@ -1272,7 +1272,7 @@ impl Element for InteractiveText {
+                                     }
+
+                                     mouse_down.take();
+-                                    window.refresh();
++                                    window.redraw_view(current_view);
+                                 }
+                             },
+                         );
+@@ -1285,7 +1285,7 @@ impl Element for InteractiveText {
+                                     text_layout.index_for_position(event.position)
+                             {
+                                 mouse_down.set(Some(mouse_down_index));
+-                                window.refresh();
++                                window.redraw_view(current_view);
+                             }
+                         });
+                     }
+diff --git a/crates/gpui/src/view.rs b/crates/gpui/src/view.rs
+index 8173b28fdd4f641830333013764d2547be1651f1..8c2cc42123ede9409ad7ee381bd0c88f005b0a3a 100644
+--- a/crates/gpui/src/view.rs
++++ b/crates/gpui/src/view.rs
+@@ -8,7 +8,6 @@ use crate::{Empty, Window};
+ use anyhow::Result;
+ use gpui_util::collections::FxHashSet;
+ use refineable::Refineable;
+-use std::mem;
+ use std::{
+     any::{TypeId, type_name},
+     fmt,
+@@ -313,7 +312,14 @@ impl<V: View> ViewElement<V> {
+ }
+
+ struct ViewElementState {
++    /// The frame that `prepaint_range` indexes into.
++    frame: u64,
+     prepaint_range: Range<PrepaintStateIndex>,
++    /// When this frame's prepaint was reused from the rendered frame, the range
++    /// it was reused from. A view can be prepainted more than once in a frame
++    /// (see [`Window::transact`]); a later pass reuses the same range again,
++    /// because `prepaint_range` then indexes into the frame being built.
++    reused_from: Option<Range<PrepaintStateIndex>>,
+     paint_range: Range<PaintIndex>,
+     cache_key: ViewElementCacheKey,
+     /// The entities the view accessed while it was last drawn, in any phase,
+@@ -321,6 +327,25 @@ struct ViewElementState {
+     accessed_entities: FxHashSet<EntityId>,
+ }
+
++impl ViewElementState {
++    /// The range of the rendered frame that holds this view's last prepaint,
++    /// if it is still there to reuse.
++    ///
++    /// The ranges are only current while this view's own prepaint runs every
++    /// frame. When a cached ancestor is reused whole, this view's output moves
++    /// with it and this state is carried over untouched, so its ranges no
++    /// longer point at this view's output and it has to be drawn again.
++    fn rendered_range(&self, window: &Window) -> Option<Range<PrepaintStateIndex>> {
++        if self.frame == window.frame_number {
++            self.reused_from.clone()
++        } else if self.frame + 1 == window.frame_number {
++            Some(self.prepaint_range.clone())
++        } else {
++            None
++        }
++    }
++}
++
+ struct ViewElementCacheKey {
+     bounds: Bounds<Pixels>,
+     content_mask: ContentMask<Pixels>,
+@@ -548,18 +573,22 @@ fn prepaint_view(
+                     && element_state.cache_key.opacity.to_bits() == opacity.to_bits()
+                     && !window.dirty_views.contains(&entity_id)
+                     && !window.refreshing
++                    && let Some(rendered_range) = element_state.rendered_range(window)
+                 {
+                     let prepaint_start = window.prepaint_index();
+-                    window.reuse_prepaint(element_state.prepaint_range.clone());
++                    window.reuse_prepaint(rendered_range.clone());
+                     cx.entities
+                         .extend_accessed(element_state.accessed_entities.iter().copied());
+                     let prepaint_end = window.prepaint_index();
++                    element_state.frame = window.frame_number;
+                     element_state.prepaint_range = prepaint_start..prepaint_end;
++                    element_state.reused_from = Some(rendered_range);
+
+                     return (None, element_state);
+                 }
+
+-                let refreshing = mem::replace(&mut window.refreshing, true);
++                let refreshing = window.refreshing;
++                window.refreshing |= !cx.nested_view_caching;
+                 let prepaint_start = window.prepaint_index();
+                 let (element, accessed_entities) = cx.detect_accessed_entities(|cx| {
+                     let mut element = render(window, cx);
+@@ -575,7 +604,9 @@ fn prepaint_view(
+                     Some(element),
+                     ViewElementState {
+                         accessed_entities,
++                        frame: window.frame_number,
+                         prepaint_range: prepaint_start..prepaint_end,
++                        reused_from: None,
+                         paint_range: PaintIndex::default()..PaintIndex::default(),
+                         cache_key: ViewElementCacheKey {
+                             bounds,
+@@ -629,7 +660,8 @@ fn paint_view(
+                     // actually painted, and output replayed under a different opacity is
+                     // redrawn on the next frame.
+                     if let Some(element) = element {
+-                        let refreshing = mem::replace(&mut window.refreshing, true);
++                        let refreshing = window.refreshing;
++                        window.refreshing |= !cx.nested_view_caching;
+                         let ((), accessed_entities) =
+                             cx.detect_accessed_entities(|cx| element.paint(window, cx));
+                         element_state.accessed_entities.extend(accessed_entities);
+diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
+index 1e993e6493892a51fa90956743cc259efdbeb32e..8cb4c3ed73a03956742c082853d806ca6dec54da 100644
+--- a/crates/gpui/src/window.rs
++++ b/crates/gpui/src/window.rs
+@@ -201,6 +201,15 @@ impl WindowInvalidator {
+         }
+     }
+
++    /// Schedules a redraw of the given view, without notifying its observers.
++    /// Ignored while a draw is in progress, like [`Window::refresh`].
++    pub fn redraw_view(&self, entity: EntityId) {
++        if self.not_drawing() {
++            self.inner.borrow_mut().dirty_views.insert(entity);
++            self.set_dirty(true);
++        }
++    }
++
+     pub fn is_dirty(&self) -> bool {
+         self.inner.borrow().dirty
+     }
+@@ -511,6 +520,7 @@ pub(crate) struct FocusRef {
+ impl FocusId {
+     /// Obtains whether the element associated with this handle is currently focused.
+     pub fn is_focused(&self, window: &Window) -> bool {
++        window.record_focus_dependency();
+         window.focus == Some(*self)
+     }
+
+@@ -802,10 +812,9 @@ impl HitboxId {
+         if window.captured_hitbox == Some(self) {
+             return true;
+         }
+-        if window.last_input_was_keyboard() {
+-            return false;
+-        }
+-        self.hit_test(window)
++        // The modality is only read for a hitbox under the pointer, so that only
++        // the views that own one are redrawn when the modality changes.
++        self.hit_test(window) && !window.last_input_was_keyboard()
+     }
+
+     /// Checks if the hitbox with this ID is currently hovered, regardless of the last
+@@ -1590,6 +1599,15 @@ pub struct Window {
+     long_press_timer: Option<Task<()>>,
+     long_press_capture: Option<EntityId>,
+     pub(crate) refreshing: bool,
++    /// Counts the frames drawn, so that state kept across frames can tell
++    /// which frame its indices refer to.
++    pub(crate) frame_number: u64,
++    /// Views that read the window's focus while they were drawn. They are
++    /// redrawn when focus moves, so the rest of the window can keep its cache.
++    focus_dependent_views: RefCell<FxHashSet<EntityId>>,
++    /// Views whose appearance depended on the input modality while they were
++    /// drawn: a hovered hitbox, or a focus-visible style.
++    input_modality_dependent_views: RefCell<FxHashSet<EntityId>>,
+     pub(crate) activation_observers: SingleSubscriberSet<AnyObserver>,
+     pub(crate) focus: Option<FocusId>,
+     focus_enabled: bool,
+@@ -2793,6 +2811,9 @@ impl Window {
+             long_press_timer: None,
+             long_press_capture: None,
+             refreshing: false,
++            frame_number: 0,
++            focus_dependent_views: RefCell::default(),
++            input_modality_dependent_views: RefCell::default(),
+             activation_observers: SingleSubscriberSet::new(),
+             focus: None,
+             focus_enabled: true,
+@@ -3035,6 +3056,48 @@ impl Window {
+         }
+     }
+
++    /// Schedules the given view to be redrawn on the next frame, leaving cached
++    /// views outside of its ancestors untouched. Unlike [`App::notify`], the
++    /// view's observers are not called.
++    pub(crate) fn redraw_view(&mut self, view_id: EntityId) {
++        self.invalidator.redraw_view(view_id);
++    }
++
++    fn record_focus_dependency(&self) {
++        if let Some(view_id) = self.rendered_entity_stack.last() {
++            self.focus_dependent_views.borrow_mut().insert(*view_id);
++        }
++    }
++
++    fn record_input_modality_dependency(&self) {
++        if let Some(view_id) = self.rendered_entity_stack.last() {
++            self.input_modality_dependent_views
++                .borrow_mut()
++                .insert(*view_id);
++        }
++    }
++
++    /// Schedules a frame that redraws the views that read the window's focus,
++    /// and dispatches the focus events.
++    fn focus_changed(&mut self) {
++        if self.invalidator.not_drawing() {
++            let views = mem::take(&mut *self.focus_dependent_views.borrow_mut());
++            for view_id in views {
++                self.invalidator.redraw_view(view_id);
++            }
++            self.invalidator.set_dirty(true);
++        }
++    }
++
++    fn input_modality_changed(&mut self) {
++        if self.invalidator.not_drawing() {
++            let views = mem::take(&mut *self.input_modality_dependent_views.borrow_mut());
++            for view_id in views {
++                self.invalidator.redraw_view(view_id);
++            }
++        }
++    }
++
+     /// Close this window.
+     pub fn remove_window(&mut self) {
+         self.removed = true;
+@@ -3042,6 +3105,7 @@ impl Window {
+
+     /// Obtain the currently focused [`FocusHandle`]. If no elements are focused, returns `None`.
+     pub fn focused(&self, cx: &App) -> Option<FocusHandle> {
++        self.record_focus_dependency();
+         self.focus
+             .and_then(|id| FocusHandle::for_id(id, &cx.focus_handles))
+     }
+@@ -3069,7 +3133,7 @@ impl Window {
+         self.focus_generation = self.focus_generation.wrapping_add(1);
+         self.clear_pending_keystrokes(cx);
+
+-        self.refresh();
++        self.focus_changed();
+     }
+
+     /// Remove focus from all elements within this context's window.
+@@ -3085,7 +3149,7 @@ impl Window {
+         }
+         self.focus = None;
+         self.sync_native_view_focus();
+-        self.refresh();
++        self.focus_changed();
+     }
+
+     /// Blur the window and don't allow anything in it to be focused again.
+@@ -4167,11 +4231,13 @@ impl Window {
+     /// Returns true if the last input event was keyboard-based (key press, tab navigation, etc.)
+     /// This is used for focus-visible styling to show focus indicators only for keyboard navigation.
+     pub fn last_input_was_keyboard(&self) -> bool {
++        self.record_input_modality_dependency();
+         self.last_input_modality == InputModality::Keyboard
+     }
+
+     /// Returns whether the last input event came from a touch screen.
+     pub fn last_input_was_touch(&self) -> bool {
++        self.record_input_modality_dependency();
+         self.last_input_modality == InputModality::Touch
+     }
+
+@@ -4199,6 +4265,7 @@ impl Window {
+             self.refresh();
+         }
+         self.invalidate_entities();
++        self.frame_number += 1;
+         cx.entities.clear_accessed();
+         debug_assert!(self.rendered_entity_stack.is_empty());
+         self.invalidator.set_dirty(false);
+@@ -4345,7 +4412,7 @@ impl Window {
+         // schedule another frame here to render the new focus state and dispatch the
+         // resulting focus events.
+         if self.focus != focus_before_listeners {
+-            self.refresh();
++            self.focus_changed();
+         }
+         self.needs_present.set(true);
+
+@@ -6617,7 +6684,7 @@ impl Window {
+             _ => self.last_input_modality,
+         };
+         if self.last_input_modality != old_modality {
+-            self.refresh();
++            self.input_modality_changed();
+         }
+
+         // Handlers may set this to false by calling `stop_propagation`.
+@@ -12268,6 +12335,199 @@ mod tests {
+             .collect::<SmallVec<[image::Frame; 1]>>();
+         Arc::new(RenderImage::new(frames))
+     }
++
++    struct RedrawScopeSidebar {
++        renders: usize,
++    }
++
++    impl Render for RedrawScopeSidebar {
++        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
++            self.renders += 1;
++            div().size_full().child("label")
++        }
++    }
++
++    struct RedrawScopePane {
++        renders: usize,
++        focus_handle: FocusHandle,
++        inner: crate::Entity<RedrawScopeSidebar>,
++    }
++
++    impl Render for RedrawScopePane {
++        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
++            self.renders += 1;
++            div()
++                .size_full()
++                .track_focus(&self.focus_handle)
++                .focus(|style| style.opacity(0.5))
++                .child(
++                    div()
++                        .id("button")
++                        .size(px(50.))
++                        .hover(|style| style.opacity(0.8))
++                        .active(|style| style.opacity(0.5))
++                        .on_click(|_, _, _| {}),
++                )
++                .child(
++                    self.inner
++                        .clone()
++                        .cached(crate::StyleRefinement::default().size(px(50.))),
++                )
++        }
++    }
++
++    struct RedrawScopeRoot {
++        sidebar: crate::Entity<RedrawScopeSidebar>,
++        pane: crate::Entity<RedrawScopePane>,
++    }
++
++    impl Render for RedrawScopeRoot {
++        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
++            div()
++                .flex()
++                .child(
++                    self.sidebar
++                        .clone()
++                        .cached(crate::StyleRefinement::default().size(px(100.))),
++                )
++                .child(
++                    self.pane
++                        .clone()
++                        .cached(crate::StyleRefinement::default().size(px(100.))),
++                )
++        }
++    }
++
++    /// The number of times the sidebar, the pane, and the view cached inside
++    /// the pane have rendered, after drawing every frame that was requested.
++    fn redraw_scope_renders(
++        root: &crate::Entity<RedrawScopeRoot>,
++        cx: &mut crate::VisualTestContext,
++    ) -> (usize, usize, usize) {
++        cx.update(|window, cx| {
++            for _ in 0..3 {
++                if window.invalidator.is_dirty() {
++                    window.draw(cx).clear(cx);
++                }
++            }
++            let root = root.read(cx);
++            let pane = root.pane.read(cx);
++            (
++                root.sidebar.read(cx).renders,
++                pane.renders,
++                pane.inner.read(cx).renders,
++            )
++        })
++    }
++
++    fn redraw_scope_window(
++        cx: &mut TestAppContext,
++    ) -> (
++        crate::Entity<RedrawScopeRoot>,
++        &mut crate::VisualTestContext,
++    ) {
++        cx.add_window_view(|_, cx| RedrawScopeRoot {
++            sidebar: cx.new(|_| RedrawScopeSidebar { renders: 0 }),
++            pane: cx.new(|cx| RedrawScopePane {
++                renders: 0,
++                focus_handle: cx.focus_handle(),
++                inner: cx.new(|_| RedrawScopeSidebar { renders: 0 }),
++            }),
++        })
++    }
++
++    #[gpui::test]
++    fn pressing_an_element_redraws_only_its_view(cx: &mut TestAppContext) {
++        let (root, cx) = redraw_scope_window(cx);
++        let button = point(px(120.), px(20.));
++        cx.simulate_mouse_move(button, None, crate::Modifiers::default());
++        let (sidebar, pane, _) = redraw_scope_renders(&root, cx);
++
++        cx.simulate_mouse_down(button, MouseButton::Left, crate::Modifiers::default());
++        let (sidebar_after_down, pane_after_down, _) = redraw_scope_renders(&root, cx);
++        assert_eq!(sidebar_after_down, sidebar);
++        assert!(pane_after_down > pane);
++
++        cx.simulate_mouse_up(button, MouseButton::Left, crate::Modifiers::default());
++        let (sidebar_after_up, pane_after_up, _) = redraw_scope_renders(&root, cx);
++        assert_eq!(sidebar_after_up, sidebar);
++        assert!(pane_after_up > pane_after_down);
++    }
++
++    #[gpui::test]
++    fn moving_focus_redraws_only_views_that_read_it(cx: &mut TestAppContext) {
++        let (root, cx) = redraw_scope_window(cx);
++        let (sidebar, pane, _) = redraw_scope_renders(&root, cx);
++
++        let focus_handle = root.read_with(cx, |root, cx| root.pane.read(cx).focus_handle.clone());
++        cx.update(|window, cx| window.focus(&focus_handle, cx));
++        let (sidebar_after_focus, pane_after_focus, _) = redraw_scope_renders(&root, cx);
++        assert_eq!(sidebar_after_focus, sidebar);
++        assert!(pane_after_focus > pane);
++
++        cx.update(|window, cx| window.blur(cx));
++        let (sidebar_after_blur, pane_after_blur, _) = redraw_scope_renders(&root, cx);
++        assert_eq!(sidebar_after_blur, sidebar);
++        assert!(pane_after_blur > pane_after_focus);
++    }
++
++    #[gpui::test]
++    fn switching_input_modality_redraws_only_hovered_views(cx: &mut TestAppContext) {
++        let (root, cx) = redraw_scope_window(cx);
++        let button = point(px(120.), px(20.));
++        cx.simulate_mouse_move(button, None, crate::Modifiers::default());
++        let (sidebar, pane, _) = redraw_scope_renders(&root, cx);
++
++        cx.simulate_keystrokes("a");
++        let (sidebar_after_key, pane_after_key, _) = redraw_scope_renders(&root, cx);
++        assert_eq!(sidebar_after_key, sidebar);
++        assert!(pane_after_key > pane);
++    }
++
++    #[gpui::test]
++    fn nested_view_caching_keeps_views_inside_a_redrawn_view(cx: &mut TestAppContext) {
++        let (root, cx) = redraw_scope_window(cx);
++        let pane = root.read_with(cx, |root, _| root.pane.clone());
++        let (_, pane_renders, inner) = redraw_scope_renders(&root, cx);
++
++        pane.update(cx, |_, cx| cx.notify());
++        let (_, pane_renders_by_default, inner_by_default) = redraw_scope_renders(&root, cx);
++        assert!(pane_renders_by_default > pane_renders);
++        assert!(inner_by_default > inner);
++
++        cx.update(|_, cx| cx.set_nested_view_caching(true));
++        pane.update(cx, |_, cx| cx.notify());
++        let (_, pane_renders_when_nested, inner_when_nested) = redraw_scope_renders(&root, cx);
++        assert!(pane_renders_when_nested > pane_renders_by_default);
++        assert_eq!(inner_when_nested, inner_by_default);
++
++        cx.update(|window, _| window.refresh());
++        let (_, _, inner_after_refresh) = redraw_scope_renders(&root, cx);
++        assert!(inner_after_refresh > inner_when_nested);
++    }
++
++    #[gpui::test]
++    fn nested_view_caching_redraws_a_view_whose_ancestor_was_reused(cx: &mut TestAppContext) {
++        let (root, cx) = redraw_scope_window(cx);
++        let (sidebar, pane) =
++            root.read_with(cx, |root, _| (root.sidebar.clone(), root.pane.clone()));
++        cx.update(|_, cx| cx.set_nested_view_caching(true));
++        let (_, _, inner) = redraw_scope_renders(&root, cx);
++
++        // A frame that reuses the pane whole moves the inner view's output,
++        // so the next redraw of the pane has to draw the inner view again.
++        sidebar.update(cx, |_, cx| cx.notify());
++        let (_, _, inner_after_sidebar) = redraw_scope_renders(&root, cx);
++        assert_eq!(inner_after_sidebar, inner);
++
++        pane.update(cx, |_, cx| cx.notify());
++        let (_, _, inner_after_pane) = redraw_scope_renders(&root, cx);
++        assert_eq!(inner_after_pane, inner + 1);
++
++        pane.update(cx, |_, cx| cx.notify());
++        let (_, _, inner_after_second_pane) = redraw_scope_renders(&root, cx);
++        assert_eq!(inner_after_second_pane, inner_after_pane);
++    }
+ }
+
+ #[cfg(all(test, any(feature = "inspector", debug_assertions)))]

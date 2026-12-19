@@ -19,6 +19,7 @@ use gpui_kit::{
 use gpui_icons::{LucideIcon, lucide};
 use serde::{Deserialize, Serialize};
 
+use crate::ui::avatar::Avatar;
 use crate::ui::empty::{
     Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle,
 };
@@ -374,8 +375,11 @@ pub fn install_theme(mut next: UiTheme, palette: Palette, cx: &mut App) {
 }
 
 /// Applies the "Reduce motion" preference to the installed theme, so every
-/// gpuicn transition snaps to its target; a no-op when nothing changes.
+/// gpuicn transition snaps to its target, and to GPUI, so animated images
+/// (a custom emoji's GIF) hold their first frame; a no-op when nothing
+/// changes.
 pub fn set_reduced_motion(reduced: bool, cx: &mut App) {
+    cx.set_reduce_motion(reduced);
     let theme = UiTheme::read(cx);
     if theme.motion.reduced != reduced {
         let mut next = theme.clone();
@@ -395,6 +399,11 @@ pub struct TypeStyle {
     /// Font weight.
     pub weight: FontWeight,
 }
+
+/// The flex shrink factor of secondary text in a header row, such as a
+/// channel's purpose beside its name: so much more than the default 1 that it
+/// shrinks away entirely before the title beside it starts to truncate.
+pub const YIELD_FIRST: f32 = 1000.;
 
 /// Channel names in headers and dialog titles. A clear step above
 /// everything else, so the page has one loudest line.
@@ -418,19 +427,19 @@ pub const GROUP_LABEL: TypeStyle = TypeStyle {
 };
 /// Post text and the composer, set for reading.
 pub const BODY: TypeStyle = TypeStyle {
-    size: 14.5,
+    size: 15.,
     line: 22.,
     weight: FontWeight::NORMAL,
 };
 /// Sidebar rows, buttons, menus and the title bar.
 pub const UI: TypeStyle = TypeStyle {
-    size: 13.5,
+    size: 14.,
     line: 20.,
     weight: FontWeight::NORMAL,
 };
 /// Unread rows, author names and labels. The only bold step; keep it rare.
 pub const UI_STRONG: TypeStyle = TypeStyle {
-    size: 13.5,
+    size: 14.,
     line: 20.,
     weight: FontWeight::SEMIBOLD,
 };
@@ -442,7 +451,7 @@ pub const META: TypeStyle = TypeStyle {
 };
 /// Sidebar category names, rendered uppercase.
 pub const LABEL: TypeStyle = TypeStyle {
-    size: 11.,
+    size: 12.,
     line: 16.,
     weight: FontWeight::MEDIUM,
 };
@@ -689,22 +698,115 @@ pub fn presence_name(name: &str, presence: crate::sidebar::Presence) -> SharedSt
     format!("{name}, {state}").into()
 }
 
-/// The presence an avatar shows (DESIGN.md §3, #135) as gpuicn's avatar
-/// status: a dot over the bottom-right corner, filled with Matty's presence
-/// colors for online, away and Do not disturb and a hollow ring for
-/// offline. The avatar adds the presence to its accessible name, as in
-/// "Ana Lopez, away". Pair it with `ring_color` set to the surface under
-/// the avatar, so the dot reads as cut out of it.
-pub fn avatar_status(
+/// `avatar`, `width` design px wide, with its person's presence over the
+/// bottom-right corner (DESIGN.md §3, #135): gpuicn's avatar status, filled
+/// with Matty's presence colors for online, away and Do not disturb and a
+/// hollow ring for offline, and on a filled one the check, clock or minus
+/// the official client draws, so it reads without its color. `surface` is
+/// the fill under the avatar, which the badge reads as cut out of. Without
+/// a `presence` ([`shown_presence`]) the avatar stays plain.
+pub fn with_presence(
+    avatar: Avatar,
+    width: f32,
+    presence: Option<crate::sidebar::Presence>,
+    surface: Rgba,
+    cx: &App,
+) -> gpui_kit::Div {
+    let palette = Palette::read(cx);
+    let status = presence.map(|presence| avatar_status(presence, &palette));
+    badged(avatar, width, presence.zip(status), surface, cx)
+}
+
+/// [`with_presence`] for an avatar on the sidebar, whose badges are solved
+/// against the sidebar's fill rather than the page's.
+pub fn with_sidebar_presence(
+    avatar: Avatar,
+    width: f32,
+    presence: Option<crate::sidebar::Presence>,
+    surface: Rgba,
+    cx: &App,
+) -> gpui_kit::Div {
+    let palette = Palette::read(cx);
+    let status = presence.map(|presence| sidebar_avatar_status(presence, &palette));
+    badged(avatar, width, presence.zip(status), surface, cx)
+}
+
+/// The presence to show for a person tagged `tag`: none for a bot, which is
+/// neither around nor away, as in the official client.
+pub fn shown_presence(
+    presence: crate::sidebar::Presence,
+    tag: Option<crate::profile::AuthorTag>,
+) -> Option<crate::sidebar::Presence> {
+    (tag != Some(crate::profile::AuthorTag::Bot)).then_some(presence)
+}
+
+/// A presence badge's width, ring included, and its ring's on an avatar
+/// `avatar` design px wide. The ring is gpuicn's for that width.
+fn badge_size(avatar: f32) -> (f32, f32) {
+    if avatar < 24. {
+        (11., 1.)
+    } else if avatar < 32. {
+        (12., 1.5)
+    } else if avatar < 40. {
+        (14., 2.)
+    } else {
+        (16., 2.)
+    }
+}
+
+fn badged(
+    avatar: Avatar,
+    width: f32,
+    status: Option<(crate::sidebar::Presence, crate::ui::avatar::AvatarStatus)>,
+    surface: Rgba,
+    cx: &App,
+) -> gpui_kit::Div {
+    use crate::sidebar::Presence;
+    let frame = div().relative().flex_shrink_0();
+    let Some((presence, status)) = status else {
+        return frame.child(avatar);
+    };
+    let theme = UiTheme::read(cx);
+    let (outer, ring) = badge_size(width);
+    let outer = scaled(theme, outer);
+    let mark = match presence {
+        Presence::Online => Some(LucideIcon::CircleCheck),
+        Presence::Away => Some(LucideIcon::Clock),
+        Presence::Dnd => Some(LucideIcon::CircleMinus),
+        Presence::Offline | Presence::OutOfOffice => None,
+    };
+    frame
+        .child(avatar.status(status).status_size(outer).ring_color(surface))
+        .children(mark.map(|mark| {
+            // The icon's own circle is 18 of its 24 units wide inside the
+            // line. Sized so that is the dot, the circle falls on the ring,
+            // in its color, and leaves only the mark.
+            let dot = outer - px(ring * 2.);
+            div()
+                .absolute()
+                .right(px(-1.))
+                .bottom(px(-1.))
+                .size(outer)
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    lucide(mark)
+                        .flex_shrink_0()
+                        .size(dot * (24. / 18.))
+                        .text_color(surface),
+                )
+        }))
+}
+
+fn avatar_status(
     presence: crate::sidebar::Presence,
     palette: &Palette,
 ) -> crate::ui::avatar::AvatarStatus {
     presence_status(presence, palette.online, palette.away, palette.dnd)
 }
 
-/// [`avatar_status`] for an avatar on the sidebar, whose dots are solved
-/// against the sidebar's fill rather than the page's.
-pub fn sidebar_avatar_status(
+fn sidebar_avatar_status(
     presence: crate::sidebar::Presence,
     palette: &Palette,
 ) -> crate::ui::avatar::AvatarStatus {
@@ -835,6 +937,15 @@ mod tests {
         assert_eq!(scaled(&t, metrics::HEADER_HEIGHT), px(46.));
         t.spacing.unit = px(5.);
         assert_eq!(scaled(&t, metrics::HEADER_HEIGHT), px(57.5));
+    }
+
+    #[test]
+    fn a_bot_shows_no_presence() {
+        use crate::{profile::AuthorTag, sidebar::Presence};
+        let shown = |tag| shown_presence(Presence::Offline, tag);
+        assert_eq!(shown(Some(AuthorTag::Bot)), None);
+        assert_eq!(shown(Some(AuthorTag::Guest)), Some(Presence::Offline));
+        assert_eq!(shown(None), Some(Presence::Offline));
     }
 
     #[test]

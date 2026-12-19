@@ -29,11 +29,13 @@ pub mod crash;
 pub mod custom_status;
 pub mod decoded_images;
 pub mod deeplink;
+mod dialog_layer;
 pub mod directory;
 pub mod dnd;
 pub mod dnd_allow;
 pub mod draft_link;
 pub mod drafts;
+pub mod edit_undo;
 pub mod embeds;
 pub mod emoji;
 pub mod emoji_manager;
@@ -57,9 +59,13 @@ pub mod issue_link;
 pub mod link_check;
 pub mod links;
 pub mod live;
+#[cfg(test)]
+mod lockfile;
 pub mod logging;
 pub mod login;
 pub mod login_item;
+#[cfg(target_os = "macos")]
+mod macos_close;
 mod main_window;
 pub mod mattermost_theme;
 pub mod meetings;
@@ -73,6 +79,7 @@ pub mod online_watch;
 pub mod palette;
 pub mod paused_summary;
 pub mod perf;
+mod pointer_menu;
 pub mod popout;
 mod post_row;
 pub mod preview;
@@ -401,6 +408,52 @@ fn close_hides(cx: &App) -> bool {
     cfg!(target_os = "macos") || cx.has_global::<CloseHides>()
 }
 
+struct ClosingFullscreen;
+impl gpui_kit::Global for ClosingFullscreen {}
+
+/// AppKit can ignore a hide while the window owns a full-screen Space.
+/// Keep repeated close requests from toggling the window back into it.
+fn exit_fullscreen_for_close(window: &Window, cx: &mut App) {
+    cx.set_global(ClosingFullscreen);
+    let (done, exited) = async_channel::bounded(1);
+    #[cfg(target_os = "macos")]
+    let observer = if cx.has_global::<CloseHides>() {
+        None
+    } else {
+        macos_close::observe_exit(window, done.clone())
+    };
+    window.toggle_fullscreen();
+    // The test platform completes the transition synchronously.
+    if !window.is_fullscreen() {
+        let _ = done.try_send(());
+    }
+
+    // Release the observer and allow another attempt if AppKit cancels.
+    let timeout = cx
+        .background_executor()
+        .timer(std::time::Duration::from_secs(5));
+    let watchdog = cx.spawn(async move |_| {
+        timeout.await;
+        done.close();
+    });
+    let handle = window.window_handle();
+    cx.spawn(async move |cx| {
+        let _ = exited.recv().await;
+        drop(watchdog);
+        #[cfg(target_os = "macos")]
+        drop(observer);
+        cx.update(|cx| {
+            cx.remove_global::<ClosingFullscreen>();
+            let _ = handle.update(cx, |_, window, cx| {
+                if !window.is_fullscreen() {
+                    hide_for_close(cx);
+                }
+            });
+        });
+    })
+    .detach();
+}
+
 /// Hides the app in place of closing the main window, once the close
 /// event is over: AppKit sends deactivation events while it hides, and
 /// they must not arrive while the app is borrowed.
@@ -463,8 +516,12 @@ fn follow_links(links: async_channel::Receiver<String>, cx: &mut App) {
 pub mod test_support {
     use gpui_kit::{AnyView, App, AppContext as _, Window};
 
+    pub(crate) struct TestWindow;
+    impl gpui_kit::Global for TestWindow {}
+
     /// Themes, fonts, settings (in memory) and key bindings.
     pub fn init(cx: &mut App) {
+        cx.set_global(TestWindow);
         crate::ui::theme::init(cx);
         crate::style::install(
             crate::style::Preset::default(),
@@ -503,6 +560,7 @@ pub mod test_support {
             up: true,
             tray: None,
             badge: matty_notify::Badge::Clear,
+            detail: String::new(),
         });
         let sent_to_tray = std::rc::Rc::new(std::cell::Cell::new(0));
         let count = sent_to_tray.clone();
@@ -519,6 +577,12 @@ pub mod test_support {
             .is_ok_and(|main| main.read(cx).is_unread_for_tests(id, cx))
     }
 
+    /// Whether the main window's channel view counts itself shown: on
+    /// screen, uncovered and focused, as for marking it read (#2006).
+    pub fn channel_in_view(view: &AnyView, cx: &App) -> bool {
+        main(view).read(cx).channel_in_view_for_tests(cx)
+    }
+
     /// Split view's second channel and the bodies of its posts (#222).
     pub fn split(view: &AnyView, cx: &App) -> Option<(String, Vec<String>)> {
         let main = view
@@ -532,6 +596,16 @@ pub mod test_support {
         view.clone()
             .downcast::<crate::main_window::MainWindow>()
             .unwrap_or_else(|_| panic!("not the main window"))
+    }
+
+    /// Sync says the shown server's session expired.
+    pub fn expire_session(view: &AnyView, window: &mut Window, cx: &mut App) {
+        main(view).update(cx, |main, cx| main.expire_session_for_tests(window, cx));
+    }
+
+    /// The sign-in card up, if any: whether it adds a server, and its error.
+    pub fn login_card(view: &AnyView, cx: &App) -> Option<(bool, Option<String>)> {
+        main(view).read(cx).login_card_for_tests(cx)
     }
 
     /// Sync's teams became `teams` (by id, from the preview's), the first
@@ -552,6 +626,20 @@ pub mod test_support {
     /// Whether the right pane's reply box shows its preview (#906).
     pub fn reply_previewed(view: &AnyView, cx: &App) -> bool {
         main(view).read(cx).reply_previewed_for_tests(cx)
+    }
+
+    /// The channels the sidebar marks with a draft, and its Drafts count.
+    pub fn sidebar_drafts(view: &AnyView, cx: &App) -> (Vec<String>, usize) {
+        let main = main(view).read(cx);
+        let model = main.sidebar_model_for_tests(cx);
+        let mut drafted: Vec<String> = model.drafted.iter().map(|id| id.to_string()).collect();
+        drafted.sort();
+        (drafted, model.drafts)
+    }
+
+    /// Whether the messaging help is open.
+    pub fn messaging_help_open(view: &AnyView, cx: &App) -> bool {
+        main(view).read(cx).messaging_help_open_for_tests(cx)
     }
 
     /// Whether split view's second pane shows and has focus.
@@ -626,6 +714,8 @@ struct Shown {
     tray: Option<std::rc::Rc<tray::Tray>>,
     /// The badge the icon shows, for an icon that comes up later.
     badge: matty_notify::Badge,
+    /// The tooltip's lines on what makes up the badge.
+    detail: String,
 }
 
 #[cfg(any(target_os = "linux", target_os = "windows"))]
@@ -637,7 +727,7 @@ impl gpui_kit::Global for Shown {}
     not(any(target_os = "linux", target_os = "windows")),
     allow(unused_variables)
 )]
-pub(crate) fn badge_tray(badge: matty_notify::Badge, cx: &mut App) {
+pub(crate) fn badge_tray(badge: matty_notify::Badge, detail: String, cx: &mut App) {
     #[cfg(any(target_os = "linux", target_os = "windows"))]
     {
         // The icon may come up after the first badge.
@@ -646,15 +736,17 @@ pub(crate) fn badge_tray(badge: matty_notify::Badge, cx: &mut App) {
                 up: false,
                 tray: None,
                 badge,
+                detail,
             });
             return;
         }
         let shown = cx.global_mut::<Shown>();
         shown.badge = badge;
+        shown.detail.clone_from(&detail);
         let Some(tray) = shown.tray.clone() else {
             return;
         };
-        cx.spawn(async move |_| tray.set_badge(badge).await)
+        cx.spawn(async move |_| tray.set_badge(badge, detail).await)
             .detach();
     }
 }
@@ -681,7 +773,14 @@ impl gpui_kit::Global for TrayClose {}
 /// keep running. The window owns sync and notifications (#929, #932).
 pub(crate) fn keep_running_on_close(window: &mut Window, cx: &mut App) -> bool {
     if close_hides(cx) {
-        hide_for_close(cx);
+        if cx.has_global::<ClosingFullscreen>() {
+            return true;
+        }
+        if window.is_fullscreen() {
+            exit_fullscreen_for_close(window, cx);
+        } else {
+            hide_for_close(cx);
+        }
         return true;
     }
     if !tray_up(cx) {
@@ -721,9 +820,12 @@ fn follow_close_to_tray(settings: &Entity<SettingsStore>, cx: &mut App) {
 
     let apply = move |wanted: bool, cx: &mut App| {
         if !wanted {
-            let badge = cx.try_global::<Shown>().map(|shown| shown.badge);
-            // Settings can be open in a separate window. Don't leave the
-            // main window hidden when Settings removes its tray icon.
+            let (badge, detail) = cx
+                .try_global::<Shown>()
+                .map(|shown| (shown.badge, shown.detail.clone()))
+                .unwrap_or_default();
+            // Don't leave the main window hidden when its tray icon goes:
+            // nothing would bring it back.
             #[cfg(target_os = "windows")]
             if let Some(handle) = cx.try_global::<MainHandle>().map(|main| main.window) {
                 let _ = handle.update(cx, |_, window, _| tray_window::show_if_hidden(window));
@@ -731,7 +833,8 @@ fn follow_close_to_tray(settings: &Entity<SettingsStore>, cx: &mut App) {
             cx.set_global(Shown {
                 up: false,
                 tray: None,
-                badge: badge.unwrap_or(matty_notify::Badge::Clear),
+                badge,
+                detail,
             });
             cx.set_quit_mode(gpui_kit::QuitMode::Default);
             return;
@@ -748,15 +851,17 @@ fn follow_close_to_tray(settings: &Entity<SettingsStore>, cx: &mut App) {
                 match shown {
                     Ok(tray) => {
                         let tray = std::rc::Rc::new(tray);
-                        let badge = cx
+                        let (badge, detail) = cx
                             .try_global::<Shown>()
-                            .map_or(matty_notify::Badge::Clear, |shown| shown.badge);
+                            .map(|shown| (shown.badge, shown.detail.clone()))
+                            .unwrap_or_default();
                         cx.set_global(Shown {
                             up: true,
                             tray: Some(tray.clone()),
                             badge,
+                            detail: detail.clone(),
                         });
-                        cx.spawn(async move |_| tray.set_badge(badge).await)
+                        cx.spawn(async move |_| tray.set_badge(badge, detail).await)
                             .detach();
                         cx.set_quit_mode(gpui_kit::QuitMode::Explicit);
                     }
@@ -908,11 +1013,15 @@ fn track_main_window(main: &Entity<main_window::MainWindow>, window: &Window, cx
 }
 
 /// View → Toggle dark mode: the opposite of what's on screen, which
-/// stops following the OS. The account's Mattermost theme is light or
-/// dark by itself, so it stays as it is.
+/// stops following the OS. A Mattermost theme, the account's or a pasted
+/// one, is light or dark by itself, so it stays as it is, unless the
+/// server shown has a style of its own on screen instead.
 pub(crate) fn toggle_dark_mode(cx: &mut App) {
     let store = SettingsStore::global(cx);
-    if store.read(cx).get().theme_source == ThemeSource::Mattermost {
+    let settings = store.read(cx).get();
+    if settings.theme_source == ThemeSource::Mattermost
+        || style::share::pasted_theme_shown(settings)
+    {
         return;
     }
     let choice = match UiTheme::read(cx).mode {
@@ -956,9 +1065,11 @@ pub(crate) fn apply_theme(window: &Window, cx: &mut App) {
     // dark as chosen, whatever every other server shows.
     if let Some(preset) = settings.server_style() {
         style::install_style(&preset.style(), mode, cx);
-    } else if settings.theme_source == ThemeSource::Mattermost
-        && let Some(imported) = mattermost_theme::shown(&settings, cx)
-    {
+    } else if let Some(imported) = match settings.theme_source {
+        ThemeSource::Mattermost => mattermost_theme::shown(&settings, cx),
+        // A pasted Mattermost theme shows exactly as the account's would.
+        _ => style::share::pasted_theme(&settings),
+    } {
         let (theme, palette) = imported.ui();
         style::install_theme(theme, palette, cx);
     } else {

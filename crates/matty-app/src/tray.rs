@@ -82,13 +82,31 @@ pub fn badged_icon(badge: Badge) -> Vec<u8> {
     icon
 }
 
-/// The icon's tooltip for `badge`, as the desktop app's says it.
+/// The icon's tooltip for `badge`, as the desktop app's says it. Its
+/// lines on what makes up the count go under it, as the tooltip's text on
+/// Linux and on more lines on Windows.
 pub fn tool_tip(badge: Badge) -> String {
     match badge {
         Badge::Clear => crate::t!("tray-tooltip").to_string(),
         Badge::Unread => crate::t!("tray-tooltip-unread").to_string(),
         Badge::Mentions(count) => crate::t!("tray-tooltip-mentions", count = count).to_string(),
     }
+}
+
+/// The notification area's tooltip: the title, then the detail lines that
+/// fit in its 127 characters, whole.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn windows_tip(title: &str, detail: &str) -> String {
+    const MAX: usize = 127;
+    let mut tip = title.to_owned();
+    for line in detail.lines() {
+        if tip.chars().count() + 1 + line.chars().count() > MAX {
+            break;
+        }
+        tip.push('\n');
+        tip.push_str(line);
+    }
+    tip
 }
 
 /// The icon as StatusNotifierItem wants it: ARGB32, each pixel in network
@@ -108,9 +126,10 @@ pub struct Tray {
 }
 
 impl Tray {
-    /// Shows `badge` on the icon and in its tooltip.
-    pub async fn set_badge(&self, badge: Badge) {
-        if let Err(error) = self.platform.set_badge(badge).await {
+    /// Shows `badge` on the icon and in its tooltip, with `detail` saying
+    /// what makes up its count.
+    pub async fn set_badge(&self, badge: Badge, detail: String) {
+        if let Err(error) = self.platform.set_badge(badge, detail).await {
             tracing::info!(%error, "could not badge the tray icon");
         }
     }
@@ -147,13 +166,17 @@ mod platform {
     }
 
     impl Handle {
-        pub async fn set_badge(&self, badge: Badge) -> zbus::Result<()> {
+        pub async fn set_badge(&self, badge: Badge, detail: String) -> zbus::Result<()> {
             let item = self
                 .connection
                 .object_server()
                 .interface::<_, Item>(ITEM_PATH)
                 .await?;
-            item.get_mut().await.badge = badge;
+            {
+                let mut item = item.get_mut().await;
+                item.badge = badge;
+                item.detail = detail;
+            }
             let emitter = item.signal_emitter();
             Item::new_icon(emitter).await?;
             Item::new_tool_tip(emitter).await
@@ -168,6 +191,7 @@ mod platform {
                     Item {
                         events: events.clone(),
                         badge: Badge::Clear,
+                        detail: String::new(),
                     },
                 )
             })
@@ -201,6 +225,7 @@ mod platform {
     struct Item {
         events: Sender<TrayEvent>,
         badge: Badge,
+        detail: String,
     }
 
     #[zbus::interface(name = "org.kde.StatusNotifierItem")]
@@ -243,12 +268,13 @@ mod platform {
 
         #[zbus(property)]
         fn tool_tip(&self) -> (String, Vec<Pixmap>, String, String) {
-            (
-                String::new(),
-                Vec::new(),
-                tool_tip(self.badge),
-                String::new(),
-            )
+            // Some panels read the text as markup.
+            let detail = self
+                .detail
+                .replace('&', "&amp;")
+                .replace('<', "&lt;")
+                .replace('>', "&gt;");
+            (String::new(), Vec::new(), tool_tip(self.badge), detail)
         }
 
         #[zbus(signal)]
@@ -433,14 +459,14 @@ mod platform {
     }
 
     impl Handle {
-        pub async fn set_badge(&self, badge: Badge) -> Result<(), String> {
+        pub async fn set_badge(&self, badge: Badge, detail: String) -> Result<(), String> {
             let icon = Icon::from_rgba(badged_icon(badge), ICON_SIZE, ICON_SIZE)
                 .map_err(|error| error.to_string())?;
             self.icon
                 .set_icon(Some(icon))
                 .map_err(|error| error.to_string())?;
             self.icon
-                .set_tooltip(Some(tool_tip(badge)))
+                .set_tooltip(Some(super::windows_tip(&tool_tip(badge), &detail)))
                 .map_err(|error| error.to_string())
         }
     }
@@ -526,6 +552,16 @@ mod tests {
             pixel(&mentions, 0, ICON_SIZE - 1),
             pixel(ICON_RGBA, 0, ICON_SIZE - 1)
         );
+    }
+
+    #[test]
+    fn the_windows_tooltip_keeps_the_lines_that_fit() {
+        let long = "x".repeat(100);
+        assert_eq!(
+            windows_tip("Matty: 2 mentions", &format!("1 mention in a\n{long}\nb")),
+            "Matty: 2 mentions\n1 mention in a"
+        );
+        assert_eq!(windows_tip("Matty", ""), "Matty");
     }
 
     #[cfg(target_os = "linux")]

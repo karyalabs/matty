@@ -37,7 +37,7 @@ const KINDS = {
 const args = process.argv.slice(2);
 const flag = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : null);
 // A local copy of the releases API answer, for building without network:
-// gh api 'repos/karyalabs/matty/releases?per_page=10' > releases.json
+// gh api --paginate 'repos/karyalabs/matty/releases?per_page=100' | jq -s 'add' > releases.json
 const localReleases = flag("--releases");
 const localAssets = flag("--assets");
 
@@ -66,9 +66,17 @@ async function latestRelease() {
 async function fetchReleases() {
   const headers = { Accept: "application/vnd.github+json", "User-Agent": "matty-site-build" };
   if (process.env.GITHUB_TOKEN) headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
-  const res = await fetch(`https://api.github.com/repos/${REPO}/releases?per_page=10`, { headers });
-  if (!res.ok) throw new Error(`GitHub releases: ${res.status} ${await res.text()}`);
-  return res.json();
+  // A long run of prereleases can push stable off the first page.
+  const releases = [];
+  const perPage = 30;
+  for (let page = 1; ; page++) {
+    const url = `https://api.github.com/repos/${REPO}/releases?per_page=${perPage}&page=${page}`;
+    const res = await fetch(url, { headers });
+    if (!res.ok) throw new Error(`GitHub releases: ${res.status} ${await res.text()}`);
+    const batch = await res.json();
+    releases.push(...batch);
+    if (batch.length < perPage || batch.some((r) => !r.draft && !r.prerelease)) return releases;
+  }
 }
 
 async function image(name) {
@@ -92,16 +100,23 @@ await writeFile(join(dist, "release.json"), JSON.stringify(release, null, 2) + "
 
 const lockup = (await readFile(join(here, "public/karya-lockup.svg"), "utf8"))
   .replace(/^<svg /, '<svg role="img" aria-hidden="true" ');
+function releaseStatus({ version, prerelease }) {
+  if (!prerelease) return "Ready for daily use, on every platform.";
+  const stage = version.split("-")[1]?.split(".")[0];
+  if (stage === "rc") return "This is a release candidate for final testing.";
+  if (stage === "alpha") return "This is an early alpha build for testing.";
+  if (stage === "beta") return "This is a beta build for testing.";
+  return "This is a prerelease build for testing.";
+}
+
 const values = {
   VERSION: release.version,
   TAG: release.tag,
   DATE: date(release.published),
   BUILD: release.version + "-" + Date.now().toString(36),
   KARYA_LOCKUP: lockup.trim(),
-  STATUS: release.prerelease
-    ? "Matty is in beta: it is ready for daily use, and it improves every week."
-    : "Ready for daily use, on every platform.",
-  CADENCE: release.prerelease ? "A new beta ships about once a week." : "Betas come first for those who want them.",
+  STATUS: releaseStatus(release),
+  CADENCE: "Choose stable or beta updates in Settings.",
   BREW: release.prerelease
     ? "Homebrew cask <code>karyalabs/matty/matty</code> arrives with the first stable release."
     : "Or with Homebrew: <code>brew install --cask karyalabs/matty/matty</code>",

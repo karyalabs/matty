@@ -56,6 +56,7 @@ prefs-theme-system = System
 prefs-theme-light = Light
 prefs-theme-dark = Dark
 prefs-theme-from-mattermost = Your Mattermost theme decides this itself.
+prefs-theme-from-pasted = This Mattermost theme decides this itself.
 prefs-theme-detail = System follows your computer's setting.
 prefs-light-dark = Light or dark
 prefs-colors-graphite = Graphite
@@ -167,6 +168,7 @@ prefs-style-from-mattermost = { $name } comes from your Mattermost account
 prefs-style-mattermost = Your Mattermost theme
 prefs-style-preset = Built in
 prefs-style-saved = Saved by you
+prefs-style-saved-mattermost = Mattermost theme
 prefs-style-unsaved = Not saved yet
 prefs-style-card-selected = { $name }, selected
 prefs-style-options = { $name } options
@@ -199,6 +201,11 @@ prefs-display-compact-hint = One line per message, with the time in the margin.
 prefs-clock = Clock
 prefs-clock-12 = 12-hour
 prefs-clock-24 = 24-hour
+prefs-date-style = Dates
+prefs-date-style-detail = How days and dates are written. On this computer.
+prefs-date-style-month = Dec 16, 2026
+prefs-date-style-day = 16 Dec 2026
+prefs-date-style-iso = 2026-12-16
 prefs-week-start = Week starts on
 prefs-week-start-detail = For calendars and "This week" in search. Kept on this computer.
 prefs-week-start-system = As my region
@@ -219,7 +226,7 @@ prefs-names-username-hint = Usernames only.
 prefs-names-locked = Your server sets how names show.
 prefs-motion = Motion
 prefs-reduce-motion = Reduce motion
-prefs-reduce-motion-detail = Panes and banners change without sliding.
+prefs-reduce-motion-detail = Panes and banners change without sliding, and animated emoji hold still.
 
 ## Messages
 
@@ -311,10 +318,12 @@ prefs-threads = Threads
 prefs-reading = Reading
 prefs-read-at-bottom = Mark read only at the newest message
 prefs-read-at-bottom-detail = A channel with more new messages than fit on screen stays unread until you scroll down to the newest one. On this computer only.
+prefs-next-unread = Show Next unread at the end of a channel
+prefs-next-unread-detail = Under the newest message, a link to the next channel with something new. Off, the Next unread channel shortcut still goes there. On this computer only.
 prefs-writing = Writing
 prefs-privacy = Privacy
 prefs-format-bar = Formatting bar
-prefs-format-bar-detail = Strikethrough, link, heading, quote and list buttons above the message box.
+prefs-format-bar-detail = Bold, italic, link, list and other buttons under the message box. Aa beside Send shows or hides it too.
 prefs-check-spelling = Check spelling
 prefs-check-spelling-detail = Underlines misspelled words as you write. Right-click one for suggestions.
 prefs-dictionary = Words I added
@@ -341,6 +350,9 @@ prefs-test-notification-failed = Couldn't send a test notification: { $error }
 prefs-notifications-offline = Notification settings show once Matty is connected to your server.
 prefs-status = Status
 prefs-dnd = Do not disturb
+prefs-dnd-reply-group = While on Do not disturb
+prefs-dnd-reply = Answer direct messages for me
+prefs-dnd-reply-detail = The first direct message from each person gets one reply saying you'll answer later. Only while Matty is running.
 prefs-desktop = Desktop notifications
 # In the browser, when it has not allowed Matty's notifications.
 prefs-browser-off = Browser notifications are off
@@ -461,6 +473,26 @@ tray-tooltip-mentions = { $count ->
 prefs-unread-badge = Show a dot for unread messages
 prefs-unread-badge-dock = Show a dot on the Dock icon for unread messages
 prefs-unread-badge-detail = Off, the icon only shows how many times you were mentioned.
+prefs-badge-muted-wide = Count @channel, @all and @here in muted channels
+prefs-badge-muted-wide-detail = Mentions of you by name count even in muted channels; these only when this is on.
+# The tray icon's tooltip, under its title: what the mention count is made of.
+badge-source-channel-team = { $count ->
+    [one] 1 mention in { $channel } ({ $team })
+   *[other] { $count } mentions in { $channel } ({ $team })
+}
+badge-source-channel = { $count ->
+    [one] 1 mention in { $channel }
+   *[other] { $count } mentions in { $channel }
+}
+badge-source-threads = { $count ->
+    [one] 1 mention in threads
+   *[other] { $count } mentions in threads
+}
+badge-source-place = { $count ->
+    [one] { $place }: 1 mention
+   *[other] { $place }: { $count } mentions
+}
+badge-source-more = and { $count } more
 prefs-sound = Sound
 prefs-sound-detail = Play a sound with each notification.
 prefs-sound-usual = Usual sound
@@ -471,6 +503,8 @@ prefs-vip-sound = People you get every message from
 prefs-vip-sound-detail = For the people whose profile says "Notify me about all their messages".
 prefs-notification-sound = Notification sound
 prefs-notification-sound-detail = Choosing one plays it.
+prefs-mattermost-sounds = Mattermost's own sounds
+prefs-mattermost-sounds-detail = Bing and the others sound just as in the Mattermost apps, where your notifications can play them; elsewhere, or off, they play your computer's own sounds. On this computer only.
 prefs-mentions = Mentions
 prefs-first-name = My first name
 prefs-first-name-detail = Your first name counts as a mention.
@@ -561,6 +595,8 @@ prefs-transfer-not-settings = That file isn't a Matty settings file.
 prefs-reminders = Waiting for a reply
 prefs-reminders-default = Remind me with W
 prefs-reminders-default-detail = When the W key on your own message reminds you if no one replies
+prefs-remind-questions = Questions remind me
+prefs-remind-questions-detail = A message you send that ends in a question mark gets a reply reminder, at the time Remind me with W uses
 prefs-mention-reminder = Unanswered mentions
 prefs-mention-reminder-detail = One more notification for channel mentions you haven't marked handled or replied to in their thread
 prefs-direct-reminder = Direct messages too

@@ -154,7 +154,7 @@ impl EventEmitter<AccountEvent> for AccountView {}
 
 impl AccountView {
     pub fn new(account: Account, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let menu = cx.new(|cx| MenuState::new([], cx));
+        let menu = cx.new(|cx| MenuState::new([], cx).compact().consume_dismissing_press());
         let status_input =
             cx.new(|cx| InputState::new(window, cx).placeholder(t!("status-placeholder")));
         let status_picker =
@@ -491,12 +491,12 @@ impl AccountView {
         if account.presence == Presence::OutOfOffice {
             let view = view.clone();
             items.push(
-                MenuItem::new("account.auto-reply-off", t!("account-auto-reply-off")).on_click(
-                    move |_, _, cx| {
+                MenuItem::new("account.auto-reply-off", t!("account-auto-reply-off"))
+                    .icon(LucideIcon::MessageSquareOff)
+                    .on_click(move |_, _, cx| {
                         view.update(cx, |_, cx| cx.emit(AccountEvent::TurnOffAutoReply))
                             .ok();
-                    },
-                ),
+                    }),
             );
             items.push(MenuItem::separator());
         }
@@ -533,6 +533,7 @@ impl AccountView {
                         None => t!("account-set-status-item"),
                     },
                 )
+                .icon(LucideIcon::FaceSlightlySmiling)
                 .on_click(move |_, window, cx| {
                     status_view
                         .update(cx, |this, cx| this.open_status(window, cx))
@@ -543,56 +544,60 @@ impl AccountView {
         }
         let profile_view = view.clone();
         items.push(
-            MenuItem::new("account.profile", t!("account-edit-profile")).on_click(
-                move |_, _, cx| {
+            MenuItem::new("account.profile", t!("account-edit-profile"))
+                .icon(LucideIcon::User)
+                .on_click(move |_, _, cx| {
                     profile_view
                         .update(cx, |_, cx| cx.emit(AccountEvent::EditProfile))
                         .ok();
-                },
-            ),
+                }),
         );
         let security_view = view.clone();
         items.push(
-            MenuItem::new("account.security", t!("account-security")).on_click(move |_, _, cx| {
-                security_view
-                    .update(cx, |_, cx| cx.emit(AccountEvent::Security))
-                    .ok();
-            }),
+            MenuItem::new("account.security", t!("account-security"))
+                .icon(LucideIcon::Lock)
+                .on_click(move |_, _, cx| {
+                    security_view
+                        .update(cx, |_, cx| cx.emit(AccountEvent::Security))
+                        .ok();
+                }),
         );
         let emoji_view = view.clone();
         items.push(
-            MenuItem::new("account.emoji", t!("account-custom-emoji")).on_click(move |_, _, cx| {
-                emoji_view
-                    .update(cx, |_, cx| cx.emit(AccountEvent::CustomEmoji))
-                    .ok();
-            }),
+            MenuItem::new("account.emoji", t!("account-custom-emoji"))
+                .icon(LucideIcon::FaceSlightlySmilingPlus)
+                .on_click(move |_, _, cx| {
+                    emoji_view
+                        .update(cx, |_, cx| cx.emit(AccountEvent::CustomEmoji))
+                        .ok();
+                }),
         );
         if crate::user_groups::UserGroups::available(cx) {
             let groups_view = view.clone();
             items.push(
-                MenuItem::new("account.user-groups", t!("account-user-groups")).on_click(
-                    move |_, _, cx| {
+                MenuItem::new("account.user-groups", t!("account-user-groups"))
+                    .icon(LucideIcon::Users)
+                    .on_click(move |_, _, cx| {
                         groups_view
                             .update(cx, |_, cx| cx.emit(AccountEvent::UserGroups))
                             .ok();
-                    },
-                ),
+                    }),
             );
         }
         items.push(
-            MenuItem::new("account.preferences", t!("account-preferences")).on_click(
-                |_, window, cx| {
+            MenuItem::new("account.preferences", t!("account-preferences"))
+                .icon(LucideIcon::Settings)
+                .on_click(|_, window, cx| {
                     window.dispatch_action(Box::new(OpenSettings), cx);
-                },
-            ),
+                }),
         );
         items.push(MenuItem::separator());
         items.push(
-            MenuItem::new("account.add-server", t!("account-add-server")).on_click(
-                |_, window, cx| {
+            MenuItem::new("account.add-server", t!("account-add-server"))
+                .icon(LucideIcon::ServerPlus)
+                .on_click(|_, window, cx| {
                     window.dispatch_action(Box::new(AddServer), cx);
-                },
-            ),
+                }),
         );
         // Help left the sidebar footer for this menu
         // (docs/specs/sidebar-places-and-switching.md §5).
@@ -600,6 +605,7 @@ impl AccountView {
         let sign_out = self.sign_out.clone();
         items.push(
             MenuItem::new("account.sign-out", t!("account-sign-out-item"))
+                .icon(LucideIcon::LogOut)
                 .on_click(move |_, window, cx| sign_out.open(window, cx)),
         );
         // A menu item's click runs while the menu itself is being updated,
@@ -696,13 +702,6 @@ impl AccountView {
     /// presence word.
     fn trigger(&self, cx: &App) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
-        let palette = Palette::read(cx);
-        let dot = match self.account.presence {
-            Presence::Online => palette.sidebar_online,
-            Presence::Away => palette.sidebar_away,
-            Presence::Dnd => palette.sidebar_dnd,
-            Presence::Offline | Presence::OutOfOffice => theme.colors.sidebar_muted_foreground(),
-        };
         let initial: String = self.account.display_name.chars().take(1).collect();
         let status = self
             .account
@@ -717,10 +716,8 @@ impl AccountView {
             }
             (None, None) => presence_label(self.account.presence),
         };
-        let avatar = div()
-            .relative()
-            .flex_shrink_0()
-            .child(crate::avatars::with_picture(
+        let avatar = style::with_sidebar_presence(
+            crate::avatars::with_picture(
                 Avatar::new("account.avatar")
                     .size(AvatarSize::Sm)
                     .w(scaled(&theme, 26.))
@@ -728,18 +725,12 @@ impl AccountView {
                     .fallback(initial),
                 &self.account.user_id,
                 cx,
-            ))
-            .child(
-                div()
-                    .absolute()
-                    .bottom(px(-1.))
-                    .right(px(-1.))
-                    .size(scaled(&theme, 10.))
-                    .rounded_full()
-                    .bg(dot)
-                    .border_2()
-                    .border_color(theme.colors.sidebar),
-            );
+            ),
+            26.,
+            Some(self.account.presence),
+            theme.colors.sidebar,
+            cx,
+        );
         div()
             .flex()
             .items_center()
@@ -1277,34 +1268,39 @@ impl gpui_kit::Global for ServerHelp {}
 /// as the official client's Help menu offers them.
 fn help_item(cx: &App) -> MenuItem {
     let shortcuts = |id: &'static str, label: SharedString| {
-        MenuItem::new(id, label).on_click(|_, window, cx| {
-            window.dispatch_action(Box::new(crate::actions::ShowShortcuts), cx);
-        })
+        MenuItem::new(id, label)
+            .icon(LucideIcon::Keyboard)
+            .on_click(|_, window, cx| {
+                window.dispatch_action(Box::new(crate::actions::ShowShortcuts), cx);
+            })
     };
     let links = cx
         .try_global::<ServerHelp>()
         .map(|help| help.0.clone())
         .unwrap_or_default();
-    let about = cx.try_global::<crate::about::ServerAbout>();
     let any_link = links.any();
     let mut items = vec![
-        MenuItem::new("account.help.messaging", t!("help-label")).on_click(|_, window, cx| {
-            window.dispatch_action(Box::new(crate::messaging_help::ShowMessagingHelp), cx);
-        }),
+        MenuItem::new("account.help.messaging", t!("help-label"))
+            .icon(LucideIcon::BookOpen)
+            .on_click(|_, window, cx| {
+                window.dispatch_action(Box::new(crate::messaging_help::ShowMessagingHelp), cx);
+            }),
         shortcuts("account.help.shortcuts", t!("account-help-shortcuts")),
-        MenuItem::new("account.help.welcome", t!("account-help-welcome")).on_click(
-            |_, window, cx| {
+        MenuItem::new("account.help.welcome", t!("account-help-welcome"))
+            .icon(LucideIcon::Sparkles)
+            .on_click(|_, window, cx| {
                 window.dispatch_action(Box::new(crate::welcome::ShowWelcome), cx);
-            },
-        ),
-        MenuItem::new("account.help.guide", t!("account-help-guide")).on_click(|_, _, cx| {
-            cx.open_url(crate::welcome::GUIDE_URL);
-        }),
-        MenuItem::new("account.help.report-matty", t!("account-help-report-matty")).on_click(
-            |_, window, cx| {
+            }),
+        MenuItem::new("account.help.guide", t!("account-help-guide"))
+            .icon(LucideIcon::ExternalLink)
+            .on_click(|_, _, cx| {
+                cx.open_url(crate::welcome::GUIDE_URL);
+            }),
+        MenuItem::new("account.help.report-matty", t!("account-help-report-matty"))
+            .icon(LucideIcon::Bug)
+            .on_click(|_, window, cx| {
                 window.dispatch_action(Box::new(crate::menu::ReportProblem), cx);
-            },
-        ),
+            }),
     ];
     if any_link {
         items.push(MenuItem::separator());
@@ -1328,20 +1324,21 @@ fn help_item(cx: &App) -> MenuItem {
         ),
     ] {
         if let Some(link) = link {
-            items.push(MenuItem::new(id, label).on_click(move |_, _, cx| cx.open_url(&link)));
+            items.push(
+                MenuItem::new(id, label)
+                    .icon(LucideIcon::ExternalLink)
+                    .on_click(move |_, _, cx| cx.open_url(&link)),
+            );
         }
     }
-    if let Some(about) = about {
-        items.push(MenuItem::separator());
-        items.push(
-            MenuItem::new(
-                "account.help.about",
-                t!("account-help-about", site = about.site.to_string()),
-            )
-            .on_click(|_, window, cx| {
-                window.dispatch_action(Box::new(crate::about::ShowAbout), cx);
-            }),
-        );
-    }
+    // About Matty covers this build and every server, so it needs no
+    // server to have answered first.
+    items.push(MenuItem::separator());
+    items.push(
+        MenuItem::new("account.help.about", t!("about-menu")).on_click(|_, window, cx| {
+            window.dispatch_action(Box::new(crate::about::ShowAbout), cx);
+        }),
+    );
     MenuItem::submenu("account.help", t!("account-help-menu"), items)
+        .icon(LucideIcon::CircleQuestionMark)
 }

@@ -153,7 +153,7 @@ pub fn composer_button(
             .aria_label(t!("burn-button-title"))
             .child(
                 lucide(LucideIcon::Flame)
-                    .size(scaled(theme, metrics::ICON))
+                    .size(scaled(theme, metrics::ICON_SMALL))
                     .text_color(if on {
                         theme.colors.destructive
                     } else {

@@ -1,0 +1,105 @@
+--- a/crates/gpui_platform_linux/src/linux/wayland/client.rs
++++ b/crates/gpui_platform_linux/src/linux/wayland/client.rs
+@@ -1490,6 +1490,7 @@
+             return;
+         };
+         if state.mouse_focused_window.is_some() || state.keyboard_focused_window.is_some() {
++            let mime_types = Clipboard::mime_types(&item);
+             state.clipboard.set(item);
+             let Some(serial) = state.serial_tracker.selection_serial() else {
+                 log::warn!(
+@@ -1499,8 +1500,8 @@
+             };
+             let data_source = data_device_manager
+                 .create_data_source(&state.globals.qh, DataSourceKind::Clipboard);
+-            for mime_type in TEXT_MIME_TYPES {
+-                data_source.offer(mime_type.to_string());
++            for mime_type in mime_types {
++                data_source.offer(mime_type);
+             }
+             data_source.offer(state.clipboard.self_mime());
+             data_device.set_selection(Some(&data_source), serial.as_raw());
+--- a/crates/gpui_platform_linux/src/linux/wayland/clipboard.rs
++++ b/crates/gpui_platform_linux/src/linux/wayland/clipboard.rs
+@@ -174,8 +174,35 @@
+         self.self_mime.clone()
+     }
+ 
+-    pub fn send(&self, _mime_type: String, fd: OwnedFd) {
+-        if let Some(text) = self.contents.as_ref().and_then(|contents| contents.text()) {
++    /// The mime types to offer for `item`: its image's, then text.
++    pub fn mime_types(item: &ClipboardItem) -> Vec<String> {
++        let image = item.entries().iter().find_map(|entry| match entry {
++            ClipboardEntry::Image(image) => Some(image.format.mime_type().to_string()),
++            _ => None,
++        });
++        let text = item.text().is_some();
++        image
++            .into_iter()
++            .chain(
++                TEXT_MIME_TYPES
++                    .iter()
++                    .filter(|_| text)
++                    .map(|mime| mime.to_string()),
++            )
++            .collect()
++    }
++
++    pub fn send(&self, mime_type: String, fd: OwnedFd) {
++        let Some(contents) = self.contents.as_ref() else {
++            return;
++        };
++        let image = contents.entries().iter().find_map(|entry| match entry {
++            ClipboardEntry::Image(image) if image.format.mime_type() == mime_type => Some(image),
++            _ => None,
++        });
++        if let Some(image) = image {
++            self.send_bytes(fd, image.bytes.clone());
++        } else if let Some(text) = contents.text() {
+             self.send_bytes(fd, text.as_bytes().to_owned());
+         }
+     }
+--- a/crates/gpui_platform_linux/src/linux/x11/client.rs
++++ b/crates/gpui_platform_linux/src/linux/x11/client.rs
+@@ -1848,15 +1848,24 @@
+ 
+     pub(crate) fn write_to_clipboard(&self, item: gpui::ClipboardItem) {
+         let mut state = self.0.borrow_mut();
+-        state
+-            .clipboard
+-            .set_text(
++        let image = item.entries().iter().find_map(|entry| match entry {
++            gpui::ClipboardEntry::Image(image) => Some(image.clone()),
++            _ => None,
++        });
++        match image {
++            Some(image) => state.clipboard.set_image(
++                image,
++                clipboard::ClipboardKind::Clipboard,
++                clipboard::WaitConfig::None,
++            ),
++            None => state.clipboard.set_text(
+                 std::borrow::Cow::Owned(item.text().unwrap_or_default()),
+                 clipboard::ClipboardKind::Clipboard,
+                 clipboard::WaitConfig::None,
+-            )
+-            .context("X11: Failed to write to clipboard (clipboard)")
+-            .log_with_level(log::Level::Debug);
++            ),
++        }
++        .context("X11: Failed to write to clipboard (clipboard)")
++        .log_with_level(log::Level::Debug);
+         state.clipboard_item.replace(item);
+     }
+ 
+--- a/crates/gpui_platform_linux/src/linux/x11/clipboard.rs
++++ b/crates/gpui_platform_linux/src/linux/x11/clipboard.rs
+@@ -1019,7 +1019,7 @@
+         let format = self.image_format_atom(image.format);
+         let data = vec![ClipboardData {
+             bytes: image.bytes,
+-            format: self.inner.atoms.PNG__MIME,
++            format,
+         }];
+         self.inner.write(data, selection, wait)
+     }

@@ -17,7 +17,7 @@ use crate::ui::{
     dialog::{DialogHandle, dialog_description, dialog_popup, dialog_title},
     input::{Input, InputEvent, InputState},
     input_group::{InputGroup, InputGroupAddon, InputGroupAddonAlignment, InputGroupButton},
-    menu::{Menu, MenuItem, MenuState},
+    menu::{MenuItem, MenuState},
     theme::UiTheme,
 };
 
@@ -105,6 +105,8 @@ pub struct DraftsView {
     /// Its part in the window's chrome (`crate::chrome`).
     chrome: crate::chrome::PaneChrome,
     model: DraftsModel,
+    /// Precomputed single-line plain-text previews kept 1:1 with `model.drafts`.
+    previews: Vec<SharedString>,
     /// The Scheduled tab's list, where the server allows scheduling
     /// (#220).
     scheduled: Option<gpui_kit::Entity<crate::scheduled::ScheduledView>>,
@@ -187,9 +189,15 @@ impl EventEmitter<DraftsEvent> for DraftsView {}
 
 impl DraftsView {
     pub fn new(model: DraftsModel) -> Self {
+        let previews = model
+            .drafts
+            .iter()
+            .map(|draft| preview_text(&draft.body))
+            .collect();
         Self {
             chrome: Default::default(),
             model,
+            previews,
             scheduled: None,
             scheduled_tab: false,
             confirm: DialogHandle::new(false),
@@ -254,12 +262,26 @@ impl DraftsView {
     }
 
     pub fn set_model(&mut self, model: DraftsModel, cx: &mut Context<Self>) {
+        self.previews = model
+            .drafts
+            .iter()
+            .map(|draft| preview_text(&draft.body))
+            .collect();
         self.model = model;
         cx.notify();
     }
 
     fn remove(&mut self, draft: &Draft, cx: &mut Context<Self>) {
-        self.model.drafts.retain(|d| d != draft);
+        let mut idx = 0;
+        self.model.drafts.retain(|d| {
+            let keep = d != draft;
+            if !keep && idx < self.previews.len() {
+                self.previews.remove(idx);
+            } else {
+                idx += 1;
+            }
+            keep
+        });
         cx.notify();
     }
 
@@ -280,7 +302,6 @@ impl DraftsView {
                     |this: &mut Self, _, event: &crate::scheduled::ScheduleDialogEvent, cx| {
                         let crate::scheduled::ScheduleDialogEvent::Confirm { at, .. } = event;
                         if let Some(draft) = this.scheduling.take() {
-                            this.remove(&draft, cx);
                             cx.emit(DraftsEvent::Schedule { draft, at: *at });
                         }
                     },
@@ -300,7 +321,6 @@ impl DraftsView {
         };
         match confirm {
             Confirm::Send(draft) => {
-                self.remove(&draft, cx);
                 cx.emit(DraftsEvent::Send(draft));
             }
             Confirm::Delete(draft) => {
@@ -308,15 +328,17 @@ impl DraftsView {
                 cx.emit(DraftsEvent::Delete(draft));
             }
             Confirm::DeleteAll => {
+                self.previews.clear();
                 for draft in std::mem::take(&mut self.model.drafts) {
                     cx.emit(DraftsEvent::Delete(draft));
                 }
                 cx.notify();
             }
             Confirm::DeleteOld => {
-                let (old, kept) = std::mem::take(&mut self.model.drafts)
+                let (old, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.model.drafts)
                     .into_iter()
                     .partition(|draft| draft.stale);
+                self.previews = kept.iter().map(|draft| preview_text(&draft.body)).collect();
                 self.model.drafts = kept;
                 for draft in old {
                     cx.emit(DraftsEvent::Delete(draft));
@@ -411,40 +433,50 @@ impl DraftsView {
         if let Some(draft) = draft {
             let open = draft.clone();
             let send = draft.clone();
-            items.push(MenuItem::new("draft.open", t!("drafts-resume")).on_click(
-                cx.listener(move |_, _, _, cx| cx.emit(DraftsEvent::Open(open.clone()))),
-            ));
             items.push(
-                MenuItem::new("draft.send", t!("drafts-send")).on_click(cx.listener(
-                    move |this, _, window, cx| this.ask(Confirm::Send(send.clone()), window, cx),
-                )),
+                MenuItem::new("draft.open", t!("drafts-resume"))
+                    .icon(LucideIcon::Pencil)
+                    .on_click(
+                        cx.listener(move |_, _, _, cx| cx.emit(DraftsEvent::Open(open.clone()))),
+                    ),
+            );
+            items.push(
+                MenuItem::new("draft.send", t!("drafts-send"))
+                    .icon(LucideIcon::Send)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.ask(Confirm::Send(send.clone()), window, cx)
+                    })),
             );
             let body = draft.body.clone();
             items.push(
-                MenuItem::new("draft.copy", t!("drafts-copy")).on_click(cx.listener(
-                    move |_, _, _, cx| {
+                MenuItem::new("draft.copy", t!("drafts-copy"))
+                    .icon(LucideIcon::Copy)
+                    .on_click(cx.listener(move |_, _, _, cx| {
                         cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
                             body.to_string(),
                         ));
                         cx.emit(DraftsEvent::Copied);
-                    },
-                )),
+                    })),
             );
             if draft.aside.is_none() {
                 if draft.thread_root.is_none() {
                     let moving = draft.clone();
-                    items.push(MenuItem::new("draft.move", t!("drafts-move")).on_click(
-                        cx.listener(move |_, _, _, cx| cx.emit(DraftsEvent::Move(moving.clone()))),
-                    ));
+                    items.push(
+                        MenuItem::new("draft.move", t!("drafts-move"))
+                            .icon(LucideIcon::MoveRight)
+                            .on_click(cx.listener(move |_, _, _, cx| {
+                                cx.emit(DraftsEvent::Move(moving.clone()))
+                            })),
+                    );
                 }
                 if crate::priority::Features::read(cx).scheduled {
                     let schedule = draft.clone();
                     items.push(
-                        MenuItem::new("draft.schedule", t!("drafts-schedule")).on_click(
-                            cx.listener(move |this, _, window, cx| {
+                        MenuItem::new("draft.schedule", t!("drafts-schedule"))
+                            .icon(LucideIcon::CalendarClock)
+                            .on_click(cx.listener(move |this, _, window, cx| {
                                 this.pick_time(schedule.clone(), window, cx)
-                            }),
-                        ),
+                            })),
                     );
                 }
             }
@@ -452,6 +484,7 @@ impl DraftsView {
             items.push(MenuItem::separator());
             items.push(
                 MenuItem::new("draft.delete", t!("drafts-delete"))
+                    .icon(LucideIcon::Trash2)
                     .destructive()
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.ask(Confirm::Delete(delete.clone()), window, cx)
@@ -481,6 +514,7 @@ impl DraftsView {
                 if stale > 0 {
                     items.push(
                         MenuItem::new("drafts.delete-old", t!("drafts-delete-old", count = stale))
+                            .icon(LucideIcon::Trash2)
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.ask(Confirm::DeleteOld, window, cx)
                             })),
@@ -488,6 +522,7 @@ impl DraftsView {
                 }
                 items.push(
                     MenuItem::new("drafts.delete-all", t!("drafts-delete-all"))
+                        .icon(LucideIcon::Trash2)
                         .destructive()
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.ask(Confirm::DeleteAll, window, cx)
@@ -496,10 +531,12 @@ impl DraftsView {
             }
         }
         if let Some(menu) = &self.actions {
-            menu.update(cx, |menu, cx| {
-                menu.set_items(items, cx);
-                menu.open_at(Some(event.position()), window, cx);
-            });
+            // One menu per draft, and the header's for all of them.
+            let target = draft.map_or_else(
+                || "drafts".to_string(),
+                |draft| format!("{}.{:?}", draft.channel_id, draft.thread_root),
+            );
+            crate::pointer_menu::open_at(menu, target, items, event.position(), window, cx);
         }
     }
 
@@ -529,6 +566,7 @@ impl DraftsView {
                         .size(scaled(theme, metrics::ICON))
                         .text_color(theme.colors.muted_foreground),
                 )
+                .opens_menu()
                 .on_click(cx.listener(move |this, event, window, cx| {
                     this.open_actions(draft.as_ref(), event, window, cx)
                 })),
@@ -650,11 +688,16 @@ impl DraftsView {
 
     fn row(&self, index: usize, draft: &Draft, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let open = draft.clone();
+        let preview = self
+            .previews
+            .get(index)
+            .map(SharedString::as_ref)
+            .unwrap_or("");
         MessageRow {
             destination: &draft.channel_name,
             direct: draft.direct,
             thread: draft.thread_root.is_some(),
-            body: &draft.body,
+            preview,
             when: match draft.aside {
                 Some(_) => t!("drafts-set-aside-when", when = draft.updated.to_string()),
                 None => draft.updated.clone(),
@@ -681,12 +724,23 @@ impl DraftsView {
     }
 }
 
+/// Single-line plain-text preview for draft and scheduled message rows.
+pub(crate) fn preview_text(body: &str) -> SharedString {
+    let plain = crate::channel::plain_text(body);
+    let preview = if plain.trim().is_empty() {
+        body
+    } else {
+        &plain
+    };
+    preview.trim().replace(['\n', '\r'], " ").into()
+}
+
 /// Both tabs use the same reading order and a separate menu hit target.
 pub(crate) struct MessageRow<'a> {
     pub destination: &'a SharedString,
     pub direct: bool,
     pub thread: bool,
-    pub body: &'a str,
+    pub preview: &'a str,
     pub when: SharedString,
     pub failed: bool,
     pub details: String,
@@ -714,13 +768,7 @@ impl MessageRow<'_> {
         } else {
             LucideIcon::Hash
         };
-        let plain = crate::channel::plain_text(self.body);
-        let preview = if plain.trim().is_empty() {
-            self.body
-        } else {
-            &plain
-        };
-        let preview = preview.trim().replace(['\n', '\r'], " ");
+        let preview = self.preview.to_owned();
         let label = [
             action.as_ref(),
             destination.as_ref(),
@@ -831,7 +879,9 @@ impl Render for DraftsView {
         let theme = UiTheme::read(cx).clone();
         let actions = self
             .actions
-            .get_or_insert_with(|| cx.new(|cx| MenuState::new([], cx)))
+            .get_or_insert_with(|| {
+                cx.new(|cx| MenuState::new([], cx).compact().consume_dismissing_press())
+            })
             .clone();
         let scheduled = self.scheduled_tab(cx).filter(|_| self.scheduled_tab);
         if self.model.drafts.is_empty() {
@@ -843,11 +893,7 @@ impl Render for DraftsView {
             .flex()
             .flex_col()
             .bg(theme.colors.background)
-            .child(
-                Menu::new(&actions, t!("drafts-menu"))
-                    .context_area(div())
-                    .disabled(true),
-            )
+            .child(crate::pointer_menu::host(&actions, t!("drafts-menu")))
             .child(self.confirm_dialog(window, cx))
             .children(self.schedule.as_ref().map(|(dialog, _)| dialog.clone()))
             .child({

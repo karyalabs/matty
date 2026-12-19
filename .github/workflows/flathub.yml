@@ -1,0 +1,49 @@
+name: Prepare Flathub candidate
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    if: github.event_name == 'workflow_dispatch' || !github.event.release.prerelease
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: flatpak/flatpak-builder-tools
+          ref: 9d86d336a39b9af38b86f114b6ce5820fe260f91
+          path: target/flatpak-builder-tools
+          persist-credentials: false
+      - name: Install generator and validation dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y appstream desktop-file-utils flatpak-builder
+          python3 -m pip install tomlkit==0.13.3 aiohttp==3.13.5 PyYAML==6.0.3
+      - name: Generate locked sources and source manifest
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          PUBLISHED_AT: ${{ github.event.release.published_at }}
+        run: |
+          mkdir -p target/flathub
+          python3 target/flatpak-builder-tools/cargo/flatpak-cargo-generator.py Cargo.lock -o target/flathub/cargo-sources.json
+          python3 packaging/linux/flathub/prepare.py
+      - name: Check install metadata and expand the manifest
+        run: |
+          desktop-file-validate packaging/linux/dev.arya.matty.desktop
+          appstreamcli validate --no-net --explain target/flathub/dev.arya.matty.metainfo.xml
+          flatpak-builder --show-manifest target/flathub/dev.arya.matty.yml > /dev/null
+      - uses: actions/upload-artifact@v4
+        with:
+          name: flathub-candidate-${{ github.sha }}
+          path: target/flathub/
+          if-no-files-found: error

@@ -43,6 +43,7 @@ keymap-numbered-list = Numbered list
 keymap-emoji-picker = Emoji picker
 keymap-formatting-bar = Formatting bar
 keymap-edit-last-message = Edit last message
+keymap-undo-edit = Undo edit
 keymap-reply-to-last-message = Reply to last message
 keymap-previous-sent-message = Previous sent message
 keymap-next-sent-message = Next sent message
@@ -71,6 +72,7 @@ keymap-open-in-split-view = Open in split view
 keymap-focus-other-pane = Focus other pane
 keymap-swap-panes = Swap panes
 keymap-close-pane = Close pane
+keymap-quit-matty = Quit Matty
 
 # Keys on a selected message, listed in the shortcuts sheet.
 message-key-reply-in-thread = Reply in thread

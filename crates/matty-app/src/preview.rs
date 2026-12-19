@@ -23,6 +23,21 @@ fn value() -> Option<String> {
         .or_else(|| std::env::var("MATTY_PREVIEW").ok())
 }
 
+/// The group message. `MATTY_PREVIEW=long-names` names it after everyone in
+/// it, as Mattermost names a group nobody renamed, so headers have a name too
+/// long for them to show whole.
+fn group_row() -> ChannelRow {
+    if value().as_deref() == Some("long-names") {
+        ChannelRow::new(
+            "priya-sam",
+            "Priya Nair, Sam Okafor, Lena Fischer, Jonas Weber, Mei Tanaka, Omar Haddad, Ines Moreau",
+            ChannelKind::Group { members: 8 },
+        )
+    } else {
+        ChannelRow::new("priya-sam", "Priya, Sam", ChannelKind::Group { members: 3 })
+    }
+}
+
 /// Simulated arrivals and perpetual typing belong to the activity demo.
 pub(crate) fn show_activity() -> bool {
     value().as_deref() == Some("activity")
@@ -62,6 +77,12 @@ pub fn saved_replies() -> Vec<matty_api::models::Preference> {
     ]
 }
 
+/// `MATTY_PREVIEW=expires`: how long after launch the shown server's
+/// session expires.
+pub fn expires_after() -> Option<std::time::Duration> {
+    (value().as_deref() == Some("expires")).then(|| std::time::Duration::from_secs(30))
+}
+
 /// Whether the preview fixtures are on for this process.
 pub fn enabled() -> bool {
     value().is_some_and(|value| !value.is_empty() && value != "0")
@@ -87,10 +108,10 @@ pub fn composer_priority() -> crate::priority::Choice {
     }
 }
 
-/// The scheduled messages under `MATTY_PREVIEW=priority`: one in #general
+/// The scheduled messages under `MATTY_PREVIEW=priority` or `offline`: one in #general
 /// tomorrow, and a reply in Jonas's design doc thread on Monday morning.
 pub fn scheduled() -> std::sync::Arc<[matty_api::models::ScheduledPost]> {
-    if !priority() {
+    if !priority() && value().as_deref() != Some("offline") {
         return std::sync::Arc::from([]);
     }
     let now = crate::clock::now();
@@ -385,7 +406,7 @@ pub fn sidebar() -> SidebarModel {
                         .status(preview_status("headphones", "Focusing"))
                         .unread()
                         .mentions(1),
-                    ChannelRow::new("priya-sam", "Priya, Sam", ChannelKind::Group { members: 3 }),
+                    group_row(),
                     // `MATTY_PREVIEW=ooo`: an automatic reply is on.
                     dm(
                         "jonas",
@@ -527,10 +548,79 @@ pub fn downloads() -> crate::attachments::Downloads {
     Downloads([("f-notes".into(), state)].into_iter().collect())
 }
 
+/// Lena's notes in `gpui`: one message taller than Show more's limit.
+const LONG_POST: &str = "Notes from trying every example on the three desktops, so nobody has to repeat it:
+
+**Getting started**
+
+1. Clone the examples and run `cargo run --example hello` first; it checks the toolchain.
+2. The first build takes a while because it compiles the renderer; later ones are quick.
+3. On Linux, install the system libraries from the README before building.
+4. On Windows, use the Developer PowerShell so the linker is on the path.
+5. On macOS, install the Metal toolchain from Xcode once.
+
+**What worked everywhere**
+
+6. Buttons, inputs and checkboxes look and behave the same on all three.
+7. Keyboard focus moves in the order you would expect with Tab and Shift+Tab.
+8. Text selection, copy and paste work in every text field.
+9. Scrolling a long list stays smooth with a few thousand rows.
+10. Window resizing reflows the layout without flicker.
+11. Dark mode follows the system setting and switches live.
+12. Fonts fall back sensibly when a glyph is missing.
+
+**What needed a workaround**
+
+13. The tray example needs a desktop with a status area on Linux.
+14. Drag and drop between windows only works within one app for now.
+15. The file picker opens behind the window on one older Linux desktop.
+16. High contrast mode on Windows ignores two of the custom colors.
+17. The menu bar example shows its menu in the window on Linux and Windows.
+
+**Performance notes**
+
+18. Startup is under half a second on all three test machines.
+19. Memory stays flat while scrolling the long list back and forth.
+20. The animation example holds a steady frame rate on battery.
+21. Software rendering works but is noticeably slower; use it only for tests.
+
+**Things to try next**
+
+22. A settings window with a sidebar and search.
+23. A chat transcript with images, reactions and threads.
+24. A table with sorting, resizing and sticky headers.
+25. A command palette that filters as you type.
+26. Notifications that respect the system's do-not-disturb setting.
+
+**Open questions**
+
+27. Should the examples share one theme file, or keep their own?
+28. Do we want screenshots in the README, or a short video instead?
+29. Who owns keeping the examples building when the framework updates?
+30. Should we add an accessibility check to each example's tests?
+
+That's everything I found. I'll keep this updated as the examples change, so reply here if something behaves differently for you.";
+
+/// `MATTY_PREVIEW_THREADS=<n>`: how many followed threads Threads lists.
+pub fn long_threads() -> Option<usize> {
+    std::env::var("MATTY_PREVIEW_THREADS").ok()?.parse().ok()
+}
+
 /// `MATTY_PREVIEW_POSTS=<n>` fills `general` with `n` posts, the fixtures
 /// over and over, for scrolling a long channel (`scripts/perf-run`, #174).
 pub fn long_posts() -> Option<usize> {
     std::env::var("MATTY_PREVIEW_POSTS").ok()?.parse().ok()
+}
+
+/// `MATTY_PREVIEW_SEND_MS=<n>`: a message sent in the channel stays on its
+/// way for `n` milliseconds, then the server's copy takes its place under
+/// its own id, as sync's does, so a send's states show without a server.
+pub fn send_confirms_after() -> Option<std::time::Duration> {
+    if !enabled() {
+        return None;
+    }
+    let ms = std::env::var("MATTY_PREVIEW_SEND_MS").ok()?.parse().ok()?;
+    Some(std::time::Duration::from_millis(ms))
 }
 
 /// `posts` repeated to `count`, each copy with its own ids.
@@ -550,7 +640,8 @@ fn repeat(posts: &[Post], count: usize) -> Vec<Post> {
 }
 
 /// An interactive message's buttons and menu, one of each state (#211):
-/// Approve waits for the server, Reject is turned off, Re-run is ready,
+/// Approve waits only in `MATTY_PREVIEW=activity` so the default demo
+/// can idle without animating a spinner. Reject is turned off, Re-run is ready,
 /// Promote has the integration's colour, and the region menu starts on its
 /// default.
 fn preview_actions() -> Vec<crate::interactive::ActionCard> {
@@ -566,7 +657,7 @@ fn preview_actions() -> Vec<crate::interactive::ActionCard> {
     };
     vec![
         ActionCard {
-            pending: true,
+            pending: show_activity(),
             ..button("approve", "Deploy", "primary")
         },
         ActionCard {
@@ -1017,6 +1108,7 @@ pub fn channel(id: &str) -> Option<ChannelModel> {
         body: body.into(),
         reactions: vec![],
         mentions_me: false,
+        channel_mentions: Default::default(),
         own_mentions: crate::links::OwnMentions {
             username: "arya".into(),
             channel_wide: true,
@@ -1024,6 +1116,7 @@ pub fn channel(id: &str) -> Option<ChannelModel> {
             marks: std::sync::Arc::from([]),
         },
         edited: false,
+        edited_since_read: false,
         continues: false,
         mine: false,
         saved: false,
@@ -1086,7 +1179,8 @@ pub fn channel(id: &str) -> Option<ChannelModel> {
                 "Sam Okafor",
                 "09:14",
                 "Yesterday",
-                "Thanks! Notes are in ~release-2026-11, and the checklist is pinned there. :shipit:",
+                "Thanks! Notes are in ~release-2026-11, and the checklist is pinned there. \
+                 Only took ~12 years. :shipit:",
             )
         },
         Post {
@@ -1180,6 +1274,7 @@ pub fn channel(id: &str) -> Option<ChannelModel> {
         },
         Post {
             edited: true,
+            edited_since_read: false,
             pinned: true,
             ..post(
                 "p4",
@@ -1321,6 +1416,17 @@ pub fn channel(id: &str) -> Option<ChannelModel> {
                 height: 0,
                 missing: false,
             },
+            // A name too long for its card, which shows it whole on hover.
+            PostFile {
+                id: "f-checklist".into(),
+                name: "Sidebar review checklist for the design guild, with open questions.pdf"
+                    .into(),
+                size: 184_320,
+                preview: None,
+                width: 0,
+                height: 0,
+                missing: false,
+            },
         ],
         ..post(
             "p8b",
@@ -1398,6 +1504,18 @@ pub fn channel(id: &str) -> Option<ChannelModel> {
             )
         });
     }
+    if id == "design" {
+        posts.push(Post {
+            mentions_me: true,
+            ..post(
+                "p4m",
+                "Lena Fischer",
+                "09:48",
+                "Today",
+                "@arya the icon set is in; can you check the dark variants before I close #72?",
+            )
+        });
+    }
     // Keep the retry journey available without starting every demo in error.
     if id == "general" && value().as_deref() == Some("failures") {
         posts.push(Post {
@@ -1430,14 +1548,18 @@ pub fn channel(id: &str) -> Option<ChannelModel> {
     let (posts, loading, first_unread) = match id {
         "town-square" => (activity(&row), false, None),
         "gpui" if value().as_deref() == Some("loading") => (vec![], true, None),
+        // A post long enough to collapse behind Show more.
         "gpui" => (
-            vec![post(
-                "gpui-intro",
-                "Sam Okafor",
-                "09:00",
-                "Today",
-                "The new GPUI examples are ready to try.",
-            )],
+            vec![
+                post(
+                    "gpui-intro",
+                    "Sam Okafor",
+                    "09:00",
+                    "Today",
+                    "The new GPUI examples are ready to try.",
+                ),
+                post("gpui-notes", "Lena Fischer", "09:20", "Today", LONG_POST),
+            ],
             false,
             None,
         ),
@@ -1868,20 +1990,24 @@ pub fn saved() -> Vec<ListedPost> {
 
 /// Posts that mention the user, newest first.
 pub fn mentions() -> Vec<ListedPost> {
-    let mut lena = listed("design", "p4");
-    if let Some(item) = lena.as_mut() {
-        item.post.id = "p4m".into();
-        item.post.time = hm("09:48");
-        item.post.day = "Today".into();
-        item.post.edited = false;
-        item.post.pinned = false;
-        item.post.mentions_me = true;
-        item.post.body =
-            "@arya the icon set is in; can you check the dark variants before I close #72?".into();
-    }
-    [lena, listed("general", "p6")]
+    // Jump needs the channel's actual post. The date filter compares
+    // timestamps with local midnight, even in the demo.
+    let now = crate::clock::now();
+    [listed("design", "p4m"), listed("general", "p6")]
         .into_iter()
         .flatten()
+        .map(|mut item| {
+            let minutes = item.post.time;
+            let at = now
+                .date()
+                .at((minutes / 60) as i8, (minutes % 60) as i8, 0, 0);
+            item.post.created_ms = at
+                .to_zoned(now.time_zone().clone())
+                .unwrap_or_else(|_| now.clone())
+                .timestamp()
+                .as_millisecond();
+            item
+        })
         .collect()
 }
 
@@ -1926,8 +2052,10 @@ pub fn incoming(channel_id: &str) -> Vec<Post> {
         body: body.into(),
         reactions: vec![],
         mentions_me: false,
+        channel_mentions: Default::default(),
         own_mentions: Default::default(),
         edited: false,
+        edited_since_read: false,
         continues: false,
         mine: false,
         saved: false,
@@ -2099,8 +2227,15 @@ pub fn uploads() -> Vec<Upload> {
     )
     .ready(48_312);
     mockup.name = "sidebar-mockup.png".into();
+    let mut dark = Upload::from_image(
+        "u-mockup-dark",
+        attachments::png(include_bytes!("../assets/preview/mockup-dark.png")),
+    )
+    .ready(47_104);
+    dark.name = "sidebar-mockup-dark.png".into();
     let uploads = vec![
         mockup,
+        dark,
         Upload {
             id: "u-notes".into(),
             name: "release-notes.pdf".into(),
@@ -2188,6 +2323,25 @@ pub fn notify_props() -> std::collections::HashMap<String, String> {
     .collect()
 }
 
+/// What each preview server says about its build, for About Matty.
+pub fn about() -> Vec<crate::about::ServerAbout> {
+    servers()
+        .into_iter()
+        .enumerate()
+        .map(|(index, server)| crate::about::ServerAbout {
+            site: server.name.clone(),
+            server: format!("https://{}", server.host).into(),
+            version: ["10.11.4", "10.5.14", "9.11.18"][index % 3].into(),
+            enterprise: index == 1,
+            build_number: Some(["17004261127", "15824790385", "12783469120"][index % 3].into()),
+            build_date: Some("Tue Nov 18 2025 14:02:31 UTC".into()),
+            build_hash: Some(["4fe2c7a19d", "a06b3e58c2", "7c9d0e1f35"][index % 3].into()),
+            plan: (index == 1).then(|| "professional".into()),
+            licensed_to: (index == 1).then(|| "Acme Corp".into()),
+        })
+        .collect()
+}
+
 pub fn account() -> Account {
     Account {
         user_id: "u-arya".into(),
@@ -2241,8 +2395,20 @@ pub fn avatars() -> crate::avatars::Avatars {
 }
 
 /// The fixtures' custom emoji (`:shipit:`) and team icon (Design Guild),
-/// as sync would hand them over (#153).
+/// as sync would hand them over (#153), and their channels' names, which
+/// `~name` mentions link to.
 pub fn share_pictures(cx: &mut gpui_kit::App) {
+    let names = crate::links::ChannelNames::default();
+    names.set(
+        sidebar()
+            .categories
+            .iter()
+            .flat_map(|category| &category.rows)
+            .filter(|row| matches!(row.kind, ChannelKind::Public | ChannelKind::Private))
+            .map(|row| (row.id.to_string(), row.name.to_string()))
+            .collect(),
+    );
+    cx.set_global(names);
     let custom = crate::emoji::CustomEmoji::default();
     custom.set(&[matty_api::models::Emoji {
         id: "e-shipit".into(),
@@ -2429,16 +2595,33 @@ pub fn threads() -> ThreadsModel {
             thread,
         })
     };
+    let threads: Vec<ThreadRow> = [
+        row("general", "p2", &["Lena Fischer"], (1, 0)),
+        row("design", "p6", &["Priya Nair", "Sam Okafor"], (2, 1)),
+        row("general", "p5", &["Arya", "Jonas Weber"], (3, 0)),
+        row("help-desk", "p8", &["Arya", "Sam Okafor"], (0, 0)),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    // `MATTY_PREVIEW_THREADS=<n>` repeats them to `n`, each its own thread,
+    // for scrolling a long list.
+    let threads = match long_threads() {
+        Some(count) => threads
+            .iter()
+            .cycle()
+            .take(count)
+            .enumerate()
+            .map(|(index, row)| {
+                let mut row = row.clone();
+                row.thread.root.id = format!("{}-{index}", row.thread.root.id).into();
+                row
+            })
+            .collect(),
+        None => threads,
+    };
     ThreadsModel {
-        threads: [
-            row("general", "p2", &["Lena Fischer"], (1, 0)),
-            row("design", "p6", &["Priya Nair", "Sam Okafor"], (2, 1)),
-            row("general", "p5", &["Arya", "Jonas Weber"], (3, 0)),
-            row("help-desk", "p8", &["Arya", "Sam Okafor"], (0, 0)),
-        ]
-        .into_iter()
-        .flatten()
-        .collect(),
+        threads,
         loading: false,
         more: value().as_deref() == Some("loading"),
         failed: false,
@@ -2475,8 +2658,10 @@ pub(crate) fn thread_in(channel: &ChannelModel, post_id: &str) -> Option<ThreadM
         body: body.into(),
         reactions: vec![],
         mentions_me: false,
+        channel_mentions: Default::default(),
         own_mentions: Default::default(),
         edited: false,
+        edited_since_read: false,
         continues,
         mine: author == "Arya",
         saved: false,
@@ -2621,7 +2806,9 @@ pub(crate) fn thread_in(channel: &ChannelModel, post_id: &str) -> Option<ThreadM
                 "r2",
                 "Sam Okafor",
                 "08:35",
-                "Yes, use a fenced block with the language name.",
+                "Yes, use a fenced block with the language name. To show the fences \
+                 themselves, wrap them in four backticks:\n\n````\n```md\n\
+                 ![Diagram](https://example.com/diagram.png =300x200)\n```\n````",
                 false,
             ),
             reply("r3", "Arya", "08:36", "That worked, thanks!", false),
@@ -2665,7 +2852,7 @@ mod tests {
             .flat_map(|category| category.rows.iter().map(|row| row.id.clone()))
             .collect();
         assert!(!ids.is_empty());
-        assert_eq!(uploads().len(), 3);
+        assert_eq!(uploads().len(), 4);
         let directory = directory();
         assert_eq!(directory.iter().filter(|c| !c.joined).count(), 5);
         for entry in directory.iter().filter(|c| c.joined) {
@@ -2688,7 +2875,23 @@ mod tests {
             }
         }
         assert!(!saved().is_empty());
-        assert!(!mentions().is_empty());
+        let today = crate::clock::now()
+            .start_of_day()
+            .unwrap()
+            .timestamp()
+            .as_millisecond();
+        let mentions = mentions();
+        assert_eq!(mentions.len(), 2);
+        for item in mentions {
+            assert!(
+                channel(&item.channel_id)
+                    .unwrap()
+                    .posts
+                    .iter()
+                    .any(|post| post.id == item.post.id && post.mentions_me)
+            );
+            assert!(item.post.created_ms >= today);
+        }
         assert!(!profiles().is_empty());
         assert!(!drafts().drafts.is_empty());
         assert!(!threads().threads.is_empty());

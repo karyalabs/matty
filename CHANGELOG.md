@@ -9,6 +9,185 @@ Fixed, Removed.
 
 ## [Unreleased]
 
+## [1.0.0-rc.6] - 2026-12-17
+
+This is the sixth release candidate for Matty 1.0.
+
+### Changed
+
+- Threads scrolls smoothly however many threads you follow. Opening a thread shows it with its replies at once, instead of its first message alone.
+- A long message you expanded with Show more stays expanded when you scroll away and come back.
+
+### Fixed
+
+- Clicking outside the emoji picker to close it no longer also opens a thread or a date dialog underneath.
+- On Linux desktops where Matty draws the window controls, they stay at the window's right edge in Threads when no thread is open.
+
+Thanks to @francislavoie for these improvements.
+
+## [1.0.0-rc.5] - 2026-12-17
+
+This is the fifth release candidate for Matty 1.0.
+
+### Changed
+
+- Scroll through long conversations with less work on each frame. Matty starts loading older messages sooner so you can keep scrolling while the next page arrives.
+- Consecutive replies from the same person share a name and avatar when sent up to five minutes apart. A new day or unread divider starts a fresh group.
+
+If you're upgrading from RC1, the local message cache changes format. RC1 cannot open the updated cache.
+
+## [1.0.0-rc.4] - 2026-12-16
+
+This is the fourth release candidate for Matty 1.0.
+
+### Changed
+
+- Open Settings over the current conversation. After editing a message, use Undo next to the message to restore the original text.
+- The composer gives its buttons a separate row when the text needs more room. Channel messages and thread replies now use the same larger text size.
+- On Windows and Linux, find About Matty, Settings, Help and Quit in the server menu. Ctrl+Q quits the app.
+- Click a menu trigger again to close it. Hover over emoji to see their names.
+
+### Fixed
+
+- Clicking the open channel keeps your reading position. Short conversations sit just above the composer, and opening a thread accounts for the new channel width immediately.
+- Dark themes make the highlighted search result easier to see. Thread timestamps and composer placeholders have stronger contrast.
+- Numbered lists can start above 1 after a line of text. Links at the end of a line no longer pick up an extra backslash.
+
+Thanks to @francislavoie and @karniv00l for these improvements.
+
+If you're upgrading from RC1, the local message cache changes format. RC1 cannot open the newer cache.
+
+## [1.0.0-rc.3] - 2026-12-16
+
+This is the third release candidate for Matty 1.0.
+
+### Fixed
+
+- On KDE Plasma, Sway and other Wayland desktops that support idle notifications, Matty now keeps you online while you work in other apps. The desktop reports when input stops and resumes. Matty does not read what you type.
+- When a conversation opens above its latest message, the Jump to latest button appears immediately.
+- Screen readers now announce the name of a profile dialog when it takes focus.
+
+If you're upgrading from RC1, the local message cache changes format. RC1 cannot open the newer cache.
+
+## [1.0.0-rc.2] - 2026-12-16
+
+This is the second release candidate for Matty 1.0. Please report any
+problems with upgrades, scrolling or notifications on GitHub.
+
+**Cache compatibility** — RC2 upgrades the local message cache. RC1 cannot open
+the newer cache format.
+
+### Added
+
+- Send a thread reply to the channel too. Find saved replies by typing,
+  remove a row or column while writing a table, and renumber a list.
+- Choose a date format, keep search filters between searches, and set
+  an automatic reply for direct messages while on Do Not Disturb.
+- Matty asks before sharing a private link and can notify you when a channel
+  header changes. Choose a notification sound or turn off Next unread.
+
+### Changed
+
+- Threads open with the conversation in view. The reply menu still lets
+  you filter by author.
+- Incoming messages and send confirmations use an index instead of
+  scanning message history. Offline searches and mentions decode only
+  the requested results.
+- Matty now uses official GPUI 0.3.0, GPUI Kit 1.0 and gpuicn 0.15.1.
+  Long menus scroll, and double-clicking image viewer controls keeps
+  the zoom level unchanged.
+
+### Fixed
+
+- Sending shows the outgoing message immediately. Messages already in
+  view no longer count toward the new-message hint while you type.
+- Paging through history no longer labels posts that leave the loaded
+  window as deleted. Live updates keep Threads and typing indicators in sync.
+- Draft sync avoids echoing your own changes. A remote deletion no longer
+  interrupts you with a toast.
+- App icon badges respect muted conversations, and unread counts and
+  mentions stay steady while you open a channel.
+- Activity in Matty clears automatic Away. A status you set by hand stays
+  put. The Flatpak can now detect desktop activity on GNOME Wayland.
+- Pasted Mattermost themes retain their colors. The team icon hint fits
+  in Team settings.
+- Cancelling Add server returns you to sign-in when your session expired.
+
+Thanks to @francislavoie for contributions across Matty and gpuicn.
+
+## [1.0.0-rc.1] - 2026-12-14
+
+This is the first release candidate for Matty 1.0. Please report any
+problems with reconnecting, keyboard navigation or upgrades on GitHub.
+
+### Added
+
+- Reopen the last team and conversation, Threads or Drafts when Matty
+  starts. Search keeps the previous channel available without clearing
+  its unread mark (#1972, #1992).
+- Click an attachment before sending it to preview it or browse the tray.
+  Matty only checks dimensions for the current picture (#1973, #1993).
+
+### Changed
+
+- Distinguish online, away and do-not-disturb statuses by shape as well
+  as color. Bots no longer show a presence badge (#1974).
+
+### Fixed
+
+- Prevent reconnect loops in large workspaces by splitting presence
+  requests to stay below Mattermost's WebSocket limit (#1990, #1991).
+- Clear the reconnecting banner when the connection returns, even if Matty
+  can't save the next attempt to send a queued message (#1985).
+- Give the quick switcher and command palette names that screen readers
+  can announce, and report focus on the text editor (#1981, #1988).
+- Find stable updates even when the newest page of releases contains
+  only prereleases (#1977, #1980).
+- Let Debian users upgrade from this release candidate to the final
+  1.0.0 release without a downgrade warning (#1983).
+- Label alpha builds and release candidates correctly on the download
+  page (#1984).
+
+Thanks to @karniv00l for the launch, preview and presence improvements,
+and @ruttybob for diagnosing and fixing the reconnect loop.
+
+## [0.1.1-alpha.2] - 2026-12-14
+
+### Added
+
+- Paste a Mattermost channel or message link at sign-in to fill in the
+  server address (#1958).
+- Start a search with a person or channel, or expand a thread search
+  to all messages (#1953, #1951).
+
+### Changed
+
+- Drafts and Scheduled now use compact lists. Select a draft to keep
+  writing, or a scheduled message to edit its text or delivery time.
+  Each row has one menu for other actions (#1954).
+- Matty does less work when switching channels in large workspaces,
+  finding the unread divider and keeping visible images cached
+  (#1965, #1969).
+
+### Fixed
+
+- On macOS, closing the main window with Cmd+W or the red button now
+  leaves full screen before hiding Matty. Sync and notifications stay
+  active (#1970).
+- Sending a scheduled message while offline no longer risks a duplicate.
+  Matty keeps your draft if scheduling would lose an attachment and
+  waits for the server to confirm a deletion (#1962).
+- Clearing drafts or completed bookmarks leaves hidden items alone
+  (#1952, #1956).
+- Switching servers clears the previous sign-in details. On servers
+  that require single sign-on, the first sign-in option gets keyboard
+  focus (#1950, #1955).
+- Names and actions stay readable in people and channel dialogs.
+  Leaving Drafts or Threads through search highlights the channel
+  you opened (#1949, #1964).
+- Today and Jump now work in the Recent mentions demo. The idle
+  demo no longer shows a spinning deployment indicator (#1968, #1963).
+
 ## [0.1.1-alpha.1] - 2026-12-13
 
 ### Fixed
@@ -993,7 +1172,14 @@ karyalabs organization.
 The beta 3 review fixes (#612). Earlier betas: see the
 [GitHub releases](https://github.com/karyalabs/matty/releases).
 
-[Unreleased]: https://github.com/karyalabs/matty/compare/v0.1.1-alpha.1...HEAD
+[Unreleased]: https://github.com/karyalabs/matty/compare/v1.0.0-rc.6...HEAD
+[1.0.0-rc.6]: https://github.com/karyalabs/matty/releases/tag/v1.0.0-rc.6
+[1.0.0-rc.5]: https://github.com/karyalabs/matty/releases/tag/v1.0.0-rc.5
+[1.0.0-rc.4]: https://github.com/karyalabs/matty/releases/tag/v1.0.0-rc.4
+[1.0.0-rc.3]: https://github.com/karyalabs/matty/releases/tag/v1.0.0-rc.3
+[1.0.0-rc.2]: https://github.com/karyalabs/matty/releases/tag/v1.0.0-rc.2
+[1.0.0-rc.1]: https://github.com/karyalabs/matty/releases/tag/v1.0.0-rc.1
+[0.1.1-alpha.2]: https://github.com/karyalabs/matty/releases/tag/v0.1.1-alpha.2
 [0.1.1-alpha.1]: https://github.com/karyalabs/matty/releases/tag/v0.1.1-alpha.1
 [0.1.0-beta.36]: https://github.com/karyalabs/matty/releases/tag/v0.1.0-beta.36
 [0.1.0-beta.35]: https://github.com/karyalabs/matty/releases/tag/v0.1.0-beta.35

@@ -41,7 +41,7 @@ pub(crate) fn queue(
         ..Post::default()
     };
     // Only if absent: a retry must not undo a confirmation.
-    if posts::post(conn, &row.id)?.is_none() {
+    if !posts::exists(conn, &row.id)? {
         posts::insert_posts(conn, std::slice::from_ref(&row))?;
     }
     touch(outgoing, dirty);
@@ -58,7 +58,7 @@ pub(crate) fn confirm(
     me: Option<&str>,
     dirty: &mut Dirty,
 ) -> Result<(), StoreError> {
-    let counted = posts::post(conn, &post.id)?.is_some();
+    let counted = posts::exists(conn, &post.id)?;
     posts::replace_pending(conn, pending_post_id, post)?;
     outbox::remove(conn, pending_post_id)?;
     dirty.direct.push(crate::ChangeSet::Sent {

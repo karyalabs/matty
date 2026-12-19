@@ -32,9 +32,10 @@ def without_version(manifest: dict) -> dict:
 
 
 def without_member_versions(lock: dict) -> dict:
-    # Workspace crates are the packages with no `source`.
+    # GPUI path dependencies also have no source. Keep their versions in the diff.
     for package in lock.get("package", []):
-        if "source" not in package:
+        name = package["name"]
+        if "source" not in package and (name in ("matty", "spike-s1") or name.startswith("matty-")):
             package.pop("version", None)
     return lock
 
