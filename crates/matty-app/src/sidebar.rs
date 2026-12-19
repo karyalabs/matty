@@ -2375,7 +2375,7 @@ impl SidebarView {
                     .text_left()
                     .child(t!("sidebar-jump")),
             )
-            .when(show_shortcut, |button| {
+            .when(show_shortcut && !gpui_kit::is_mobile(), |button| {
                 button.child(
                     crate::ui::kbd::Kbd::new(match platform {
                         crate::actions::Platform::MacOs => "⌘K",     // i18n-ignore

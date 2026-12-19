@@ -125,7 +125,7 @@ pub(crate) fn navigation(chrome: PaneChrome, cx: &App) -> Div {
         .pl(chrome.navigation_inset.max(theme.space(2.)))
         .pr(theme.space(2.))
         .child(exclude_from_drag(div()).flex().child(toggle(chrome, cx)))
-        .child(history)
+        .children((!gpui_kit::is_mobile()).then_some(history))
 }
 
 /// Recent mentions and Saved messages, for a header that starts the top

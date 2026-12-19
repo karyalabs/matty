@@ -54,6 +54,24 @@ fn main() -> ExitCode {
             matty_app::run_offline();
             ExitCode::SUCCESS
         }
+        Some("--demo") => {
+            #[cfg(windows)]
+            attach_cli_console(STD_ERROR_HANDLE);
+            let Some(path) = args.next() else {
+                eprintln!("matty: --demo needs a demo.sqlite file");
+                return ExitCode::from(2);
+            };
+            match std::fs::read(&path) {
+                Ok(snapshot) => {
+                    matty_app::run_demo(Vec::leak(snapshot));
+                    ExitCode::SUCCESS
+                }
+                Err(error) => {
+                    eprintln!("matty: cannot read {path}: {error}");
+                    ExitCode::from(2)
+                }
+            }
+        }
         Some("--version" | "-V") => {
             #[cfg(windows)]
             attach_cli_console(STD_OUTPUT_HANDLE);
@@ -64,7 +82,7 @@ fn main() -> ExitCode {
             #[cfg(windows)]
             attach_cli_console(STD_OUTPUT_HANDLE);
             println!(
-                "matty {}\n\nUSAGE:\n    matty [--offline | --at-login | --version | --help | <link>]\n\n    --offline    open the last account's cache without connecting\n    --at-login   how the login item starts Matty; minimized if Launch minimized is on\n    <link>       open a matty:// or mattermost:// link: a channel, a post, or the SSO hand-off",
+                "matty {}\n\nUSAGE:\n    matty [--offline | --at-login | --demo <file> | --version | --help | <link>]\n\n    --offline    open the last account's cache without connecting\n    --at-login   how the login item starts Matty; minimized if Launch minimized is on\n    --demo       open a sample workspace (the web demo's demo.sqlite) without connecting\n    <link>       open a matty:// or mattermost:// link: a channel, a post, or the SSO hand-off",
                 matty_app::VERSION
             );
             ExitCode::SUCCESS

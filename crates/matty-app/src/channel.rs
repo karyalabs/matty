@@ -11426,7 +11426,9 @@ impl ChannelView {
                     .flex_none()
                     .gap(theme.space(1.))
                     .when(
-                        channel.guests > 0 && !matches!(channel.kind, ChannelKind::Direct { .. }),
+                        !gpui_kit::is_mobile()
+                            && channel.guests > 0
+                            && !matches!(channel.kind, ChannelKind::Direct { .. }),
                         |row| {
                             row.child(
                                 Button::new("channel.guests")

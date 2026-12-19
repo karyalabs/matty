@@ -4819,6 +4819,7 @@ dependencies = [
 name = "matty-app"
 version = "1.0.0-rc.6"
 dependencies = [
+ "apple-native-keyring-store",
  "async-channel",
  "base64 0.22.1",
  "block2 0.6.2",

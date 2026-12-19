@@ -51,3 +51,10 @@ macOS workspace tests, which cover most of the code, run on every pull
 request in a few minutes, and the slower or platform-specific suites run
 after merge or nightly, where a failure costs a fix-forward instead of
 everyone's wait.
+
+## Not in CI
+
+The iPhone simulator build (#1153) runs on no workflow. Check it by hand on
+a Mac with Xcode when a change touches iOS code or bumps GPUI, GPUI Kit or
+gpuicn: `scripts/ios-sim` builds it, `scripts/ios-sim --run` opens it in a
+simulator.
