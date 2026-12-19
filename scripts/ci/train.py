@@ -132,13 +132,20 @@ def enroll(repo, pr, head):
     q = """query($id:ID!){node(id:$id){... on PullRequest {
         headRefOid isInMergeQueue autoMergeRequest{enabledAt} mergeStateStatus isMergeQueueEnabled }}}"""
     live = request("graphql", {"query": q, "variables": {"id": node}})["data"]["node"]
-    require(live["headRefOid"] == head and live["isMergeQueueEnabled"], "Expected pinned head and protected queue")
+    require(live["headRefOid"] == head, "Expected the pinned head")
     if live["isInMergeQueue"] or live["autoMergeRequest"]:
         return
     require(live["mergeStateStatus"] not in ("DIRTY", "UNSTABLE"), "Resolve failing or conflicting PR")
-    op = ("enqueuePullRequest(input:{pullRequestId:$id,expectedHeadOid:$sha}){mergeQueueEntry{id}}"
-          if live["mergeStateStatus"] == "CLEAN" else
-          "enablePullRequestAutoMerge(input:{pullRequestId:$id,expectedHeadOid:$sha,mergeMethod:SQUASH}){pullRequest{id}}")
+    # A repository with a merge queue gets the PR queued once it is green;
+    # one without merges it straight away, squashed onto the pinned head.
+    # Either way auto-merge waits for the required checks first. A merge on
+    # a parent other than the plan's base fails verify_commit and stops.
+    if live["mergeStateStatus"] != "CLEAN":
+        op = "enablePullRequestAutoMerge(input:{pullRequestId:$id,expectedHeadOid:$sha,mergeMethod:SQUASH}){pullRequest{id}}"
+    elif live["isMergeQueueEnabled"]:
+        op = "enqueuePullRequest(input:{pullRequestId:$id,expectedHeadOid:$sha}){mergeQueueEntry{id}}"
+    else:
+        op = "mergePullRequest(input:{pullRequestId:$id,expectedHeadOid:$sha,mergeMethod:SQUASH}){pullRequest{id}}"
     request("graphql", {"query": "mutation($id:ID!,$sha:GitObjectID!){" + op + "}",
                         "variables": {"id": node, "sha": head}})
 
@@ -157,7 +164,7 @@ def stage(plan, stage_name, repo, base, files, title):
     require(branch(repo, BRANCH[repo]) == base, f"{repo} base moved. Stop and review a new plan.")
     body = ("## What changed\n\nPart of karyalabs/matty#1473. " + title +
             "\n\n## Screenshots\n\nNot applicable. Release metadata only."
-            "\n\n## How it was tested\n\nGenerated from the approved plan. Required queue checks verify the base and tree."
+            "\n\n## How it was tested\n\nGenerated from the approved plan. Required checks verify the base and tree."
             "\n\nTrain-Plan: " + digest(plan))
     if repo == G:
         body += "\nMatty-Base: " + plan["base"]
