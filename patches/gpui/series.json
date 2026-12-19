@@ -1,7 +1,7 @@
 {
   "upstream": "https://github.com/zed-industries/gpui.git",
   "commit": "531fd5df2f7fb9c6f8406f885c5254dfa5755ba9",
-  "tree": "cea7a918452ffbecc682686bbc01675492f3daa1",
+  "tree": "3bb19a7218417a6c93c84fd8ca1d261dac5d0680",
   "patches": [
     "01-apple-video.patch",
     "02-scoped-redraw.patch",
@@ -11,6 +11,8 @@
     "06-scoped-redraw-and-cache-fixes.patch",
     "07-list-text-and-animation-perf.patch",
     "08-view-cache-and-modality-fixes.patch",
-    "09-layout-style-and-dispatch-perf.patch"
+    "09-layout-style-and-dispatch-perf.patch",
+    "10-text-and-image-cache-perf.patch",
+    "11-wgpu-renderer-and-atlas-perf.patch"
   ]
 }
