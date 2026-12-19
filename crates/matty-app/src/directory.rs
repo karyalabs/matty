@@ -703,10 +703,19 @@ fn directory_virtual_list(
                 .child(empty()),
         );
     }
-    div().id(id).child(
-        gpui_kit::list(state.clone(), render_item)
-            .with_sizing_behavior(gpui_kit::ListSizingBehavior::Infer)
-            .max_h(max_h),
+    // As the unvirtualized list was: rows reach into the dialog's padding
+    // (their hover fills it, clipped at the list's edge) and stand apart.
+    let (count, gap) = (state.item_count(), theme.space(0.5));
+    div().id(id).overflow_hidden().child(
+        gpui_kit::list(state.clone(), move |ix, window, cx| {
+            div()
+                .when(ix + 1 < count, |row| row.pb(gap))
+                .child(render_item(ix, window, cx))
+                .into_any_element()
+        })
+        .with_sizing_behavior(gpui_kit::ListSizingBehavior::Infer)
+        .max_h(max_h)
+        .mx(theme.space(-2.)),
     )
 }
 
