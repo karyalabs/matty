@@ -873,7 +873,7 @@ pub(crate) fn picked_text(
             } else {
                 plain_text(&post.body)
             };
-            format!("{}{body}", copy_prefix(post, cx))
+            crate::ui::message::join_copy_prefix(&copy_prefix(post, cx), &body)
         })
         .collect::<Vec<_>>()
         .join("\n")
@@ -919,7 +919,10 @@ pub(crate) fn thread_text<'a>(
         } else {
             plain_text(&post.body)
         };
-        lines.push(format!("{}{body}", copy_prefix(post, cx)));
+        lines.push(crate::ui::message::join_copy_prefix(
+            &copy_prefix(post, cx),
+            &body,
+        ));
     };
     for post in root {
         line(post, &mut lines);
@@ -2700,6 +2703,122 @@ fn header_line(
     })
 }
 
+/// The window's selected text as a copy writes it: a message's name and
+/// time as its "Ada [12:24]: " prefix, never as the markers that carry them,
+/// and a message taken in whole as its Markdown ([`copy_source`]).
+pub(crate) fn selected_text(window: &mut Window, cx: &mut App) -> String {
+    crate::ui::message::selection_copy_text(window, cx)
+}
+
+/// A view whose rows a copy can take whole: it finds a post it shows by id.
+pub(crate) trait CopyHost: 'static {
+    fn copy_post(&self, id: &str) -> Option<&Post>;
+}
+
+/// Finds a shown post by id in one view, for a copy of whole messages:
+/// `None` once the view is gone, `Some(None)` for a post it doesn't show.
+type CopyLookup =
+    Rc<dyn Fn(&str, &App) -> Option<Option<(SharedString, Vec<crate::embeds::QuotedPost>)>>>;
+
+thread_local! {
+    /// The views that draw message rows, by entity id
+    /// ([`register_copy_host`]). Each holds only a weak handle to its view
+    /// and no message text, and goes as its view is released.
+    static COPY_HOSTS: std::cell::RefCell<HashMap<u64, CopyLookup>> = std::cell::RefCell::default();
+}
+
+/// Lets a copy of whole messages look posts up in the view `cx` belongs to,
+/// for its whole life: its entry goes as the view is released (a pane or
+/// pop-out closed, a sign-out), so the registry keeps nothing of a view
+/// that is gone. Call it once, as the view is made.
+pub(crate) fn register_copy_host<H: CopyHost>(cx: &mut Context<H>) {
+    let host = cx.entity_id().as_u64();
+    let view = cx.weak_entity();
+    COPY_HOSTS.with_borrow_mut(|hosts| {
+        hosts.insert(
+            host,
+            Rc::new(move |id: &str, cx: &App| {
+                let view = view.upgrade()?;
+                Some(view.read(cx).copy_post(id).map(|post| {
+                    let quoted = post
+                        .embeds
+                        .iter()
+                        .filter_map(|embed| match embed {
+                            crate::embeds::Embed::Permalink(quoted) => Some(quoted.clone()),
+                            _ => None,
+                        })
+                        .collect();
+                    (post.body.clone(), quoted)
+                }))
+            }),
+        );
+    });
+    cx.on_release(move |_, _| {
+        COPY_HOSTS.with_borrow_mut(|hosts| hosts.remove(&host));
+    })
+    .detach();
+}
+
+/// The [`crate::ui::message::Message::copy_source`] key of `post_id` drawn
+/// by `view`, registered with [`register_copy_host`]: the post is looked up
+/// in that view when a copy takes it whole, so a copy reads what the row
+/// shows now, and only while the view is there.
+pub(crate) fn copy_source_key<H: CopyHost>(
+    view: &gpui_kit::WeakEntity<H>,
+    post_id: &str,
+) -> SharedString {
+    format!("{}:{post_id}", view.entity_id().as_u64()).into()
+}
+
+/// What a copy of the whole message under `key` takes, from the view that
+/// drew it; `None` when that view or post is gone.
+fn resolve_copy_source(key: &str, cx: &App) -> Option<crate::ui::message::CopySource> {
+    let (host, id) = key.split_once(':')?;
+    let host: u64 = host.parse().ok()?;
+    let lookup = COPY_HOSTS.with_borrow(|hosts| hosts.get(&host).cloned())?;
+    let (body, quoted) = lookup(id, cx)??;
+    // The text as it reads, to tell a selection that reaches the last word:
+    // the body, then the quoted posts drawn under it.
+    let text = std::iter::once(plain_text(&body))
+        .chain(quoted.iter().map(|quoted| plain_text(&quoted.message)))
+        .collect::<Vec<_>>()
+        .join("\n");
+    Some(crate::ui::message::CopySource {
+        source: copy_source(&body, &quoted, cx),
+        text,
+    })
+}
+
+/// Makes a copy that takes in whole messages copy each one's Markdown as
+/// written, as Copy Text does, with the posts it quotes as Markdown quotes.
+pub(crate) fn install_copy_sources(cx: &mut App) {
+    crate::ui::message::set_copy_sources(cx, resolve_copy_source);
+}
+
+/// `body` followed by each quoted post as a Markdown quote under its author
+/// and time, as its card shows them.
+fn copy_source(body: &str, quoted: &[crate::embeds::QuotedPost], cx: &App) -> String {
+    let mut text = body.trim_end().to_string();
+    for quoted in quoted {
+        // A display name is plain text: `*`, `_` and the like in it are
+        // part of the name, not Markdown that would break the bold.
+        let author = matty_markdown::escape_inline(&quoted.author);
+        let header = match crate::embeds::quoted_time(quoted, cx) {
+            Some(time) => format!("> **{author}** [{time}]:"),
+            None => format!("> **{author}**:"),
+        };
+        if !text.is_empty() {
+            text.push_str("\n\n");
+        }
+        text.push_str(&header);
+        for line in quoted.message.lines() {
+            text.push('\n');
+            text.push_str(format!("> {line}").trim_end());
+        }
+    }
+    text
+}
+
 /// What Quote quotes from a post whose Markdown is `body`: the text
 /// selected in the window when it lies inside the post, as the web app's
 /// "Quote selection" does, else the whole post.
@@ -3859,6 +3978,12 @@ pub(crate) fn follow_send_key(
     });
 }
 
+impl CopyHost for ChannelView {
+    fn copy_post(&self, id: &str) -> Option<&Post> {
+        self.shown_post(id)
+    }
+}
+
 impl PostHost for ChannelView {
     const PREFIX: &'static str = "post";
 
@@ -4134,6 +4259,8 @@ impl ChannelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        // A copy of a whole message looks its post up here.
+        register_copy_host(cx);
         // Hiding someone, or showing one of their posts, changes rows'
         // heights (#1490).
         cx.observe_global::<crate::hidden_users::HiddenUsers>(|this, cx| {
@@ -6303,7 +6430,7 @@ impl ChannelView {
             return;
         };
         let (user_id, body) = (post.author_id.clone(), post.body.clone());
-        let mut selected = gpui_kit::base::TextSelection::selected_text(window, cx);
+        let mut selected = crate::channel::selected_text(window, cx);
         if selected.trim().is_empty() {
             selected = std::mem::take(&mut self.menu_selection);
         }
@@ -6377,7 +6504,7 @@ impl ChannelView {
         let Some(body) = self.shown_post(id).map(|post| post.body.clone()) else {
             return;
         };
-        let mut selected = gpui_kit::base::TextSelection::selected_text(window, cx);
+        let mut selected = crate::channel::selected_text(window, cx);
         if selected.trim().is_empty() {
             selected = std::mem::take(&mut self.menu_selection);
         }
@@ -8844,7 +8971,7 @@ impl ChannelView {
         let Some(post) = self.shown_post(id).cloned() else {
             return;
         };
-        self.menu_selection = gpui_kit::base::TextSelection::selected_text(window, cx);
+        self.menu_selection = crate::channel::selected_text(window, cx);
         let delete_others = self.post_rights_for(&post);
         let mut items = match menu {
             PostMenu::More => Self::more_items_for(&post, self.away, delete_others, cx),
@@ -14788,6 +14915,137 @@ mod tests {
     }
     use super::*;
 
+    /// The posts of a stand-in view, for [`copy_sources_belong_to_their_view`].
+    struct ShownPosts(Vec<Post>);
+
+    impl CopyHost for ShownPosts {
+        fn copy_post(&self, id: &str) -> Option<&Post> {
+            self.0.iter().find(|post| post.id.as_ref() == id)
+        }
+    }
+
+    /// A copy of a whole message looks its post up in the view that drew
+    /// the row, so two views showing posts with one id each copy their own,
+    /// and a view that goes (signed out, closed) leaves nothing behind.
+    #[gpui_kit::test]
+    fn copy_sources_belong_to_their_view(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::AppContext as _;
+        cx.update(|cx| crate::settings::SettingsStore::init(None, cx));
+        let shown = |body: &str| {
+            ShownPosts(vec![Post {
+                body: body.to_string().into(),
+                ..post("p1", "Today")
+            }])
+        };
+        let first = cx.new(|cx| {
+            register_copy_host(cx);
+            shown("**first** view")
+        });
+        let second = cx.new(|cx| {
+            register_copy_host(cx);
+            shown("`second` view")
+        });
+        let (first_key, second_key) = (
+            copy_source_key(&first.downgrade(), "p1"),
+            copy_source_key(&second.downgrade(), "p1"),
+        );
+        let source = |key: &SharedString, cx: &mut gpui_kit::TestAppContext| {
+            cx.update(|cx| resolve_copy_source(key, cx).map(|copy| copy.source))
+        };
+        assert_eq!(source(&first_key, cx).as_deref(), Some("**first** view"));
+        assert_eq!(source(&second_key, cx).as_deref(), Some("`second` view"));
+        // A post the view no longer shows copies its rendered text.
+        first.update(cx, |first, _| first.0.clear());
+        assert_eq!(source(&first_key, cx), None);
+        assert!(COPY_HOSTS.with_borrow(|hosts| hosts.contains_key(&first.entity_id().as_u64())));
+        // A view that goes takes its entry with it, with no copy needed to
+        // notice (as when a pop-out closes), and its rows copy their text.
+        let gone = second.entity_id().as_u64();
+        drop(second);
+        // The next effect cycle releases it.
+        cx.update(|_| {});
+        assert!(!COPY_HOSTS.with_borrow(|hosts| hosts.contains_key(&gone)));
+        assert_eq!(source(&second_key, cx), None);
+    }
+
+    /// A copy of a whole message takes its Markdown as written, with each
+    /// post it quotes as a Markdown quote under its author and time.
+    #[gpui_kit::test]
+    fn a_whole_message_copies_its_markdown_and_its_quoted_posts(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| crate::settings::SettingsStore::init(None, cx));
+        let quoted = crate::embeds::QuotedPost {
+            post_id: "q1".into(),
+            channel_id: "town-square".into(),
+            channel_name: "~Town Square".into(),
+            author_id: "lena".into(),
+            author: "Lena Fischer".into(),
+            message: "Mockups are up.\n\n- light\n- dark".into(),
+            create_at: 0,
+            time: 9 * 60 + 12,
+            day: "Today".into(),
+            files: Vec::new(),
+        };
+        let (copied, time) = cx.update(|cx| {
+            (
+                copy_source(
+                    "See ```rust\nlet x = 1;\n```\nhttps://chat.example.com/team/pl/q1",
+                    std::slice::from_ref(&quoted),
+                    cx,
+                ),
+                crate::embeds::quoted_time(&quoted, cx).expect("a day"),
+            )
+        });
+        assert_eq!(
+            copied,
+            format!(
+                "See ```rust\nlet x = 1;\n```\nhttps://chat.example.com/team/pl/q1\n\n\
+                 > **Lena Fischer** [{time}]:\n> Mockups are up.\n>\n> - light\n> - dark"
+            )
+        );
+    }
+
+    /// A quoted author whose display name has Markdown's special characters
+    /// in it copies as that name, in bold, not as markup.
+    #[gpui_kit::test]
+    fn a_quoted_authors_name_is_escaped_in_the_copy(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| crate::settings::SettingsStore::init(None, cx));
+        for name in [
+            "Ada *the* Countess",
+            "snake_case_name",
+            "[Ops] Sam `dev`",
+            "~Lena~ \\o/",
+        ] {
+            let quoted = crate::embeds::QuotedPost {
+                post_id: "q1".into(),
+                channel_id: "town-square".into(),
+                channel_name: "~Town Square".into(),
+                author_id: "lena".into(),
+                author: name.into(),
+                message: "Mockups are up.".into(),
+                create_at: 0,
+                time: 9 * 60 + 12,
+                day: "Today".into(),
+                files: Vec::new(),
+            };
+            let copied = cx.update(|cx| copy_source("", std::slice::from_ref(&quoted), cx));
+            let header = copied.lines().next().unwrap();
+            let doc = matty_markdown::parse(header);
+            let matty_markdown::Block::BlockQuote(blocks) = &doc.blocks[0] else {
+                panic!("{header:?} is a quote");
+            };
+            let [matty_markdown::Block::Paragraph(inlines)] = blocks.as_slice() else {
+                panic!("{header:?} is one paragraph");
+            };
+            let matty_markdown::Inline::Strong(bold) = &inlines[0] else {
+                panic!("{header:?} starts in bold");
+            };
+            let bold = matty_markdown::Document {
+                blocks: vec![matty_markdown::Block::Paragraph(bold.clone())],
+            };
+            assert_eq!(matty_markdown::to_plain(&bold).trim(), name, "{header:?}");
+        }
+    }
+
     #[test]
     fn late_is_from_ten_at_night_until_six_in_the_morning() {
         let late: Vec<i8> = (0..24).filter(|hour| late_hour(*hour)).collect();
@@ -14893,6 +15151,16 @@ mod tests {
             assert_eq!(
                 thread_text(&root, &replies[..1], 0, true, cx),
                 "a [10:00]: **Plan**\na [10:00]: hi"
+            );
+            // A message that starts with a code fence starts below its
+            // sender and time, so the fence still opens a line.
+            let fenced = Post {
+                body: "```\nlet x = 1;\n```".into(),
+                ..post("f", "Monday")
+            };
+            assert_eq!(
+                thread_text(&fenced, &replies[..1], 0, true, cx),
+                "a [10:00]:\n```\nlet x = 1;\n```\na [10:00]: hi"
             );
         });
     }

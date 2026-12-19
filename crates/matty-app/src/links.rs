@@ -1543,6 +1543,143 @@ mod tests {
         assert!(cx.debug_bounds("anchored-tooltip").is_some());
     }
 
+    /// An edited message's body, for the test below.
+    struct EditedBody;
+
+    impl gpui_kit::Render for EditedBody {
+        fn render(
+            &mut self,
+            _: &mut gpui_kit::Window,
+            cx: &mut gpui_kit::Context<Self>,
+        ) -> impl gpui_kit::IntoElement {
+            use gpui_kit::{ParentElement as _, Styled as _};
+            crate::ui::markdown::selection_root("root").child(
+                gpui_kit::div().w(gpui_kit::px(800.)).child(message_body(
+                    "body",
+                    &"Ship it after the **review**".into(),
+                    &[],
+                    |_, _, _| {},
+                    None,
+                    &OwnMentions::default(),
+                    Some(EditedMark::new(None)),
+                    &ChannelMentions::default(),
+                    INLINE_IMAGE_MAX_WIDTH,
+                    cx,
+                )),
+            )
+        }
+    }
+
+    /// The "Edited" marker after an edited message's words is never copied,
+    /// not even as the link that carries it.
+    #[gpui_kit::test]
+    fn the_edited_marker_is_not_copied(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| {
+            crate::ui::theme::init(cx);
+            crate::settings::SettingsStore::init(None, cx);
+        });
+        let window = cx.add_window(|_, _| EditedBody);
+        let mut cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        // Across the whole line and past its end, over the marker.
+        let (start, end) = (
+            gpui_kit::point(gpui_kit::px(1.), gpui_kit::px(10.)),
+            gpui_kit::point(gpui_kit::px(790.), gpui_kit::px(10.)),
+        );
+        cx.simulate_mouse_down(start, gpui_kit::MouseButton::Left, Default::default());
+        cx.simulate_mouse_move(
+            gpui_kit::point(gpui_kit::px(40.), gpui_kit::px(10.)),
+            Some(gpui_kit::MouseButton::Left),
+            Default::default(),
+        );
+        cx.simulate_mouse_move(end, Some(gpui_kit::MouseButton::Left), Default::default());
+        cx.simulate_mouse_up(end, gpui_kit::MouseButton::Left, Default::default());
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let copied = cx.update(crate::channel::selected_text);
+        assert_eq!(copied.trim(), "Ship it after the review");
+    }
+
+    /// A three-line message, its middle line long enough to wrap, for the
+    /// test below.
+    struct LinesBody;
+
+    impl gpui_kit::Render for LinesBody {
+        fn render(
+            &mut self,
+            _: &mut gpui_kit::Window,
+            cx: &mut gpui_kit::Context<Self>,
+        ) -> impl gpui_kit::IntoElement {
+            use gpui_kit::{InteractiveElement as _, ParentElement as _, Styled as _};
+            crate::ui::markdown::selection_root("root").child(
+                gpui_kit::div()
+                    .w(gpui_kit::px(220.))
+                    .debug_selector(|| "lines".into())
+                    .child(message_body(
+                        "body",
+                        &"First line\nA second line that goes on until it wraps onto more rows\nLast line"
+                            .into(),
+                        &[],
+                        |_, _, _| {},
+                        None,
+                        &OwnMentions::default(),
+                        None,
+                        &ChannelMentions::default(),
+                        INLINE_IMAGE_MAX_WIDTH,
+                        cx,
+                    )),
+            )
+        }
+    }
+
+    /// A triple click selects the line under the pointer, between the
+    /// message's line breaks and across the rows it wraps to, not the whole
+    /// message, as Mattermost's web app does.
+    #[gpui_kit::test]
+    fn a_triple_click_selects_one_line_of_a_message(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::{MouseButton, MouseDownEvent, MouseUpEvent};
+        cx.update(|cx| {
+            crate::ui::theme::init(cx);
+            crate::settings::SettingsStore::init(None, cx);
+        });
+        let window = cx.add_window(|_, _| LinesBody);
+        let mut cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let body = cx.debug_bounds("lines").expect("the message is drawn");
+        let mut triple_click = |at: gpui_kit::Point<gpui_kit::Pixels>| {
+            for click_count in 1..=3 {
+                cx.simulate_event(MouseDownEvent {
+                    position: at,
+                    modifiers: Default::default(),
+                    button: MouseButton::Left,
+                    click_count,
+                    first_mouse: false,
+                });
+                cx.simulate_event(MouseUpEvent {
+                    position: at,
+                    modifiers: Default::default(),
+                    button: MouseButton::Left,
+                    click_count,
+                });
+            }
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.update(crate::channel::selected_text).trim().to_string()
+        };
+        let x = body.left() + gpui_kit::px(20.);
+        assert_eq!(
+            triple_click(gpui_kit::point(x, body.top() + gpui_kit::px(6.))),
+            "First line"
+        );
+        // The middle of the body is on the wrapped line, whatever its rows.
+        assert_eq!(
+            triple_click(gpui_kit::point(x, body.center().y)),
+            "A second line that goes on until it wraps onto more rows"
+        );
+        assert_eq!(
+            triple_click(gpui_kit::point(x, body.bottom() - gpui_kit::px(6.))),
+            "Last line"
+        );
+    }
+
     /// #159: under "Load remote images: Ask" an inline image is a
     /// click-to-load placeholder in the box the server measured, and a
     /// click loads it.
