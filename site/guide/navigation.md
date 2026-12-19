@@ -42,7 +42,7 @@ Open a second channel beside the first: choose **Open in split view** from a cha
 
 A channel, thread, search, mentions or saved list can open in a window of its own ([[Ctrl+Shift+O]] for the current channel, or **Open in new window** from a menu). Each window stays live and remembers where it was. [[Ctrl+W]] closes it.
 
-On macOS, closing the main window keeps Matty running so notifications still arrive; click the Dock icon to bring it back. On Linux and Windows, **Settings › General › Keep running when closed** keeps Matty in the system tray, where its icon shows unread messages and its menu opens Matty or Settings, or quits. The window's title also starts with the number of mentions, or a `*` for unread messages.
+On macOS, closing the main window keeps Matty running so notifications still arrive; click the Dock icon to bring it back. On Linux and Windows, **Settings › General › Keep running when closed** keeps Matty in the system tray, where its icon shows unread messages and its menu opens Matty or Settings, or quits. **Quit Matty** in the server menu, or [[Ctrl+Q]], quits too. The window's title also starts with the number of mentions, or a `*` for unread messages.
 
 ## Zoom and full screen
 

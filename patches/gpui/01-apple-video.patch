@@ -1,0 +1,860 @@
+diff --git a/crates/gpui_platform_apple/src/gpui_platform_apple.rs b/crates/gpui_platform_apple/src/gpui_platform_apple.rs
+index 4ce5848e583e9d4f232b124cdcb1ca8e72ab4077..d72f4fc54ada7a5a2afb162e7dd0fed5c87d7a82 100644
+--- a/crates/gpui_platform_apple/src/gpui_platform_apple.rs
++++ b/crates/gpui_platform_apple/src/gpui_platform_apple.rs
+@@ -11,6 +11,7 @@ pub mod keychain;
+ mod metal_atlas;
+ pub mod metal_renderer;
+ pub mod process_info;
++mod surface_color;
+
+ #[cfg(feature = "font-kit")]
+ mod open_type;
+diff --git a/crates/gpui_platform_apple/src/metal_renderer.rs b/crates/gpui_platform_apple/src/metal_renderer.rs
+index 72f4643735e328de3c14b7de7143b794fe757399..5933a9043751d04ca56695ca805aa7266405b91f 100644
+--- a/crates/gpui_platform_apple/src/metal_renderer.rs
++++ b/crates/gpui_platform_apple/src/metal_renderer.rs
+@@ -1,4 +1,5 @@
+ use crate::metal_atlas::MetalAtlas;
++use crate::surface_color::{SurfaceColor, SurfaceFormat, SurfacePlanes};
+ use anyhow::{Context as _, Result};
+ use block2::RcBlock;
+ use gpui::{
+@@ -9,11 +10,13 @@ use gpui::{
+ use image::RgbaImage;
+ use objc2::{Message, rc::Retained, runtime::ProtocolObject};
+ use objc2_core_foundation::{CFRetained, CGSize};
+-use objc2_core_graphics::{CGColorSpace, kCGColorSpaceDisplayP3};
++use objc2_core_graphics::{
++    CGColorSpace, kCGColorSpaceDisplayP3, kCGColorSpaceExtendedDisplayP3, kCGColorSpaceExtendedSRGB,
++};
+ use objc2_core_video::{
+     CVMetalTexture, CVMetalTextureCache, CVMetalTextureGetTexture, CVPixelBufferGetHeight,
+-    CVPixelBufferGetHeightOfPlane, CVPixelBufferGetPixelFormatType, CVPixelBufferGetWidth,
+-    CVPixelBufferGetWidthOfPlane, kCVPixelFormatType_420YpCbCr8BiPlanarFullRange, kCVReturnSuccess,
++    CVPixelBufferGetHeightOfPlane, CVPixelBufferGetWidth,
++    CVPixelBufferGetWidthOfPlane, kCVReturnSuccess,
+ };
+ use objc2_foundation::{NSRange, NSString};
+ #[cfg(any(test, feature = "bench-support"))]
+@@ -45,6 +48,75 @@ const SHADERS_SOURCE_FILE: &str = include_str!(concat!(env!("OUT_DIR"), "/stitch
+ /// Metal requires the offset a buffer is bound at to be 256-byte aligned.
+ const INSTANCE_BUFFER_ALIGNMENT: usize = 256;
+ const MAX_INSTANCE_BUFFER_SIZE: usize = 256 * 1024 * 1024;
++/// The layer's format while it shows extended range (EDR) content.
++const EDR_PIXEL_FORMAT: MTLPixelFormat = MTLPixelFormat::RGBA16Float;
++/// Draws without an HDR surface before the layer leaves EDR, so a frame that
++/// briefly lacks one does not flip the layer's format back and forth.
++const EDR_LINGER_DRAWS: u32 = 30;
++
++/// The pipelines that draw into the frame's target, for one target format.
++/// Path rasterization draws into its own BGRA texture and is not among them.
++struct TargetPipelines {
++    format: MTLPixelFormat,
++    path_tiles: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
++    shadows: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
++    quads: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
++    opaque_quads: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
++    underlines: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
++    monochrome_sprites: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
++    polychrome_sprites: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
++    surfaces: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
++    native_views: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
++}
++
++impl TargetPipelines {
++    fn build(
++        device: &ProtocolObject<dyn MTLDevice>,
++        library: &ProtocolObject<dyn MTLLibrary>,
++        format: MTLPixelFormat,
++    ) -> Result<Self> {
++        let pipeline = |label, vertex, fragment, blending| {
++            build_pipeline_state(device, library, label, vertex, fragment, format, blending)
++        };
++        Ok(Self {
++            format,
++            path_tiles: pipeline("path_tiles", "path_tile_vertex", "path_tile_fragment", true)?,
++            shadows: pipeline("shadows", "shadow_vertex", "shadow_fragment", true)?,
++            quads: pipeline("quads", "quad_vertex", "quad_fragment", true)?,
++            opaque_quads: pipeline(
++                "opaque_quads",
++                "opaque_quad_vertex",
++                "opaque_quad_fragment",
++                false,
++            )?,
++            underlines: pipeline(
++                "underlines",
++                "underline_vertex",
++                "underline_fragment",
++                true,
++            )?,
++            monochrome_sprites: pipeline(
++                "monochrome_sprites",
++                "monochrome_sprite_vertex",
++                "monochrome_sprite_fragment",
++                true,
++            )?,
++            polychrome_sprites: pipeline(
++                "polychrome_sprites",
++                "polychrome_sprite_vertex",
++                "polychrome_sprite_fragment",
++                true,
++            )?,
++            surfaces: pipeline("surfaces", "surface_vertex", "surface_fragment", true)?,
++            native_views: pipeline(
++                "native_views",
++                "native_view_vertex",
++                "native_view_fragment",
++                false,
++            )?,
++        })
++    }
++}
+
+ pub type Context = Arc<Mutex<InstanceBufferPool>>;
+ pub type Renderer = MetalRenderer;
+@@ -143,6 +215,23 @@ pub struct MetalRenderer {
+     instance_buffer_pool: Arc<Mutex<InstanceBufferPool>>,
+     sprite_atlas: Arc<MetalAtlas>,
+     core_video_texture_cache: CFRetained<CVMetalTextureCache>,
++    /// Whether the layer is tagged Display P3, which surface colour targets.
++    output_p3: bool,
++    /// The brightest value surfaces may use in the frame being drawn, in
++    /// units of SDR white: the screen's current EDR headroom while drawing
++    /// into an extended range target, otherwise 1.
++    edr_headroom: f32,
++    /// The window screen's EDR headroom, potential and current, as the
++    /// platform last reported it (see `set_edr_headroom`).
++    screen_edr_headroom: (f32, f32),
++    /// Draws left before the layer leaves EDR once no HDR surface is shown.
++    edr_linger: u32,
++    /// The library, kept to build pipelines for another target format.
++    library: Retained<ProtocolObject<dyn MTLLibrary>>,
++    /// The pixel format the drawing pipelines above target.
++    target_format: MTLPixelFormat,
++    /// Pipelines for the other target format, once built.
++    spare_pipelines: Option<TargetPipelines>,
+     /// Offscreen render target reused across `render_scene` calls when
+     /// rendering headlessly without reading pixels back.
+     #[cfg(any(test, feature = "bench-support", feature = "test-support"))]
+@@ -159,7 +248,10 @@ impl MetalRenderer {
+         let device = Self::create_device()?;
+         let layer = CAMetalLayer::new();
+         Self::configure_layer(&layer, &device, transparent, use_display_p3);
+-        Self::new_internal(device, Some(layer), !transparent, instance_buffer_pool)
++        let mut renderer =
++            Self::new_internal(device, Some(layer), !transparent, instance_buffer_pool)?;
++        renderer.output_p3 = use_display_p3;
++        Ok(renderer)
+     }
+
+     /// Creates a renderer for a CAMetalLayer owned by a platform view, such as
+@@ -410,6 +502,13 @@ impl MetalRenderer {
+             instance_buffer_pool,
+             sprite_atlas,
+             core_video_texture_cache,
++            output_p3: false,
++            edr_headroom: 1.0,
++            screen_edr_headroom: (1.0, 1.0),
++            edr_linger: 0,
++            library,
++            target_format: MTLPixelFormat::BGRA8Unorm,
++            spare_pipelines: None,
+             #[cfg(any(test, feature = "bench-support", feature = "test-support"))]
+             headless_render_target: None,
+         })
+@@ -447,6 +546,79 @@ impl MetalRenderer {
+         }
+     }
+
++    /// Report the EDR headroom of the screen the window is on, in units of
++    /// SDR white: `potential` is the most it can reach, `current` what it
++    /// allows now (it rises once an EDR layer is shown). The layer switches
++    /// to extended range output only while an HDR surface is drawn and the
++    /// screen can show more than SDR.
++    pub fn set_edr_headroom(&mut self, potential: f32, current: f32) {
++        self.screen_edr_headroom = (potential, current);
++    }
++
++    fn update_edr(&mut self, scene: &Scene, layer: &CAMetalLayer) {
++        let shows_hdr = self.screen_edr_headroom.0 > 1.0
++            && scene
++                .surfaces
++                .iter()
++                .any(|surface| crate::surface_color::is_hdr(&surface.image_buffer));
++        if shows_hdr {
++            self.edr_linger = EDR_LINGER_DRAWS;
++        } else {
++            self.edr_linger = self.edr_linger.saturating_sub(1);
++        }
++        let wants_edr = self.edr_linger > 0;
++        if layer.wantsExtendedDynamicRangeContent() == wants_edr {
++            return;
++        }
++        // SAFETY: The constants are extern, from Core Graphics.
++        let colorspace_name = unsafe {
++            match (wants_edr, self.output_p3) {
++                (true, true) => Some(kCGColorSpaceExtendedDisplayP3),
++                (true, false) => Some(kCGColorSpaceExtendedSRGB),
++                (false, true) => Some(kCGColorSpaceDisplayP3),
++                (false, false) => None,
++            }
++        };
++        let colorspace = colorspace_name.and_then(|name| CGColorSpace::with_name(Some(name)));
++        layer.setColorspace(colorspace.as_deref());
++        layer.setPixelFormat(if wants_edr {
++            EDR_PIXEL_FORMAT
++        } else {
++            MTLPixelFormat::BGRA8Unorm
++        });
++        layer.setWantsExtendedDynamicRangeContent(wants_edr);
++        log::info!(
++            "{} extended dynamic range output (screen headroom {:.2})",
++            if wants_edr { "starting" } else { "stopping" },
++            self.screen_edr_headroom.0
++        );
++    }
++
++    /// Makes the drawing pipelines target `format`, building them the first
++    /// time it is used.
++    fn use_target_format(&mut self, format: MTLPixelFormat) -> Result<()> {
++        if self.target_format == format {
++            return Ok(());
++        }
++        let mut pipelines = match self.spare_pipelines.take() {
++            Some(spare) if spare.format == format => spare,
++            _ => TargetPipelines::build(&self.device, &self.library, format)?,
++        };
++        mem::swap(&mut self.path_tiles_pipeline_state, &mut pipelines.path_tiles);
++        mem::swap(&mut self.shadows_pipeline_state, &mut pipelines.shadows);
++        mem::swap(&mut self.quads_pipeline_state, &mut pipelines.quads);
++        mem::swap(&mut self.opaque_quads_pipeline_state, &mut pipelines.opaque_quads);
++        mem::swap(&mut self.underlines_pipeline_state, &mut pipelines.underlines);
++        mem::swap(&mut self.monochrome_sprites_pipeline_state, &mut pipelines.monochrome_sprites);
++        mem::swap(&mut self.polychrome_sprites_pipeline_state, &mut pipelines.polychrome_sprites);
++        mem::swap(&mut self.surfaces_pipeline_state, &mut pipelines.surfaces);
++        mem::swap(&mut self.native_views_pipeline_state, &mut pipelines.native_views);
++        pipelines.format = self.target_format;
++        self.target_format = format;
++        self.spare_pipelines = Some(pipelines);
++        Ok(())
++    }
++
+     pub fn update_transparency(&mut self, transparent: bool) {
+         self.opaque = !transparent;
+         if let Some(layer) = &self.layer {
+@@ -468,6 +640,7 @@ impl MetalRenderer {
+                 return;
+             }
+         };
++        self.update_edr(scene, &layer);
+         // Native views sit beneath the layer, so it can only be opaque, and
+         // eligible for direct-to-display presentation, while none are showing.
+         let shows_native_views = !scene.native_views.is_empty();
+@@ -514,6 +687,15 @@ impl MetalRenderer {
+         texture: &ProtocolObject<dyn MTLTexture>,
+         viewport_size: Size<DevicePixels>,
+     ) -> Result<Retained<ProtocolObject<dyn MTLCommandBuffer>>> {
++        // A display link may hand out a drawable made before the layer last
++        // changed format, so follow the texture rather than the layer.
++        let target_format = texture.pixelFormat();
++        self.use_target_format(target_format)?;
++        self.edr_headroom = if target_format == EDR_PIXEL_FORMAT {
++            self.screen_edr_headroom.1.max(1.0)
++        } else {
++            1.0
++        };
+         let mut writer = InstanceBufferWriter::new(
+             &self.device,
+             &self.instance_buffer_pool,
+@@ -1211,17 +1393,11 @@ impl MetalRenderer {
+                 DevicePixels::from(CVPixelBufferGetHeight(image_buffer) as i32),
+             );
+
+-            let pixel_format = CVPixelBufferGetPixelFormatType(image_buffer);
+-            anyhow::ensure!(
+-                pixel_format == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
+-                "unsupported surface pixel format: {pixel_format:#x}"
+-            );
++            let format = SurfaceFormat::of(image_buffer, self.output_p3, self.edr_headroom)?;
+
+-            let plane_texture = |plane, format| -> Result<CFRetained<CVMetalTexture>> {
+-                let width = CVPixelBufferGetWidthOfPlane(image_buffer, plane);
+-                let height = CVPixelBufferGetHeightOfPlane(image_buffer, plane);
++            let plane_texture = |plane, format, width, height| -> Result<CFRetained<CVMetalTexture>> {
+                 let mut texture = ptr::null_mut();
+-                // SAFETY: The buffer has two planes matching these formats and dimensions, and the output pointer is writable.
++                // SAFETY: The buffer has this plane in this format and these dimensions, and the output pointer is writable.
+                 let status = unsafe {
+                     CVMetalTextureCache::create_texture_from_image(
+                         None,
+@@ -1244,14 +1420,35 @@ impl MetalRenderer {
+                 // SAFETY: The successful create call transfers ownership of this non-null texture.
+                 Ok(unsafe { CFRetained::from_raw(texture) })
+             };
+-            let y_texture = plane_texture(0, MTLPixelFormat::R8Unorm)?;
+-            let cb_cr_texture = plane_texture(1, MTLPixelFormat::RG8Unorm)?;
++            let (y_texture, cb_cr_texture) = match format.planes {
++                SurfacePlanes::BiPlanar(luma, chroma) => {
++                    let plane = |index, pixel_format| {
++                        plane_texture(
++                            index,
++                            pixel_format,
++                            CVPixelBufferGetWidthOfPlane(image_buffer, index),
++                            CVPixelBufferGetHeightOfPlane(image_buffer, index),
++                        )
++                    };
++                    (plane(0, luma)?, plane(1, chroma)?)
++                }
++                SurfacePlanes::Packed(pixel_format) => {
++                    let texture = plane_texture(
++                        0,
++                        pixel_format,
++                        CVPixelBufferGetWidth(image_buffer),
++                        CVPixelBufferGetHeight(image_buffer),
++                    )?;
++                    (texture.clone(), texture)
++                }
++            };
+             let y_metal_texture =
+                 CVMetalTextureGetTexture(&y_texture).context("retrieving luma Metal texture")?;
+             let cb_cr_metal_texture = CVMetalTextureGetTexture(&cb_cr_texture)
+                 .context("retrieving chroma Metal texture")?;
++            let color: SurfaceColor = format.color;
+
+-            // SAFETY: The size is copied from a live value, and both planes match their shader texture slots.
++            // SAFETY: The size and colour are copied from live values, and both planes match their shader texture slots.
+             // The frame completion handler retains the CoreVideo wrappers until GPU reads finish.
+             unsafe {
+                 command_encoder.setVertexBytes_length_atIndex(
+@@ -1259,6 +1456,11 @@ impl MetalRenderer {
+                     mem::size_of_val(&texture_size),
+                     SurfaceInputIndex::TextureSize as usize,
+                 );
++                command_encoder.setFragmentBytes_length_atIndex(
++                    ptr::NonNull::from(&color).cast(),
++                    mem::size_of_val(&color),
++                    SurfaceInputIndex::Color as usize,
++                );
+                 command_encoder.setFragmentTexture_atIndex(
+                     Some(&y_metal_texture),
+                     SurfaceInputIndex::YTexture as usize,
+@@ -1628,6 +1830,7 @@ enum SurfaceInputIndex {
+     TextureSize = 3,
+     YTexture = 4,
+     CbCrTexture = 5,
++    Color = 6,
+ }
+
+ #[repr(C)]
+@@ -1747,6 +1950,7 @@ mod tests {
+     use gpui::Point;
+     use objc2_core_foundation::{CFDictionary, CFType};
+     use objc2_core_video::{
++        kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
+         CVPixelBufferCreate, CVPixelBufferGetBaseAddressOfPlane,
+         CVPixelBufferGetBytesPerRowOfPlane, CVPixelBufferLockBaseAddress, CVPixelBufferLockFlags,
+         CVPixelBufferUnlockBaseAddress, kCVPixelBufferIOSurfacePropertiesKey,
+diff --git a/crates/gpui_platform_apple/src/shaders.metal b/crates/gpui_platform_apple/src/shaders.metal
+index 0575768472cb5a49325854d5ec342053d143b46b..29815ed352a6c5e83a612d911efba503fc129395 100644
+--- a/crates/gpui_platform_apple/src/shaders.metal
++++ b/crates/gpui_platform_apple/src/shaders.metal
+@@ -950,22 +950,125 @@ vertex SurfaceVertexOutput surface_vertex(
+       texture_position};
+ }
+
++// Colour description of one surface, written by `SurfaceColor` in
++// metal_renderer.rs. Keep the two layouts identical.
++struct SurfaceColor {
++  // Columns applied to (y, cb, cr, 1) as sampled; folds in the range offsets.
++  float4 ycbcr_to_rgb[4];
++  // Rows of the linear source-to-output primaries matrix (xyz used).
++  float4 to_output_primaries[3];
++  // 0: legacy (no colour management), 1: SDR, 2: PQ, 3: HLG.
++  uint transfer;
++  // 1 when the surface is already RGB (BGRA); the matrix is then unused.
++  uint is_rgb;
++  // Brightest value the target can show, in units of SDR white (1 for SDR).
++  float headroom;
++  // Brightest value in the content, in units of SDR white.
++  float content_peak;
++};
++
++constant float SURFACE_SDR_WHITE_NITS = 203.0;
++
++float3 surface_srgb_to_linear(float3 c) {
++  float3 a = abs(c);
++  float3 lin = select(pow((a + 0.055) / 1.055, 2.4), a / 12.92, a <= 0.04045);
++  return sign(c) * lin;
++}
++
++// Extended sRGB encoding: values above 1 continue the curve.
++float3 surface_linear_to_srgb(float3 c) {
++  float3 a = abs(c);
++  float3 enc =
++      select(1.055 * pow(a, 1.0 / 2.4) - 0.055, a * 12.92, a <= 0.0031308);
++  return sign(c) * enc;
++}
++
++// SMPTE ST 2084 EOTF, returning nits.
++float3 surface_pq_to_nits(float3 e) {
++  const float m1 = 0.1593017578125;
++  const float m2 = 78.84375;
++  const float c1 = 0.8359375;
++  const float c2 = 18.8515625;
++  const float c3 = 18.6875;
++  float3 p = pow(clamp(e, 0.0, 1.0), 1.0 / m2);
++  return 10000.0 * pow(max(p - c1, 0.0) / (c2 - c3 * p), 1.0 / m1);
++}
++
++// ITU-R BT.2100 HLG: inverse OETF, then the reference OOTF for a 1000 nit
++// display, returning nits. `rgb_to_y` is the luminance row of the source.
++float3 surface_hlg_to_nits(float3 e, float3 rgb_to_y) {
++  const float a = 0.17883277;
++  const float b = 0.28466892;
++  const float c = 0.55991073;
++  float3 x = clamp(e, 0.0, 1.0);
++  float3 scene = select((exp((x - c) / a) + b) / 12.0, x * x / 3.0, x <= 0.5);
++  float ys = max(dot(rgb_to_y, scene), 1e-6);
++  return 1000.0 * scene * pow(ys, 1.2 - 1.0);
++}
++
++// Rolls values above a knee off so that `peak` lands on `headroom`, keeping
++// the hue by scaling all channels by the same factor.
++float3 surface_tone_map(float3 rgb, float headroom, float peak) {
++  if (peak <= headroom) {
++    return rgb;
++  }
++  float knee = 0.75 * headroom;
++  float m = max(max(rgb.r, rgb.g), rgb.b);
++  if (m <= knee) {
++    return rgb;
++  }
++  float s = (m - knee) / (headroom - knee);
++  float w = (peak - knee) / (headroom - knee);
++  float mapped =
++      knee + (headroom - knee) * (s * (1.0 + s / (w * w)) / (1.0 + s));
++  return rgb * (min(mapped, headroom) / m);
++}
++
+ fragment float4 surface_fragment(SurfaceFragmentInput input [[stage_in]],
+                                  texture2d<float> y_texture
+                                  [[texture(SurfaceInputIndex_YTexture)]],
+                                  texture2d<float> cb_cr_texture
+-                                 [[texture(SurfaceInputIndex_CbCrTexture)]]) {
++                                 [[texture(SurfaceInputIndex_CbCrTexture)]],
++                                 constant SurfaceColor *color
++                                 [[buffer(SurfaceInputIndex_Color)]]) {
+   constexpr sampler texture_sampler(mag_filter::linear, min_filter::linear);
+-  const float4x4 ycbcrToRGBTransform =
+-      float4x4(float4(+1.0000f, +1.0000f, +1.0000f, +0.0000f),
+-               float4(+0.0000f, -0.3441f, +1.7720f, +0.0000f),
+-               float4(+1.4020f, -0.7141f, +0.0000f, +0.0000f),
+-               float4(-0.7010f, +0.5291f, -0.8860f, +1.0000f));
+-  float4 ycbcr = float4(
+-      y_texture.sample(texture_sampler, input.texture_position).r,
+-      cb_cr_texture.sample(texture_sampler, input.texture_position).rg, 1.0);
+-
+-  return ycbcrToRGBTransform * ycbcr;
++  float4 first = y_texture.sample(texture_sampler, input.texture_position);
++  float3 rgb;
++  if (color->is_rgb != 0) {
++    rgb = first.rgb;
++  } else {
++    float4 ycbcr = float4(
++        first.r,
++        cb_cr_texture.sample(texture_sampler, input.texture_position).rg, 1.0);
++    float4x4 to_rgb = float4x4(color->ycbcr_to_rgb[0], color->ycbcr_to_rgb[1],
++                               color->ycbcr_to_rgb[2], color->ycbcr_to_rgb[3]);
++    rgb = (to_rgb * ycbcr).rgb;
++  }
++
++  if (color->transfer == 0) {
++    return float4(rgb, 1.0);
++  }
++
++  // float3x3 takes columns; the Rust side writes rows.
++  float3x3 to_output = transpose(float3x3(color->to_output_primaries[0].xyz,
++                                          color->to_output_primaries[1].xyz,
++                                          color->to_output_primaries[2].xyz));
++  float3 linear_rgb;
++  if (color->transfer == 1) {
++    linear_rgb = to_output * surface_srgb_to_linear(clamp(rgb, 0.0, 1.0));
++    linear_rgb = clamp(linear_rgb, 0.0, 1.0);
++  } else {
++    // HLG's OOTF needs the source's luminance row; BT.2020 is the only HDR
++    // source in practice.
++    float3 nits =
++        color->transfer == 2
++            ? surface_pq_to_nits(rgb)
++            : surface_hlg_to_nits(rgb, float3(0.2627, 0.6780, 0.0593));
++    linear_rgb = max(to_output * (nits / SURFACE_SDR_WHITE_NITS), 0.0);
++    linear_rgb =
++        surface_tone_map(linear_rgb, color->headroom, color->content_peak);
++  }
++  return float4(surface_linear_to_srgb(linear_rgb), 1.0);
+ }
+
+ struct NativeViewVertexOutput {
+diff --git a/crates/gpui_platform_apple/src/surface_color.rs b/crates/gpui_platform_apple/src/surface_color.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..92bd576eea4ce3f8bcafb4a81ff015eb1b66e0d5
+--- /dev/null
++++ b/crates/gpui_platform_apple/src/surface_color.rs
+@@ -0,0 +1,338 @@
++//! How a video surface's pixels become output colour.
++//!
++//! GPUI's first surface format, full-range 8-bit NV12, keeps its original
++//! fixed BT.601 conversion with no colour management. Every other format is
++//! read the way its CoreVideo attachments describe it: matrix, primaries
++//! and transfer function, with PQ and HLG mapped to the brightness the
++//! output can show (`headroom`, in units of SDR white).
++
++use anyhow::{Result, bail};
++use objc2_core_foundation::{CFRetained, CFString, CFType};
++use objc2_core_video::{
++    CVPixelBuffer, CVPixelBufferGetPixelFormatType, kCVImageBufferColorPrimaries_DCI_P3,
++    kCVImageBufferColorPrimaries_ITU_R_2020, kCVImageBufferColorPrimaries_P3_D65,
++    kCVImageBufferColorPrimariesKey, kCVImageBufferTransferFunction_ITU_R_2100_HLG,
++    kCVImageBufferTransferFunction_SMPTE_ST_2084_PQ, kCVImageBufferTransferFunctionKey,
++    kCVImageBufferYCbCrMatrix_ITU_R_2020, kCVImageBufferYCbCrMatrix_ITU_R_601_4,
++    kCVImageBufferYCbCrMatrix_SMPTE_240M_1995, kCVImageBufferYCbCrMatrixKey,
++    kCVPixelFormatType_32BGRA, kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
++    kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
++    kCVPixelFormatType_420YpCbCr10BiPlanarFullRange,
++    kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange,
++};
++use objc2_metal::MTLPixelFormat;
++use std::ptr;
++
++/// The colour description the surface fragment shader reads. Must match
++/// `SurfaceColor` in shaders.metal.
++#[repr(C)]
++#[derive(Clone, Copy, Debug, PartialEq)]
++pub(crate) struct SurfaceColor {
++    /// Columns applied to (y, cb, cr, 1) as sampled, range offsets included.
++    pub ycbcr_to_rgb: [[f32; 4]; 4],
++    /// Rows of the linear source-to-output primaries matrix.
++    pub to_output_primaries: [[f32; 4]; 3],
++    pub transfer: u32,
++    pub is_rgb: u32,
++    pub headroom: f32,
++    pub content_peak: f32,
++}
++
++const TRANSFER_LEGACY: u32 = 0;
++const TRANSFER_SDR: u32 = 1;
++const TRANSFER_PQ: u32 = 2;
++const TRANSFER_HLG: u32 = 3;
++
++/// Reference white for HDR content (ITU-R BT.2408).
++const SDR_WHITE_NITS: f32 = 203.0;
++/// Assumed peak of HDR content that carries no light level metadata.
++const DEFAULT_HDR_PEAK_NITS: f32 = 1000.0;
++
++/// How a surface's planes are laid out for Metal.
++pub(crate) enum SurfacePlanes {
++    /// One packed RGB plane.
++    Packed(MTLPixelFormat),
++    /// A luma plane and an interleaved chroma plane.
++    BiPlanar(MTLPixelFormat, MTLPixelFormat),
++}
++
++pub(crate) struct SurfaceFormat {
++    pub planes: SurfacePlanes,
++    pub color: SurfaceColor,
++}
++
++#[derive(Clone, Copy, PartialEq)]
++enum Primaries {
++    Bt709,
++    P3,
++    Bt2020,
++}
++
++impl SurfaceFormat {
++    /// Reads the format and colour of `buffer`. `output_p3` is whether the
++    /// target is tagged Display P3 (otherwise sRGB); `headroom` is the
++    /// brightest value it can show, in units of SDR white.
++    // CoreVideo's format constants are lowercase, which the lint takes for
++    // bindings in match patterns.
++    #[allow(non_upper_case_globals)]
++    pub fn of(buffer: &CVPixelBuffer, output_p3: bool, headroom: f32) -> Result<Self> {
++        let pixel_format = CVPixelBufferGetPixelFormatType(buffer);
++        let (planes, bits, full_range) = match pixel_format {
++            kCVPixelFormatType_420YpCbCr8BiPlanarFullRange => {
++                return Ok(Self::legacy());
++            }
++            kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange => (
++                SurfacePlanes::BiPlanar(MTLPixelFormat::R8Unorm, MTLPixelFormat::RG8Unorm),
++                8,
++                false,
++            ),
++            kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange => (
++                SurfacePlanes::BiPlanar(MTLPixelFormat::R16Unorm, MTLPixelFormat::RG16Unorm),
++                10,
++                false,
++            ),
++            kCVPixelFormatType_420YpCbCr10BiPlanarFullRange => (
++                SurfacePlanes::BiPlanar(MTLPixelFormat::R16Unorm, MTLPixelFormat::RG16Unorm),
++                10,
++                true,
++            ),
++            kCVPixelFormatType_32BGRA => (SurfacePlanes::Packed(MTLPixelFormat::BGRA8Unorm), 8, true),
++            other => bail!("unsupported surface pixel format: {other:#x}"),
++        };
++
++        let transfer = transfer_of(buffer);
++        let source_primaries = primaries_of(buffer);
++        let output_primaries = if output_p3 { Primaries::P3 } else { Primaries::Bt709 };
++        let is_rgb = matches!(planes, SurfacePlanes::Packed(_));
++
++        let is_hdr = matches!(transfer, TRANSFER_PQ | TRANSFER_HLG);
++        let (kr, kb) = if is_rgb { (0.2126, 0.0722) } else { matrix_of(buffer) };
++        let color = SurfaceColor {
++            ycbcr_to_rgb: ycbcr_to_rgb(kr, kb, bits, full_range),
++            to_output_primaries: primaries_matrix(source_primaries, output_primaries),
++            transfer,
++            is_rgb: is_rgb as u32,
++            headroom: headroom.max(1.0),
++            content_peak: if is_hdr {
++                DEFAULT_HDR_PEAK_NITS / SDR_WHITE_NITS
++            } else {
++                1.0
++            },
++        };
++        Ok(Self { planes, color })
++    }
++
++    /// GPUI's original surface: full-range 8-bit NV12 with a fixed BT.601
++    /// matrix and no colour management.
++    fn legacy() -> Self {
++        Self {
++            planes: SurfacePlanes::BiPlanar(MTLPixelFormat::R8Unorm, MTLPixelFormat::RG8Unorm),
++            color: SurfaceColor {
++                ycbcr_to_rgb: [
++                    [1.0, 1.0, 1.0, 0.0],
++                    [0.0, -0.3441, 1.7720, 0.0],
++                    [1.4020, -0.7141, 0.0, 0.0],
++                    [-0.7010, 0.5291, -0.8860, 1.0],
++                ],
++                to_output_primaries: IDENTITY,
++                transfer: TRANSFER_LEGACY,
++                is_rgb: 0,
++                headroom: 1.0,
++                content_peak: 1.0,
++            },
++        }
++    }
++}
++
++/// Whether `buffer` will want EDR output, without building its full colour.
++pub(crate) fn is_hdr(buffer: &CVPixelBuffer) -> bool {
++    CVPixelBufferGetPixelFormatType(buffer) != kCVPixelFormatType_420YpCbCr8BiPlanarFullRange
++        && matches!(transfer_of(buffer), TRANSFER_PQ | TRANSFER_HLG)
++}
++
++fn attachment(buffer: &CVPixelBuffer, key: &CFString) -> Option<CFRetained<CFType>> {
++    // SAFETY: `key` is a live CFString and a null mode pointer is allowed.
++    unsafe { buffer.attachment(key, ptr::null_mut()) }
++}
++
++fn attachment_is(value: &Option<CFRetained<CFType>>, expected: &CFString) -> bool {
++    value
++        .as_deref()
++        .and_then(|value| value.downcast_ref::<CFString>())
++        .is_some_and(|value| value == expected)
++}
++
++fn transfer_of(buffer: &CVPixelBuffer) -> u32 {
++    // SAFETY: These are immutable CoreVideo constants.
++    let (key, pq, hlg) = unsafe {
++        (
++            kCVImageBufferTransferFunctionKey,
++            kCVImageBufferTransferFunction_SMPTE_ST_2084_PQ,
++            kCVImageBufferTransferFunction_ITU_R_2100_HLG,
++        )
++    };
++    let value = attachment(buffer, key);
++    if attachment_is(&value, pq) {
++        TRANSFER_PQ
++    } else if attachment_is(&value, hlg) {
++        TRANSFER_HLG
++    } else {
++        TRANSFER_SDR
++    }
++}
++
++fn primaries_of(buffer: &CVPixelBuffer) -> Primaries {
++    // SAFETY: These are immutable CoreVideo constants.
++    let (key, bt2020, p3, dci) = unsafe {
++        (
++            kCVImageBufferColorPrimariesKey,
++            kCVImageBufferColorPrimaries_ITU_R_2020,
++            kCVImageBufferColorPrimaries_P3_D65,
++            kCVImageBufferColorPrimaries_DCI_P3,
++        )
++    };
++    let value = attachment(buffer, key);
++    if attachment_is(&value, bt2020) {
++        Primaries::Bt2020
++    } else if attachment_is(&value, p3) || attachment_is(&value, dci) {
++        Primaries::P3
++    } else {
++        // BT.709, and the SD primaries close enough to it, or no tag.
++        Primaries::Bt709
++    }
++}
++
++/// Kr and Kb of the buffer's YCbCr matrix; BT.709 when untagged.
++fn matrix_of(buffer: &CVPixelBuffer) -> (f32, f32) {
++    // SAFETY: These are immutable CoreVideo constants.
++    let (key, bt601, bt2020, smpte240) = unsafe {
++        (
++            kCVImageBufferYCbCrMatrixKey,
++            kCVImageBufferYCbCrMatrix_ITU_R_601_4,
++            kCVImageBufferYCbCrMatrix_ITU_R_2020,
++            kCVImageBufferYCbCrMatrix_SMPTE_240M_1995,
++        )
++    };
++    let value = attachment(buffer, key);
++    if attachment_is(&value, bt601) {
++        (0.299, 0.114)
++    } else if attachment_is(&value, bt2020) {
++        (0.2627, 0.0593)
++    } else if attachment_is(&value, smpte240) {
++        (0.212, 0.087)
++    } else {
++        (0.2126, 0.0722)
++    }
++}
++
++/// The matrix the shader applies to (y, cb, cr, 1) as sampled. For 10-bit
++/// formats the sample is the 16-bit container's value, with the code in its
++/// top bits.
++fn ycbcr_to_rgb(kr: f32, kb: f32, bits: u32, full_range: bool) -> [[f32; 4]; 4] {
++    let scale = if bits == 10 { 65535.0 / 64.0 } else { 255.0 };
++    let unit = (1u32 << (bits - 8)) as f32;
++    let (y_offset, y_range, c_offset, c_range) = if full_range {
++        let max = ((1u32 << bits) - 1) as f32;
++        (0.0, max, 128.0 * unit, max)
++    } else {
++        (16.0 * unit, 219.0 * unit, 128.0 * unit, 224.0 * unit)
++    };
++    // y' = a_y * sample + b_y, and the same for both chroma channels.
++    let (a_y, b_y) = (scale / y_range, -y_offset / y_range);
++    let (a_c, b_c) = (scale / c_range, -c_offset / c_range);
++
++    let kg = 1.0 - kr - kb;
++    let cb = [0.0, -2.0 * kb * (1.0 - kb) / kg, 2.0 * (1.0 - kb)];
++    let cr = [2.0 * (1.0 - kr), -2.0 * kr * (1.0 - kr) / kg, 0.0];
++    let column = |coefficients: [f32; 3], a: f32| {
++        [coefficients[0] * a, coefficients[1] * a, coefficients[2] * a, 0.0]
++    };
++    let offset = [
++        b_y + b_c * (cb[0] + cr[0]),
++        b_y + b_c * (cb[1] + cr[1]),
++        b_y + b_c * (cb[2] + cr[2]),
++        1.0,
++    ];
++    [column([1.0, 1.0, 1.0], a_y), column(cb, a_c), column(cr, a_c), offset]
++}
++
++const IDENTITY: [[f32; 4]; 3] = [
++    [1.0, 0.0, 0.0, 0.0],
++    [0.0, 1.0, 0.0, 0.0],
++    [0.0, 0.0, 1.0, 0.0],
++];
++
++/// Linear RGB to linear RGB between two sets of primaries (all D65).
++fn primaries_matrix(from: Primaries, to: Primaries) -> [[f32; 4]; 3] {
++    use Primaries::*;
++    match (from, to) {
++        (a, b) if a == b => IDENTITY,
++        (Bt709, P3) => [
++            [0.8225, 0.1774, 0.0000, 0.0],
++            [0.0332, 0.9669, 0.0000, 0.0],
++            [0.0171, 0.0724, 0.9108, 0.0],
++        ],
++        (Bt2020, P3) => [
++            [1.3434, -0.2822, -0.0612, 0.0],
++            [-0.0653, 1.0758, -0.0105, 0.0],
++            [0.0028, -0.0196, 1.0168, 0.0],
++        ],
++        (P3, Bt709) => [
++            [1.2249, -0.2247, 0.0000, 0.0],
++            [-0.0420, 1.0419, 0.0000, 0.0],
++            [-0.0197, -0.0786, 1.0979, 0.0],
++        ],
++        (Bt2020, Bt709) => [
++            [1.6605, -0.5876, -0.0728, 0.0],
++            [-0.1246, 1.1329, -0.0083, 0.0],
++            [-0.0182, -0.1006, 1.1187, 0.0],
++        ],
++        // Only P3 and BT.709 are outputs.
++        _ => IDENTITY,
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn apply(m: [[f32; 4]; 4], y: f32, cb: f32, cr: f32) -> [f32; 3] {
++        let v = [y, cb, cr, 1.0];
++        let mut out = [0.0; 3];
++        for (row, value) in out.iter_mut().enumerate() {
++            *value = (0..4).map(|column| m[column][row] * v[column]).sum();
++        }
++        out
++    }
++
++    fn close(a: [f32; 3], b: [f32; 3]) -> bool {
++        a.iter().zip(b).all(|(a, b)| (a - b).abs() < 2e-3)
++    }
++
++    #[test]
++    fn video_range_8_bit_black_and_white() {
++        let m = ycbcr_to_rgb(0.2126, 0.0722, 8, false);
++        assert!(close(apply(m, 16.0 / 255.0, 0.5 * 256.0 / 255.0, 128.0 / 255.0), [0.0; 3]));
++        assert!(close(apply(m, 235.0 / 255.0, 128.0 / 255.0, 128.0 / 255.0), [1.0; 3]));
++    }
++
++    #[test]
++    fn video_range_10_bit_white_and_red() {
++        let m = ycbcr_to_rgb(0.2627, 0.0593, 10, false);
++        let sample = |code: f32| code * 64.0 / 65535.0;
++        assert!(close(apply(m, sample(940.0), sample(512.0), sample(512.0)), [1.0; 3]));
++        // BT.2020 red: Y' = Kr, Cb' = -Kr / (2 (1 - Kb)), Cr' = 0.5.
++        let (kr, kb) = (0.2627f32, 0.0593f32);
++        let y = 64.0 + 876.0 * kr;
++        let cb = 512.0 + 896.0 * (-kr / (2.0 * (1.0 - kb)));
++        let cr = 512.0 + 896.0 * 0.5;
++        assert!(close(apply(m, sample(y), sample(cb), sample(cr)), [1.0, 0.0, 0.0]));
++    }
++
++    #[test]
++    fn full_range_10_bit_white() {
++        let m = ycbcr_to_rgb(0.2126, 0.0722, 10, true);
++        let sample = |code: f32| code * 64.0 / 65535.0;
++        assert!(close(apply(m, sample(1023.0), sample(512.0), sample(512.0)), [1.0; 3]));
++    }
++}
+diff --git a/crates/gpui_platform_macos/src/window.rs b/crates/gpui_platform_macos/src/window.rs
+index 17d89dfcf9384fa5c9766ab9f4b1bc1dadb5fe0c..bba2d6f87400ead69fe1bc16cb9fe25bb6e9295c 100644
+--- a/crates/gpui_platform_macos/src/window.rs
++++ b/crates/gpui_platform_macos/src/window.rs
+@@ -2254,6 +2254,13 @@ impl PlatformWindow for MacWindow {
+             view_link.did_present();
+         }
+         let mut this = self.0.lock();
++        let (potential, current) = this.native_window().screen().map_or((1.0, 1.0), |screen| {
++            (
++                screen.maximumPotentialExtendedDynamicRangeColorComponentValue() as f32,
++                screen.maximumExtendedDynamicRangeColorComponentValue() as f32,
++            )
++        });
++        this.renderer.set_edr_headroom(potential, current);
+         let native_view_layout = native_views::plan_layout(&this, scene);
+         native_views::update_background(&mut this, scene);
+         native_views::scene_drawn(&mut this, scene);

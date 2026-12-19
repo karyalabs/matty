@@ -87,6 +87,19 @@ impl MainWindow {
             .filter(|_| !self.threads_open && !self.drafts_open && self.login.is_none())
     }
 
+    /// The sidebar's model, as drawn.
+    pub(crate) fn sidebar_model_for_tests<'a>(
+        &'a self,
+        cx: &'a gpui_kit::App,
+    ) -> &'a crate::sidebar::SidebarModel {
+        self.sidebar.read(cx).model()
+    }
+
+    /// Whether the messaging help is open.
+    pub(crate) fn messaging_help_open_for_tests(&self, cx: &gpui_kit::App) -> bool {
+        self.messaging_help.read(cx).handle().is_open()
+    }
+
     /// Whether the second pane shows and has focus.
     pub(super) fn second_focused(&self) -> bool {
         self.shown_split().is_some() && self.split.focused == Pane::Second
@@ -117,6 +130,8 @@ impl MainWindow {
     /// Cmd/Ctrl+\: with a split, focus its second pane; otherwise open the
     /// channel before this one beside it, or this one when there is none.
     fn split_from_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // A held switch first shows the channel it switches to.
+        self.end_pending_open(window, cx);
         if self.shown_split().is_some() {
             return self.focus_pane_composer(Pane::Second, window, cx);
         }
@@ -142,6 +157,8 @@ impl MainWindow {
         if self.login.is_some() {
             return;
         }
+        // A held switch first shows the channel it switches to.
+        self.end_pending_open(window, cx);
         // Split view sits beside a channel, not Threads or Drafts.
         if (self.threads_open || self.drafts_open)
             && let Some(main) = self.selected_channel.clone()
@@ -237,6 +254,8 @@ impl MainWindow {
     /// Ends split view. `forget` drops its saved place, as the user closing
     /// it does; signing out keeps it for next time.
     fn close_split(&mut self, forget: bool, window: &mut Window, cx: &mut Context<Self>) {
+        // A held switch first shows the channel it switches to.
+        self.end_pending_open(window, cx);
         let Some(pane) = self.split.pane.take() else {
             return;
         };
@@ -351,6 +370,8 @@ impl MainWindow {
     /// Cmd/Ctrl+Alt+\ or the header's "Swap panes": the two channels trade
     /// places, and focus stays on the same side.
     pub(super) fn swap_panes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // A held switch first shows the channel it switches to.
+        self.end_pending_open(window, cx);
         let (Some(second), Some(main)) = (
             self.shown_split()
                 .map(|pane| pane.read(cx).channel_id().clone()),
@@ -384,6 +405,8 @@ impl MainWindow {
     /// Makes `pane` the focused one: the sidebar marks its channel, and
     /// its channel counts as read if the user can see its newest post.
     fn focus_pane(&mut self, pane: Pane, window: &mut Window, cx: &mut Context<Self>) {
+        // A held switch first shows the channel it switches to.
+        self.end_pending_open(window, cx);
         if self.shown_split().is_none() || self.split.focused == pane {
             return;
         }
@@ -603,7 +626,7 @@ impl MainWindow {
         } else {
             self.right_pane.update(cx, |right, cx| {
                 right.set_content(
-                    thread.map(|thread| RightPaneContent::Thread(Box::new(thread))),
+                    thread.map(|thread| RightPaneContent::Thread(std::rc::Rc::new(thread))),
                     cx,
                 );
             });
@@ -650,6 +673,17 @@ impl MainWindow {
         });
         self.right_pane_open = true;
         cx.notify();
+    }
+
+    /// Tells the main pane's channel view the width it is about to get, so
+    /// that it lays out for it in the same frame. Beside a second pane its
+    /// share is the user's, and the view measures it.
+    pub(super) fn expect_channel_width(&self, layout: Layout, cx: &mut Context<Self>) {
+        if self.shown_split().is_some() && layout.split {
+            return;
+        }
+        self.channel
+            .update(cx, |channel, _| channel.expect_width(px(layout.channels)));
     }
 
     /// The channel view, or both panes side by side with gpuicn's
@@ -772,6 +806,11 @@ impl MainWindow {
     /// Whether the sidebar marks `id` unread.
     pub(crate) fn is_unread_for_tests(&self, id: &str, cx: &gpui_kit::App) -> bool {
         self.sidebar.read(cx).is_unread(id)
+    }
+
+    /// Whether the channel view counts itself shown to the user (#2006).
+    pub(crate) fn channel_in_view_for_tests(&self, cx: &gpui_kit::App) -> bool {
+        self.channel.read(cx).in_view()
     }
 
     /// The second pane's channel and the bodies of its posts.
@@ -912,12 +951,15 @@ impl MainWindow {
             forward: self.history_at + 1 < self.history.len(),
             sidebar_hidden: !self.sidebar_visible || layout.sidebar_drawer,
             controls: false,
+            controls_row: false,
             drag: true,
-            hidden_mentions: match self.badge {
+            hidden_mentions: match self.badge.unwrap_or_default() {
                 matty_notify::Badge::Mentions(count) => count,
                 _ => 0,
             },
-            hidden_unread: self.badge != matty_notify::Badge::Clear,
+            hidden_unread: self
+                .badge
+                .is_some_and(|badge| badge != matty_notify::Badge::Clear),
             panel,
         };
         self.sidebar
@@ -934,12 +976,18 @@ impl MainWindow {
         let (mut main, mut second, mut pane) = (nav, plain, plain);
         if self.right_pane_expanded() {
             // Alone in the channel's place, the pane is the whole top row.
-            pane = ends(nav);
+            // Its header stays under the controls' row, so Collapse is
+            // where Expand was.
+            pane = ends(PaneChrome {
+                controls_row: true,
+                ..nav
+            });
         } else if !full {
             if right {
                 main.destinations = false;
                 pane = ends(PaneChrome {
                     destinations: true,
+                    controls_row: true,
                     panel,
                     ..pane
                 });

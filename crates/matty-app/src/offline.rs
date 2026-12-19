@@ -32,6 +32,7 @@ pub fn refusal(action: &str) -> Option<SharedString> {
         "remove acknowledgement" => t!("offline-remove-acknowledgement"),
         "schedule message" => t!("offline-schedule-message"),
         "change scheduled message" => t!("offline-change-scheduled-message"),
+        "send scheduled message now" => t!("offline-send-scheduled-now"),
         "delete scheduled message" => t!("offline-delete-scheduled-message"),
         "run action" => t!("offline-run-action"),
         "run command" => t!("offline-run-command"),

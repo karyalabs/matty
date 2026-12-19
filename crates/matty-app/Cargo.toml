@@ -50,9 +50,10 @@ keyring.workspace = true
 [target.'cfg(target_os = "macos")'.dependencies]
 # Who opens mattermost:// links, and asking to take them over (#489).
 block2.workspace = true
+raw-window-handle = "0.6"
 objc2.workspace = true
-objc2-app-kit = { workspace = true, features = ["NSWorkspace", "block2"] }
-objc2-foundation = { workspace = true, features = ["NSURL"] }
+objc2-app-kit = { workspace = true, features = ["NSWorkspace", "NSView", "NSWindow", "block2"] }
+objc2-foundation = { workspace = true, features = ["NSURL", "NSNotification", "NSOperation", "block2"] }
 
 [target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies]
 rustix.workspace = true
@@ -60,8 +61,11 @@ rustix.workspace = true
 # The tray icon for "Keep running when closed" (#634).
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus.workspace = true
-# The computer's idle time under X11, for the automatic Away.
+# The computer's idle time under X11, and from the compositor under Wayland,
+# for the automatic Away. GPUI already builds both Wayland crates.
 x11rb = { version = "0.13", default-features = false, features = ["screensaver"] }
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 raw-window-handle = "0.6"

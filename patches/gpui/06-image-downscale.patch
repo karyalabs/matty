@@ -1,0 +1,680 @@
+diff --git a/crates/gpui/src/assets.rs b/crates/gpui/src/assets.rs
+index 6d36300d85b8faff16cbab482c05a0b4577426f7..024615d29dd1bf7a098e0f9a5c9c10f11e1d980d 100644
+--- a/crates/gpui/src/assets.rs
++++ b/crates/gpui/src/assets.rs
+@@ -9,6 +9,10 @@ use std::{
+     sync::atomic::{AtomicUsize, Ordering::SeqCst},
+ };
+ 
++mod downscale;
++
++pub(crate) use downscale::{downscale_bgra, image_atlas_size};
++
+ /// A source of assets for this app to use.
+ pub trait AssetSource: 'static + Send + Sync {
+     /// Load the given asset from the source path.
+@@ -37,6 +41,9 @@ pub struct ImageId(pub usize);
+ pub struct RenderImageParams {
+     pub image_id: ImageId,
+     pub frame_index: usize,
++    /// The size the frame is stored at in the atlas. Smaller than the frame when the image is
++    /// drawn much smaller than its source, so the same frame can be stored at several sizes.
++    pub size: Size<DevicePixels>,
+ }
+ 
+ /// A cached and processed image, in BGRA format
+diff --git a/crates/gpui/src/assets/downscale.rs b/crates/gpui/src/assets/downscale.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..57125349c8256bed1660e1d90044893efee4aa1f
+--- /dev/null
++++ b/crates/gpui/src/assets/downscale.rs
+@@ -0,0 +1,244 @@
++//! Shrinks raster images on the CPU before they're uploaded to the sprite atlas.
++//!
++//! The renderers sample images with a single bilinear tap and no mip levels, so an image drawn
++//! much smaller than its source skips most of its pixels and aliases. Averaging the source
++//! pixels down to about the drawn size first avoids that.
++
++use crate::{DevicePixels, Size, size};
++
++/// An image is shrunk only when it's drawn this many times smaller than its source. Below that,
++/// a bilinear tap still covers the pixels between samples well enough.
++const MIN_DOWNSCALE: f32 = 1.5;
++
++/// Atlas sizes are rounded to this many steps per halving, so an image animated through many
++/// sizes is resampled only a few times per octave.
++const STEPS_PER_OCTAVE: f32 = 4.;
++
++/// The size to store an image of `source` size in the atlas when it's drawn at `drawn` device
++/// pixels.
++///
++/// That's `source` unless the image is drawn more than [`MIN_DOWNSCALE`] times smaller in both
++/// directions. Then it's `source` shrunk by the largest step of a quarter octave that keeps it
++/// at least as large as `drawn`, so the renderer still only shrinks it by less than a step.
++pub(crate) fn image_atlas_size(source: Size<DevicePixels>, drawn: Size<f32>) -> Size<DevicePixels> {
++    if source.width.0 <= 0 || source.height.0 <= 0 || drawn.width <= 0. || drawn.height <= 0. {
++        return source;
++    }
++    let ratio = (source.width.0 as f32 / drawn.width).min(source.height.0 as f32 / drawn.height);
++    if ratio <= MIN_DOWNSCALE {
++        return source;
++    }
++    let steps = (ratio.log2() * STEPS_PER_OCTAVE).floor();
++    let scale = (steps / STEPS_PER_OCTAVE).exp2();
++    size(
++        DevicePixels((source.width.0 as f32 / scale).ceil().max(1.) as i32),
++        DevicePixels((source.height.0 as f32 / scale).ceil().max(1.) as i32),
++    )
++}
++
++/// Shrinks straight-alpha BGRA8 `pixels` of size `from` to size `to` by averaging the source
++/// pixels each destination pixel covers.
++///
++/// Colors are averaged weighted by their alpha, so transparent pixels don't darken the edges of
++/// opaque ones.
++pub(crate) fn downscale_bgra(
++    pixels: &[u8],
++    from: Size<DevicePixels>,
++    to: Size<DevicePixels>,
++) -> Vec<u8> {
++    let (from_width, from_height) = (from.width.0 as usize, from.height.0 as usize);
++    let (to_width, to_height) = (to.width.0 as usize, to.height.0 as usize);
++    debug_assert_eq!(pixels.len(), from_width * from_height * 4);
++    debug_assert!(to_width <= from_width && to_height <= from_height);
++
++    let columns = coverage(from_width, to_width);
++    let rows = coverage(from_height, to_height);
++
++    // Shrink each source row horizontally, with premultiplied colors, and add it to the
++    // destination rows it covers. A source row covers at most a few destination rows, so the
++    // shrunk rows aren't kept.
++    let mut sums = vec![[0f32; 4]; to_width * to_height];
++    let mut premultiplied = vec![[0f32; 4]; from_width];
++    let mut narrowed = vec![[0f32; 4]; to_width];
++    let mut first_row = 0;
++    for (y, source_row) in pixels.chunks_exact(from_width * 4).enumerate() {
++        for (pixel, &[b, g, r, a]) in premultiplied.iter_mut().zip(source_row.as_chunks().0) {
++            let alpha = f32::from(a);
++            *pixel = [
++                f32::from(b) * alpha,
++                f32::from(g) * alpha,
++                f32::from(r) * alpha,
++                alpha,
++            ];
++        }
++        for (column, narrowed_pixel) in columns.iter().zip(&mut narrowed) {
++            *narrowed_pixel = column.weigh(|x| premultiplied[x]);
++        }
++        while rows[first_row].end() <= y {
++            first_row += 1;
++        }
++        for (row_index, row) in rows.iter().enumerate().skip(first_row) {
++            let Some(weight) = row.weight(y) else {
++                break;
++            };
++            let sum_row = &mut sums[row_index * to_width..][..to_width];
++            for (sum, value) in sum_row.iter_mut().zip(&narrowed) {
++                for (sum, value) in sum.iter_mut().zip(value) {
++                    *sum += value * weight;
++                }
++            }
++        }
++    }
++
++    // Unpremultiply.
++    let mut output = vec![0; to_width * to_height * 4];
++    for ([b, g, r, alpha], output_pixel) in sums.into_iter().zip(output.chunks_exact_mut(4)) {
++        if alpha > 0. {
++            output_pixel[0] = to_unorm8(b / alpha);
++            output_pixel[1] = to_unorm8(g / alpha);
++            output_pixel[2] = to_unorm8(r / alpha);
++            output_pixel[3] = to_unorm8(alpha);
++        }
++    }
++    output
++}
++
++fn to_unorm8(value: f32) -> u8 {
++    value.round().clamp(0., 255.) as u8
++}
++
++/// The source pixels a destination pixel covers along one direction, and how much of each.
++struct Coverage {
++    start: usize,
++    weights: Vec<f32>,
++}
++
++impl Coverage {
++    fn end(&self) -> usize {
++        self.start + self.weights.len()
++    }
++
++    /// How much of source pixel `index` this destination pixel covers, or `None` if it starts
++    /// after `index`.
++    fn weight(&self, index: usize) -> Option<f32> {
++        let offset = index.checked_sub(self.start)?;
++        Some(self.weights.get(offset).copied().unwrap_or(0.))
++    }
++
++    fn weigh(&self, mut pixel: impl FnMut(usize) -> [f32; 4]) -> [f32; 4] {
++        let mut sum = [0.; 4];
++        for (offset, weight) in self.weights.iter().enumerate() {
++            let value = pixel(self.start + offset);
++            for (sum, value) in sum.iter_mut().zip(value) {
++                *sum += value * weight;
++            }
++        }
++        sum
++    }
++}
++
++/// For each of `to` destination pixels, the share of the `from` source pixels it covers. Each
++/// destination pixel's weights add up to 1.
++fn coverage(from: usize, to: usize) -> Vec<Coverage> {
++    let scale = from as f64 / to as f64;
++    (0..to)
++        .map(|index| {
++            let left = index as f64 * scale;
++            let right = ((index + 1) as f64 * scale).min(from as f64);
++            let start = left.floor() as usize;
++            let end = (right.ceil() as usize).min(from);
++            let weights = (start..end)
++                .map(|source| {
++                    let overlap = right.min(source as f64 + 1.) - left.max(source as f64);
++                    (overlap / (right - left)) as f32
++                })
++                .collect();
++            Coverage { start, weights }
++        })
++        .collect()
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn device_size(width: i32, height: i32) -> Size<DevicePixels> {
++        size(DevicePixels(width), DevicePixels(height))
++    }
++
++    #[test]
++    fn images_drawn_near_their_source_size_are_not_shrunk() {
++        let source = device_size(256, 256);
++        for drawn in [256., 512., 200., 171.] {
++            assert_eq!(
++                image_atlas_size(source, size(drawn, drawn)),
++                source,
++                "drawn at {drawn}"
++            );
++        }
++    }
++
++    #[test]
++    fn images_drawn_much_smaller_are_shrunk_to_at_least_the_drawn_size() {
++        let source = device_size(256, 128);
++        for drawn in [160., 64., 48., 32., 17., 16., 3., 1.] {
++            let drawn = size(drawn, drawn / 2.);
++            let atlas = image_atlas_size(source, drawn);
++            assert!(
++                atlas.width.0 < source.width.0 && atlas.height.0 < source.height.0,
++                "{drawn:?} keeps the source size"
++            );
++            assert!(
++                atlas.width.0 as f32 >= drawn.width && atlas.height.0 as f32 >= drawn.height,
++                "{atlas:?} is smaller than the drawn {drawn:?}"
++            );
++            assert!(
++                (atlas.width.0 as f32) < drawn.width * 1.2 + 1.,
++                "{atlas:?} is more than a step larger than the drawn {drawn:?}"
++            );
++        }
++    }
++
++    #[test]
++    fn nearby_drawn_sizes_share_an_atlas_size() {
++        let source = device_size(1024, 1024);
++        let mut sizes = (100..200)
++            .map(|drawn| image_atlas_size(source, size(drawn as f32, drawn as f32)))
++            .collect::<Vec<_>>();
++        sizes.dedup();
++        // An octave of drawn sizes spans four steps, and five atlas sizes when its ends fall at
++        // the edges of steps.
++        assert!(sizes.len() <= 5, "{sizes:?}");
++    }
++
++    #[test]
++    fn shrinking_averages_the_pixels_each_destination_pixel_covers() {
++        // A checkerboard of black and white pixels, the worst case for a single sample.
++        let pixels = (0..8)
++            .flat_map(|y| {
++                (0..8).flat_map(move |x| {
++                    let value = if (x + y) % 2 == 0 { 0 } else { 255 };
++                    [value, value, value, 255]
++                })
++            })
++            .collect::<Vec<u8>>();
++        let shrunk = downscale_bgra(&pixels, device_size(8, 8), device_size(3, 3));
++        for pixel in shrunk.chunks_exact(4) {
++            assert_eq!(pixel[3], 255);
++            for channel in &pixel[..3] {
++                assert!(
++                    (112..=144).contains(channel),
++                    "a checkerboard shrinks to grey, got {pixel:?}"
++                );
++            }
++        }
++    }
++
++    #[test]
++    fn shrinking_weights_colors_by_alpha() {
++        // Red, opaque, next to transparent black.
++        let pixels = [0, 0, 255, 255, 0, 0, 0, 0];
++        let shrunk = downscale_bgra(&pixels, device_size(2, 1), device_size(1, 1));
++        assert_eq!(shrunk, [0, 0, 255, 128]);
++    }
++}
+diff --git a/crates/gpui/src/platform.rs b/crates/gpui/src/platform.rs
+index 5607135c957c8cdea4416833bf61834366b82fdf..5d4ec74cd291efefece11847caf0846f73de0059 100644
+--- a/crates/gpui/src/platform.rs
++++ b/crates/gpui/src/platform.rs
+@@ -3965,6 +3965,7 @@ mod atlas_tests {
+         AtlasKey::Image(RenderImageParams {
+             image_id: crate::ImageId(image_id),
+             frame_index: 0,
++            size: Default::default(),
+         })
+     }
+ 
+diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
+index 8cb4c3ed73a03956742c082853d806ca6dec54da..aac4f627a0f92e4d128e5fe4629a1c96464f75de 100644
+--- a/crates/gpui/src/window.rs
++++ b/crates/gpui/src/window.rs
+@@ -1271,14 +1271,10 @@ impl WindowImageAtlasCache {
+     fn record_painted(
+         &mut self,
+         data: &Arc<RenderImage>,
+-        frame_index: usize,
++        params: RenderImageParams,
+         texture_id: AtlasTextureId,
+         bytes: usize,
+     ) {
+-        let params = RenderImageParams {
+-            image_id: data.id,
+-            frame_index,
+-        };
+         self.live_images
+             .entry(data.id)
+             .or_insert_with(|| Arc::downgrade(data));
+@@ -1303,20 +1299,18 @@ impl WindowImageAtlasCache {
+         rendered_painted: &[RenderImageParams],
+         next_painted: &[RenderImageParams],
+     ) {
+-        for frame_index in 0..data.frame_count() {
+-            let params = RenderImageParams {
+-                image_id: data.id,
+-                frame_index,
+-            };
+-            if rendered_painted.contains(&params) || next_painted.contains(&params) {
+-                if let Some(tile) = self.resident_tiles.get_mut(&params) {
+-                    tile.evict_when_inactive = true;
+-                }
+-            } else {
+-                self.resident_tiles.remove(&params);
+-                sprite_atlas.remove(&AtlasKey::from(params));
++        // Each frame can be stored at several sizes.
++        self.resident_tiles.retain(|params, tile| {
++            if params.image_id != data.id {
++                return true;
+             }
+-        }
++            if rendered_painted.contains(params) || next_painted.contains(params) {
++                tile.evict_when_inactive = true;
++                return true;
++            }
++            sprite_atlas.remove(&AtlasKey::from(*params));
++            false
++        });
+         self.prune_dead_live_images();
+     }
+ 
+@@ -6000,11 +5994,21 @@ impl Window {
+             return Ok(());
+         }
+ 
++        // An image drawn much smaller than its source is shrunk to about the drawn size first, as
++        // the renderers would otherwise sample only some of its pixels.
++        let source_size = data.size(frame_index);
++        let scale_factor = self.scale_factor();
+         let params = RenderImageParams {
+             image_id: data.id,
+             frame_index,
++            size: crate::assets::image_atlas_size(
++                source_size,
++                image_bounds
++                    .size
++                    .map(|pixels| pixels.as_f32() * scale_factor),
++            ),
+         };
+-        let frame_size = data.size(frame_index);
++        let frame_size = params.size;
+         let tile_bytes = (frame_size.width.0.max(0) as usize)
+             .saturating_mul(frame_size.height.0.max(0) as usize)
+             .saturating_mul(4);
+@@ -6012,13 +6016,19 @@ impl Window {
+         let tile = self
+             .sprite_atlas
+             .get_or_insert_with(AtlasKey::from(params), &mut || {
+-                Ok(Some((
+-                    frame_size,
+-                    Cow::Borrowed(
+-                        data.as_bytes(frame_index)
+-                            .expect("It's the caller's job to pass a valid frame index"),
+-                    ),
+-                )))
++                let bytes = data
++                    .as_bytes(frame_index)
++                    .expect("It's the caller's job to pass a valid frame index");
++                let bytes = if params.size == source_size {
++                    Cow::Borrowed(bytes)
++                } else {
++                    Cow::Owned(crate::assets::downscale_bgra(
++                        bytes,
++                        source_size,
++                        params.size,
++                    ))
++                };
++                Ok(Some((params.size, bytes)))
+             })?
+             .expect("Callback above only returns Some");
+ 
+@@ -6032,7 +6042,7 @@ impl Window {
+ 
+         self.next_frame.painted_images.push(params);
+         self.image_atlas_cache
+-            .record_painted(&data, frame_index, tile.texture_id, frame_bytes);
++            .record_painted(&data, params, tile.texture_id, frame_bytes);
+ 
+         let visible_bounds_snapped = self.snap_bounds(visible_bounds);
+ 
+@@ -6151,26 +6161,19 @@ impl Window {
+     #[cfg(any(test, feature = "test-support"))]
+     #[expect(missing_docs)]
+     pub fn has_image_frame_atlas_entry(&self, image_id: ImageId, frame_index: usize) -> bool {
+-        self.sprite_atlas
+-            .contains(&AtlasKey::from(RenderImageParams {
+-                image_id,
+-                frame_index,
+-            }))
++        self.image_atlas_cache.resident_tiles.keys().any(|params| {
++            params.image_id == image_id
++                && params.frame_index == frame_index
++                && self.sprite_atlas.contains(&AtlasKey::from(*params))
++        })
+     }
+ 
+     /// Returns whether every frame of an image is present in the sprite atlas.
+     #[cfg(any(test, feature = "test-support"))]
+     pub fn has_image_atlas_entry(&self, data: &RenderImage) -> bool {
+         data.frame_count() > 0
+-            && (0..data.frame_count()).all(|frame_index| {
+-                self.sprite_atlas.contains(
+-                    &RenderImageParams {
+-                        image_id: data.id,
+-                        frame_index,
+-                    }
+-                    .into(),
+-                )
+-            })
++            && (0..data.frame_count())
++                .all(|frame_index| self.has_image_frame_atlas_entry(data.id, frame_index))
+     }
+ 
+     /// Add a node to the layout tree for the current frame. Takes the `Style` of the element for which
+@@ -12156,6 +12159,98 @@ mod tests {
+         assert!(cx.update(|window, _| window.has_image_frame_atlas_entry(image_id, 0)));
+     }
+ 
++    #[gpui::test]
++    fn test_images_drawn_much_smaller_are_stored_at_about_the_drawn_size(cx: &mut TestAppContext) {
++        let image = make_test_render_image(1, 1024, 1024);
++        let (view, cx) = cx.add_window_view(|_, _| AtlasTestView {
++            image: Some(image.clone()),
++            frame_index: Rc::new(Cell::new(0)),
++            cached_child: None,
++        });
++        cx.update(|window, cx| window.draw(cx).clear(cx));
++
++        let (drawn, stored) = cx.update(|window, _| {
++            let stored = window
++                .image_atlas_cache
++                .resident_tiles
++                .keys()
++                .map(|params| params.size)
++                .collect::<Vec<_>>();
++            (64. * window.scale_factor(), stored)
++        });
++        let [stored] = stored[..] else {
++            panic!("expected one atlas entry, got {stored:?}");
++        };
++        assert!(
++            stored.width.0 as f32 >= drawn && (stored.width.0 as f32) < drawn * 1.2 + 1.,
++            "a 1024 px image drawn at {drawn} px is stored at {stored:?}"
++        );
++        assert!(cx.update(|window, _| window.has_image_atlas_entry(&image)));
++        view.update(cx, |view, _| view.image = None);
++        cx.update(|window, cx| window.draw(cx).clear(cx));
++        cx.update(|window, _| window.drop_image(image.clone()).unwrap());
++        assert!(
++            cx.update(|window, _| window.image_atlas_cache.resident_tiles.is_empty()),
++            "dropping the image removes its downscaled tile"
++        );
++    }
++
++    #[test]
++    fn test_a_hard_edged_disc_drawn_small_keeps_smooth_edges() {
++        // An opaque disc on transparency, like a round emoji or avatar, drawn at 24 device
++        // pixels from a 256 pixel source.
++        const SOURCE: usize = 256;
++        const COLOR: [u8; 3] = [40, 200, 250];
++        fn inside(x: f32, y: f32) -> bool {
++            let center = SOURCE as f32 / 2.;
++            (x - center).hypot(y - center) <= 120.
++        }
++        let mut pixels = Vec::with_capacity(SOURCE * SOURCE * 4);
++        for y in 0..SOURCE {
++            for x in 0..SOURCE {
++                if inside(x as f32 + 0.5, y as f32 + 0.5) {
++                    pixels.extend_from_slice(&[COLOR[0], COLOR[1], COLOR[2], 255]);
++                } else {
++                    pixels.extend_from_slice(&[0, 0, 0, 0]);
++                }
++            }
++        }
++        let source = size(DevicePixels(SOURCE as i32), DevicePixels(SOURCE as i32));
++        let stored = crate::assets::image_atlas_size(source, size(24., 24.));
++        let shrunk = crate::assets::downscale_bgra(&pixels, source, stored);
++
++        let side = stored.width.0 as usize;
++        let step = SOURCE as f32 / side as f32;
++        let mut soft_edges = 0;
++        for (index, pixel) in shrunk.chunks_exact(4).enumerate() {
++            let (x, y) = ((index % side) as f32, (index / side) as f32);
++            // How much of this pixel the disc covers, from 8 by 8 samples.
++            let covered = (0..64)
++                .filter(|sample| {
++                    let (u, v) = ((sample % 8) as f32 + 0.5, (sample / 8) as f32 + 0.5);
++                    inside((x + u / 8.) * step, (y + v / 8.) * step)
++                })
++                .count() as f32
++                / 64.;
++            let alpha = f32::from(pixel[3]) / 255.;
++            assert!(
++                (alpha - covered).abs() < 0.1,
++                "pixel ({x}, {y}) has alpha {alpha} for coverage {covered}"
++            );
++            if pixel[3] > 0 {
++                // No dark fringe from the transparent pixels around the disc.
++                assert_eq!(&pixel[..3], &COLOR, "pixel ({x}, {y})");
++            }
++            if (0.05..0.95).contains(&alpha) {
++                soft_edges += 1;
++            }
++        }
++        assert!(
++            soft_edges >= side,
++            "only {soft_edges} edge pixels are partly covered"
++        );
++    }
++
+     #[test]
+     fn test_inactive_budget_accounts_for_retained_texture_bytes() {
+         const TEXTURE_BYTES: usize = 4 * 1024 * 1024;
+@@ -12167,22 +12262,24 @@ mod tests {
+         let params_a = crate::RenderImageParams {
+             image_id: image_a.id,
+             frame_index: 0,
++            size: Default::default(),
+         };
+         let params_b = crate::RenderImageParams {
+             image_id: image_b.id,
+             frame_index: 0,
++            size: Default::default(),
+         };
+ 
+         let tile_a = atlas
+             .insert_image_on_texture(params_a, 0)
+             .expect("tile a inserted");
+-        cache.record_painted(&image_a, 0, tile_a.texture_id, 8 * 8 * 4);
++        cache.record_painted(&image_a, params_a, tile_a.texture_id, 8 * 8 * 4);
+         cache.finish_frame(&atlas, &[params_a]);
+ 
+         let tile_b = atlas
+             .insert_image_on_texture(params_b, 1)
+             .expect("tile b inserted");
+-        cache.record_painted(&image_b, 0, tile_b.texture_id, 8 * 8 * 4);
++        cache.record_painted(&image_b, params_b, tile_b.texture_id, 8 * 8 * 4);
+         cache.finish_frame(&atlas, &[params_b]);
+ 
+         assert!(atlas.contains(&AtlasKey::from(params_a)));
+diff --git a/crates/gpui_platform/benches/atlas_upload.rs b/crates/gpui_platform/benches/atlas_upload.rs
+index 9ad76e2b041da3a10dde6207c053a5c2b90c6720..a572d2594a5d3d62da318e0342c1a66aa225e167 100644
+--- a/crates/gpui_platform/benches/atlas_upload.rs
++++ b/crates/gpui_platform/benches/atlas_upload.rs
+@@ -189,6 +189,7 @@ fn make_entry(kind: AtlasTextureKind, dimensions: Size<DevicePixels>, index: usi
+         AtlasTextureKind::Polychrome => AtlasKey::Image(RenderImageParams {
+             image_id: ImageId(index),
+             frame_index: 0,
++            size: Default::default(),
+         }),
+         AtlasTextureKind::Subpixel => unreachable!(),
+     };
+diff --git a/crates/gpui_platform_apple/src/metal_atlas.rs b/crates/gpui_platform_apple/src/metal_atlas.rs
+index 05950d67cabdbef1f351e047232ff944ebfdbeee..93e439ce328515da4ca7c92d6f7bb376271889dc 100644
+--- a/crates/gpui_platform_apple/src/metal_atlas.rs
++++ b/crates/gpui_platform_apple/src/metal_atlas.rs
+@@ -938,6 +938,7 @@ mod tests {
+         AtlasKey::Image(gpui::RenderImageParams {
+             image_id: gpui::ImageId(image_id),
+             frame_index,
++            size: Default::default(),
+         })
+     }
+ 
+diff --git a/crates/gpui_renderer_d3d11/src/directx_atlas.rs b/crates/gpui_renderer_d3d11/src/directx_atlas.rs
+index 0bb1efbb58adb1047394640dd253d4da4b902e14..fbe2b4f4aaad648c224c87436dfe749681e15420 100644
+--- a/crates/gpui_renderer_d3d11/src/directx_atlas.rs
++++ b/crates/gpui_renderer_d3d11/src/directx_atlas.rs
+@@ -439,6 +439,7 @@ mod tests {
+         AtlasKey::Image(RenderImageParams {
+             image_id: ImageId(image_id),
+             frame_index: 0,
++            size: Default::default(),
+         })
+     }
+ 
+diff --git a/crates/gpui_renderer_wgpu/src/wgpu_atlas.rs b/crates/gpui_renderer_wgpu/src/wgpu_atlas.rs
+index 29fe202fdfe235c10b5ca1f67c3e572cb0547db8..9fb74babfb58cfc55d5bc2b52fc260da49bc901d 100644
+--- a/crates/gpui_renderer_wgpu/src/wgpu_atlas.rs
++++ b/crates/gpui_renderer_wgpu/src/wgpu_atlas.rs
+@@ -718,6 +718,7 @@ mod tests {
+         let key = AtlasKey::Image(RenderImageParams {
+             image_id: ImageId(1),
+             frame_index: 0,
++            size: Default::default(),
+         });
+         let size = Size {
+             width: DevicePixels(1),
+@@ -752,6 +753,7 @@ mod tests {
+             AtlasKey::Image(RenderImageParams {
+                 image_id: ImageId(image_id),
+                 frame_index: 0,
++                size: Default::default(),
+             })
+         };
+         let insert = |key: AtlasKey, size: Size<DevicePixels>| {
+@@ -793,6 +795,7 @@ mod tests {
+             AtlasKey::Image(RenderImageParams {
+                 image_id: ImageId(image_id),
+                 frame_index: 0,
++                size: Default::default(),
+             })
+         };
+         let insert = |key: AtlasKey| {
+@@ -862,10 +865,12 @@ mod tests {
+         let wide_key = AtlasKey::Image(RenderImageParams {
+             image_id: ImageId(1),
+             frame_index: 0,
++            size: Default::default(),
+         });
+         let small_key = AtlasKey::Image(RenderImageParams {
+             image_id: ImageId(2),
+             frame_index: 0,
++            size: Default::default(),
+         });
+ 
+         let wide_tile = atlas
+@@ -909,6 +914,7 @@ mod tests {
+             AtlasKey::Image(RenderImageParams {
+                 image_id: ImageId(image_id),
+                 frame_index: 0,
++                size: Default::default(),
+             })
+         };
+         let insert = |key: AtlasKey, size: Size<DevicePixels>| {
+@@ -961,10 +967,12 @@ mod tests {
+         let keeper_key = AtlasKey::Image(RenderImageParams {
+             image_id: ImageId(1),
+             frame_index: 0,
++            size: Default::default(),
+         });
+         let transient_key = AtlasKey::Image(RenderImageParams {
+             image_id: ImageId(2),
+             frame_index: 0,
++            size: Default::default(),
+         });
+         let small = Size {
+             width: DevicePixels(32),
+@@ -1005,6 +1013,7 @@ mod tests {
+             let key = AtlasKey::Image(RenderImageParams {
+                 image_id: ImageId(index + 1),
+                 frame_index: 0,
++                size: Default::default(),
+             });
+             let tile = atlas
+                 .get_or_insert_with(key, &mut || {
+@@ -1019,6 +1028,7 @@ mod tests {
+             atlas.remove(&AtlasKey::Image(RenderImageParams {
+                 image_id: ImageId(index + 1),
+                 frame_index: 0,
++                size: Default::default(),
+             }));
+         }
+ 
+@@ -1027,6 +1037,7 @@ mod tests {
+                 AtlasKey::Image(RenderImageParams {
+                     image_id: ImageId(total + 1),
+                     frame_index: 0,
++                    size: Default::default(),
+                 }),
+                 &mut || Ok(Some((tiny, Cow::Borrowed(&[255u8, 0, 0, 255])))),
+             )?

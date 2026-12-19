@@ -8,7 +8,7 @@ use std::sync::Arc;
 use gpui_kit::{
     App, AppContext as _, Context, Entity, EventEmitter, Focusable as _, Image, ImageSource,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, img,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
 };
 
 use crate::style::{self, TypeStyleExt as _, scaled};
@@ -280,7 +280,10 @@ impl EmojiManager {
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(img(ImageSource::Image(chosen.preview.clone())).size(size)),
+                .child(
+                    crate::ui::theme::primitives::image(ImageSource::Image(chosen.preview.clone()))
+                        .size(size),
+                ),
             None => div()
                 .size(size)
                 .rounded(theme.radius.md)
@@ -358,7 +361,9 @@ impl EmojiManager {
         let rows = listed.into_iter().map(|emoji| {
             let confirming = self.confirming.as_deref() == Some(emoji.id.as_str());
             let image = match crate::emoji::custom_source(&emoji.name, cx) {
-                Some(source) => img(source).size(icon).into_any_element(),
+                Some(source) => crate::ui::theme::primitives::image(source)
+                    .size(icon)
+                    .into_any_element(),
                 None => div().size(icon).into_any_element(),
             };
             let id = emoji.id.clone();

@@ -48,6 +48,11 @@ macro_rules! theme_colors {
                     $($field: color($key).unwrap_or(fallback.$field),)*
                 }
             }
+
+            /// Each color, in [`KEYS`]' order.
+            fn values(&self) -> [Rgba; KEYS.len()] {
+                [$(self.$field),*]
+            }
         }
     };
 }
@@ -179,6 +184,27 @@ impl Theme {
         }
     }
 
+    /// The theme as the JSON Mattermost shares, which [`parse`](Self::parse)
+    /// reads back as this theme: its type, every color and its code theme.
+    pub fn to_json(&self) -> String {
+        let mut map = serde_json::Map::new();
+        let kind = if self.is_built_in() {
+            self.kind.as_str()
+        } else {
+            "custom"
+        };
+        map.insert("type".into(), kind.into());
+        for (key, color) in KEYS.iter().zip(self.colors.values()) {
+            map.insert((*key).into(), css_color(color).into());
+        }
+        // A code theme Matty doesn't know shows as GitHub's, so it is left
+        // out rather than kept as whatever text came in.
+        if CodeTheme::from_name(&self.code_theme).is_some() {
+            map.insert("codeTheme".into(), self.code_theme.clone().into());
+        }
+        serde_json::Value::Object(map).to_string()
+    }
+
     /// The name Preferences shows: a built-in's, else "Custom theme".
     pub fn name(&self) -> String {
         match BUILT_IN.iter().find(|(name, _)| *name == self.kind) {
@@ -292,7 +318,7 @@ impl Theme {
             sidebar_online: m.online_indicator,
             sidebar_away: m.away_indicator,
             sidebar_dnd: m.dnd_indicator,
-            sidebar_faint: readable(on_side(m.sidebar_text.opacity(0.5)), &[side], 3.2),
+            sidebar_faint: readable(on_side(m.sidebar_text.opacity(0.4)), &[side], 3.),
             sidebar_field: if sidebar_contrasts {
                 on_side(m.sidebar_text.opacity(0.1))
             } else {
@@ -374,6 +400,19 @@ fn readable_on(bg: Rgba) -> Rgba {
         WHITE
     } else {
         BLACK
+    }
+}
+
+/// `color` as Mattermost themes write it: `#rrggbb`, or `rgba(r,g,b,a)`
+/// when it is translucent.
+fn css_color(color: Rgba) -> String {
+    let byte = |c: f32| (c.clamp(0., 1.) * 255.).round() as u8;
+    let (r, g, b) = (byte(color.r), byte(color.g), byte(color.b));
+    if color.a >= 1. {
+        format!("#{r:02x}{g:02x}{b:02x}")
+    } else {
+        let alpha = (color.a.clamp(0., 1.) * 1000.).round() / 1000.;
+        format!("rgba({r},{g},{b},{alpha})")
     }
 }
 
@@ -633,6 +672,25 @@ mod tests {
         assert_eq!(hex(ui.colors.destructive), 0xda6c6e);
         assert_eq!(ui.code_theme, CodeTheme::Monokai);
         assert_eq!(ui.radius, style::theme(ThemeMode::Dark).radius);
+    }
+
+    #[test]
+    fn a_theme_reads_back_from_its_json() {
+        for (name, _) in BUILT_IN {
+            let theme = Theme::built_in(name).unwrap();
+            assert_eq!(Theme::parse(&theme.to_json()), theme, "{name}");
+        }
+        let custom = Theme::parse(
+            r##"{"type":"Mine","sidebarBg":"rgba(10, 20, 30, 0.5)","linkColor":"#ABC","codeTheme":"no such theme"}"##,
+        );
+        let json = custom.to_json();
+        assert!(json.contains(r#""type":"custom""#), "{json}");
+        assert!(json.contains(r##""linkColor":"#aabbcc""##), "{json}");
+        assert!(!json.contains("codeTheme"), "{json}");
+        let back = Theme::parse(&json);
+        assert_eq!(hex(back.colors.sidebar_bg), 0x0a141e);
+        assert!((back.colors.sidebar_bg.a - 0.5).abs() < 1e-6);
+        assert_eq!(back.colors.link_color, custom.colors.link_color);
     }
 
     #[test]

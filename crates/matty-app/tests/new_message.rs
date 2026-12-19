@@ -169,6 +169,10 @@ fn add_members_on_a_group_starts_a_bigger_one(cx: &mut gpui_kit::TestAppContext)
     click(&mut cx, "Message 2 people");
     assert!(shows_conversation_with(&mut cx, "Lena Fischer, Sam Okafor"));
     click(&mut cx, "Channel menu");
+    // The menu scrolls in gpuicn 0.15.1. Reveal the last group actions
+    // before clicking, since the label query also finds clipped rows.
+    cx.simulate_keystrokes("end");
+    cx.update(|window, cx| window.draw(cx).clear(cx));
     click(&mut cx, "Add members…");
     assert!(drew(&mut cx, "Search people"), "New message opened");
     assert!(

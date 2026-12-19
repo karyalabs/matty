@@ -27,6 +27,13 @@ finish-args:
   - --talk-name=org.kde.StatusNotifierWatcher
   # Saved sign-ins, through the Secret portal or the Secret Service.
   - --talk-name=org.freedesktop.secrets
+  # The idle time for the automatic Away needs no grant under X11 (the X
+  # server) or on Wayland desktops with ext-idle-notify-v1 (KDE Plasma,
+  # wlroots): it comes over the display socket above, and the compositor only
+  # says when there has been no input for a minute and when input is back.
+  # GNOME exposes idle time over D-Bus. This grant also allows idle watches,
+  # but Matty calls only GetIdletime.
+  - --talk-name=org.gnome.Mutter.IdleMonitor
   # Downloads land in the user's Downloads folder.
   - --filesystem=xdg-download
 modules:
@@ -37,6 +44,8 @@ modules:
       - install -Dm644 dev.arya.matty.desktop /app/share/applications/dev.arya.matty.desktop
       - install -Dm644 dev.arya.matty.svg /app/share/icons/hicolor/scalable/apps/dev.arya.matty.svg
       - install -Dm644 dev.arya.matty.metainfo.xml /app/share/metainfo/dev.arya.matty.metainfo.xml
+      # Matty's license, and NOTICE with the licenses of what it bundles.
+      - install -Dm644 -t /app/share/licenses/dev.arya.matty LICENSE NOTICE LICENSE-Apache-2.0.txt OFL.txt
     sources:
       - type: file
         path: ../../../target/release/matty
@@ -46,3 +55,11 @@ modules:
         path: ../dev.arya.matty.svg
       - type: file
         path: ../dev.arya.matty.metainfo.xml
+      - type: file
+        path: ../../../LICENSE
+      - type: file
+        path: ../../../NOTICE
+      - type: file
+        path: ../../../crates/matty-notify/assets/sounds/LICENSE-Apache-2.0.txt
+      - type: file
+        path: ../../../crates/matty-app/assets/fonts/OFL.txt

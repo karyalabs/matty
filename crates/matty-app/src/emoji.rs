@@ -137,44 +137,54 @@ pub fn categories() -> Vec<EmojiCategory> {
 }
 
 /// Shortcodes for the composer's `:` autocomplete, as `(name, glyph)`
-/// pairs: the `frequent` ones that match first, in the picker's order,
-/// then those starting with `query`, then those containing it.
+/// pairs, with no glyph for one of the server's `custom` emoji: the
+/// `frequent` ones that match first, then, as Mattermost sorts them, those
+/// starting with `query` and then those containing it, each A to Z.
 pub fn suggest(
     query: &str,
     limit: usize,
     frequent: &[SharedString],
-) -> Vec<(SharedString, SharedString)> {
+    custom: &[String],
+) -> Vec<(SharedString, Option<SharedString>)> {
     let query = query.to_lowercase();
     if query.len() < 2 {
         return Vec::new();
     }
-    let used: Vec<(SharedString, SharedString)> = frequent
+    let mut found: Vec<(SharedString, Option<SharedString>)> = frequent
         .iter()
         .filter(|name| name.contains(&query))
-        .filter_map(|name| Some((name.clone(), glyph(name)?)))
+        .filter_map(|name| match glyph(name) {
+            Some(glyph) => Some((name.clone(), Some(glyph))),
+            None => custom
+                .iter()
+                .any(|known| known == name.as_ref())
+                .then(|| (name.clone(), None)),
+        })
         .collect();
-    let mut starts = used.clone();
-    let mut contains = Vec::new();
-    for entry in &catalog().entries {
-        let Some(name) = entry.names.iter().find(|name| name.contains(&query)) else {
-            continue;
-        };
-        if used.iter().any(|(seen, _)| seen == name) {
-            continue;
-        }
-        let pair = (SharedString::from(*name), SharedString::from(entry.glyph));
-        if name.starts_with(&query) {
-            starts.push(pair);
-        } else {
-            contains.push(pair);
-        }
-        if starts.len() >= limit {
-            break;
-        }
-    }
-    starts.extend(contains);
-    starts.truncate(limit);
-    starts
+    let used = found.len();
+    let system = catalog().entries.iter().filter_map(|entry| {
+        let name = entry.names.iter().find(|name| name.contains(&query))?;
+        Some((
+            SharedString::from(*name),
+            Some(SharedString::from(entry.glyph)),
+        ))
+    });
+    let custom = custom
+        .iter()
+        .filter(|name| name.contains(&query))
+        .map(|name| (SharedString::from(name.clone()), None));
+    let mut rest: Vec<_> = system
+        .chain(custom)
+        .filter(|(name, _)| !found[..used].iter().any(|(seen, _)| seen == name))
+        .collect();
+    rest.sort_by(|(a, _), (b, _)| {
+        b.starts_with(&query)
+            .cmp(&a.starts_with(&query))
+            .then_with(|| a.cmp(b))
+    });
+    found.extend(rest);
+    found.truncate(limit);
+    found
 }
 
 /// The glyph behind a shortcode, for reactions and the composer.
@@ -344,6 +354,13 @@ impl CustomEmoji {
     }
 }
 
+/// The server's custom emoji's names, A to Z; none before sync loads them.
+pub fn custom_names(cx: &App) -> Vec<String> {
+    cx.try_global::<CustomEmoji>()
+        .map(CustomEmoji::names)
+        .unwrap_or_default()
+}
+
 /// The image for the custom emoji called `name`, asking sync for it the
 /// first time. `None` until it lands, and for names that are not custom
 /// emoji, so the view shows `:name:` meanwhile.
@@ -365,10 +382,7 @@ pub fn lazy_source(name: &str) -> ImageSource {
 
 /// Puts the server's custom emoji in `picker`'s Custom tab (#209).
 pub fn custom_tab(picker: &mut EmojiPickerState, cx: &mut Context<EmojiPickerState>) {
-    let names = cx
-        .try_global::<CustomEmoji>()
-        .map(CustomEmoji::names)
-        .unwrap_or_default();
+    let names = custom_names(cx);
     picker.set_custom(
         names
             .into_iter()
@@ -432,7 +446,7 @@ mod tests {
         assert_eq!(base_name("joy"), "joy");
         assert_eq!(base_name("not_an_emoji"), "not_an_emoji");
         let names = |frequent: &[SharedString]| {
-            suggest("smil", 3, frequent)
+            suggest("smil", 3, frequent, &[])
                 .into_iter()
                 .map(|(name, _)| name.to_string())
                 .collect::<Vec<_>>()
@@ -443,6 +457,31 @@ mod tests {
         assert_eq!(ranked[0], "smiley_cat");
         assert_eq!(ranked.len(), 3);
         assert_eq!(ranked.iter().filter(|n| *n == "smiley_cat").count(), 1);
+    }
+
+    #[test]
+    fn custom_emoji_suggest_among_the_catalog() {
+        let custom = ["party_parrot", "parrot_wave", "shipit"].map(String::from);
+        let found = suggest("parrot", 8, &[], &custom);
+        assert_eq!(
+            found,
+            [
+                ("parrot".into(), Some("🦜".into())),
+                ("parrot_wave".into(), None),
+                ("party_parrot".into(), None),
+            ]
+        );
+        // One used often comes first; one the server dropped does not.
+        let names = |frequent: &[SharedString]| {
+            suggest("parrot", 8, frequent, &custom)
+                .into_iter()
+                .map(|(name, _)| name.to_string())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            names(&["party_parrot".into(), "gone_parrot".into()]),
+            ["party_parrot", "parrot", "parrot_wave"]
+        );
     }
 
     #[test]
@@ -487,10 +526,13 @@ mod tests {
             assert!(names.iter().any(|n| n == name), "missing {name}");
         }
         assert_eq!(glyph("tada").as_deref(), Some("🎉"));
-        let names: Vec<_> = suggest("tad", 8, &[]).into_iter().map(|(n, _)| n).collect();
+        let names: Vec<_> = suggest("tad", 8, &[], &[])
+            .into_iter()
+            .map(|(n, _)| n)
+            .collect();
         assert_eq!(names.first().map(|n| n.as_ref()), Some("tada"));
         assert!(
-            suggest("t", 8, &[]).is_empty(),
+            suggest("t", 8, &[], &[]).is_empty(),
             "one letter is too little to go on"
         );
         assert_eq!(glyph("not-an-emoji"), None);

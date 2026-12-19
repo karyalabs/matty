@@ -27,6 +27,8 @@ On macOS, closing the window keeps Matty running so notifications keep arriving.
 
 Click your name at the bottom of the sidebar to set **Online**, **Away**, **Do not disturb** or **Offline**. Matty sets you Away when you've been idle, and back to Online when you return, as Mattermost does.
 
+To tell you're idle, Matty reads how long it has been since the last keyboard or mouse input anywhere on the computer: only a number of seconds, never what was typed or where. It uses that only to set Away or Online on your server, the same signal the official desktop app uses. On X11, Matty asks the X server. On GNOME Wayland, the Flatpak needs permission to talk to `org.gnome.Mutter.IdleMonitor`. On KDE Plasma, Sway, Hyprland and other desktops that support it, Matty uses the compositor's idle notifications (`ext-idle-notify-v1`), which only say when you've had no input for a minute and when you're back. Those come over the display connection, so the Flatpak needs no extra permission for them. Where none of these is available, Matty only sees input in its own window, so your server's own timeout sets you Away even while you're busy in other apps.
+
 **Do not disturb** silences desktop and mobile notifications for 30 minutes, an hour, two hours, until tomorrow, a time you choose, or until you turn it off. Your status goes back afterwards.
 
 ## Custom status

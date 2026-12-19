@@ -68,6 +68,7 @@ teams-create-failed = Couldn't create the team: { $error }
 ## Team settings (#987)
 
 teams-settings = Team settings…
+teams-team-menu = Team
 team-settings-title = Team settings
 team-settings-detail = Everyone on the team sees these.
 team-settings-name = Team name

@@ -352,6 +352,11 @@ pub(crate) enum Loaded {
     Capabilities(Box<ServerCapabilities>),
     /// Something from the WebSocket.
     Ws(WsSignal),
+    /// A muted channel's unread posts, for [`Fetch::UnreadPosts`].
+    UnreadPosts {
+        channel_id: String,
+        posts: PostList,
+    },
     /// What changed in a channel since its cursor, deletes included.
     Since {
         channel_id: String,
@@ -489,6 +494,19 @@ pub(crate) async fn fetch(
             Fetch::Stats(channel_id) => {
                 let stats = client.channel_stats(channel_id).await?;
                 let _ = results.send(Loaded::Stats(stats));
+            }
+            Fetch::UnreadPosts {
+                channel_id,
+                collapsed_threads,
+            } => {
+                let limit = u32::try_from(crate::muted::UNREAD_POSTS).unwrap_or(u32::MAX);
+                let posts = client
+                    .posts_around_unread(&user_id, channel_id, 0, limit, *collapsed_threads)
+                    .await?;
+                let _ = results.send(Loaded::UnreadPosts {
+                    channel_id: channel_id.clone(),
+                    posts,
+                });
             }
         }
         Ok(())
@@ -837,9 +855,17 @@ pub(crate) struct ResyncPlan {
 /// Catches the cache up after missed events (#37): memberships and counts
 /// per team, then `since` for each cached channel, then thread lists.
 pub(crate) async fn resync(client: Client, plan: ResyncPlan, results: UnboundedSender<Loaded>) {
+    use futures_util::StreamExt as _;
+
     let mut last_post_at = plan.newest;
-    for team_id in &plan.teams {
-        match team(&client, &plan.user_id, team_id).await {
+    let mut teams = futures_util::stream::iter(plan.teams.into_iter().map(|team_id| {
+        let client = client.clone();
+        let user_id = plan.user_id.clone();
+        async move { (team_id.clone(), team(&client, &user_id, &team_id).await) }
+    }))
+    .buffer_unordered(4);
+    while let Some((team_id, outcome)) = teams.next().await {
+        match outcome {
             Ok(loaded) => {
                 if let Loaded::Team { channels, .. } = &loaded {
                     for channel in channels {
@@ -850,29 +876,38 @@ pub(crate) async fn resync(client: Client, plan: ResyncPlan, results: UnboundedS
             }
             Err(error) => {
                 let _ = results.send(Loaded::TeamFailed {
-                    team_id: team_id.clone(),
+                    team_id,
                     error: error.to_string(),
                 });
             }
         }
     }
 
-    for (channel_id, since) in plan.channels {
-        let newest = last_post_at.get(&channel_id).copied().unwrap_or(0);
-        let message = match since {
-            Some(since) if newest - since <= MAX_GAP_MS => {
-                match since_page(&client, &channel_id, since, plan.max_response_bytes).await {
-                    Ok(Some(posts)) => Ok(Loaded::Since {
-                        channel_id: channel_id.clone(),
-                        posts,
-                    }),
-                    Ok(None) => reset(&client, &channel_id).await,
-                    Err(error) => Err(error),
-                }
+    let max_bytes = plan.max_response_bytes;
+    let mut channels =
+        futures_util::stream::iter(plan.channels.into_iter().map(|(channel_id, since)| {
+            let client = client.clone();
+            let newest = last_post_at.get(&channel_id).copied().unwrap_or(0);
+            async move {
+                let message = match since {
+                    Some(since) if newest - since <= MAX_GAP_MS => {
+                        match since_page(&client, &channel_id, since, max_bytes).await {
+                            Ok(Some(posts)) => Ok(Loaded::Since {
+                                channel_id: channel_id.clone(),
+                                posts,
+                            }),
+                            Ok(None) => reset(&client, &channel_id).await,
+                            Err(error) => Err(error),
+                        }
+                    }
+                    // No cursor, or too far behind: start the channel over.
+                    _ => reset(&client, &channel_id).await,
+                };
+                (channel_id, message)
             }
-            // No cursor, or too far behind: start the channel over.
-            _ => reset(&client, &channel_id).await,
-        };
+        }))
+        .buffered(4);
+    while let Some((channel_id, message)) = channels.next().await {
         match message {
             Ok(message) => {
                 let _ = results.send(message);
@@ -886,13 +921,25 @@ pub(crate) async fn resync(client: Client, plan: ResyncPlan, results: UnboundedS
         }
     }
 
-    for (team_id, since) in plan.threads {
-        let query = ThreadsQuery {
-            since,
-            deleted: true,
-            ..ThreadsQuery::default()
-        };
-        match client.user_threads(&plan.user_id, &team_id, &query).await {
+    let mut threads =
+        futures_util::stream::iter(plan.threads.into_iter().map(|(team_id, since)| {
+            let client = client.clone();
+            let user_id = plan.user_id.clone();
+            async move {
+                let query = ThreadsQuery {
+                    since,
+                    deleted: true,
+                    ..ThreadsQuery::default()
+                };
+                (
+                    team_id.clone(),
+                    client.user_threads(&user_id, &team_id, &query).await,
+                )
+            }
+        }))
+        .buffer_unordered(4);
+    while let Some((team_id, outcome)) = threads.next().await {
+        match outcome {
             Ok(threads) => {
                 let _ = results.send(Loaded::Threads {
                     team_id,

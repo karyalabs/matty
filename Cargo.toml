@@ -1,12 +1,13 @@
 [workspace]
 members = ["crates/*", "spikes/*"]
+exclude = ["vendor/gpui"]
 default-members = ["crates/matty"]
 resolver = "3"
 
 [workspace.package]
 # The version of the next or current release, pre-release suffix included;
 # a release PR bumps it (docs/releasing.md).
-version = "0.1.1-alpha.1"
+version = "1.0.0-rc.6"
 edition = "2024"
 rust-version = "1.100"
 license = "MIT"
@@ -16,12 +17,12 @@ publish = false
 # Every shared dependency version lives here. Upstream UI pins are exact and
 # move together; see docs/PINS.md before changing any of them.
 [workspace.dependencies]
-gpuicn = "=0.14.2"
-gpui-kit = { version = "=0.13.0", default-features = false, features = ["gpui-pre", "x11", "component"] }
+gpuicn = "=0.15.6"
+gpui-kit = { version = "=1.0.0", default-features = false, features = ["gpui-pre", "x11", "component"] }
 # Compiles matty.exe's icon and version resource (crates/matty/build.rs).
 embed-resource = "=3.0.12"
-gpui_platform = { package = "gpui-pre-platform", version = "=0.3.16", features = ["font-kit"] }
-gpui-icons = "=0.10.0"
+gpui_platform = { version = "=0.3.0", features = ["font-kit"] }
+gpui-icons = "=0.11.0"
 web-time = "1.1"
 fluent-bundle = "0.16"
 unic-langid = "0.9"
@@ -65,6 +66,9 @@ getrandom = "0.3"
 # Raises the open file limit at launch (#206), without unsafe code.
 rustix = { version = "1.1", default-features = false, features = ["std", "process"] }
 pulldown-cmark = { version = "0.13", default-features = false }
+# The parser gpuicn's Markdown view uses, for matty-markdown's tests of what
+# the view shows.
+markdown = "1"
 insta = "1"
 keyring = "4.2"
 zbus = { version = "5.19", default-features = false, features = ["async-io"] }
@@ -72,7 +76,7 @@ notify-rust = { version = "4.18", default-features = false, features = ["z"] }
 block2 = "0.6"
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSDockTile", "NSResponder", "NSSound"] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSBundle", "NSError", "NSString", "NSUserDefaults"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSBundle", "NSData", "NSError", "NSString", "NSUserDefaults"] }
 objc2-user-notifications = { version = "0.3", default-features = false, features = ["std", "bitflags", "block2", "UNNotification", "UNNotificationContent", "UNNotificationRequest", "UNNotificationResponse", "UNNotificationSound", "UNNotificationTrigger", "UNUserNotificationCenter"] }
 
 matty-api = { path = "crates/matty-api" }
@@ -84,17 +88,28 @@ matty-app = { path = "crates/matty-app" }
 matty-update = { path = "crates/matty-update" }
 matty-spell = { path = "crates/matty-spell" }
 
-# GPUI comes from Karya Labs' fork (karyalabs/zed): the same gpui-pre crates,
-# names and versions, with patches: 10-bit and HDR video surfaces on macOS,
-# redraws scoped to the views a click, tooltip or focus change affects, and
-# color emoji from a fallback emoji font on Linux (karyalabs/zed#9).
-# Only the crates the fork changes are listed; the rest stay on crates.io. A
-# gpui-pre pin bump also moves this branch; see docs/PINS.md.
+# Run scripts/prepare-gpui.py before Cargo. Keep the whole runtime on one
+# source so sibling path dependencies all share the same Rust types.
 [patch.crates-io]
-gpui-pre = { git = "https://github.com/karyalabs/zed", branch = "crates/gpui-pre-0.3.16-perf" }
-gpui-pre-apple = { git = "https://github.com/karyalabs/zed", branch = "crates/gpui-pre-0.3.16-perf" }
-gpui-pre-macos = { git = "https://github.com/karyalabs/zed", branch = "crates/gpui-pre-0.3.16-perf" }
-gpui-pre-wgpu = { git = "https://github.com/karyalabs/zed", branch = "crates/gpui-pre-0.3.16-perf" }
+gpui = { path = "vendor/gpui/crates/gpui" }
+gpui-macros = { path = "vendor/gpui/crates/gpui_macros" }
+gpui_bench_metrics = { path = "vendor/gpui/crates/bench_metrics" }
+gpui_derive_refineable = { path = "vendor/gpui/crates/refineable/derive_refineable" }
+gpui_http_client = { path = "vendor/gpui/crates/http_client" }
+gpui_platform = { path = "vendor/gpui/crates/gpui_platform" }
+gpui_platform_apple = { path = "vendor/gpui/crates/gpui_platform_apple" }
+gpui_platform_ios = { path = "vendor/gpui/crates/gpui_platform_ios" }
+gpui_platform_linux = { path = "vendor/gpui/crates/gpui_platform_linux" }
+gpui_platform_macos = { path = "vendor/gpui/crates/gpui_platform_macos" }
+gpui_platform_web = { path = "vendor/gpui/crates/gpui_platform_web" }
+gpui_platform_windows = { path = "vendor/gpui/crates/gpui_platform_windows" }
+gpui_refineable = { path = "vendor/gpui/crates/refineable" }
+gpui_renderer_d3d11 = { path = "vendor/gpui/crates/gpui_renderer_d3d11" }
+gpui_renderer_wgpu = { path = "vendor/gpui/crates/gpui_renderer_wgpu" }
+gpui_scheduler = { path = "vendor/gpui/crates/gpui_scheduler" }
+gpui_shared_string = { path = "vendor/gpui/crates/gpui_shared_string" }
+gpui_sum_tree = { path = "vendor/gpui/crates/sum_tree" }
+gpui_util = { path = "vendor/gpui/crates/gpui_util" }
 
 [workspace.lints.rust]
 missing_docs = "warn"
@@ -125,15 +140,23 @@ strip = "debuginfo"
 # in #675: scroll frames about 8% faster for a 5% larger binary, where
 # opt-level 3 everywhere was 10% faster but 35% larger.
 [profile.release.package]
-gpui-pre = { opt-level = 3 }
-gpui-pre-sum-tree = { opt-level = 3 }
-gpui-pre-wgpu = { opt-level = 3 }
-gpui-pre-macos = { opt-level = 3 }
-gpui-pre-apple = { opt-level = 3 }
+gpui = { opt-level = 3 }
+gpui_sum_tree = { opt-level = 3 }
+gpui_renderer_wgpu = { opt-level = 3 }
+gpui_renderer_d3d11 = { opt-level = 3 }
+gpui_platform_macos = { opt-level = 3 }
+gpui_platform_apple = { opt-level = 3 }
+gpui_platform_linux = { opt-level = 3 }
+gpui_platform_windows = { opt-level = 3 }
 taffy = { opt-level = 3 }
 harfrust = { opt-level = 3 }
+cosmic-text = { opt-level = 3 }
+swash = { opt-level = 3 }
+skrifa = { opt-level = 3 }
+read-fonts = { opt-level = 3 }
 gpui-base = { opt-level = 3 }
 gpui-component = { opt-level = 3 }
+gpuicn = { opt-level = 3 }
 
 # The browser build (scripts/web). "s", not "z": measured on the demo, "z"
 # makes every frame about 30% slower for 15% less download (18.7 against
@@ -147,15 +170,23 @@ lto = "fat"
 # `web` inherits the speed overrides above; it keeps them at its own "s",
 # since "3" would push the download past Cloudflare's file limit.
 [profile.web.package]
-gpui-pre = { opt-level = "s" }
-gpui-pre-sum-tree = { opt-level = "s" }
-gpui-pre-wgpu = { opt-level = "s" }
-gpui-pre-macos = { opt-level = "s" }
-gpui-pre-apple = { opt-level = "s" }
+gpui = { opt-level = "s" }
+gpui_sum_tree = { opt-level = "s" }
+gpui_renderer_wgpu = { opt-level = "s" }
+gpui_renderer_d3d11 = { opt-level = "s" }
+gpui_platform_macos = { opt-level = "s" }
+gpui_platform_apple = { opt-level = "s" }
+gpui_platform_linux = { opt-level = "s" }
+gpui_platform_windows = { opt-level = "s" }
 taffy = { opt-level = "s" }
 harfrust = { opt-level = "s" }
+cosmic-text = { opt-level = "s" }
+swash = { opt-level = "s" }
+skrifa = { opt-level = "s" }
+read-fonts = { opt-level = "s" }
 gpui-base = { opt-level = "s" }
 gpui-component = { opt-level = "s" }
+gpuicn = { opt-level = "s" }
 # Matty's own crates that no frame runs through (sync, the API client,
 # the store, Markdown parsing, spelling, notification rules, updates)
 # are built for size, keeping the download under Cloudflare's 25 MiB
@@ -186,3 +217,27 @@ idna = { opt-level = "z" }
 reqwest = { opt-level = "z" }
 usvg = { opt-level = "z" }
 resvg = { opt-level = "z" }
+# Run once, not per frame: the shader compiler (pipelines are built at
+# start), image decoding and SVG drawing (the results are cached), the
+# WebSocket client, config and language-server types, SQLite, and the
+# panic backtrace.
+naga = { opt-level = "z" }
+image = { opt-level = "z" }
+png = { opt-level = "z" }
+gif = { opt-level = "z" }
+zune-jpeg = { opt-level = "z" }
+image-webp = { opt-level = "z" }
+moxcms = { opt-level = "z" }
+tiny-skia = { opt-level = "z" }
+roxmltree = { opt-level = "z" }
+svgtypes = { opt-level = "z" }
+tungstenite = { opt-level = "z" }
+toml_edit = { opt-level = "z" }
+toml_parser = { opt-level = "z" }
+serde-saphyr = { opt-level = "z" }
+lsp-types = { opt-level = "z" }
+schemars = { opt-level = "z" }
+rusqlite = { opt-level = "z" }
+gimli = { opt-level = "z" }
+addr2line = { opt-level = "z" }
+rustc-demangle = { opt-level = "z" }

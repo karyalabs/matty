@@ -1,0 +1,393 @@
+name: Nightly
+
+# The slow, broad checks (docs/CI.md), once a night and by hand. Nothing
+# here blocks a pull request: a failure opens or comments on one "Nightly is
+# failing" issue. Fix it before releasing.
+#
+# - linux: the workspace tests on Linux.
+# - macos: the workspace tests, the release build and the dev bundle.
+# - macos universal bundle: both slices, lipo, Info.plist, ad hoc signature.
+# - linux packages: tarball, .deb, .rpm and AppImage, validated.
+# - windows: clippy, tests and a release build; windows-tray on an
+#   interactive desktop; the installer, then a smoke test on a fresh machine.
+# - integration: the live suites against every supported Mattermost.
+# - deny: new advisories.
+on:
+  schedule:
+    - cron: "23 2 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: nightly
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_TERM_COLOR: always
+  TRAY_TEST: tray_window::tests::tray_hides_the_native_window_instead_of_minimizing_it
+
+jobs:
+  linux:
+    runs-on: ${{ fromJSON(vars.KARYA_LINUX_RUNNER || '"ubuntu-latest"') }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          clean: ${{ runner.environment != 'self-hosted' }}
+      - uses: karyalabs/.github/actions/self-hosted-prep@v1
+      - name: Free disk space
+        if: runner.environment == 'github-hosted'
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+            /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/share/swift
+      - uses: karyalabs/.github/actions/gpui-deps@v1
+        with:
+          extra: dbus-daemon
+      - run: python3 scripts/prepare-gpui.py
+      - uses: karyalabs/.github/actions/rust-toolchain@v1
+      - if: runner.environment == 'github-hosted'
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: linux
+      - run: cargo test --workspace --locked
+
+  macos:
+    runs-on: ${{ fromJSON(vars.KARYA_MACOS_RUNNER || '"macos-15"') }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          clean: ${{ runner.environment != 'self-hosted' }}
+      - uses: karyalabs/.github/actions/self-hosted-prep@v1
+      - name: A Rust toolchain per Mac runner
+        if: runner.environment == 'self-hosted'
+        run: echo "RUSTUP_HOME=$HOME/.rustup-runners/$RUNNER_NAME" >> "$GITHUB_ENV"
+      - run: python3 scripts/prepare-gpui.py
+      - uses: karyalabs/.github/actions/rust-toolchain@v1
+      - if: runner.environment == 'github-hosted'
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: macos
+      - run: cargo test --workspace --locked --features matty/runtime_shaders
+      - run: cargo build --release --locked -p matty --features runtime_shaders
+      - run: target/release/matty --version
+      - name: The development app bundle builds and verifies
+        run: MATTY_BIN=target/release/matty scripts/dev-bundle
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matty-macos-arm64
+          path: target/release/matty
+          if-no-files-found: error
+          retention-days: 7
+
+  macos-universal:
+    # The release bundle (#177). The release workflow builds the same thing
+    # from a tag and signs it for real.
+    name: macos universal bundle
+    runs-on: ${{ fromJSON(vars.KARYA_MACOS_RUNNER || '"macos-15"') }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          clean: ${{ runner.environment != 'self-hosted' }}
+      - uses: karyalabs/.github/actions/self-hosted-prep@v1
+      - name: A Rust toolchain per Mac runner
+        if: runner.environment == 'self-hosted'
+        run: echo "RUSTUP_HOME=$HOME/.rustup-runners/$RUNNER_NAME" >> "$GITHUB_ENV"
+      - run: python3 scripts/prepare-gpui.py
+      - uses: karyalabs/.github/actions/rust-toolchain@v1
+        with:
+          targets: aarch64-apple-darwin, x86_64-apple-darwin
+      - if: runner.environment == 'github-hosted'
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: universal
+      - name: Build target/dist/Matty.app
+        run: MATTY_BUILD_NUMBER=${{ github.run_number }} scripts/release-bundle
+      - name: The bundle is universal, signed and runs
+        run: |
+          app=target/dist/Matty.app
+          archs=" $(lipo -archs "$app/Contents/MacOS/matty") "
+          [[ "$archs" == *" arm64 "* && "$archs" == *" x86_64 "* ]]
+          codesign --verify --strict --verbose=2 "$app"
+          plutil -p "$app/Contents/Info.plist"
+          "$app/Contents/MacOS/matty" --version
+          if arch -x86_64 /usr/bin/true 2>/dev/null; then
+            arch -x86_64 "$app/Contents/MacOS/matty" --version
+          else
+            echo "Rosetta is not installed: skipping the x86_64 slice run"
+          fi
+      - name: Zip the bundle
+        # ditto keeps the executable bit and the signature.
+        run: ditto -c -k --keepParent target/dist/Matty.app target/dist/Matty-macos-universal.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matty-macos-universal
+          path: target/dist/Matty-macos-universal.zip
+          if-no-files-found: error
+          retention-days: 7
+
+  # The Linux packages (#216): tarball, .deb, .rpm and AppImage, with the
+  # desktop entry and AppStream data validated. Nothing is signed or published.
+  linux-package:
+    name: linux packages
+    runs-on: ${{ fromJSON(vars.KARYA_LINUX_RUNNER || '"ubuntu-latest"') }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          clean: ${{ runner.environment != 'self-hosted' }}
+      - uses: karyalabs/.github/actions/self-hosted-prep@v1
+      - uses: karyalabs/.github/actions/gpui-deps@v1
+        with:
+          extra: rpm desktop-file-utils appstream
+      - name: Install the packaging tools
+        run: |
+          scripts/ci/fetch-tool appimagetool 1.9.0 \
+            https://github.com/AppImage/appimagetool/releases/download/1.9.0/appimagetool-x86_64.AppImage \
+            46fdd785094c7f6e545b61afcfb0f3d98d8eab243f644b4b17698c01d06083d1
+          # appimagetool would fetch this itself, without retrying a 504.
+          curl -sSfL --retry 5 --retry-all-errors --retry-delay 5 -o "$RUNNER_TEMP/appimage-runtime-x86_64" \
+            https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64
+          echo "MATTY_APPIMAGE_RUNTIME=$RUNNER_TEMP/appimage-runtime-x86_64" >> "$GITHUB_ENV"
+      - run: python3 scripts/prepare-gpui.py
+      - uses: karyalabs/.github/actions/rust-toolchain@v1
+      - if: runner.environment == 'github-hosted'
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: linux-release
+      - name: The desktop entry and AppStream data are valid
+        run: |
+          desktop-file-validate packaging/linux/dev.arya.matty.desktop
+          appstreamcli validate --no-net --explain packaging/linux/dev.arya.matty.metainfo.xml
+      - name: Build the packages
+        run: scripts/linux-package "$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "matty") | .version')"
+      - name: The packages hold the app and it runs
+        run: |
+          cd target/dist/linux
+          ls -l
+          dpkg-deb --contents matty_*_amd64.deb | grep -q './usr/bin/matty'
+          rpm -qlp matty-*.rpm | grep -q '^/usr/bin/matty$'
+          for app in ./Matty-*-x86_64.AppImage; do
+            APPIMAGE_EXTRACT_AND_RUN=1 "$app" --version
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matty-linux-x86_64
+          path: target/dist/linux
+          if-no-files-found: error
+          retention-days: 7
+
+  # Windows (#215): clippy, tests and a release build on the organization
+  # Windows runner (MATTY_WINDOWS_RUNNER), or GitHub's when that is unset.
+  windows:
+    runs-on: ${{ fromJSON(vars.MATTY_WINDOWS_RUNNER || '"windows-latest"') }}
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          clean: ${{ runner.environment != 'self-hosted' }}
+          persist-credentials: false
+      - uses: karyalabs/.github/actions/self-hosted-prep@v1
+        env:
+          # Git Bash must pass the literal /target/ exclusion to git clean.
+          MSYS2_ARG_CONV_EXCL: /target/
+      - run: python scripts/prepare-gpui.py
+      - uses: karyalabs/.github/actions/rust-toolchain@v1
+      - if: runner.environment == 'github-hosted'
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: windows
+      - name: Limit debug information on the 8 GiB Windows runner
+        if: runner.environment == 'self-hosted'
+        shell: pwsh
+        run: |
+          'CARGO_PROFILE_DEV_DEBUG=0' >> $env:GITHUB_ENV
+          'CARGO_PROFILE_TEST_DEBUG=0' >> $env:GITHUB_ENV
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Test the workspace
+        shell: pwsh
+        run: |
+          $options = @()
+          if ('${{ runner.environment }}' -eq 'self-hosted') {
+            # Avoid compiling the app library and its test harness together.
+            $options += '--jobs', '1'
+            # Unoptimized nested Markdown parsing exceeds the timing budget
+            # on the VPS. Keep debug assertions and the same test limits.
+            $options += '--config', 'profile.test.package.pulldown-cmark.opt-level=1'
+            $options += '--config', 'profile.test.package.matty-markdown.opt-level=1'
+            # The service desktop cannot display windows. windows-tray runs this test.
+            $options += '--', '--skip', $env:TRAY_TEST
+          }
+          cargo test --workspace --locked @options
+      - run: cargo build --release --locked -p matty
+      - run: target/release/matty.exe --version
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matty-windows-x86_64
+          path: target/release/matty.exe
+          if-no-files-found: error
+          retention-days: 7
+
+  # The tray test needs an interactive desktop, which only GitHub's Windows
+  # machines have.
+  windows-tray:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python scripts/prepare-gpui.py
+      - uses: karyalabs/.github/actions/rust-toolchain@v1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: windows-tray
+      - name: Verify the native tray window on an interactive desktop
+        shell: pwsh
+        env:
+          CARGO_PROFILE_TEST_DEBUG: "0"
+        run: |
+          cargo test --locked -p matty-app --lib -- $env:TRAY_TEST --exact | Tee-Object -Variable output
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not ($output -match 'test result: ok\. 1 passed')) { throw "Expected one passing tray test" }
+
+  # The Windows installer (#215): an MSI and a zip. Nothing is signed or published.
+  windows-package:
+    name: windows installer
+    runs-on: ${{ fromJSON(vars.MATTY_WINDOWS_RUNNER || '"windows-latest"') }}
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          clean: ${{ runner.environment != 'self-hosted' }}
+          persist-credentials: false
+      - uses: karyalabs/.github/actions/self-hosted-prep@v1
+        env:
+          MSYS2_ARG_CONV_EXCL: /target/
+      - run: python scripts/prepare-gpui.py
+      - uses: karyalabs/.github/actions/rust-toolchain@v1
+      - if: runner.environment == 'github-hosted'
+        uses: Swatinem/rust-cache@v2
+        with:
+          # Release's Windows build restores this cache too.
+          shared-key: windows-release
+      - name: Install WiX
+        shell: pwsh
+        run: |
+          $tools = Join-Path $env:RUNNER_TEMP wix-tools
+          dotnet tool install --tool-path $tools wix --version 5.0.2
+          $tools >> $env:GITHUB_PATH
+      - name: Build the installer
+        run: scripts/windows-package "$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "matty") | .version')"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matty-windows-x86_64-installer
+          path: target/dist/windows
+          if-no-files-found: error
+          retention-days: 7
+
+  # Windows Installer rejects the non-interactive runner service, so the MSI
+  # is exercised in a fresh Windows user profile on GitHub's machine.
+  windows-install:
+    name: windows installer smoke test
+    needs: windows-package
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: matty-windows-x86_64-installer
+          path: target/dist/windows
+      - name: The installer installs, runs and uninstalls
+        shell: pwsh
+        run: |
+          $msi = Get-ChildItem target/dist/windows/*.msi | Select-Object -First 1
+          Start-Process msiexec -ArgumentList "/i `"$($msi.FullName)`" /qn /l*v install.log" -Wait -NoNewWindow
+          $exe = "$env:LOCALAPPDATA\Programs\Matty\matty.exe"
+          if (-not (Test-Path $exe)) { Get-Content install.log -Tail 40; throw "matty.exe was not installed" }
+          & $exe --version
+          if ((Get-Item $exe).VersionInfo.ProductName -ne "Matty") { throw "matty.exe has no version resource" }
+          if (-not (Test-Path "HKCU:\Software\Classes\mattermost\shell\open\command")) { throw "mattermost:// is not registered" }
+          $lnk = Get-ChildItem "$env:APPDATA\Microsoft\Windows\Start Menu\Programs" -Filter Matty.lnk -Recurse
+          if (-not $lnk) { throw "no Start menu shortcut" }
+          Start-Process msiexec -ArgumentList "/x `"$($msi.FullName)`" /qn" -Wait -NoNewWindow
+          if (Test-Path $exe) { throw "matty.exe is still there after uninstalling" }
+
+  # The live suites against every supported Mattermost: the current release,
+  # the extended support releases still getting patches, and 10.5, the dev
+  # server's default.
+  integration:
+    name: integration (Mattermost ${{ matrix.server }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        server: ["12.0", "11.7", "10.11", "10.5"]
+    env:
+      MATTY_MM_VERSION: ${{ matrix.server }}
+      MATTY_TEST_PASSWORD: Password1!
+      MATTY_MM_PORT: "8065"
+      MATTY_TEST_SERVER: http://localhost:8065
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 scripts/prepare-gpui.py
+      - uses: karyalabs/.github/actions/rust-toolchain@v1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: integration
+          save-if: ${{ matrix.server == '12.0' }}
+      - name: Start the server in the background
+        run: |
+          for attempt in 1 2 3 4; do
+            docker compose -f docker/compose.yml up -d --quiet-pull && break
+            [ "$attempt" = 4 ] && exit 1
+            sleep $((attempt * 15))
+          done
+      - name: Build the tests while it starts
+        run: cargo test --locked -p matty-api -p matty-store -p matty-sync --no-run
+      - run: scripts/dev-server up
+      - run: python3 scripts/seed.py --server "$MATTY_TEST_SERVER"
+      - run: cargo test --locked -p matty-api -p matty-store -p matty-sync
+      - name: Show the server logs
+        if: failure()
+        run: docker compose -f docker/compose.yml logs --no-color | tail -n 200
+
+  deny:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 scripts/prepare-gpui.py
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check advisories bans licenses sources
+
+  report:
+    needs: [linux, macos, macos-universal, linux-package, windows, windows-tray, windows-package, windows-install, integration, deny]
+    if: failure()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="Nightly is failing"
+          body="Nightly failed on ${GITHUB_SHA::7}: $RUN_URL"
+          open=$(gh issue list --state open --search "in:title \"$title\"" --json number --jq '.[0].number')
+          if [ -n "$open" ]; then
+            gh issue comment "$open" --body "$body"
+          else
+            gh issue create --title "$title" --body "$body"
+          fi

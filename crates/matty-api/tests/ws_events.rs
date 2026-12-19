@@ -284,3 +284,27 @@ fn group_changes_decode_to_groups_changed() {
         assert_eq!(WsEvent::decode(&raw), WsEvent::GroupsChanged, "{name}");
     }
 }
+
+/// The server's bulk "read" variants of `thread_read_changed` carry no
+/// thread: "Mark all as read" in another client's Threads view
+/// (`UpdateThreadsReadForUser`) names only `broadcast.team_id`, and
+/// marking direct and group messages read
+/// (`MarkAllDirectAndGroupMessagesViewed`) one event per channel with only
+/// `broadcast.channel_id`; the web app routes on those
+/// (`handleThreadReadChanged`). Failing: the channel stays empty, so the
+/// sync engine cannot tell which threads were read.
+#[test]
+fn bulk_thread_reads_keep_their_broadcast_channel() {
+    let raw: RawEvent = serde_json::from_value(json!({
+        "event": "thread_read_changed",
+        "data": {"timestamp": 1_793_728_918_953_i64},
+        "broadcast": {"omit_users": null, "user_id": "u1", "channel_id": "dm1", "team_id": ""},
+        "seq": 11
+    }))
+    .unwrap();
+    let WsEvent::ThreadReadChanged(read) = WsEvent::decode(&raw) else {
+        unreachable!()
+    };
+    assert!(read.thread_id.is_empty());
+    assert_eq!(read.channel_id, "dm1", "from broadcast");
+}

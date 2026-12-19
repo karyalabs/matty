@@ -19,6 +19,7 @@ cd "$root"
 
 binary="${2:-}"
 if [[ -z "$binary" ]]; then
+	python3 scripts/prepare-gpui.py
 	cargo build --release --locked --bin matty
 	binary="target/release/matty"
 fi
@@ -48,7 +49,13 @@ install -d "$tree/usr/share/metainfo"
 sed -E "s|<release version=\"[^\"]*\" date=\"[^\"]*\"/>|<release version=\"$version\" date=\"$(date -u +%F)\"/>|" \
 	"$linux/$id.metainfo.xml" >"$tree/usr/share/metainfo/$id.metainfo.xml"
 grep -qF "<release version=\"$version\"" "$tree/usr/share/metainfo/$id.metainfo.xml"
-install -Dm644 LICENSE "$tree/usr/share/doc/matty/copyright"
+# Matty's license, as Debian's copyright file and as itself, and NOTICE with
+# the licenses of what the binary bundles: the Mattermost sounds and emoji
+# list (Apache-2.0) and the IBM Plex fonts (OFL).
+doc="$tree/usr/share/doc/matty"
+install -Dm644 LICENSE "$doc/copyright"
+install -m644 -t "$doc" LICENSE NOTICE \
+	crates/matty-notify/assets/sounds/LICENSE-Apache-2.0.txt crates/matty-app/assets/fonts/OFL.txt
 
 tarball="$out/Matty-$version-linux-$arch.tar.gz"
 tar -C "$tree" -czf "$tarball" usr
@@ -57,12 +64,16 @@ tar -C "$tree" -czf "$tarball" usr
 deb_depends="libc6 (>= 2.35), libxcb1, libxkbcommon0, libxkbcommon-x11-0, libx11-xcb1, libwayland-client0, libfontconfig1, libvulkan1"
 rpm_requires="libxcb, libxkbcommon, libxkbcommon-x11, libX11-xcb, libwayland-client, fontconfig, vulkan-loader"
 
+# Both package managers sort 1.0.0~rc.1 before 1.0.0. Debian treats
+# 1.0.0-rc.1 as a later revision, making the stable release a downgrade.
+# Keep the original version for download names and AppStream.
+package_version="${version//-/\~}"
 deb="$work/deb"
 cp -a "$tree" "$deb"
 mkdir -p "$deb/DEBIAN"
 cat >"$deb/DEBIAN/control" <<EOF
 Package: matty
-Version: $version
+Version: $package_version
 Architecture: $deb_arch
 Maintainer: Matty <https://github.com/karyalabs/matty>
 Depends: $deb_depends
@@ -76,12 +87,11 @@ EOF
 dpkg-deb --root-owner-group -Zxz --build "$deb" "$out/matty_${version}_${deb_arch}.deb" >/dev/null
 
 if command -v rpmbuild >/dev/null; then
-	rpm_version="${version//-/\~}"
 	rpmtop="$work/rpm"
 	mkdir -p "$rpmtop/SPECS"
 	cat >"$rpmtop/SPECS/matty.spec" <<EOF
 Name: matty
-Version: $rpm_version
+Version: $package_version
 Release: 1
 Summary: Unofficial native desktop client for Mattermost
 License: MIT
@@ -101,7 +111,7 @@ cp -a $tree/usr %{buildroot}/
 /usr/share/applications/$id.desktop
 /usr/share/icons/hicolor/scalable/apps/$id.svg
 /usr/share/metainfo/$id.metainfo.xml
-/usr/share/doc/matty/copyright
+/usr/share/doc/matty
 EOF
 	rpmbuild --quiet --define "_topdir $rpmtop" --define "_build_id_links none" \
 		--target "$arch" -bb "$rpmtop/SPECS/matty.spec"

@@ -212,23 +212,21 @@ pub fn message_body(
     on_link_menu: Option<LinkMenu>,
     own: &OwnMentions,
     edited: Option<EditedMark>,
+    channels: &ChannelMentions,
     image_width: f32,
     cx: &App,
 ) -> ShowMore {
     let id = id.into();
-    let source = cached_source(body, cx);
+    let (source, emoji_only) = cached_source(body, channels, cx);
     let source = if own.marks.is_empty() {
         source
     } else {
         marked_source(source, &own.marks)
     };
-    let source = if edited.is_some() {
-        edited_source(source)
-    } else {
-        source
+    let source = match &edited {
+        Some(edited) => edited_source(source, edited.undo.is_some()),
+        None => source,
     };
-    let emoticons = crate::settings::SettingsStore::try_global(cx)
-        .is_none_or(|store| store.read(cx).get().emoticons);
     let sized = sized_images(body, image_sizes);
     let mut view = markdown_from_source(
         id.clone(),
@@ -244,18 +242,11 @@ pub fn message_body(
         view = view.plugin(edited);
     }
     // As in Mattermost, a message of nothing but emoji shows them large.
-    let custom = cx.try_global::<crate::emoji::CustomEmoji>();
-    let body = if emoticons {
-        matty_markdown::emoticons_as_emoji_codes(body)
-    } else {
-        body.to_string()
-    };
-    if only_emoji(&body, &|name| {
-        crate::emoji::lookup(name).is_some() || custom.is_some_and(|known| known.contains(name))
-    }) {
+    if emoji_only {
         view = view.text_size(UiTheme::read(cx).text(30.));
     }
-    ShowMore::new((id, "more"), view)
+    // As in Mattermost: a button on a rule, the whole row easy to hit.
+    ShowMore::new((id, "more"), view).divider_button()
 }
 
 /// `image_sizes` with the sizes `body` gives its images with Mattermost's
@@ -362,7 +353,9 @@ struct SourceCache {
     emoticons: bool,
     /// The issue-key rules the sources were made with (#1507).
     rules: Vec<crate::settings::LinkRule>,
-    sources: std::collections::HashMap<SharedString, SharedString>,
+    // The source and whether to lay it out at the large emoji size, by
+    // body and the channels the server found mentioned in it.
+    sources: std::collections::HashMap<(SharedString, ChannelMentions), (SharedString, bool)>,
 }
 
 thread_local! {
@@ -378,9 +371,13 @@ const EDITED_SCHEME: &str = "matty-edited";
 
 /// Mattermost's "✎ Edited" after a message's words: inline at the end of
 /// its last paragraph, or on a line of its own after a list, code or a
-/// table. On the user's own message a click opens the edit history.
+/// table. On the user's own message a click opens the edit history, and
+/// right after the user's edit an Undo follows it (`edit_undo`).
 pub struct EditedMark {
     on_click: Option<OpenHistory>,
+    since_read: bool,
+    /// The post whose edit Undo takes back, while it is offered.
+    undo: Option<SharedString>,
 }
 
 /// What a click on [`EditedMark`] does.
@@ -390,45 +387,44 @@ impl EditedMark {
     /// The marker; `on_click`, for the user's own message, opens its edit
     /// history.
     pub fn new(on_click: Option<OpenHistory>) -> Self {
-        Self { on_click }
+        Self {
+            on_click,
+            since_read: false,
+            undo: None,
+        }
+    }
+
+    /// Says the message changed after the user last read the channel
+    /// (#2038), in the link color.
+    pub fn since_read(mut self, since_read: bool) -> Self {
+        self.since_read = since_read;
+        self
+    }
+
+    /// Follows the marker with Undo for the edit of `post`.
+    pub fn undo(mut self, post: Option<SharedString>) -> Self {
+        self.undo = post;
+        self
     }
 
     fn element(&self, cx: &App) -> gpui_kit::AnyElement {
-        use crate::style::TypeStyleExt as _;
-        use gpui_kit::{InteractiveElement as _, StatefulInteractiveElement as _};
+        use gpui_kit::Styled as _;
         let theme = UiTheme::read(cx).clone();
-        let muted = theme.colors.muted_foreground;
-        let marker = div()
+        let open = self.on_click.clone().map(|on_click| {
+            std::rc::Rc::new(move |window: &mut Window, cx: &mut App| on_click(window, cx))
+                as crate::channel::OpenEditHistory
+        });
+        // More than a word's gap from the words, as in Mattermost.
+        div()
             .flex()
-            .items_center()
-            .gap(theme.space(1.))
-            .ml(theme.space(1.))
-            .type_style(crate::style::META, &theme)
-            .text_color(muted)
-            .child(
-                gpui_icons::lucide(gpui_icons::LucideIcon::Pencil)
-                    .size(crate::style::scaled(
-                        &theme,
-                        crate::style::metrics::ICON_TINY,
-                    ))
-                    .text_color(muted),
-            )
-            .child(crate::t!("chan-edited"));
-        let Some(on_click) = self.on_click.clone() else {
-            return marker.into_any_element();
-        };
-        let hover = theme.colors.foreground;
-        crate::style::tipped("edited.mark", crate::t!("chan-edit-history"), marker)
-            .cursor_pointer()
-            .hover(move |this| this.text_color(hover))
-            .on_mouse_down(gpui_kit::MouseButton::Left, |_, _, cx| {
-                cx.stop_propagation()
-            })
-            .on_click(move |_, window, cx| {
-                // The row under it opens the thread on a click.
-                cx.stop_propagation();
-                on_click(window, cx)
-            })
+            .pl(theme.space(2.))
+            .child(crate::channel::edited_hint(
+                "edited.mark",
+                open,
+                self.since_read,
+                self.undo.clone(),
+                &theme,
+            ))
             .into_any_element()
     }
 }
@@ -468,19 +464,50 @@ impl gpui_kit::component::text::MarkdownPlugin for EditedMark {
         &self,
         _node: &gpui_kit::component::text::MarkdownNode,
         _context: &gpui_kit::component::text::InlineRenderContext,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut App,
     ) -> Option<gpui_kit::component::text::InlineElement> {
-        Some(gpui_kit::component::text::InlineElement::new(
-            self.element(cx),
-        ))
+        // Its baseline on the line's, though its text is smaller: by
+        // default the box would sit on the line's descent, below it.
+        let theme = UiTheme::read(cx).clone();
+        let font = gpui_kit::font(theme.fonts.body.clone());
+        let text = window.text_system();
+        let (id, size) = (
+            text.resolve_font(&font),
+            theme.text(crate::style::META.size),
+        );
+        // As GPUI places a line's glyphs in its box; font metrics give the
+        // descent below the baseline as a negative number.
+        let (ascent, descent) = (text.ascent(id, size), text.descent(id, size).abs());
+        let baseline = (theme.text(crate::style::META.line) - ascent - descent) / 2. + ascent;
+        Some(
+            gpui_kit::component::text::InlineElement::new(self.element(cx)).with_baseline(baseline),
+        )
     }
 }
 
 /// `source` with the [`EditedMark`] link at its end: inside its last
 /// paragraph, or after its last block when that is no paragraph. Made once
-/// per source.
-fn edited_source(source: SharedString) -> SharedString {
+/// per source. While Undo follows the marker the link says so, so the text
+/// is laid out again with it and again without it.
+fn edited_source(source: SharedString, undo: bool) -> SharedString {
+    let with_link = |source: &SharedString| -> SharedString {
+        let in_paragraph = matches!(
+            matty_markdown::parse(source).blocks.last(),
+            Some(matty_markdown::Block::Paragraph(_))
+        );
+        let gap = if in_paragraph { " " } else { "\n\n" };
+        let target = if undo { "undo" } else { "" };
+        format!(
+            "{}{gap}[edited]({EDITED_SCHEME}:{target})",
+            source.trim_end()
+        )
+        .into()
+    };
+    // Undo shows on one message for a few seconds; it needs no cache.
+    if undo {
+        return with_link(&source);
+    }
     EDITED.with_borrow_mut(|cache| {
         if let Some(edited) = cache.get(&source) {
             return edited.clone();
@@ -488,13 +515,7 @@ fn edited_source(source: SharedString) -> SharedString {
         if cache.len() >= SOURCE_CACHE_LIMIT {
             cache.clear();
         }
-        let in_paragraph = matches!(
-            matty_markdown::parse(&source).blocks.last(),
-            Some(matty_markdown::Block::Paragraph(_))
-        );
-        let gap = if in_paragraph { " " } else { "\n\n" };
-        let edited: SharedString =
-            format!("{}{gap}[edited]({EDITED_SCHEME}:)", source.trim_end()).into();
+        let edited = with_link(&source);
         cache.insert(source, edited.clone());
         edited
     })
@@ -524,7 +545,11 @@ fn marked_source(source: SharedString, marks: &Arc<[String]>) -> SharedString {
 /// emoji list (#788): a hash lookup a frame instead of the fence, emoji
 /// and line-break passes. The same `SharedString` comes back each frame,
 /// so the text view recognizes a long one by pointer.
-fn cached_source(body: &SharedString, cx: &App) -> SharedString {
+fn cached_source(
+    body: &SharedString,
+    mentioned: &ChannelMentions,
+    cx: &App,
+) -> (SharedString, bool) {
     let custom = cx.try_global::<crate::emoji::CustomEmoji>();
     let emoji = custom.map_or((0, 0), crate::emoji::CustomEmoji::identity);
     let channel_names = cx.try_global::<ChannelNames>();
@@ -553,22 +578,34 @@ fn cached_source(body: &SharedString, cx: &App) -> SharedString {
             cache.rules = rules.to_vec();
             cache.sources.clear();
         }
-        if let Some(source) = cache.sources.get(body) {
+        let key = (body.clone(), mentioned.clone());
+        if let Some(source) = cache.sources.get(&key) {
             return source.clone();
         }
         let is_custom = |name: &str| custom.is_some_and(|known| known.contains(name));
         let source: SharedString = if formatting {
             let source = body_source_with(body, emoticons, &is_custom, rules);
-            match channel_names {
-                Some(names) => names.label(&source),
-                None => source,
-            }
+            resolve_channels(&source, channel_names, mentioned)
         } else {
             plain_source(body)
         }
         .into();
-        cache.sources.insert(body.clone(), source.clone());
-        source
+        let emoji_only = if body.trim().len() <= 400 {
+            let converted;
+            let text = if emoticons {
+                converted = matty_markdown::emoticons_as_emoji_codes(body);
+                converted.as_str()
+            } else {
+                body.as_ref()
+            };
+            only_emoji(text, &|name| {
+                crate::emoji::lookup(name).is_some() || is_custom(name)
+            })
+        } else {
+            false
+        };
+        cache.sources.insert(key, (source.clone(), emoji_only));
+        (source, emoji_only)
     })
 }
 
@@ -596,15 +633,70 @@ impl ChannelNames {
     pub fn identity(&self) -> (usize, u64) {
         (std::rc::Rc::as_ptr(&self.0) as usize, self.1.get())
     }
+}
 
-    /// `source` with its channel mentions labeled by display name.
-    pub(crate) fn label(&self, source: &str) -> String {
-        let names = self.0.borrow();
-        if names.is_empty() {
-            return source.to_owned();
-        }
-        matty_markdown::label_channel_links(source, &|name| names.get(name).cloned())
+/// The channels the server found mentioned in a post, by URL name, with
+/// their display names (`props.channel_mentions`): a public channel the
+/// user is not in, or one archived or renamed since, still links where the
+/// post mentions it, as in Mattermost.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct ChannelMentions(Arc<[(String, String)]>);
+
+impl ChannelMentions {
+    pub fn of(post: &matty_api::models::Post) -> Self {
+        let Some(serde_json::Value::Object(mentions)) = post.props.get("channel_mentions") else {
+            return Self::default();
+        };
+        let mut known: Vec<(String, String)> = mentions
+            .iter()
+            .map(|(name, value)| {
+                let shown = match value {
+                    serde_json::Value::String(shown) => Some(shown.as_str()),
+                    value => value.get("display_name").and_then(|shown| shown.as_str()),
+                };
+                (name.to_ascii_lowercase(), shown.unwrap_or(name).to_owned())
+            })
+            .collect();
+        known.sort();
+        Self(known.into())
     }
+
+    #[cfg(test)]
+    pub fn named(known: &[(&str, &str)]) -> Self {
+        Self(
+            known
+                .iter()
+                .map(|(name, shown)| ((*name).to_owned(), (*shown).to_owned()))
+                .collect(),
+        )
+    }
+
+    fn get(&self, name: &str) -> Option<String> {
+        self.0
+            .iter()
+            .find(|(known, _)| known == name)
+            .map(|(_, shown)| shown.clone())
+    }
+}
+
+/// `source` with its `~name` links resolved as Mattermost resolves them:
+/// a channel the user is in, or one the post was found to mention,
+/// links under its display name; any other `~word` stays text.
+pub(crate) fn resolve_channels(
+    source: &str,
+    names: Option<&ChannelNames>,
+    mentioned: &ChannelMentions,
+) -> String {
+    if !source.contains("](matty://channel/") {
+        return source.to_owned();
+    }
+    let names = names.map(|names| names.0.borrow());
+    matty_markdown::resolve_channel_links(source, &|name| {
+        names
+            .as_ref()
+            .and_then(|names| names.get(name).cloned())
+            .or_else(|| mentioned.get(name))
+    })
 }
 
 /// Opens a menu for a link right-clicked in a message, at the pointer.
@@ -627,10 +719,11 @@ pub fn markdown_body(
     let emoticons = crate::settings::SettingsStore::try_global(cx)
         .is_none_or(|store| store.read(cx).get().emoticons);
     let source = body_source_with(body, emoticons, &is_custom, &link_rules(cx));
-    let source = match cx.try_global::<ChannelNames>() {
-        Some(names) => names.label(&source),
-        None => source,
-    }
+    let source = resolve_channels(
+        &source,
+        cx.try_global::<ChannelNames>(),
+        &ChannelMentions::default(),
+    )
     .into();
     markdown_from_source(
         id,
@@ -676,16 +769,16 @@ fn markdown_from_source(
                 )
             })
     };
+    // Post text at the body step of the type scale, not gpuicn's default;
+    // the line height stays relative so code blocks keep their own leading.
+    let body = markdown_with(id, source, blocks, cx)
+        .text_size(UiTheme::read(cx).text(crate::style::BODY.size))
+        .line_height(gpui_kit::relative(
+            crate::style::BODY.line / crate::style::BODY.size,
+        ));
     // Mattermost does not render HTML in a message: `<b>` shows as the
     // text it is written as.
-    with_message_plugins(
-        markdown_with(id, source, blocks, cx),
-        image_sizes,
-        on_link,
-        on_link_menu,
-        own,
-        image_width,
-    )
+    with_message_plugins(body, image_sizes, on_link, on_link_menu, own, image_width)
 }
 
 /// `view` with a message's emoji, images, entity chips and link handling.
@@ -704,10 +797,12 @@ fn with_message_plugins(
     view
         // Custom emoji as images sized to the text, from sync's media cache
         // (#153); until one lands, and for names the server does not know,
-        // the text stays `:name:`.
-        .plugin(CustomEmojiImages::new("emoji", |name, _, cx| {
-            crate::emoji::custom_source(name, cx)
-        }))
+        // the text stays `:name:`. System emoji come as their glyph. Each
+        // shows itself large over its `:name:` on hover, as in Mattermost.
+        .plugin(
+            CustomEmojiImages::new("emoji", |name, _, cx| crate::emoji::custom_source(name, cx))
+                .tooltips(true),
+        )
         // Inline images come from outside the server through sync and
         // the media cache (#159), in the box the server measured. One
         // still waiting under "Load remote images: Ask" shows a
@@ -803,29 +898,18 @@ fn body_source_with(
     is_custom: &dyn Fn(&str) -> bool,
     rules: &[crate::settings::LinkRule],
 ) -> String {
-    let body = matty_markdown::close_fences_with_trailing_text(body);
-    let (body, _) = matty_markdown::image_dimensions(&body);
-    let body = if emoticons {
-        matty_markdown::emoticons_as_emoji_codes(&body)
-    } else {
-        body
-    };
-    let body = matty_markdown::mattermost_strong(&body);
-    let linked = matty_markdown::link_entities_and_emoji_in_source(
-        &body,
+    let rules: Vec<(&str, &str)> = rules
+        .iter()
+        .map(|rule| (rule.prefix.as_str(), rule.url.as_str()))
+        .collect();
+    matty_markdown::rewrite_source(
+        body,
+        emoticons,
         &|name| crate::emoji::lookup(name).is_some() || is_custom(name),
         &|name| crate::emoji::lookup(name).map(str::to_owned),
-    );
-    let linked = if rules.is_empty() {
-        linked
-    } else {
-        let rules: Vec<(&str, &str)> = rules
-            .iter()
-            .map(|rule| (rule.prefix.as_str(), rule.url.as_str()))
-            .collect();
-        matty_markdown::link_keys_in_source(&linked, &rules)
-    };
-    matty_markdown::hard_line_breaks(&linked)
+        &|glyph| crate::emoji::name_of(glyph).map(str::to_owned),
+        &rules,
+    )
 }
 
 /// A body shown as typed, for the web app's "Enable post formatting" off:
@@ -833,9 +917,11 @@ fn body_source_with(
 /// stays, and links still link.
 fn plain_source(body: &str) -> String {
     let mut out = String::with_capacity(body.len() + body.len() / 8);
+    let mut after_url = false;
     for (index, line) in body.split('\n').enumerate() {
         if index > 0 {
-            out.push_str("\\\n");
+            // A backslash right after a URL would go into its link.
+            out.push_str(if after_url { " \\\n" } else { "\\\n" });
         }
         // Leading spaces would make a code block: they stay as spaces that
         // Markdown does not read.
@@ -852,7 +938,8 @@ fn plain_source(body: &str) -> String {
             if at > 0 {
                 out.push(' ');
             }
-            if word.starts_with("http://") || word.starts_with("https://") {
+            after_url = word.starts_with("http://") || word.starts_with("https://");
+            if after_url {
                 out.push_str(word);
                 continue;
             }
@@ -1003,12 +1090,18 @@ mod tests {
     #[test]
     fn edited_goes_inside_a_last_paragraph_else_after() {
         assert_eq!(
-            edited_source("Ship it\n".into()).as_ref(),
+            edited_source("Ship it\n".into(), false).as_ref(),
             "Ship it [edited](matty-edited:)"
         );
         assert_eq!(
-            edited_source("Plan:\n- one\n- two".into()).as_ref(),
+            edited_source("Plan:\n- one\n- two".into(), false).as_ref(),
             "Plan:\n- one\n- two\n\n[edited](matty-edited:)"
+        );
+        // With Undo after it the source differs, so the text is laid out
+        // again.
+        assert_eq!(
+            edited_source("Ship it\n".into(), true).as_ref(),
+            "Ship it [edited](matty-edited:undo)"
         );
     }
 
@@ -1203,6 +1296,10 @@ mod tests {
             plain_source("see https://a.com/x_y"),
             "see https://a.com/x_y"
         );
+        assert_eq!(
+            plain_source("see https://a.com/x\nnext"),
+            "see https://a.com/x \\\nnext"
+        );
         assert!(!plain_source("    indented").starts_with(' '));
     }
 
@@ -1215,7 +1312,7 @@ mod tests {
     }
 
     #[test]
-    fn system_emoji_shortcodes_show_as_emoji() {
+    fn system_emoji_show_as_named_glyphs() {
         let custom = |name: &str| name == "partyparrot";
         assert_eq!(
             body_source(
@@ -1223,7 +1320,8 @@ mod tests {
                 true,
                 &custom
             ),
-            "🤡 👍🏽 👍 ![:partyparrot:](emoji:partyparrot) :nope:"
+            "![🤡](emoji:clown_face) ![👍🏽](emoji:+1_medium_skin_tone) ![👍](emoji:thumbsup) \
+             ![:partyparrot:](emoji:partyparrot) :nope:"
         );
     }
 
@@ -1231,7 +1329,7 @@ mod tests {
     fn emoticons_show_as_emoji_unless_turned_off() {
         assert_eq!(
             body_source("nice :) <3 `:)`", true, &|_| false),
-            "nice 🙂 ❤️ `:)`"
+            "nice ![🙂](emoji:slightly_smiling_face) ![❤️](emoji:heart) `:)`"
         );
         assert_eq!(body_source("nice :) <3", false, &|_| false), "nice :) <3");
     }
@@ -1240,7 +1338,7 @@ mod tests {
     fn bold_closed_on_the_next_line_is_bold() {
         assert_eq!(
             body_source("**Release notes\n** 1. Faster search", true, &|_| false),
-            "**Release notes**\\\n 1\\. Faster search"
+            "**Release notes**  \n 1\\. Faster search"
         );
         assert_eq!(
             crate::channel::plain_text("**Release notes\n** 1. Faster search"),
@@ -1256,7 +1354,14 @@ mod tests {
         cx.update(|cx| cx.set_global(emoji.clone()));
         // Long enough to live on the heap rather than inline.
         let body: SharedString = format!("hi :partyparrot: {}", "and more ".repeat(8)).into();
-        let (first, second) = cx.update(|cx| (cached_source(&body, cx), cached_source(&body, cx)));
+        let (first, second) = cx.update(|cx| {
+            (
+                cached_source(&body, &ChannelMentions::default(), cx).0,
+                cached_source(&body, &ChannelMentions::default(), cx).0,
+            )
+        });
+        let single: SharedString = ":partyparrot:".into();
+        assert!(!cx.update(|cx| cached_source(&single, &ChannelMentions::default(), cx).1));
         assert!(first.starts_with("hi :partyparrot: and more"));
         assert_eq!(
             first.as_ptr(),
@@ -1267,8 +1372,102 @@ mod tests {
             name: "partyparrot".into(),
             ..Default::default()
         }]);
-        let third = cx.update(|cx| cached_source(&body, cx));
+        let third = cx.update(|cx| cached_source(&body, &ChannelMentions::default(), cx).0);
+        assert!(cx.update(|cx| cached_source(&single, &ChannelMentions::default(), cx).1));
         assert!(third.starts_with("hi ![:partyparrot:](emoji:partyparrot) and more"));
+    }
+
+    /// As in Mattermost, `~name` links only to a channel the client knows:
+    /// one in the sidebars, or one the server found the post mentions (a
+    /// public channel the user is not in, one renamed or archived since).
+    /// Anything else, "it took ~12 years", stays the text it was written as.
+    #[gpui_kit::test]
+    fn only_known_channels_link(cx: &mut gpui_kit::TestAppContext) {
+        let names = ChannelNames::default();
+        names.set(
+            [
+                ("town-square".to_owned(), "Town Square".to_owned()),
+                ("off_topic".to_owned(), "Off-Topic".to_owned()),
+            ]
+            .into(),
+        );
+        cx.update(|cx| cx.set_global(names.clone()));
+        let mentioned = ChannelMentions::named(&[("design-review", "Design Review")]);
+        let source =
+            |body: &str, mentioned: &ChannelMentions, cx: &mut gpui_kit::TestAppContext| {
+                let body: SharedString = body.to_owned().into();
+                cx.update(|cx| cached_source(&body, mentioned, cx).0.to_string())
+            };
+        let none = ChannelMentions::default();
+        assert_eq!(
+            source("it took ~12 years", &none, cx),
+            "it took \\~12 years"
+        );
+        assert_eq!(
+            source("see ~town-square. and ~off_topic!", &none, cx),
+            "see [~Town Square](matty://channel/town-square). \
+             and [~Off-Topic](matty://channel/off_topic)!"
+        );
+        assert_eq!(
+            source("in ~design-review, not ~design", &mentioned, cx),
+            "in [~Design Review](matty://channel/design-review), not \\~design"
+        );
+        assert_eq!(
+            source("in ~design-review", &none, cx),
+            "in \\~design-review",
+            "the same text in a post that does not mention it"
+        );
+        assert_eq!(source("~~struck~~ and ~", &none, cx), "~~struck~~ and ~");
+        // A channel the user joins links from then on.
+        names.set([("design".to_owned(), "Design".to_owned())].into());
+        assert_eq!(
+            source("in ~design-review, not ~design", &mentioned, cx),
+            "in [~Design Review](matty://channel/design-review), not \
+             [~Design](matty://channel/design)"
+        );
+    }
+
+    /// The composer's preview links a channel mention as the message will.
+    #[gpui_kit::test]
+    fn the_preview_links_only_known_channels(cx: &mut gpui_kit::TestAppContext) {
+        let names = ChannelNames::default();
+        names.set([("town-square".to_owned(), "Town Square".to_owned())].into());
+        cx.update(|cx| cx.set_global(names));
+        let source = cx.update(|cx| {
+            resolve_channels(
+                &body_source("~12 and ~town-square", true, &|_| false),
+                cx.try_global::<ChannelNames>(),
+                &ChannelMentions::default(),
+            )
+        });
+        assert_eq!(
+            source,
+            "\\~12 and [~Town Square](matty://channel/town-square)"
+        );
+    }
+
+    /// The server's `channel_mentions`, by name, with their display names.
+    #[test]
+    fn a_posts_channel_mentions_come_from_the_server() {
+        let post = |props: serde_json::Value| matty_api::models::Post {
+            props: serde_json::from_value(props).expect("props are an object"),
+            ..Default::default()
+        };
+        assert_eq!(
+            ChannelMentions::of(&post(serde_json::json!({
+                "channel_mentions": {
+                    "release-notes": {"display_name": "Release Notes", "team_name": "core"},
+                    "Old-Name": "Old Name",
+                }
+            }))),
+            ChannelMentions::named(
+                &[("old-name", "Old Name"), ("release-notes", "Release Notes"),]
+            )
+        );
+        assert_eq!(
+            ChannelMentions::of(&post(serde_json::json!({"from_webhook": "true"}))),
+            ChannelMentions::default()
+        );
     }
 
     /// A message body drawing one Markdown image, for the tests below.
@@ -1289,10 +1488,59 @@ mod tests {
                 None,
                 &OwnMentions::default(),
                 None,
+                &ChannelMentions::default(),
                 INLINE_IMAGE_MAX_WIDTH,
                 cx,
             ))
         }
+    }
+
+    /// A message with an emoji, for the test below.
+    struct Emoji;
+
+    impl gpui_kit::Render for Emoji {
+        fn render(
+            &mut self,
+            _: &mut gpui_kit::Window,
+            cx: &mut gpui_kit::Context<Self>,
+        ) -> impl gpui_kit::IntoElement {
+            use gpui_kit::{ParentElement as _, Styled as _};
+            gpui_kit::div().w(gpui_kit::px(800.)).child(message_body(
+                "body",
+                &"Shipping it :tada: today".into(),
+                &[],
+                |_, _, _| {},
+                None,
+                &OwnMentions::default(),
+                None,
+                &ChannelMentions::default(),
+                INLINE_IMAGE_MAX_WIDTH,
+                cx,
+            ))
+        }
+    }
+
+    /// As in Mattermost, hovering an emoji in a message shows it large
+    /// over its `:name:`.
+    #[gpui_kit::test]
+    fn hovering_an_emoji_names_it(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| {
+            crate::ui::theme::init(cx);
+            crate::settings::SettingsStore::init(None, cx);
+        });
+        let window = cx.add_window(|_, _| Emoji);
+        let mut cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let emoji = cx
+            .debug_bounds("markdown-emoji-tada")
+            .expect("the emoji is drawn as one");
+        assert!(cx.debug_bounds("anchored-tooltip").is_none());
+        cx.simulate_mouse_move(emoji.center(), None, Default::default());
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(550));
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(cx.debug_bounds("anchored-tooltip").is_some());
     }
 
     /// #159: under "Load remote images: Ask" an inline image is a

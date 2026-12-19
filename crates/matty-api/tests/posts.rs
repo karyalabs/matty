@@ -15,7 +15,9 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use wiremock::{
     Mock, MockServer, ResponseTemplate,
-    matchers::{body_json, body_partial_json, method, path, query_param, query_param_is_missing},
+    matchers::{
+        body_json, body_partial_json, header, method, path, query_param, query_param_is_missing,
+    },
 };
 
 fn fixture<T: DeserializeOwned>(name: &str) -> T {
@@ -440,8 +442,11 @@ async fn reactions_and_drafts_send_the_expected_requests() {
         .expect(1)
         .mount(&server)
         .await;
+    // Draft writes name the WebSocket connection, so the server leaves
+    // their events off it.
     Mock::given(method("POST"))
         .and(path("/api/v4/drafts"))
+        .and(header("connection-id", "conn-1"))
         .respond_with(ResponseTemplate::new(201).set_body_json(json!({
             "create_at": 1, "update_at": 2, "delete_at": 0, "user_id": "u1",
             "channel_id": "c1", "root_id": "", "message": "draft", "props": {},
@@ -462,13 +467,17 @@ async fn reactions_and_drafts_send_the_expected_requests() {
     ] {
         Mock::given(method("DELETE"))
             .and(path(at))
+            .and(header("connection-id", "conn-1"))
             .respond_with(ResponseTemplate::new(200).set_body_json(fixture::<Value>("status_ok")))
             .expect(1)
             .mount(&server)
             .await;
     }
 
-    let client = Client::new(server.uri()).unwrap().with_token("t");
+    let client = Client::new(server.uri())
+        .unwrap()
+        .with_token("t")
+        .with_connection_id("conn-1");
     let reaction = client.add_reaction("u1", "p1", "+1").await.unwrap();
     assert_eq!(reaction.create_at, 5);
     client.remove_reaction("u1", "p1", "+1").await.unwrap();
