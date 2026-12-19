@@ -585,16 +585,20 @@ fn cached_source(body: &SharedString, cx: &App) -> (SharedString, bool) {
             plain_source(body)
         }
         .into();
-        let converted;
-        let text = if emoticons {
-            converted = matty_markdown::emoticons_as_emoji_codes(body);
-            converted.as_str()
+        let emoji_only = if body.trim().len() <= 400 {
+            let converted;
+            let text = if emoticons {
+                converted = matty_markdown::emoticons_as_emoji_codes(body);
+                converted.as_str()
+            } else {
+                body.as_ref()
+            };
+            only_emoji(text, &|name| {
+                crate::emoji::lookup(name).is_some() || is_custom(name)
+            })
         } else {
-            body.as_ref()
+            false
         };
-        let emoji_only = only_emoji(text, &|name| {
-            crate::emoji::lookup(name).is_some() || is_custom(name)
-        });
         cache
             .sources
             .insert(body.clone(), (source.clone(), emoji_only));
@@ -835,30 +839,18 @@ fn body_source_with(
     is_custom: &dyn Fn(&str) -> bool,
     rules: &[crate::settings::LinkRule],
 ) -> String {
-    let body = matty_markdown::close_fences_with_trailing_text(body);
-    let (body, _) = matty_markdown::image_dimensions(&body);
-    let body = if emoticons {
-        matty_markdown::emoticons_as_emoji_codes(&body)
-    } else {
-        body
-    };
-    let body = matty_markdown::mattermost_strong(&body);
-    let linked = matty_markdown::link_entities_and_emoji_in_source(
-        &body,
+    let rules: Vec<(&str, &str)> = rules
+        .iter()
+        .map(|rule| (rule.prefix.as_str(), rule.url.as_str()))
+        .collect();
+    matty_markdown::rewrite_source(
+        body,
+        emoticons,
         &|name| crate::emoji::lookup(name).is_some() || is_custom(name),
         &|name| crate::emoji::lookup(name).map(str::to_owned),
         &|glyph| crate::emoji::name_of(glyph).map(str::to_owned),
-    );
-    let linked = if rules.is_empty() {
-        linked
-    } else {
-        let rules: Vec<(&str, &str)> = rules
-            .iter()
-            .map(|rule| (rule.prefix.as_str(), rule.url.as_str()))
-            .collect();
-        matty_markdown::link_keys_in_source(&linked, &rules)
-    };
-    matty_markdown::hard_line_breaks(&linked)
+        &rules,
+    )
 }
 
 /// A body shown as typed, for the web app's "Enable post formatting" off:

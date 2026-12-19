@@ -75,14 +75,24 @@ pub(crate) fn split(
             UNREAD_POSTS,
         )?;
         // The store's copy, edited or deleted, wins over a fetched one.
-        for post in fetched.get(&channel.channel_id).into_iter().flatten() {
-            if post.create_at > channel.last_viewed_at
-                && post.user_id != me.id
-                && post.delete_at == 0
-                && (!roots_only || post.root_id.is_empty())
-                && posts::post(conn, &post.id)?.is_none()
-            {
-                messages.push(post.message.clone());
+        let candidates: Vec<&Post> = fetched
+            .get(&channel.channel_id)
+            .into_iter()
+            .flatten()
+            .filter(|post| {
+                post.create_at > channel.last_viewed_at
+                    && post.user_id != me.id
+                    && post.delete_at == 0
+                    && (!roots_only || post.root_id.is_empty())
+            })
+            .collect();
+        if !candidates.is_empty() {
+            let ids: Vec<&str> = candidates.iter().map(|post| post.id.as_str()).collect();
+            let existing = posts::existing_ids(conn, &ids)?;
+            for post in candidates {
+                if !existing.contains(post.id.as_str()) {
+                    messages.push(post.message.clone());
+                }
             }
         }
         split.channels.insert(channel.channel_id.clone());

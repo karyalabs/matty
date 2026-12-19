@@ -24,7 +24,7 @@ url.workspace = true
 web-time.workspace = true
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
-reqwest = { workspace = true, features = ["rustls", "http2", "stream"] }
+reqwest = { workspace = true, features = ["rustls", "http2", "stream", "gzip"] }
 rustls.workspace = true
 rustls-platform-verifier.workspace = true
 tokio-tungstenite.workspace = true

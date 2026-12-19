@@ -83,47 +83,64 @@ pub fn code_blocks(text: &str) -> Vec<(Option<String>, String)> {
 /// with `{id}` in `url` the digits and `{key}` the whole key. Text in
 /// code, links, images and bare URLs stays as it is.
 pub fn link_keys_in_source(text: &str, rules: &[(&str, &str)]) -> String {
-    if rules.is_empty() {
+    if rules.is_empty() || !rules.iter().any(|(prefix, _)| text.contains(prefix)) {
         return text.to_string();
     }
-    let word = |c: char| c.is_alphanumeric() || c == '_';
     let mut out = String::with_capacity(text.len());
     let mut copied = 0;
     for run in text_runs(text) {
         let run_text = &text[run.clone()];
         let urls = link_spans(run_text);
-        let mut at = 0;
-        while at < run_text.len() {
-            let found = rules.iter().find_map(|(prefix, url)| {
-                let rest = run_text[at..].strip_prefix(prefix)?;
-                let digits =
-                    rest.len() - rest.trim_start_matches(|c: char| c.is_ascii_digit()).len();
-                (digits > 0).then(|| (prefix.len() + digits, prefix.len(), *url))
-            });
-            let before_ok = !run_text[..at].chars().next_back().is_some_and(word);
-            let Some((len, prefix_len, url)) = found.filter(|_| before_ok) else {
-                at += run_text[at..].chars().next().map_or(1, char::len_utf8);
-                continue;
-            };
-            let end = at + len;
-            let in_url = urls.iter().any(|span| at < span.end && span.start < end);
-            if in_url || run_text[end..].chars().next().is_some_and(word) {
-                at = end;
-                continue;
-            }
-            let key = &run_text[at..end];
-            let id = &key[prefix_len..];
-            out.push_str(&text[copied..run.start + at]);
-            out.push('[');
-            out.push_str(&key.replace('_', "\\_"));
-            out.push_str("](");
-            out.push_str(&url.replace("{id}", id).replace("{key}", key));
-            out.push(')');
-            copied = run.start + end;
-            at = end;
+        for (range, replacement) in find_key_replacements(run_text, rules, &urls, &[]) {
+            out.push_str(&text[copied..run.start + range.start]);
+            out.push_str(&replacement);
+            copied = run.start + range.end;
         }
     }
     out.push_str(&text[copied..]);
+    out
+}
+
+fn find_key_replacements(
+    run_text: &str,
+    rules: &[(&str, &str)],
+    urls: &[Range<usize>],
+    taken_spans: &[Range<usize>],
+) -> Vec<(Range<usize>, String)> {
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    let mut out = Vec::new();
+    let mut at = 0;
+    while at < run_text.len() {
+        let found = rules.iter().find_map(|(prefix, url)| {
+            let rest = run_text[at..].strip_prefix(prefix)?;
+            let digits = rest.len() - rest.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+            (digits > 0).then(|| (prefix.len() + digits, prefix.len(), *url))
+        });
+        let before_ok = !run_text[..at].chars().next_back().is_some_and(word);
+        let Some((len, prefix_len, url)) = found.filter(|_| before_ok) else {
+            at += run_text[at..].chars().next().map_or(1, char::len_utf8);
+            continue;
+        };
+        let end = at + len;
+        let overlaps = urls.iter().any(|span| at < span.end && span.start < end)
+            || taken_spans
+                .iter()
+                .any(|span| at < span.end && span.start < end);
+        if overlaps || run_text[end..].chars().next().is_some_and(word) {
+            at = end;
+            continue;
+        }
+        let key = &run_text[at..end];
+        let id = &key[prefix_len..];
+        let mut replacement = String::with_capacity(key.len() + url.len() + 4);
+        replacement.push('[');
+        replacement.push_str(&key.replace('_', "\\_"));
+        replacement.push_str("](");
+        replacement.push_str(&url.replace("{id}", id).replace("{key}", key));
+        replacement.push(')');
+        out.push((at..end, replacement));
+        at = end;
+    }
     out
 }
 
@@ -134,23 +151,23 @@ pub fn link_entities_in_source(text: &str, is_emoji: &dyn Fn(&str) -> bool) -> S
     link_entities_and_emoji_in_source(text, is_emoji, &|_| None, &|_| None)
 }
 
-/// [`link_entities_in_source`], with system emoji drawn from the font
-/// rather than as images, but still as `![🤡](emoji:clown_face)` images so
-/// the application can name each on hover: the `:clown_face:` codes
-/// `glyph` knows (`is_emoji` must know them too), and the 🤡 glyphs typed
-/// as they are that `glyph_name` names.
-pub fn link_entities_and_emoji_in_source(
+fn has_entity_trigger(text: &str) -> bool {
+    text.as_bytes()
+        .iter()
+        .any(|&b| matches!(b, b'@' | b'~' | b'#' | b':'))
+}
+
+fn collect_entity_and_glyph_spans(
     text: &str,
+    run: &Range<usize>,
+    urls: &[Range<usize>],
     is_emoji: &dyn Fn(&str) -> bool,
     glyph: &dyn Fn(&str) -> Option<String>,
     glyph_name: &dyn Fn(&str) -> Option<String>,
-) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut copied = 0;
-    for run in text_runs(text) {
-        let run_text = &text[run.clone()];
-        let urls = link_spans(run_text);
-        let mut spans: Vec<(Range<usize>, String)> = Vec::new();
+) -> Vec<(Range<usize>, String)> {
+    let run_text = &text[run.clone()];
+    let mut spans: Vec<(Range<usize>, String)> = Vec::new();
+    if has_entity_trigger(run_text) {
         for entity in find(run_text, is_emoji) {
             if urls
                 .iter()
@@ -171,6 +188,8 @@ pub fn link_entities_and_emoji_in_source(
             };
             spans.push((entity.start..entity.end, replacement));
         }
+    }
+    if !run_text.is_ascii() {
         let taken = |at: usize| {
             spans.iter().any(|(span, _)| span.contains(&at))
                 || urls.iter().any(|url| url.contains(&at))
@@ -184,7 +203,31 @@ pub fn link_entities_and_emoji_in_source(
             }
         }
         spans.extend(glyphs);
-        spans.sort_by_key(|(span, _)| span.start);
+    }
+    spans.sort_by_key(|(span, _)| span.start);
+    spans
+}
+
+/// [`link_entities_in_source`], with system emoji drawn from the font
+/// rather than as images, but still as `![🤡](emoji:clown_face)` images so
+/// the application can name each on hover: the `:clown_face:` codes
+/// `glyph` knows (`is_emoji` must know them too), and the 🤡 glyphs typed
+/// as they are that `glyph_name` names.
+pub fn link_entities_and_emoji_in_source(
+    text: &str,
+    is_emoji: &dyn Fn(&str) -> bool,
+    glyph: &dyn Fn(&str) -> Option<String>,
+    glyph_name: &dyn Fn(&str) -> Option<String>,
+) -> String {
+    if text.is_ascii() && !has_entity_trigger(text) {
+        return text.to_owned();
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut copied = 0;
+    for run in text_runs(text) {
+        let run_text = &text[run.clone()];
+        let urls = link_spans(run_text);
+        let spans = collect_entity_and_glyph_spans(text, &run, &urls, is_emoji, glyph, glyph_name);
         for (span, replacement) in spans {
             out.push_str(&text[copied..run.start + span.start]);
             out.push_str(&replacement);
@@ -193,6 +236,169 @@ pub fn link_entities_and_emoji_in_source(
     }
     out.push_str(&text[copied..]);
     out
+}
+
+/// Runs Mattermost's full source rewrite pipeline (`close_fences_with_trailing_text`,
+/// `image_dimensions`, optional `emoticons_as_emoji_codes`, `mattermost_strong`,
+/// then a single `pulldown_cmark` pass for entities, emoji, issue-key links, and
+/// hard line breaks / numbered-list splits).
+pub fn rewrite_source(
+    text: &str,
+    emoticons: bool,
+    is_emoji: &dyn Fn(&str) -> bool,
+    glyph: &dyn Fn(&str) -> Option<String>,
+    glyph_name: &dyn Fn(&str) -> Option<String>,
+    key_rules: &[(&str, &str)],
+) -> String {
+    let body = crate::flavor::close_fences_with_trailing_text(text);
+    let (body, _) = crate::flavor::image_dimensions(&body);
+    let body = if emoticons {
+        emoticons_as_emoji_codes(&body)
+    } else {
+        body
+    };
+    let body = crate::flavor::mattermost_strong(&body);
+    let check_keys =
+        !key_rules.is_empty() && key_rules.iter().any(|(prefix, _)| body.contains(prefix));
+    let check_entities = !body.is_ascii() || has_entity_trigger(&body);
+    let check_breaks = body.contains('\n') || body.contains('\r');
+    if !check_keys && !check_entities && !check_breaks {
+        return body;
+    }
+
+    let (mut runs, mut soft_breaks, numbered_lines) = collect_runs_breaks_and_splits(&body);
+    let split = if numbered_lines.is_empty() {
+        None
+    } else {
+        crate::flavor::split_numbered_lines(&body, &numbered_lines)
+    };
+    let body = match split {
+        Some(split) => {
+            let (new_runs, new_breaks, _) = collect_runs_breaks_and_splits(&split);
+            runs = new_runs;
+            soft_breaks = new_breaks;
+            split
+        }
+        None => body,
+    };
+
+    let mut edits: Vec<(Range<usize>, String)> = Vec::new();
+    if check_entities || check_keys {
+        for run in &runs {
+            let run_text = &body[run.clone()];
+            let urls = link_spans(run_text);
+            let mut spans = if check_entities {
+                collect_entity_and_glyph_spans(&body, run, &urls, is_emoji, glyph, glyph_name)
+            } else {
+                Vec::new()
+            };
+            if check_keys
+                && key_rules
+                    .iter()
+                    .any(|(prefix, _)| run_text.contains(prefix))
+            {
+                let taken: Vec<Range<usize>> = spans.iter().map(|(span, _)| span.clone()).collect();
+                spans.extend(find_key_replacements(run_text, key_rules, &urls, &taken));
+            }
+            for (span, replacement) in spans {
+                edits.push((run.start + span.start..run.start + span.end, replacement));
+            }
+        }
+    }
+    for at in soft_breaks {
+        edits.push((at..at, "  ".to_owned()));
+    }
+    if edits.is_empty() {
+        return body;
+    }
+    edits.sort_by_key(|(range, _)| (range.start, range.end));
+
+    let mut out = String::with_capacity(body.len() + edits.len() * 8);
+    let mut copied = 0;
+    for (range, replacement) in edits {
+        if range.start < copied {
+            continue;
+        }
+        out.push_str(&body[copied..range.start]);
+        out.push_str(&replacement);
+        copied = range.end;
+    }
+    out.push_str(&body[copied..]);
+    out
+}
+
+fn collect_runs_breaks_and_splits(text: &str) -> (Vec<Range<usize>>, Vec<usize>, Vec<usize>) {
+    let mut runs = Vec::new();
+    let mut current: Option<(Range<usize>, String)> = None;
+    let mut inside = 0usize;
+    let mut in_image = 0usize;
+    let mut label_depth = 0usize;
+    let mut soft_breaks = Vec::new();
+    let mut numbered_lines = Vec::new();
+    let finish = |run: Option<(Range<usize>, String)>, runs: &mut Vec<Range<usize>>| {
+        if let Some((range, decoded)) = run
+            && text[range.clone()] == decoded
+        {
+            runs.push(range);
+        }
+    };
+    for (event, range) in Parser::new_ext(text, options()).into_offset_iter() {
+        match event {
+            Event::Text(decoded) if inside == 0 => match &mut current {
+                Some((run, joined)) if run.end == range.start => {
+                    run.end = range.end;
+                    joined.push_str(&decoded);
+                }
+                _ => {
+                    finish(current.take(), &mut runs);
+                    current = Some((range, decoded.into_string()));
+                }
+            },
+            other => {
+                finish(current.take(), &mut runs);
+                match other {
+                    Event::Start(Tag::Image { .. }) => {
+                        inside += 1;
+                        in_image += 1;
+                        label_depth += 1;
+                    }
+                    Event::End(TagEnd::Image) => {
+                        inside = inside.saturating_sub(1);
+                        in_image = in_image.saturating_sub(1);
+                        label_depth = label_depth.saturating_sub(1);
+                    }
+                    Event::Start(Tag::Link { .. }) => {
+                        inside += 1;
+                        label_depth += 1;
+                    }
+                    Event::End(TagEnd::Link) => {
+                        inside = inside.saturating_sub(1);
+                        label_depth = label_depth.saturating_sub(1);
+                    }
+                    Event::Start(Tag::CodeBlock(_)) => inside += 1,
+                    Event::End(TagEnd::CodeBlock) => inside = inside.saturating_sub(1),
+                    Event::SoftBreak => {
+                        if in_image == 0
+                            && let Some(newline) = text[range.clone()].find(['\n', '\r'])
+                        {
+                            soft_breaks.push(range.start + newline);
+                        }
+                        if label_depth == 0
+                            && let Some(newline) = text[range.clone()].find('\n')
+                        {
+                            let line = range.start + newline + 1;
+                            if crate::flavor::starts_numbered_item(&text[line..]) {
+                                numbered_lines.push(line);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    finish(current.take(), &mut runs);
+    (runs, soft_breaks, numbered_lines)
 }
 
 /// The longest emoji ZWJ sequence, in code points, that a glyph is looked
@@ -346,6 +552,13 @@ pub fn mark_words_in_source(text: &str, words: &[String]) -> String {
 /// each is a prefix) stands as a word, earliest first, without overlaps;
 /// at one place the longest match wins.
 fn word_matches(text: &str, words: &[(Vec<char>, bool)]) -> Vec<Range<usize>> {
+    if text.is_ascii()
+        && words
+            .iter()
+            .all(|(chars, _)| chars.iter().all(char::is_ascii))
+    {
+        return word_matches_ascii(text.as_bytes(), words);
+    }
     let word_char = |c: char| c.is_alphanumeric() || c == '_';
     let chars: Vec<(usize, char)> = text.char_indices().collect();
     let mut found = Vec::new();
@@ -382,6 +595,50 @@ fn word_matches(text: &str, words: &[(Vec<char>, bool)]) -> Vec<Range<usize>> {
             Some(end) => {
                 let byte_end = chars.get(end).map_or(text.len(), |(index, _)| *index);
                 found.push(chars[at].0..byte_end);
+                at = end;
+            }
+            None => at += 1,
+        }
+    }
+    found
+}
+
+fn word_matches_ascii(bytes: &[u8], words: &[(Vec<char>, bool)]) -> Vec<Range<usize>> {
+    let word_byte = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
+    let mut found = Vec::new();
+    let mut at = 0usize;
+    while at < bytes.len() {
+        let starts = at == 0 || !word_byte(bytes[at - 1]);
+        let longest = starts
+            .then(|| {
+                words
+                    .iter()
+                    .filter_map(|(word, prefix)| {
+                        let end = at + word.len();
+                        let slice = bytes.get(at..end)?;
+                        if !slice
+                            .iter()
+                            .zip(word)
+                            .all(|(&b, &w)| b.to_ascii_lowercase() == w as u8)
+                        {
+                            return None;
+                        }
+                        let mut end = end;
+                        if *prefix {
+                            while bytes.get(end).is_some_and(|&b| word_byte(b)) {
+                                end += 1;
+                            }
+                        } else if bytes.get(end).is_some_and(|&b| word_byte(b)) {
+                            return None;
+                        }
+                        Some(end)
+                    })
+                    .max()
+            })
+            .flatten();
+        match longest {
+            Some(end) => {
+                found.push(at..end);
                 at = end;
             }
             None => at += 1,
@@ -750,5 +1007,58 @@ mod tests {
             rewrite("- @ana\n\n| a |\n| - |\n| ~dev |"),
             "- [@ana](matty://user/ana)\n\n| a |\n| - |\n| [~dev](matty://channel/dev) |"
         );
+    }
+
+    #[test]
+    fn rewrite_source_matches_individual_passes() {
+        let glyph = |name: &str| match name {
+            "clown_face" => Some("🤡".to_owned()),
+            "slightly_smiling_face" => Some("🙂".to_owned()),
+            _ => None,
+        };
+        let glyph_name = |g: &str| match g {
+            "🤡" => Some("clown_face".to_owned()),
+            _ => None,
+        };
+        let is_emoji = |name: &str| glyph(name).is_some() || name == "tada";
+        let rules = [("PROJ-", "https://tracker.example/PROJ-{id}")];
+        let old_chain = |text: &str, emoticons: bool, rules: &[(&str, &str)]| {
+            let body = crate::flavor::close_fences_with_trailing_text(text);
+            let (body, _) = crate::flavor::image_dimensions(&body);
+            let body = if emoticons {
+                emoticons_as_emoji_codes(&body)
+            } else {
+                body
+            };
+            let body = crate::flavor::mattermost_strong(&body);
+            let linked = link_entities_and_emoji_in_source(&body, &is_emoji, &glyph, &glyph_name);
+            let linked = if rules.is_empty() {
+                linked
+            } else {
+                link_keys_in_source(&linked, rules)
+            };
+            crate::flavor::hard_line_breaks(&linked)
+        };
+        for text in [
+            "plain text without triggers",
+            "hi @ana, see ~town-square #release :tada: :clown_face: 🤡 :)\nnext line",
+            "Fixed PROJ-12 and https://x.example/PROJ-99 and `PROJ-3` and @PROJ-1",
+            "Steps:\n3. First PROJ-4 @ana\n4. Second :tada:",
+            "> Quote @ana\n> 3. Item PROJ-7\n> more",
+            "** spaced bold ** and ![alt](https://x.test/a.png =100x50)\nnext",
+            "```\ncode @ana PROJ-8\n``` #783\nafter",
+            r"\@ana PROJ-5 :)",
+            "![two\nlines](x.png) and PROJ-6",
+        ] {
+            for emoticons in [false, true] {
+                for key_rules in [&[][..], &rules[..]] {
+                    assert_eq!(
+                        rewrite_source(text, emoticons, &is_emoji, &glyph, &glyph_name, key_rules),
+                        old_chain(text, emoticons, key_rules),
+                        "mismatch for {text:?} emoticons={emoticons} rules={key_rules:?}"
+                    );
+                }
+            }
+        }
     }
 }

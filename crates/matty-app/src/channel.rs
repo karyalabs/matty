@@ -8888,15 +8888,18 @@ impl ChannelView {
         }
         // Not on the web, which has no save dialog (#1755).
         #[cfg(not(target_family = "wasm"))]
-        if let Some((language, code)) = matty_markdown::code_blocks(&post.body).into_iter().next() {
-            let more = matty_markdown::code_blocks(&post.body).len() > 1;
-            copy_items.push(act(
-                "save-code",
-                t!("chan-save-code"),
-                Box::new(move |_, _, cx| {
-                    save_code_file(language.as_deref(), code.clone(), more, cx)
-                }),
-            ));
+        {
+            let blocks = matty_markdown::code_blocks(&post.body);
+            let more = blocks.len() > 1;
+            if let Some((language, code)) = blocks.into_iter().next() {
+                copy_items.push(act(
+                    "save-code",
+                    t!("chan-save-code"),
+                    Box::new(move |_, _, cx| {
+                        save_code_file(language.as_deref(), code.clone(), more, cx)
+                    }),
+                ));
+            }
         }
         // A post the server has not taken yet has a local placeholder id.
         if post.status == PostStatus::Sent {

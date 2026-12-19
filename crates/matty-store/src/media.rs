@@ -227,6 +227,68 @@ impl MediaCache {
         }))
     }
 
+    /// The item under `key`, without updating `accessed_at` so callers can
+    /// flush LRU touches in batches via [`Self::touch_batch`]. A missing or
+    /// damaged file drops the entry and returns `None`.
+    pub fn get_untouched(&self, conn: &Connection, key: &str) -> Result<Option<Media>> {
+        matty_api::rt::assert_off_ui_thread("reading the media cache");
+        let Some((relative, size, content_type)) = conn
+            .prepare_cached("SELECT path, size, content_type FROM media WHERE key = ?1")?
+            .query_row([key], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            })
+            .optional()?
+        else {
+            return Ok(None);
+        };
+        let bytes = match self.read(conn, key, &relative)? {
+            Some(bytes) if i64::try_from(bytes.len()).ok() == Some(size) => bytes,
+            _ => {
+                self.remove(conn, key)?;
+                return Ok(None);
+            }
+        };
+        Ok(Some(Media {
+            bytes,
+            content_type,
+        }))
+    }
+
+    /// Marks `keys` as recently accessed in order inside a single savepoint.
+    pub fn touch_batch(&self, conn: &Connection, keys: &[String]) -> Result<()> {
+        if keys.is_empty() {
+            return Ok(());
+        }
+        matty_api::rt::assert_off_ui_thread("updating media cache access times");
+        conn.execute_batch("SAVEPOINT media_touch_batch")?;
+        let result = (|| -> Result<()> {
+            let mut stamp = next_access(conn)?;
+            let mut stmt =
+                conn.prepare_cached("UPDATE media SET accessed_at = ?2 WHERE key = ?1")?;
+            for key in keys {
+                stmt.execute(params![key, stamp])?;
+                stamp = stamp.saturating_add(1);
+            }
+            Ok(())
+        })();
+        match result {
+            Ok(()) => {
+                conn.execute_batch("RELEASE SAVEPOINT media_touch_batch")?;
+                Ok(())
+            }
+            Err(error) => {
+                let _ = conn.execute_batch(
+                    "ROLLBACK TO SAVEPOINT media_touch_batch; RELEASE SAVEPOINT media_touch_batch",
+                );
+                Err(error)
+            }
+        }
+    }
+
     /// Whether `key` is indexed, without reading or touching it.
     pub fn contains(&self, conn: &Connection, key: &str) -> Result<bool> {
         Ok(conn
@@ -239,6 +301,50 @@ impl MediaCache {
         conn.prepare_cached("DELETE FROM media WHERE key = ?1")?
             .execute([key])?;
         self.delete(conn, key)
+    }
+
+    /// Drops all `keys` from the index inside a single savepoint and removes
+    /// their backing files (or `media_bytes` rows).
+    pub fn remove_batch(&self, conn: &Connection, keys: &[String]) -> Result<()> {
+        if keys.is_empty() {
+            return Ok(());
+        }
+        conn.execute_batch("SAVEPOINT media_remove_batch")?;
+        let result = (|| -> Result<()> {
+            let mut stmt = conn.prepare_cached("DELETE FROM media WHERE key = ?1")?;
+            if self.dir.is_none() {
+                conn.execute(BYTES_TABLE, [])?;
+                let mut bytes_stmt =
+                    conn.prepare_cached("DELETE FROM media_bytes WHERE key = ?1")?;
+                for key in keys {
+                    stmt.execute([key])?;
+                    bytes_stmt.execute([key])?;
+                }
+            } else {
+                for key in keys {
+                    stmt.execute([key])?;
+                }
+            }
+            Ok(())
+        })();
+        match result {
+            Ok(()) => conn.execute_batch("RELEASE SAVEPOINT media_remove_batch")?,
+            Err(error) => {
+                let _ = conn.execute_batch(
+                    "ROLLBACK TO SAVEPOINT media_remove_batch; RELEASE SAVEPOINT media_remove_batch",
+                );
+                return Err(error);
+            }
+        }
+        if let Some(dir) = &self.dir {
+            for key in keys {
+                match fs::remove_file(dir.join(relative_path(key))) {
+                    Err(error) if error.kind() != ErrorKind::NotFound => return Err(error.into()),
+                    _ => {}
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Index entries oldest access first, as (key, size), for eviction.
@@ -254,10 +360,10 @@ impl MediaCache {
     /// Drops every entry and its file; returns how many went.
     pub fn clear(&self, conn: &Connection) -> Result<usize> {
         let entries = self.least_recent(conn)?;
-        for (key, _) in &entries {
-            self.remove(conn, key)?;
-        }
-        Ok(entries.len())
+        let keys: Vec<String> = entries.into_iter().map(|(key, _)| key).collect();
+        let count = keys.len();
+        self.remove_batch(conn, &keys)?;
+        Ok(count)
     }
 
     /// Bytes indexed in the cache.

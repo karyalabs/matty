@@ -24,56 +24,75 @@ pub fn hard_line_breaks(text: &str) -> String {
     if !text.contains('\n') && !text.contains('\r') {
         return text.to_owned();
     }
-    let split = split_before_numbered_lists(text);
-    let text = split.as_deref().unwrap_or(text);
-    let mut out = String::with_capacity(text.len() + 16);
-    let mut copied = 0;
-    let mut in_image = 0usize;
-    for (event, range) in Parser::new_ext(text, options()).into_offset_iter() {
-        match event {
-            Event::Start(Tag::Image { .. }) => in_image += 1,
-            Event::End(TagEnd::Image) => in_image = in_image.saturating_sub(1),
-            Event::SoftBreak if in_image == 0 => {
-                // The break's range can start with the line's trailing
-                // spaces; the two go right before the newline.
-                let Some(newline) = text[range.clone()].find(['\n', '\r']) else {
-                    continue;
-                };
-                let at = range.start + newline;
-                out.push_str(&text[copied..at]);
-                out.push_str("  ");
-                copied = at;
-            }
-            _ => {}
+    let (mut soft_breaks, numbered_lines) = collect_breaks_and_splits(text);
+    let split = if numbered_lines.is_empty() {
+        None
+    } else {
+        split_numbered_lines(text, &numbered_lines)
+    };
+    let text = match split.as_deref() {
+        Some(split) => {
+            soft_breaks = collect_breaks_and_splits(split).0;
+            split
         }
+        None => text,
+    };
+    if soft_breaks.is_empty() {
+        return text.to_owned();
+    }
+    let mut out = String::with_capacity(text.len() + soft_breaks.len() * 2);
+    let mut copied = 0;
+    for at in soft_breaks {
+        out.push_str(&text[copied..at]);
+        out.push_str("  ");
+        copied = at;
     }
     out.push_str(&text[copied..]);
     out
 }
 
-/// `text` with a blank line (inside the same quotes) before each line that
-/// continues a paragraph in CommonMark but starts a numbered list in
-/// Mattermost, whose lists may interrupt a paragraph from any number.
-/// `None` when there is none.
-fn split_before_numbered_lists(text: &str) -> Option<String> {
-    let mut lines = Vec::new();
+fn collect_breaks_and_splits(text: &str) -> (Vec<usize>, Vec<usize>) {
+    let mut soft_breaks = Vec::new();
+    let mut numbered_lines = Vec::new();
+    let mut in_image = 0usize;
     let mut label_depth = 0usize;
     for (event, range) in Parser::new_ext(text, options()).into_offset_iter() {
         match event {
-            Event::Start(Tag::Image { .. } | Tag::Link { .. }) => label_depth += 1,
-            Event::End(TagEnd::Image | TagEnd::Link) => label_depth = label_depth.saturating_sub(1),
+            Event::Start(Tag::Image { .. }) => {
+                in_image += 1;
+                label_depth += 1;
+            }
+            Event::End(TagEnd::Image) => {
+                in_image = in_image.saturating_sub(1);
+                label_depth = label_depth.saturating_sub(1);
+            }
+            Event::Start(Tag::Link { .. }) => label_depth += 1,
+            Event::End(TagEnd::Link) => label_depth = label_depth.saturating_sub(1),
+            Event::SoftBreak => {
+                if in_image == 0
+                    && let Some(newline) = text[range.clone()].find(['\n', '\r'])
+                {
+                    soft_breaks.push(range.start + newline);
+                }
+                if label_depth == 0
+                    && let Some(newline) = text[range.clone()].find('\n')
+                {
+                    let line = range.start + newline + 1;
+                    if starts_numbered_item(&text[line..]) {
+                        numbered_lines.push(line);
+                    }
+                }
+            }
             _ => {}
         }
-        if label_depth == 0
-            && matches!(event, Event::SoftBreak)
-            && let Some(newline) = text[range.clone()].find('\n')
-        {
-            let line = range.start + newline + 1;
-            if starts_numbered_item(&text[line..]) {
-                lines.push(line);
-            }
-        }
     }
+    (soft_breaks, numbered_lines)
+}
+
+/// Inserts a blank line (inside the same quotes) before each line in `lines`
+/// that genuinely starts a numbered list in CommonMark when split off.
+/// Returns `None` if none of the candidate splits turn into a list.
+pub(crate) fn split_numbered_lines(text: &str, lines: &[usize]) -> Option<String> {
     if lines.is_empty() {
         return None;
     }
@@ -91,7 +110,7 @@ fn split_before_numbered_lists(text: &str) -> Option<String> {
     };
     // Keep only the splits that made a list: one indented as far as code,
     // say, would make a code block instead.
-    let split = split_at(&lines);
+    let split = split_at(lines);
     let list_starts: Vec<usize> = Parser::new_ext(&split, options())
         .into_offset_iter()
         .filter_map(|(event, range)| {
@@ -120,7 +139,7 @@ fn split_before_numbered_lists(text: &str) -> Option<String> {
 
 /// Whether `line`, after its quote markers, starts the way a Mattermost
 /// numbered list item does: a number, a dot, a space and some text.
-fn starts_numbered_item(line: &str) -> bool {
+pub(crate) fn starts_numbered_item(line: &str) -> bool {
     let line = line.trim_start_matches([' ', '\t', '>']);
     let digits = line.len() - line.trim_start_matches(|c: char| c.is_ascii_digit()).len();
     let Some(rest) = line[digits..].strip_prefix('.') else {

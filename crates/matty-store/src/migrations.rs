@@ -19,6 +19,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0008_post_remote.sql"),
     include_str!("../migrations/0009_optimistic_posts.sql"),
     include_str!("../migrations/0010_perf_indexes.sql"),
+    include_str!("../migrations/0011_pinned_index.sql"),
 ];
 
 /// The schema version a fresh database migrates to.

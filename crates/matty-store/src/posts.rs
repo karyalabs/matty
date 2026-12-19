@@ -4,7 +4,7 @@
 //! filled from their own tables, which are the source of truth once stored:
 //! `reaction_added` and friends change the tables, not the post's JSON.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use matty_api::models::{Draft, FileInfo, Post, PostMetadata, Reaction, UserThread};
 use rusqlite::{Connection, OptionalExtension as _, Row, params};
@@ -397,31 +397,46 @@ pub fn with_followed_threads(conn: &Connection, posts: &mut [Post]) -> Result<()
 }
 
 fn followed_threads(conn: &Connection, posts: &mut [Post]) -> Result<()> {
+    let mut ids: Vec<&str> = posts
+        .iter()
+        .filter(|post| post.root_id.is_empty() && post.reply_count > 0)
+        .map(|post| post.id.as_str())
+        .collect();
+    if ids.is_empty() {
+        return Ok(());
+    }
+    ids.sort_unstable();
+    ids.dedup();
+    let json_ids = serde_json::to_string(&ids).unwrap_or_else(|_| "[]".to_owned());
     let mut statement = conn.prepare_cached(
-        "SELECT is_following, participants, last_reply_at FROM threads WHERE id = ?1",
+        "SELECT id, is_following, participants, last_reply_at FROM threads
+         WHERE id IN (SELECT value FROM json_each(?1))",
     )?;
+    let found: HashMap<String, (bool, String, i64)> = statement
+        .query_map([json_ids], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                (
+                    row.get::<_, bool>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, i64>(3)?,
+                ),
+            ))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
     for post in posts
         .iter_mut()
         .filter(|post| post.root_id.is_empty() && post.reply_count > 0)
     {
-        let Some((following, participants, last_reply_at)) = statement
-            .query_row([&post.id], |row| {
-                Ok((
-                    row.get::<_, bool>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, i64>(2)?,
-                ))
-            })
-            .optional()?
-        else {
+        let Some((following, participants, last_reply_at)) = found.get(&post.id) else {
             continue;
         };
-        post.is_following = Some(following);
-        let participants: Vec<String> = from_json(&participants);
+        post.is_following = Some(*following);
+        let participants: Vec<String> = from_json(participants);
         if !participants.is_empty() {
             post.participants = id_users(participants);
         }
-        post.last_reply_at = post.last_reply_at.max(last_reply_at);
+        post.last_reply_at = post.last_reply_at.max(*last_reply_at);
     }
     Ok(())
 }
@@ -451,21 +466,123 @@ pub fn posts_by_ids(conn: &Connection, ids: &[&str]) -> Result<Vec<Post>> {
     if ids.is_empty() {
         return Ok(Vec::new());
     }
-    let mut posts = Vec::with_capacity(ids.len());
-    // Stay well below SQLite's bind parameter limit.
-    for chunk in ids.chunks(500) {
-        let placeholders = std::iter::repeat_n("?", chunk.len())
-            .collect::<Vec<_>>()
-            .join(", ");
-        let sql = format!("SELECT {POST_COLUMNS} FROM posts WHERE id IN ({placeholders})");
-        let mut statement = conn.prepare_cached(&sql)?;
-        let rows = statement.query_map(rusqlite::params_from_iter(chunk), post_from_row)?;
-        for post in rows {
-            posts.push(post?);
-        }
-    }
+    let json_ids = serde_json::to_string(ids).unwrap_or_else(|_| "[]".to_owned());
+    let sql =
+        format!("SELECT {POST_COLUMNS} FROM posts WHERE id IN (SELECT value FROM json_each(?1))");
+    let mut statement = conn.prepare_cached(&sql)?;
+    let mut posts: Vec<Post> = statement
+        .query_map([json_ids], post_from_row)?
+        .collect::<rusqlite::Result<_>>()?;
     attach(conn, &mut posts)?;
     Ok(posts)
+}
+
+/// Which of `ids` already exist in `posts` (deleted or not).
+pub fn existing_ids(conn: &Connection, ids: &[&str]) -> Result<HashSet<String>> {
+    if ids.is_empty() {
+        return Ok(HashSet::new());
+    }
+    let json_ids = serde_json::to_string(ids).unwrap_or_else(|_| "[]".to_owned());
+    let mut statement =
+        conn.prepare_cached("SELECT id FROM posts WHERE id IN (SELECT value FROM json_each(?1))")?;
+    let found = statement
+        .query_map([json_ids], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(found)
+}
+
+/// Counts live posts in `channel_id` strictly newer than `after`.
+pub fn count_after(
+    conn: &Connection,
+    channel_id: &str,
+    after: i64,
+    roots_only: bool,
+) -> Result<usize> {
+    let roots = if roots_only { "AND root_id = ''" } else { "" };
+    let sql = format!(
+        "SELECT COUNT(*) FROM posts
+         WHERE channel_id = ?1 AND delete_at = 0 {roots} AND create_at > ?2"
+    );
+    let count: i64 = conn
+        .prepare_cached(&sql)?
+        .query_row(params![channel_id, after], |row| row.get(0))?;
+    Ok(usize::try_from(count).unwrap_or(0))
+}
+
+/// Lightweight `create_at` index matching [`posts_window`] ordering and
+/// optional post-`LIMIT` `floor` filtering without loading bodies or metadata.
+pub fn window_index(
+    conn: &Connection,
+    channel_id: &str,
+    window: Window,
+    limit: usize,
+    floor: Option<i64>,
+    roots_only: bool,
+) -> Result<Vec<i64>> {
+    let roots = if roots_only { "AND root_id = ''" } else { "" };
+    let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+    let timestamps = match window {
+        Window::Latest => {
+            if let Some(floor) = floor {
+                let sql = format!(
+                    "SELECT create_at FROM (
+                         SELECT create_at, id FROM posts
+                         WHERE channel_id = ?1 AND delete_at = 0 {roots}
+                         ORDER BY create_at DESC, id DESC LIMIT ?2
+                     ) WHERE create_at > ?3
+                     ORDER BY create_at ASC, id ASC"
+                );
+                conn.prepare_cached(&sql)?
+                    .query_map(params![channel_id, limit, floor], |row| row.get(0))?
+                    .collect::<rusqlite::Result<_>>()?
+            } else {
+                let sql = format!(
+                    "SELECT create_at FROM (
+                         SELECT create_at, id FROM posts
+                         WHERE channel_id = ?1 AND delete_at = 0 {roots}
+                         ORDER BY create_at DESC, id DESC LIMIT ?2
+                     ) ORDER BY create_at ASC, id ASC"
+                );
+                conn.prepare_cached(&sql)?
+                    .query_map(params![channel_id, limit], |row| row.get(0))?
+                    .collect::<rusqlite::Result<_>>()?
+            }
+        }
+        Window::Between(from, to) => {
+            let sql = format!(
+                "SELECT create_at FROM posts
+                 WHERE channel_id = ?1 AND delete_at = 0 {roots}
+                   AND create_at >= ?3 AND create_at <= ?4
+                 ORDER BY create_at ASC, id ASC LIMIT ?2"
+            );
+            conn.prepare_cached(&sql)?
+                .query_map(params![channel_id, limit, from, to], |row| row.get(0))?
+                .collect::<rusqlite::Result<_>>()?
+        }
+        Window::Before(time) => {
+            let sql = format!(
+                "SELECT create_at FROM (
+                     SELECT create_at, id FROM posts
+                     WHERE channel_id = ?1 AND delete_at = 0 {roots} AND create_at < ?3
+                     ORDER BY create_at DESC, id DESC LIMIT ?2
+                 ) ORDER BY create_at ASC, id ASC"
+            );
+            conn.prepare_cached(&sql)?
+                .query_map(params![channel_id, limit, time], |row| row.get(0))?
+                .collect::<rusqlite::Result<_>>()?
+        }
+        Window::After(time) => {
+            let sql = format!(
+                "SELECT create_at FROM posts
+                 WHERE channel_id = ?1 AND delete_at = 0 {roots} AND create_at > ?3
+                 ORDER BY create_at ASC, id ASC LIMIT ?2"
+            );
+            conn.prepare_cached(&sql)?
+                .query_map(params![channel_id, limit, time], |row| row.get(0))?
+                .collect::<rusqlite::Result<_>>()?
+        }
+    };
+    Ok(timestamps)
 }
 
 /// A thread: the root then its live replies, oldest first, with reactions and
@@ -490,9 +607,10 @@ pub fn thread(conn: &Connection, root_id: &str) -> Result<Vec<Post>> {
 /// A channel's live pinned posts as cached, with reactions and files, in
 /// no particular order: the Pinned pane offline (#163).
 pub fn pinned(conn: &Connection, channel_id: &str) -> Result<Vec<Post>> {
+    // Predicate matches the `posts_pinned` partial index verbatim.
     let mut statement = conn.prepare_cached(&format!(
         "SELECT {POST_COLUMNS} FROM posts
-         WHERE channel_id = ?1 AND is_pinned AND delete_at = 0"
+         WHERE channel_id = ?1 AND is_pinned != 0 AND delete_at = 0"
     ))?;
     let mut posts: Vec<Post> = statement
         .query_map([channel_id], post_from_row)?
@@ -840,6 +958,7 @@ pub fn upsert_threads(conn: &Connection, team_id: &str, threads: &[UserThread]) 
              unread_mentions = excluded.unread_mentions, is_following = 1,
              participants = excluded.participants, delete_at = excluded.delete_at",
     )?;
+    let mut root_lookup_ids: Vec<&str> = Vec::new();
     for thread in threads {
         let participants: Vec<&str> = thread.participants.iter().map(|u| u.id.as_str()).collect();
         statement.execute(params![
@@ -854,22 +973,42 @@ pub fn upsert_threads(conn: &Connection, team_id: &str, threads: &[UserThread]) 
             json(&participants),
             thread.delete_at
         ])?;
-        if !thread.post.id.is_empty() {
-            // The threads API sends its roots without metadata: a cached
-            // root keeps its files, reactions and previews.
-            let mut root = match post(conn, &thread.post.id)? {
-                Some(cached) if thread.post.metadata == PostMetadata::default() => Post {
-                    metadata: cached.metadata,
-                    ..thread.post.clone()
-                },
-                _ => thread.post.clone(),
-            };
-            // Its root comes with no reply count (`thread_updated` after the
-            // user's own reply, or a Threads page); the thread's own count
-            // keeps the channel's "N replies" footer.
-            root.reply_count = root.reply_count.max(thread.reply_count);
-            insert_posts(conn, std::slice::from_ref(&root))?;
+        if !thread.post.id.is_empty() && thread.post.metadata == PostMetadata::default() {
+            root_lookup_ids.push(&thread.post.id);
         }
+    }
+    let cached_roots: HashMap<String, PostMetadata> = if root_lookup_ids.is_empty() {
+        HashMap::new()
+    } else {
+        root_lookup_ids.sort_unstable();
+        root_lookup_ids.dedup();
+        posts_by_ids(conn, &root_lookup_ids)?
+            .into_iter()
+            .map(|post| (post.id, post.metadata))
+            .collect()
+    };
+    let mut roots = Vec::with_capacity(threads.len());
+    for thread in threads {
+        if thread.post.id.is_empty() {
+            continue;
+        }
+        // The threads API sends its roots without metadata: a cached
+        // root keeps its files, reactions and previews.
+        let mut root = match cached_roots.get(&thread.post.id) {
+            Some(metadata) if thread.post.metadata == PostMetadata::default() => Post {
+                metadata: metadata.clone(),
+                ..thread.post.clone()
+            },
+            _ => thread.post.clone(),
+        };
+        // Its root comes with no reply count (`thread_updated` after the
+        // user's own reply, or a Threads page); the thread's own count
+        // keeps the channel's "N replies" footer.
+        root.reply_count = root.reply_count.max(thread.reply_count);
+        roots.push(root);
+    }
+    if !roots.is_empty() {
+        insert_posts(conn, &roots)?;
     }
     Ok(())
 }
@@ -954,19 +1093,19 @@ pub fn threads(
     limit: usize,
 ) -> Result<Vec<ThreadSummary>> {
     let unread = if unread_only {
-        "AND unread_replies > 0"
+        "AND th.unread_replies > 0"
     } else {
         ""
     };
     let mut statement = conn.prepare_cached(&format!(
-        "SELECT id, channel_id, reply_count, last_reply_at, last_viewed_at, unread_replies,
-                unread_mentions, participants
-         FROM threads
-         WHERE (team_id = ?1 OR channel_id IN (SELECT id FROM channels WHERE team_id = ''))
-           AND is_following = 1 AND delete_at = 0 {unread}
-           AND channel_id IN (SELECT ch.id FROM channels ch
-               JOIN channel_members m ON m.channel_id = ch.id WHERE ch.delete_at = 0)
-         ORDER BY last_reply_at DESC, id LIMIT ?2"
+        "SELECT th.id, th.channel_id, th.reply_count, th.last_reply_at, th.last_viewed_at,
+                th.unread_replies, th.unread_mentions, th.participants
+         FROM threads th
+         JOIN channels ch ON ch.id = th.channel_id
+         WHERE (th.team_id = ?1 OR ch.team_id = '')
+           AND th.is_following = 1 AND th.delete_at = 0 AND ch.delete_at = 0 {unread}
+           AND EXISTS (SELECT 1 FROM channel_members m WHERE m.channel_id = ch.id)
+         ORDER BY th.last_reply_at DESC, th.id LIMIT ?2"
     ))?;
     let limit = i64::try_from(limit).unwrap_or(i64::MAX);
     let threads = statement

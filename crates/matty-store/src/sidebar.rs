@@ -400,11 +400,8 @@ pub fn delete_preferences(conn: &Connection, preferences: &[Preference]) -> Resu
 /// One preference's value, if set.
 pub fn preference(conn: &Connection, category: &str, name: &str) -> Result<Option<String>> {
     Ok(conn
-        .query_row(
-            "SELECT value FROM preferences WHERE category = ?1 AND name = ?2",
-            [category, name],
-            |row| row.get(0),
-        )
+        .prepare_cached("SELECT value FROM preferences WHERE category = ?1 AND name = ?2")?
+        .query_row([category, name], |row| row.get(0))
         .optional()?)
 }
 
@@ -567,23 +564,41 @@ const SNAPSHOT: &str = "
            m.msg_count, m.mention_count, m.msg_count_root, m.mention_count_root,
            m.urgent_mention_count, m.notify_props,
            u.username, u.first_name, u.last_name, u.nickname,
-           ch.last_root_post_at, coalesce(json_extract(ch.data, '$.create_at'), 0),
+           ch.last_root_post_at, ch.data,
            coalesce(m.last_viewed_at, 0), coalesce(u.is_bot, 0), coalesce(u.delete_at, 0),
-           coalesce(json_extract(ch.data, '$.shared'), 0),
-           coalesce(json_extract(ch.data, '$.purpose'), '')
+           p.value
     FROM categories cat
     LEFT JOIN category_channels cc ON cc.category_id = cat.id
     LEFT JOIN channels ch ON ch.id = cc.channel_id AND ch.delete_at = 0
     LEFT JOIN channel_members m ON m.channel_id = ch.id AND m.user_id = ?2
-    LEFT JOIN users u ON ch.kind = 'D' AND u.id = (
+    LEFT JOIN users u ON ch.kind = 'D' AND instr(ch.name, '__') > 0 AND u.id = (
         CASE
             WHEN ch.name = ?2 || '__' || ?2 THEN ?2
             WHEN substr(ch.name, 1, length(?2) + 2) = ?2 || '__'
                 THEN substr(ch.name, length(?2) + 3)
             ELSE substr(ch.name, 1, instr(ch.name, '__') - 1)
         END)
+    LEFT JOIN preferences p ON
+        (ch.kind = 'D' AND instr(ch.name, '__') > 0 AND p.category = 'direct_channel_show' AND p.name = (
+            CASE
+                WHEN ch.name = ?2 || '__' || ?2 THEN ?2
+                WHEN substr(ch.name, 1, length(?2) + 2) = ?2 || '__'
+                    THEN substr(ch.name, length(?2) + 3)
+                ELSE substr(ch.name, 1, instr(ch.name, '__') - 1)
+            END))
+        OR (ch.kind = 'G' AND p.category = 'group_channel_show' AND p.name = ch.id)
     WHERE cat.team_id = ?1
     ORDER BY cat.sort_order, cat.id, cc.sort_order";
+
+#[derive(Default, serde::Deserialize)]
+struct ChannelMeta {
+    #[serde(default)]
+    create_at: Option<i64>,
+    #[serde(default)]
+    shared: Option<bool>,
+    #[serde(default)]
+    purpose: Option<String>,
+}
 
 /// The preference (category, name) that shows a direct or group
 /// conversation in the sidebar; Mattermost hides one the user closed by
@@ -641,14 +656,14 @@ pub fn sidebar_snapshot(
         let Some(msg_count) = row.get::<_, Option<i64>>(13)? else {
             continue;
         };
-        let kind: String = row.get(7)?;
-        let name: String = row.get(8)?;
         // Closed by the user, until they open it again.
-        if let Some((category, key)) = show_preference(&kind, &channel_id, &name, user_id)
-            && preference(conn, category, &key)?.as_deref() == Some("false")
-        {
+        if row.get::<_, Option<String>>(28)?.as_deref() == Some("false") {
             continue;
         }
+        let kind: String = row.get(7)?;
+        let name: String = row.get(8)?;
+        let data: String = row.get(24)?;
+        let meta: ChannelMeta = serde_json::from_str(&data).unwrap_or_default();
         let channel = Channel {
             total_msg_count: row.get(11)?,
             total_msg_count_root: row.get(12)?,
@@ -690,7 +705,7 @@ pub fn sidebar_snapshot(
             UnreadMode::CollapsedThreads => row.get(23)?,
             UnreadMode::AllPosts => last_post_at,
         };
-        let created: i64 = row.get(24)?;
+        let created = meta.create_at.unwrap_or(0);
         section.channels.push(SidebarChannel {
             id: channel_id,
             muted: section.muted || member.is_muted(),
@@ -703,8 +718,8 @@ pub fn sidebar_snapshot(
             last_post_at,
             active_at: newest.max(created),
             last_viewed_at: row.get(25)?,
-            shared: row.get(28)?,
-            purpose: row.get(29)?,
+            shared: meta.shared.unwrap_or(false),
+            purpose: meta.purpose.unwrap_or_default(),
         });
     }
     Ok(sections)

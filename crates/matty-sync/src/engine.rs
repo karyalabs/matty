@@ -2307,6 +2307,8 @@ pub(crate) struct Engine {
     /// Where images are kept between runs; without it they are fetched
     /// each time.
     media: Option<matty_store::media::MediaCache>,
+    /// Media keys read since the last batched LRU touch flush.
+    touched_media: Vec<String>,
     /// How far back each open channel's snapshot reaches beyond the
     /// latest [`POSTS_WINDOW`] posts.
     history: std::collections::HashMap<String, History>,
@@ -2370,6 +2372,7 @@ impl Engine {
             editing: std::collections::HashMap::new(),
             uploads: std::collections::HashMap::new(),
             media: None,
+            touched_media: Vec::new(),
             fetching: BTreeSet::new(),
             muted_tried: std::collections::HashSet::new(),
             muted_posts: std::collections::HashMap::new(),
@@ -2433,6 +2436,12 @@ impl Engine {
             return;
         }
         self.evicted_at = Some(Instant::now());
+        if !self.touched_media.is_empty() {
+            let keys = std::mem::take(&mut self.touched_media);
+            if let Err(error) = media.touch_batch(self.store.conn(), &keys) {
+                tracing::warn!(%error, "could not update media access times");
+            }
+        }
         let open: Vec<&str> = self.open_channels.iter().map(String::as_str).collect();
         let keep = matty_store::evict::Keep {
             channels: &open,
@@ -4093,14 +4102,8 @@ impl Engine {
             if !failed {
                 let roots_only = matches!(cached_crt(self.store.conn()), Ok(true));
                 let shown = POSTS_WINDOW + history.extra;
-                match posts::posts_window(
-                    self.store.conn(),
-                    &channel_id,
-                    Window::Latest,
-                    shown + OFFLINE_PAGE,
-                    roots_only,
-                ) {
-                    Ok(stored) if stored.len() > shown => history.extra += OFFLINE_PAGE,
+                match posts::count_after(self.store.conn(), &channel_id, i64::MIN, roots_only) {
+                    Ok(count) if count > shown => history.extra += OFFLINE_PAGE,
                     Ok(_) => history.at_start = true,
                     Err(error) => tracing::error!(%error, "could not read a posts snapshot"),
                 }
@@ -4235,8 +4238,9 @@ impl Engine {
     fn image(&mut self, file_id: String, size: ImageSize, dirty: &mut Dirty) {
         let key = image_key(&file_id, size);
         if let Some(media) = &self.media {
-            match media.get(self.store.conn(), &key) {
+            match media.get_untouched(self.store.conn(), &key) {
                 Ok(Some(cached)) => {
+                    self.touched_media.push(key);
                     dirty.direct.push(ChangeSet::Image {
                         file_id,
                         size,
@@ -4482,8 +4486,9 @@ impl Engine {
     fn remote_image(&mut self, url: String, dirty: &mut Dirty) {
         let key = matty_store::media::remote_key(&url);
         if let Some(media) = &self.media {
-            match media.get(self.store.conn(), &key) {
+            match media.get_untouched(self.store.conn(), &key) {
                 Ok(Some(cached)) => {
+                    self.touched_media.push(key);
                     dirty.direct.push(ChangeSet::RemoteImage {
                         url,
                         bytes: Arc::from(cached.bytes),
@@ -4557,8 +4562,9 @@ impl Engine {
         }
         let key = picture.key(&id, version);
         if let Some(media) = &self.media {
-            match media.get(self.store.conn(), &key) {
+            match media.get_untouched(self.store.conn(), &key) {
                 Ok(Some(cached)) => {
+                    self.touched_media.push(key);
                     dirty.direct.push(ChangeSet::Picture {
                         picture,
                         id,
@@ -5005,14 +5011,8 @@ impl Engine {
         if let Some(floor) = self.floors.get_mut(channel_id) {
             *floor = (*floor).min(from - 1);
         }
-        let shown = posts::posts_window(
-            self.store.conn(),
-            channel_id,
-            Window::After(from - 1),
-            usize::MAX,
-            roots_only,
-        )
-        .map_or(0, |window| window.len());
+        let shown =
+            posts::count_after(self.store.conn(), channel_id, from - 1, roots_only).unwrap_or(0);
         history.extra = shown.saturating_sub(POSTS_WINDOW);
     }
 
@@ -5029,14 +5029,19 @@ impl Engine {
         let Some(history) = self.history.get_mut(channel_id) else {
             return;
         };
-        match snapshot(
+        let (window, limit, floor) = match history.anchor {
+            Some((from, to)) => (Window::Between(from, to), usize::MAX, None),
+            None => (Window::Latest, POSTS_WINDOW + history.extra, floor),
+        };
+        match posts::window_index(
             self.store.conn(),
             channel_id,
-            Some(history),
+            window,
+            limit,
             floor,
             roots_only,
         ) {
-            Ok(window) => trim(history, &window, grew_older),
+            Ok(timestamps) => trim_timestamps(history, &timestamps, grew_older),
             Err(error) => tracing::error!(%error, "could not read a posts snapshot"),
         }
     }
@@ -6772,15 +6777,12 @@ fn reaction_action(add: bool) -> &'static str {
 fn cached_listing(conn: &Db, listing: crate::Listing) -> Result<ChangeSet, StoreError> {
     let mut found = match &listing {
         crate::Listing::Saved => {
-            let mut found = Vec::new();
-            for id in saved_post_ids(conn)? {
-                if let Some(post) = posts::post(conn, &id)?
-                    && post.delete_at == 0
-                {
-                    found.push(post);
-                }
-            }
-            found
+            let ids = saved_post_ids(conn)?;
+            let id_refs: Vec<&str> = ids.iter().map(String::as_str).collect();
+            posts::posts_by_ids(conn, &id_refs)?
+                .into_iter()
+                .filter(|post| post.delete_at == 0)
+                .collect()
         }
         crate::Listing::Pinned { channel_id } => posts::pinned(conn, channel_id)?,
         crate::Listing::Mentions { team_id, terms } => {
@@ -6961,11 +6963,12 @@ const SAVED_CATEGORY: &str = "flagged_post";
 
 /// The posts the user saved, as the cache knows them.
 fn saved_post_ids(conn: &Db) -> Result<Vec<String>, StoreError> {
-    Ok(all_preferences(conn)?
-        .into_iter()
-        .filter(|preference| preference.category == SAVED_CATEGORY && preference.value == "true")
-        .map(|preference| preference.name)
-        .collect())
+    let mut statement =
+        conn.prepare_cached("SELECT name FROM preferences WHERE category = ?1 AND value = 'true'")?;
+    let ids = statement
+        .query_map([SAVED_CATEGORY], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(ids)
 }
 
 fn all_preferences(conn: &Db) -> Result<Vec<Preference>, StoreError> {
@@ -7288,30 +7291,31 @@ impl History {
     }
 }
 
-/// Drops the posts past [`LOADED_POSTS`] from `window`, the snapshot
-/// `history` describes, at the end away from where it grew.
-fn trim(history: &mut History, window: &[matty_api::models::Post], grew_older: bool) {
-    if window.len() <= LOADED_POSTS {
+/// Drops the posts past [`LOADED_POSTS`] from `timestamps`, the sorted
+/// creation times of the snapshot `history` describes, at the end away from
+/// where it grew.
+fn trim_timestamps(history: &mut History, timestamps: &[i64], grew_older: bool) {
+    if timestamps.len() <= LOADED_POSTS {
         return;
     }
     if grew_older {
-        let from = window[0].create_at;
-        let to = window[LOADED_POSTS - 1].create_at;
+        let from = timestamps[0];
+        let to = timestamps[LOADED_POSTS - 1];
         // The store keeps what the old window reached: the newest post, or
         // the end of a stretch away from it.
         let reached = history.anchor.map(|(_, to)| to);
         history.stored_newer = Some(history.stored_newer.unwrap_or(reached));
         history.anchor = Some((from, to));
     } else {
-        let cut = window.len() - LOADED_POSTS;
+        let cut = timestamps.len() - LOADED_POSTS;
         history.stored_older = Some(
             history
                 .stored_older
-                .unwrap_or((window[0].create_at, history.at_start)),
+                .unwrap_or((timestamps[0], history.at_start)),
         );
         history.at_start = false;
         match history.anchor.as_mut() {
-            Some((from, _)) => *from = window[cut].create_at,
+            Some((from, _)) => *from = timestamps[cut],
             None => history.extra = LOADED_POSTS - POSTS_WINDOW,
         }
     }
@@ -7483,18 +7487,14 @@ fn reply_roots(
     window: &[matty_api::models::Post],
 ) -> Result<Vec<matty_api::models::Post>, StoreError> {
     let shown: BTreeSet<&str> = window.iter().map(|post| post.id.as_str()).collect();
-    let missing: BTreeSet<&str> = window
+    let missing: Vec<&str> = window
         .iter()
         .map(|post| post.root_id.as_str())
         .filter(|root| !root.is_empty() && !shown.contains(root))
+        .collect::<BTreeSet<_>>()
+        .into_iter()
         .collect();
-    let mut roots = Vec::new();
-    for root_id in missing {
-        if let Some(root) = posts::post(conn, root_id)? {
-            roots.push(root);
-        }
-    }
-    Ok(roots)
+    posts::posts_by_ids(conn, &missing)
 }
 
 /// Whether the send is on its way to the server now, given each channel's
