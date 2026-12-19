@@ -48,7 +48,7 @@ use crate::ui::{
     select::SelectState,
     theme::{UiTheme, transition_value},
     title_bar::{TitleBar, traffic_light_inset},
-    toast::{Notice, ToastState},
+    toast::{Notice, ToastPlacement, ToastState},
 };
 use layout::Layout;
 
@@ -1155,7 +1155,17 @@ impl MainWindow {
                 })
             }))
         });
-        let toasts = cx.new(ToastState::new);
+        let toasts = cx.new(|cx| {
+            let mut toasts = ToastState::new(cx);
+            // On a phone the bottom is the composer and the keyboard, so
+            // toasts drop from the top, under the status bar.
+            if gpui_kit::is_mobile() {
+                let space = UiTheme::read(cx).space(2.);
+                toasts.set_placement(ToastPlacement::TopCenter, cx);
+                toasts.set_inset(space * 2., window.insets().effective().top + space, cx);
+            }
+            toasts
+        });
         let updater = crate::updater::UpdatePrompt::start(toasts.clone(), window, cx);
         let updates_itself = !matches!(
             updater.read(cx).status(),
@@ -2499,7 +2509,9 @@ impl MainWindow {
             right_drawer: DrawerHandle::new(false),
             right_drawer_shown: false,
             sidebar_drawer: DrawerHandle::new(false),
-            sidebar_drawer_open: crate::preview::sidebar_open(),
+            // A phone opens on the sidebar, its home screen.
+            sidebar_drawer_open: crate::preview::sidebar_open()
+                || (gpui_kit::is_mobile() && !crate::preview::enabled()),
             sidebar_peek: false,
             peek_hover: PeekHover::default(),
             peek_hide: None,
@@ -5803,7 +5815,8 @@ impl MainWindow {
     /// unless they picked one by hand, as the official clients do (#1016):
     /// others see the user's local time from it.
     fn send_device_zone(&mut self) {
-        if self.zone_checked {
+        // The demo has no server to tell, and the refusal would toast.
+        if self.zone_checked || crate::demo() {
             return;
         }
         let Some(live) = &self.live else {
@@ -12702,6 +12715,23 @@ impl Render for MainWindow {
                     .pb(insets.bottom)
                     .pl(insets.left)
                     .child(crate::touch::long_press_as_right_click())
+                    // The back swipe from the screen's edge closes the page
+                    // on top: the right pane, then the channel back to the
+                    // sidebar.
+                    .child(crate::touch::back_swipe(
+                        cx.entity().downgrade(),
+                        |this, cx| {
+                            if this.login.is_some() {
+                                return;
+                            }
+                            if this.right_pane_open {
+                                this.right_pane_open = false;
+                            } else {
+                                this.sidebar_drawer_open = true;
+                            }
+                            cx.notify();
+                        },
+                    ))
             })
             .child(crate::idle::pointer_input({
                 let this = cx.entity().downgrade();

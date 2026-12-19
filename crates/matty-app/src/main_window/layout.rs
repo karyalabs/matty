@@ -34,7 +34,11 @@ impl Layout {
         let channel_min = if split { pair } else { minimum };
         let body_min = channel_min.max(minimum + 48.);
         let sidebar_drawer = width < SIDEBAR_MIN + SPLIT_HANDLE + body_min;
-        let sidebar = if sidebar_drawer {
+        // On phones the sidebar and overlaid panels are full pages.
+        let mobile = gpui_kit::is_mobile();
+        let sidebar = if sidebar_drawer && mobile {
+            width
+        } else if sidebar_drawer {
             sidebar.min(width * 0.9)
         } else {
             sidebar.min(width - body_min - SPLIT_HANDLE)
@@ -49,7 +53,7 @@ impl Layout {
         let preferred = right.unwrap_or_default();
         let panel = if docked {
             preferred.min(available)
-        } else if width < minimum + 48. {
+        } else if mobile || width < minimum + 48. {
             width
         } else {
             preferred.min(width - 48.)
