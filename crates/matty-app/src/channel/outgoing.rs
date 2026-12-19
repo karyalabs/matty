@@ -3,7 +3,7 @@
 
 use gpui_kit::{AnyElement, AppContext as _, Context, Entity, SharedString, Window};
 
-use super::{ChannelEvent, ChannelView, Post, PostKind, PostStatus, now_ms};
+use super::{ChannelEvent, ChannelView, Post, PostKind, PostStatus};
 use crate::attachments::{PostFile, SendGate};
 use crate::priority::{Choice, Features};
 use crate::scheduled::{ScheduleDialog, ScheduleDialogEvent};
@@ -73,15 +73,9 @@ pub(crate) fn mentions_channel_wide(text: &str) -> bool {
 
 /// The parts of `text` outside code fences and code spans.
 fn outside_code(text: &str) -> impl Iterator<Item = &str> {
-    let mut in_fence = false;
+    let mut fences = matty_markdown::Fences::new();
     text.lines()
-        .filter(move |line| {
-            if line.trim_start().starts_with("```") {
-                in_fence = !in_fence;
-                return false;
-            }
-            !in_fence
-        })
+        .filter(move |line| !fences.code_line(line))
         .flat_map(|line| line.split('`').step_by(2))
 }
 
@@ -440,16 +434,12 @@ pub(crate) fn repeats_recent<'a>(
 /// dot is punctuation.
 fn typed_handles(text: &str) -> Vec<(std::ops::Range<usize>, &str)> {
     let mut found = Vec::new();
-    let mut fence = false;
+    let mut fences = matty_markdown::Fences::new();
     let mut offset = 0;
     for line in text.split_inclusive('\n') {
         let start = offset;
         offset += line.len();
-        if line.trim_start().starts_with("```") || line.trim_start().starts_with("~~~") {
-            fence = !fence;
-            continue;
-        }
-        if fence {
+        if fences.code_line(line) {
             continue;
         }
         let mut code = false;
@@ -589,6 +579,15 @@ pub(crate) fn check_dialog(
         theme::UiTheme,
     };
     use gpui_kit::{ElementId, ParentElement as _, Styled as _, div};
+    if !handle.is_open() {
+        return alert_dialog(
+            ElementId::Name(prefix.to_string().into()),
+            handle,
+            div(),
+            window,
+            cx,
+        );
+    }
     let id = |part: &str| ElementId::Name(format!("{prefix}.{part}").into());
     let theme = UiTheme::read(cx).clone();
     let popup = dialog_popup(id("popup"), texts.title.clone(), cx)
@@ -620,20 +619,13 @@ pub(crate) fn check_dialog(
 /// does: "attached", "attachment(s)" or "attaching" outside quotes and
 /// code. English only.
 pub(crate) fn mentions_attachment(text: &str) -> bool {
-    let mut fence: Option<&str> = None;
+    let mut fences = matty_markdown::Fences::new();
     text.lines().any(|line| {
         let trimmed = line.trim_start();
-        if let Some(mark) = ["```", "~~~"].into_iter().find(|m| trimmed.starts_with(m)) {
-            match fence {
-                Some(open) if open == mark => fence = None,
-                Some(_) => {}
-                // A fence closed on its own line holds no prose.
-                None if trimmed.len() > 3 && trimmed[3..].contains(mark) => {}
-                None => fence = Some(mark),
-            }
+        if fences.code_line(line) {
             return false;
         }
-        if fence.is_some() || trimmed.starts_with('>') || line.starts_with("    ") {
+        if trimmed.starts_with('>') || line.starts_with("    ") {
             return false;
         }
         // Inline code spans: every other piece between backticks. Links
@@ -949,6 +941,40 @@ impl ChannelView {
         })
     }
 
+    /// "Share a link to a private message?" (#2035): Send anyway goes
+    /// on to the other questions, Go back keeps the draft.
+    pub(super) fn private_link_dialog(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl gpui_kit::IntoElement + use<> {
+        use crate::t;
+        let view = cx.entity().downgrade();
+        let place = self.private_link.clone().unwrap_or_default();
+        check_dialog(
+            "channel.private-link",
+            &self.private_link_check,
+            CheckTexts {
+                title: t!("chan-private-link-title"),
+                description: t!("chan-private-link-description", place = place.to_string()),
+                back: t!("chan-no-file-back"),
+                send: t!("chan-private-link-send"),
+            },
+            window,
+            cx,
+        )
+        .on_ok(move |_, window, cx| {
+            view.update(cx, |this, cx| {
+                this.private_link = None;
+                if let Some(text) = this.held_send.take() {
+                    this.send_past_private_link(text, window, cx);
+                }
+            })
+            .ok();
+            true
+        })
+    }
+
     /// "Did you mean @…?" (#1853): Use @… sends the message with the
     /// mention fixed, Send as written sends it as it is, Go back keeps
     /// it in the composer.
@@ -1138,8 +1164,10 @@ impl ChannelView {
                         .ok();
                     }),
                 );
-                view.update(cx, |this, cx| this.open_menu(items, at, window, cx))
-                    .ok();
+                view.update(cx, |this, cx| {
+                    this.open_menu("composer.priority", items, at, window, cx)
+                })
+                .ok();
             },
             cx,
         )
@@ -1258,15 +1286,18 @@ impl ChannelView {
                         );
                     }
                     items.push(crate::ui::menu::MenuItem::separator());
-                    items.push(crate::ui::menu::MenuItem::submenu(
-                        "composer.send-remind",
-                        crate::t!("nudge-send-and-remind"),
-                        this.send_and_remind_items(false, cx),
-                    ));
+                    items.push(
+                        crate::ui::menu::MenuItem::submenu(
+                            "composer.send-remind",
+                            crate::t!("nudge-send-and-remind"),
+                            this.send_and_remind_items(false, cx),
+                        )
+                        .icon(gpui_icons::LucideIcon::Clock),
+                    );
                     items.extend(this.send_online_item(cx));
                     items.extend(this.also_send_item(cx));
                     items.extend(this.set_aside_item(cx));
-                    this.open_menu(items, at, window, cx)
+                    this.open_menu("composer.schedule", items, at, window, cx)
                 })
                 .ok();
             },
@@ -1315,7 +1346,7 @@ impl ChannelView {
                         },
                         cx,
                     );
-                    this.open_menu(items, at, window, cx);
+                    this.open_menu("composer.saved-replies", items, at, window, cx);
                 })
                 .ok();
             },
@@ -1511,6 +1542,7 @@ impl ChannelView {
                     name = person.display_name.to_string()
                 ),
             )
+            .icon(gpui_icons::LucideIcon::UserCheck)
             .on_click(move |_, window, cx| {
                 view.update(cx, |this, cx| this.hold_for_online(window, cx))
                     .ok();
@@ -1530,6 +1562,7 @@ impl ChannelView {
         let view = cx.entity().downgrade();
         Some(
             crate::ui::menu::MenuItem::new("composer.set-aside", crate::t!("chan-set-draft-aside"))
+                .icon(gpui_icons::LucideIcon::FilePenLine)
                 .on_click(move |_, window, cx| {
                     view.update(cx, |this, cx| this.set_draft_aside(window, cx))
                         .ok();
@@ -1566,6 +1599,7 @@ impl ChannelView {
         let pick = cx.entity().downgrade();
         Some(
             crate::ui::menu::MenuItem::new("composer.also-send", crate::t!("chan-also-send"))
+                .icon(gpui_icons::LucideIcon::Share2)
                 .on_click(move |_, _, cx| {
                     pick.update(cx, |_, cx| cx.emit(ChannelEvent::PickAlsoSend))
                         .ok();
@@ -1726,37 +1760,91 @@ impl ChannelView {
         )
     }
 
+    /// How many messages others posted here since the user began writing
+    /// that they haven't had in view (#1894).
+    pub(super) fn written_meanwhile_count(&self) -> usize {
+        if self.draft_len == 0 {
+            return 0;
+        }
+        match (self.model.as_ref(), self.writing_seen.as_ref()) {
+            (Some(model), Some(seen)) if seen.channel == model.id => seen.unseen,
+            _ => 0,
+        }
+    }
+
+    /// Whether the user can read the channel's newest posts right now: its
+    /// window is active, the window shows the channel uncovered (as it
+    /// decides before marking the channel read), and the list is at the end.
+    pub(super) fn reading_here(&self, cx: &gpui_kit::App) -> bool {
+        self.window_active && self.in_view && self.at_newest(cx)
+    }
+
+    /// The user has the channel's newest posts in view while writing: what
+    /// is there is seen.
+    pub(super) fn seen_while_writing(&mut self, cx: &mut Context<Self>) {
+        let Some(model) = self.model.as_ref() else {
+            return;
+        };
+        let shown = self.written_meanwhile_count() > 0;
+        self.writing_seen = Some(WritingSeen {
+            channel: model.id.clone(),
+            seen_ms: newest_post_ms(&model.posts),
+            unseen: 0,
+        });
+        if shown {
+            cx.notify();
+        }
+    }
+
+    /// The channel's posts changed while the user writes: seen when they
+    /// landed in view (`reading`), counted otherwise. Only a change in the
+    /// posts calls this, never a keystroke. The count is taken again rather
+    /// than told apart by length: a full history window drops its oldest
+    /// post as a new one comes (#2006).
+    pub(super) fn follow_meanwhile(&mut self, reading: bool, cx: &mut Context<Self>) {
+        let Some(model) = self.model.as_ref() else {
+            return;
+        };
+        let Some(seen) = self.writing_seen.as_mut() else {
+            return;
+        };
+        if seen.channel != model.id {
+            return;
+        }
+        if reading {
+            return self.seen_while_writing(cx);
+        }
+        let unseen = written_meanwhile(&model.posts, seen.seen_ms);
+        if unseen != seen.unseen {
+            seen.unseen = unseen;
+            cx.notify();
+        }
+    }
+
     /// "3 new messages since you started writing · Show" (#1894): what
-    /// others posted here while the box held text, so an answer doesn't
-    /// land out of date.
+    /// others posted here while the box held text and the user wasn't
+    /// looking (another window was active, or the list was scrolled up),
+    /// so an answer doesn't land out of date. It sits in the typing line's
+    /// reserved space under the composer, so nothing moves when it shows.
     pub(super) fn written_meanwhile_hint(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        use crate::style::{TypeStyleExt as _, metrics, scaled};
+        use crate::style::{metrics, scaled};
         use gpui_icons::{LucideIcon, lucide};
         use gpui_kit::{
             InteractiveElement as _, IntoElement as _, ParentElement as _,
             StatefulInteractiveElement as _, Styled as _,
         };
-        if self.draft_len == 0 {
-            return None;
-        }
-        let model = self.model.as_ref()?;
-        let (channel, since) = self.writing_since.as_ref()?;
-        if *channel != model.id {
-            return None;
-        }
-        let count = written_meanwhile(&model.posts, *since);
+        let count = self.written_meanwhile_count();
         if count == 0 {
             return None;
         }
         let theme = crate::ui::theme::UiTheme::read(cx).clone();
         Some(
             gpui_kit::div()
-                .pb(theme.space(1.5))
+                .id("composer.written-meanwhile")
+                .ml_auto()
                 .flex()
                 .items_center()
                 .gap(theme.space(1.5))
-                .type_style(crate::style::META, &theme)
-                .text_color(theme.colors.muted_foreground)
                 .child(
                     lucide(LucideIcon::MessagesSquare)
                         .size(scaled(&theme, metrics::ICON_TINY))
@@ -1776,10 +1864,7 @@ impl ChannelView {
                             } else {
                                 this.jump_latest(cx);
                             }
-                            // Seen: count from here on.
-                            if let Some((_, since)) = this.writing_since.as_mut() {
-                                *since = now_ms();
-                            }
+                            this.seen_while_writing(cx);
                             cx.notify();
                         })),
                 )
@@ -1984,6 +2069,37 @@ impl ChannelView {
     }
 }
 
+/// What the user has seen of the channel they are writing in (#1894).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct WritingSeen {
+    pub(super) channel: SharedString,
+    /// The server time of the newest post there they have had in view.
+    seen_ms: i64,
+    /// Others' messages since `seen_ms`, for "N new messages since you
+    /// started writing".
+    unseen: usize,
+}
+
+impl WritingSeen {
+    /// Whether some of what arrived hasn't been seen.
+    pub(super) fn missed(&self) -> bool {
+        self.unseen > 0
+    }
+}
+
+/// The server time of the newest sent post in `posts`, for what the user
+/// has seen while writing (#1894). The server's clock, not this
+/// computer's: a clock running behind would count a post that arrived just
+/// before the user began as new.
+pub(super) fn newest_post_ms(posts: &[Post]) -> i64 {
+    posts
+        .iter()
+        .filter(|post| post.status == PostStatus::Sent)
+        .map(|post| post.created_ms)
+        .max()
+        .unwrap_or(0)
+}
+
 /// How many messages others posted in `posts` after `since` (ms) (#1894).
 pub(super) fn written_meanwhile(posts: &[Post], since: i64) -> usize {
     posts
@@ -2103,6 +2219,122 @@ pub(super) fn their_time(
     Some((theirs.hour() as u16 * 60 + theirs.minute() as u16, days))
 }
 
+/// Whether `text` ends in a question (#2039): its last line with words,
+/// outside code blocks, ends with a question mark.
+pub(super) fn asks_question(text: &str) -> bool {
+    let mut fences = matty_markdown::Fences::new();
+    let mut last = "";
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if !fences.code_line(line) && !trimmed.is_empty() {
+            last = trimmed;
+        }
+    }
+    last.ends_with('?') && !last.ends_with("`?")
+}
+
+/// The first time in `text` written with its zone (#2037), such as
+/// "15:00 UTC", "9am PST" or "10:30 UTC+5:30": the words as written,
+/// minutes after midnight, and the zone's offset from UTC in seconds.
+/// Abbreviations that name more than one zone, such as IST or CST, don't
+/// count.
+pub(super) fn find_zoned_time(text: &str) -> Option<(String, u16, i32)> {
+    let mut from = 0;
+    while let Some((range, minutes)) = text.get(from..).and_then(find_time) {
+        let (start, end) = (from + range.start, from + range.end);
+        if let Some((len, offset)) = zone_after(&text[end..]) {
+            return Some((text[start..end + len].to_string(), minutes, offset));
+        }
+        from = end;
+    }
+    None
+}
+
+/// A zone right after a time: its length in `rest`, with the space
+/// before it, and its offset in seconds.
+fn zone_after(rest: &str) -> Option<(usize, i32)> {
+    let word = rest.strip_prefix(' ').unwrap_or(rest);
+    let skipped = rest.len() - word.len();
+    let len = word
+        .find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | ':')))
+        .unwrap_or(word.len());
+    let word = word[..len].trim_end_matches(':').to_ascii_uppercase();
+    const NAMED: [(&str, i32); 18] = [
+        ("UTC", 0),
+        ("GMT", 0),
+        ("PST", -8 * 60),
+        ("PDT", -7 * 60),
+        ("MST", -7 * 60),
+        ("MDT", -6 * 60),
+        ("EST", -5 * 60),
+        ("EDT", -4 * 60),
+        ("CET", 60),
+        ("CEST", 2 * 60),
+        ("BST", 60),
+        ("EET", 2 * 60),
+        ("EEST", 3 * 60),
+        ("JST", 9 * 60),
+        ("AEST", 10 * 60),
+        ("AEDT", 11 * 60),
+        ("NZST", 12 * 60),
+        ("NZDT", 13 * 60),
+    ];
+    let minutes = match NAMED.iter().find(|(name, _)| *name == word) {
+        Some((_, minutes)) => *minutes,
+        None => {
+            let shift = word
+                .strip_prefix("UTC")
+                .or_else(|| word.strip_prefix("GMT"))?;
+            let (sign, amount) = match shift.split_at_checked(1)? {
+                ("+", amount) => (1, amount),
+                ("-", amount) => (-1, amount),
+                _ => return None,
+            };
+            let (hours, extra) = amount.split_once(':').unwrap_or((amount, "0"));
+            if hours.is_empty() || hours.len() > 2 || (extra != "0" && extra.len() != 2) {
+                return None;
+            }
+            let (hours, extra) = (hours.parse::<i32>().ok()?, extra.parse::<i32>().ok()?);
+            if hours > 14 || extra >= 60 {
+                return None;
+            }
+            sign * (hours * 60 + extra)
+        }
+    };
+    Some((skipped + word.len(), minutes * 60))
+}
+
+/// `minutes` after midnight at `offset` seconds from UTC, on the day the
+/// message was written there, as the time in `zone`, and whether that is
+/// a day later (1), earlier (-1) or the same (0). `None` when the zone
+/// keeps the same offset then.
+pub(super) fn zoned_in(
+    written_ms: i64,
+    minutes: u16,
+    offset: i32,
+    zone: &jiff::tz::TimeZone,
+) -> Option<(u16, i8)> {
+    let there = jiff::tz::TimeZone::fixed(jiff::tz::Offset::from_seconds(offset).ok()?);
+    let day = jiff::Timestamp::from_millisecond(written_ms)
+        .ok()?
+        .to_zoned(there.clone())
+        .date();
+    let stated = day
+        .at((minutes / 60) as i8, (minutes % 60) as i8, 0, 0)
+        .to_zoned(there)
+        .ok()?;
+    let mine = stated.with_time_zone(zone.clone());
+    if mine.offset() == stated.offset() {
+        return None;
+    }
+    let days = match mine.date().cmp(&stated.date()) {
+        std::cmp::Ordering::Greater => 1,
+        std::cmp::Ordering::Less => -1,
+        std::cmp::Ordering::Equal => 0,
+    };
+    Some((mine.hour() as u16 * 60 + mine.minute() as u16, days))
+}
+
 /// How long a draft sits untouched before the composer says how old it
 /// is (#1668).
 const OLD_DRAFT_MS: i64 = 24 * 60 * 60 * 1000;
@@ -2122,6 +2354,53 @@ mod tests {
         assert_eq!(minutes("15:30 (10:00 for Grace)"), None);
         let (range, _) = find_time("meet 3 pm then").unwrap();
         assert_eq!(&"meet 3 pm then"[range], "3 pm");
+    }
+
+    #[test]
+    fn a_question_is_a_last_line_ending_in_a_question_mark() {
+        assert!(asks_question("can you review this?"));
+        assert!(asks_question("Context first.\n\nThoughts? "));
+        assert!(!asks_question("Why? Because it was late."));
+        assert!(!asks_question("try this:\n```\nmatch x?\n```"));
+        assert!(!asks_question("try this:\n````\n```\nmatch x?\n```\n````"));
+        assert!(asks_question("````\n```\nx\n```\n````\nlike that?"));
+        assert!(!asks_question("all done"));
+    }
+
+    #[test]
+    fn a_time_with_its_zone_is_read_and_shown_in_mine() {
+        assert_eq!(
+            find_zoned_time("release at 15:00 UTC, ok?"),
+            Some(("15:00 UTC".into(), 15 * 60, 0))
+        );
+        assert_eq!(
+            find_zoned_time("call 9am pst"),
+            Some(("9am pst".into(), 9 * 60, -8 * 3600))
+        );
+        assert_eq!(
+            find_zoned_time("at 3pm, or 10:30 UTC+5:30."),
+            Some(("10:30 UTC+5:30".into(), 10 * 60 + 30, 5 * 3600 + 1800))
+        );
+        assert_eq!(find_zoned_time("standup 10:00 IST"), None);
+        assert_eq!(find_zoned_time("at 15:00 UTC+15"), None);
+        assert_eq!(find_zoned_time("at 15:00 sharp"), None);
+        let kolkata = jiff::tz::TimeZone::get("Asia/Kolkata").unwrap();
+        let written = jiff::civil::date(2026, 12, 9)
+            .at(12, 0, 0, 0)
+            .to_zoned(jiff::tz::TimeZone::UTC)
+            .unwrap()
+            .timestamp()
+            .as_millisecond();
+        // 15:00 UTC is 20:30 in Kolkata; 21:00 UTC is 02:30 the next day.
+        assert_eq!(
+            zoned_in(written, 15 * 60, 0, &kolkata),
+            Some((20 * 60 + 30, 0))
+        );
+        assert_eq!(
+            zoned_in(written, 21 * 60, 0, &kolkata),
+            Some((2 * 60 + 30, 1))
+        );
+        assert_eq!(zoned_in(written, 9 * 60, 5 * 3600 + 1800, &kolkata), None);
     }
 
     #[test]
@@ -2190,6 +2469,14 @@ mod tests {
     #[test]
     fn channel_wide_mentions_outside_code_only() {
         assert!(mentions_channel_wide("@channel lunch is here"));
+        // Code that shows fences, in a longer fence, mentions no one.
+        assert!(!mentions_channel_wide(
+            "````\n```\n@channel\n```\n@all\n````"
+        ));
+        assert!(mentions_channel_wide("````\n```\n````\n@here"));
+        assert!(!mentions_channel_wide(
+            "- a\n  - b\n    ```\n    @channel\n    ```"
+        ));
         assert!(mentions_channel_wide("heads up @HERE."));
         assert!(mentions_channel_wide("ping @all, thanks"));
         assert!(!mentions_channel_wide("@channels and @hereford"));
@@ -2337,6 +2624,11 @@ mod tests {
         assert!(!mentions_attachment("~~~\nattached\n~~~"));
         assert!(!mentions_attachment("    attached = true"));
         assert!(mentions_attachment("```x```\nlog attached"));
+        // ``` lines inside a long fence close nothing.
+        assert!(!mentions_attachment(
+            "````\n```\nattached\n```\nattached\n````"
+        ));
+        assert!(mentions_attachment("````\n```\n````\nattached"));
     }
     use crate::priority::Level;
     use std::{cell::RefCell, rc::Rc};
@@ -2488,7 +2780,7 @@ mod tests {
         );
         cx.update(|_, cx| assert_eq!(view.read(cx).composer.read(cx).value(cx).as_ref(), ""));
 
-        // The Scheduled tab lists it; Delete takes it away and cancels it.
+        // The row stays until the server confirms cancellation.
         let post = matty_api::models::ScheduledPost {
             id: "s1".into(),
             channel_id: "general".into(),
@@ -2518,6 +2810,8 @@ mod tests {
                     cx,
                 );
                 list.delete("s1", cx);
+                assert_eq!(list.rows().len(), 1);
+                list.set_rows(Vec::new(), cx);
                 assert!(list.rows().is_empty());
             });
         });

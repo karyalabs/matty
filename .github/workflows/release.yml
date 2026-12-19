@@ -2,15 +2,15 @@ name: Release
 
 # Merging a release PR is the release (docs/releasing.md): when the version
 # in Cargo.toml's [workspace.package] is not released yet, a push to master
-# builds every platform from that commit, waits for its CI to pass, then
+# builds every platform from that commit, checks its push CI result, then
 # tags it v<version>, publishes the GitHub release (a pre-release for a
 # version like 0.1.0-beta.6), bumps the Homebrew cask for a stable version,
 # and deploys the web build (karyalabs.dev/matty/app and its demo). Each release carries the signed macOS DMG and
 # zip and the unsigned Linux (#216) and Windows (#215) packages. A manual
 # run, and the Monday run, are dry runs: everything but publishing.
 #
-# Optional repository secrets. Without them the app is ad hoc signed and the
-# release notes say so:
+# Stable releases require signing, notarization and signed updates.
+# Pre-releases can use ad hoc signing when credentials are unavailable.
 #   MACOS_CERTIFICATE_P12       base64 of the Developer ID Application .p12
 #   MACOS_CERTIFICATE_PASSWORD  its export password
 #   APPLE_NOTARY_KEY_P8         contents of an App Store Connect API key (.p8)
@@ -27,11 +27,8 @@ name: Release
 # Without the key the release carries no update manifest, and without the
 # variable the build does not check for updates.
 #
-# The macOS and Linux builds run on the self-hosted runners that the
-# organization variables KARYA_MACOS_RUNNER and KARYA_LINUX_RUNNER (or the
-# older MATTY_* repository variables) name, as in
-# CI (docs/self-hosted-runners.md), and on GitHub's runners while they are
-# unset. Windows uses MATTY_WINDOWS_RUNNER only on master.
+# Publication uses hosted workers so a missing private runner cannot
+# stall signing or packaging. Dry runs still exercise the configured pool.
 #
 # The Cloudflare deploy needs CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID
 # in the `release` environment; without them it only writes a notice.
@@ -91,6 +88,7 @@ jobs:
       tag: ${{ steps.plan.outputs.tag }}
       sha: ${{ steps.plan.outputs.sha }}
       web_only: ${{ steps.plan.outputs.web_only }}
+      planned: ${{ steps.plan.outputs.planned }}
     steps:
       - uses: actions/checkout@v4
       - id: plan
@@ -104,6 +102,12 @@ jobs:
           version="$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')"
           tag="v$version"
           sha="$(git rev-parse HEAD)"
+          [[ "$sha" == "$GITHUB_SHA" ]]
+          # GitHub may wrap the digest onto the next line when squashing.
+          # The marker can only tighten publication requirements.
+          if grep -q '^Train-Plan:' <<<"$(git log -1 --format=%B)"; then
+            echo planned=true >> "$GITHUB_OUTPUT"
+          fi
           prerelease=false
           [[ "$version" != *-* ]] || prerelease=true
           released=false
@@ -133,6 +137,10 @@ jobs:
               fi ;;
           esac
           if [[ "$publish" == true ]]; then
+            if [[ "$GITHUB_REF" != refs/heads/master ]]; then
+              echo "::error::Only a master commit can be published"
+              exit 1
+            fi
             echo "Releasing $tag from ${sha::7}"
           elif [[ "$build" == true ]]; then
             echo "Dry run of $tag from ${sha::7}: build, sign and notarize, publish nothing"
@@ -190,18 +198,17 @@ jobs:
     name: macos universal
     needs: plan
     if: needs.plan.outputs.build == 'true'
-    runs-on: ${{ inputs.hosted_desktop && 'macos-15' || fromJSON(vars.KARYA_MACOS_RUNNER || vars.MATTY_MACOS_RUNNER || '"macos-15"') }}
+    runs-on: ${{ (needs.plan.outputs.publish == 'true' || inputs.hosted_desktop) && 'macos-15' || fromJSON(vars.KARYA_MACOS_RUNNER || vars.MATTY_MACOS_RUNNER || '"macos-15"') }}
     timeout-minutes: 90
     outputs:
-      version: ${{ steps.version.outputs.version }}
-      prerelease: ${{ steps.version.outputs.prerelease }}
+      retry: ${{ steps.probe.outputs.retry }}
       notarized: ${{ steps.package.outputs.notarized }}
-    env:
+    env: &mac-env
       # Developer ID signing and notarization (#178) are skipped, and the
-      # build is ad hoc signed, while these secrets are not set.
-      HAS_SIGNING: ${{ secrets.MACOS_CERTIFICATE_P12 != '' && secrets.MACOS_CERTIFICATE_PASSWORD != '' }}
-      HAS_NOTARY: ${{ secrets.APPLE_NOTARY_KEY_P8 != '' && secrets.APPLE_NOTARY_KEY_ID != '' && secrets.APPLE_NOTARY_ISSUER != '' }}
-    steps:
+      # build is ad hoc signed, off master or when credentials are missing.
+      HAS_SIGNING: ${{ github.ref == 'refs/heads/master' && secrets.MACOS_CERTIFICATE_P12 != '' && secrets.MACOS_CERTIFICATE_PASSWORD != '' }}
+      HAS_NOTARY: ${{ github.ref == 'refs/heads/master' && secrets.APPLE_NOTARY_KEY_P8 != '' && secrets.APPLE_NOTARY_KEY_ID != '' && secrets.APPLE_NOTARY_ISSUER != '' }}
+    steps: &mac-steps
       - uses: actions/checkout@v4
         with:
           ref: ${{ needs.plan.outputs.sha }}
@@ -210,37 +217,20 @@ jobs:
           clean: ${{ runner.environment != 'self-hosted' }}
       - uses: karyalabs/.github/actions/self-hosted-prep@v1
 
-      - name: The version to build
-        id: version
-        env:
-          VERSION: ${{ needs.plan.outputs.version }}
-          PRERELEASE: ${{ needs.plan.outputs.prerelease }}
-        run: |
-          echo "version=$VERSION" >>"$GITHUB_OUTPUT"
-          echo "prerelease=$PRERELEASE" >>"$GITHUB_OUTPUT"
-
-      # Multiple runners on the same Mac can install components concurrently.
-      - name: Keep a separate Rust toolchain per Mac runner
-        if: runner.environment == 'self-hosted'
-        run: |
-          mkdir -p "$HOME/.rustup-matty/$RUNNER_NAME"
-          echo "RUSTUP_HOME=$HOME/.rustup-matty/$RUNNER_NAME" >> "$GITHUB_ENV"
-      - uses: karyalabs/.github/actions/rust-toolchain@v1
-        with:
-          targets: aarch64-apple-darwin, x86_64-apple-darwin
-
       - name: Import the Developer ID certificate
         if: env.HAS_SIGNING == 'true'
         env:
           MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
           MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
         run: |
+          umask 077
           keychain="$RUNNER_TEMP/matty-signing.keychain-db"
           keychain_password="$(openssl rand -base64 32)"
           echo "::add-mask::$keychain_password"
           cert="$RUNNER_TEMP/certificate.p12"
           printf '%s' "$MACOS_CERTIFICATE_P12" | base64 --decode >"$cert"
           security create-keychain -p "$keychain_password" "$keychain"
+          echo "MATTY_KEYCHAIN=$keychain" >>"$GITHUB_ENV"
           security set-keychain-settings -lut 21600 "$keychain"
           security unlock-keychain -p "$keychain_password" "$keychain"
           security import "$cert" -k "$keychain" -P "$MACOS_CERTIFICATE_PASSWORD" \
@@ -267,14 +257,37 @@ jobs:
             exit 1
           fi
           echo "MATTY_SIGN_IDENTITY=$identity" >>"$GITHUB_ENV"
-          echo "MATTY_KEYCHAIN=$keychain" >>"$GITHUB_ENV"
+
+      - name: Probe Developer ID signing before compiling
+        id: probe
+        if: env.HAS_SIGNING == 'true'
+        env:
+          MAC_RUNNER_KIND: ${{ runner.environment }}
+        run: scripts/ci/macos-signing-probe
+
+      # Multiple runners on the same Mac can install components concurrently.
+      - name: Keep a separate Rust toolchain per Mac runner
+        if: steps.probe.outputs.retry != 'true' && runner.environment == 'self-hosted'
+        run: |
+          mkdir -p "$HOME/.rustup-matty/$RUNNER_NAME"
+          echo "RUSTUP_HOME=$HOME/.rustup-matty/$RUNNER_NAME" >> "$GITHUB_ENV"
+      - run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} scripts/prepare-gpui.py
+        if: steps.probe.outputs.retry != 'true'
+      - uses: karyalabs/.github/actions/rust-toolchain@v1
+        if: steps.probe.outputs.retry != 'true'
+        with:
+          targets: aarch64-apple-darwin, x86_64-apple-darwin
 
       - name: Build target/dist/Matty.app
+        if: steps.probe.outputs.retry != 'true'
         env:
-          MATTY_VERSION: ${{ steps.version.outputs.version }}
+          MATTY_VERSION: ${{ needs.plan.outputs.version }}
           MATTY_BUILD_NUMBER: ${{ github.run_number }}
           UPDATE_PUBLIC_KEY: ${{ vars.MATTY_UPDATE_PUBLIC_KEY }}
         run: |
+          if [[ "$HAS_SIGNING" != true ]]; then
+            unset MATTY_SIGN_IDENTITY
+          fi
           # The updater (#180) is compiled in only with a public key to
           # check manifests against; MATTY_VERSION gives it the full version.
           if [[ -n "$UPDATE_PUBLIC_KEY" ]]; then
@@ -285,6 +298,7 @@ jobs:
           scripts/release-bundle
 
       - name: The bundle is universal and signed
+        if: steps.probe.outputs.retry != 'true'
         run: |
           app=target/dist/Matty.app
           file "$app/Contents/MacOS/matty"
@@ -295,42 +309,61 @@ jobs:
           "$app/Contents/MacOS/matty" --version
 
       - name: Package the DMG, zip and SHA256SUMS
+        if: steps.probe.outputs.retry != 'true'
         id: package
         env:
-          VERSION: ${{ steps.version.outputs.version }}
-          APPLE_NOTARY_KEY_P8: ${{ secrets.APPLE_NOTARY_KEY_P8 }}
-          MATTY_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
-          MATTY_NOTARY_ISSUER: ${{ secrets.APPLE_NOTARY_ISSUER }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          APPLE_NOTARY_KEY_P8: ${{ env.HAS_NOTARY == 'true' && secrets.APPLE_NOTARY_KEY_P8 || '' }}
+          MATTY_NOTARY_KEY_ID: ${{ env.HAS_NOTARY == 'true' && secrets.APPLE_NOTARY_KEY_ID || '' }}
+          MATTY_NOTARY_ISSUER: ${{ env.HAS_NOTARY == 'true' && secrets.APPLE_NOTARY_ISSUER || '' }}
         run: |
           notarized=false
+          if [[ "$HAS_SIGNING" != true ]]; then
+            unset MATTY_SIGN_IDENTITY
+          fi
           if [[ "$HAS_NOTARY" == true && -n "${MATTY_SIGN_IDENTITY:-}" ]]; then
             export MATTY_NOTARY_KEY="$RUNNER_TEMP/notary-key.p8"
-            printf '%s\n' "$APPLE_NOTARY_KEY_P8" >"$MATTY_NOTARY_KEY"
+            (umask 077 && printf '%s\n' "$APPLE_NOTARY_KEY_P8" >"$MATTY_NOTARY_KEY")
             notarized=true
           else
             # Notarization needs a Developer ID signature.
             unset MATTY_NOTARY_KEY_ID MATTY_NOTARY_ISSUER
           fi
           scripts/release-package "$VERSION"
-          rm -f "$RUNNER_TEMP/notary-key.p8"
           echo "notarized=$notarized" >>"$GITHUB_OUTPUT"
 
-      - name: Remove the signing keychain
-        if: always() && env.MATTY_KEYCHAIN != ''
-        run: security delete-keychain "$MATTY_KEYCHAIN"
+      - name: Remove signing material even on failure
+        if: always() && env.HAS_SIGNING == 'true'
+        run: |
+          rm -f "$RUNNER_TEMP/certificate.p12" "$RUNNER_TEMP/notary-key.p8"
+          if [[ -n "${MATTY_KEYCHAIN:-}" ]]; then
+            security delete-keychain "$MATTY_KEYCHAIN"
+          fi
 
       - uses: actions/upload-artifact@v4
+        if: steps.probe.outputs.retry != 'true'
         with:
           name: matty-release
           path: target/dist/release/
           if-no-files-found: error
+
+  hosted-mac:
+    name: macos universal (hosted retry)
+    needs: [plan, build]
+    if: needs.build.outputs.retry == 'true'
+    runs-on: macos-15
+    timeout-minutes: 90
+    outputs:
+      notarized: ${{ steps.package.outputs.notarized }}
+    env: *mac-env
+    steps: *mac-steps
 
   linux:
     # The Linux packages (#216): tarball, .deb, .rpm and AppImage, unsigned.
     name: linux x86_64
     needs: plan
     if: needs.plan.outputs.build == 'true'
-    runs-on: ${{ fromJSON(vars.KARYA_LINUX_RUNNER || vars.MATTY_LINUX_RUNNER || '"ubuntu-latest"') }}
+    runs-on: ${{ needs.plan.outputs.publish == 'true' && 'ubuntu-latest' || fromJSON(vars.KARYA_LINUX_RUNNER || vars.MATTY_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -353,6 +386,7 @@ jobs:
           curl -sSfL --retry 5 --retry-all-errors --retry-delay 5 -o "$RUNNER_TEMP/appimage-runtime-x86_64" \
             https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64
           echo "MATTY_APPIMAGE_RUNTIME=$RUNNER_TEMP/appimage-runtime-x86_64" >> "$GITHUB_ENV"
+      - run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} scripts/prepare-gpui.py
       - uses: karyalabs/.github/actions/rust-toolchain@v1
       - name: Build the packages
         env:
@@ -378,7 +412,7 @@ jobs:
     name: windows x86_64
     needs: plan
     if: needs.plan.outputs.build == 'true'
-    runs-on: ${{ inputs.hosted_desktop && 'windows-latest' || fromJSON(github.ref == 'refs/heads/master' && vars.MATTY_WINDOWS_RUNNER || '"windows-latest"') }}
+    runs-on: ${{ (needs.plan.outputs.publish == 'true' || inputs.hosted_desktop) && 'windows-latest' || fromJSON(github.ref == 'refs/heads/master' && vars.MATTY_WINDOWS_RUNNER || '"windows-latest"') }}
     timeout-minutes: 120
     defaults:
       run:
@@ -393,6 +427,7 @@ jobs:
         env:
           # Git Bash must pass the literal /target/ exclusion to git clean.
           MSYS2_ARG_CONV_EXCL: /target/
+      - run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} scripts/prepare-gpui.py
       - uses: karyalabs/.github/actions/rust-toolchain@v1
       # Self-hosted runners keep target/ instead.
       - if: runner.environment == 'github-hosted'
@@ -425,19 +460,60 @@ jobs:
           path: target/dist/windows/
           if-no-files-found: error
 
+  verify:
+    name: Check the release commit
+    needs: [plan, build, hosted-mac, linux, windows]
+    if: >-
+      !cancelled() && needs.plan.outputs.publish == 'true' && needs.build.result == 'success' &&
+      ((needs.build.outputs.retry == 'true' && needs.hosted-mac.result == 'success') ||
+       (needs.build.outputs.retry != 'true' && needs.hosted-mac.result == 'skipped'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    steps:
+      - name: Require a successful After merge run for this exact master commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ needs.plan.outputs.sha }}
+        run: |
+          set -eo pipefail
+          [[ "$GITHUB_REF" == refs/heads/master && "$SHA" == "$GITHUB_SHA" ]]
+          echo "If After merge is still running, re-run failed jobs once it passes."
+          api="repos/$GITHUB_REPOSITORY/actions"
+          run=$(gh api "$api/workflows/after-merge.yml/runs?event=push&branch=master&head_sha=$SHA&per_page=1" |
+            jq -er --arg sha "$SHA" --arg repo "$GITHUB_REPOSITORY" '
+              .workflow_runs[0]
+              | select(.event == "push" and .head_branch == "master" and
+                .head_sha == $sha and .head_repository.full_name == $repo and
+                .path == ".github/workflows/after-merge.yml" and
+                .status == "completed" and .conclusion == "success")
+              | [.id, .run_attempt] | @tsv')
+          read -r id attempt <<<"$run"
+          [[ "$id" =~ ^[0-9]+$ && "$attempt" =~ ^[0-9]+$ ]]
+          gh api "$api/runs/$id/attempts/$attempt/jobs?per_page=100" |
+            jq -e --arg sha "$SHA" --argjson id "$id" --argjson attempt "$attempt" '
+              .total_count == (.jobs | length) and
+              ([.jobs[] | select(.name == "check / check")] | length == 1 and
+                (.[0] | .run_id == $id and .run_attempt == $attempt and .head_sha == $sha
+                  and .status == "completed" and .conclusion == "success"))'
+          echo "Validated $SHA in $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$id/attempts/$attempt"
+
   publish:
     name: GitHub Release
-    needs: [plan, build, linux, windows]
-    # A failed Linux or Windows build leaves that platform out rather than
-    # holding back the release; macOS is the one the release needs.
-    if: always() && needs.build.result == 'success' && needs.plan.outputs.publish == 'true'
+    needs: [plan, build, hosted-mac, linux, windows, verify]
+    if: "!cancelled() && needs.verify.result == 'success'"
     runs-on: ubuntu-latest
     timeout-minutes: 40
     permissions:
       contents: write
-      checks: read
     env:
       HAS_UPDATE_KEY: ${{ secrets.MATTY_UPDATE_SIGNING_KEY != '' }}
+      NOTARIZED: ${{ needs.hosted-mac.outputs.notarized || needs.build.outputs.notarized }}
+      VERSION: ${{ needs.plan.outputs.version }}
+      PRERELEASE: ${{ needs.plan.outputs.prerelease }}
+      LINUX: ${{ needs.linux.result }}
+      WINDOWS: ${{ needs.windows.result }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -445,52 +521,21 @@ jobs:
           sparse-checkout: |
             scripts
             CHANGELOG.md
-      # Nothing is published from a commit whose CI is not green. The builds
-      # above take longer than CI, so this rarely waits.
-      - name: CI passed on the release commit
-        env:
-          GH_TOKEN: ${{ github.token }}
-          SHA: ${{ needs.plan.outputs.sha }}
-        run: |
-          for _ in $(seq 1 60); do
-            read -r status conclusion < <(gh api "repos/$GITHUB_REPOSITORY/commits/$SHA/check-runs?check_name=ci&filter=latest" \
-              --jq '[.check_runs[] | select(.app.slug == "github-actions")] | sort_by(.started_at) | last | "\(.status // "missing") \(.conclusion // "none")"')
-            echo "ci on ${SHA::7}: $status $conclusion"
-            if [[ "$status" == completed ]]; then
-              [[ "$conclusion" == success ]] && exit 0
-              echo "::error::CI did not pass on ${SHA::7}; fix master and release again"
-              exit 1
-            fi
-            sleep 30
-          done
-          echo "::error::CI on ${SHA::7} did not finish in 30 minutes"
-          exit 1
       - uses: actions/download-artifact@v4
         with:
           pattern: matty-release*
           path: artifacts
-      - name: The checksums match, then gather one release folder
+      - name: Require every platform and signing for an approved plan
+        if: needs.plan.outputs.planned == 'true'
         run: |
-          mkdir release
-          for dir in artifacts/*/; do
-            (cd "$dir" && sha256sum --check SHA256SUMS)
-            cat "$dir/SHA256SUMS" >>release/SHA256SUMS.all
-            rm "$dir/SHA256SUMS"
-            mv "$dir"* release/
-          done
-          # GitHub changes ~ to . in RPM asset names. Normalize before upload.
-          for rpm in release/*~*.rpm; do
-            [[ ! -f "$rpm" ]] || mv "$rpm" "${rpm//\~/.}"
-          done
-          sed 's/~/./g' release/SHA256SUMS.all | sort -k2 >release/SHA256SUMS
-          rm release/SHA256SUMS.all
-          cat release/SHA256SUMS
+          [[ "$LINUX" == success && "$WINDOWS" == success && "$NOTARIZED" == true && "$HAS_UPDATE_KEY" == true ]]
+      - name: Check the complete package set and its checksums
+        run: scripts/ci/release-assets
       - name: Sign the update manifest
         env:
           MATTY_UPDATE_SIGNING_KEY: ${{ secrets.MATTY_UPDATE_SIGNING_KEY }}
           MATTY_UPDATE_PUBLIC_KEY: ${{ vars.MATTY_UPDATE_PUBLIC_KEY }}
           MATTY_RELEASE_URL: ${{ github.server_url }}/${{ github.repository }}/releases/tag/${{ needs.plan.outputs.tag }}
-          VERSION: ${{ needs.build.outputs.version }}
           TAG: ${{ needs.plan.outputs.tag }}
         run: |
           if [[ "$HAS_UPDATE_KEY" != true ]]; then
@@ -504,6 +549,17 @@ jobs:
             "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$TAG" || status=$?
           rm -f "$MATTY_UPDATE_SIGNING_KEY_FILE"
           exit "$status"
+      - name: Verify update files and stable signing requirements
+        env:
+          UPDATE_PUBLIC_KEY: ${{ vars.MATTY_UPDATE_PUBLIC_KEY }}
+        run: |
+          if [[ ( "$PRERELEASE" != true || "${{ needs.plan.outputs.planned }}" == true ) && ( "$NOTARIZED" != true || -z "${UPDATE_PUBLIC_KEY//[[:space:]]/}" ) ]]; then
+            echo "::error::Stable releases require macOS notarization and MATTY_UPDATE_PUBLIC_KEY"
+            exit 1
+          fi
+          if [[ "$PRERELEASE" != true || "$HAS_UPDATE_KEY" == true ]]; then
+            [[ -s release/matty-update.json && -s release/matty-update.json.sig ]]
+          fi
       # The `v*` tag ruleset lets only karya-karta (the Karya bot GitHub App,
       # docs/org-settings.md step 4) create tags; GitHub Actions can't be a
       # bypass actor, so the tag and release are made with karya-karta's token.
@@ -528,13 +584,11 @@ jobs:
           GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.plan.outputs.tag }}
           SHA: ${{ needs.plan.outputs.sha }}
-          VERSION: ${{ needs.build.outputs.version }}
-          PRERELEASE: ${{ needs.build.outputs.prerelease }}
-          NOTARIZED: ${{ needs.build.outputs.notarized }}
-          LINUX: ${{ needs.linux.result }}
-          WINDOWS: ${{ needs.windows.result }}
         run: |
-          # The tag is created here, on the release commit.
+          set -eo pipefail
+          # An existing tag takes precedence over --target. Refuse a different commit.
+          tag_ref="$(git ls-remote --refs origin "refs/tags/$TAG")"
+          [[ -z "$tag_ref" || "${tag_ref%%[[:space:]]*}" == "$SHA" ]]
           args=(--target "$SHA" --title "Matty $VERSION" --generate-notes)
           [[ "$PRERELEASE" != true ]] || args+=(--prerelease)
           if [[ "$NOTARIZED" == true ]]; then
@@ -561,11 +615,25 @@ jobs:
             [[ -z "$entry" ]] || notes="$entry"$'\n\n'"$notes"
           fi
           if gh release view "$TAG" >/dev/null 2>&1; then
-            # An earlier run published it; add anything missing.
+            # Never overwrite public files, or reuse a draft for a different build.
+            gh release view "$TAG" --json isDraft,targetCommitish,isPrerelease |
+              jq -e --arg sha "$SHA" --argjson pre "$PRERELEASE" \
+                '.isDraft and .targetCommitish == $sha and .isPrerelease == $pre'
             gh release upload "$TAG" release/* --clobber
           else
-            gh release create "$TAG" release/* --notes "$notes" "${args[@]}"
+            gh release create "$TAG" release/* --draft --notes "$notes" "${args[@]}"
           fi
+          # Require GitHub's exact uploaded bytes before exposing a download.
+          api=$(gh release view "$TAG" --json apiUrl --jq .apiUrl)
+          gh api "$api" > draft.json
+          jq -e --arg tag "$TAG" --arg sha "$SHA" --argjson pre "$PRERELEASE" '
+            .draft and .tag_name == $tag and .target_commitish == $sha and .prerelease == $pre and
+            all(.assets[]; .state == "uploaded" and .size > 0 and (.digest | startswith("sha256:")))' draft.json
+          jq -r '.assets[] | "\(.digest | ltrimstr("sha256:"))  \(.name)"' draft.json | sort > uploaded
+          (cd release && sha256sum -- *) | sort | diff -u uploaded -
+          gh release edit "$TAG" --draft=false
+          tag_ref="$(git ls-remote --refs origin "refs/tags/$TAG")"
+          [[ "${tag_ref%%[[:space:]]*}" == "$SHA" ]]
 
   homebrew:
     # Bumps the cask on the tap (#203) for a stable release. karya-karta, the
@@ -573,8 +641,8 @@ jobs:
     # merges it: the tap has no checks of its own, and the cask is generated
     # from the SHA256SUMS this release just published.
     name: Homebrew cask bump
-    needs: [build, publish]
-    if: needs.build.outputs.prerelease == 'false'
+    needs: [plan, publish]
+    if: "!cancelled() && needs.publish.result == 'success' && needs.plan.outputs.prerelease == 'false'"
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -589,7 +657,7 @@ jobs:
       - name: Open and merge the bump pull request
         env:
           GH_TOKEN: ${{ steps.bot.outputs.token }}
-          VERSION: ${{ needs.build.outputs.version }}
+          VERSION: ${{ needs.plan.outputs.version }}
           TAP: karyalabs/homebrew-matty
         run: |
           gh release download "v$VERSION" --repo "$GITHUB_REPOSITORY" --pattern SHA256SUMS --dir "$RUNNER_TEMP"
@@ -625,8 +693,8 @@ jobs:
     # and runs it before opening the pull request, which merges itself:
     # nix/ and the flake are outside CI's code filter, so CI checks nothing.
     name: Nix package bump
-    needs: [build, linux, publish]
-    if: always() && needs.publish.result == 'success' && needs.linux.result == 'success' && needs.build.outputs.prerelease == 'false'
+    needs: [plan, linux, publish]
+    if: always() && needs.publish.result == 'success' && needs.linux.result == 'success' && needs.plan.outputs.prerelease == 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -645,7 +713,7 @@ jobs:
       - name: Update the flake and check that it builds
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ needs.build.outputs.version }}
+          VERSION: ${{ needs.plan.outputs.version }}
         run: |
           gh release download "v$VERSION" --repo "$GITHUB_REPOSITORY" --pattern SHA256SUMS --dir "$RUNNER_TEMP"
           scripts/nix-release "$VERSION" "$RUNNER_TEMP/SHA256SUMS"
@@ -655,7 +723,7 @@ jobs:
       - name: Open the pull request and let it merge itself
         env:
           GH_TOKEN: ${{ steps.bot.outputs.token }}
-          VERSION: ${{ needs.build.outputs.version }}
+          VERSION: ${{ needs.plan.outputs.version }}
         run: |
           if [[ -z "$(git status --porcelain -- nix/release.json flake.lock)" ]]; then
             echo "The flake is already at $VERSION"
@@ -681,7 +749,7 @@ jobs:
     name: web build
     needs: plan
     if: needs.plan.outputs.build == 'true' || needs.plan.outputs.web_only == 'true'
-    runs-on: ${{ fromJSON(vars.KARYA_LINUX_RUNNER || vars.MATTY_LINUX_RUNNER || '"ubuntu-latest"') }}
+    runs-on: ${{ needs.plan.outputs.publish == 'true' && 'ubuntu-latest' || fromJSON(vars.KARYA_LINUX_RUNNER || vars.MATTY_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -689,6 +757,7 @@ jobs:
           ref: ${{ needs.plan.outputs.sha }}
           clean: ${{ runner.environment != 'self-hosted' }}
       - uses: karyalabs/.github/actions/self-hosted-prep@v1
+      - run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} scripts/prepare-gpui.py
       - uses: karyalabs/.github/actions/rust-toolchain@v1
         with:
           toolchain: nightly-2026-11-28

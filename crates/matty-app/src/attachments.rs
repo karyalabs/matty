@@ -8,9 +8,9 @@ use std::sync::Arc;
 
 use gpui_icons::{LucideIcon, lucide};
 use gpui_kit::{
-    App, ElementId, ExternalPaths, Image, ImageFormat, ImageSource, InteractiveElement as _,
-    IntoElement as _, ParentElement as _, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, div,
+    App, Context, ElementId, Entity, ExternalPaths, Image, ImageFormat, ImageSource,
+    InteractiveElement as _, IntoElement as _, ParentElement as _, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, div,
 };
 
 use crate::style::{self, TypeStyleExt as _, scaled};
@@ -18,6 +18,7 @@ use crate::t;
 pub use crate::ui::attachment::AttachmentStatus;
 use crate::ui::{
     attachment::{Attachment, attachment_group},
+    lightbox::{LightboxEvent, LightboxImage, LightboxState},
     spinner::Spinner,
     theme::UiTheme,
 };
@@ -58,6 +59,30 @@ impl UploadSource {
             Self::Path(path) => std::fs::read(path),
             Self::Image(image) => Ok(image.bytes.clone()),
             Self::Picked(file) => Ok(file.bytes.clone()),
+        }
+    }
+
+    /// The picture's width and height in pixels as it is drawn, read from
+    /// its header, so the lightbox shows a small one at its own size.
+    fn dimensions(&self) -> Option<(u32, u32)> {
+        fn read(from: impl std::io::BufRead + std::io::Seek) -> Option<(u32, u32)> {
+            use image::{ImageDecoder as _, metadata::Orientation};
+            let reader = image::ImageReader::new(from).with_guessed_format().ok()?;
+            let mut decoder = reader.into_decoder().ok()?;
+            let (width, height) = decoder.dimensions();
+            // A phone's photo is often stored on its side.
+            Some(match decoder.orientation().ok()? {
+                Orientation::Rotate90
+                | Orientation::Rotate270
+                | Orientation::Rotate90FlipH
+                | Orientation::Rotate270FlipH => (height, width),
+                _ => (width, height),
+            })
+        }
+        match self {
+            Self::Path(path) => read(std::io::BufReader::new(std::fs::File::open(path).ok()?)),
+            Self::Image(image) => read(std::io::Cursor::new(&image.bytes)),
+            Self::Picked(file) => read(std::io::Cursor::new(&file.bytes)),
         }
     }
 
@@ -235,6 +260,73 @@ impl Upload {
         thumbnail(&self.name, &self.source)
     }
 
+    /// The file for the lightbox: the whole picture for an image, and a
+    /// card with its type's icon for a file Matty cannot draw.
+    fn lightbox_image(&self, theme: &UiTheme) -> LightboxImage {
+        self.lightbox_picture()
+            .unwrap_or_else(|| icon_card(self.icon(), self.name.clone(), theme))
+            .caption(self.meta())
+    }
+
+    /// The whole picture when the image source is available locally.
+    fn lightbox_picture(&self) -> Option<LightboxImage> {
+        use crate::decoded_images::{Fit, source};
+        let full = match &self.source {
+            UploadSource::Image(image) => source(image, Fit::Full),
+            UploadSource::Picked(file) => source(file.image.as_ref()?, Fit::Full),
+            UploadSource::Path(_) => self.image()?,
+        };
+        Some(LightboxImage::new(full, self.name.clone()))
+    }
+
+    /// Only probe the picture on screen. Opening a path can block on a
+    /// network drive and some image decoders read more than the header.
+    fn measure_preview(
+        &self,
+        lightbox: &Entity<LightboxState>,
+        cx: &mut App,
+    ) -> Option<gpui_kit::Task<()>> {
+        let state = lightbox.read(cx);
+        let index = state.index();
+        // Cards and pictures visited earlier already have a size.
+        if state.current()?.size.is_some() || extension(&self.name) == "svg" {
+            return None;
+        }
+        let source = self.source.clone();
+        let icon = self.icon();
+        let read = cx
+            .background_executor()
+            .spawn(async move { source.dimensions() });
+        let lightbox = lightbox.downgrade();
+        Some(cx.spawn(async move |cx| {
+            let size = read.await;
+            lightbox
+                .update(cx, |state, cx| {
+                    if state.index() != index {
+                        return;
+                    }
+                    let mut images = state.images().to_vec();
+                    let Some(image) = images.get_mut(index) else {
+                        return;
+                    };
+                    *image = match size {
+                        Some((width, height)) => image.clone().dimensions(width, height),
+                        None => icon_card(icon, image.name.clone(), UiTheme::read(cx))
+                            .caption(image.caption.clone().unwrap_or_default()),
+                    };
+                    // set_images fits the picture again. Keep a zoom or pan
+                    // the user made while its dimensions were being read.
+                    let (zoom, pan) = (state.zoom(), state.pan());
+                    state.set_images(images, index, cx);
+                    if zoom > 1. {
+                        state.set_zoom(zoom, cx);
+                        state.pan_by(pan, cx);
+                    }
+                })
+                .ok();
+        }))
+    }
+
     /// The chip's second line: "PDF · 2.4 MB", or "Queued · 2.4 MB" while
     /// it waits for the connection.
     pub fn meta(&self) -> SharedString {
@@ -367,6 +459,50 @@ impl UploadTray {
 
     pub fn is_empty(&self) -> bool {
         self.uploads.is_empty()
+    }
+
+    /// Open immediately. The subscription owns the current read, so
+    /// replacing this preview also cancels its pending lightbox update.
+    pub(crate) fn preview<V: 'static>(
+        &self,
+        index: usize,
+        lightbox: &Entity<LightboxState>,
+        tray: fn(&V) -> &Self,
+        cx: &mut Context<V>,
+    ) -> gpui_kit::Subscription {
+        let theme = UiTheme::read(cx);
+        let images: Vec<_> = self
+            .uploads
+            .iter()
+            .map(|upload| upload.lightbox_image(theme))
+            .collect();
+        lightbox.update(cx, |state, cx| state.set_images(images, index, cx));
+        let mut pending = self
+            .uploads
+            .get(index)
+            .and_then(|upload| upload.measure_preview(lightbox, cx));
+        // The tray can change while the lightbox is open. Follow the
+        // original file ids without keeping every upload's bytes alive.
+        let ids: Vec<_> = self
+            .uploads
+            .iter()
+            .map(|upload| upload.id.clone())
+            .collect();
+        cx.subscribe(
+            lightbox,
+            move |view, lightbox, event: &LightboxEvent, cx| {
+                let LightboxEvent::Change(index) = event;
+                if *index != lightbox.read(cx).index() {
+                    return;
+                }
+                drop(pending.take());
+                pending = ids
+                    .get(*index)
+                    .and_then(|id| tray(view).uploads.iter().find(|upload| &upload.id == id))
+                    .and_then(|upload| upload.measure_preview(&lightbox, cx));
+                cx.notify();
+            },
+        )
     }
 
     /// The server's `MaxFileSize`.
@@ -1209,6 +1345,36 @@ fn thumbnail(name: &str, source: &UploadSource) -> Option<ImageSource> {
     }
 }
 
+/// What the lightbox shows for a file Matty cannot draw, such as a movie
+/// or an archive: its type's icon on a card. The lightbox takes pictures
+/// only, so the card is one.
+fn icon_card(icon: LucideIcon, name: SharedString, theme: &UiTheme) -> LightboxImage {
+    const WIDTH: u32 = 480;
+    const HEIGHT: u32 = 320;
+    const ICON: u32 = 96;
+    let hex = |color: gpui_kit::Rgba| {
+        let byte = |part: f32| (part * 255.).round() as u8;
+        format!(
+            "#{:02x}{:02x}{:02x}",
+            byte(color.r),
+            byte(color.g),
+            byte(color.b)
+        )
+    };
+    let svg = format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{WIDTH}" height="{HEIGHT}"><rect width="{WIDTH}" height="{HEIGHT}" rx="12" fill="{}"/><g color="{}" transform="translate({} {}) scale({})">{}</g></svg>"#, // i18n-ignore: markup
+        hex(theme.colors.card),
+        hex(theme.colors.muted_foreground),
+        (WIDTH - ICON) / 2,
+        (HEIGHT - ICON) / 2,
+        ICON / 24,
+        String::from_utf8_lossy(icon.svg_bytes()),
+    );
+    // An image's id comes from its bytes, so GPUI keeps one per icon.
+    let card = Arc::new(Image::from_bytes(ImageFormat::Svg, svg.into_bytes()));
+    LightboxImage::new(ImageSource::Image(card), name).dimensions(WIDTH, HEIGHT)
+}
+
 /// A PNG held in memory, for pasted images and fixtures.
 pub fn png(bytes: &[u8]) -> Arc<Image> {
     Arc::new(Image::from_bytes(ImageFormat::Png, bytes.to_vec()))
@@ -1427,6 +1593,47 @@ mod tests {
         };
         assert!(matches!(pdf.shown_as(), Shown::Card));
         assert!(matches!(file(None, 0, 0).shown_as(), Shown::Loading));
+    }
+
+    struct Cards(Vec<PostFile>);
+
+    impl gpui_kit::Render for Cards {
+        fn render(
+            &mut self,
+            _: &mut Window,
+            cx: &mut gpui_kit::Context<Self>,
+        ) -> impl gpui_kit::IntoElement {
+            div()
+                .debug_selector(|| "files".into())
+                .w(gpui_kit::px(900.))
+                .child(post_files("cards", &self.0, |_, _, _| {}, |_, _, _| {}, cx))
+        }
+    }
+
+    /// A file card under a message names a file in full on hover when its
+    /// name is cut off, as gpuicn's card does.
+    #[gpui_kit::test]
+    fn a_cut_off_file_name_shows_in_full_on_hover(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(crate::test_support::init);
+        let file = PostFile {
+            name: "Quarterly planning notes for the design review, final draft (2).pdf".into(),
+            ..notes()
+        };
+        let window = cx.add_window(|_, _| Cards(vec![file]));
+        let mut cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+        for _ in 0..2 {
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+        }
+        // The one card sits at the row's start: 240 × 56.
+        let files = cx.debug_bounds("files").expect("the files are drawn");
+        let card = files.origin + gpui_kit::point(gpui_kit::px(120.), gpui_kit::px(28.));
+        cx.simulate_mouse_move(card, None, Default::default());
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(550));
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(cx.debug_bounds("tooltip-label").is_some());
     }
 
     #[test]

@@ -87,8 +87,12 @@ impl Live {
             teams: self.teams.clone(),
             server: self.server.clone(),
             sections: self.sections.clone(),
+            channel_index: Default::default(),
             switcher_rows: Default::default(),
             early: None,
+            recent: Vec::new(),
+            #[cfg(test)]
+            sent: Default::default(),
             presence: self.presence.clone(),
             last_active: self.last_active.clone(),
             attributes: self.attributes.clone(),
@@ -113,12 +117,14 @@ impl Live {
             dms_within_team: self.dms_within_team,
             unshared: self.unshared.clone(),
             primary_team: self.primary_team.clone(),
+            first_team: None,
             synced_profile: self.synced_profile,
             server_features: self.server_features,
             me_guest: self.me_guest,
             flagging: self.flagging.clone(),
             asked_flagging: self.asked_flagging.clone(),
             thread: None,
+            recent_threads: Vec::new(),
             thread_pages: (false, false),
             thread_read_at: None,
             reply_roots: Arc::from([]),
@@ -138,17 +144,21 @@ impl Live {
             guest_tags: self.guest_tags,
             team_admins: self.team_admins.clone(),
             names: self.names,
+            date_style: self.date_style,
+            count_muted_wide: self.count_muted_wide,
             channel_words: self.channel_words.clone(),
             offline: self.offline,
             zone: self.zone.clone(),
             shown: None,
             unread_since: None,
+            viewed_before: None,
             shown_unread: None,
             failed: Default::default(),
             queued: self.queued.clone(),
             channel: None,
             member: None,
             stats: None,
+            known_stats: self.known_stats.clone(),
             members: None,
             extras: super::extras::Extras::fresh(),
             typing: Vec::new(),
@@ -166,6 +176,8 @@ impl Live {
             thumbnails: self.thumbnails.clone(),
             asked_thumbnails: self.asked_thumbnails.clone(),
             missing_images: self.missing_images.clone(),
+            originals: self.originals.clone(),
+            copying: std::collections::HashSet::new(),
             roles: self.roles.clone(),
             asked_roles: self.asked_roles.clone(),
             team_roles: self.team_roles.clone(),
@@ -285,6 +297,51 @@ mod tests {
         };
         assert_eq!(appended(main.apply(&second).channel), ["again"]);
         assert_eq!(appended(popped.apply(&second).channel), ["again"]);
+    }
+
+    /// A command's ephemeral reply stays at the bottom of the transcript
+    /// while an older page comes in on top and the bound drops the newest
+    /// post from the page: that post fell off the page, it was not deleted,
+    /// in the main window and in a pop-out alike.
+    #[test]
+    fn a_kept_ephemeral_reply_does_not_make_a_dropped_post_deleted() {
+        let mut main = with_sidebar();
+        let (mut popped, _changes) = main.fork();
+        let row = popped.row("c").expect("the fork knows the sidebar");
+        let _ = main.open(row.clone());
+        let _ = popped.open(row);
+        let at = |id: &str, minute: i64| matty_api::models::Post {
+            create_at: 1_700_000_000_000 + minute * 60_000,
+            ..post(id, "c", id)
+        };
+        let page = |ids: &[(&str, i64)]| ChangeSet::Posts {
+            channel_id: "c".into(),
+            posts: ids.iter().map(|(id, minute)| at(id, *minute)).collect(),
+        };
+        let reply = ChangeSet::Ephemeral(Arc::new(matty_api::models::Post {
+            kind: crate::interactive::EPHEMERAL.into(),
+            user_id: "me".into(),
+            ..at("e", 5)
+        }));
+        for (label, live) in [("main", &mut main), ("pop-out", &mut popped)] {
+            let _ = live.apply(&page(&[("p2", 2), ("p3", 3), ("p4", 4)]));
+            let _ = live.apply(&reply);
+            let update = live
+                .apply(&page(&[("p1", 1), ("p2", 2), ("p3", 3)]))
+                .channel;
+            let Some(ChannelUpdate::Patch {
+                removed,
+                deleted,
+                prepended,
+                ..
+            }) = update
+            else {
+                panic!("{label}: patched");
+            };
+            assert!(deleted.is_empty(), "{label}: {deleted:?} shown as deleted");
+            assert_eq!(removed, ["p4"], "{label}");
+            assert_eq!(prepended.len(), 1, "{label}");
+        }
     }
 
     #[test]

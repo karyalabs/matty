@@ -67,7 +67,7 @@ Columns: **Step**, **Do**, **Expect**, **Evidence**, **Date**,
 | 2.2 | Cmd-K, type part of a channel name, Enter | The switcher finds the channel and opens it | | | | | |
 | 2.3 | Alt-Up and Alt-Down, then Alt-Shift-Up and Alt-Shift-Down | Previous and next channel, then previous and next unread | | | | | |
 | 2.4 | Cmd-[ and Cmd-] | Back and forward through the channels visited | | | | | |
-| 2.5 | Switch teams with the team tabs, then with Cmd-1 to Cmd-9 and Cmd-Alt-Up and Cmd-Alt-Down | The sidebar changes team, and each tab's unread and mention badges are right | | | | | |
+| 2.5 | Switch teams with the team tabs, then with Cmd-Alt-1 to Cmd-Alt-9 and Cmd-Alt-Up and Cmd-Alt-Down | The sidebar changes team, and each tab's unread and mention badges are right | | | | | |
 | 2.5a | With two servers added, switch servers from the sidebar header | The header names the current server and counts mentions waiting on the others; the sidebar changes server | | | | | |
 | 2.6 | Create a category, move a channel into it, rename it, delete it | Each change shows in the webapp after a reload | | | | | |
 | 2.7 | Favorite, mute and leave a channel | Each change shows in the webapp | | | | | |
@@ -172,7 +172,7 @@ it here. Record the whole run.
 | K.9 | Cmd-, to open Settings, move between its sections, change a setting, then close the window | Every section and control is reachable with Tab and the arrows, and closing returns focus to the main window | | | | | |
 | K.10 | Sign out from the account menu | The menu and the confirmation are reachable and confirmable by keyboard | | | | | |
 | K.11 | Tab onto a sidebar section header (Channels, Direct messages) | Its + and ⋯ buttons show while it has focus, and Tab reaches both (#901) | | | | | |
-| K.12 | Switch teams with Cmd-1 and Cmd-Alt-Down, then open the server switcher in the sidebar header | Each works with the caret in the composer, and the switcher's menu is usable by keyboard | | | | | |
+| K.12 | Switch teams with Cmd-Alt-1 and Cmd-Alt-Down, then open the server switcher in the sidebar header | Each works with the caret in the composer, and the switcher's menu is usable by keyboard | | | | | |
 | K.13 | Cmd-/ | The shortcuts sheet opens, and Escape closes it with focus back where it was | | | | | |
 
 ## 3. IME (#170)

@@ -31,7 +31,7 @@ help-messaging =
     What you type is kept as a draft when you leave the channel; Drafts lists them all. The clock beside Send schedules a message for later.
 
 help-formatting =
-    Matty uses Markdown, as Mattermost does. Turn on the formatting row with { $bar } for buttons that write it for you.
+    Matty uses Markdown, as Mattermost does. The formatting bar under the message box writes it for you; Aa beside Send, or { $bar }, hides or shows it.
 
     | You type | You get |
     | --- | --- |
@@ -127,7 +127,7 @@ help-matty =
     - **Hide someone's messages**: on a profile card. **Muted words**: Settings › Notifications. Either way the posts fold to a line and don't notify.
     - **Copy code**: in a message's menu, for every code block in it at once.
     - **Mark as read up to here**: in a message's menu, in a channel or a thread.
-    - **Next unread**: at the end of a channel, a link to the next channel with something new.
+    - **Next unread**: at the end of a channel, a link to the next channel with something new. Settings › Messages can hide it.
 
     ## Channels
 
@@ -159,6 +159,7 @@ help-matty =
     - **Quiet hours**: Settings › Notifications. Notifications wait on a schedule, with days off.
     - **Recent notifications**: in the command palette, with Mark read and Clear.
     - **Unanswered mentions**: Settings › Notifications. A reminder about mentions you haven't answered.
+    - **Mattermost's own sounds**: Settings › Notifications, on Linux and macOS. Bing and the others sound just as in the Mattermost apps.
     - **Pause notifications**: for one server, in its menu in Settings › Servers.
 
     ## People

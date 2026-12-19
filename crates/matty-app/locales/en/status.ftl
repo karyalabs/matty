@@ -41,6 +41,8 @@ dnd-custom-title = Do not disturb until
 dnd-custom-hint = Notifications stay quiet until then. Your status goes back afterwards.
 dnd-custom-end = Ends
 # When Do not disturb or a status ends; { $time } is a clock time.
+dnd-reply = I'm on Do not disturb and will answer when I'm back.
+dnd-reply-until = I'm on Do not disturb until { $time } my time, and will answer after that.
 until-today = Until { $time }
 until-tomorrow = Until tomorrow { $time }
 # { $day } is a weekday or a date.

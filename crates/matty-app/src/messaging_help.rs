@@ -3,8 +3,8 @@
 //! own keys filled in.
 
 use gpui_kit::{
-    Context, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, div,
+    Context, InteractiveElement as _, IntoElement, ParentElement as _, Render, ScrollHandle,
+    SharedString, Styled as _, Window, div,
 };
 
 use crate::actions::{format_keys, shortcut_for};
@@ -14,6 +14,7 @@ use crate::ui::{
     button::{Button, ButtonVariant},
     dialog::{DialogHandle, dialog_description, dialog_title},
     markdown::markdown,
+    scroll_area::ScrollArea,
     theme::UiTheme,
     toggle_group::{ToggleGroup, ToggleGroupItem},
 };
@@ -104,6 +105,8 @@ impl Page {
 pub struct MessagingHelpView {
     handle: DialogHandle,
     page: Page,
+    /// The page's scroll position, back at the top for each page.
+    scroll: ScrollHandle,
 }
 
 impl Default for MessagingHelpView {
@@ -117,6 +120,7 @@ impl MessagingHelpView {
         Self {
             handle: DialogHandle::new(false),
             page: Page::default(),
+            scroll: ScrollHandle::new(),
         }
     }
 
@@ -126,6 +130,7 @@ impl MessagingHelpView {
 
     pub fn open(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
         self.page = page;
+        self.scroll = ScrollHandle::new();
         self.handle.open(window, cx);
         cx.notify();
     }
@@ -160,6 +165,7 @@ impl Render for MessagingHelpView {
             };
             view.update(cx, |this, cx| {
                 this.page = page;
+                this.scroll = ScrollHandle::new();
                 cx.notify();
             })
             .ok();
@@ -180,17 +186,24 @@ impl Render for MessagingHelpView {
                     ),
             )
             .child(pages)
+            // A ScrollArea, as Settings' pages: a bare scrolling div draws
+            // no scrollbar, so a long page gave no sign there was more.
             .child(
                 div()
-                    .id("messaging-help.body")
+                    .debug_selector(|| "messaging-help.body".into())
                     .h(theme.space(110.))
-                    .overflow_y_scroll()
-                    .type_style(style::UI, &theme)
-                    .child(markdown(
-                        SharedString::from(format!("messaging-help.{}", self.page.key())),
-                        self.page.text(),
-                        cx,
-                    )),
+                    .child(
+                        ScrollArea::new("messaging-help.body")
+                            .track_scroll(&self.scroll)
+                            .aria_label(self.page.label())
+                            .size_full()
+                            .type_style(style::UI, &theme)
+                            .child(markdown(
+                                SharedString::from(format!("messaging-help.{}", self.page.key())),
+                                self.page.text(),
+                                cx,
+                            )),
+                    ),
             )
             .child(
                 div().flex().justify_end().child(
@@ -208,6 +221,54 @@ impl Render for MessagingHelpView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The pages are taller than the dialog. Scrolling one shows its
+    /// scrollbar, as in every other scrolling pane, and dragging the thumb
+    /// scrolls the page on.
+    #[gpui_kit::test]
+    fn a_long_page_shows_a_scrollbar_that_drags(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::{Modifiers, MouseButton, point, px};
+        cx.update(crate::test_support::init);
+        let (view, cx) = cx.add_window_view(|_, _| {
+            let mut help = MessagingHelpView::new();
+            help.page = Page::Formatting;
+            help
+        });
+        let draw = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+        };
+        draw(cx);
+        let scrolled = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.update(|_, cx| -view.read(cx).scroll.offset().y)
+        };
+        let page = cx.debug_bounds("messaging-help.body").expect("the page");
+        assert_eq!(scrolled(cx), px(0.));
+
+        cx.simulate_mouse_move(page.center(), None, Modifiers::none());
+        cx.simulate_event(gpui_kit::ScrollEvent {
+            position: page.center(),
+            delta: gpui_kit::ScrollDelta::Pixels(point(px(0.), px(-8.))),
+            ..Default::default()
+        });
+        draw(cx);
+        let wheeled = scrolled(cx);
+        assert!(wheeled > px(0.), "the wheel scrolls the page");
+
+        // The thumb, near the top of the page's right edge.
+        let thumb = point(page.right() - px(4.), page.top() + px(16.));
+        cx.simulate_mouse_move(thumb, None, Modifiers::none());
+        draw(cx);
+        cx.simulate_mouse_down(thumb, MouseButton::Left, Modifiers::none());
+        let below = point(thumb.x, thumb.y + px(120.));
+        cx.simulate_mouse_move(below, Some(MouseButton::Left), Modifiers::none());
+        cx.simulate_mouse_up(below, MouseButton::Left, Modifiers::none());
+        draw(cx);
+        assert!(
+            scrolled(cx) > wheeled + px(40.),
+            "dragging the thumb scrolled the page on"
+        );
+    }
 
     #[test]
     fn every_page_has_text_and_keys_filled_in() {

@@ -3,9 +3,10 @@
 //! sync stores (this device, another one, the server's list) comes back
 //! into the book and the composer showing it.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
-use gpui_kit::{Context, SharedString, Window};
+use gpui_kit::{App, Context, SharedString, Window};
 
 use super::MainWindow;
 use crate::ui::toast::Notice;
@@ -14,6 +15,24 @@ use crate::ui::toast::Notice;
 const UNDO_DRAFTS: std::time::Duration = std::time::Duration::from_secs(8);
 use crate::composer_draft::{DraftBook, DraftKey, DraftSave, Kept};
 use crate::drafts::{Draft, DraftsModel};
+
+/// The book drops empty drafts, so even an entry with only files is newer work.
+fn restore_deleted_draft(key: DraftKey, kept: Kept, cx: &mut App) -> Option<DraftSave> {
+    if DraftBook::get(cx, &key).is_some() {
+        return None;
+    }
+    let save = DraftSave {
+        key: key.clone(),
+        text: kept.text.clone(),
+        files: kept
+            .uploads
+            .iter()
+            .map(|upload| upload.id.clone())
+            .collect(),
+    };
+    DraftBook::put(key, kept, cx);
+    Some(save)
+}
 
 impl MainWindow {
     /// A composer's draft changed: sync stores it and the sidebar follows.
@@ -30,7 +49,9 @@ impl MainWindow {
     }
 
     /// Sync's copy of a draft changed: the book takes it unless it already
-    /// holds the same, and a composer showing it follows.
+    /// holds the same, and a composer showing it follows. A draft another
+    /// device deleted, as when the user sent the message there, goes
+    /// quietly, as in Mattermost.
     pub(super) fn draft_stored(
         &mut self,
         key: DraftKey,
@@ -94,6 +115,43 @@ impl MainWindow {
         self.refresh_drafts(cx);
     }
 
+    /// Sync's copy of a draft changed on its own: on another device, or in
+    /// the server's list. A delete from elsewhere never empties a composer
+    /// showing the draft (#1913): sending any message from another device
+    /// deletes the channel's draft, and what the user is writing here would
+    /// go with no way back. The text stays, in the book too, and goes to
+    /// sync again with the next edit; clearing it is the user's to do.
+    pub(super) fn draft_arrived(
+        &mut self,
+        key: DraftKey,
+        draft: Option<Arc<matty_api::models::Draft>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if draft.is_none() && self.composer_shows(&key, cx) {
+            return;
+        }
+        self.draft_stored(key, draft, window, cx);
+    }
+
+    /// Whether a composer on screen holds `key`'s draft with something in it.
+    fn composer_shows(&self, key: &DraftKey, cx: &App) -> bool {
+        if key.is_thread() {
+            let detail = self.threads.read(cx).detail().clone();
+            [&self.right_pane, &detail]
+                .into_iter()
+                .any(|pane| pane.read(cx).shows_draft(key, cx))
+        } else {
+            self.channel.read(cx).shows_draft(key, cx)
+                || self
+                    .split
+                    .pane
+                    .as_ref()
+                    .and_then(|pane| pane.read(cx).channel_view())
+                    .is_some_and(|view| view.read(cx).shows_draft(key, cx))
+        }
+    }
+
     /// A draft the Drafts view deleted or sent: gone from the book, sync
     /// and any composer showing it.
     pub(super) fn drop_draft(
@@ -119,24 +177,7 @@ impl MainWindow {
             },
             cx,
         );
-        self.offer_undo_drafts(key, kept, false, window, cx);
-    }
-
-    /// Sync's copy of a draft changed on its own, as when the user sent a
-    /// message from another device and the server dropped the draft there:
-    /// text typed here can come back.
-    pub(super) fn draft_arrived(
-        &mut self,
-        key: DraftKey,
-        draft: Option<Arc<matty_api::models::Draft>>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let lost = draft.is_none().then(|| DraftBook::get(cx, &key)).flatten();
-        self.draft_stored(key.clone(), draft, window, cx);
-        if let Some(kept) = lost {
-            self.offer_undo_drafts(key, kept, true, window, cx);
-        }
+        self.offer_undo_drafts(key, kept, window, cx);
     }
 
     /// "Draft deleted · Undo" (#1570): Mattermost's Delete is final, and
@@ -146,7 +187,6 @@ impl MainWindow {
         &mut self,
         key: DraftKey,
         kept: Kept,
-        elsewhere: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -161,19 +201,15 @@ impl MainWindow {
         self.toasts.update(cx, |toasts, cx| {
             toasts.push(
                 "undo-drafts",
-                Notice::new(if elsewhere && count == 1 {
-                    crate::t!("drafts-deleted-elsewhere")
-                } else {
-                    crate::t!("drafts-deleted", count = count)
-                })
-                // Its own copy: a hovered toast outlives the batch's
-                // timer.
-                .action(crate::t!("drafts-deleted-undo"), move |window, cx| {
-                    let deleted = deleted.clone();
-                    view.update(cx, |this, cx| this.undo_drafts(deleted, window, cx))
-                        .ok();
-                })
-                .timeout(UNDO_DRAFTS),
+                Notice::new(crate::t!("drafts-deleted", count = count))
+                    // Its own copy: a hovered toast outlives the batch's
+                    // timer.
+                    .action(crate::t!("drafts-deleted-undo"), move |window, cx| {
+                        let deleted = deleted.clone();
+                        view.update(cx, |this, cx| this.undo_drafts(deleted, window, cx))
+                            .ok();
+                    })
+                    .timeout(UNDO_DRAFTS),
                 cx,
             );
         });
@@ -184,8 +220,7 @@ impl MainWindow {
         }));
     }
 
-    /// Undo on "Draft deleted": each draft comes back, unless the user has
-    /// typed a new one in its place since.
+    /// Undo on "Draft deleted" restores each draft that hasn't been replaced.
     fn undo_drafts(
         &mut self,
         deleted: Vec<(DraftKey, Kept)>,
@@ -195,20 +230,10 @@ impl MainWindow {
         self._deleted_drafts_task = None;
         self.deleted_drafts.clear();
         for (key, kept) in deleted {
-            if DraftBook::get(cx, &key).is_some_and(|now| !now.text.trim().is_empty()) {
+            let Some(save) = restore_deleted_draft(key, kept, cx) else {
                 continue;
-            }
-            let save = DraftSave {
-                key: key.clone(),
-                text: kept.text.clone(),
-                files: kept
-                    .uploads
-                    .iter()
-                    .map(|upload| upload.id.clone())
-                    .collect(),
             };
-            DraftBook::put(key.clone(), kept, cx);
-            if key.is_thread() {
+            if save.key.is_thread() {
                 let detail = self.threads.read(cx).detail().clone();
                 for pane in [self.right_pane.clone(), detail] {
                     pane.update(cx, |pane, cx| pane.refresh_draft(window, cx));
@@ -319,13 +344,14 @@ impl MainWindow {
         });
     }
 
-    /// The Drafts view's Send: the draft goes as a post, then away.
-    pub(super) fn send_draft(
+    /// Check every attachment before consuming any upload jobs. Only a normal
+    /// send can carry local files in the outbox until the connection returns.
+    fn draft_files(
         &mut self,
         draft: &Draft,
-        window: &mut Window,
+        scheduling: bool,
         cx: &mut Context<Self>,
-    ) {
+    ) -> Option<(DraftKey, Vec<SharedString>)> {
         let key = match &draft.thread_root {
             Some(root) => DraftKey::thread(draft.channel_id.clone(), root.clone()),
             None => DraftKey::channel(draft.channel_id.clone()),
@@ -338,6 +364,42 @@ impl MainWindow {
                     .collect()
             })
             .unwrap_or_default();
+        let matches = if key.is_thread() {
+            let detail = self.threads.read(cx).detail();
+            self.right_pane.read(cx).draft_files_match(&key, &files)
+                && detail.read(cx).draft_files_match(&key, &files)
+        } else {
+            self.channel.read(cx).draft_files_match(&key, &files)
+        };
+        if !matches
+            || self
+                .live
+                .as_ref()
+                .is_some_and(|live| !live.can_take_files(&files, scheduling))
+        {
+            self.toasts.update(cx, |toasts, cx| {
+                toasts.push(
+                    "draft-files",
+                    Notice::new(crate::t!("chan-draft-files-pending"))
+                        .timeout(std::time::Duration::from_secs(6)),
+                    cx,
+                );
+            });
+            return None;
+        }
+        Some((key, files))
+    }
+
+    /// The Drafts view's Send: the draft goes as a post, then away.
+    pub(super) fn send_draft(
+        &mut self,
+        draft: &Draft,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((key, files)) = self.draft_files(draft, false, cx) else {
+            return;
+        };
         if let Some(live) = self.live.as_mut() {
             let (file_ids, local_files) = live.take_files(&files);
             live.send(matty_sync::Command::SendPost {
@@ -364,18 +426,12 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let key = match &draft.thread_root {
-            Some(root) => DraftKey::thread(draft.channel_id.clone(), root.clone()),
-            None => DraftKey::channel(draft.channel_id.clone()),
+        if self.scheduling_unavailable("schedule message", cx) {
+            return;
+        }
+        let Some((key, files)) = self.draft_files(draft, true, cx) else {
+            return;
         };
-        let files: Vec<SharedString> = DraftBook::get(cx, &key)
-            .map(|kept| {
-                kept.uploads
-                    .iter()
-                    .map(|upload| upload.id.clone())
-                    .collect()
-            })
-            .unwrap_or_default();
         self.schedule_message(
             draft.channel_id.to_string(),
             key.root_id.to_string(),
@@ -388,8 +444,9 @@ impl MainWindow {
 
     /// The composer's "Set draft aside" (#1886): its text waits in Drafts.
     pub(super) fn set_draft_aside(&mut self, text: &SharedString, cx: &mut Context<Self>) {
-        let (Some(channel), Some(account)) =
-            (self.selected_channel.clone(), self.nudge_account(cx))
+        // The text is the composer's on screen, whose channel a held switch
+        // can leave behind the selected one.
+        let (Some(channel), Some(account)) = (self.shown_channel(cx), self.nudge_account(cx))
         else {
             return;
         };
@@ -452,6 +509,22 @@ impl MainWindow {
         let Some(at) = draft.aside else {
             return;
         };
+        // An aside stores only text. Refuse the swap before touching either
+        // draft if the current one would lose an attachment.
+        let key = DraftKey::channel(draft.channel_id.clone());
+        if !self.channel.read(cx).draft_files_match(&key, &[])
+            || DraftBook::get(cx, &key).is_some_and(|kept| !kept.uploads.is_empty())
+        {
+            self.toasts.update(cx, |toasts, cx| {
+                toasts.push(
+                    "restore-aside",
+                    Notice::new(crate::t!("chan-restore-aside-files"))
+                        .timeout(std::time::Duration::from_secs(6)),
+                    cx,
+                );
+            });
+            return;
+        }
         let mut taken = None;
         crate::settings::SettingsStore::global(cx).update(cx, |store, cx| {
             store.update(cx, |settings| {
@@ -463,7 +536,6 @@ impl MainWindow {
             return;
         };
         self.open_channel(draft.channel_id.clone(), window, cx);
-        let key = DraftKey::channel(draft.channel_id.clone());
         if let Some(current) = DraftBook::get(cx, &key)
             && !current.text.trim().is_empty()
         {
@@ -512,11 +584,48 @@ impl MainWindow {
         self.refresh_drafts(cx);
     }
 
+    /// The drafts in a composer on screen in this frame's layout: the
+    /// channel in each pane drawn (both side by side, only the focused one
+    /// when the split folds), the thread in the right pane, and the one
+    /// Threads shows. `split` says the panes fit side by side.
+    pub(super) fn shown_drafts(&self, split: bool, cx: &App) -> HashSet<DraftKey> {
+        let mut shown = HashSet::new();
+        // An expanded right pane, Threads, Drafts or sign-in takes the
+        // channels' place.
+        let channels = !self.right_pane_expanded()
+            && !self.threads_open
+            && !self.drafts_open
+            && self.login.is_none();
+        if channels {
+            let second = self.shown_split();
+            let folded = second.is_some() && !split;
+            if !folded || !self.second_focused() {
+                shown.extend(self.channel.read(cx).draft_key());
+            }
+            if let Some(pane) = second
+                && (!folded || self.second_focused())
+            {
+                shown.extend(pane.read(cx).draft_key(cx));
+            }
+        }
+        if self.right_pane_open && !self.threads_open && !self.drafts_open {
+            shown.extend(self.right_pane.read(cx).draft_key());
+        }
+        if self.threads_open {
+            shown.extend(self.threads.read(cx).detail().read(cx).draft_key());
+        }
+        shown
+    }
+
     /// The sidebar's pencils and Drafts count, and the Drafts view's list,
-    /// from the book.
+    /// from the book. A draft whose composer is on screen is listed but
+    /// neither marked nor counted until the user moves away, so typing
+    /// does not flag the channel being typed in.
     pub(super) fn refresh_drafts(&mut self, cx: &mut Context<Self>) {
         let all = DraftBook::all(cx);
-        let drafted = DraftBook::channels(cx);
+        let mut drafted = DraftBook::channels(cx);
+        drafted.retain(|id| !self.shown_drafts.contains(&DraftKey::channel(id.clone())));
+        let mut away = 0;
         let sidebar = self.sidebar.read(cx).model();
         let clock = crate::settings::ClockFormat::current(cx);
         let zone = crate::clock::zone();
@@ -538,6 +647,9 @@ impl MainWindow {
                 let (minutes, day, _) = crate::transcript::when(kept.update_at, &zone, today);
                 let stale =
                     kept.uploads.is_empty() && crate::drafts::is_stale(kept.update_at, now_ms);
+                if !self.shown_drafts.contains(&key) {
+                    away += 1;
+                }
                 let thread_root = key.is_thread().then_some(key.root_id);
                 Some(Draft {
                     channel_id: key.channel_id,
@@ -553,6 +665,7 @@ impl MainWindow {
                 })
             })
             .collect::<Vec<_>>();
+        let booked = drafts.len();
         let mut drafts = drafts;
         // Then the ones set aside on this computer (#1886), newest first.
         if let Some(live) = &self.live
@@ -589,7 +702,7 @@ impl MainWindow {
         }
         // As in Mattermost, Drafts counts the team's own, which the list
         // shows: its channels and the direct messages every team has.
-        self.set_draft_marks(drafted, drafts.len(), cx);
+        self.set_draft_marks(drafted, away + drafts.len() - booked, cx);
         let model = DraftsModel { drafts };
         self.drafts.update(cx, |view, cx| {
             if view.model() != &model {
@@ -612,6 +725,121 @@ impl MainWindow {
                 model.drafts = count;
                 sidebar.set_model(model, cx);
             }
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// #1913 and the review of #2002: text written here and saved, then a
+    /// delete from another device (as sending any message there makes):
+    /// the composer keeps the text, the draft stays listed, and the next
+    /// edit saves it again. A delete in the Drafts view still clears it.
+    #[gpui_kit::test]
+    fn a_delete_from_another_device_keeps_the_text_being_written(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use crate::composer_draft::SAVE_PAUSE;
+        use gpui_kit::Focusable as _;
+        cx.update(crate::test_support::init);
+        let (main, cx) = cx.add_window_view(MainWindow::new);
+        cx.run_until_parked();
+        // The fixture's channel goes straight into the view, past sign-in:
+        // preview mode is process-wide and would change what other tests in
+        // this binary see.
+        let channel = cx.update(|_, cx| main.read(cx).channel.clone());
+        cx.update(|window, cx| {
+            main.update(cx, |main, cx| {
+                main.login = None;
+                main.selected_channel = Some("general".into());
+                cx.notify();
+            });
+            channel.update(cx, |view, cx| {
+                view.set_model(crate::preview::channel("general"), window, cx)
+            });
+            window.draw(cx).clear(cx);
+        });
+        let key = DraftKey::channel("general");
+        let composer = cx.update(|_, cx| channel.read(cx).composer_for_tests().clone());
+        cx.update(|window, cx| {
+            composer.update(cx, |composer, cx| composer.set_value("", window, cx));
+            let input = composer.read(cx).input().clone();
+            input.read(cx).focus_handle(cx).focus(window, cx);
+        });
+        let text = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.update(|_, cx| composer.read(cx).value(cx).to_string())
+        };
+        let listed = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.update(|_, cx| DraftBook::get(cx, &key).map(|kept| kept.text.to_string()))
+        };
+
+        // Written here and saved.
+        cx.simulate_input("A longer answer");
+        cx.executor().advance_clock(SAVE_PAUSE);
+        cx.run_until_parked();
+        assert_eq!(listed(cx).as_deref(), Some("A longer answer"));
+
+        // Another device sends in the channel; the server drops the draft.
+        cx.update(|window, cx| {
+            main.update(cx, |main, cx| {
+                main.draft_arrived(key.clone(), None, window, cx)
+            })
+        });
+        cx.run_until_parked();
+        assert_eq!(text(cx), "A longer answer");
+        assert_eq!(listed(cx).as_deref(), Some("A longer answer"));
+
+        // Writing on saves it again.
+        cx.simulate_input(" goes on");
+        cx.executor().advance_clock(SAVE_PAUSE);
+        cx.run_until_parked();
+        assert_eq!(listed(cx).as_deref(), Some("A longer answer goes on"));
+
+        // A delete in the Drafts view is the user's own: the box empties.
+        let shown = Draft {
+            channel_id: key.channel_id.clone(),
+            channel_name: SharedString::default(),
+            direct: false,
+            thread_root: None,
+            body: "A longer answer goes on".into(),
+            updated: SharedString::default(),
+            stale: false,
+            aside: None,
+        };
+        cx.update(|window, cx| main.update(cx, |main, cx| main.drop_draft(&shown, window, cx)));
+        cx.run_until_parked();
+        assert_eq!(text(cx), "");
+        assert_eq!(listed(cx), None);
+    }
+
+    #[gpui_kit::test]
+    fn undo_preserves_a_newer_file_only_draft(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| {
+            let key = DraftKey::channel("town-square");
+            let deleted = Kept {
+                text: "old message".into(),
+                ..Kept::default()
+            };
+            let file = crate::preview::bookmark_file();
+            DraftBook::put(
+                key.clone(),
+                Kept {
+                    uploads: vec![file.clone()],
+                    ..Kept::default()
+                },
+                cx,
+            );
+
+            assert!(restore_deleted_draft(key.clone(), deleted.clone(), cx).is_none());
+            let current = DraftBook::get(cx, &key).unwrap();
+            assert!(current.text.is_empty());
+            assert_eq!(current.uploads[0].id, file.id);
+
+            let other = DraftKey::thread("town-square", "root");
+            let save = restore_deleted_draft(other, deleted, cx).unwrap();
+            assert_eq!(save.text.as_ref(), "old message");
         });
     }
 }

@@ -45,38 +45,58 @@ pub fn word_diff(old: &str, new: &str) -> Option<Vec<(Change, String)>> {
     if old.len() > DIFF_MAX_TOKENS || new.len() > DIFF_MAX_TOKENS {
         return None;
     }
-    // Longest common subsequence lengths of every pair of suffixes.
-    let width = new.len() + 1;
-    let mut common = vec![0u32; (old.len() + 1) * width];
-    for i in (0..old.len()).rev() {
-        for j in (0..new.len()).rev() {
-            common[i * width + j] = if old[i] == new[j] {
-                common[(i + 1) * width + j + 1] + 1
-            } else {
-                common[(i + 1) * width + j].max(common[i * width + j + 1])
-            };
-        }
-    }
+    let prefix = old.iter().zip(&new).take_while(|(a, b)| a == b).count();
+    let old_rem = &old[prefix..];
+    let new_rem = &new[prefix..];
+    let suffix = old_rem
+        .iter()
+        .rev()
+        .zip(new_rem.iter().rev())
+        .take_while(|(a, b)| a == b)
+        .count();
+    let old_mid = &old_rem[..old_rem.len() - suffix];
+    let new_mid = &new_rem[..new_rem.len() - suffix];
+
     let mut pieces: Vec<(Change, String)> = Vec::new();
     let mut push = |change: Change, token: &str| match pieces.last_mut() {
         Some((last, text)) if *last == change => text.push_str(token),
         _ => pieces.push((change, token.to_string())),
     };
-    let (mut i, mut j) = (0, 0);
-    while i < old.len() || j < new.len() {
-        if i < old.len() && j < new.len() && old[i] == new[j] {
-            push(Change::Same, old[i]);
-            i += 1;
-            j += 1;
-        } else if j == new.len()
-            || (i < old.len() && common[(i + 1) * width + j] >= common[i * width + j + 1])
-        {
-            push(Change::Removed, old[i]);
-            i += 1;
-        } else {
-            push(Change::Added, new[j]);
-            j += 1;
+    for token in &old[..prefix] {
+        push(Change::Same, token);
+    }
+    if !old_mid.is_empty() || !new_mid.is_empty() {
+        // Longest common subsequence lengths of every pair of suffixes in the differing middle.
+        let width = new_mid.len() + 1;
+        let mut common = vec![0u32; (old_mid.len() + 1) * width];
+        for i in (0..old_mid.len()).rev() {
+            for j in (0..new_mid.len()).rev() {
+                common[i * width + j] = if old_mid[i] == new_mid[j] {
+                    common[(i + 1) * width + j + 1] + 1
+                } else {
+                    common[(i + 1) * width + j].max(common[i * width + j + 1])
+                };
+            }
         }
+        let (mut i, mut j) = (0, 0);
+        while i < old_mid.len() || j < new_mid.len() {
+            if i < old_mid.len() && j < new_mid.len() && old_mid[i] == new_mid[j] {
+                push(Change::Same, old_mid[i]);
+                i += 1;
+                j += 1;
+            } else if j == new_mid.len()
+                || (i < old_mid.len() && common[(i + 1) * width + j] >= common[i * width + j + 1])
+            {
+                push(Change::Removed, old_mid[i]);
+                i += 1;
+            } else {
+                push(Change::Added, new_mid[j]);
+                j += 1;
+            }
+        }
+    }
+    for token in &old[old.len() - suffix..] {
+        push(Change::Same, token);
     }
     Some(pieces)
 }
@@ -126,5 +146,17 @@ mod tests {
     fn long_texts_are_not_compared() {
         let long = "word ".repeat(DIFF_MAX_TOKENS);
         assert!(word_diff(&long, "short").is_none());
+    }
+
+    #[test]
+    fn single_word_edit_in_long_text_strips_common_affixes() {
+        let head = "alpha ".repeat(500);
+        let tail = "omega ".repeat(499);
+        let old = format!("{head}before {tail}");
+        let new = format!("{head}after {tail}");
+        assert_eq!(tokens(&old).len(), 2000);
+        let pieces = word_diff(&old, &new).expect("within DIFF_MAX_TOKENS");
+        let rendered = show(&pieces);
+        assert_eq!(rendered, format!("{head}[-before-]{{+after+}} {tail}"));
     }
 }

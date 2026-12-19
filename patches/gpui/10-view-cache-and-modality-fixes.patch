@@ -1,0 +1,996 @@
+diff --git a/crates/gpui/src/elements/div.rs b/crates/gpui/src/elements/div.rs
+index 200f0f1b69a221ba73f6f329189d31e73de1395a..87fb0a9dcef23c5addb3f52f545565ad293efc18 100644
+--- a/crates/gpui/src/elements/div.rs
++++ b/crates/gpui/src/elements/div.rs
+@@ -2637,6 +2637,21 @@ impl Interactivity {
+ 
+                 let style = self.compute_style_internal(hitbox, element_state.as_mut(), window, cx);
+ 
++                if let Some(hover_state) = element_state
++                    .as_ref()
++                    .and_then(|state| state.hover_state.as_ref())
++                {
++                    let mut hover_state = hover_state.borrow_mut();
++                    if self.hover_style.is_some() {
++                        hover_state.element = self.hovered.unwrap_or(false);
++                    }
++                    if let Some(group_hover) = self.group_hover_style.as_ref()
++                        && let Some(group_hitbox_id) = GroupHitboxes::get(&group_hover.group, cx)
++                    {
++                        hover_state.group = group_hitbox_id.is_hovered(window);
++                    }
++                }
++
+                 #[cfg(any(test, all(debug_assertions, feature = "test-support")))]
+                 if let Some(debug_selector) = &self.debug_selector {
+                     window
+@@ -2958,28 +2973,20 @@ impl Interactivity {
+         }
+ 
+         if self.hover_style.is_some()
+-            || self.base_style.mouse_cursor.is_some()
+-            || cx.active_drag.is_some() && !self.drag_over_styles.is_empty()
++            && let Some(hover_state) = element_state
++                .as_ref()
++                .and_then(|state| state.hover_state.as_ref())
++                .cloned()
+         {
+             let hitbox = hitbox.clone();
+-            let hover_state = self.hover_style.as_ref().and_then(|_| {
+-                element_state
+-                    .as_ref()
+-                    .and_then(|state| state.hover_state.as_ref())
+-                    .cloned()
+-            });
+             let current_view = window.current_view();
+ 
+             window.on_mouse_event(move |_: &MouseMoveEvent, phase, window, cx| {
+                 let hovered = hitbox.is_hovered(window);
+-                let was_hovered = hover_state
+-                    .as_ref()
+-                    .is_some_and(|state| state.borrow().element);
++                let was_hovered = hover_state.borrow().element;
+                 if phase == DispatchPhase::Capture && hovered != was_hovered {
+-                    if let Some(hover_state) = &hover_state {
+-                        hover_state.borrow_mut().element = hovered;
+-                        cx.notify(current_view);
+-                    }
++                    hover_state.borrow_mut().element = hovered;
++                    cx.notify(current_view);
+                 }
+             });
+         }
+diff --git a/crates/gpui/src/text_system/line_layout.rs b/crates/gpui/src/text_system/line_layout.rs
+index b5fdaf0b34d09127a6a01f641c4772213d9e6cc4..8040ca8d8783864ddb0997f8b0bcbb5f5ecf4c98 100644
+--- a/crates/gpui/src/text_system/line_layout.rs
++++ b/crates/gpui/src/text_system/line_layout.rs
+@@ -727,6 +727,19 @@ pub(crate) struct LineLayoutIndex {
+     wrapped_lines_index: usize,
+ }
+ 
++impl LineLayoutIndex {
++    pub(crate) fn font_generation(&self) -> usize {
++        self.font_generation
++    }
++
++    pub(crate) fn rebase(&mut self, old_start: &Self, new_start: &Self) {
++        self.font_generation = new_start.font_generation;
++        self.lines_index = new_start.lines_index + (self.lines_index - old_start.lines_index);
++        self.wrapped_lines_index = new_start.wrapped_lines_index
++            + (self.wrapped_lines_index - old_start.wrapped_lines_index);
++    }
++}
++
+ impl LineLayoutCache {
+     pub fn new(
+         platform_text_system: Arc<dyn PlatformTextSystem>,
+diff --git a/crates/gpui/src/view.rs b/crates/gpui/src/view.rs
+index 8c2cc42123ede9409ad7ee381bd0c88f005b0a3a..c98e42205e71b2491e5b8911be99232de91268aa 100644
+--- a/crates/gpui/src/view.rs
++++ b/crates/gpui/src/view.rs
+@@ -311,16 +311,18 @@ impl<V: View> ViewElement<V> {
+     }
+ }
+ 
+-struct ViewElementState {
++pub(crate) struct ViewElementState {
+     /// The frame that `prepaint_range` indexes into.
+-    frame: u64,
+-    prepaint_range: Range<PrepaintStateIndex>,
++    pub(crate) frame: u64,
++    /// Set when `prepaint_range` was shifted by an ancestor reuse in this frame's `Frame::finish`.
++    pub(crate) prepaint_shifted_frame: u64,
++    pub(crate) prepaint_range: Range<PrepaintStateIndex>,
+     /// When this frame's prepaint was reused from the rendered frame, the range
+     /// it was reused from. A view can be prepainted more than once in a frame
+     /// (see [`Window::transact`]); a later pass reuses the same range again,
+     /// because `prepaint_range` then indexes into the frame being built.
+-    reused_from: Option<Range<PrepaintStateIndex>>,
+-    paint_range: Range<PaintIndex>,
++    pub(crate) reused_from: Option<Range<PrepaintStateIndex>>,
++    pub(crate) paint_range: Range<PaintIndex>,
+     cache_key: ViewElementCacheKey,
+     /// The entities the view accessed while it was last drawn, in any phase,
+     /// restored when its prepaint is reused so the window stays subscribed.
+@@ -518,6 +520,7 @@ fn request_layout_view(
+                 (layout_id, None)
+             }
+             _ => {
++                window.clear_view_modality_dependencies(entity_id);
+                 let mut element = render(window, cx);
+                 let layout_id = element.request_layout(window, cx);
+                 (layout_id, Some(element))
+@@ -583,6 +586,10 @@ fn prepaint_view(
+                     element_state.frame = window.frame_number;
+                     element_state.prepaint_range = prepaint_start..prepaint_end;
+                     element_state.reused_from = Some(rendered_range);
++                    window
++                        .next_frame
++                        .prepainted_cached_views
++                        .push(global_id.unwrap().clone());
+ 
+                     return (None, element_state);
+                 }
+@@ -590,6 +597,7 @@ fn prepaint_view(
+                 let refreshing = window.refreshing;
+                 window.refreshing |= !cx.nested_view_caching;
+                 let prepaint_start = window.prepaint_index();
++                window.clear_view_modality_dependencies(entity_id);
+                 let (element, accessed_entities) = cx.detect_accessed_entities(|cx| {
+                     let mut element = render(window, cx);
+                     element.layout_as_root(Size::<AvailableSpace>::from(bounds.size), window, cx);
+@@ -599,12 +607,17 @@ fn prepaint_view(
+ 
+                 let prepaint_end = window.prepaint_index();
+                 window.refreshing = refreshing;
++                window
++                    .next_frame
++                    .prepainted_cached_views
++                    .push(global_id.unwrap().clone());
+ 
+                 (
+                     Some(element),
+                     ViewElementState {
+                         accessed_entities,
+                         frame: window.frame_number,
++                        prepaint_shifted_frame: 0,
+                         prepaint_range: prepaint_start..prepaint_end,
+                         reused_from: None,
+                         paint_range: PaintIndex::default()..PaintIndex::default(),
+@@ -676,6 +689,10 @@ fn paint_view(
+ 
+                     let paint_end = window.paint_index();
+                     element_state.paint_range = paint_start..paint_end;
++                    window
++                        .next_frame
++                        .painted_cached_views
++                        .push(global_id.unwrap().clone());
+ 
+                     ((), element_state)
+                 },
+diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
+index 4084069dcffb8dad18a585564c147d7d5829f4f2..3c743d8e07abae6c6d8732423fbb892d63f286c7 100644
+--- a/crates/gpui/src/window.rs
++++ b/crates/gpui/src/window.rs
+@@ -1059,6 +1059,18 @@ pub(crate) struct DeferredDraw {
+     accessed_entities: FxHashSet<EntityId>,
+ }
+ 
++pub(crate) struct ReusedPrepaint {
++    cached_views: Range<usize>,
++    old_start: PrepaintStateIndex,
++    new_start: PrepaintStateIndex,
++}
++
++pub(crate) struct ReusedPaint {
++    cached_views: Range<usize>,
++    old_start: PaintIndex,
++    new_start: PaintIndex,
++}
++
+ pub(crate) struct Frame {
+     pub(crate) focus: Option<FocusId>,
+     pub(crate) window_active: bool,
+@@ -1074,6 +1086,10 @@ pub(crate) struct Frame {
+     pub(crate) tooltip_requests: Vec<Option<TooltipRequest>>,
+     pub(crate) cursor_styles: Vec<CursorStyleRequest>,
+     pub(crate) painted_images: Vec<RenderImageParams>,
++    pub(crate) prepainted_cached_views: Vec<GlobalElementId>,
++    reused_prepaints: Vec<ReusedPrepaint>,
++    pub(crate) painted_cached_views: Vec<GlobalElementId>,
++    reused_paints: Vec<ReusedPaint>,
+     #[cfg(any(test, feature = "test-support"))]
+     pub(crate) debug_bounds: FxHashMap<String, Bounds<Pixels>>,
+     #[cfg(any(test, feature = "test-support"))]
+@@ -1093,6 +1109,47 @@ pub(crate) struct PrepaintStateIndex {
+     dispatch_tree_index: usize,
+     accessed_element_states_index: usize,
+     line_layout_index: LineLayoutIndex,
++    prepainted_cached_views_index: usize,
++    reused_prepaints_index: usize,
++}
++
++impl PrepaintStateIndex {
++    fn rebase(&mut self, old_start: &Self, new_start: &Self) {
++        let Self {
++            hitboxes_index,
++            tooltips_index,
++            deferred_draws_index,
++            dispatch_tree_index,
++            accessed_element_states_index,
++            line_layout_index,
++            prepainted_cached_views_index,
++            reused_prepaints_index,
++        } = self;
++        *hitboxes_index = new_start.hitboxes_index + (*hitboxes_index - old_start.hitboxes_index);
++        *tooltips_index = new_start.tooltips_index + (*tooltips_index - old_start.tooltips_index);
++        *deferred_draws_index =
++            new_start.deferred_draws_index + (*deferred_draws_index - old_start.deferred_draws_index);
++        *dispatch_tree_index =
++            new_start.dispatch_tree_index + (*dispatch_tree_index - old_start.dispatch_tree_index);
++        *accessed_element_states_index = new_start.accessed_element_states_index
++            + (*accessed_element_states_index - old_start.accessed_element_states_index);
++        line_layout_index.rebase(&old_start.line_layout_index, &new_start.line_layout_index);
++        *prepainted_cached_views_index = new_start.prepainted_cached_views_index
++            + (*prepainted_cached_views_index - old_start.prepainted_cached_views_index);
++        *reused_prepaints_index = new_start.reused_prepaints_index
++            + (*reused_prepaints_index - old_start.reused_prepaints_index);
++    }
++
++    fn can_rebase_from(&self, old_start: &Self) -> bool {
++        self.line_layout_index.font_generation() == old_start.line_layout_index.font_generation()
++            && self.hitboxes_index >= old_start.hitboxes_index
++            && self.tooltips_index >= old_start.tooltips_index
++            && self.deferred_draws_index >= old_start.deferred_draws_index
++            && self.dispatch_tree_index >= old_start.dispatch_tree_index
++            && self.accessed_element_states_index >= old_start.accessed_element_states_index
++            && self.prepainted_cached_views_index >= old_start.prepainted_cached_views_index
++            && self.reused_prepaints_index >= old_start.reused_prepaints_index
++    }
+ }
+ 
+ #[derive(Clone, Default)]
+@@ -1107,6 +1164,73 @@ pub(crate) struct PaintIndex {
+     tab_handle_index: usize,
+     line_layout_index: LineLayoutIndex,
+     painted_images_index: usize,
++    painted_cached_views_index: usize,
++    reused_paints_index: usize,
++}
++
++impl PaintIndex {
++    fn rebase(&mut self, old_start: &Self, new_start: &Self) {
++        let Self {
++            scene_index,
++            #[cfg(any(test, feature = "test-support"))]
++            debug_bounds_index,
++            mouse_listeners_index,
++            input_handlers_index,
++            cursor_styles_index,
++            accessed_element_states_index,
++            tab_handle_index,
++            line_layout_index,
++            painted_images_index,
++            painted_cached_views_index,
++            reused_paints_index,
++        } = self;
++        *scene_index = new_start.scene_index + (*scene_index - old_start.scene_index);
++        #[cfg(any(test, feature = "test-support"))]
++        {
++            *debug_bounds_index =
++                new_start.debug_bounds_index + (*debug_bounds_index - old_start.debug_bounds_index);
++        }
++        *mouse_listeners_index = new_start.mouse_listeners_index
++            + (*mouse_listeners_index - old_start.mouse_listeners_index);
++        *input_handlers_index =
++            new_start.input_handlers_index + (*input_handlers_index - old_start.input_handlers_index);
++        *cursor_styles_index =
++            new_start.cursor_styles_index + (*cursor_styles_index - old_start.cursor_styles_index);
++        *accessed_element_states_index = new_start.accessed_element_states_index
++            + (*accessed_element_states_index - old_start.accessed_element_states_index);
++        *tab_handle_index =
++            new_start.tab_handle_index + (*tab_handle_index - old_start.tab_handle_index);
++        line_layout_index.rebase(&old_start.line_layout_index, &new_start.line_layout_index);
++        *painted_images_index =
++            new_start.painted_images_index + (*painted_images_index - old_start.painted_images_index);
++        *painted_cached_views_index = new_start.painted_cached_views_index
++            + (*painted_cached_views_index - old_start.painted_cached_views_index);
++        *reused_paints_index =
++            new_start.reused_paints_index + (*reused_paints_index - old_start.reused_paints_index);
++    }
++
++    fn can_rebase_from(&self, old_start: &Self) -> bool {
++        self.line_layout_index.font_generation() == old_start.line_layout_index.font_generation()
++            && self.scene_index >= old_start.scene_index
++            && {
++                #[cfg(any(test, feature = "test-support"))]
++                {
++                    self.debug_bounds_index >= old_start.debug_bounds_index
++                }
++                #[cfg(not(any(test, feature = "test-support")))]
++                {
++                    true
++                }
++            }
++            && self.mouse_listeners_index >= old_start.mouse_listeners_index
++            && self.input_handlers_index >= old_start.input_handlers_index
++            && self.cursor_styles_index >= old_start.cursor_styles_index
++            && self.accessed_element_states_index >= old_start.accessed_element_states_index
++            && self.tab_handle_index >= old_start.tab_handle_index
++            && self.painted_images_index >= old_start.painted_images_index
++            && self.painted_cached_views_index >= old_start.painted_cached_views_index
++            && self.reused_paints_index >= old_start.reused_paints_index
++    }
+ }
+ 
+ impl Frame {
+@@ -1132,6 +1256,10 @@ impl Frame {
+             tooltip_requests: Vec::new(),
+             cursor_styles: Vec::new(),
+             painted_images: Vec::new(),
++            prepainted_cached_views: Vec::new(),
++            reused_prepaints: Vec::new(),
++            painted_cached_views: Vec::new(),
++            reused_paints: Vec::new(),
+ 
+             #[cfg(any(test, feature = "test-support"))]
+             debug_bounds: FxHashMap::default(),
+@@ -1157,6 +1285,10 @@ impl Frame {
+         self.tooltip_requests.clear();
+         self.cursor_styles.clear();
+         self.painted_images.clear();
++        self.prepainted_cached_views.clear();
++        self.reused_prepaints.clear();
++        self.painted_cached_views.clear();
++        self.reused_paints.clear();
+         self.hitboxes.clear();
+         self.window_control_hitboxes.clear();
+         self.deferred_draws.clear();
+@@ -1221,7 +1353,7 @@ impl Frame {
+             .unwrap_or_default()
+     }
+ 
+-    pub(crate) fn finish(&mut self, prev_frame: &mut Self) {
++    pub(crate) fn finish(&mut self, prev_frame: &mut Self, frame_number: u64) {
+         for element_state_key in &self.accessed_element_states {
+             if let Some((element_state_key, element_state)) =
+                 prev_frame.element_states.remove_entry(element_state_key)
+@@ -1230,6 +1362,73 @@ impl Frame {
+             }
+         }
+ 
++        let view_state_type = TypeId::of::<crate::view::ViewElementState>();
++        for reused in &self.reused_prepaints {
++            for global_id in &self.prepainted_cached_views[reused.cached_views.clone()] {
++                let Some(entry) = self
++                    .element_states
++                    .get_mut(&(global_id.clone(), view_state_type))
++                else {
++                    continue;
++                };
++                let Some(state) = entry
++                    .inner
++                    .downcast_mut::<Option<crate::view::ViewElementState>>()
++                    .and_then(Option::as_mut)
++                else {
++                    continue;
++                };
++                if state.frame + 1 == frame_number
++                    && state.prepaint_shifted_frame != frame_number
++                    && state.prepaint_range.start.can_rebase_from(&reused.old_start)
++                    && state.prepaint_range.end.can_rebase_from(&reused.old_start)
++                {
++                    state
++                        .prepaint_range
++                        .start
++                        .rebase(&reused.old_start, &reused.new_start);
++                    state
++                        .prepaint_range
++                        .end
++                        .rebase(&reused.old_start, &reused.new_start);
++                    state.reused_from = None;
++                    state.prepaint_shifted_frame = frame_number;
++                }
++            }
++        }
++
++        for reused in &self.reused_paints {
++            for global_id in &self.painted_cached_views[reused.cached_views.clone()] {
++                let Some(entry) = self
++                    .element_states
++                    .get_mut(&(global_id.clone(), view_state_type))
++                else {
++                    continue;
++                };
++                let Some(state) = entry
++                    .inner
++                    .downcast_mut::<Option<crate::view::ViewElementState>>()
++                    .and_then(Option::as_mut)
++                else {
++                    continue;
++                };
++                if state.prepaint_shifted_frame == frame_number
++                    && state.paint_range.start.can_rebase_from(&reused.old_start)
++                    && state.paint_range.end.can_rebase_from(&reused.old_start)
++                {
++                    state
++                        .paint_range
++                        .start
++                        .rebase(&reused.old_start, &reused.new_start);
++                    state
++                        .paint_range
++                        .end
++                        .rebase(&reused.old_start, &reused.new_start);
++                    state.frame = frame_number;
++                }
++            }
++        }
++
+         self.scene.finish();
+     }
+ }
+@@ -3101,6 +3300,16 @@ impl Window {
+         }
+     }
+ 
++    pub(crate) fn clear_view_modality_dependencies(&mut self, view_id: EntityId) {
++        self.focus_dependent_views.borrow_mut().remove(&view_id);
++        self.keyboard_modality_dependent_views
++            .borrow_mut()
++            .remove(&view_id);
++        self.touch_modality_dependent_views
++            .borrow_mut()
++            .remove(&view_id);
++    }
++
+     /// Schedules a frame that redraws the views that read the window's focus
+     /// (or either the previous or next focus handle), and dispatches focus events.
+     fn focus_changed(&mut self, previous_focus: Option<FocusId>, next_focus: Option<FocusId>) {
+@@ -4396,7 +4605,8 @@ impl Window {
+ 
+         self.layout_engine.as_mut().unwrap().clear();
+         self.text_system().finish_frame();
+-        self.next_frame.finish(&mut self.rendered_frame);
++        self.next_frame
++            .finish(&mut self.rendered_frame, self.frame_number);
+ 
+         self.invalidator.set_phase(DrawPhase::Focus);
+         let previous_focus_path = self.rendered_frame.focus_path();
+@@ -4567,6 +4777,12 @@ impl Window {
+         self.invalidator.set_phase(DrawPhase::Prepaint);
+         self.tooltip_bounds.take();
+ 
++        if self.refreshing {
++            self.focus_dependent_views.borrow_mut().clear();
++            self.keyboard_modality_dependent_views.borrow_mut().clear();
++            self.touch_modality_dependent_views.borrow_mut().clear();
++        }
++
+         self.a11y.sync_active_flag();
+         if self.a11y.is_active() {
+             self.a11y.begin_frame();
+@@ -4904,10 +5120,13 @@ impl Window {
+             dispatch_tree_index: self.next_frame.dispatch_tree.len(),
+             accessed_element_states_index: self.next_frame.accessed_element_states.len(),
+             line_layout_index: self.text_system.layout_index(),
++            prepainted_cached_views_index: self.next_frame.prepainted_cached_views.len(),
++            reused_prepaints_index: self.next_frame.reused_prepaints.len(),
+         }
+     }
+ 
+     pub(crate) fn reuse_prepaint(&mut self, range: Range<PrepaintStateIndex>) {
++        let new_start = self.prepaint_index();
+         self.next_frame.hitboxes.extend(
+             self.rendered_frame.hitboxes[range.start.hitboxes_index..range.end.hitboxes_index]
+                 .iter()
+@@ -4926,7 +5145,7 @@ impl Window {
+                 .map(|(id, type_id)| (id.clone(), *type_id)),
+         );
+         self.text_system
+-            .reuse_layouts(range.start.line_layout_index..range.end.line_layout_index);
++            .reuse_layouts(range.start.line_layout_index.clone()..range.end.line_layout_index.clone());
+ 
+         let reused_subtree = self.next_frame.dispatch_tree.reuse_subtree(
+             range.start.dispatch_tree_index..range.end.dispatch_tree_index,
+@@ -4957,6 +5176,26 @@ impl Window {
+                     accessed_entities: deferred_draw.accessed_entities.clone(),
+                 }),
+         );
++
++        let cached_views_start = self.next_frame.prepainted_cached_views.len();
++        self.next_frame.prepainted_cached_views.extend(
++            self.rendered_frame.prepainted_cached_views
++                [range.start.prepainted_cached_views_index..range.end.prepainted_cached_views_index]
++                .iter()
++                .cloned(),
++        );
++        let cached_views_end = self.next_frame.prepainted_cached_views.len();
++        let current_font_gen = new_start.line_layout_index.font_generation();
++        if cached_views_start < cached_views_end
++            && range.start.line_layout_index.font_generation() == current_font_gen
++            && range.end.line_layout_index.font_generation() == current_font_gen
++        {
++            self.next_frame.reused_prepaints.push(ReusedPrepaint {
++                cached_views: cached_views_start..cached_views_end,
++                old_start: range.start,
++                new_start,
++            });
++        }
+     }
+ 
+     pub(crate) fn paint_index(&self) -> PaintIndex {
+@@ -4971,10 +5210,13 @@ impl Window {
+             tab_handle_index: self.next_frame.tab_stops.paint_index(),
+             line_layout_index: self.text_system.layout_index(),
+             painted_images_index: self.next_frame.painted_images.len(),
++            painted_cached_views_index: self.next_frame.painted_cached_views.len(),
++            reused_paints_index: self.next_frame.reused_paints.len(),
+         }
+     }
+ 
+     pub(crate) fn reuse_paint(&mut self, range: Range<PaintIndex>) {
++        let new_start = self.paint_index();
+         // Cached elements still exist in the frame even when their paint methods don't run.
+         #[cfg(any(test, feature = "test-support"))]
+         for (selector, bounds) in &self.rendered_frame.debug_bounds_records
+@@ -5013,7 +5255,7 @@ impl Window {
+         );
+ 
+         self.text_system
+-            .reuse_layouts(range.start.line_layout_index..range.end.line_layout_index);
++            .reuse_layouts(range.start.line_layout_index.clone()..range.end.line_layout_index.clone());
+         self.next_frame.scene.replay(
+             range.start.scene_index..range.end.scene_index,
+             &self.rendered_frame.scene,
+@@ -5022,6 +5264,26 @@ impl Window {
+             &self.rendered_frame.painted_images
+                 [range.start.painted_images_index..range.end.painted_images_index],
+         );
++
++        let cached_views_start = self.next_frame.painted_cached_views.len();
++        self.next_frame.painted_cached_views.extend(
++            self.rendered_frame.painted_cached_views
++                [range.start.painted_cached_views_index..range.end.painted_cached_views_index]
++                .iter()
++                .cloned(),
++        );
++        let cached_views_end = self.next_frame.painted_cached_views.len();
++        let current_font_gen = new_start.line_layout_index.font_generation();
++        if cached_views_start < cached_views_end
++            && range.start.line_layout_index.font_generation() == current_font_gen
++            && range.end.line_layout_index.font_generation() == current_font_gen
++        {
++            self.next_frame.reused_paints.push(ReusedPaint {
++                cached_views: cached_views_start..cached_views_end,
++                old_start: range.start,
++                new_start,
++            });
++        }
+     }
+ 
+     /// Push a text style onto the stack, and call a function with that style active.
+@@ -5171,6 +5433,12 @@ impl Window {
+                 .accessed_element_states
+                 .truncate(index.accessed_element_states_index);
+             self.text_system.truncate_layouts(index.line_layout_index);
++            self.next_frame
++                .prepainted_cached_views
++                .truncate(index.prepainted_cached_views_index);
++            self.next_frame
++                .reused_prepaints
++                .truncate(index.reused_prepaints_index);
+         }
+         result
+     }
+@@ -12555,28 +12823,390 @@ mod tests {
+     }
+ 
+     #[gpui::test]
+-    fn nested_view_caching_redraws_a_view_whose_ancestor_was_reused(cx: &mut TestAppContext) {
++    fn nested_view_caching_keeps_a_view_whose_ancestor_was_reused(cx: &mut TestAppContext) {
+         let (root, cx) = redraw_scope_window(cx);
+         let (sidebar, pane) =
+             root.read_with(cx, |root, _| (root.sidebar.clone(), root.pane.clone()));
+         cx.update(|_, cx| cx.set_nested_view_caching(true));
+         let (_, _, inner) = redraw_scope_renders(&root, cx);
+ 
+-        // A frame that reuses the pane whole moves the inner view's output,
+-        // so the next redraw of the pane has to draw the inner view again.
++        // A frame that reuses the pane whole rebases the inner view's ranges in
++        // `Frame::finish`, so the next redraw of the pane can still reuse it.
+         sidebar.update(cx, |_, cx| cx.notify());
+         let (_, _, inner_after_sidebar) = redraw_scope_renders(&root, cx);
+         assert_eq!(inner_after_sidebar, inner);
+ 
+         pane.update(cx, |_, cx| cx.notify());
+         let (_, _, inner_after_pane) = redraw_scope_renders(&root, cx);
+-        assert_eq!(inner_after_pane, inner + 1);
++        assert_eq!(inner_after_pane, inner);
+ 
+         pane.update(cx, |_, cx| cx.notify());
+         let (_, _, inner_after_second_pane) = redraw_scope_renders(&root, cx);
+         assert_eq!(inner_after_second_pane, inner_after_pane);
+     }
+ 
++    #[gpui::test]
++    fn nested_view_caching_three_levels_survives_shifted_ancestor_reuse(cx: &mut TestAppContext) {
++        struct Inner {
++            renders: usize,
++        }
++        impl Render for Inner {
++            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
++                self.renders += 1;
++                div().id("inner").size(px(20.)).bg(crate::red())
++            }
++        }
++        struct Pane {
++            renders: usize,
++            inner: crate::Entity<Inner>,
++        }
++        impl Render for Pane {
++            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
++                self.renders += 1;
++                div().id("pane").size(px(60.)).child(
++                    self.inner
++                        .clone()
++                        .cached(StyleRefinement::default().size(px(20.))),
++                )
++            }
++        }
++        struct Outer {
++            renders: usize,
++            pane: crate::Entity<Pane>,
++        }
++        impl Render for Outer {
++            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
++                self.renders += 1;
++                div().id("outer").size(px(80.)).child(
++                    self.pane
++                        .clone()
++                        .cached(StyleRefinement::default().size(px(60.))),
++                )
++            }
++        }
++        struct Sidebar {
++            extra: usize,
++        }
++        impl Render for Sidebar {
++            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
++                let mut el = div().id("sidebar").size(px(40.));
++                for i in 0..self.extra {
++                    el = el.child(div().id(i).size(px(1.)).bg(crate::blue()));
++                }
++                el
++            }
++        }
++        struct Root {
++            sidebar: crate::Entity<Sidebar>,
++            outer: crate::Entity<Outer>,
++        }
++        impl Render for Root {
++            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
++                div()
++                    .flex()
++                    .size(px(200.))
++                    .child(
++                        self.sidebar
++                            .clone()
++                            .cached(StyleRefinement::default().size(px(40.))),
++                    )
++                    .child(
++                        self.outer
++                            .clone()
++                            .cached(StyleRefinement::default().size(px(80.))),
++                    )
++            }
++        }
++
++        let (root, cx) = cx.add_window_view(|_, cx| {
++            let inner = cx.new(|_| Inner { renders: 0 });
++            let pane = cx.new(|_| Pane { renders: 0, inner });
++            let outer = cx.new(|_| Outer { renders: 0, pane });
++            let sidebar = cx.new(|_| Sidebar { extra: 0 });
++            Root { sidebar, outer }
++        });
++        let (sidebar, outer, pane, inner) = root.read_with(cx, |root, cx| {
++            let outer = root.outer.clone();
++            let pane = outer.read(cx).pane.clone();
++            let inner = pane.read(cx).inner.clone();
++            (root.sidebar.clone(), outer, pane, inner)
++        });
++        cx.update(|_, cx| cx.set_nested_view_caching(true));
++        let draw = |cx: &mut crate::VisualTestContext| {
++            cx.update(|window, cx| window.draw(cx).clear(cx));
++            (
++                outer.read_with(cx, |v, _| v.renders),
++                pane.read_with(cx, |v, _| v.renders),
++                inner.read_with(cx, |v, _| v.renders),
++            )
++        };
++        let (o0, p0, i0) = draw(cx);
++
++        // Shift all frame indices ahead of Outer by inserting extra sidebar nodes.
++        sidebar.update(cx, |s, cx| {
++            s.extra = 3;
++            cx.notify();
++        });
++        assert_eq!(draw(cx), (o0, p0, i0));
++
++        // Redrawing Pane must reuse Inner after the shift.
++        pane.update(cx, |_, cx| cx.notify());
++        assert_eq!(draw(cx), (o0, p0 + 1, i0));
++
++        // Shift again, then redraw Outer — Pane and Inner must both be reused.
++        sidebar.update(cx, |s, cx| {
++            s.extra = 7;
++            cx.notify();
++        });
++        assert_eq!(draw(cx), (o0, p0 + 1, i0));
++
++        outer.update(cx, |_, cx| cx.notify());
++        assert_eq!(draw(cx), (o0 + 1, p0 + 1, i0));
++    }
++
++    #[gpui::test]
++    fn nested_view_caching_inside_deferred_draw_survives_shifted_reuse(cx: &mut TestAppContext) {
++        struct DeferredInner {
++            renders: usize,
++        }
++        impl Render for DeferredInner {
++            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
++                self.renders += 1;
++                div().id("deferred-inner").size(px(20.)).bg(crate::green())
++            }
++        }
++        struct Outer {
++            renders: usize,
++            inner: crate::Entity<DeferredInner>,
++        }
++        impl Render for Outer {
++            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
++                self.renders += 1;
++                div().id("outer").size(px(80.)).child(crate::deferred(
++                    self.inner
++                        .clone()
++                        .cached(StyleRefinement::default().size(px(20.))),
++                ))
++            }
++        }
++        struct Sidebar {
++            extra: usize,
++        }
++        impl Render for Sidebar {
++            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
++                let mut el = div().id("sidebar").size(px(40.));
++                for i in 0..self.extra {
++                    el = el.child(div().id(i).size(px(1.)).bg(crate::blue()));
++                }
++                el
++            }
++        }
++        struct Root {
++            sidebar: crate::Entity<Sidebar>,
++            outer: crate::Entity<Outer>,
++        }
++        impl Render for Root {
++            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
++                div()
++                    .flex()
++                    .size(px(200.))
++                    .child(
++                        self.sidebar
++                            .clone()
++                            .cached(StyleRefinement::default().size(px(40.))),
++                    )
++                    .child(
++                        self.outer
++                            .clone()
++                            .cached(StyleRefinement::default().size(px(80.))),
++                    )
++            }
++        }
++
++        let (root, cx) = cx.add_window_view(|_, cx| {
++            let inner = cx.new(|_| DeferredInner { renders: 0 });
++            let outer = cx.new(|_| Outer { renders: 0, inner });
++            let sidebar = cx.new(|_| Sidebar { extra: 0 });
++            Root { sidebar, outer }
++        });
++        let (sidebar, outer, inner) = root.read_with(cx, |root, cx| {
++            let outer = root.outer.clone();
++            let inner = outer.read(cx).inner.clone();
++            (root.sidebar.clone(), outer, inner)
++        });
++        cx.update(|_, cx| cx.set_nested_view_caching(true));
++        let draw = |cx: &mut crate::VisualTestContext| {
++            cx.update(|window, cx| window.draw(cx).clear(cx));
++            (
++                outer.read_with(cx, |v, _| v.renders),
++                inner.read_with(cx, |v, _| v.renders),
++            )
++        };
++        let (o0, i0) = draw(cx);
++
++        sidebar.update(cx, |s, cx| {
++            s.extra = 4;
++            cx.notify();
++        });
++        assert_eq!(draw(cx), (o0, i0));
++
++        outer.update(cx, |_, cx| cx.notify());
++        assert_eq!(draw(cx), (o0 + 1, i0));
++    }
++
++    #[gpui::test]
++    fn nested_view_caching_survives_transact_retry(cx: &mut TestAppContext) {
++        struct Inner {
++            renders: usize,
++        }
++        impl Render for Inner {
++            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
++                self.renders += 1;
++                div().id("inner").size(px(20.)).bg(crate::red())
++            }
++        }
++        struct Pane {
++            renders: usize,
++            inner: crate::Entity<Inner>,
++        }
++        impl Render for Pane {
++            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
++                self.renders += 1;
++                div().id("pane").size(px(60.)).child(
++                    self.inner
++                        .clone()
++                        .cached(StyleRefinement::default().size(px(20.))),
++                )
++            }
++        }
++        struct RetryWrapper {
++            pane: crate::Entity<Pane>,
++            retry_once: Rc<Cell<bool>>,
++        }
++        impl IntoElement for RetryWrapper {
++            type Element = Self;
++            fn into_element(self) -> Self::Element {
++                self
++            }
++        }
++        impl Element for RetryWrapper {
++            type RequestLayoutState = ();
++            type PrepaintState = Option<AnyElement>;
++            fn id(&self) -> Option<ElementId> {
++                None
++            }
++            fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
++                None
++            }
++            fn request_layout(
++                &mut self,
++                _: Option<&GlobalElementId>,
++                _: Option<&crate::InspectorElementId>,
++                window: &mut Window,
++                cx: &mut App,
++            ) -> (LayoutId, ()) {
++                (window.request_layout(Style::default(), None, cx), ())
++            }
++            fn prepaint(
++                &mut self,
++                _: Option<&GlobalElementId>,
++                _: Option<&crate::InspectorElementId>,
++                bounds: Bounds<Pixels>,
++                _: &mut (),
++                window: &mut Window,
++                cx: &mut App,
++            ) -> Option<AnyElement> {
++                let mut retried = false;
++                let el = window.transact(|window| {
++                    let mut child = self
++                        .pane
++                        .clone()
++                        .cached(StyleRefinement::default().size(px(60.)))
++                        .into_any_element();
++                    child.layout_as_root(bounds.size.into(), window, cx);
++                    child.prepaint_at(bounds.origin, window, cx);
++                    if self.retry_once.get() && !retried {
++                        retried = true;
++                        return Err(());
++                    }
++                    Ok(child)
++                });
++                let child = match el {
++                    Ok(child) => child,
++                    Err(()) => {
++                        let mut child = self
++                            .pane
++                            .clone()
++                            .cached(StyleRefinement::default().size(px(60.)))
++                            .into_any_element();
++                        child.layout_as_root(bounds.size.into(), window, cx);
++                        child.prepaint_at(bounds.origin, window, cx);
++                        child
++                    }
++                };
++                Some(child)
++            }
++            fn paint(
++                &mut self,
++                _: Option<&GlobalElementId>,
++                _: Option<&crate::InspectorElementId>,
++                _: Bounds<Pixels>,
++                _: &mut (),
++                child: &mut Option<AnyElement>,
++                window: &mut Window,
++                cx: &mut App,
++            ) {
++                if let Some(child) = child.as_mut() {
++                    child.paint(window, cx);
++                }
++            }
++        }
++        struct Root {
++            pane: crate::Entity<Pane>,
++            retry_once: Rc<Cell<bool>>,
++        }
++        impl Render for Root {
++            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
++                div().size(px(120.)).child(RetryWrapper {
++                    pane: self.pane.clone(),
++                    retry_once: self.retry_once.clone(),
++                })
++            }
++        }
++
++        let retry_once = Rc::new(Cell::new(false));
++        let (root, cx) = cx.add_window_view({
++            let retry_once = retry_once.clone();
++            move |_, cx| {
++                let inner = cx.new(|_| Inner { renders: 0 });
++                let pane = cx.new(|_| Pane { renders: 0, inner });
++                Root { pane, retry_once }
++            }
++        });
++        let (pane, inner) = root.read_with(cx, |root, cx| {
++            let pane = root.pane.clone();
++            let inner = pane.read(cx).inner.clone();
++            (pane, inner)
++        });
++        cx.update(|_, cx| cx.set_nested_view_caching(true));
++        let draw = |cx: &mut crate::VisualTestContext| {
++            cx.update(|window, cx| window.draw(cx).clear(cx));
++            (
++                pane.read_with(cx, |v, _| v.renders),
++                inner.read_with(cx, |v, _| v.renders),
++            )
++        };
++        let (p0, i0) = draw(cx);
++
++        retry_once.set(true);
++        root.update(cx, |_, cx| cx.notify());
++        assert_eq!(draw(cx), (p0, i0));
++
++        retry_once.set(false);
++        pane.update(cx, |_, cx| cx.notify());
++        assert_eq!(draw(cx), (p0 + 1, i0));
++    }
++
+     #[gpui::test]
+     fn unhovered_hover_style_does_not_redraw_on_keyboard_modality_switch(cx: &mut TestAppContext) {
+         struct HoverOnly {
+@@ -12629,7 +13259,15 @@ mod tests {
+         cx.simulate_mouse_move(point(px(80.), px(80.)), None, crate::Modifiers::default());
+         let hovered = settle(cx);
+         cx.simulate_keystrokes("a");
+-        assert!(settle(cx) > hovered);
++        let after_key = settle(cx);
++        assert!(after_key > hovered);
++
++        // Moving away and re-rendering prunes the stale modality dependency so
++        // a later Mouse -> Keyboard switch no longer redraws the view.
++        cx.simulate_mouse_move(point(px(150.), px(150.)), None, crate::Modifiers::default());
++        let unhovered = settle(cx);
++        cx.simulate_keystrokes("b");
++        assert_eq!(settle(cx), unhovered);
+     }
+ 
+     #[gpui::test]

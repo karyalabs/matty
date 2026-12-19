@@ -1,18 +1,20 @@
-//! The formatting toolbar (#219): strikethrough, link, quote, lists and
-//! headings in a row above the composer, shown with the toolbar's
-//! "Formatting" toggle and kept as a setting. Every button runs the same
+//! The formatting bar's Markdown (#219): bold, italic, strikethrough,
+//! headings, links, code, quotes, lists, tables and dates, as the
+//! composer's buttons and shortcuts write them. Every button runs the same
 //! code as its shortcut, so a second press takes the format off again.
 //! Preview (Cmd/Ctrl+Alt+P) shows the message as it will post.
 
 use std::ops::Range;
+use std::rc::Rc;
 
 use gpui_icons::{LucideIcon, lucide};
 use gpui_kit::{
     App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
     ParentElement as _, RenderOnce, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Window, div, prelude::FluentBuilder as _,
+    Window, div,
 };
 
+use super::composer_box::Tool;
 use super::unwrap_selection;
 use crate::settings::SettingsStore;
 use crate::style::{self, metrics, scaled};
@@ -628,6 +630,97 @@ fn numbered_mark(line: &str) -> Option<usize> {
     (digits > 0 && (rest.starts_with(". ") || rest.starts_with(") "))).then_some(digits + 2)
 }
 
+/// The numbered list around `caret` counted up again (#2024): each level,
+/// by indentation, from its first item's number, so a list that starts at
+/// 3 still does. Returns the list's span in `value`, its new text, and the
+/// caret, or `None` when the caret's line isn't a numbered item, inside
+/// code, or when the numbers are already in step.
+pub(crate) fn renumber_list(value: &str, caret: usize) -> Option<(Range<usize>, String, usize)> {
+    if in_code(value, caret) {
+        return None;
+    }
+    let mut start = 0;
+    let lines: Vec<(usize, &str)> = value
+        .split('\n')
+        .map(|line| {
+            let row = (start, line);
+            start += line.len() + 1;
+            row
+        })
+        .collect();
+    let here = lines.iter().rposition(|(start, _)| *start <= caret)?;
+    numbered_mark(lines[here].1.trim_start())?;
+    // Items, nested items and indented continuation lines, up to a blank line.
+    let in_list = |line: &str| {
+        let item = line.trim_start();
+        !item.is_empty()
+            && (numbered_mark(item).is_some()
+                || line.starts_with([' ', '\t'])
+                || ["- ", "* ", "+ "].iter().any(|mark| item.starts_with(mark)))
+    };
+    let first = lines[..here]
+        .iter()
+        .rposition(|(_, line)| !in_list(line))
+        .map_or(0, |index| index + 1);
+    let last = lines[here..]
+        .iter()
+        .position(|(_, line)| !in_list(line))
+        .map_or(lines.len(), |index| here + index)
+        - 1;
+    let span = lines[first].0..lines[last].0 + lines[last].1.len();
+    // (indent, next number) for each open level, outermost first.
+    let mut levels: Vec<(usize, u64)> = Vec::new();
+    let mut text = String::new();
+    let mut new_caret = caret;
+    for (index, (line_start, line)) in lines[first..=last].iter().enumerate() {
+        if index > 0 {
+            text.push('\n');
+        }
+        let item = line.trim_start();
+        let indent = line.len() - item.len();
+        let is_item = numbered_mark(item).is_some()
+            || ["- ", "* ", "+ "].iter().any(|mark| item.starts_with(mark));
+        if is_item {
+            while levels.last().is_some_and(|(open, _)| *open > indent) {
+                levels.pop();
+            }
+        }
+        let Some(mark) = numbered_mark(item) else {
+            // A bullet at a numbered level ends that numbered list there.
+            if is_item && levels.last().is_some_and(|(open, _)| *open == indent) {
+                levels.pop();
+            }
+            text.push_str(line);
+            continue;
+        };
+        let digits = mark - 2;
+        let number = match levels.last_mut() {
+            Some((open, next)) if *open == indent => {
+                let number = *next;
+                *next += 1;
+                number
+            }
+            _ => {
+                let number = item[..digits].parse::<u64>().ok()?;
+                levels.push((indent, number + 1));
+                number
+            }
+        };
+        let renumbered = format!("{}{number}{}", &line[..indent], &item[digits..]);
+        if caret > line_start + indent {
+            let shift = renumbered.len() as isize - line.len() as isize;
+            if caret > line_start + line.len() || caret >= line_start + indent + digits {
+                new_caret = new_caret.saturating_add_signed(shift);
+            }
+        }
+        text.push_str(&renumbered);
+    }
+    if text == value[span.clone()] {
+        return None;
+    }
+    Some((span, text, new_caret))
+}
+
 /// `line` without a bullet, number or checkbox it starts with.
 fn strip_list_mark(line: &str) -> &str {
     let line = [
@@ -678,14 +771,10 @@ fn in_code(value: &str, at: usize) -> bool {
     let Some(before) = value.get(..at) else {
         return false;
     };
-    let fences = before
-        .lines()
-        .filter(|line| line.trim_start().starts_with("```"))
-        .count();
-    if fences % 2 == 1 {
+    let (lines, line) = before.rsplit_once('\n').unwrap_or(("", before));
+    if matty_markdown::Fences::open_at_end(lines) {
         return true;
     }
-    let line = before.rsplit('\n').next().unwrap_or("");
     line.matches('`').count() % 2 == 1
 }
 
@@ -776,33 +865,36 @@ pub(crate) fn format_lines(
 }
 
 /// After a newline typed at `cursor` in `value` under a code fence that
-/// opens a block (```` ``` ```` or ```` ```rust ````) with no fence after
-/// it, the closing fence to put below the cursor, as code editors close a
-/// bracket.
-pub(crate) fn close_fence(value: &str, cursor: usize) -> Option<&'static str> {
+/// opens a block (```` ``` ````, ```` ```rust ```` or a longer fence, for
+/// code that holds fences) that nothing after it closes, the closing fence
+/// to put below the cursor, as code editors close a bracket.
+pub(crate) fn close_fence(value: &str, cursor: usize) -> Option<String> {
     let before = value.get(..cursor)?.strip_suffix('\n')?;
     let line_start = before.rfind('\n').map_or(0, |at| at + 1);
     let line = before[line_start..].trim_end();
-    let language = line.strip_prefix("```")?;
-    if !language
-        .chars()
-        .all(|c| c.is_alphanumeric() || matches!(c, '+' | '-' | '#' | '.' | '_'))
+    let run = line.len() - line.trim_start_matches('`').len();
+    if run < 3
+        || !line[run..]
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '+' | '-' | '#' | '.' | '_'))
     {
         return None;
     }
-    let fence = |text: &str| {
-        text.lines()
-            .filter(|line| line.trim_start().starts_with("```"))
-            .count()
-    };
-    // An even count above means this fence opens; any fence below means
-    // the block is already closed. Text after the caret on its line would
-    // be glued to the closing fence, which then opens a block instead.
+    // This fence opens a block when none is open above it, and the block
+    // is already closed when a fence below closes it. Text after the caret
+    // on its line would be glued to the closing fence, which then opens a
+    // block instead.
+    if matty_markdown::Fences::open_at_end(&before[..line_start]) {
+        return None;
+    }
     let rest = &value[cursor..];
-    (fence(&before[..line_start]) % 2 == 0
-        && fence(rest) == 0
-        && (rest.is_empty() || rest.starts_with('\n')))
-    .then_some("\n```")
+    let mut fences = matty_markdown::Fences::new();
+    fences.code_line(line);
+    for below in rest.lines() {
+        fences.code_line(below);
+    }
+    (fences.is_open() && (rest.is_empty() || rest.starts_with('\n')))
+        .then(|| format!("\n{}", "`".repeat(run)))
 }
 
 /// After a newline typed at `cursor` in `value`, the edit that continues
@@ -813,13 +905,7 @@ pub(crate) fn close_fence(value: &str, cursor: usize) -> Option<&'static str> {
 pub(crate) fn continue_list(value: &str, cursor: usize) -> Option<(Range<usize>, String)> {
     let before = value.get(..cursor)?.strip_suffix('\n')?;
     let line_start = before.rfind('\n').map_or(0, |at| at + 1);
-    if before[..line_start]
-        .lines()
-        .filter(|line| line.trim_start().starts_with("```"))
-        .count()
-        % 2
-        == 1
-    {
+    if matty_markdown::Fences::open_at_end(&before[..line_start]) {
         return None;
     }
     let line = &before[line_start..];
@@ -1152,7 +1238,11 @@ pub(crate) fn heading_menu(composer: &Entity<ComposerState>, cx: &mut App) -> En
             })
         }));
     }
-    cx.new(|cx| MenuState::new(items, cx))
+    cx.new(|cx| {
+        MenuState::new(items, cx)
+            .compact()
+            .consume_dismissing_press()
+    })
 }
 
 /// Marks or unmarks the lines the composer's selection touches.
@@ -1373,6 +1463,74 @@ pub(crate) fn grow_table(
     Some((span, text, caret))
 }
 
+/// A table with the caret's row or column taken out (#2022), tidied as
+/// [`tidy_table`] does, with the caret in the cell that took its place.
+/// The header row, the delimiter row and a table's only column stay.
+/// Returns the table's span in `value`, its new text, and the caret.
+/// `None` when there is nothing to take out, outside a table or inside
+/// code.
+pub(crate) fn shrink_table(
+    value: &str,
+    caret: usize,
+    column: bool,
+) -> Option<(Range<usize>, String, usize)> {
+    let (rows, here) = table_around(value, caret)?;
+    let span = rows[0].0..rows[rows.len() - 1].0 + rows[rows.len() - 1].1.len();
+    let has_delimiter = rows.get(1).is_some_and(|(_, line)| is_delimiter(line));
+    let (start, line) = rows[here];
+    let cells = table_cells(line, 0);
+    let index = cells
+        .iter()
+        .position(|cell| start + cell.start <= caret && caret <= start + cell.end)
+        .unwrap_or(cells.len().saturating_sub(1));
+    let mut lines: Vec<String> = rows.iter().map(|(_, line)| line.to_string()).collect();
+    let (caret_row, caret_column) = if column {
+        let columns = rows
+            .iter()
+            .map(|(_, line)| table_cells(line, 0).len())
+            .max()
+            .unwrap_or(0);
+        if columns <= 1 {
+            return None;
+        }
+        for line in &mut lines {
+            // The cell's text and the pipe that closes it.
+            if let Some(cell) = table_cells(line, 0).get(index) {
+                line.replace_range(cell.start..=cell.end, "");
+            }
+        }
+        (here, index.min(columns - 2))
+    } else {
+        if here == 0 || (has_delimiter && here == 1) {
+            return None;
+        }
+        lines.remove(here);
+        let below = here.min(lines.len() - 1);
+        // Under the delimiter with no body row left: back to the header.
+        let row = if has_delimiter && below == 1 {
+            0
+        } else {
+            below
+        };
+        (row, index)
+    };
+    let offset = lines[..caret_row]
+        .iter()
+        .map(|line| line.len() + 1)
+        .sum::<usize>()
+        + table_cells(&lines[caret_row], 0)
+            .get(caret_column)
+            .map_or(0, |cell| cell.start);
+    let edited = format!(
+        "{}{}{}",
+        &value[..span.start],
+        lines.join("\n"),
+        &value[span.end..]
+    );
+    let (_, text, caret) = tidy_table(&edited, span.start + offset)?;
+    Some((span, text, caret))
+}
+
 /// Grows the table around the composer's caret by a row or a column
 /// (#1837); see [`grow_table`].
 fn grow_composer_table(
@@ -1384,6 +1542,24 @@ fn grow_composer_table(
     let value = composer.value(cx);
     let at = composer.selection(cx).end;
     if let Some((range, text, caret)) = grow_table(&value, at, column) {
+        composer.input().update(cx, |input, cx| {
+            input.set_selected_range(range, cx);
+            input.replace(text, window, cx);
+            input.set_selected_range(caret..caret, cx);
+        });
+    }
+}
+
+/// Counts the numbered list around the composer's caret up again (#2024);
+/// see [`renumber_list`].
+fn renumber_composer_list(
+    composer: &mut ComposerState,
+    window: &mut Window,
+    cx: &mut Context<ComposerState>,
+) {
+    let value = composer.value(cx);
+    let at = composer.selection(cx).end;
+    if let Some((range, text, caret)) = renumber_list(&value, at) {
         composer.input().update(cx, |input, cx| {
             input.set_selected_range(range, cx);
             input.replace(text, window, cx);
@@ -1406,6 +1582,41 @@ fn add_table_column(
     cx: &mut Context<ComposerState>,
 ) {
     grow_composer_table(true, composer, window, cx);
+}
+
+/// Takes the caret's row or column out of the table around the composer's
+/// caret (#2022); see [`shrink_table`].
+fn shrink_composer_table(
+    column: bool,
+    composer: &mut ComposerState,
+    window: &mut Window,
+    cx: &mut Context<ComposerState>,
+) {
+    let value = composer.value(cx);
+    let at = composer.selection(cx).end;
+    if let Some((range, text, caret)) = shrink_table(&value, at, column) {
+        composer.input().update(cx, |input, cx| {
+            input.set_selected_range(range, cx);
+            input.replace(text, window, cx);
+            input.set_selected_range(caret..caret, cx);
+        });
+    }
+}
+
+fn remove_table_row(
+    composer: &mut ComposerState,
+    window: &mut Window,
+    cx: &mut Context<ComposerState>,
+) {
+    shrink_composer_table(false, composer, window, cx);
+}
+
+fn remove_table_column(
+    composer: &mut ComposerState,
+    window: &mut Window,
+    cx: &mut Context<ComposerState>,
+) {
+    shrink_composer_table(true, composer, window, cx);
 }
 
 /// Whether table row `line` is the delimiter row (`| --- | :-: |`).
@@ -1711,7 +1922,7 @@ pub(crate) fn continue_list_at_cursor(
         let cursor = selection.start;
         composer.input().update(cx, |input, cx| {
             input.set_selected_range(cursor..cursor, cx);
-            input.replace(fence.to_string(), window, cx);
+            input.replace(fence, window, cx);
             input.set_selected_range(cursor..cursor, cx);
         });
         return;
@@ -1792,7 +2003,7 @@ impl RenderOnce for DateButton {
                 .accessibility_label(label.clone())
                 .child(
                     lucide(LucideIcon::CalendarDays)
-                        .size(scaled(&theme, metrics::ICON))
+                        .size(scaled(&theme, metrics::ICON_SMALL))
                         .text_color(theme.colors.muted_foreground),
                 ),
             false,
@@ -1842,45 +2053,6 @@ impl RenderOnce for DateButton {
     }
 }
 
-/// The same buttons move into the expanded formatting row in a small pane.
-fn basic_formats(composer: &Entity<ComposerState>, theme: &UiTheme) -> impl IntoElement + use<> {
-    let mut row = div().flex().gap(theme.space(1.));
-    for (id, label, action, icon, mark) in [
-        (
-            "composer.bold",
-            t!("chan-bold"),
-            "Bold", // i18n-ignore: keymap action name
-            LucideIcon::LetterB,
-            "**",
-        ),
-        (
-            "composer.italic",
-            t!("chan-italic"),
-            "Italic", // i18n-ignore: keymap action name
-            LucideIcon::Italic,
-            "_",
-        ),
-        (
-            "composer.code",
-            t!("chan-code"),
-            "Inline code", // i18n-ignore: keymap action name
-            LucideIcon::Code,
-            "`",
-        ),
-    ] {
-        row = row.child(format_button(
-            id,
-            label,
-            action,
-            icon,
-            composer,
-            move |state, window, cx| toggle_format(state, mark, mark, window, cx),
-            theme,
-        ));
-    }
-    row
-}
-
 pub(crate) fn tool(
     id: &'static str,
     label: SharedString,
@@ -1893,142 +2065,23 @@ pub(crate) fn tool(
         .aria_label(label)
         .child(
             lucide(glyph)
-                .size(scaled(theme, metrics::ICON))
+                .size(scaled(theme, metrics::ICON_SMALL))
                 .text_color(theme.colors.muted_foreground),
         )
 }
 
-/// Keep the same retained input and send gesture when a pane folds.
-/// Secondary tools open above it so the typing position stays put.
-pub(crate) fn compact_editor(
-    editor: crate::ui::composer::Composer,
-    tools: Option<gpui_kit::Div>,
-    toggle: impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut App) + 'static,
-    emoji: Option<impl IntoElement>,
-    send: impl IntoElement,
-    theme: &UiTheme,
-) -> gpui_kit::Div {
-    let open = tools.is_some();
-    let label = t!("chan-more-actions");
-    let button = tool(
-        "composer.more",
-        label.clone(),
-        if open {
-            LucideIcon::X
-        } else {
-            LucideIcon::Plus
-        },
-        theme,
-    )
-    .size(ButtonSize::Icon)
-    .rounded_full()
-    .on_click(toggle);
-    div()
-        .flex()
-        .flex_col()
-        .gap(theme.space(1.))
-        .children(tools.map(|row| row.flex_none().w_full()))
-        .child(
-            div()
-                .flex()
-                .items_end()
-                .gap(theme.space(1.))
-                .child(style::tipped("composer.more.tip", label, button))
-                .child(div().min_w_0().flex_1().child(editor))
-                .children(emoji.map(|item| div().pb(theme.space(1.)).child(item)))
-                .child(send),
-        )
-}
+/// A format a button applies to the composer.
+type Edit = Rc<dyn Fn(&mut ComposerState, &mut Window, &mut Context<ComposerState>)>;
 
-/// Shared by the channel and reply composers. Keep the shortcut labels
-/// and the active states identical even when the formats move.
-pub(crate) fn toolbar(
-    compact: bool,
-    preview: bool,
-    attach: impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut App) + 'static,
-    cx: &App,
-) -> gpui_kit::Div {
-    let theme = UiTheme::read(cx);
-    let open = SettingsStore::global(cx).read(cx).get().format_bar;
-    let label = if open {
-        t!("chan-hide-formatting")
-    } else {
-        t!("chan-show-formatting")
-    };
-    let variant = |on| {
-        if on {
-            ButtonVariant::Secondary
-        } else {
-            ButtonVariant::Ghost
-        }
-    };
-    div()
-        .flex()
-        .flex_1()
-        .min_w_0()
-        .flex_wrap()
-        .items_center()
-        .gap(theme.space(1.))
-        .when(!crate::priority::Features::read(cx).no_attachments, |row| {
-            row.child(style::tipped(
-                "composer.attach.tip",
-                crate::actions::tooltip_text(&t!("chan-attach"), "Upload files"), // i18n-ignore: keymap action name
-                tool(
-                    "composer.attach",
-                    t!("chan-attach"),
-                    if compact {
-                        LucideIcon::Paperclip
-                    } else {
-                        LucideIcon::Plus
-                    },
-                    theme,
-                )
-                .on_click(attach),
-            ))
-        })
-        .when(!gpui_kit::is_mobile(), |row| {
-            row.child(style::tipped(
-                "composer.formatting.tip",
-                crate::actions::tooltip_text(&label, "Formatting bar"), // i18n-ignore: keymap action name
-                tool("composer.formatting", label, LucideIcon::Type, theme)
-                    .variant(variant(open))
-                    .on_click(|_, _, cx| toggle_format_bar(cx)),
-            ))
-            .child(style::tipped(
-                "composer.preview.tip",
-                crate::actions::tooltip_text(&t!("chan-preview"), "Preview message"),
-                tool(
-                    "composer.preview",
-                    t!("chan-preview"),
-                    LucideIcon::Eye,
-                    theme,
-                )
-                .variant(variant(preview))
-                .on_click(|_, window, cx| {
-                    window.dispatch_action(Box::new(crate::actions::TogglePreview), cx)
-                }),
-            ))
-        })
-}
-
-/// The formatting controls above `composer`, when
-/// the user turned it on: the channel's and the thread's composers share
-/// it (#683).
-pub(crate) fn format_row(
+/// The formatting bar's own controls on `composer`, in Mattermost's order
+/// (bold, italic, strikethrough, heading; link, code, quote; lists), then
+/// what Matty adds. The bar folds the highest ranks into "More formatting"
+/// first, keeping bold and italic longest, as the web app does. The
+/// channel's, the thread's and the edit composers share them (#683).
+pub(crate) fn format_tools(
     composer: &Entity<ComposerState>,
     heading: &Entity<MenuState>,
-    cx: &App,
-) -> Option<impl IntoElement + use<>> {
-    // Never on a phone, where the keyboard needs the room.
-    if !SettingsStore::global(cx).read(cx).get().format_bar || gpui_kit::is_mobile() {
-        return None;
-    }
-    // In a table, Table tidies it instead, and says so.
-    let in_table = {
-        let composer = composer.read(cx);
-        tidy_table(&composer.value(cx), composer.selection(cx).end).is_some()
-    };
-    let theme = UiTheme::read(cx).clone();
+) -> Vec<Tool> {
     let inline = |before: &'static str, after: &'static str| {
         move |composer: &mut ComposerState, window: &mut Window, cx: &mut Context<_>| {
             toggle_format(composer, before, after, window, cx)
@@ -2039,41 +2092,53 @@ pub(crate) fn format_row(
             toggle_lines(composer, format, window, cx)
         }
     };
-    Some(
-        div()
-            .flex()
-            .flex_wrap()
-            .child(basic_formats(composer, &theme))
-            .items_center()
-            .gap(theme.space(0.5))
-            .pb(theme.space(1.))
-            .child(format_button(
-                "composer.format.strike",
-                t!("format-strikethrough"),
-                "Strikethrough", // i18n-ignore: a keymap row label
-                LucideIcon::Strikethrough,
-                composer,
-                inline("~~", "~~"),
-                &theme,
-            ))
-            .child(format_button(
-                "composer.format.link",
-                t!("format-link"),
-                "Link", // i18n-ignore: a keymap row label
-                LucideIcon::Link,
-                composer,
-                inline("[", "](url)"),
-                &theme,
-            ))
-            .child({
-                let button_theme = theme.clone();
+    // In a table, Table tidies it instead, and says so.
+    let in_table = |composer: &Entity<ComposerState>, cx: &App| {
+        let composer = composer.read(cx);
+        tidy_table(&composer.value(cx), composer.selection(cx).end).is_some()
+    };
+    // In a numbered list whose numbers are out of step.
+    let unnumbered = |composer: &Entity<ComposerState>, cx: &App| {
+        let composer = composer.read(cx);
+        renumber_list(&composer.value(cx), composer.selection(cx).end).is_some()
+    };
+    let button = |group: u8,
+                  rank: u8,
+                  id: &'static str,
+                  label: fn() -> SharedString,
+                  binding: &'static str,
+                  glyph: LucideIcon,
+                  run: Edit| {
+        let composer = composer.clone();
+        Tool::new(group, rank, move |_, cx| {
+            let run = run.clone();
+            Some(
+                format_button(
+                    id,
+                    label(),
+                    binding,
+                    glyph,
+                    &composer,
+                    move |composer, window, cx| run(composer, window, cx),
+                    UiTheme::read(cx),
+                )
+                .into_any_element(),
+            )
+        })
+    };
+    let heading_tool = {
+        let heading = heading.clone();
+        Tool::new(0, 5, move |_, cx| {
+            let theme = UiTheme::read(cx).clone();
+            let button_theme = theme.clone();
+            Some(
                 style::tipped(
                     "composer.format.style.tip",
                     t!("format-text-style"),
-                    Menu::new(heading, t!("format-text-style"))
+                    Menu::new(&heading, t!("format-text-style"))
                         .trigger(
                             lucide(LucideIcon::LetterH)
-                                .size(scaled(&theme, metrics::ICON))
+                                .size(scaled(&theme, metrics::ICON_SMALL))
                                 .text_color(theme.colors.muted_foreground),
                         )
                         .trigger_style_with(move |button| {
@@ -2086,89 +2151,198 @@ pub(crate) fn format_row(
                             )
                         }),
                 )
-            })
-            .child(format_button(
-                "composer.format.code-block",
-                t!("format-code-block"),
-                "Code block", // i18n-ignore: a keymap row label
-                LucideIcon::SquareCode,
-                composer,
-                inline(FENCE_OPEN, FENCE_CLOSE),
-                &theme,
-            ))
-            .child(format_button(
-                "composer.format.quote",
-                t!("format-quote"),
-                "Quote", // i18n-ignore: a keymap row label
-                LucideIcon::TextQuote,
-                composer,
-                lines(LineFormat::Quote),
-                &theme,
-            ))
-            .child(format_button(
-                "composer.format.bullets",
-                t!("format-bullets"),
-                "Bulleted list", // i18n-ignore: a keymap row label
-                LucideIcon::List,
-                composer,
-                lines(LineFormat::Bullets),
-                &theme,
-            ))
-            .child(format_button(
-                "composer.format.numbers",
-                t!("format-numbers"),
-                "Numbered list", // i18n-ignore: a keymap row label
-                LucideIcon::ListOrdered,
-                composer,
-                lines(LineFormat::Numbers),
-                &theme,
-            ))
-            .child(format_button(
-                "composer.format.table",
-                if in_table {
-                    t!("format-tidy-table")
-                } else {
-                    t!("format-table")
-                },
-                "",
-                LucideIcon::Table,
-                composer,
-                insert_table,
-                &theme,
-            ))
-            .when(in_table, |row| {
-                row.child(format_button(
-                    "composer.format.table-row",
-                    t!("format-table-row"),
+                .into_any_element(),
+            )
+        })
+    };
+    let table = {
+        let composer = composer.clone();
+        Tool::new(3, 16, move |_, cx| {
+            let label = if in_table(&composer, cx) {
+                t!("format-tidy-table")
+            } else {
+                t!("format-table")
+            };
+            Some(
+                format_button(
+                    "composer.format.table",
+                    label,
                     "",
-                    LucideIcon::BetweenHorizontalEnd,
-                    composer,
-                    add_table_row,
-                    &theme,
-                ))
-                .child(format_button(
-                    "composer.format.table-column",
-                    t!("format-table-column-add"),
-                    "",
-                    LucideIcon::BetweenVerticalEnd,
-                    composer,
-                    add_table_column,
-                    &theme,
-                ))
+                    LucideIcon::Table,
+                    &composer,
+                    insert_table,
+                    UiTheme::read(cx),
+                )
+                .into_any_element(),
+            )
+        })
+    };
+    let table_edit =
+        |rank: u8,
+         id: &'static str,
+         label: fn() -> SharedString,
+         glyph: LucideIcon,
+         run: fn(&mut ComposerState, &mut Window, &mut Context<ComposerState>)| {
+            let composer = composer.clone();
+            Tool::new(3, rank, move |_, cx| {
+                in_table(&composer, cx).then(|| {
+                    format_button(id, label(), "", glyph, &composer, run, UiTheme::read(cx))
+                        .into_any_element()
+                })
             })
-            .child(format_button(
-                "composer.format.tasks",
-                t!("format-tasks"),
-                "", // No shortcut: the tooltip is the name alone.
-                LucideIcon::ListChecks,
-                composer,
-                lines(LineFormat::Tasks),
-                &theme,
-            ))
-            .child(DateButton {
-                composer: composer.clone(),
-            }),
-    )
+        };
+    let renumber = {
+        let composer = composer.clone();
+        Tool::new(2, 13, move |_, cx| {
+            unnumbered(&composer, cx).then(|| {
+                format_button(
+                    "composer.format.renumber",
+                    t!("format-renumber"),
+                    "",
+                    LucideIcon::ListRestart,
+                    &composer,
+                    renumber_composer_list,
+                    UiTheme::read(cx),
+                )
+                .into_any_element()
+            })
+        })
+    };
+    let date = {
+        let composer = composer.clone();
+        Tool::new(3, 19, move |_, _| {
+            Some(
+                DateButton {
+                    composer: composer.clone(),
+                }
+                .into_any_element(),
+            )
+        })
+    };
+    vec![
+        button(
+            0,
+            0,
+            "composer.bold",
+            || t!("chan-bold"),
+            "Bold", // i18n-ignore: keymap action name
+            LucideIcon::LetterB,
+            Rc::new(inline("**", "**")),
+        ),
+        button(
+            0,
+            1,
+            "composer.italic",
+            || t!("chan-italic"),
+            "Italic", // i18n-ignore: keymap action name
+            LucideIcon::Italic,
+            Rc::new(inline("_", "_")),
+        ),
+        button(
+            0,
+            4,
+            "composer.format.strike",
+            || t!("format-strikethrough"),
+            "Strikethrough", // i18n-ignore: a keymap row label
+            LucideIcon::Strikethrough,
+            Rc::new(inline("~~", "~~")),
+        ),
+        heading_tool,
+        button(
+            1,
+            6,
+            "composer.format.link",
+            || t!("format-link"),
+            "Link", // i18n-ignore: a keymap row label
+            LucideIcon::Link,
+            Rc::new(inline("[", "](url)")),
+        ),
+        button(
+            1,
+            7,
+            "composer.code",
+            || t!("chan-code"),
+            "Inline code", // i18n-ignore: keymap action name
+            LucideIcon::Code,
+            Rc::new(inline("`", "`")),
+        ),
+        button(
+            1,
+            12,
+            "composer.format.code-block",
+            || t!("format-code-block"),
+            "Code block", // i18n-ignore: a keymap row label
+            LucideIcon::SquareCode,
+            Rc::new(inline(FENCE_OPEN, FENCE_CLOSE)),
+        ),
+        button(
+            1,
+            8,
+            "composer.format.quote",
+            || t!("format-quote"),
+            "Quote", // i18n-ignore: a keymap row label
+            LucideIcon::TextQuote,
+            Rc::new(lines(LineFormat::Quote)),
+        ),
+        button(
+            2,
+            9,
+            "composer.format.bullets",
+            || t!("format-bullets"),
+            "Bulleted list", // i18n-ignore: a keymap row label
+            LucideIcon::List,
+            Rc::new(lines(LineFormat::Bullets)),
+        ),
+        button(
+            2,
+            10,
+            "composer.format.numbers",
+            || t!("format-numbers"),
+            "Numbered list", // i18n-ignore: a keymap row label
+            LucideIcon::ListOrdered,
+            Rc::new(lines(LineFormat::Numbers)),
+        ),
+        renumber,
+        button(
+            2,
+            13,
+            "composer.format.tasks",
+            || t!("format-tasks"),
+            "", // No shortcut: the tooltip is the name alone.
+            LucideIcon::ListChecks,
+            Rc::new(lines(LineFormat::Tasks)),
+        ),
+        table,
+        table_edit(
+            17,
+            "composer.format.table-row",
+            || t!("format-table-row"),
+            LucideIcon::BetweenHorizontalEnd,
+            add_table_row,
+        ),
+        table_edit(
+            18,
+            "composer.format.table-column",
+            || t!("format-table-column-add"),
+            LucideIcon::BetweenVerticalEnd,
+            add_table_column,
+        ),
+        table_edit(
+            18,
+            "composer.format.table-row-remove",
+            || t!("format-table-row-remove"),
+            LucideIcon::ListMinus,
+            remove_table_row,
+        ),
+        table_edit(
+            18,
+            "composer.format.table-column-remove",
+            || t!("format-table-column-remove"),
+            LucideIcon::SquareMinus,
+            remove_table_column,
+        ),
+        date,
+    ]
 }
 
 /// The message as it will post (#219), above a composer while its preview
@@ -2233,13 +2407,6 @@ pub(crate) fn preview_box(
                 )),
         )
     }
-}
-
-/// Shows or hides the formatting row, for every composer.
-pub(crate) fn toggle_format_bar(cx: &mut App) {
-    SettingsStore::global(cx).update(cx, |store, cx| {
-        store.update(cx, |settings| settings.format_bar = !settings.format_bar)
-    });
 }
 
 #[cfg(test)]
@@ -2339,6 +2506,73 @@ mod tests {
     }
 
     #[test]
+    fn a_table_loses_the_caret_s_row_or_column_but_keeps_its_header() {
+        let value =
+            "Plan:\n\n| Name | Role |\n| --- | --- |\n| Ada | engineer |\n| Bo | ops |\n\nThanks";
+        let apply = |value: &str, (range, text, caret): (Range<usize>, String, usize)| {
+            let shrunk = format!("{}{}{}", &value[..range.start], text, &value[range.end..]);
+            (shrunk, caret)
+        };
+        // Ada's row goes; the caret lands in the row that took its place.
+        let on_ada = value.find("engineer").unwrap();
+        let (shrunk, caret) = apply(value, shrink_table(value, on_ada, false).unwrap());
+        assert_eq!(
+            shrunk,
+            "Plan:\n\n| Name | Role |\n| ---- | ---- |\n| Bo   | ops  |\n\nThanks"
+        );
+        assert_eq!(caret, shrunk.find("ops").unwrap());
+        // The last body row going sends the caret back to the header.
+        let on_bo = shrunk.find("Bo").unwrap();
+        let (header_only, caret) = apply(&shrunk, shrink_table(&shrunk, on_bo, false).unwrap());
+        assert_eq!(
+            header_only,
+            "Plan:\n\n| Name | Role |\n| ---- | ---- |\n\nThanks"
+        );
+        assert_eq!(caret, header_only.find("Name").unwrap());
+        // The header and delimiter rows stay.
+        assert!(shrink_table(value, value.find("Name").unwrap(), false).is_none());
+        assert!(shrink_table(value, value.find("---").unwrap(), false).is_none());
+        // The Role column goes from every row, the delimiter row included.
+        let (shrunk, caret) = apply(value, shrink_table(value, on_ada, true).unwrap());
+        assert_eq!(
+            shrunk,
+            "Plan:\n\n| Name |\n| ---- |\n| Ada  |\n| Bo   |\n\nThanks"
+        );
+        assert_eq!(caret, shrunk.find("Ada").unwrap());
+        // A table's only column stays, and prose isn't a table.
+        let on_name = shrunk.find("Name").unwrap();
+        assert!(shrink_table(&shrunk, on_name, true).is_none());
+        assert!(shrink_table("no table here", 3, true).is_none());
+    }
+
+    #[test]
+    fn a_numbered_list_counts_up_again_by_level_from_its_first_number() {
+        let apply = |value: &str, caret: usize| {
+            let (range, text, caret) = renumber_list(value, caret).unwrap();
+            let done = format!("{}{}{}", &value[..range.start], text, &value[range.end..]);
+            (done, caret)
+        };
+        let value = "Steps:\n1. pack\n2. drive\n2. park\n  1. left lot\n  5. right lot\n    more words\n5. walk\n\n1. after";
+        let at = value.find("park").unwrap();
+        let (done, caret) = apply(value, at);
+        assert_eq!(
+            done,
+            "Steps:\n1. pack\n2. drive\n3. park\n  1. left lot\n  2. right lot\n    more words\n4. walk\n\n1. after"
+        );
+        assert_eq!(caret, done.find("park").unwrap());
+        // A list that starts at 3 keeps doing so; one past 9 moves the caret.
+        let value = "3) a\n3) b\n3) c\n3) d\n3) e\n3) f\n3) g\n3) h";
+        let at = value.rfind('h').unwrap();
+        let (done, caret) = apply(value, at);
+        assert_eq!(done, "3) a\n4) b\n5) c\n6) d\n7) e\n8) f\n9) g\n10) h");
+        assert_eq!(caret, done.rfind('h').unwrap());
+        // In step already, not a numbered line, or in code: nothing to do.
+        assert_eq!(renumber_list("1. a\n2. b", 3), None);
+        assert_eq!(renumber_list("- a\n- a", 3), None);
+        assert_eq!(renumber_list("```\n1. a\n1. b\n```", 6), None);
+    }
+
+    #[test]
     fn tidy_table_adds_a_missing_delimiter_and_pads_short_rows() {
         let value = "| a | b | c |\n| 1 |";
         let (_, text, _) = tidy_table(value, 1).unwrap();
@@ -2414,8 +2648,14 @@ mod tests {
 
     #[test]
     fn a_newline_under_an_opening_fence_closes_it() {
-        assert_eq!(close_fence("```\n", 4), Some("\n```"));
-        assert_eq!(close_fence("Look:\n```rust\n", 14), Some("\n```"));
+        let closes = |fence: &str| Some(fence.to_owned());
+        assert_eq!(close_fence("```\n", 4), closes("\n```"));
+        assert_eq!(close_fence("Look:\n```rust\n", 14), closes("\n```"));
+        // A long fence closes with one as long, and shorter fences below
+        // close nothing.
+        assert_eq!(close_fence("````md\n", 7), closes("\n````"));
+        assert_eq!(close_fence("````\n\n```\nx\n```", 5), closes("\n````"));
+        assert_eq!(close_fence("````\n\nx\n````", 5), None);
         // A closing fence, one already closed below, or a fence in a line.
         assert_eq!(close_fence("```\nx\n```\n", 10), None);
         assert_eq!(close_fence("```\n\nx\n```", 4), None);
@@ -2443,6 +2683,10 @@ mod tests {
         assert_eq!(fence("a\nb\nc", 2..3), "a\n```\nb\n```\nc");
         assert_eq!(fence("", 0..0), "```\n\n```");
         assert_eq!(fence("```\nx\n```", 0..9), "````\n```\nx\n```\n````");
+        assert_eq!(
+            fence("````\n```\nx\n```\n````", 0..19),
+            "`````\n````\n```\nx\n```\n````\n`````"
+        );
         assert_eq!(fence("x\ny", 0..2), "```\nx\n```\ny");
     }
 

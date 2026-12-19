@@ -2,6 +2,7 @@
 //! view draws a [`ChannelModel`] that sync will fill; until then it shows
 //! the empty state, or the preview fixtures with `MATTY_PREVIEW=1`.
 
+pub(crate) mod composer_box;
 mod find;
 pub(crate) mod format_bar;
 mod jump_date;
@@ -15,6 +16,7 @@ pub(crate) use outgoing::{
 mod slash;
 
 use gpui_icons::{LucideIcon, lucide};
+use gpui_kit::base::TestSupportExt as _;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -46,7 +48,7 @@ use crate::ui::{
     attachment::Attachment,
     avatar::{Avatar, AvatarSize},
     button::{Button, ButtonSize, ButtonVariant, style_button},
-    composer::{Composer, ComposerEvent, ComposerState, ComposerSuggestion},
+    composer::{ComposerEvent, ComposerState, ComposerSuggestion},
     dialog::{DialogHandle, dialog, dialog_description, dialog_popup, dialog_title},
     emoji_picker::{EmojiPicker, EmojiPickerEvent, EmojiPickerState},
     empty::EmptyContent,
@@ -224,40 +226,113 @@ pub fn task_marker(done: usize, total: usize, theme: &UiTheme) -> gpui_kit::AnyE
         .into_any_element()
 }
 
-/// Mattermost's "✎ Edited" marker, muted. On the user's own post it is a
-/// button that opens the edit history, as in the webapp.
-pub fn edited_marker(
+/// Opens a post's edit history from its Edited hint.
+pub type OpenEditHistory = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// Mattermost's "✎ Edited" hint, quieter than muted text: in the header
+/// of a post with no text, and after a post's words (`links::EditedMark`).
+/// On the user's own post it is a button that opens the edit history, as
+/// in the webapp, and right after their edit Undo follows it
+/// (`edit_undo`). Edited since the user last read the channel, it says
+/// so in the link color (#2038). It is one text line tall with Undo or
+/// without, so the line doesn't move when Undo comes and goes.
+pub fn edited_hint(
     id: impl Into<gpui_kit::ElementId>,
-    mine: bool,
+    open_history: Option<OpenEditHistory>,
+    since_read: bool,
+    undo: Option<SharedString>,
     theme: &UiTheme,
-    open_history: impl Fn(&mut Window, &mut App) + 'static,
 ) -> gpui_kit::AnyElement {
-    let muted = theme.colors.muted_foreground;
+    let id = id.into();
+    let line = theme.text(style::META.line);
+    // A hint, not a reading: below muted text, still about 3:1 or more,
+    // unless it is news since the last read.
+    let quiet = if since_read {
+        theme.colors.link()
+    } else {
+        theme.colors.muted_foreground.opacity(0.7)
+    };
     let marker = div()
         .flex()
         .items_center()
         .gap(theme.space(1.))
+        .h(line)
         .type_style(style::META, theme)
-        .text_color(muted)
+        .text_color(quiet)
         .child(
             lucide(LucideIcon::Pencil)
                 .size(scaled(theme, metrics::ICON_TINY))
-                .text_color(muted),
+                .text_color(quiet),
         )
-        .child(t!("chan-edited"));
-    if !mine {
-        return marker.into_any_element();
-    }
-    let hover = theme.colors.foreground;
-    style::tipped(id, t!("chan-edit-history"), marker)
-        .cursor_pointer()
-        .hover(move |this| this.text_color(hover))
-        .on_click(move |_, window, cx| {
-            // The row under it opens the thread on a click.
-            cx.stop_propagation();
-            open_history(window, cx)
-        })
+        .child(if since_read {
+            t!("chan-edited-since-read")
+        } else {
+            t!("chan-edited")
+        });
+    let marker = match open_history {
+        None => marker.into_any_element(),
+        Some(open_history) => {
+            let hover = theme.colors.foreground;
+            style::tipped(id.clone(), t!("chan-edit-history"), marker)
+                .cursor_pointer()
+                .hover(move |this| this.text_color(hover))
+                // A press here starts no text selection in the message.
+                .on_mouse_down(gpui_kit::MouseButton::Left, |_, _, cx| {
+                    cx.stop_propagation()
+                })
+                .on_click(move |_, window, cx| {
+                    // The row under it opens the thread on a click.
+                    cx.stop_propagation();
+                    open_history(window, cx)
+                })
+                .into_any_element()
+        }
+    };
+    div()
+        .flex()
+        .items_center()
+        .h(line)
+        .child(marker)
+        .children(undo.map(|post| undo_edit_button((id, "undo"), post, theme)))
         .into_any_element()
+}
+
+/// Undo after the Edited marker of the user's message for a few seconds
+/// after they edit it (`edit_undo`): it puts the old text back. Its
+/// tooltip names the key that does the same from an empty composer.
+pub fn undo_edit_button(
+    id: impl Into<gpui_kit::ElementId>,
+    post: SharedString,
+    theme: &UiTheme,
+) -> gpui_kit::AnyElement {
+    let id = id.into();
+    let tip = actions::tooltip_text(&t!("chan-edit-undo-label"), "Undo edit");
+    style::tipped(
+        gpui_kit::ElementId::from((id.clone(), "tip")),
+        tip,
+        div()
+            .ml(theme.space(1.5))
+            // A press here starts no text selection in the message.
+            .on_mouse_down(gpui_kit::MouseButton::Left, |_, _, cx| {
+                cx.stop_propagation()
+            })
+            .child(
+                Button::new(id)
+                    .variant(ButtonVariant::Link)
+                    .size(ButtonSize::Sm)
+                    // The hint's line, so Undo coming moves nothing.
+                    .h(theme.text(style::META.line))
+                    .text_size(theme.text(style::META.size))
+                    .label(t!("chan-edit-undo"))
+                    .aria_label(t!("chan-edit-undo-label"))
+                    .on_click(move |_, _, cx| {
+                        // The row under it opens the thread on a click.
+                        cx.stop_propagation();
+                        crate::edit_undo::undo(&post, cx);
+                    }),
+            ),
+    )
+    .into_any_element()
 }
 
 /// Whether the post is the user's own and in the outbox but not on its
@@ -317,6 +392,23 @@ fn unread_mentions(model: Option<&ChannelModel>, rows: &[Row]) -> Vec<SharedStri
         .collect()
 }
 
+/// Post `from` and every loaded message drawn below it, oldest first,
+/// leaving out system messages (#2026).
+fn posts_from(model: Option<&ChannelModel>, rows: &[Row], from: &str) -> Vec<SharedString> {
+    let Some(model) = model else {
+        return Vec::new();
+    };
+    rows.iter()
+        .filter_map(|row| match row {
+            Row::Post(index) => model.posts.get(*index),
+            _ => None,
+        })
+        .skip_while(|post| post.id.as_ref() != from)
+        .filter(|post| !matches!(post.kind, PostKind::System { .. }))
+        .map(|post| post.id.clone())
+        .collect()
+}
+
 /// The user's messages that didn't send, oldest first (#1882).
 fn failed_posts(model: &ChannelModel) -> Vec<SharedString> {
     model
@@ -357,9 +449,11 @@ fn new_messages_label(channel: &ChannelModel, at_end: bool, names: bool, cx: &Ap
         format!("{count}+")
     };
     let time = ClockFormat::current(cx).format(post.time);
+    if !names {
+        return t!("chan-new-messages-since", count = count, time = time);
+    }
     // Who wrote them, most recent first (#1881).
-    let shown = if names { 2 } else { 0 };
-    let (names, others) = unread_authors(&channel.posts, first, shown, |author| {
+    let (names, others) = unread_authors(&channel.posts, first, 2, |author| {
         crate::hidden_users::hidden(author, cx)
     });
     match names.as_slice() {
@@ -397,21 +491,17 @@ fn unread_authors(
     shown: usize,
     hidden: impl Fn(&str) -> bool,
 ) -> (Vec<SharedString>, usize) {
-    let mut authors: Vec<(&SharedString, &SharedString)> = Vec::new();
+    let mut authors = HashSet::new();
+    let mut names = Vec::new();
     for post in posts.iter().skip(first).rev() {
         if post.mine || matches!(post.kind, PostKind::System { .. }) || hidden(&post.author_id) {
             continue;
         }
-        if !authors.iter().any(|(id, _)| **id == post.author_id) {
-            authors.push((&post.author_id, &post.author));
+        if authors.insert(&post.author_id) && names.len() < shown {
+            names.push(post.author.clone());
         }
     }
-    let others = authors.len().saturating_sub(shown);
-    let names = authors
-        .into_iter()
-        .take(shown)
-        .map(|(_, name)| name.clone())
-        .collect();
+    let others = authors.len() - names.len();
     (names, others)
 }
 
@@ -453,6 +543,128 @@ pub(crate) fn menu_key(name: &str) -> Option<&'static str> {
         "thread-window" => "shift-r",
         _ => return None,
     })
+}
+
+/// The icon beside a message menu item, as the web app's menu shows one
+/// beside each action; the same as the hover bar's where it has the
+/// action. Items whose icon follows a state (save, pin, follow) set theirs.
+pub(crate) fn menu_icon(name: &str) -> Option<LucideIcon> {
+    Some(match name {
+        "reply" => LucideIcon::MessageSquareReply,
+        "thread-window" => LucideIcon::AppWindow,
+        "react" => LucideIcon::FaceSlightlySmilingPlus,
+        "forward" => LucideIcon::Forward,
+        "quote" => LucideIcon::Quote,
+        "reply-privately" => LucideIcon::MessageSquareLock,
+        "spotlight" => LucideIcon::Spotlight,
+        "open-issue" => LucideIcon::TicketPlus,
+        "why-notified" => LucideIcon::Info,
+        "mention-reactors" => LucideIcon::AtSign,
+        "select-messages" => LucideIcon::ListChecks,
+        "unread" => LucideIcon::MailOpen,
+        "read-to-here" => LucideIcon::CheckCheck,
+        "hide" => LucideIcon::EyeOff,
+        "history" => LucideIcon::RotateCcwClock,
+        "move" | "move-mine" => LucideIcon::MoveRight,
+        "move-into-thread" => LucideIcon::CornerDownRight,
+        "copy-link" => LucideIcon::Link,
+        "copy-titled-link" => LucideIcon::LinkHorizontal,
+        "edit" => LucideIcon::Pencil,
+        "tick-tasks" => LucideIcon::ListTodo,
+        "copy-unfinished" => LucideIcon::ClipboardList,
+        "new-list-unfinished" => LucideIcon::ListPlus,
+        "copy" => LucideIcon::Copy,
+        "copy-plain" => LucideIcon::ClipboardType,
+        "copy-quote" => LucideIcon::TextQuote,
+        "view-source" => LucideIcon::CodeXml,
+        "search-day" => LucideIcon::CalendarSearch,
+        "view-wide" => LucideIcon::MoveHorizontal,
+        "save-code" => LucideIcon::FileDown,
+        "copy-id" => LucideIcon::Hash,
+        "copy-code" => LucideIcon::Code,
+        "copy-table" => LucideIcon::Table,
+        "save-table" => LucideIcon::FileSpreadsheet,
+        "remind" => LucideIcon::Clock,
+        // The thread pane's own.
+        "continue-in-channel" => LucideIcon::MessageSquareShare,
+        "only-their-replies" => LucideIcon::ListFilter,
+        "show-waiting" => LucideIcon::ClockFading,
+        "links" => LucideIcon::ExternalLink,
+        "mention-thread" => LucideIcon::AtSign,
+        "thread-mention-list" => LucideIcon::Users,
+        "thread-emails" => LucideIcon::Mail,
+        "dismiss" => LucideIcon::X,
+        // Mattermost's "Flag message" warns, as a report does.
+        "flag" => LucideIcon::TriangleExclamationPoint,
+        "delete" => LucideIcon::Trash2,
+        _ => return None,
+    })
+}
+
+/// The icon beside a channel menu item, after Mattermost's channel menu.
+fn header_menu_icon(id: &str) -> Option<LucideIcon> {
+    Some(match id.strip_prefix("channel.menu.")? {
+        "info" => LucideIcon::Info,
+        "favorite" => LucideIcon::Star,
+        "mute" => LucideIcon::BellOff,
+        "copy-link" => LucideIcon::Link,
+        "copy-new" => LucideIcon::ClipboardCopy,
+        "jump-date" => LucideIcon::CalendarSearch,
+        "links" => LucideIcon::ExternalLink,
+        "search-here" => LucideIcon::Search,
+        "search-mine-here" => LucideIcon::UserRoundSearch,
+        "search-mentions-here" => LucideIcon::AtSign,
+        "threads-here" => LucideIcon::MessagesSquare,
+        "saved-here" => LucideIcon::Bookmark,
+        "notifications" => LucideIcon::Bell,
+        "next-message" => LucideIcon::BellDot,
+        "notify-only" => LucideIcon::BellRing,
+        "remind" => LucideIcon::Clock,
+        "keep-unread" => LucideIcon::MailDot,
+        "guard" => LucideIcon::ShieldCheck,
+        "collapse-previews" => LucideIcon::ListCollapse,
+        "integrations" => LucideIcon::Bot,
+        "activity" => LucideIcon::UserRoundArrowLeft,
+        "changes" => LucideIcon::FilePen,
+        "header" | "purpose" => LucideIcon::Pencil,
+        "rename" => LucideIcon::PencilLine,
+        "banner" => LucideIcon::Flag,
+        "add-members" => LucideIcon::UserPlus,
+        "manage-members" => LucideIcon::Users,
+        "create-like" => LucideIcon::CopyPlus,
+        "convert" | "convert-group" => LucideIcon::Lock,
+        "archive" => LucideIcon::Archive,
+        "leave" => LucideIcon::LogOut,
+        "close" => LucideIcon::X,
+        _ => return None,
+    })
+}
+
+/// The icon a Save or Unsave item shows, as the hover bar's button.
+pub(crate) fn save_icon(saved: bool) -> LucideIcon {
+    if saved {
+        LucideIcon::BookmarkCheck
+    } else {
+        LucideIcon::Bookmark
+    }
+}
+
+/// The icon a Pin or Unpin item shows, as the hover bar's button.
+pub(crate) fn pin_icon(pinned: bool) -> LucideIcon {
+    if pinned {
+        LucideIcon::PinOff
+    } else {
+        LucideIcon::Pin
+    }
+}
+
+/// The icon a Follow or Unfollow item shows, as Mattermost's.
+pub(crate) fn follow_icon(following: bool) -> LucideIcon {
+    if following {
+        LucideIcon::MessageSquareOff
+    } else {
+        LucideIcon::MessageSquareCheck
+    }
 }
 
 /// The first web address `post` links to, for O on a selected message;
@@ -740,8 +952,13 @@ pub(crate) fn minutes_ago(created_ms: i64, now_ms: i64) -> Option<i64> {
 
 /// A sent post's time as the header shows it: "now" or "12 min" for a
 /// recent one when Preferences ask (#1805), else its clock time.
-pub(crate) fn shown_time(post: &Post, clock: &SharedString, cx: &App) -> SharedString {
-    let relative = post.status == PostStatus::Sent
+pub(crate) fn shown_time(
+    post: &Post,
+    status: PostStatus,
+    clock: &SharedString,
+    cx: &App,
+) -> SharedString {
+    let relative = status == PostStatus::Sent
         && SettingsStore::try_global(cx).is_some_and(|store| store.read(cx).get().relative_times);
     match relative
         .then(|| {
@@ -758,8 +975,10 @@ pub(crate) fn shown_time(post: &Post, clock: &SharedString, cx: &App) -> SharedS
     }
 }
 
-pub(crate) fn post_time(post: &Post, away: bool, cx: &App) -> SharedString {
-    match post.status {
+/// The time a row shows for `post`, drawn as `status` (see
+/// [`crate::post_row::SendGrace`]).
+pub(crate) fn post_time(post: &Post, status: PostStatus, away: bool, cx: &App) -> SharedString {
+    match status {
         PostStatus::Sent | PostStatus::Ephemeral => {
             ClockFormat::current(cx).format(post.time).into()
         }
@@ -787,17 +1006,20 @@ pub(crate) fn waiting_items(
             gpui_kit::ElementId::Name(format!("{prefix}.edit").into()),
             t!("chan-edit"),
         )
+        .icon(LucideIcon::Pencil)
         .on_click(move |_, window, cx| edit(window, cx)),
         MenuItem::new(
             gpui_kit::ElementId::Name(format!("{prefix}.discard").into()),
             t!("chan-discard-menu"),
         )
+        .icon(LucideIcon::Trash2)
         .on_click(move |_, window, cx| discard(window, cx)),
     ]
 }
 
-/// The picture beside an `@` suggestion, from the channel's people; `~`
-/// and `/` rows and the group mentions keep their icon.
+/// The picture beside an `@` suggestion, from the channel's people, and
+/// the emoji beside a `:` one; `~` and `/` rows and the group mentions keep
+/// their icon.
 fn suggestion_leading(
     people: gpui_kit::WeakEntity<ChannelView>,
 ) -> impl Fn(&ComposerSuggestion, &mut Window, &mut App) -> Option<gpui_kit::AnyElement> + 'static {
@@ -832,6 +1054,17 @@ fn suggestion_leading(
             )
         } else if suggestion.value.starts_with(['~', '/']) {
             None
+        } else if let Some(name) = suggestion
+            .value
+            .strip_prefix(':')
+            .and_then(|value| value.strip_suffix(':'))
+        {
+            // A custom emoji, once its image has landed.
+            crate::emoji::custom_source(name, cx).map(|source| {
+                crate::ui::theme::primitives::image(source)
+                    .size(UiTheme::read(cx).text(18.))
+                    .into_any_element()
+            })
         } else {
             Some(div().child(suggestion.value.clone()).into_any_element())
         }
@@ -877,13 +1110,25 @@ pub(crate) fn edit_composer(
     composer
 }
 
-/// The in-place editor for a post: its composer, its files, the key hint and the
-/// Cancel and Save buttons. `prefix` scopes the button ids.
+/// What the edit box's paperclip does.
+pub(crate) type EditAttach = Box<dyn Fn(&gpui_kit::ClickEvent, &mut Window, &mut App)>;
+
+/// The edit box's own buttons beside its formatting: attach, while the
+/// post's files can change, and emoji.
+pub(crate) struct EditTools {
+    pub attach: Option<EditAttach>,
+    pub emoji: Option<gpui_kit::AnyElement>,
+}
+
+/// The in-place editor for a post, laid out as the composer: one box with
+/// the text, the formatting bar and its Aa, attach and emoji, and Cancel
+/// and Save at its right end; the post's files, the mention note and the
+/// key hint under it. `prefix` scopes the ids.
 pub(crate) fn post_editor(
     prefix: &str,
     editor: &crate::post_row::EditBox,
     files: Vec<crate::ui::attachment::Attachment>,
-    tools: Vec<gpui_kit::AnyElement>,
+    tools: EditTools,
     cancel: impl Fn(&mut Window, &mut App) + 'static,
     save: impl Fn(SharedString, &mut Window, &mut App) + 'static,
     cx: &App,
@@ -891,30 +1136,38 @@ pub(crate) fn post_editor(
     let theme = UiTheme::read(cx).clone();
     let (composer, cap) = (&editor.composer, editor.cap);
     let text = composer.clone();
+    let cancel = Button::new(gpui_kit::ElementId::Name(format!("{prefix}.cancel").into()))
+        .variant(ButtonVariant::Ghost)
+        .size(ButtonSize::Sm)
+        .label(t!("chan-cancel"))
+        .on_click(move |_, window, cx| cancel(window, cx));
+    let save = Button::new(gpui_kit::ElementId::Name(format!("{prefix}.save").into()))
+        .variant(ButtonVariant::Default)
+        .size(ButtonSize::Sm)
+        .label(t!("chan-save-edit"))
+        .on_click(move |_, window, cx| {
+            let value = text.read(cx).value(cx);
+            save(value, window, cx)
+        });
+    let mut box_ = composer_box::ComposerBox::new(prefix.to_owned(), composer, cap)
+        .tools(format_bar::format_tools(composer, &editor.heading));
+    if let Some(attach) = tools.attach {
+        box_ = box_.attach(move |event, window, cx| attach(event, window, cx));
+    }
+    let box_ = box_
+        .trailing(tools.emoji)
+        .trailing(Some(div().w(theme.space(1.))))
+        .trailing(Some(cancel))
+        .trailing(Some(save));
     div()
+        .key_context(actions::EDIT_BOX)
+        // Aa's key works here as in the composer.
+        .on_action(|_: &actions::ToggleFormatting, _, cx| composer_box::toggle_format_bar(cx))
         .flex()
         .flex_col()
         .gap(theme.space(2.))
         .pt(theme.space(1.))
-        // The composer's formatting row, then the attach and emoji
-        // buttons, as Mattermost's edit box has.
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(theme.space(2.))
-                .child(div().flex_1().min_w_0().children(format_bar::format_row(
-                    composer,
-                    &editor.heading,
-                    cx,
-                )))
-                .children(tools),
-        )
-        .child(
-            Composer::new(composer)
-                .max_height(cap)
-                .rounded(theme.radius.md),
-        )
+        .child(box_)
         // The post's files, each removable, under the text as in
         // Mattermost's edit box.
         .children((!files.is_empty()).then(|| {
@@ -940,35 +1193,13 @@ pub(crate) fn post_editor(
                 )
                 .child(t!("chan-edit-mention-note"))
         }))
+        // The keys, under the box as Mattermost's "ENTER to Save, ESC to
+        // Cancel".
         .child(
             div()
-                .flex()
-                .items_center()
-                .gap(theme.space(2.))
-                .child(
-                    div()
-                        .flex_1()
-                        .type_style(style::META, &theme)
-                        .text_color(theme.colors.muted_foreground)
-                        .child(t!("chan-edit-hint")),
-                )
-                .child(
-                    Button::new(gpui_kit::ElementId::Name(format!("{prefix}.cancel").into()))
-                        .variant(ButtonVariant::Ghost)
-                        .size(ButtonSize::Sm)
-                        .label(t!("chan-cancel"))
-                        .on_click(move |_, window, cx| cancel(window, cx)),
-                )
-                .child(
-                    Button::new(gpui_kit::ElementId::Name(format!("{prefix}.save").into()))
-                        .variant(ButtonVariant::Default)
-                        .size(ButtonSize::Sm)
-                        .label(t!("chan-save-edit"))
-                        .on_click(move |_, window, cx| {
-                            let value = text.read(cx).value(cx);
-                            save(value, window, cx)
-                        }),
-                ),
+                .type_style(style::META, &theme)
+                .text_color(theme.colors.muted_foreground)
+                .child(t!("chan-edit-hint")),
         )
 }
 
@@ -1179,13 +1410,43 @@ pub enum PostStatus {
 
 impl PostStatus {
     pub(crate) fn outgoing() -> Self {
-        // Online fixtures have no sync response to replace the local row.
-        if crate::preview::enabled() && crate::preview::queued() == 0 {
+        // Online fixtures have no sync response to replace the local row,
+        // unless they stand in for one.
+        if crate::preview::enabled()
+            && crate::preview::queued() == 0
+            && crate::preview::send_confirms_after().is_none()
+        {
             Self::Sent
         } else {
             Self::Pending
         }
     }
+}
+
+/// The time, day and date of the composer's own row for a send made at
+/// `now` (ms), and whether it joins the run of `posts` above it, as sync's
+/// copy of the send and then the server's will have them: each takes the
+/// row's place without changing it.
+pub(crate) fn outgoing_stamp(posts: &[Post], now: i64) -> (u16, SharedString, SharedString, bool) {
+    let zone = crate::clock::zone();
+    let today = jiff::Timestamp::from_millisecond(now)
+        .map(|at| at.to_zoned(zone.clone()).date())
+        .unwrap_or_default();
+    let (time, day, date) = crate::transcript::when(now, &zone, today);
+    // As the transcript groups a run: the same author, under their own
+    // name, the same day and a few minutes apart.
+    let continues = posts.last().is_some_and(|last| {
+        last.mine
+            && last.kind == PostKind::Regular
+            && last.status != PostStatus::Ephemeral
+            && last.webhook.is_none()
+            && last.ai_generated.is_none()
+            && last.created_ms > 0
+            && last.burn.is_none()
+            && crate::transcript::within_group(last.created_ms, now)
+            && last.day == day
+    });
+    (time, day, date, continues)
 }
 
 /// Mattermost's default `MaxPostSize`, until the server's config arrives.
@@ -1289,15 +1550,11 @@ pub(crate) fn has_my_reaction(post: &Post, emoji: &str) -> bool {
         .any(|reaction| reaction.emoji == emoji && reaction.mine)
 }
 
-/// "Message #name", or "Message name" in a direct or group message.
+/// "Write to Town Square", or to the person in a direct message, as
+/// Mattermost's composer says.
 fn composer_placeholder(model: Option<&ChannelModel>) -> SharedString {
     match model {
-        Some(channel) => match channel.kind {
-            ChannelKind::Direct { .. } | ChannelKind::Group { .. } => {
-                t!("chan-placeholder-direct", name = channel.name.to_string())
-            }
-            _ => t!("chan-placeholder-channel", name = channel.name.to_string()),
-        },
+        Some(channel) => t!("chan-placeholder", name = channel.name.to_string()),
         None => t!("chan-placeholder-none"),
     }
 }
@@ -1336,7 +1593,13 @@ pub struct Post {
     /// Which of the body's mentions are the viewer's, to fill as in
     /// Mattermost; other mentions read as links.
     pub own_mentions: crate::links::OwnMentions,
+    /// The channels the server found the body mentions, which link even
+    /// when the user is not in them.
+    pub channel_mentions: crate::links::ChannelMentions,
     pub edited: bool,
+    /// Someone else edited it after the user last read the channel
+    /// (#2038).
+    pub edited_since_read: bool,
     /// True when the previous post is from the same author within five
     /// minutes; the row then hides its avatar and header.
     pub continues: bool,
@@ -1489,7 +1752,8 @@ pub struct ReplySummary {
     /// When the newest reply was posted, in Unix milliseconds; 0 when
     /// unknown.
     pub last_at: i64,
-    /// Display names of the people who replied, newest first, at most three.
+    /// Display names of the people who replied, newest first; the footer
+    /// shows a few and counts the rest.
     pub participants: Vec<SharedString>,
     /// Their user ids, in the same order, for their pictures.
     pub participant_ids: Vec<SharedString>,
@@ -1499,6 +1763,21 @@ pub struct ReplySummary {
     /// Mentions of the user among them.
     pub unread_mentions: usize,
 }
+
+/// How far below a line of `size` text the baseline of a line of `larger`
+/// text sits, both in boxes the same height: GPUI centres a line's glyphs
+/// in its box, so smaller text set beside larger rides higher by this.
+fn baseline_drop(theme: &UiTheme, larger: f32, size: f32, cx: &App) -> Pixels {
+    let text = cx.text_system();
+    let id = text.resolve_font(&gpui_kit::font(theme.fonts.body.clone()));
+    // Font metrics give the descent below the baseline as a negative number.
+    let middle = |size: Pixels| (text.ascent(id, size) - text.descent(id, size).abs()) / 2.;
+    middle(theme.text(larger)) - middle(theme.text(size))
+}
+
+/// How many faces a thread's reply footer shows; more people show three
+/// and a "+N", as in Mattermost.
+const THREAD_FACES: usize = 4;
 
 /// What the user may do to a channel, from the permissions their channel,
 /// team and system roles grant (#208). Each is true until the roles are
@@ -1842,6 +2121,11 @@ enum Row {
 /// newest of them stays out of the fold.
 const FOLD_RUN: usize = 4;
 
+/// Start fetching with half a history page left to scroll. The list lays
+/// out only 400 px beyond the viewport, too little for a network round trip
+/// when scrolling quickly.
+const HISTORY_PREFETCH_ROWS: usize = 30;
+
 /// Where the transcript stands in the channel's history.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct History {
@@ -2064,23 +2348,11 @@ fn link_host(url: &str) -> String {
         .unwrap_or_default()
 }
 
-/// Of `removed`, the posts in `posts` someone else deleted (#1683): see
-/// [`ChannelView::deleted_by_others`].
-fn deleted_among(posts: &[Post], removed: &[SharedString]) -> Vec<SharedString> {
-    let mut kept_above = false;
-    let mut deleted = Vec::new();
-    for post in posts {
-        if !removed.contains(&post.id) {
-            kept_above = true;
-        } else if kept_above
-            && !post.mine
-            && post.status == PostStatus::Sent
-            && post.kind == PostKind::Regular
-        {
-            deleted.push(post.id.clone());
-        }
-    }
-    deleted
+/// The transcript's list of `rows`: a channel too short to fill the view
+/// sits at its bottom, right above the composer, as in Mattermost, with the
+/// space above its intro. A longer one scrolls the same either way.
+fn transcript_list(rows: usize, cx: &mut Context<MessageListState>) -> MessageListState {
+    MessageListState::new(rows, cx).with_alignment(gpui_kit::ListAlignment::Bottom)
 }
 
 /// The rows of `before` that differ from `after`, and how many rows of
@@ -2116,11 +2388,80 @@ pub(crate) struct NextMessage(pub std::collections::HashSet<SharedString>);
 
 impl gpui_kit::Global for NextMessage {}
 
+/// "15:00 UTC is 20:30 your time" for a message holding a time written
+/// with its zone (#2037); choosing it copies the user's time.
+fn zoned_time_item(post: &Post, cx: &App) -> Option<MenuItem> {
+    let (written, minutes, offset) = outgoing::find_zoned_time(&post.body)?;
+    let (mine, days) = outgoing::zoned_in(post.created_ms, minutes, offset, &crate::clock::zone())?;
+    let clock = crate::settings::ClockFormat::current(cx).format(mine);
+    let mine = match days {
+        0 => clock,
+        1 => t!("chan-time-next-day", time = clock).to_string(),
+        _ => t!("chan-time-day-before", time = clock).to_string(),
+    };
+    let label = t!("chan-zoned-time", written = written, mine = mine.clone());
+    Some(
+        MenuItem::new("post.menu.zoned-time", label)
+            .icon(LucideIcon::Clock)
+            .on_click(move |_, _, cx| {
+                cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(mine.clone()))
+            }),
+    )
+}
+
+/// Links the user copied this session to messages in private channels
+/// and direct or group messages (#2035): post id to the channel's id and
+/// name.
+#[derive(Clone, Default)]
+pub(crate) struct PrivateLinks(pub HashMap<String, (String, String)>);
+
+impl gpui_kit::Global for PrivateLinks {}
+
+pub(crate) fn remember_private_link(post_id: &str, channel: String, name: String, cx: &mut App) {
+    let mut links = cx.try_global::<PrivateLinks>().cloned().unwrap_or_default();
+    links.0.insert(post_id.to_owned(), (channel, name));
+    cx.set_global(links);
+}
+
+/// The post ids of the permalinks in `text`: what follows `/pl/`.
+fn linked_posts(text: &str) -> impl Iterator<Item = &str> {
+    text.match_indices("/pl/").filter_map(|(at, _)| {
+        let rest = &text[at + 4..];
+        let end = rest
+            .find(|c: char| !c.is_ascii_alphanumeric())
+            .unwrap_or(rest.len());
+        (end > 0).then(|| &rest[..end])
+    })
+}
+
+/// The name of the private place a link in `text` leads to, when it is
+/// not `here` (#2035).
+fn private_link_elsewhere(
+    text: &str,
+    here: &str,
+    links: &HashMap<String, (String, String)>,
+) -> Option<String> {
+    linked_posts(text)
+        .filter_map(|post| links.get(post))
+        .find(|(channel, _)| channel != here)
+        .map(|(_, name)| name.clone())
+}
+
 /// Whether the next message in `channel` will notify (#1768).
 /// Whether `channel` alone notifies right now (#1898).
 pub(crate) fn notifies_alone(channel: &str, cx: &App) -> bool {
     SettingsStore::try_global(cx)
         .is_some_and(|store| store.read(cx).get().notify_only_from(now_ms()) == Some(channel))
+}
+
+/// Whether someone joining `channel` notifies (#2036).
+pub(crate) fn watches_joins(channel: &str, cx: &App) -> bool {
+    SettingsStore::try_global(cx).is_some_and(|store| store.read(cx).get().watches_joins(channel))
+}
+
+/// Whether a header change in `channel` notifies (#2032).
+pub(crate) fn watches_header(channel: &str, cx: &App) -> bool {
+    SettingsStore::try_global(cx).is_some_and(|store| store.read(cx).get().watches_header(channel))
 }
 
 pub(crate) fn watching_next(channel: &str, cx: &App) -> bool {
@@ -2446,7 +2787,8 @@ pub fn checklist(
     Some(lines.join("\n"))
 }
 
-/// A post's words without the Markdown, for "Copy text" (PLAN §4.2).
+/// A post's words without the Markdown, for "Copy as plain text" and
+/// wherever a line of a post stands alone.
 pub fn plain_text(body: &str) -> String {
     matty_markdown::to_plain(&matty_markdown::parse(&matty_markdown::mattermost_strong(
         body,
@@ -2468,7 +2810,7 @@ fn name_color(user_id: &str, dark: bool) -> gpui_kit::Hsla {
 /// The day a post was made, as search's `on:` reads it, in this
 /// computer's zone (the zone search is sent with).
 pub fn local_day(created_ms: i64) -> Option<SharedString> {
-    local_day_in(created_ms, &jiff::tz::TimeZone::system())
+    local_day_in(created_ms, &crate::clock::zone())
 }
 
 fn local_day_in(created_ms: i64, zone: &jiff::tz::TimeZone) -> Option<SharedString> {
@@ -2803,6 +3145,15 @@ pub enum ChannelEvent {
     SaveFile(SharedString),
     /// The user asked for a file's public link, to copy.
     CopyPublicLink(SharedString),
+    /// Copy image for a file: its original, full resolution, which may
+    /// have to be fetched; `preview` is the picture on screen, for the
+    /// preview data, which has no server to fetch from.
+    CopyImage {
+        file: SharedString,
+        preview: Option<Arc<gpui_kit::Image>>,
+    },
+    /// Copy image for a picture already here whole, such as a linked one.
+    CopyLoadedImage(Arc<gpui_kit::Image>),
     /// The lightbox opened on these image files; sync fetches their full
     /// size and the window hands them back through `set_full_image`.
     ViewImages(Vec<SharedString>),
@@ -2860,7 +3211,7 @@ pub enum ChannelEvent {
     OpenInBrowser(SharedString),
     /// Reveal, burn now, or drop a burn-on-read post.
     Burn(crate::burn::BurnRequest),
-    /// The transcript showed its top row and wants an older page; sync
+    /// The reader is near the top and needs an older page. Sync
     /// answers with `prepend_posts` and `set_history`. Fired once per page:
     /// the view marks itself loading until one of those arrives.
     NearTop,
@@ -2914,8 +3265,6 @@ pub enum ChannelEvent {
     /// The user picked "Manage members": the info pane opens with its
     /// members list in manage mode, as Mattermost's does.
     ManageMembers,
-    /// The user picked "Update your status" on one of their posts.
-    SetCustomStatus,
     /// The user starred or unstarred the channel; the header shows it.
     ToggleFavorite(bool),
     /// Mute or unmute the channel from its name's menu (#1020).
@@ -3150,6 +3499,7 @@ pub(crate) fn quick_reaction_buttons(
     toggle: impl Fn(SharedString, &mut App) + Clone + 'static,
     cx: &App,
 ) -> Vec<gpui_kit::AnyElement> {
+    use crate::ui::tooltip::AnchoredTooltip as _;
     quick_reactions(cx)
         .into_iter()
         .enumerate()
@@ -3158,19 +3508,34 @@ pub(crate) fn quick_reaction_buttons(
             let label = t!("chan-react-with", emoji = name.clone());
             let image = crate::emoji::reaction(&emoji, 0, false, cx).image;
             let toggle = toggle.clone();
-            style::tipped(
-                gpui_kit::ElementId::Name(format!("post.{post}.quick.{at}.tip").into()),
-                label.clone(),
-                message_emoji_action(
-                    gpui_kit::ElementId::Name(format!("post.{post}.quick.{at}").into()),
-                    emoji.clone(),
-                    image,
-                    label,
-                    cx,
+            // The emoji large over its name, as a reaction chip's tooltip.
+            let (tip_emoji, tip_image, tip) = (emoji.clone(), image.clone(), label.clone());
+            div()
+                .id(gpui_kit::ElementId::Name(
+                    format!("post.{post}.quick.{at}.tip").into(),
+                ))
+                .flex()
+                .flex_shrink_0()
+                .anchored_tooltip(move |_, cx| {
+                    gpuicn::message::emoji_tooltip(
+                        tip_emoji.clone(),
+                        tip_image.clone(),
+                        tip.clone(),
+                        None,
+                        cx,
+                    )
+                })
+                .child(
+                    message_emoji_action(
+                        gpui_kit::ElementId::Name(format!("post.{post}.quick.{at}").into()),
+                        emoji.clone(),
+                        image,
+                        label,
+                        cx,
+                    )
+                    .on_click(move |_, _, cx| toggle(emoji.clone(), cx)),
                 )
-                .on_click(move |_, _, cx| toggle(emoji.clone(), cx)),
-            )
-            .into_any_element()
+                .into_any_element()
         })
         .collect()
 }
@@ -3182,6 +3547,8 @@ enum LightboxItem {
     File(SharedString),
     /// An image the message links to, by URL.
     Link(SharedString),
+    /// A file in the composer's tray, by its upload's id.
+    Upload(SharedString),
 }
 
 pub struct ChannelView {
@@ -3240,6 +3607,7 @@ pub struct ChannelView {
     spotlight: Option<(SharedString, SharedString)>,
     /// Redraws revealed burn-on-read posts' countdowns.
     burn_ticker: crate::burn::Ticker,
+    dialogs: Option<Entity<crate::dialog_layer::DialogLayer<Self>>>,
     /// The messages, drawn as a view of their own so that typing, which
     /// redraws the composer and this view, does not lay them out again.
     /// Made at the first render, when this view's entity exists.
@@ -3271,6 +3639,9 @@ pub struct ChannelView {
     /// Asks before the same message goes twice in a row (#1537), holding
     /// it in `held_send`.
     duplicate: DialogHandle,
+    /// "Share a link to a private message?" (#2035), and where it leads.
+    private_link_check: DialogHandle,
+    private_link: Option<SharedString>,
     /// Asks "Did you mean @…?" before a mention that names nobody here
     /// but nearly names a member goes (#1853), holding the message in
     /// `held_send` and the handle typed and meant in `mistyped`.
@@ -3347,6 +3718,7 @@ pub struct ChannelView {
     tray: UploadTray,
     /// The image viewer over the clicked post's images.
     lightbox: Entity<LightboxState>,
+    _tray_preview: Option<gpui_kit::Subscription>,
     lightbox_handle: DialogHandle,
     /// What is behind each of the lightbox's images, for its actions.
     lightbox_items: Vec<LightboxItem>,
@@ -3379,6 +3751,9 @@ pub struct ChannelView {
     jump_asked: Option<SharedString>,
     /// The row chosen with the keyboard (PLAN §4.2); single keys act on it.
     selection: Option<usize>,
+    /// The selection before a post's menu opened on its row and selected
+    /// it, given back when the menu closes.
+    selection_before_menu: Option<Option<usize>>,
     /// "Select messages" (#1499): the posts picked to copy together, while
     /// the user is picking.
     picking: Option<Vec<SharedString>>,
@@ -3399,14 +3774,22 @@ pub struct ChannelView {
     me: SharedString,
     /// Characters in the composer, for the Send button and the counter.
     draft_len: usize,
-    /// The channel and when the user began writing in its empty box, for
-    /// "3 new messages since you started writing" (#1894).
-    writing_since: Option<(SharedString, i64)>,
+    /// The channel the user is writing in, and the server time of the
+    /// newest post there they have had in view since they began: others'
+    /// posts after it are "new since you started writing" (#1894).
+    writing_seen: Option<outgoing::WritingSeen>,
+    /// Whether the window is the active one: a post that lands while it is
+    /// and the newest messages show has been seen.
+    window_active: bool,
+    /// Whether the window shows the channel: not Threads, Drafts or a drawer
+    /// over it, and in split view the pane with the focus (#2006).
+    in_view: bool,
+    /// Which of the user's sends still look sent while on their way.
+    send_grace: crate::post_row::SendGrace,
     /// Words in the composer, counted once the draft is long (#1781).
     draft_words: usize,
     /// The message shows as it will post, above the composer (#219).
     previewing: bool,
-    more_tools: bool,
     bookmarks_open: bool,
     /// Which channel's draft the composer holds, and what was saved of it.
     draft: crate::composer_draft::ComposerDraft,
@@ -3432,6 +3815,10 @@ pub struct ChannelView {
     /// Part of every profile card's id: bumping it after a card's action
     /// closes the card, since a new id starts closed.
     profile_cards: usize,
+    /// Dedicated counter view so typing updates never redraw `ChannelView`.
+    draft_counter: Entity<DraftCounter>,
+    /// Generation bumped only when transcript-visible state changes.
+    transcript_gen: u64,
     /// Where each display name's profile sits in the model's `profiles`,
     /// for the rows' avatars and cards: a lookup, not a scan of what can be
     /// the channel's whole member list (#790).
@@ -3441,6 +3828,7 @@ pub struct ChannelView {
     split_controls: bool,
     /// Interactive messages' menus (#211).
     action_menus: crate::interactive::Menus,
+    menus_for: std::rc::Weak<ChannelModel>,
     /// The bookmarks bar under the header, and what Apps add here (#226).
     bookmarks: Entity<crate::bookmarks::BookmarksBar>,
     apps: crate::apps::ChannelApps,
@@ -3574,14 +3962,14 @@ impl PostHost for ChannelView {
         let Some(post) = self.shown_post(&id).cloned() else {
             return;
         };
-        self.select_post(&id, window, cx);
+        self.select_for_menu(&id, window, cx);
         let delete_others = self.post_rights_for(&post);
         let mut items = post_row::link_items(&cx.entity().downgrade(), &url, &post, cx);
         if let Some(item) = self.add_my_link_item(&url, &post, cx) {
             items.insert(items.len().saturating_sub(1), item);
         }
         items.extend(Self::context_items_for(&post, self.away, delete_others, cx));
-        self.open_menu(items, at, window, cx);
+        self.open_menu(id.clone(), items, at, window, cx);
     }
 
     fn open_post_file(&mut self, file: SharedString, cx: &mut Context<Self>) {
@@ -3590,6 +3978,23 @@ impl PostHost for ChannelView {
 
     fn copy_post_file_link(&mut self, file: SharedString, cx: &mut Context<Self>) {
         cx.emit(ChannelEvent::CopyPublicLink(file));
+    }
+
+    fn copy_post_image(&mut self, file: SharedString, cx: &mut Context<Self>) {
+        let preview = self
+            .model
+            .iter()
+            .flat_map(|model| model.posts.iter())
+            .find_map(|post| {
+                post.files
+                    .iter()
+                    .find(|shown| shown.id == file)
+                    .and_then(|shown| match &shown.preview {
+                        Some(crate::attachments::UploadSource::Image(image)) => Some(image.clone()),
+                        _ => None,
+                    })
+            });
+        cx.emit(ChannelEvent::CopyImage { file, preview });
     }
 
     fn open_file_menu(
@@ -3603,11 +4008,11 @@ impl PostHost for ChannelView {
         let Some(post) = self.shown_post(&id).cloned() else {
             return;
         };
-        self.select_post(&id, window, cx);
+        self.select_for_menu(&id, window, cx);
         let delete_others = self.post_rights_for(&post);
         let mut items = post_row::file_items(&cx.entity().downgrade(), &file, &post.files, cx);
         items.extend(Self::context_items_for(&post, self.away, delete_others, cx));
-        self.open_menu(items, at, window, cx);
+        self.open_menu(id.clone(), items, at, window, cx);
     }
 
     fn open_in_browser(&mut self, post: SharedString, cx: &mut Context<Self>) {
@@ -3701,7 +4106,7 @@ impl PostHost for ChannelView {
             editing.removed.push(file);
         }
         self.list.update(cx, |list, cx| list.remeasure(cx));
-        cx.notify();
+        self.notify_transcript(cx);
     }
 
     fn open_edit_history(&mut self, id: SharedString, cx: &mut Context<Self>) {
@@ -3726,7 +4131,7 @@ impl PostHost for ChannelView {
                 .added
                 .set_status(&file, AttachmentStatus::Uploading(0.));
             cx.emit(ChannelEvent::RetryUpload(file));
-            cx.notify();
+            self.notify_transcript(cx);
         }
     }
 }
@@ -3742,14 +4147,24 @@ impl ChannelView {
         // heights (#1490).
         cx.observe_global::<crate::hidden_users::HiddenUsers>(|this, cx| {
             this.list.update(cx, |list, cx| list.remeasure(cx));
-            cx.notify();
+            this.notify_transcript(cx);
+        })
+        .detach();
+        cx.observe_window_activation(window, |this, window, _| {
+            this.window_active = window.is_window_active();
+        })
+        .detach();
+        // Undo after a just-edited message's Edited marker comes and goes.
+        cx.observe_global::<crate::edit_undo::EditUndo>(|this, cx| {
+            this.list.update(cx, |list, cx| list.remeasure(cx));
+            this.notify_transcript(cx);
         })
         .detach();
         // A color tag given or taken away shows beside the composer (#1667);
         // the name's menu lists the user's own links (#1685).
         cx.observe_global::<crate::user_notes::UserNotes>(|this, cx| {
             this.rebuild_header_menu(cx);
-            cx.notify();
+            this.notify_transcript(cx);
         })
         .detach();
         cx.subscribe(
@@ -3766,13 +4181,13 @@ impl ChannelView {
                     this.guard_outside = outside;
                     this.rebuild_header_menu(cx);
                 }
-                cx.notify();
+                this.notify_transcript(cx);
             },
         )
         .detach();
         let send_on = SettingsStore::global(cx).read(cx).get().send_on;
         let rows = model.as_ref().map(ChannelModel::rows).unwrap_or_default();
-        let list = cx.new(|cx| MessageListState::new(rows.len(), cx));
+        let list = cx.new(|cx| transcript_list(rows.len(), cx));
         let view = cx.weak_entity();
         let keys = view.clone();
         let people = view.clone();
@@ -3844,6 +4259,13 @@ impl ChannelView {
                         })
                         .unwrap_or(false);
                 }
+                // Cmd/Ctrl+Z in an empty composer takes back the edit just
+                // saved while its Undo shows here; the editor would take it.
+                if crate::edit_undo::is_key(keystroke) {
+                    return keys
+                        .update(cx, |this, cx| this.undo_edit_here(window, cx))
+                        .unwrap_or(false);
+                }
                 // Up and Shift+Up only: Alt+Shift+Up is the unread jump.
                 let mods = &keystroke.modifiers;
                 if keystroke.key != "up" || mods.alt || mods.control || mods.platform {
@@ -3906,8 +4328,8 @@ impl ChannelView {
         crate::updater::watch_composer(&composer, cx);
         #[cfg(not(target_family = "wasm"))]
         crate::spelling::check(&composer, cx);
-        let menu = cx.new(|cx| MenuState::new([], cx));
-        let header_menu = cx.new(|cx| MenuState::new([], cx));
+        let menu = cx.new(|cx| MenuState::new([], cx).compact().consume_dismissing_press());
+        let header_menu = cx.new(|cx| MenuState::new([], cx).compact().consume_dismissing_press());
         let edit = cx.new(|cx| ChannelEditView::new(window, cx));
         let banner_edit = cx.new(|cx| crate::channel_settings::BannerView::new(window, cx));
         let notifications = cx.new(|_| NotificationsView::new());
@@ -3932,6 +4354,17 @@ impl ChannelView {
         let bookmarks = cx.new(|cx| crate::bookmarks::BookmarksBar::new(window, cx));
         let composer_input = composer.read(cx).input().clone();
         let subscriptions = vec![
+            // A post keeps the selection its menu gave it only while the
+            // menu shows, as the web app highlights a post while its menu
+            // is open.
+            cx.observe(&menu, |this, menu, cx| {
+                if !menu.read(cx).is_open()
+                    && let Some(before) = this.selection_before_menu.take()
+                {
+                    this.selection = before;
+                    this.notify_transcript(cx);
+                }
+            }),
             // Typed or set (a draft, a send, a cleared command): the slash
             // command line's suggestions follow the text.
             cx.observe(&composer_input, |this, input, cx| {
@@ -4007,7 +4440,7 @@ impl ChannelView {
                     model.notifications = notifications;
                 }
                 this.rebuild_header_menu(cx);
-                cx.notify();
+                this.notify_transcript(cx);
                 cx.emit(ChannelEvent::SetNotifications {
                     muted,
                     notifications,
@@ -4025,19 +4458,31 @@ impl ChannelView {
                         let chrome = this.composer_chrome();
                         this.draft_len = text.chars().count();
                         this.draft_words = draft_words(&text, this.draft_len);
+                        this.sync_draft_counter(cx);
                         this.sent.edited(&text);
                         this.draft_changed(&text, cx);
                         let slash_changed = this.slash.edited(&text);
-                        if this.draft_len == 0 && this.writing_since.take().is_some() {
+                        if this.draft_len == 0 && this.writing_seen.take().is_some() {
                             cx.notify();
                         }
                         // A restored draft is not the user typing.
                         if !this.draft.is_saved(&text) {
-                            if this.draft_len > 0
-                                && this.writing_since.is_none()
-                                && let Some(model) = this.model.as_ref()
-                            {
-                                this.writing_since = Some((model.id.clone(), now_ms()));
+                            if this.draft_len > 0 {
+                                let began = this.writing_seen.as_ref().is_none_or(|seen| {
+                                    this.model
+                                        .as_ref()
+                                        .is_none_or(|model| model.id != seen.channel)
+                                });
+                                // Typing with the newest messages in view
+                                // is reading what arrived unseen.
+                                let caught_up = this
+                                    .writing_seen
+                                    .as_ref()
+                                    .is_some_and(outgoing::WritingSeen::missed)
+                                    && this.reading_here(cx);
+                                if began || caught_up {
+                                    this.seen_while_writing(cx);
+                                }
                             }
                             this.schedule_draft_save(cx);
                             if this.draft_len > 0 {
@@ -4146,6 +4591,8 @@ impl ChannelView {
             channel_wide: DialogHandle::new(false),
             no_attachment: DialogHandle::new(false),
             duplicate: DialogHandle::new(false),
+            private_link_check: DialogHandle::new(false),
+            private_link: None,
             mistyped_check: DialogHandle::new(false),
             mistyped: None,
             next_unread: None,
@@ -4180,8 +4627,10 @@ impl ChannelView {
             people: PeopleAsk::default(),
             known_people: std::collections::HashMap::new(),
             tray: UploadTray::new("upload"),
+            dialogs: None,
             transcript: None,
-            lightbox: cx.new(|_| LightboxState::new([])),
+            lightbox: Self::new_lightbox(cx),
+            _tray_preview: None,
             lightbox_handle: DialogHandle::new(false),
             lightbox_items: Vec::new(),
             lightbox_post: None,
@@ -4196,6 +4645,7 @@ impl ChannelView {
             pending_jump: None,
             jump_asked: None,
             selection: None,
+            selection_before_menu: None,
             picking: None,
             history: History::default(),
             list_focus: cx.focus_handle(),
@@ -4207,10 +4657,12 @@ impl ChannelView {
             deleting_picked: Vec::new(),
             me: me.into(),
             draft_len: 0,
-            writing_since: None,
+            writing_seen: None,
+            window_active: window.is_window_active(),
+            in_view: true,
+            send_grace: Default::default(),
             draft_words: 0,
             previewing: false,
-            more_tools: false,
             bookmarks_open: false,
             draft: Default::default(),
             _draft_task: None,
@@ -4222,9 +4674,12 @@ impl ChannelView {
             offline: crate::preview::connection() == crate::main_window::ConnectionState::Offline,
             connected: crate::preview::enabled(),
             profile_cards: 0,
+            draft_counter: cx.new(|_| DraftCounter::new()),
+            transcript_gen: 0,
             profile_index: Rc::default(),
             split_controls: false,
             action_menus: Default::default(),
+            menus_for: Default::default(),
             bookmarks,
             apps: Default::default(),
             slash: Default::default(),
@@ -4244,6 +4699,15 @@ impl ChannelView {
 
     pub fn model(&self) -> Option<&ChannelModel> {
         self.model.as_deref()
+    }
+
+    /// Whether `id` is on screen, loaded and at its newest page: opening it
+    /// again would only rebuild the transcript and lose the reader's place.
+    pub fn shows_latest(&self, id: &str) -> bool {
+        self.model
+            .as_ref()
+            .is_some_and(|model| model.id == id && !model.loading)
+            && self.history.at_end
     }
 
     /// Keep the displayed transcript across demo navigation without
@@ -4279,6 +4743,7 @@ impl ChannelView {
             model.as_ref().map_or(0, |model| model.posts.len()),
         );
         let switched = model.as_ref().map(|m| &m.id) != self.model.as_ref().map(|m| &m.id);
+        let was_reading = self.reading_here(cx);
         if switched {
             self.find = None;
             self.spotlight = None;
@@ -4286,7 +4751,6 @@ impl ChannelView {
             self.jumped_from = None;
             self.shown_posts = false;
             self.bookmarks_open = false;
-            self.more_tools = false;
             self.remember_position(cx);
             self.restore_position = model
                 .as_ref()
@@ -4312,7 +4776,7 @@ impl ChannelView {
         self.refresh_header_menu(model.as_ref(), cx);
         let add_members = self.add_members_for.take();
         let count = self.rows.len();
-        self.list = cx.new(|cx| MessageListState::new(count, cx));
+        self.list = cx.new(|cx| transcript_list(count, cx));
         self.day_scroll_top = None;
         self.day_shown = false;
         self.day_hovered = false;
@@ -4383,6 +4847,7 @@ impl ChannelView {
             self.slash.reset();
         }
         self.model = model.map(Rc::new);
+        self.sync_draft_counter(cx);
         self.refresh_mention_hops();
         self.take_private_reply(window, cx);
         self.watch_burns(cx);
@@ -4392,7 +4857,10 @@ impl ChannelView {
         if let Some(id) = add_members {
             self.add_members_to(id, window, cx);
         }
-        cx.notify();
+        if !switched {
+            self.follow_meanwhile(was_reading, cx);
+        }
+        self.notify_transcript(cx);
     }
 
     /// Keeps where the reader is in the open channel, for when they come
@@ -4493,12 +4961,22 @@ impl ChannelView {
             self.mention_hops.clear();
         } else if self.mention_hops_for != first_unread {
             self.mention_hops = unread_mentions(Some(model), &self.rows);
+        } else if !self.mention_hops.is_empty() {
+            // Only a previously gathered list can contain deleted mentions.
+            // Check all pending hops in one pass without restoring seen ones.
+            let mut missing: HashSet<_> = self.mention_hops.iter().cloned().collect();
+            for row in self.rows.iter() {
+                if let Row::Post(index) = row
+                    && let Some(post) = model.posts.get(*index)
+                    && missing.remove(&post.id)
+                    && missing.is_empty()
+                {
+                    return;
+                }
+            }
+            self.mention_hops.retain(|id| !missing.contains(id));
         }
         self.mention_hops_for = first_unread;
-        // A mention deleted since has no row to jump to.
-        let rows = &self.rows;
-        self.mention_hops
-            .retain(|post| post_row(model, rows, post).is_some());
     }
 
     fn next_mention(&mut self, cx: &mut Context<Self>) {
@@ -4532,7 +5010,16 @@ impl ChannelView {
         let top = self.list.read(cx).logical_scroll_top().item_ix;
         let above = post_row(model, &self.rows, next).is_some_and(|row| row < top);
         let count = self.mention_hops.len();
-        Some(
+        // The rows tell which mentions came on screen as they lay out, after
+        // this renders: the pill shows only if one is still off screen, so
+        // a channel opened with its one mention in view never flashes it.
+        let (hops, seen) = (self.mention_hops.clone(), self.seen_hops.clone());
+        let off_screen = move || {
+            let seen = seen.borrow();
+            hops.iter().any(|hop| !seen.contains(hop))
+        };
+        Some(PaintWhen::new(
+            off_screen,
             div()
                 .absolute()
                 .bottom(theme.space(3.))
@@ -4556,7 +5043,7 @@ impl ChannelView {
                         )
                         .on_click(cx.listener(|this, _, _, cx| this.next_mention(cx))),
                 ),
-        )
+        ))
     }
 
     /// Scrolls to the reader's own newest message (#1553), keeping the
@@ -4589,7 +5076,7 @@ impl ChannelView {
         }
         self.list
             .update(cx, |list, cx| list.scroll_to_item(divider, cx));
-        cx.notify();
+        self.notify_transcript(cx);
     }
 
     /// "Mark as read up to here" (#1555): the channel is unread from the
@@ -4651,7 +5138,24 @@ impl ChannelView {
                 }
             }
         }
-        cx.notify();
+        self.notify_transcript(cx);
+    }
+
+    /// The jump waiting for its post, the post asked of sync, and the post
+    /// tinted as a permalink target.
+    #[cfg(test)]
+    pub(crate) fn jump_for_tests(
+        &self,
+    ) -> (
+        Option<SharedString>,
+        Option<SharedString>,
+        Option<SharedString>,
+    ) {
+        (
+            self.pending_jump.clone(),
+            self.jump_asked.clone(),
+            self.permalink.clone(),
+        )
     }
 
     fn jump_without_back(&mut self, post: SharedString, cx: &mut Context<Self>) {
@@ -4679,11 +5183,11 @@ impl ChannelView {
                 .await;
             this.update(cx, |this, cx| {
                 this.permalink = None;
-                cx.notify();
+                this.notify_transcript(cx);
             })
             .ok();
         }));
-        cx.notify();
+        self.notify_transcript(cx);
     }
 
     fn apply_pending_jump(&mut self, cx: &mut Context<Self>) {
@@ -4739,10 +5243,13 @@ impl ChannelView {
         if scrolled_up {
             self.unseen += arrived;
         }
+        // Landed in view above the box the user is writing in, or not.
+        let reading = self.window_active && self.in_view && !scrolled_up && self.history.at_end;
+        self.follow_meanwhile(reading, cx);
         self.apply_pending_jump(cx);
         self.refresh_find();
         self.keep_permalink(cx);
-        cx.notify();
+        self.notify_transcript(cx);
     }
 
     /// The post a jump just marked stays where the jump put it while the
@@ -4788,7 +5295,7 @@ impl ChannelView {
         if model.prepend_posts(posts) == 0 {
             self.list
                 .update(cx, |list, cx| list.remeasure_items(0..1, cx));
-            cx.notify();
+            self.notify_transcript(cx);
             return;
         }
         self.rows = Rc::new(model.rows());
@@ -4808,7 +5315,7 @@ impl ChannelView {
         });
         self.apply_pending_jump(cx);
         self.refresh_find();
-        cx.notify();
+        self.notify_transcript(cx);
     }
 
     /// Sync reports where the history stands after a page: at the start,
@@ -4841,7 +5348,7 @@ impl ChannelView {
                 list.scroll_to_end(cx);
             }
         });
-        cx.notify();
+        self.notify_transcript(cx);
     }
 
     /// The connection went down or came back: waiting sends read "Will
@@ -4850,7 +5357,7 @@ impl ChannelView {
         if self.away != away {
             self.away = away;
             self.list.update(cx, |list, cx| list.remeasure(cx));
-            cx.notify();
+            self.notify_transcript(cx);
         }
     }
 
@@ -4859,7 +5366,7 @@ impl ChannelView {
     pub fn set_connected(&mut self, connected: bool, cx: &mut Context<Self>) {
         if self.connected != connected {
             self.connected = connected;
-            cx.notify();
+            self.notify_transcript(cx);
         }
     }
 
@@ -4907,7 +5414,7 @@ impl ChannelView {
                 list.remeasure_items(row..row + 1, cx);
             }
         });
-        cx.notify();
+        self.notify_transcript(cx);
     }
 
     fn watch_burns(&mut self, cx: &mut Context<Self>) {
@@ -4967,6 +5474,28 @@ impl ChannelView {
         self.model.as_ref()?.posts.iter().find(|post| post.id == id)
     }
 
+    /// The screen reader's notice that an edit in this channel can be
+    /// undone, while it can.
+    fn edit_undo_status(&self, cx: &App) -> Option<gpui_kit::AnyElement> {
+        crate::edit_undo::offered_post(cx)
+            .filter(|post| self.shown_post(post).is_some())
+            .map(|_| crate::edit_undo::status("composer.edit-undo"))
+    }
+
+    /// Undo edit (`edit_undo`) from an empty composer: takes back the edit
+    /// just saved when its message is in this channel. Returns whether it
+    /// did.
+    fn undo_edit_here(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(post) = crate::edit_undo::offered_post(cx)
+            .filter(|post| self.draft_len == 0 && self.shown_post(post).is_some())
+        else {
+            return false;
+        };
+        // Putting the text back may redraw this view, which is busy here.
+        window.defer(cx, move |_, cx| crate::edit_undo::undo(&post, cx));
+        true
+    }
+
     /// The jump pill while the newest posts are not loaded: asks sync for
     /// them and scrolls to the end once they are in (`set_history`, or
     /// `set_model` when they come as a new model).
@@ -4980,7 +5509,7 @@ impl ChannelView {
     /// comes on screen (#1897), until told to stop.
     pub fn wait_for_newest(&mut self, wait: bool, cx: &mut Context<Self>) {
         self.wait_for_newest = wait.then_some((false, false));
-        cx.notify();
+        self.notify_transcript(cx);
     }
 
     fn check_newest(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -4995,7 +5524,7 @@ impl ChannelView {
         if at_newest && !was_at_newest {
             cx.on_next_frame(window, |_, _, cx| cx.emit(ChannelEvent::ReachedNewest));
         } else if recheck {
-            cx.on_next_frame(window, |_, _, cx| cx.notify());
+            cx.on_next_frame(window, |this, _, cx| this.notify_transcript(cx));
         }
     }
 
@@ -5024,7 +5553,7 @@ impl ChannelView {
                 this.list.update(cx, |list, cx| {
                     list.remeasure_items(last.saturating_sub(1)..last, cx)
                 });
-                cx.notify();
+                this.notify_transcript(cx);
             })
             .ok();
         });
@@ -5036,9 +5565,12 @@ impl ChannelView {
         let theme = UiTheme::read(cx).clone();
         if self.history.at_end {
             // Read to the end: the next unread channel, one click on
-            // (#1857).
-            let Some((id, name, mentions)) = self.next_unread.clone() else {
-                return div().into_any_element();
+            // (#1857), unless the reader turned the link off.
+            let shown = SettingsStore::try_global(cx)
+                .is_none_or(|store| store.read(cx).get().next_unread_link);
+            let end = div().debug_selector(|| "channel.end".into());
+            let Some((id, name, mentions)) = self.next_unread.clone().filter(|_| shown) else {
+                return end.into_any_element();
             };
             let label = if mentions > 0 {
                 t!(
@@ -5049,7 +5581,7 @@ impl ChannelView {
             } else {
                 t!("chan-next-unread", channel = name.to_string())
             };
-            return div()
+            return end
                 .flex()
                 .justify_center()
                 .px(scaled(&theme, metrics::GUTTER))
@@ -5101,7 +5633,7 @@ impl ChannelView {
         }
     }
 
-    /// Asks for an older page when the top row shows and nothing stops it.
+    /// Asks for an older page as the reader approaches the top.
     fn request_older(&mut self, cx: &mut Context<Self>) {
         if self.model.is_none()
             || self.history.at_start
@@ -5112,14 +5644,14 @@ impl ChannelView {
         }
         self.history.loading = true;
         cx.emit(ChannelEvent::NearTop);
-        // This runs while the list lays out its top row, so the remeasure
+        // This can run while the list lays out its top row, so remeasurement
         // waits until the list has let go of its state.
         let view = cx.entity().downgrade();
         cx.defer(move |cx| {
             view.update(cx, |this, cx| {
                 this.list
                     .update(cx, |list, cx| list.remeasure_items(0..1, cx));
-                cx.notify();
+                this.notify_transcript(cx);
             })
             .ok();
         });
@@ -5382,17 +5914,6 @@ impl ChannelView {
         }
     }
 
-    /// Of `removed`, the posts someone else deleted while they were on
-    /// screen (#1683): sent, not the user's, with a kept post above them.
-    /// Sync drops older posts only from the top of a long read, so a
-    /// removal under a kept post is a delete.
-    pub fn deleted_by_others(&self, removed: &[SharedString]) -> Vec<SharedString> {
-        self.model
-            .as_ref()
-            .map(|model| deleted_among(&model.posts, removed))
-            .unwrap_or_default()
-    }
-
     /// Leaves a line where each of `ids` was, saying whose message was
     /// deleted, until the channel is opened again (#1683). Nothing of
     /// the message is kept.
@@ -5456,7 +5977,7 @@ impl ChannelView {
             self.editing = None;
         }
         self.refresh_find();
-        cx.notify();
+        self.notify_transcript(cx);
     }
 
     /// Removes a post the server deleted. Only its rows leave the list, so
@@ -5503,7 +6024,7 @@ impl ChannelView {
             self.editing = None;
         }
         self.refresh_find();
-        cx.notify();
+        self.notify_transcript(cx);
     }
 
     fn remove_run(&mut self, run: std::ops::Range<usize>, cx: &mut Context<Self>) {
@@ -5564,9 +6085,14 @@ impl ChannelView {
             this.update(cx, |this, cx| {
                 if let Some(model) = this.model().filter(|model| model.id == id) {
                     // Sending or revisiting can schedule the same demo batch again.
+                    // Stamped as they arrive, as the server stamps a post.
                     let fresh = incoming
                         .into_iter()
                         .filter(|post| !model.posts.iter().any(|seen| seen.id == post.id))
+                        .map(|post| Post {
+                            created_ms: now_ms(),
+                            ..post
+                        })
                         .collect();
                     this.append_posts(fresh, cx);
                 }
@@ -5604,7 +6130,7 @@ impl ChannelView {
         self.composer.update(cx, |composer, cx| {
             composer.set_placeholder(placeholder, window, cx);
         });
-        cx.notify();
+        self.notify_transcript(cx);
     }
 
     pub fn set_details(&mut self, details: crate::live::Details, cx: &mut Context<Self>) {
@@ -5630,7 +6156,7 @@ impl ChannelView {
                 let model = self.model.clone();
                 self.refresh_header_menu(model.as_deref(), cx);
             }
-            cx.notify();
+            self.notify_transcript(cx);
         }
     }
 
@@ -5682,7 +6208,7 @@ impl ChannelView {
         {
             model.profiles = profiles;
             self.index_profiles();
-            cx.notify();
+            self.notify_transcript(cx);
         }
     }
 
@@ -5715,7 +6241,7 @@ impl ChannelView {
                 self.list
                     .update(cx, |list, cx| list.remeasure_items(last - 1..last, cx));
             }
-            cx.notify();
+            self.notify_transcript(cx);
         }
     }
 
@@ -5731,7 +6257,7 @@ impl ChannelView {
         {
             model.admins = admins;
             model.members_loaded = true;
-            cx.notify();
+            self.notify_transcript(cx);
         }
     }
 
@@ -5856,6 +6382,7 @@ impl ChannelView {
         let text = self.composer.read(cx).value(cx);
         self.draft_len = text.chars().count();
         self.draft_words = draft_words(&text, self.draft_len);
+        self.sync_draft_counter(cx);
     }
 
     /// Quote: the post's Markdown, or the part of it selected, quoted, at
@@ -5884,19 +6411,28 @@ impl ChannelView {
             .map_or(DEFAULT_MAX_POST_SIZE, |channel| channel.max_post_size)
     }
 
+    fn sync_draft_counter(&self, cx: &mut Context<Self>) {
+        let (len, words, max) = (self.draft_len, self.draft_words, self.max_post_size());
+        self.draft_counter
+            .update(cx, |counter, cx| counter.set(len, words, max, cx));
+    }
+
+    pub(crate) fn notify_transcript(&mut self, cx: &mut Context<Self>) {
+        self.transcript_gen = self.transcript_gen.wrapping_add(1);
+        cx.notify();
+    }
+
     /// What this view draws around the composer that depends on the
     /// draft: whether it is empty (the key context), whether it can be
-    /// sent, the length counter while it shows, and the link it previews.
-    fn composer_chrome(&self) -> (bool, bool, Option<(usize, usize)>, Option<SharedString>) {
+    /// sent, whether the counter is shown, whether it exceeds the max length
+    /// (Send as file), and the link it previews.
+    fn composer_chrome(&self) -> (bool, bool, bool, bool, Option<SharedString>) {
         let max = self.max_post_size();
-        let counter = (self.draft_len > max
-            || self.draft_len + max / 10 >= max
-            || self.draft_len >= LONG_DRAFT)
-            .then_some((self.draft_len, self.draft_words));
         (
             self.draft_len == 0,
             self.can_send(),
-            counter,
+            DraftCounter::is_shown(self.draft_len, max),
+            self.draft_len > max,
             self.link.url().cloned(),
         )
     }
@@ -5997,7 +6533,7 @@ impl ChannelView {
             .filter(|editing| editing.added.uploads().iter().any(|upload| upload.id == id))
         {
             editing.added.set_status(id, status);
-            cx.notify();
+            self.notify_transcript(cx);
             return;
         }
         if !self.tray.uploads().iter().any(|upload| upload.id == id) {
@@ -6051,7 +6587,7 @@ impl ChannelView {
             });
         }
         self.list.update(cx, |list, cx| list.remeasure(cx));
-        cx.notify();
+        self.notify_transcript(cx);
     }
 
     fn retry_upload(&mut self, id: &SharedString, cx: &mut Context<Self>) {
@@ -6066,6 +6602,80 @@ impl ChannelView {
         // Slash commands and the channel-wide question were settled before
         // the send waited.
         self.send_confirmed(text, window, cx);
+    }
+
+    /// The image viewer, with a right-click menu for the image it shows.
+    fn new_lightbox(cx: &mut Context<Self>) -> Entity<LightboxState> {
+        let view = cx.weak_entity();
+        cx.new(|cx| {
+            let mut lightbox = LightboxState::new([]);
+            lightbox.set_context_menu(
+                move |index, _, _, cx| {
+                    view.upgrade()
+                        .map(|this| this.read(cx).lightbox_menu(&view, index, cx))
+                        .unwrap_or_default()
+                },
+                cx,
+            );
+            lightbox
+        })
+    }
+
+    /// A right-click on the lightbox's image `index`: Copy image (a file's
+    /// original, fetched if need be; a linked image as loaded), then what
+    /// the file or link offers.
+    fn lightbox_menu(
+        &self,
+        view: &gpui_kit::WeakEntity<Self>,
+        index: usize,
+        cx: &App,
+    ) -> Vec<crate::ui::menu::MenuItem> {
+        let post = self
+            .lightbox_post
+            .as_ref()
+            .and_then(|id| self.shown_post(id));
+        let menu = match self.lightbox_items.get(index) {
+            Some(LightboxItem::File(file)) => {
+                let action = |run: fn(&mut Self, SharedString, &mut Context<Self>)| {
+                    let (view, file) = (view.clone(), file.clone());
+                    Rc::new(move |cx: &mut App| {
+                        view.update(cx, |this, cx| run(this, file.clone(), cx)).ok();
+                    }) as crate::post_row::MenuAction
+                };
+                crate::post_row::LightboxMenu {
+                    copy: Some(action(Self::copy_post_image)),
+                    download: Some(action(Self::open_post_file)),
+                    public_link: crate::priority::Features::read(cx)
+                        .public_links
+                        .then(|| action(Self::copy_post_file_link)),
+                    address: None,
+                }
+            }
+            Some(LightboxItem::Link(url)) => crate::post_row::LightboxMenu {
+                copy: post
+                    .and_then(|post| {
+                        post.embeds.iter().find_map(|embed| match embed {
+                            crate::embeds::Embed::Image(image) if image.url == *url => {
+                                image.loaded.clone()
+                            }
+                            _ => None,
+                        })
+                    })
+                    .map(|image| {
+                        let view = view.clone();
+                        Rc::new(move |cx: &mut App| {
+                            let image = image.clone();
+                            view.update(cx, |_, cx| cx.emit(ChannelEvent::CopyLoadedImage(image)))
+                                .ok();
+                        }) as crate::post_row::MenuAction
+                    }),
+                download: None,
+                public_link: None,
+                address: Some(url.clone()),
+            },
+            Some(LightboxItem::Upload(_)) | None => return Vec::new(),
+        };
+        menu.items("post")
     }
 
     /// Opens the lightbox over the images of `post`, at image `index`:
@@ -6084,12 +6694,13 @@ impl ChannelView {
             .iter()
             .filter_map(|item| match item {
                 LightboxItem::File(id) => Some(id.clone()),
-                LightboxItem::Link(_) => None,
+                LightboxItem::Link(_) | LightboxItem::Upload(_) => None,
             })
             .collect::<Vec<_>>();
         // Only this post's full-size images stay; the app still has the
         // others' bytes should their post open again.
         self.full_images.retain(|id, _| files.contains(id));
+        self._tray_preview = None;
         self.lightbox_items = items;
         self.lightbox_post = Some(post);
         self.lightbox
@@ -6232,6 +6843,16 @@ impl ChannelView {
     /// The lightbox, with Download for a file and Copy link and Open in
     /// browser for an image the message links to.
     fn lightbox(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !self.lightbox_handle.is_open() {
+            return lightbox(
+                "channel.lightbox",
+                &self.lightbox_handle,
+                &self.lightbox,
+                Vec::new(),
+                window,
+                cx,
+            );
+        }
         let theme = UiTheme::read(cx).clone();
         let icon = |icon: LucideIcon| {
             lucide(icon)
@@ -6303,7 +6924,19 @@ impl ChannelView {
                     ),
                 ]
             }
-            None => Vec::new(),
+            Some(LightboxItem::Upload(id)) if self.tray.renamable(&id) => vec![hook(
+                "lightbox-rename",
+                Button::new("channel.lightbox.rename")
+                    .size(ButtonSize::Icon)
+                    .variant(ButtonVariant::Ghost)
+                    .aria_label(t!("file-rename-title"))
+                    .child(icon(LucideIcon::Pencil))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.lightbox_handle.close(window, cx);
+                        this.ask_new_name(&id, window, cx);
+                    })),
+            )],
+            Some(LightboxItem::Upload(_)) | None => Vec::new(),
         };
         lightbox(
             "channel.lightbox",
@@ -6318,12 +6951,12 @@ impl ChannelView {
     /// A tray chip with its remove and Retry wired to this view.
     fn upload_chip(&self, upload: &Upload, cx: &mut Context<Self>) -> Attachment {
         let (remove, retry) = (upload.id.clone(), upload.id.clone());
-        let (rename, name) = (upload.id.clone(), upload.name.clone());
+        let (open, rename) = (upload.id.clone(), upload.id.clone());
         let renamable = self.tray.renamable(&upload.id);
         upload
             .chip(
                 "upload",
-                // The chip's own click renames it, so these stop here.
+                // The chip has a click of its own, so these stop here.
                 cx.listener(move |this, _, window, cx| {
                     cx.stop_propagation();
                     this.remove_upload(&remove, window, cx)
@@ -6333,16 +6966,50 @@ impl ChannelView {
                     this.retry_upload(&retry, cx)
                 }),
             )
-            // A click renames it (#1497), unless it came back with a saved
-            // draft: its bytes are on the server, not here.
+            // A click shows the file in the lightbox, as the official client
+            // does, and a right-click renames it (#1497). A file that came
+            // back with a saved draft has its bytes on the server, not here,
+            // so it cannot be renamed.
+            .on_click(
+                cx.listener(move |this, _, window, cx| this.preview_upload(&open, window, cx)),
+            )
             .when(renamable, |chip| {
-                chip.on_click(cx.listener(move |this, _, window, cx| {
-                    let (id, name) = (rename.clone(), name.clone());
-                    let place = this.tray.place(&id).unwrap_or((0, 1));
-                    this.file_rename
-                        .update(cx, |dialog, cx| dialog.open(id, name, place, window, cx));
-                }))
+                chip.on_secondary_click(
+                    cx.listener(move |this, _, window, cx| this.ask_new_name(&rename, window, cx)),
+                )
             })
+    }
+
+    /// Opens the lightbox over the tray's files, at the file `id`.
+    fn preview_upload(&mut self, id: &SharedString, window: &mut Window, cx: &mut Context<Self>) {
+        let uploads = self.tray.uploads();
+        let Some(index) = uploads.iter().position(|upload| &upload.id == id) else {
+            return;
+        };
+        let items = uploads
+            .iter()
+            .map(|upload| LightboxItem::Upload(upload.id.clone()))
+            .collect();
+        self.lightbox_items = items;
+        self.lightbox_post = None;
+        self._tray_preview = Some(
+            self.tray
+                .preview(index, &self.lightbox, |view| &view.tray, cx),
+        );
+        self.lightbox_handle.open(window, cx);
+        cx.notify();
+    }
+
+    /// Opens the rename dialog on the tray file `id` (#1497).
+    fn ask_new_name(&mut self, id: &SharedString, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(upload) = self.tray.uploads().iter().find(|upload| &upload.id == id) else {
+            return;
+        };
+        let name = upload.name.clone();
+        let place = self.tray.place(id).unwrap_or((0, 1));
+        self.file_rename.update(cx, |dialog, cx| {
+            dialog.open(id.clone(), name, place, window, cx)
+        });
     }
 
     /// Moves a tray file one place earlier or later (#1766).
@@ -6385,7 +7052,10 @@ impl ChannelView {
         if let Some(left) = left {
             cx.emit(ChannelEvent::SaveDraft(left));
         }
-        self.draft_len = self.composer.read(cx).value(cx).chars().count();
+        let text = self.composer.read(cx).value(cx);
+        self.draft_len = text.chars().count();
+        self.draft_words = draft_words(&text, self.draft_len);
+        self.sync_draft_counter(cx);
         self.link = Default::default();
         self._link_task = None;
     }
@@ -6407,14 +7077,36 @@ impl ChannelView {
         }
     }
 
+    pub(crate) fn draft_files_match(
+        &self,
+        key: &crate::composer_draft::DraftKey,
+        expected: &[SharedString],
+    ) -> bool {
+        self.draft.files_match(key, &self.tray, expected)
+    }
+
     /// The channel's draft changed elsewhere; the composer follows unless
     /// the user has typed since it was saved.
+    #[cfg(test)]
+    pub(crate) fn composer_for_tests(&self) -> &Entity<ComposerState> {
+        &self.composer
+    }
+
+    /// Whether the composer shows `key`'s draft with something in it.
+    pub fn shows_draft(&self, key: &crate::composer_draft::DraftKey, cx: &gpui_kit::App) -> bool {
+        self.draft.key() == Some(key)
+            && (!self.composer.read(cx).value(cx).trim().is_empty() || !self.tray.is_empty())
+    }
+
     pub fn refresh_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self
             .draft
             .refresh(&self.composer, &mut self.tray, window, cx)
         {
-            self.draft_len = self.composer.read(cx).value(cx).chars().count();
+            let text = self.composer.read(cx).value(cx);
+            self.draft_len = text.chars().count();
+            self.draft_words = draft_words(&text, self.draft_len);
+            self.sync_draft_counter(cx);
             cx.notify();
         }
     }
@@ -6454,7 +7146,15 @@ impl ChannelView {
     /// composer and tells sync (PLAN §4.3: optimistic send through the
     /// outbox). Blank text and text over the limit stay in the composer.
     fn send(&mut self, text: SharedString, window: &mut Window, cx: &mut Context<Self>) {
-        self.remind_send = self.remind_next.take();
+        self.remind_send = self.remind_next.take().or_else(|| {
+            // A question asks for an answer (#2039).
+            let on = SettingsStore::try_global(cx)
+                .is_some_and(|store| store.read(cx).get().remind_questions);
+            (on && outgoing::asks_question(&text)).then(|| {
+                let now = crate::clock::now();
+                crate::nudges::default_after(&now, cx).due_ms(&now)
+            })
+        });
         self.also_send = self.also_next.take();
         crate::composer_history::record(&text, cx);
         self.sent.reset();
@@ -6475,6 +7175,8 @@ impl ChannelView {
             self.composer
                 .update(cx, |composer, cx| composer.set_value("", window, cx));
             self.draft_len = 0;
+            self.draft_words = 0;
+            self.sync_draft_counter(cx);
             return;
         }
         // `s/old/new/` fixes the last message instead of posting (#1501);
@@ -6513,6 +7215,8 @@ impl ChannelView {
             self.composer
                 .update(cx, |composer, cx| composer.set_value("", window, cx));
             self.draft_len = 0;
+            self.draft_words = 0;
+            self.sync_draft_counter(cx);
             return;
         }
         if self.guarded(cx) {
@@ -6596,7 +7300,10 @@ impl ChannelView {
                 cx.background_executor()
                     .timer(std::time::Duration::from_secs(30))
                     .await;
-                if this.update(cx, |_, cx| cx.notify()).is_err() {
+                if this
+                    .update(cx, |this, cx| this.notify_transcript(cx))
+                    .is_err()
+                {
                     break;
                 }
             }
@@ -6612,7 +7319,7 @@ impl ChannelView {
             store.update(cx, |settings| settings.set_display_in(&id, display))
         });
         self.rebuild_header_menu(cx);
-        cx.notify();
+        self.notify_transcript(cx);
     }
 
     /// Where this channel opens when unread (#1773).
@@ -6643,7 +7350,7 @@ impl ChannelView {
             })
         });
         self.rebuild_header_menu(cx);
-        cx.notify();
+        self.notify_transcript(cx);
     }
 
     /// How many loaded posts hiding bot and integration posts leaves out.
@@ -6693,7 +7400,7 @@ impl ChannelView {
                 list.reset(total, cx);
             }
         });
-        cx.notify();
+        self.notify_transcript(cx);
     }
 
     /// What the user hid in this channel (#1678, #1722).
@@ -6786,7 +7493,7 @@ impl ChannelView {
             }
         });
         self.rebuild_header_menu(cx);
-        cx.notify();
+        self.notify_transcript(cx);
     }
 
     /// "Tell me about the next message here" (#1768): on or off for this
@@ -6827,6 +7534,56 @@ impl ChannelView {
             t!("chan-next-message-on")
         } else {
             t!("chan-next-message-off")
+        }));
+    }
+
+    fn watches_joins(&self, cx: &App) -> bool {
+        self.model
+            .as_ref()
+            .is_some_and(|model| watches_joins(&model.id, cx))
+    }
+
+    /// "Tell me when someone joins" (#2036): someone else joining or
+    /// being added notifies, whatever the channel's settings. On this
+    /// computer.
+    fn toggle_join_watch(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.model.as_ref().map(|model| model.id.to_string()) else {
+            return;
+        };
+        let watch = !self.watches_joins(cx);
+        SettingsStore::global(cx).update(cx, |store, cx| {
+            store.update(cx, |settings| settings.set_join_watch(&id, watch))
+        });
+        self.rebuild_header_menu(cx);
+        cx.emit(ChannelEvent::Notice(if watch {
+            t!("chan-join-watch-on")
+        } else {
+            t!("chan-join-watch-off")
+        }));
+    }
+
+    fn watches_header(&self, cx: &App) -> bool {
+        self.model
+            .as_ref()
+            .is_some_and(|model| watches_header(&model.id, cx))
+    }
+
+    /// "Tell me when the header changes" (#2032): a header change by
+    /// someone else notifies, whatever the channel's settings. On this
+    /// computer.
+    fn toggle_header_watch(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.model.as_ref().map(|model| model.id.to_string()) else {
+            return;
+        };
+        let watch = !self.watches_header(cx);
+        SettingsStore::global(cx).update(cx, |store, cx| {
+            store.update(cx, |settings| settings.set_header_watch(&id, watch))
+        });
+        self.rebuild_header_menu(cx);
+        cx.emit(ChannelEvent::Notice(if watch {
+            t!("chan-header-watch-on")
+        } else {
+            t!("chan-header-watch-off")
         }));
     }
 
@@ -6914,9 +7671,29 @@ impl ChannelView {
         self.send_past_duplicate(text, window, cx);
     }
 
-    /// Sends past the duplicate check: the mistyped mention check
+    /// Sends past the duplicate check: the private link check (#2035),
+    /// the other questions, then the message.
+    pub(super) fn send_past_duplicate(
+        &mut self,
+        text: SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let elsewhere = self.model.as_ref().and_then(|model| {
+            private_link_elsewhere(&text, &model.id, &cx.try_global::<PrivateLinks>()?.0)
+        });
+        if let Some(name) = elsewhere {
+            self.held_send = Some(text);
+            self.private_link = Some(name.into());
+            self.private_link_check.open(window, cx);
+            return;
+        }
+        self.send_past_private_link(text, window, cx);
+    }
+
+    /// Sends past the private link check: the mistyped mention check
     /// (#1853), the other questions, then the message.
-    fn send_past_duplicate(
+    pub(super) fn send_past_private_link(
         &mut self,
         text: SharedString,
         window: &mut Window,
@@ -7006,13 +7783,15 @@ impl ChannelView {
             .map(PostFile::from_upload)
             .collect();
         let file_ids: Vec<SharedString> = files.iter().map(|file| file.id.clone()).collect();
-        let Some(mut model) = self.model.as_deref().cloned() else {
+        let Some(model) = self.model.as_deref() else {
             return;
         };
+        let now = now_ms();
+        let (time, day, date, continues) = outgoing_stamp(&model.posts, now);
+        let author_id = own_id(&model.posts);
         let priority = self.take_priority(cx);
         let burn = std::mem::take(&mut self.burn) && self.may_burn(cx);
         self.pending_seq += 1;
-        let last = model.posts.last();
         let post = Post {
             ai_generated: None,
             burn: burn.then_some(Burn::Mine),
@@ -7020,21 +7799,22 @@ impl ChannelView {
             webhook: None,
             tag: None,
             author_status: None,
-            created_ms: 0,
+            created_ms: now,
             id: format!("pending-{}", self.pending_seq).into(),
             author: self.me.clone(),
-            author_id: own_id(&model.posts),
+            author_id,
             kind: PostKind::Regular,
-            time: last.map_or(0, |post| post.time),
-            day: last.map_or_else(|| TODAY.into(), |post| post.day.clone()),
-            date: SharedString::default(),
+            time,
+            day,
+            date,
             body: body.clone(),
             reactions: vec![],
             mentions_me: false,
+            channel_mentions: Default::default(),
             own_mentions: Default::default(),
             edited: false,
-            // Keep the delivery status visible on the new row.
-            continues: false,
+            edited_since_read: false,
+            continues,
             mine: true,
             saved: false,
             pinned: false,
@@ -7048,8 +7828,9 @@ impl ChannelView {
             image_sizes: Vec::new(),
             priority: Self::shown_priority(priority.as_ref()),
         };
-        model.posts.push(post);
-        self.set_model(Some(model), window, cx);
+        // Only the new row joins the list: rebuilding it would measure every
+        // row again in the frame that should only add this one.
+        self.append_posts(vec![post], cx);
         // Your own message always shows, as in Mattermost, even when the
         // list was scrolled up (#678).
         self.unseen = 0;
@@ -7066,10 +7847,21 @@ impl ChannelView {
         self.composer
             .update(cx, |composer, cx| composer.set_value("", window, cx));
         self.draft_len = 0;
+        self.draft_words = 0;
+        self.sync_draft_counter(cx);
         let unfurl = self.link.sent(&body);
         self._link_task = None;
         let file_ids_empty = file_ids.is_empty();
         crate::settings::note_mentions(&body, cx);
+        if let Some(after) = crate::preview::send_confirms_after() {
+            let id: SharedString = format!("pending-{}", self.pending_seq).into();
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(after).await;
+                this.update(cx, |this, cx| this.confirm_in_preview(id, cx))
+                    .ok();
+            })
+            .detach();
+        }
         cx.emit(ChannelEvent::Send {
             text: body.clone(),
             files: file_ids,
@@ -7090,11 +7882,65 @@ impl ChannelView {
         }
     }
 
+    /// The preview's stand-in for sync taking a send
+    /// ([`crate::preview::send_confirms_after`]): the server's copy, under
+    /// its own id, replaces the composer's row as sync's patch does.
+    fn confirm_in_preview(&mut self, id: SharedString, cx: &mut Context<Self>) {
+        let Some(model) = self.model.as_ref() else {
+            return;
+        };
+        let Some(at) = model.posts.iter().position(|post| post.id == id) else {
+            return;
+        };
+        let post = model.posts[at].clone();
+        let sent = Post {
+            id: format!("{id}-sent").into(),
+            status: PostStatus::Sent,
+            // Grouped as the transcript groups the server's posts.
+            continues: outgoing_stamp(&model.posts[..at], post.created_ms).3,
+            ..post
+        };
+        self.remove_posts(&[id], cx);
+        self.append_posts(vec![sent], cx);
+    }
+
     fn retry(&mut self, id: SharedString, cx: &mut Context<Self>) {
         let changed = self.mutate_post(&id, |post| post.status = PostStatus::Pending, cx);
         if changed {
             cx.emit(ChannelEvent::Retry(id));
         }
+    }
+
+    /// The user's name as sync writes it on their posts, for the rows of
+    /// their sends.
+    pub fn set_my_name(&mut self, name: SharedString) {
+        self.me = name;
+    }
+
+    /// Whether the window shows this channel to the user, as it decides
+    /// before marking the channel read: on screen, uncovered and, in split
+    /// view, focused. A post arriving while it doesn't isn't seen.
+    pub fn set_in_view(&mut self, in_view: bool) {
+        self.in_view = in_view;
+    }
+
+    pub fn in_view(&self) -> bool {
+        self.in_view
+    }
+
+    /// Times the user's sends that still look sent ([`SendGrace`]).
+    ///
+    /// [`SendGrace`]: crate::post_row::SendGrace
+    fn watch_sends(&mut self, cx: &mut Context<Self>) {
+        let posts = self
+            .model
+            .as_ref()
+            .map(|model| &model.posts[..])
+            .unwrap_or_default();
+        // Unsent posts sit at the bottom.
+        let recent = &posts[posts.len().saturating_sub(50)..];
+        self.send_grace
+            .watch(recent, cx, |this| &mut this.send_grace, Self::watch_sends);
     }
 
     fn last_own_post(&self) -> Option<SharedString> {
@@ -7169,7 +8015,7 @@ impl ChannelView {
                 list.scroll_to_item(row, cx);
             }
         });
-        cx.notify();
+        self.notify_transcript(cx);
     }
 
     fn cancel_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -7180,7 +8026,7 @@ impl ChannelView {
             self.composer
                 .update(cx, |composer, cx| composer.focus(window, cx));
             self.list.update(cx, |list, cx| list.remeasure(cx));
-            cx.notify();
+            self.notify_transcript(cx);
         }
     }
 
@@ -7273,7 +8119,7 @@ impl ChannelView {
             return false;
         };
         change(post);
-        cx.notify();
+        self.notify_transcript(cx);
         true
     }
 
@@ -7314,7 +8160,7 @@ impl ChannelView {
 
     /// Suggestions for a composer trigger (PLAN §4.3): `@` people from the
     /// channel's profiles, `~` channels from the sidebar, `:` emoji from the
-    /// catalog once two characters narrow it.
+    /// catalog and the server's custom emoji once two characters narrow it.
     fn suggestions(&self, trigger: char, query: &str, cx: &App) -> Vec<ComposerSuggestion> {
         let user_groups = crate::user_groups::UserGroups::read(cx);
         let found = self.suggestions_with(
@@ -7322,6 +8168,7 @@ impl ChannelView {
             query,
             user_groups,
             &crate::emoji::frequent(cx),
+            &crate::emoji::custom_names(cx),
             &OtherChannels::read(cx),
             Some(&SuggestClock::now(cx)),
         );
@@ -7339,12 +8186,14 @@ impl ChannelView {
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn suggestions_with(
         &self,
         trigger: char,
         query: &str,
         user_groups: &[matty_api::models::Group],
         frequent: &[SharedString],
+        custom_emoji: &[String],
         others: &[ChannelRow],
         clock: Option<&SuggestClock>,
     ) -> Vec<ComposerSuggestion> {
@@ -7362,12 +8211,9 @@ impl ChannelView {
             in_channel,
             user_groups,
             frequent,
+            custom_emoji,
             clock,
         )
-    }
-
-    fn typing_line(channel: &ChannelModel, cx: &App) -> impl IntoElement + use<> {
-        typing_line(&channel.typing, cx)
     }
 
     /// Opens the picker for `target` (a post to react to, or the composer).
@@ -7530,7 +8376,7 @@ impl ChannelView {
             self.list
                 .update(cx, |list, cx| list.remeasure_items(row..row + 1, cx));
         }
-        cx.notify();
+        self.notify_transcript(cx);
     }
 
     /// "Select messages" from a post's menu (#1499): picking starts with
@@ -7540,6 +8386,21 @@ impl ChannelView {
         // The composer goes while picking: Escape needs focus in the view.
         window.focus(&self.list_focus, cx);
         self.remeasure_all(cx);
+    }
+
+    /// "Select from here to newest" (#2026): picking starts with that post and
+    /// every loaded one below it.
+    fn start_picking_to_newest(
+        &mut self,
+        id: SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let picked = posts_from(self.model.as_deref(), &self.rows, &id);
+        self.start_picking(id, window, cx);
+        if !picked.is_empty() {
+            self.picking = Some(picked);
+        }
     }
 
     fn toggle_picked(&mut self, id: &SharedString, cx: &mut Context<Self>) {
@@ -7565,7 +8426,7 @@ impl ChannelView {
         let rows = self.list.read(cx).item_count();
         self.list
             .update(cx, |list, cx| list.remeasure_items(0..rows, cx));
-        cx.notify();
+        self.notify_transcript(cx);
     }
 
     /// The picked posts as one text, in channel order: each starts with
@@ -7951,8 +8812,6 @@ impl ChannelView {
         }
     }
 
-    /// Opens the shared menu at the pointer with `items`.
-    /// "Send and remind me if no reply", and when (#1601).
     /// Sends the composer's message here and, once its checks pass, to
     /// `channel` too (#1737).
     pub fn send_also(
@@ -7968,6 +8827,7 @@ impl ChannelView {
         self.also_next = None;
     }
 
+    /// "Send and remind me if no reply", and when (#1601).
     pub(super) fn send_and_remind_items(
         &self,
         heading: bool,
@@ -7984,17 +8844,18 @@ impl ChannelView {
         })
     }
 
+    /// Opens the shared menu at the pointer with `items`, or closes it
+    /// when that press found it open for `target` (see
+    /// [`crate::pointer_menu`]).
     pub(super) fn open_menu(
         &mut self,
+        target: impl Into<SharedString>,
         items: Vec<MenuItem>,
         at: gpui_kit::Point<gpui_kit::Pixels>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.menu.update(cx, |menu, cx| {
-            menu.set_items(items, cx);
-            menu.open_at(Some(at), window, cx);
-        });
+        crate::pointer_menu::open_at(&self.menu, target, items, at, window, cx);
     }
 
     /// Opens one of `id`'s menus at `at`, built from the post as it is now.
@@ -8039,6 +8900,12 @@ impl ChannelView {
                 items.insert(1.min(items.len()), item);
             }
         }
+        // A time written with its zone, in the user's (#2037).
+        if matches!(menu, PostMenu::Context)
+            && let Some(item) = zoned_time_item(&post, cx)
+        {
+            items.insert(0, item);
+        }
         if let Some((query, shown)) = selection_search(&self.menu_selection) {
             items.insert(
                 0,
@@ -8046,6 +8913,7 @@ impl ChannelView {
                     "post.menu.search-selection",
                     t!("chan-search-selection", text = shown),
                 )
+                .icon(LucideIcon::Search)
                 .on_click(cx.listener(move |_, _, _, cx| {
                     cx.emit(ChannelEvent::Slash(crate::slash::Request::Search(
                         query.clone(),
@@ -8053,7 +8921,7 @@ impl ChannelView {
                 })),
             );
         }
-        self.open_menu(items, at, window, cx);
+        self.open_menu(post.id.clone(), items, at, window, cx);
     }
 
     /// The "More" menu. A post the server does not have yet only offers
@@ -8093,6 +8961,10 @@ impl ChannelView {
             }
             let view = view.clone();
             let item = MenuItem::new(gpui_kit::ElementId::Name(item_id), label);
+            let item = match menu_icon(name) {
+                Some(icon) => item.icon(icon),
+                None => item,
+            };
             match menu_key(name) {
                 Some(key) => item.shortcut(key),
                 None => item,
@@ -8102,23 +8974,24 @@ impl ChannelView {
             })
         };
         let body = post.body.clone();
-        let markdown_body = post.body.clone();
+        let plain_body = post.body.clone();
         let source_body = post.body.clone();
+        // The text as written, Markdown and all, as Mattermost copies it.
         let copy_text = act(
             "copy",
             t!("chan-copy-text"),
             Box::new(move |_, _, cx| {
-                cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(plain_text(&body)))
+                cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(body.to_string()))
             }),
         );
         let mut copy_items = vec![
             act(
-                "copy-markdown",
-                t!("chan-copy-markdown"),
+                "copy-plain",
+                t!("chan-copy-plain"),
                 Box::new(move |_, _, cx| {
-                    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
-                        markdown_body.to_string(),
-                    ))
+                    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(plain_text(
+                        &plain_body,
+                    )))
                 }),
             ),
             act(
@@ -8155,15 +9028,18 @@ impl ChannelView {
         }
         // Not on the web, which has no save dialog (#1755).
         #[cfg(not(target_family = "wasm"))]
-        if let Some((language, code)) = matty_markdown::code_blocks(&post.body).into_iter().next() {
-            let more = matty_markdown::code_blocks(&post.body).len() > 1;
-            copy_items.push(act(
-                "save-code",
-                t!("chan-save-code"),
-                Box::new(move |_, _, cx| {
-                    save_code_file(language.as_deref(), code.clone(), more, cx)
-                }),
-            ));
+        {
+            let blocks = matty_markdown::code_blocks(&post.body);
+            let more = blocks.len() > 1;
+            if let Some((language, code)) = blocks.into_iter().next() {
+                copy_items.push(act(
+                    "save-code",
+                    t!("chan-save-code"),
+                    Box::new(move |_, _, cx| {
+                        save_code_file(language.as_deref(), code.clone(), more, cx)
+                    }),
+                ));
+            }
         }
         // A post the server has not taken yet has a local placeholder id.
         if post.status == PostStatus::Sent {
@@ -8209,14 +9085,14 @@ impl ChannelView {
             items.extend(copy_items);
             items.push(MenuItem::separator());
             items.push(
-                MenuItem::new("post.menu.dismiss", t!("chan-dismiss")).on_click(
-                    move |_, window, cx| {
+                MenuItem::new("post.menu.dismiss", t!("chan-dismiss"))
+                    .icon(LucideIcon::X)
+                    .on_click(move |_, window, cx| {
                         let id = dismiss_id.clone();
                         dismiss_view
                             .update(cx, |this, cx| this.delete_post(id, window, cx))
                             .ok();
-                    },
-                ),
+                    }),
             );
             return items;
         }
@@ -8244,16 +9120,36 @@ impl ChannelView {
             ));
             return items;
         }
-        // Keep frequent actions at the top level. The palette records
-        // individual commands through act regardless of their menu group.
+        // As Mattermost's menu: the common actions, then copying, then
+        // editing and deleting; everything else waits under More. The
+        // palette records each command through act whatever its group.
         let mut items = Vec::new();
+        let reply_root = post.thread_root();
+        let reply = act(
+            "reply",
+            t!("chan-reply-in-thread"),
+            Box::new(move |_, _, cx| cx.emit(ChannelEvent::OpenThread(reply_root.clone()))),
+        );
         let forward_id = id.clone();
-        let mut organize = Vec::new();
-        let mut share = vec![act(
+        let forward = act(
             "forward",
             t!("chan-forward"),
             Box::new(move |_, _, cx| cx.emit(ChannelEvent::Forward(forward_id.clone()))),
-        )];
+        );
+        let mut follow = None;
+        let mut organize = Vec::new();
+        let window_root = post.thread_root();
+        let mut share = Vec::new();
+        // A phone has one window.
+        if !gpui_kit::is_mobile() {
+            share.push(act(
+                "thread-window",
+                t!("chan-thread-window"),
+                Box::new(move |_, _, cx| {
+                    cx.emit(ChannelEvent::OpenThreadWindow(window_root.clone()))
+                }),
+            ));
+        }
         if rights.quote && quotable(post) {
             let id = id.clone();
             share.push(act(
@@ -8288,7 +9184,7 @@ impl ChannelView {
                         .is_some_and(|(id, _)| *id == author_id);
                     this.spotlight = (!on).then(|| (author_id.clone(), name.clone()));
                     this.list.update(cx, |list, cx| list.remeasure(cx));
-                    cx.notify();
+                    this.notify_transcript(cx);
                 }),
             ));
         }
@@ -8339,11 +9235,20 @@ impl ChannelView {
         };
         if let Some(label) = follow_label {
             let follow_id = id.clone();
-            organize.push(act(
-                "follow",
-                label,
-                Box::new(move |this, _, cx| this.toggle_follow(follow_id.clone(), cx)),
-            ));
+            let following = post
+                .replies
+                .as_ref()
+                .map_or(post.follow_message == Some(true), |replies| {
+                    replies.following
+                });
+            follow = Some(
+                act(
+                    "follow",
+                    label,
+                    Box::new(move |this, _, cx| this.toggle_follow(follow_id.clone(), cx)),
+                )
+                .icon(follow_icon(following)),
+            );
         }
         let pick_id = id.clone();
         organize.push(act(
@@ -8351,12 +9256,20 @@ impl ChannelView {
             t!("chan-select-messages"),
             Box::new(move |this, window, cx| this.start_picking(pick_id.clone(), window, cx)),
         ));
+        let newest_id = id.clone();
+        organize.push(act(
+            "select-to-newest",
+            t!("chan-select-to-newest"),
+            Box::new(move |this, window, cx| {
+                this.start_picking_to_newest(newest_id.clone(), window, cx)
+            }),
+        ));
         let unread_id = id.clone();
-        items.push(act(
+        let unread = act(
             "unread",
             t!("chan-mark-unread"),
             Box::new(move |_, _, cx| cx.emit(ChannelEvent::MarkUnread(unread_id.clone()))),
-        ));
+        );
         let read_id = id.clone();
         organize.push(act(
             "read-to-here",
@@ -8381,7 +9294,7 @@ impl ChannelView {
                 }),
             ));
         }
-        items.push(MenuItem::submenu(
+        let remind = MenuItem::submenu(
             gpui_kit::ElementId::Name("post.menu.remind".into()),
             t!("chan-remind"),
             RemindAt::ALL
@@ -8411,14 +9324,15 @@ impl ChannelView {
                         },
                     )
                 }]),
-        ));
+        )
+        .icon(LucideIcon::Clock);
         organize.extend(crate::nudges::menu_item(
             "post.menu",
             post,
             &rights.channel,
             cx,
         ));
-        items.extend([
+        let [save, pin] = [
             {
                 let id = id.clone();
                 act(
@@ -8430,6 +9344,7 @@ impl ChannelView {
                     },
                     Box::new(move |this, _, cx| this.toggle_save(id.clone(), cx)),
                 )
+                .icon(save_icon(post.saved))
             },
             {
                 let id = id.clone();
@@ -8442,8 +9357,9 @@ impl ChannelView {
                     },
                     Box::new(move |this, _, cx| this.toggle_pin(id.clone(), cx)),
                 )
+                .icon(pin_icon(post.pinned))
             },
-        ]);
+        ];
         if rights.move_thread && post.kind == PostKind::Regular {
             let id = id.clone();
             organize.push(act(
@@ -8474,14 +9390,14 @@ impl ChannelView {
                 }),
             ));
         }
-        items.push({
+        let copy_link = {
             let id = id.clone();
             act(
                 "copy-link",
                 t!("chan-copy-link"),
                 Box::new(move |_, _, cx| cx.emit(ChannelEvent::CopyLink(id.clone()))),
             )
-        });
+        };
         copy_items.push({
             let id = id.clone();
             let text = plain_text(&post.body);
@@ -8506,14 +9422,14 @@ impl ChannelView {
             cx,
         ));
 
-        if editable_now(post, cx) {
+        let edit = editable_now(post, cx).then(|| {
             let edit_id = id.clone();
-            items.push(act(
+            act(
                 "edit",
                 t!("chan-edit"),
                 Box::new(move |this, window, cx| this.start_edit(edit_id.clone(), window, cx)),
-            ));
-        }
+            )
+        });
         if Self::can_tick(post, cx) {
             let tick_id = id.clone();
             organize.push(act(
@@ -8544,7 +9460,6 @@ impl ChannelView {
                 ));
             }
         }
-        items.push(copy_text);
         if quotable(post) {
             let quote = QuoteCopy::new(post, cx);
             copy_items.push(act(
@@ -8553,22 +9468,22 @@ impl ChannelView {
                 Box::new(move |_, _, cx| cx.emit(ChannelEvent::CopyQuote(quote.clone()))),
             ));
         }
-        items.push(MenuItem::separator());
-        items.push(MenuItem::submenu(
-            "post.menu.share",
-            t!("chan-share-menu"),
-            share,
-        ));
-        items.push(MenuItem::submenu(
-            "post.menu.organize",
-            t!("chan-organize-menu"),
-            organize,
-        ));
-        items.push(MenuItem::submenu(
-            "post.menu.copy-more",
-            t!("chan-copy-more"),
-            copy_items,
-        ));
+        items.extend([reply, forward]);
+        items.extend(follow);
+        items.extend([unread, save, remind, pin, MenuItem::separator()]);
+        items.extend([
+            copy_text,
+            copy_link,
+            MenuItem::submenu("post.menu.copy-more", t!("chan-copy-more"), copy_items)
+                .icon(LucideIcon::Files),
+            MenuItem::separator(),
+        ]);
+        items.extend(edit);
+        share.extend(organize);
+        items.push(
+            MenuItem::submenu("post.menu.more", t!("chan-more-menu"), share)
+                .icon(LucideIcon::Ellipsis),
+        );
         if rights.flag && post.kind == PostKind::Regular && post.status == PostStatus::Sent {
             let target = crate::flag::FlagTarget {
                 post: id.clone(),
@@ -8600,69 +9515,49 @@ impl ChannelView {
         items
     }
 
-    /// The right-click menu: reply and react first, then everything the
-    /// "More" button offers.
+    /// The right-click menu: the "More" button's, with Add reaction after
+    /// Reply.
     fn context_items_for(
         post: &Post,
         away: bool,
         rights: PostRights,
         cx: &Context<Self>,
     ) -> Vec<MenuItem> {
-        // The server does not have it yet: nothing to reply to or react to.
-        if post.status != PostStatus::Sent {
-            return Self::more_items_for(post, away, rights, cx);
-        }
-        let view = cx.entity().downgrade();
-        let id = post.id.clone();
-        let act = |name: &'static str, label: SharedString, run: MenuAction| {
-            let view = view.clone();
-            let item = MenuItem::new(
-                gpui_kit::ElementId::Name(format!("post.context.{name}").into()),
-                label,
-            );
-            match menu_key(name) {
-                Some(key) => item.shortcut(key),
-                None => item,
-            }
-            .on_click(move |_, window, cx| {
-                view.update(cx, |this, cx| run(this, window, cx)).ok();
-            })
-        };
-        let reply_id = post.thread_root();
-        let window_id = post.thread_root();
-        let react_id = id.clone();
-        let mut items = vec![act(
-            "reply",
-            t!("chan-reply-in-thread"),
-            Box::new(move |_, _, cx| cx.emit(ChannelEvent::OpenThread(reply_id.clone()))),
-        )];
-        // A phone has one window.
-        if !gpui_kit::is_mobile() {
-            items.push(act(
-                "thread-window",
-                t!("chan-thread-window"),
-                Box::new(move |_, _, cx| {
-                    cx.emit(ChannelEvent::OpenThreadWindow(window_id.clone()))
-                }),
-            ));
-        }
-        if rights.react && crate::priority::Features::read(cx).can_react_anew(post.reactions.len())
+        let react = rights.react;
+        let mut items = Self::more_items_for(post, away, rights, cx);
+        // The server does not have it yet: nothing to react to.
+        if post.status == PostStatus::Sent
+            && react
+            && crate::priority::Features::read(cx).can_react_anew(post.reactions.len())
         {
             // The picker opens where the menu was, not at the composer.
-            let view = view.clone();
-            items.push(
-                MenuItem::new("post.context.react", t!("chan-add-reaction-menu")).on_click(
-                    move |event, _, cx| {
+            let view = cx.entity().downgrade();
+            let react_id = post.id.clone();
+            items.insert(
+                1.min(items.len()),
+                MenuItem::new("post.context.react", t!("chan-add-reaction-menu"))
+                    .icon(LucideIcon::FaceSlightlySmilingPlus)
+                    .on_click(move |event, _, cx| {
                         let at = crate::post_row::pointer(event);
                         view.update(cx, |this, cx| this.pick_reaction(react_id.clone(), at, cx))
                             .ok();
-                    },
-                ),
+                    }),
             );
         }
-        items.push(MenuItem::separator());
-        items.extend(Self::more_items_for(post, away, rights, cx));
         items
+    }
+
+    /// Selects `id`'s row for the menu about to open on it, unless the
+    /// press is closing that menu; [`Self::selection_before_menu`] comes
+    /// back when the menu closes.
+    fn select_for_menu(&mut self, id: &SharedString, window: &mut Window, cx: &mut Context<Self>) {
+        if crate::pointer_menu::closes(&self.menu, id, window, cx) {
+            return;
+        }
+        if self.selection_before_menu.is_none() {
+            self.selection_before_menu = Some(self.selection);
+        }
+        self.select_post(id, window, cx);
     }
 
     /// Selects the row that shows `id`, if it is in the transcript.
@@ -8676,7 +9571,7 @@ impl ChannelView {
         if row.is_some() {
             self.selection = row;
             window.focus(&self.list_focus, cx);
-            cx.notify();
+            self.notify_transcript(cx);
         }
     }
 
@@ -8828,6 +9723,33 @@ impl ChannelView {
                 },
             );
         }
+        // Each saved reply, found by typing its name (#2033).
+        if let Some(model) = self.model.as_ref() {
+            let place = crate::saved_replies::Place {
+                channel: model.id.to_string(),
+                channel_name: model.name.to_string(),
+                person: model
+                    .person
+                    .as_ref()
+                    .map(|person| person.display_name.to_string()),
+            };
+            for (slot, title, text) in crate::saved_replies::palette(&model.id, cx) {
+                let (composer, place) = (self.composer.downgrade(), place.clone());
+                commands.push(ChannelCommand {
+                    id: format!("channel.saved-reply.{slot}").into(),
+                    label: t!("palette-saved-reply", name = title.to_string()),
+                    run: Rc::new(move |window, cx| {
+                        let text = crate::saved_replies::filled(&text, &place, cx);
+                        composer
+                            .update(cx, |composer, cx| {
+                                composer.insert(&text, window, cx);
+                                composer.focus(window, cx);
+                            })
+                            .ok();
+                    }),
+                });
+            }
+        }
         // Lines on the clipboard can go in as a list (#1726).
         let lines = cx
             .read_from_clipboard()
@@ -8884,11 +9806,10 @@ impl ChannelView {
             t!("sidebar-new-category"),
             ChannelEvent::NewCategory,
         ));
-        Some(MenuItem::submenu(
-            "channel.menu.move",
-            t!("sidebar-move-to"),
-            items,
-        ))
+        Some(
+            MenuItem::submenu("channel.menu.move", t!("sidebar-move-to"), items)
+                .icon(LucideIcon::FolderInput),
+        )
     }
 
     /// "Add to my links here" on a web link's menu (#1685), named for
@@ -8992,7 +9913,11 @@ impl ChannelView {
             MenuItem::new(id, label).on_click(move |_, window, cx| run(window, cx))
         };
         let listed = |id: &'static str, label: SharedString, run: CommandRun| {
-            act(id.into(), label.clone(), Some(label), run)
+            let item = act(id.into(), label.clone(), Some(label), run);
+            match header_menu_icon(id) {
+                Some(icon) => item.icon(icon),
+                None => item,
+            }
         };
         let on_view = |run: fn(&mut Self, &mut Window, &mut Context<Self>)| {
             let view = view.clone();
@@ -9081,12 +10006,17 @@ impl ChannelView {
                         )
                     }),
                 )
+                .icon(LucideIcon::BellOff)
             },
             emit(
                 "channel.menu.copy-link",
                 t!("chan-copy-link"),
                 ChannelEvent::CopyChannelLink,
             ),
+        ];
+        // Finding things here, under one item, to keep the menu as short
+        // as Mattermost's.
+        let mut find = vec![
             listed(
                 "channel.menu.jump-date",
                 t!("chan-jump-date"),
@@ -9102,7 +10032,7 @@ impl ChannelView {
                 on_view(Self::open_links),
             ),
         ];
-        items.extend(self.my_links_menu(&view, cx));
+        find.extend(self.my_links_menu(&view, cx));
         // While there is a New messages line (#1637).
         if model.is_some_and(|model| model.first_unread.is_some()) {
             items.push(listed(
@@ -9114,7 +10044,7 @@ impl ChannelView {
         // A group message has no name for `in:` to take.
         let direct = model.is_some_and(|m| matches!(m.kind, ChannelKind::Direct { .. }));
         if is_channel || direct {
-            items.push(emit(
+            find.push(emit(
                 "channel.menu.search-here",
                 if is_channel {
                     t!("chan-search-here-channel")
@@ -9123,27 +10053,31 @@ impl ChannelView {
                 },
                 ChannelEvent::SearchHere,
             ));
-            items.push(emit(
+            find.push(emit(
                 "channel.menu.search-mine-here",
                 t!("chan-search-mine-here"),
                 ChannelEvent::SearchMineHere,
             ));
-            items.push(emit(
+            find.push(emit(
                 "channel.menu.search-mentions-here",
                 t!("chan-search-mentions-here"),
                 ChannelEvent::SearchMentionsHere,
             ));
-            items.push(emit(
+            find.push(emit(
                 "channel.menu.threads-here",
                 t!("chan-threads-here"),
                 ChannelEvent::ThreadsHere,
             ));
-            items.push(emit(
+            find.push(emit(
                 "channel.menu.saved-here",
                 t!("chan-saved-here"),
                 ChannelEvent::SavedHere,
             ));
         }
+        items.push(
+            MenuItem::submenu("channel.menu.find", t!("chan-menu-find"), find)
+                .icon(LucideIcon::Search),
+        );
         // As in Mattermost, right after the first block.
         items.extend(model.and_then(|model| self.move_to_menu(model, cx)));
         items.extend([
@@ -9153,6 +10087,8 @@ impl ChannelView {
                 t!("chan-menu-notifications"),
                 on_view(Self::open_notifications),
             ),
+        ]);
+        let alerts = vec![
             listed(
                 "channel.menu.next-message",
                 if model.is_some_and(|model| watching_next(&model.id, cx)) {
@@ -9161,6 +10097,24 @@ impl ChannelView {
                     t!("chan-menu-next-message")
                 },
                 on_view(Self::toggle_next_message),
+            ),
+            listed(
+                "channel.menu.header-watch",
+                if self.watches_header(cx) {
+                    t!("chan-menu-header-watch-off")
+                } else {
+                    t!("chan-menu-header-watch")
+                },
+                on_view(Self::toggle_header_watch),
+            ),
+            listed(
+                "channel.menu.join-watch",
+                if self.watches_joins(cx) {
+                    t!("chan-menu-join-watch-off")
+                } else {
+                    t!("chan-menu-join-watch")
+                },
+                on_view(Self::toggle_join_watch),
             ),
             listed(
                 "channel.menu.notify-only",
@@ -9194,6 +10148,12 @@ impl ChannelView {
                 },
                 on_view(Self::toggle_guard),
             ),
+        ];
+        items.push(
+            MenuItem::submenu("channel.menu.alerts", t!("chan-menu-alerts"), alerts)
+                .icon(LucideIcon::BellRing),
+        );
+        let mut shown = vec![
             {
                 let opens = model.and_then(|model| {
                     SettingsStore::try_global(cx)
@@ -9226,6 +10186,7 @@ impl ChannelView {
                         .checked(opens == choice)
                     }),
                 )
+                .icon(LucideIcon::ArrowDownToLine)
             },
             {
                 let display = model.and_then(|model| {
@@ -9267,6 +10228,7 @@ impl ChannelView {
                         .checked(display == choice)
                     }),
                 )
+                .icon(LucideIcon::MessageSquareText)
             },
             listed(
                 "channel.menu.collapse-previews",
@@ -9289,10 +10251,10 @@ impl ChannelView {
                 },
                 on_view(Self::toggle_integrations),
             ),
-        ]);
+        ];
         // Only while the account shows them at all (#1722).
         if SettingsStore::try_global(cx).is_some_and(|store| store.read(cx).get().join_leave) {
-            items.push(listed(
+            shown.push(listed(
                 "channel.menu.activity",
                 if self.activity_hidden(cx) {
                     t!("chan-menu-activity-show")
@@ -9303,7 +10265,7 @@ impl ChannelView {
             ));
         }
         if is_channel {
-            items.push(listed(
+            shown.push(listed(
                 "channel.menu.changes",
                 if self.changes_hidden(cx) {
                     t!("chan-menu-changes-show")
@@ -9313,7 +10275,11 @@ impl ChannelView {
                 on_view(Self::toggle_changes),
             ));
         }
-        items.extend([MenuItem::separator()]);
+        items.push(
+            MenuItem::submenu("channel.menu.shown", t!("chan-menu-shown"), shown)
+                .icon(LucideIcon::Eye),
+        );
+        items.push(MenuItem::separator());
         // Anyone in a conversation may set its header.
         if !is_channel || rights.edit {
             items.push(edit(
@@ -9639,7 +10605,7 @@ impl ChannelView {
             }
             ChannelField::ConvertGroup => return,
         };
-        cx.notify();
+        self.notify_transcript(cx);
         cx.emit(event);
     }
 
@@ -9667,7 +10633,7 @@ impl ChannelView {
             return;
         }
         model.banner = Some(banner.clone());
-        cx.notify();
+        self.notify_transcript(cx);
         cx.emit(ChannelEvent::SetBanner(banner));
     }
 
@@ -9920,14 +10886,25 @@ impl ChannelView {
             Some(channel) => format!("#{}", channel.name).into(),
             None => t!("chan-this-channel"),
         };
+        // Leaving a private channel can't be undone by the user alone
+        // (#2043): say so, and offer muting, which is often what was meant.
+        let private = self
+            .model
+            .as_ref()
+            .is_some_and(|channel| channel.kind == ChannelKind::Private);
+        let mute_instead = private && !self.model.as_ref().is_some_and(|channel| channel.muted);
+        let handle = self.leave.clone();
         let popup = dialog_popup("channel.leave.popup", t!("chan-leave-label"), cx)
             .child(
                 dialog_title("channel.leave.title", cx)
                     .child(t!("chan-leave-title", name = name.to_string())),
             )
             .child(
-                dialog_description("channel.leave.description", cx)
-                    .child(t!("chan-leave-description")),
+                dialog_description("channel.leave.description", cx).child(if private {
+                    t!("chan-leave-description-private")
+                } else {
+                    t!("chan-leave-description")
+                }),
             )
             .child(
                 div()
@@ -9940,6 +10917,17 @@ impl ChannelView {
                             .variant(ButtonVariant::Outline)
                             .label(t!("chan-cancel")),
                     )
+                    .when(mute_instead, |row| {
+                        row.child(
+                            Button::new("channel.leave.mute")
+                                .variant(ButtonVariant::Outline)
+                                .label(t!("chan-leave-mute-instead"))
+                                .on_click(cx.listener(move |_, _, window, cx| {
+                                    handle.close(window, cx);
+                                    cx.emit(ChannelEvent::SetMuted(true));
+                                })),
+                        )
+                    })
                     .child(
                         alert_dialog_action("channel.leave.confirm")
                             .variant(ButtonVariant::Destructive)
@@ -9953,6 +10941,11 @@ impl ChannelView {
         })
     }
 
+    /// The draft the composer holds: this channel's.
+    pub(crate) fn draft_key(&self) -> Option<crate::composer_draft::DraftKey> {
+        self.draft.key().cloned()
+    }
+
     /// Gives the view its part in the window's chrome.
     pub fn set_chrome(&mut self, chrome: crate::chrome::PaneChrome, cx: &mut Context<Self>) {
         if self.chrome != chrome {
@@ -9961,10 +10954,26 @@ impl ChannelView {
         }
     }
 
+    /// The width the window is about to give the view. The frame that
+    /// changes it, as when the right pane opens, then lays the channel out
+    /// for that width (a compact header, narrower images) instead of the
+    /// one after, once the view has measured itself.
+    pub fn expect_width(&mut self, width: Pixels) {
+        self.list_width.set(f32::from(width));
+    }
+
     fn compact(&self, theme: &UiTheme) -> bool {
         gpui_kit::is_mobile()
             || matches!(self.list_width.get(), width if width > 0. && width < f32::from(scaled(theme, 640.)))
             || (self.chrome.leading && self.chrome.sidebar_hidden && self.chrome.stacked)
+    }
+
+    /// Whether the header has room for its members, pinned and files
+    /// buttons. They stay past the compact width, the name truncating
+    /// first, and fold into the channel actions only when the header is too
+    /// narrow to keep some of the name beside them.
+    fn header_counts_shown(&self, theme: &UiTheme) -> bool {
+        !matches!(self.list_width.get(), width if width > 0. && width < f32::from(scaled(theme, 440.)))
     }
 
     // Build the overflow only when requested. Channel settings and favorites
@@ -10097,7 +11106,7 @@ impl ChannelView {
         }
         let mut at = event.position();
         at.y = at.y.max(scaled(UiTheme::read(cx), metrics::HEADER_HEIGHT));
-        self.open_menu(items, at, window, cx);
+        self.open_menu("chrome", items, at, window, cx);
     }
 
     fn header(
@@ -10133,14 +11142,17 @@ impl ChannelView {
         // A direct message's title leads with the person's picture and
         // presence, as in Mattermost.
         let person_avatar = match (&channel.kind, &channel.person) {
-            (ChannelKind::Direct { presence }, Some(person)) => Some(crate::avatars::with_picture(
-                Avatar::new(gpui_kit::ElementId::Name("channel.header.avatar".into()))
-                    .size(AvatarSize::Sm)
-                    .fallback(person.display_name.chars().take(1).collect::<String>())
-                    .status(style::avatar_status(*presence, &Palette::read(cx)))
-                    .status_size(scaled(&theme, 6.))
-                    .ring_color(theme.colors.background),
-                &person.user_id,
+            (ChannelKind::Direct { presence }, Some(person)) => Some(style::with_presence(
+                crate::avatars::with_picture(
+                    Avatar::new(gpui_kit::ElementId::Name("channel.header.avatar".into()))
+                        .size(AvatarSize::Sm)
+                        .fallback(person.display_name.chars().take(1).collect::<String>()),
+                    &person.user_id,
+                    cx,
+                ),
+                24.,
+                style::shown_presence(*presence, person.tag),
+                theme.colors.background,
                 cx,
             )),
             _ => None,
@@ -10162,6 +11174,98 @@ impl ChannelView {
                         .size(scaled(&theme, metrics::ICON))
                         .text_color(theme.colors.accent_foreground),
                 )
+        };
+        // Members, pinned and files beside the name, as in Mattermost: each
+        // opens its panel and shows pressed while it is open.
+        let counts: Vec<gpui_kit::AnyElement> = if self.header_counts_shown(&theme) {
+            let members = t!("chan-members-count", count = channel.members);
+            let pinned = if channel.pinned > 0 {
+                t!("chan-pinned-count", count = channel.pinned)
+            } else {
+                t!("chan-pinned-tip")
+            };
+            let direct = matches!(channel.kind, ChannelKind::Direct { .. });
+            [
+                (!direct).then(|| {
+                    (
+                        "channel.header.members",
+                        members.clone(),
+                        actions::tooltip_text(&members, "Channel info"),
+                        LucideIcon::Users,
+                        Some(channel.members),
+                        crate::chrome::Panel::Info,
+                        ChannelEvent::OpenInfo,
+                    )
+                }),
+                Some((
+                    "channel.header.pinned",
+                    pinned.clone(),
+                    t!("chan-pinned-tip"),
+                    LucideIcon::Pin,
+                    (channel.pinned > 0).then_some(channel.pinned),
+                    crate::chrome::Panel::Pinned,
+                    ChannelEvent::OpenPinned,
+                )),
+                Some((
+                    "channel.header.files",
+                    t!("chan-files-tip"),
+                    t!("chan-files-tip"),
+                    LucideIcon::FileText,
+                    None,
+                    crate::chrome::Panel::Files,
+                    ChannelEvent::OpenFiles,
+                )),
+            ]
+            .into_iter()
+            .flatten()
+            .map(|(id, label, tip, glyph, count, panel, event)| {
+                let pressed = open == Some(panel);
+                let color = if pressed {
+                    theme.colors.accent_foreground
+                } else {
+                    muted
+                };
+                style::tipped(
+                    SharedString::from(format!("{id}.tip")),
+                    tip,
+                    Button::new(id)
+                        .aria_label(label)
+                        // Pressed for assistive technology too.
+                        .style_with({
+                            let theme = theme.clone();
+                            move |button| {
+                                style_button(
+                                    button,
+                                    false,
+                                    ButtonVariant::Ghost,
+                                    ButtonSize::Sm,
+                                    &theme,
+                                )
+                                .aria_toggled(if pressed {
+                                    gpui_kit::Toggled::True
+                                } else {
+                                    gpui_kit::Toggled::False
+                                })
+                            }
+                        })
+                        .px(theme.space(1.))
+                        .gap(theme.space(1.))
+                        .type_style(style::META, &theme)
+                        .text_color(color)
+                        .when(pressed, |button| button.bg(theme.colors.accent))
+                        .child(
+                            lucide(glyph)
+                                .size(scaled(&theme, metrics::ICON_SMALL))
+                                .text_color(color),
+                        )
+                        .children(count.map(|count| count.to_string()))
+                        .on_click(cx.listener(move |_, _, _, cx| cx.emit(event.clone()))),
+                )
+                .into_any_element()
+            })
+            .collect()
+        } else {
+            Vec::new()
         };
         // Keep the guest warning in the fixed controls even when the topic
         // collapses. The tooltip and accessible name retain the total.
@@ -10199,8 +11303,10 @@ impl ChannelView {
                     .gap(theme.space(1.))
                     .child(
                         Menu::new(&self.header_menu, t!("chan-menu"))
+                            .min_w_0()
                             .trigger(
                                 div()
+                                    .min_w_0()
                                     .flex()
                                     .items_center()
                                     .gap(theme.space(1.5))
@@ -10209,6 +11315,7 @@ impl ChannelView {
                                     .children(person_avatar)
                                     .children(kind_icon.filter(|_| !channel.shared).map(|glyph| {
                                         lucide(glyph)
+                                            .flex_shrink_0()
                                             .size(scaled(&theme, metrics::ICON))
                                             .text_color(muted)
                                     }))
@@ -10231,10 +11338,11 @@ impl ChannelView {
                                                 }),
                                         )
                                     })
-                                    .child(div().min_w_0().truncate().child(channel.name.clone()))
+                                    .child(name_title(&channel.name))
                                     .children(person_tag)
                                     .child(
                                         lucide(LucideIcon::ChevronDown)
+                                            .flex_shrink_0()
                                             .size(scaled(&theme, metrics::ICON_SMALL))
                                             .text_color(muted),
                                     ),
@@ -10245,15 +11353,19 @@ impl ChannelView {
                                     style_button(
                                         button
                                             .aria_label(t!("chan-menu"))
-                                            .px(theme.space(if compact { 0. } else { 2. }))
-                                            .when(compact, |b| {
-                                                b.min_w_0().max_w_full().flex_shrink(1.)
-                                            }),
+                                            .px(theme.space(if compact { 0. } else { 2. })),
                                         false,
                                         ButtonVariant::Ghost,
                                         ButtonSize::Sm,
                                         &theme,
                                     )
+                                    // After the button's own style, which
+                                    // keeps it from shrinking: a long name
+                                    // truncates instead of pushing the star
+                                    // and the actions out of the header.
+                                    .min_w_0()
+                                    .max_w_full()
+                                    .flex_shrink(1.)
                                 }
                             }),
                     )
@@ -10280,7 +11392,10 @@ impl ChannelView {
                                         }),
                                 ),
                         ))
-                        .children(
+                    })
+                    .children(counts)
+                    .when(!compact, |row| {
+                        row.children(
                             channel
                                 .person
                                 .as_ref()
@@ -10356,6 +11471,7 @@ impl ChannelView {
                         "channel.more.tip",
                         t!("chan-actions"),
                         action("channel.more", t!("chan-actions"), LucideIcon::Ellipsis)
+                            .opens_menu()
                             .on_click(cx.listener(Self::channel_actions)),
                     )),
             )
@@ -10379,6 +11495,8 @@ impl ChannelView {
             t!("chan-header"),
         )
         .min_w_0()
+        // The purpose gives up its room before the channel's name.
+        .flex_shrink(style::YIELD_FIRST)
         // Passive: the header is text to read, not a control, so a click
         // leaves focus where it was and typing still reaches the composer.
         // Keyboard users find the whole header in Channel info.
@@ -10451,17 +11569,18 @@ impl ChannelView {
         let theme = UiTheme::read(cx);
         let shows_status = crate::settings::SettingsStore::try_global(cx)
             .is_none_or(|store| store.read(cx).get().avatar_status);
-        let avatar = avatar
-            .aria_label(post.author.clone())
-            .when(shows_status, |avatar| {
-                avatar
-                    .status(crate::style::avatar_status(
-                        profile.presence,
-                        &crate::style::Palette::read(cx),
-                    ))
-                    .ring_color(theme.colors.background)
-            });
-        let label = crate::style::presence_name(&post.author, profile.presence);
+        let presence = style::shown_presence(profile.presence, profile.tag);
+        let avatar = style::with_presence(
+            avatar.aria_label(post.author.clone()),
+            32.,
+            presence.filter(|_| shows_status),
+            theme.colors.background,
+            cx,
+        );
+        let label = match presence {
+            Some(presence) => style::presence_name(&post.author, presence),
+            None => post.author.clone(),
+        };
         Self::profile_popover(&id, "profile", label, avatar, profile, card, cx)
     }
 
@@ -10571,7 +11690,7 @@ impl ChannelView {
     #[allow(clippy::too_many_arguments)]
     fn webhook_popover(
         id: &SharedString,
-        slot: &str,
+        slot: &'static str,
         post: &Post,
         webhook: &crate::webhooks::Webhook,
         trigger: impl IntoElement,
@@ -10603,15 +11722,17 @@ impl ChannelView {
     /// `trigger` wrapped in the author's profile card: resting on it opens
     /// the card, and a click or Enter pins it (gpuicn's hover popover,
     /// #118). `slot` keeps the avatar's card and the name's apart.
+    #[allow(clippy::too_many_arguments)]
     fn profile_popover(
         id: &SharedString,
-        slot: &str,
+        slot: &'static str,
         label: impl Into<SharedString>,
         trigger: impl IntoElement,
         profile: UserProfile,
         card: usize,
         cx: &mut Context<Self>,
     ) -> gpui_kit::AnyElement {
+        let label = label.into();
         let view = cx.entity().downgrade();
         let card_id = id.clone();
         let popover = hover_popover(
@@ -10642,10 +11763,10 @@ impl ChannelView {
                         .ok();
                 });
             }
-            // Each action closes the card by giving it a fresh id.
+            // Each action closes the card and bumps its id so reopening starts clean.
             let close = |this: &mut Self, cx: &mut Context<Self>| {
                 this.profile_cards += 1;
-                cx.notify();
+                this.notify_transcript(cx);
             };
             profile_card(
                 &card_id,
@@ -10745,13 +11866,14 @@ impl ChannelView {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn post_row(
-        post: &Post,
+        (channel, post_index, continuation): (&Rc<ChannelModel>, usize, bool),
         profile: Option<&UserProfile>,
         editor: Option<&crate::post_row::EditBox>,
         highlight: MessageHighlight,
         (
-            away,
+            (away, settling),
             previews_collapsed,
             profile_card,
             no_reactions,
@@ -10759,9 +11881,8 @@ impl ChannelView {
             picking,
             density,
             spotlight,
-            compact,
         ): (
-            bool,
+            (bool, bool),
             bool,
             usize,
             bool,
@@ -10769,11 +11890,11 @@ impl ChannelView {
             bool,
             MessageDensity,
             bool,
-            bool,
         ),
         menus: &crate::interactive::Menus,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
+        let post = &channel.posts[post_index];
         let theme = UiTheme::read(cx).clone();
         let id = post.id.clone();
         let view = cx.entity().downgrade();
@@ -10790,7 +11911,7 @@ impl ChannelView {
             RowParts {
                 away,
                 highlight,
-                continuation: post.continues,
+                continuation,
                 avatar,
                 author,
                 editor,
@@ -10799,6 +11920,7 @@ impl ChannelView {
                 reactable: !no_reactions,
                 image_width,
                 author_zone: profile.and_then(|profile| profile.time_zone.as_deref()),
+                settling,
             },
             cx,
         )
@@ -10852,14 +11974,16 @@ impl ChannelView {
         // No toolbar while picking messages: a click picks (#1499).
         .when(!picking && !gpui_kit::is_mobile(), |row| {
             row.actions_with({
-                let (view, post) = (view.clone(), post.clone());
-                move |_, cx| Self::hover_actions(&view, &post, cx)
+                // Keep the same snapshot as the row, without cloning a post
+                // (including files and reactions) for every layout pass.
+                let (view, channel) = (view.clone(), channel.clone());
+                move |_, cx| Self::hover_actions(&view, &channel.posts[post_index], cx)
             })
         })
         .px(scaled(&theme, metrics::GUTTER));
         if let Some(summary) = &post.replies {
             // Under the reactions, as in Mattermost.
-            row = row.footer(Self::reply_footer(&id, summary, compact, cx));
+            row = row.footer(Self::reply_footer(&id, summary, cx));
         }
         // Right-click selects the row and opens the same actions as the
         // toolbar's "More" button, plus reply and react (PLAN §4.2). It
@@ -10873,7 +11997,7 @@ impl ChannelView {
                     if this.picking.is_some() {
                         return;
                     }
-                    this.select_post(&id, window, cx);
+                    this.select_for_menu(&id, window, cx);
                     this.open_post_menu(&id, PostMenu::Context, event.position, window, cx);
                 }),
             )
@@ -10947,11 +12071,7 @@ impl ChannelView {
                 view,
                 &id,
                 "pin",
-                if post.pinned {
-                    LucideIcon::PinOff
-                } else {
-                    LucideIcon::Pin
-                },
+                pin_icon(post.pinned),
                 if post.pinned {
                     t!("chan-unpin")
                 } else {
@@ -10967,29 +12087,13 @@ impl ChannelView {
                 view,
                 &id,
                 "save",
-                if post.saved {
-                    LucideIcon::BookmarkCheck
-                } else {
-                    LucideIcon::Bookmark
-                },
+                save_icon(post.saved),
                 if post.saved {
                     t!("chan-unsave")
                 } else {
                     t!("chan-save")
                 },
                 move |this, _, cx| this.toggle_save(save.clone(), cx),
-                cx,
-            ));
-        }
-        // The floating toolbar never changes the author line or row height.
-        if post.mine && !post.continues && post.author_status.is_none() && post.webhook.is_none() {
-            extra.push(extra_action(
-                view,
-                &id,
-                "update-status",
-                LucideIcon::UserRoundPen,
-                t!("chan-update-status"),
-                |_, _, cx| cx.emit(ChannelEvent::SetCustomStatus),
                 cx,
             ));
         }
@@ -11197,13 +12301,22 @@ impl ChannelView {
     fn reply_footer(
         id: &SharedString,
         summary: &ReplySummary,
-        compact: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
         let label = t!("chan-replies", count = summary.count);
+        let last = t!(
+            "chan-last-reply",
+            // "Last reply last week", as Mattermost says it.
+            when = crate::threads::ago(summary.last_at, &crate::clock::now())
+                .unwrap_or_else(|| summary.last_reply_label(ClockFormat::current(cx)))
+                .to_string()
+        );
         let open_id = id.clone();
         let follow_id = id.clone();
+        let quiet = theme.colors.muted_foreground;
+        let following = summary.following;
+        let follow_theme = theme.clone();
         let (press_id, window_id) = (id.clone(), id.clone());
         div()
             .id(gpui_kit::ElementId::Name(
@@ -11229,7 +12342,12 @@ impl ChannelView {
                 }),
             )
             .role(gpui_kit::Role::Button)
-            .aria_label(t!("chan-open-thread", replies = label.to_string()))
+            .test_support()
+            .aria_label(t!(
+                "chan-open-thread",
+                replies = label.to_string(),
+                last = last.to_string()
+            ))
             .mt(theme.space(1.))
             .ml(px(-6.))
             .px(theme.space(1.5))
@@ -11238,7 +12356,6 @@ impl ChannelView {
             .w_auto()
             .max_w_full()
             .flex()
-            .flex_wrap()
             .items_center()
             .gap(theme.space(2.))
             .cursor_pointer()
@@ -11247,6 +12364,8 @@ impl ChannelView {
                 cx.stop_propagation();
                 cx.emit(ChannelEvent::OpenThread(open_id.clone()))
             }))
+            // As in Mattermost: three faces and a "+N" for the rest, whose
+            // pictures are never drawn, so never fetched.
             .child(
                 crate::avatars::group(
                     &format!("post.{id}.thread.people"),
@@ -11255,48 +12374,96 @@ impl ChannelView {
                             .participant_ids
                             .iter()
                             .map(SharedString::as_ref)
-                            .chain(std::iter::repeat("")),
+                            .chain(std::iter::repeat(""))
+                            .enumerate()
+                            .map(|(at, user)| if at < THREAD_FACES { user } else { "" }),
                     ),
                     cx,
                 )
-                .max(3),
+                .max(THREAD_FACES)
+                .flex_shrink_0(),
             )
+            // The count is quiet, with Mattermost's reply arrow: the row
+            // is the button, not a link.
             .child(
                 div()
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .gap(theme.space(1.5))
                     .type_style(style::UI_STRONG, &theme)
-                    .text_color(theme.colors.link())
+                    .text_color(quiet)
+                    .child(
+                        lucide(LucideIcon::Reply)
+                            .size(scaled(&theme, metrics::ICON_SMALL))
+                            .text_color(quiet),
+                    )
                     .child(label),
             )
             .when(summary.unread(), |this| {
                 this.child(
                     div()
+                        .flex_shrink_0()
                         .size(theme.space(2.))
                         .rounded_full()
                         .bg(theme.colors.primary),
                 )
             })
-            .when(!compact, |row| {
-                row.child(
-                    div()
-                        .type_style(style::META, &theme)
-                        .text_color(theme.colors.muted_foreground)
-                        .child(t!(
-                            "chan-last-reply",
-                            // "Last reply last week", as Mattermost says it.
-                            when = crate::threads::ago(summary.last_at, &crate::clock::now())
-                                .unwrap_or_else(
-                                    || summary.last_reply_label(ClockFormat::current(cx))
-                                )
-                                .to_string()
-                        )),
-                )
-            })
+            // Secondary to the count, as Mattermost's timestamps are:
+            // smaller, regular and quieter (but 4.5:1), on its baseline. In a
+            // narrow pane it gives way first, so Follow stays on the row.
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .type_style(style::META, &theme)
+                    .line_height(theme.text(style::UI_STRONG.line))
+                    .relative()
+                    .top(baseline_drop(
+                        &theme,
+                        style::UI_STRONG.size,
+                        style::META.size,
+                        cx,
+                    ))
+                    .text_color(crate::contrast::thread_last_reply(&theme.colors))
+                    .child(last),
+            )
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .w(px(1.))
+                    .h(theme.space(4.))
+                    .bg(theme.colors.border),
+            )
+            // Follow in the text color; Following in the link color on a
+            // tint of it, as in Mattermost.
             .child(
                 Button::new(gpui_kit::ElementId::Name(
                     format!("post.{id}.thread.follow").into(),
                 ))
-                .variant(ButtonVariant::Ghost)
                 .size(ButtonSize::Xs)
+                .style_with(move |base| {
+                    let colors = follow_theme.colors;
+                    let ghost = style_button(
+                        base,
+                        false,
+                        ButtonVariant::Ghost,
+                        ButtonSize::Xs,
+                        &follow_theme,
+                    );
+                    if following {
+                        let link = colors.link();
+                        ghost
+                            .text_color(link)
+                            .bg(link.opacity(0.12))
+                            .hover(move |style| style.bg(link.opacity(0.2)))
+                    } else {
+                        let text = colors.foreground;
+                        ghost
+                            .text_color(text)
+                            .hover(move |style| style.bg(text.opacity(0.08)))
+                    }
+                })
                 .label(if summary.following {
                     t!("chan-following")
                 } else {
@@ -11362,7 +12529,8 @@ impl ChannelView {
         let centered = centered_width(cx);
         // A narrow column keeps the line to one row: no names (#1881).
         let compact = self.compact(&theme);
-        let new_messages = new_messages_label(&channel, self.history.at_end, !compact, cx);
+        let at_end = self.history.at_end;
+        let new_messages = std::cell::OnceCell::new();
         MessageList::new("channel.transcript", &self.list, move |index, _, cx| {
             centered_row(
                 centered,
@@ -11396,8 +12564,9 @@ impl ChannelView {
                         ))
                         .into_any_element(),
                     Some(Row::NewMessages) => {
-                        new_messages_divider("new-messages", new_messages.clone(), cx)
-                            .into_any_element()
+                        let label = new_messages
+                            .get_or_init(|| new_messages_label(&channel, at_end, !compact, cx));
+                        new_messages_divider("new-messages", label.clone(), cx).into_any_element()
                     }
                     Some(Row::System(post)) => {
                         let post = &channel.posts[*post];
@@ -11410,23 +12579,14 @@ impl ChannelView {
                         let posts = channel.posts.get(*first..=*last).unwrap_or_default();
                         view.update(cx, |_, cx| Self::fold_row(posts, cx).into_any_element())
                     }
-                    Some(Row::Post(post)) => {
-                        let post = &channel.posts[*post];
+                    Some(Row::Post(post_index)) => {
+                        let post = &channel.posts[*post_index];
                         // The post after a fold heads its own group (#1724).
-                        let unfolded;
-                        let post = if post.continues
-                            && matches!(
+                        let continuation = post.continues
+                            && !matches!(
                                 index.checked_sub(1).and_then(|at| rows.get(at)),
                                 Some(Row::Fold { .. })
-                            ) {
-                            unfolded = Post {
-                                continues: false,
-                                ..post.clone()
-                            };
-                            &unfolded
-                        } else {
-                            post
-                        };
+                            );
                         // A webhook posts under its own name; its card
                         // names the person who made it.
                         let profile = if post.webhook.is_some() {
@@ -11458,13 +12618,18 @@ impl ChannelView {
                                     &post.id,
                                     this.model.as_ref().map(|model| model.id.as_ref()),
                                 );
-                            let row = Self::post_row(
+                            let settling = crate::post_row::settling(
                                 post,
+                                away,
+                                this.send_grace.slow_through(),
+                            );
+                            let row = Self::post_row(
+                                (&channel, *post_index, continuation),
                                 profile,
                                 editor.as_ref(),
                                 highlight,
                                 (
-                                    away,
+                                    (away, settling),
                                     previews_collapsed,
                                     this.profile_cards,
                                     !this.may_react(),
@@ -11474,7 +12639,6 @@ impl ChannelView {
                                     this.spotlight
                                         .as_ref()
                                         .is_some_and(|(id, _)| *id == post.author_id),
-                                    compact,
                                 ),
                                 &this.action_menus,
                                 cx,
@@ -11500,7 +12664,7 @@ impl ChannelView {
                                         && !seen.borrow().contains(&id)
                                     {
                                         seen.borrow_mut().push(id.clone());
-                                        view.update(cx, |_, cx| cx.notify()).ok();
+                                        view.update(cx, |this, cx| this.notify_transcript(cx)).ok();
                                     }
                                 })
                                 .into_any_element()
@@ -11552,7 +12716,7 @@ impl ChannelView {
             self.composer
                 .update(cx, |composer, cx| composer.focus(window, cx));
         }
-        cx.notify();
+        self.notify_transcript(cx);
     }
 
     /// Enters selection mode on the newest post, from Shift+Tab in the
@@ -11565,7 +12729,7 @@ impl ChannelView {
         if newest.is_some() {
             self.selection = newest;
             window.focus(&self.list_focus, cx);
-            cx.notify();
+            self.notify_transcript(cx);
         }
     }
 
@@ -11622,7 +12786,7 @@ impl ChannelView {
             "f" => cx.emit(ChannelEvent::Forward(id)),
             "t" if post.replies.is_some() => self.toggle_follow(id, cx),
             "c" => {
-                cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(plain_text(&post.body)))
+                cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(post.body.to_string()))
             }
             "l" => cx.emit(ChannelEvent::CopyLink(id)),
             "w" => match crate::nudges::toggle_default(&post, &self.post_rights().channel, cx) {
@@ -11642,7 +12806,7 @@ impl ChannelView {
             "enter" => return self.open_selected_images(id, window, cx),
             _ => return false,
         }
-        cx.notify();
+        self.notify_transcript(cx);
         true
     }
 
@@ -11781,7 +12945,7 @@ impl ChannelView {
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.spotlight = None;
                             this.list.update(cx, |list, cx| list.remeasure(cx));
-                            cx.notify();
+                            this.notify_transcript(cx);
                         })),
                 ),
         )
@@ -11810,42 +12974,8 @@ impl ChannelView {
 
     fn composer(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
-        let tool = |id, label, glyph| format_bar::tool(id, label, glyph, &theme);
-        let compact = self.compact(&theme);
         let send_on = SettingsStore::global(cx).read(cx).get().send_on;
 
-        let max = self.max_post_size();
-        let over = self.draft_len > max;
-        // The counter appears in the last tenth and stays while over. A
-        // long draft shows its words and characters before that (#1781).
-        let near = over || self.draft_len + max / 10 >= max;
-        let counter = (near || self.draft_len >= LONG_DRAFT).then(|| {
-            div()
-                .type_style(style::META, &theme)
-                .text_color(if over {
-                    theme.colors.destructive
-                } else {
-                    theme.colors.muted_foreground
-                })
-                .child(if near {
-                    format!("{} / {}", self.draft_len, max).into()
-                } else {
-                    t!(
-                        "chan-draft-count",
-                        words = self.draft_words,
-                        characters = self.draft_len
-                    )
-                })
-        });
-        // Too long to send: offer it as a text file instead, as Discord
-        // and Slack do (#1491).
-        let as_file = (over && !crate::priority::Features::read(cx).no_attachments).then(|| {
-            Button::new("composer.send-as-file")
-                .variant(ButtonVariant::Link)
-                .size(ButtonSize::Sm)
-                .label(t!("chan-send-as-file"))
-                .on_click(cx.listener(|this, _, window, cx| this.draft_to_file(window, cx)))
-        });
         let emoji = crate::channel::composer_emoji(
             &self.picker,
             &self.gifs,
@@ -11893,6 +13023,9 @@ impl ChannelView {
                     this.start_edit(id, window, cx);
                 }
             }))
+            .on_action(cx.listener(|this, _: &actions::UndoEdit, window, cx| {
+                this.undo_edit_here(window, cx);
+            }))
             .on_action(cx.listener(|this, _: &ReplyToLastMessage, _, cx| {
                 if let Some(post) = this.model.as_ref().and_then(|m| m.last_message()) {
                     cx.emit(ChannelEvent::OpenThread(post.thread_root()));
@@ -11926,14 +13059,14 @@ impl ChannelView {
                     }
                 }),
             )
-            .on_action(|_: &actions::ToggleFormatting, _, cx| format_bar::toggle_format_bar(cx))
+            .on_action(|_: &actions::ToggleFormatting, _, cx| composer_box::toggle_format_bar(cx))
             .flex_shrink_0()
             .px(scaled(&theme, metrics::GUTTER))
             .pt(theme.space(1.))
+            .children(self.edit_undo_status(cx))
             .children(self.scheduled_hint(cx))
             .children(self.held_hint(cx))
             .children(self.old_draft_hint(cx))
-            .children(self.written_meanwhile_hint(cx))
             .children(self.note_hint(cx))
             .children(self.reach_hint(cx))
             .children(self.time_hint(cx))
@@ -11941,11 +13074,6 @@ impl ChannelView {
             .children(self.burn_tag(cx))
             .children(link_preview)
             .children(tray)
-            .children(format_bar::format_row(
-                &self.composer,
-                &self.heading_menu,
-                cx,
-            ))
             .children(format_bar::preview_box(
                 "composer.preview",
                 self.composer_cap,
@@ -11966,20 +13094,12 @@ impl ChannelView {
                         .get(model.id.as_ref())
                         .and_then(|name| crate::sidebar::ColorTag::from_name(name))
                 });
-                let editor = Composer::new(&self.composer)
-                    .max_height(self.composer_cap)
-                    .rounded(theme.radius.lg);
                 let send = style::tipped(
                     "composer.send.tip",
                     actions::send_tooltip(&t!("chan-send"), send_on),
                     Button::new("composer.send")
                         .variant(ButtonVariant::Default)
-                        .size(if compact {
-                            ButtonSize::Icon
-                        } else {
-                            ButtonSize::IconSm
-                        })
-                        .when(compact, |b| b.rounded_full())
+                        .size(ButtonSize::IconSm)
                         .aria_label(t!("chan-send"))
                         .disabled(!self.can_send())
                         .on_click(cx.listener(|this, _, window, cx| {
@@ -12009,82 +13129,65 @@ impl ChannelView {
                         items.extend(this.also_send_item(cx));
                         items.extend(this.send_online_item(cx));
                         items.extend(this.set_aside_item(cx));
-                        this.open_menu(items, event.position, window, cx);
+                        this.open_menu("composer.send", items, event.position, window, cx);
                     }),
                 );
-                let tools = (!compact || self.more_tools).then(|| {
-                    let row = format_bar::toolbar(
-                        compact,
-                        self.previewing,
-                        cx.listener(|this, _, window, cx| this.choose_files(window, cx)),
-                        cx,
-                    );
-                    row.children(self.saved_replies_button(cx))
-                        .when(!compact, |row| {
-                            row.child(style::tipped(
-                                "composer.more.tip",
-                                t!("chan-writing-tools"),
-                                tool(
-                                    "composer.more",
-                                    t!("chan-writing-tools"),
-                                    LucideIcon::Ellipsis,
-                                )
-                                .variant(if self.more_tools {
-                                    ButtonVariant::Secondary
-                                } else {
-                                    ButtonVariant::Ghost
-                                })
-                                .on_click(cx.listener(
-                                    |this, _, _, cx| {
-                                        this.more_tools = !this.more_tools;
-                                        cx.notify();
-                                    },
-                                )),
-                            ))
-                        })
-                        .when(compact || self.more_tools, |row| {
-                            row.child(style::tipped(
+                // What Matty adds to the bar, after Mattermost's own
+                // formatting: priority and burn-on-read stay in sight
+                // longest, as the web app keeps its priority button.
+                let view = cx.entity().downgrade();
+                let extra = |rank: u8,
+                             build: fn(
+                    &Self,
+                    &mut Context<Self>,
+                ) -> Option<gpui_kit::AnyElement>| {
+                    let view = view.clone();
+                    composer_box::Tool::new(composer_box::EXTRAS, rank, move |_, cx| {
+                        view.upgrade()?.update(cx, |this, cx| build(this, cx))
+                    })
+                };
+                let mention = {
+                    let view = view.clone();
+                    composer_box::Tool::new(composer_box::EXTRAS, 15, move |_, cx| {
+                        let view = view.clone();
+                        Some(
+                            style::tipped(
                                 "composer.mention.tip",
                                 t!("chan-mention"),
-                                tool("composer.mention", t!("chan-mention"), LucideIcon::AtSign)
-                                    .on_click(cx.listener(|this, _, window, cx| {
+                                format_bar::tool(
+                                    "composer.mention",
+                                    t!("chan-mention"),
+                                    LucideIcon::AtSign,
+                                    UiTheme::read(cx),
+                                )
+                                .on_click(move |_, window, cx| {
+                                    view.update(cx, |this, cx| {
                                         this.composer.update(cx, |composer, cx| {
                                             composer.insert("@", window, cx);
                                             composer.focus(window, cx);
                                         })
-                                    })),
-                            ))
-                            .children(self.priority_button(cx))
-                            .children(self.burn_button(cx))
-                        })
-                });
-                let field = if compact {
-                    div()
-                        .flex()
-                        .flex_col()
-                        .children(as_file)
-                        .children(counter)
-                        .child(format_bar::compact_editor(
-                            editor,
-                            tools.map(|t| t.children(self.schedule_button(cx))),
-                            cx.listener(|this, _, _, cx| {
-                                this.more_tools = !this.more_tools;
-                                cx.notify();
-                            }),
-                            emoji,
-                            send,
-                            &theme,
-                        ))
-                        .into_any_element()
-                } else {
-                    editor
-                        .children(
-                            tools.map(|t| t.children(emoji).children(as_file).children(counter)),
+                                    })
+                                    .ok();
+                                }),
+                            )
+                            .into_any_element(),
                         )
-                        .children(self.schedule_button(cx))
-                        .child(send)
-                        .into_any_element()
+                    })
                 };
+                let field =
+                    composer_box::ComposerBox::new("composer", &self.composer, self.composer_cap)
+                        .tools(format_bar::format_tools(&self.composer, &self.heading_menu))
+                        .tools([
+                            extra(2, Self::priority_button),
+                            extra(3, Self::burn_button),
+                            composer_box::preview_tool(self.previewing),
+                            extra(14, Self::saved_replies_button),
+                            mention,
+                        ])
+                        .attach(cx.listener(|this, _, window, cx| this.choose_files(window, cx)))
+                        .trailing(emoji)
+                        .trailing(self.schedule_button(cx))
+                        .trailing(Some(send));
                 div()
                     .flex()
                     .gap(theme.space(1.5))
@@ -12100,6 +13203,36 @@ impl ChannelView {
                     })
                     .child(div().flex_1().min_w_0().child(field))
             })
+    }
+
+    /// The line under the composer: who is typing, the draft's length once
+    /// it runs long, and Help.
+    fn composer_footer(&self, channel: &ChannelModel, cx: &mut Context<Self>) -> gpui_kit::Div {
+        let theme = UiTheme::read(cx).clone();
+        let max = self.max_post_size();
+        let over = self.draft_len > max;
+        let counter = DraftCounter::is_shown(self.draft_len, max)
+            .then(|| self.draft_counter.clone().into_any_element());
+        // Too long to send: offer it as a text file instead, as Discord
+        // and Slack do (#1491).
+        let as_file = (over && !crate::priority::Features::read(cx).no_attachments).then(|| {
+            Button::new("composer.send-as-file")
+                .variant(ButtonVariant::Link)
+                .size(ButtonSize::Xs)
+                .label(t!("chan-send-as-file"))
+                .on_click(cx.listener(|this, _, window, cx| this.draft_to_file(window, cx)))
+                .into_any_element()
+        });
+        composer_footer(
+            &channel.typing,
+            self.written_meanwhile_hint(cx)
+                .into_iter()
+                .chain(counter)
+                .chain(as_file)
+                .collect(),
+            cx,
+        )
+        .px(scaled(&theme, metrics::GUTTER))
     }
 
     /// Skeleton rows shaped like grouped posts, in place of a spinner.
@@ -12283,6 +13416,90 @@ fn empty_text(connected: bool) -> (SharedString, SharedString) {
     }
 }
 
+impl ChannelView {
+    fn any_dialog_open(&self, cx: &gpui_kit::App) -> bool {
+        self.delete.is_open()
+            || self.source.is_open()
+            || self.edit.read(cx).handle().is_open()
+            || self.banner_edit.read(cx).handle().is_open()
+            || self.notifications.read(cx).handle().is_open()
+            || self.add_members.read(cx).handle().is_open()
+            || self.leave.is_open()
+            || self.channel_wide.is_open()
+            || self.no_attachment.is_open()
+            || self.duplicate.is_open()
+            || self.private_link_check.is_open()
+            || self.mistyped_check.is_open()
+            || self.link_check.is_open()
+            || self.secret_check.is_open()
+            || self.send_guard.is_open()
+            || self.file_rename.read(cx).handle().is_open()
+            || self.reply_editor.read(cx).handle().is_open()
+            || self.persistent.is_open()
+            || self.archive.is_open()
+            || self.tick.is_open()
+            || self.convert.is_open()
+    }
+
+    fn render_dialogs(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::AnyElement {
+        div()
+            .child(self.delete_dialog(window, cx))
+            .child(crate::source_view::source_dialog(
+                "channel.source",
+                &self.source,
+                self.source_body.as_ref(),
+                self.source_wide,
+                window,
+                cx,
+            ))
+            .child(self.edit_dialog(window, cx))
+            .child(self.banner_dialog(window, cx))
+            .child(self.notifications_dialog(window, cx))
+            .child(self.add_members_dialog(window, cx))
+            .child(self.leave_dialog(window, cx))
+            .child(self.channel_wide_dialog(window, cx))
+            .child(self.no_attachment_dialog(window, cx))
+            .child(self.duplicate_dialog(window, cx))
+            .child(self.private_link_dialog(window, cx))
+            .child(self.mistyped_dialog(window, cx))
+            .child(self.link_check.dialog(
+                "channel.link-check",
+                cx.entity().downgrade(),
+                |this| &mut this.link_check,
+                Self::open_post_link,
+                window,
+                cx,
+            ))
+            .child(self.secret_dialog(window, cx))
+            .child(self.guard_dialog(window, cx))
+            .child({
+                let handle = self.file_rename.read(cx).handle().clone();
+                let popup = dialog_popup("file-rename.popup", t!("file-rename-title"), cx)
+                    .child(self.file_rename.clone());
+                crate::ui::dialog::dialog("file-rename", &handle, popup, window, cx)
+            })
+            .child({
+                let handle = self.reply_editor.read(cx).handle().clone();
+                let popup = dialog_popup(
+                    "saved-replies.editor.popup",
+                    t!("saved-replies-edit-title"),
+                    cx,
+                )
+                .child(self.reply_editor.clone());
+                crate::ui::dialog::dialog("saved-replies.editor", &handle, popup, window, cx)
+            })
+            .child(self.persistent_dialog(window, cx))
+            .child(self.archive_dialog(window, cx))
+            .child(self.tick_dialog(window, cx))
+            .child(self.convert_dialog(window, cx))
+            .into_any_element()
+    }
+}
+
 impl Render for ChannelView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.composer_cap = style::composer_cap(window, self.previewing);
@@ -12328,11 +13545,12 @@ impl Render for ChannelView {
         let Some(channel) = self.model.clone() else {
             return root.child(Self::empty(self.connected, cx));
         };
+        let transcript_gen = self.transcript_gen;
         let transcript = self
             .transcript
             .get_or_insert_with(|| {
                 let channel = cx.entity();
-                cx.new(|cx| Transcript::new(channel, cx))
+                cx.new(|cx| Transcript::new(channel, transcript_gen, cx))
             })
             .clone();
         let body = transcript.cached(gpui_kit::StyleRefinement::default().size_full());
@@ -12352,7 +13570,7 @@ impl Render for ChannelView {
                 let painted = f32::from(bounds.size.width);
                 if (width.get() - painted).abs() >= 1. {
                     width.set(painted);
-                    view.update(cx, |_, cx| cx.notify()).ok();
+                    view.update(cx, |this, cx| this.notify_transcript(cx)).ok();
                 }
             })
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
@@ -12369,7 +13587,10 @@ impl Render for ChannelView {
             )
             .children(self.find_bar(cx))
             .children(self.spotlight_bar(cx))
-            .child(div().flex_1().min_h_0().child(body))
+            .child(transcript_area(
+                body,
+                self.picker_open && self.picker_at.is_none(),
+            ))
             .children(self.failed_bar(cx))
             .map(|view| {
                 if channel.archived
@@ -12378,7 +13599,9 @@ impl Render for ChannelView {
                     || channel.rights.remote_conversation
                     || channel.rights.no_shared_team
                 {
-                    view.child(Self::archived_note(&channel, cx))
+                    view.child(Self::archived_note(&channel, cx)).child(
+                        typing_line(&channel.typing, cx).children(self.written_meanwhile_hint(cx)),
+                    )
                 } else {
                     let schedule = (!self.burn
                         && self.can_send()
@@ -12390,73 +13613,42 @@ impl Render for ChannelView {
                             centered_row(centered_width(cx), notes.into_any_element())
                         }),
                     )
-                    .child(centered_row(
-                        centered_width(cx),
-                        match self.picking_bar(cx) {
-                            Some(bar) => bar.into_any_element(),
-                            None => self.composer(cx).into_any_element(),
-                        },
-                    ))
+                    .map(|view| match self.picking_bar(cx) {
+                        Some(bar) => view
+                            .child(centered_row(centered_width(cx), bar.into_any_element()))
+                            .child(
+                                typing_line(&channel.typing, cx)
+                                    .children(self.written_meanwhile_hint(cx)),
+                            ),
+                        None => view
+                            .child(centered_row(
+                                centered_width(cx),
+                                self.composer(cx).into_any_element(),
+                            ))
+                            .child(centered_row(
+                                centered_width(cx),
+                                self.composer_footer(&channel, cx).into_any_element(),
+                            )),
+                    })
                 }
             })
-            .child(Self::typing_line(&channel, cx))
             .children(overlay)
             .children(self.post_picker(window, cx))
-            // Zero-size host for the shared post menu; it opens at the pointer.
-            // Disabled so the empty host is not a tab stop.
-            .child(
-                Menu::new(&self.menu, t!("chan-message-actions"))
-                    .context_area(div())
-                    .disabled(true),
-            )
-            .child(self.delete_dialog(window, cx))
-            .child(crate::source_view::source_dialog(
-                "channel.source",
-                &self.source,
-                self.source_body.as_ref(),
-                self.source_wide,
-                window,
-                cx,
+            // The shared post menu; it opens at the pointer.
+            .child(crate::pointer_menu::host(
+                &self.menu,
+                t!("chan-message-actions"),
             ))
-            .child(self.edit_dialog(window, cx))
-            .child(self.banner_dialog(window, cx))
-            .child(self.notifications_dialog(window, cx))
-            .child(self.add_members_dialog(window, cx))
-            .child(self.leave_dialog(window, cx))
-            .child(self.channel_wide_dialog(window, cx))
-            .child(self.no_attachment_dialog(window, cx))
-            .child(self.duplicate_dialog(window, cx))
-            .child(self.mistyped_dialog(window, cx))
-            .child(self.link_check.dialog(
-                "channel.link-check",
-                cx.entity().downgrade(),
-                |this| &mut this.link_check,
-                Self::open_post_link,
-                window,
-                cx,
-            ))
-            .child(self.secret_dialog(window, cx))
-            .child(self.guard_dialog(window, cx))
             .child({
-                let handle = self.file_rename.read(cx).handle().clone();
-                let popup = dialog_popup("file-rename.popup", t!("file-rename-title"), cx)
-                    .child(self.file_rename.clone());
-                crate::ui::dialog::dialog("file-rename", &handle, popup, window, cx)
-            })
-            .child({
-                let handle = self.reply_editor.read(cx).handle().clone();
-                let popup = dialog_popup(
-                    "saved-replies.editor.popup",
-                    t!("saved-replies-edit-title"),
+                let was_open = self.any_dialog_open(cx);
+                crate::dialog_layer::DialogLayer::cached(
+                    &mut self.dialogs,
                     cx,
+                    was_open,
+                    Self::any_dialog_open,
+                    Self::render_dialogs,
                 )
-                .child(self.reply_editor.clone());
-                crate::ui::dialog::dialog("saved-replies.editor", &handle, popup, window, cx)
             })
-            .child(self.persistent_dialog(window, cx))
-            .child(self.archive_dialog(window, cx))
-            .child(self.tick_dialog(window, cx))
-            .child(self.convert_dialog(window, cx))
             .child(self.lightbox(window, cx))
             .child(self.schedule_dialog.clone())
             .child(self.jump_date.clone())
@@ -12465,19 +13657,103 @@ impl Render for ChannelView {
     }
 }
 
+/// A click dismissing the composer's picker must not also open a thread,
+/// link or day picker underneath it. Leave wheel events with the list.
+pub(crate) fn transcript_area(body: impl IntoElement, picking: bool) -> impl IntoElement {
+    div()
+        .relative()
+        .flex_1()
+        .min_h_0()
+        .child(body)
+        .when(picking, |area| {
+            area.child(div().absolute().inset_0().block_mouse_except_scroll())
+        })
+}
+
+/// Live draft character/word counter isolated as its own view so typing never
+/// redraws `ChannelView` or `Transcript`.
+struct DraftCounter {
+    len: usize,
+    words: usize,
+    max: usize,
+}
+
+impl DraftCounter {
+    fn new() -> Self {
+        Self {
+            len: 0,
+            words: 0,
+            max: DEFAULT_MAX_POST_SIZE,
+        }
+    }
+
+    fn is_shown(len: usize, max: usize) -> bool {
+        len > max || len + max / 10 >= max || len >= LONG_DRAFT
+    }
+
+    fn set(&mut self, len: usize, words: usize, max: usize, cx: &mut Context<Self>) {
+        if self.len == len && self.words == words && self.max == max {
+            return;
+        }
+        let was_shown = Self::is_shown(self.len, self.max);
+        let now_shown = Self::is_shown(len, max);
+        self.len = len;
+        self.words = words;
+        self.max = max;
+        if was_shown || now_shown {
+            cx.notify();
+        }
+    }
+}
+
+impl Render for DraftCounter {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let over = self.len > self.max;
+        let near = over || self.len + self.max / 10 >= self.max;
+        if !near && self.len < LONG_DRAFT {
+            return div().into_any_element();
+        }
+        let theme = UiTheme::read(cx);
+        div()
+            .text_color(if over {
+                theme.colors.destructive
+            } else {
+                theme.colors.muted_foreground
+            })
+            .child(if near {
+                format!("{} / {}", self.len, self.max).into()
+            } else {
+                t!(
+                    "chan-draft-count",
+                    words = self.words,
+                    characters = self.len
+                )
+            })
+            .into_any_element()
+    }
+}
+
 /// A [`ChannelView`]'s messages as a view of their own, drawn from the
 /// channel view's state. GPUI reuses a cached view's last frame until that
-/// view is notified, so this one follows every notify of the channel view,
-/// but not the composer redrawing itself as the user types (#818).
+/// view is notified, so this one follows transcript-affecting notifies of
+/// the channel view, skipping composer-only and dialog-only redraws (#818).
 pub struct Transcript {
     channel: gpui_kit::WeakEntity<ChannelView>,
+    last_gen: u64,
     _follow: gpui_kit::Subscription,
 }
 
 impl Transcript {
-    fn new(channel: Entity<ChannelView>, cx: &mut Context<Self>) -> Self {
+    fn new(channel: Entity<ChannelView>, last_gen: u64, cx: &mut Context<Self>) -> Self {
         Self {
-            _follow: cx.observe(&channel, |_, _, cx| cx.notify()),
+            last_gen,
+            _follow: cx.observe(&channel, |this, channel, cx| {
+                let current = channel.read(cx).transcript_gen;
+                if current != this.last_gen {
+                    this.last_gen = current;
+                    cx.notify();
+                }
+            }),
             channel: channel.downgrade(),
         }
     }
@@ -12519,7 +13795,7 @@ impl ChannelView {
                     .await;
                 this.update(cx, |this, cx| {
                     this.day_shown = false;
-                    cx.notify();
+                    this.notify_transcript(cx);
                 })
                 .ok();
             }));
@@ -12548,7 +13824,7 @@ impl ChannelView {
                         // It stays while the pointer is on it, to be clicked.
                         .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                             this.day_hovered = *hovered;
-                            cx.notify();
+                            this.notify_transcript(cx);
                         }))
                         .on_click(cx.listener(|this, _, window, cx| {
                             cx.stop_propagation();
@@ -12610,14 +13886,21 @@ impl ChannelView {
         let Some(channel) = self.model.clone() else {
             return div().into_any_element();
         };
-        self.action_menus
-            .sync(&channel.posts, window, cx, |_, choice, cx| {
-                cx.emit(ChannelEvent::PostAction(choice))
-            });
+        // Scrolling redraws this view without changing the posts. Rc::make_mut
+        // detaches weak pointers even for an edit with no other strong owner.
+        // A weak key also avoids forcing a clone of the entire channel on edit.
+        if !std::ptr::eq(self.menus_for.as_ptr(), Rc::as_ptr(&channel)) {
+            self.action_menus
+                .sync(&channel.posts, window, cx, |_, choice, cx| {
+                    cx.emit(ChannelEvent::PostAction(choice))
+                });
+            self.menus_for = Rc::downgrade(&channel);
+        }
         // Back at the end, everything has been seen.
         if self.unseen > 0 && !self.list.read(cx).is_scrolled_up() {
             self.unseen = 0;
         }
+        self.watch_sends(cx);
         self.prune_seen_mentions();
         if channel.loading && channel.posts.is_empty() {
             Self::loading(cx).into_any_element()
@@ -12629,6 +13912,16 @@ impl ChannelView {
             self.shown_posts = true;
             if !channel.loading {
                 self.check_newest(window, cx);
+                // Prefetch only away from the tail. Keep the History row's
+                // own request for short lists and jumps straight to the top.
+                let list = self.list.read(cx);
+                if !self.history.at_start
+                    && !self.history.loading_newer
+                    && list.logical_scroll_top().item_ix <= HISTORY_PREFETCH_ROWS
+                    && !list.is_following_tail()
+                {
+                    self.request_older(cx);
+                }
             }
             // Back at the newest messages by hand: nothing to go back to,
             // once the jump's own scroll has settled (its tint shows).
@@ -12654,10 +13947,97 @@ impl ChannelView {
     }
 }
 
+/// `child`, prepainted and painted only if `visible` says so when its turn
+/// comes, after the elements before it: for an overlay that depends on
+/// where the rows above it land in this very frame. It always takes its
+/// layout, so it must not take room (an absolute overlay).
+struct PaintWhen {
+    visible: Box<dyn Fn() -> bool>,
+    child: gpui_kit::AnyElement,
+}
+
+impl PaintWhen {
+    fn new(visible: impl Fn() -> bool + 'static, child: impl IntoElement) -> Self {
+        Self {
+            visible: Box::new(visible),
+            child: child.into_any_element(),
+        }
+    }
+}
+
+impl gpui_kit::Element for PaintWhen {
+    type RequestLayoutState = ();
+    type PrepaintState = bool;
+
+    fn id(&self) -> Option<gpui_kit::ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&gpui_kit::GlobalElementId>,
+        _: Option<&gpui_kit::InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (gpui_kit::LayoutId, ()) {
+        (self.child.request_layout(window, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&gpui_kit::GlobalElementId>,
+        _: Option<&gpui_kit::InspectorElementId>,
+        _: gpui_kit::Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) -> bool {
+        let visible = (self.visible)();
+        if visible {
+            self.child.prepaint(window, cx);
+        }
+        visible
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&gpui_kit::GlobalElementId>,
+        _: Option<&gpui_kit::InspectorElementId>,
+        _: gpui_kit::Bounds<Pixels>,
+        _: &mut (),
+        visible: &mut bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if *visible {
+            self.child.paint(window, cx);
+        }
+    }
+}
+
 /// The picker's popover surface: gpuicn's popover colors and shadow around
 /// the borderless picker.
 /// A direct message's header beside the name: the other person's custom
 /// status and the time where they are (#221); `None` when neither is known.
+/// A channel's name in its header: cut short with an ellipsis when the
+/// header is too narrow for it, as a group message's list of names often
+/// is, and whole in a tooltip.
+fn name_title(name: &SharedString) -> impl IntoElement + use<> {
+    use crate::ui::tooltip::AnchoredTooltip as _;
+    let full = name.clone();
+    div()
+        .id("channel.header.name")
+        .relative()
+        .min_w_0()
+        .truncate()
+        .child(name.clone())
+        .anchored_tooltip(move |_, cx| crate::ui::tooltip::text_tooltip(full.clone(), cx))
+}
+
 fn person_details(person: &crate::profile::UserProfile, cx: &App) -> Option<gpui_kit::Div> {
     let theme = UiTheme::read(cx).clone();
     let muted = theme.colors.muted_foreground;
@@ -12674,6 +14054,7 @@ fn person_details(person: &crate::profile::UserProfile, cx: &App) -> Option<gpui
     Some(
         div()
             .min_w_0()
+            .flex_shrink(style::YIELD_FIRST)
             .overflow_hidden()
             .flex()
             .items_center()
@@ -12931,11 +14312,58 @@ pub(crate) fn typing_line(names: &[SharedString], cx: &App) -> gpui_kit::Div {
         .flex_shrink_0()
         .h(scaled(theme, metrics::TYPING_LINE))
         .px(theme.space(4.))
+        .flex()
+        .items_center()
+        .gap(theme.space(2.))
         .type_style(style::META, theme)
         .text_color(theme.colors.muted_foreground)
         .when(
             SettingsStore::global(cx).read(cx).get().show_typing,
-            |line| line.child(typing_text(names)),
+            |line| line.child(div().min_w_0().truncate().child(typing_text(names))),
+        )
+}
+
+/// The line under a composer: who is typing, then `trailing` and Help at
+/// the right end, which opens the messaging help, as the web app's footer
+/// has its Help link.
+pub(crate) fn composer_footer(
+    names: &[SharedString],
+    trailing: Vec<gpui_kit::AnyElement>,
+    cx: &App,
+) -> gpui_kit::Div {
+    let theme = UiTheme::read(cx);
+    let line = scaled(theme, metrics::TYPING_LINE);
+    // Room under the line, as the web app leaves between Help and the
+    // window's edge.
+    typing_line(names, cx)
+        .h(line + theme.space(2.))
+        .pb(theme.space(2.))
+        .child(
+            div()
+                .ml_auto()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(theme.space(2.))
+                .children(trailing)
+                .child(
+                    Button::new("composer.help")
+                        .variant(ButtonVariant::Link)
+                        .size(ButtonSize::Xs)
+                        .h(line)
+                        .px_0()
+                        .text_size(theme.text(11.5))
+                        .font_weight(gpui_kit::FontWeight::NORMAL)
+                        .text_color(theme.colors.muted_foreground)
+                        .aria_label(t!("help-label"))
+                        .label(t!("chan-help"))
+                        .on_click(|_, window, cx| {
+                            window.dispatch_action(
+                                Box::new(crate::messaging_help::ShowMessagingHelp),
+                                cx,
+                            )
+                        }),
+                ),
         )
 }
 
@@ -13043,8 +14471,8 @@ impl PeopleAsk {
 
 /// Suggestions for a composer trigger (PLAN §4.3): `@` people from `local`
 /// then the server's matches, plus the group mentions in a channel; `~`
-/// channels from the sidebar; `:` emoji from the catalog once two
-/// characters narrow it.
+/// channels from the sidebar; `:` emoji from the catalog and the server's
+/// custom emoji once two characters narrow it.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn composer_suggestions<'a>(
     trigger: char,
@@ -13056,6 +14484,7 @@ pub(crate) fn composer_suggestions<'a>(
     groups: bool,
     user_groups: &[matty_api::models::Group],
     frequent: &[SharedString],
+    custom_emoji: &[String],
     clock: Option<&SuggestClock>,
 ) -> Vec<ComposerSuggestion> {
     const LIMIT: usize = 8;
@@ -13156,9 +14585,14 @@ pub(crate) fn composer_suggestions<'a>(
             );
             found
         }
-        ':' => crate::emoji::suggest(&query, LIMIT, frequent)
+        // A custom emoji goes in as its `:name:`, which the post shows as
+        // its image.
+        ':' => crate::emoji::suggest(&query, LIMIT, frequent, custom_emoji)
             .into_iter()
-            .map(|(name, glyph)| ComposerSuggestion::new(glyph, format!(":{name}:")))
+            .map(|(name, glyph)| {
+                let code = format!(":{name}:");
+                ComposerSuggestion::new(glyph.unwrap_or_else(|| code.clone().into()), code)
+            })
             .collect(),
         _ => Vec::new(),
     }
@@ -13680,6 +15114,56 @@ mod tests {
         });
     }
 
+    /// #1857: read to the end, a channel offers the next unread one; with
+    /// the setting off it ends at the newest message, keeping no room.
+    #[gpui_kit::test]
+    fn next_unread_shows_at_the_end_unless_turned_off(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| {
+            crate::ui::theme::init(cx);
+            crate::settings::SettingsStore::init(None, cx);
+        });
+        let mut general = crate::preview::channel("general").unwrap();
+        general.first_unread = None;
+        let (view, cx) = cx.add_window_view(|window, cx| ChannelView::new(None, "me", window, cx));
+        cx.update(|window, cx| {
+            view.update(cx, |view, cx| view.set_model(Some(general), window, cx));
+            window.draw(cx).clear(cx);
+            view.read(cx)
+                .list
+                .clone()
+                .update(cx, |list, cx| list.scroll_to_end(cx));
+        });
+        let end = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                window.draw(cx).clear(cx);
+            });
+            cx.debug_bounds("channel.end")
+                .expect("the transcript drawn to its end")
+                .size
+                .height
+        };
+        assert_eq!(end(cx), px(0.), "nothing unread, nothing offered");
+        cx.update(|_, cx| {
+            view.update(cx, |view, cx| {
+                view.set_next_unread(Some(("random".into(), "random".into(), 0)), cx)
+            })
+        });
+        assert!(end(cx) > px(20.), "the link");
+        let set = |on: bool, cx: &mut gpui_kit::VisualTestContext| {
+            cx.update(|_, cx| {
+                SettingsStore::global(cx).update(cx, |store, cx| {
+                    store.update(cx, |s| s.next_unread_link = on)
+                })
+            })
+        };
+        set(false, cx);
+        assert_eq!(end(cx), px(0.), "turned off, it takes no room");
+        set(true, cx);
+        assert!(end(cx) > px(20.), "and comes back");
+    }
+
     #[test]
     fn reminders_land_at_the_offered_times() {
         let zone = jiff::tz::TimeZone::get("Asia/Kolkata").unwrap();
@@ -13730,6 +15214,7 @@ mod tests {
                 &rows,
                 &others,
                 true,
+                &[],
                 &[],
                 &[],
                 None,
@@ -13829,6 +15314,7 @@ mod tests {
             &[],
             &[],
             true,
+            &[],
             &[],
             &[],
             None,
@@ -14114,29 +15600,6 @@ mod tests {
     }
 
     #[test]
-    fn only_others_posts_under_a_kept_one_count_as_deleted() {
-        let mine = |id: &str| Post {
-            mine: true,
-            ..post(id, "Today")
-        };
-        let posts = vec![
-            post("old", "Today"),
-            post("kept", "Today"),
-            post("gone", "Today"),
-            mine("own"),
-            post("last", "Today"),
-        ];
-        let removed: Vec<SharedString> = ["old", "gone", "own", "last"]
-            .into_iter()
-            .map(SharedString::from)
-            .collect();
-        assert_eq!(
-            deleted_among(&posts, &removed),
-            vec![SharedString::from("gone"), SharedString::from("last")]
-        );
-    }
-
-    #[test]
     fn hiding_integrations_keeps_people_and_mentions() {
         let bot = |id: &str, day: &str| Post {
             tag: Some(crate::profile::AuthorTag::Bot),
@@ -14371,8 +15834,10 @@ mod tests {
             body: "hi".into(),
             reactions: vec![],
             mentions_me: false,
+            channel_mentions: Default::default(),
             own_mentions: Default::default(),
             edited: false,
+            edited_since_read: false,
             continues: false,
             mine: false,
             saved: false,
@@ -14571,7 +16036,7 @@ mod tests {
             .detach();
         });
         let values = |view: &ChannelView, query: &str| {
-            view.suggestions_with('@', query, &[], &[], &[], None)
+            view.suggestions_with('@', query, &[], &[], &[], &[], None)
                 .into_iter()
                 .map(|s| s.value.to_string())
                 .collect::<Vec<_>>()
@@ -14589,6 +16054,98 @@ mod tests {
             })
         });
         assert_eq!(*asked.borrow(), ["gr"]);
+    }
+
+    /// An older page going in above a bottom-aligned transcript keeps the
+    /// reader's place: the same message at the top, as far into it.
+    #[gpui_kit::test]
+    fn an_older_page_keeps_the_readers_place(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| {
+            crate::ui::theme::init(cx);
+            crate::settings::SettingsStore::init(None, cx);
+        });
+        let posts = |range: std::ops::Range<usize>| -> Vec<Post> {
+            range.map(|i| post(&format!("p{i:03}"), "Today")).collect()
+        };
+        let model = ChannelModel {
+            members_loaded: false,
+            link: None,
+            purpose: None,
+            created: None,
+            person: None,
+            offline: false,
+            archived: false,
+            deactivated: false,
+            banner: None,
+            shared: false,
+            loading: false,
+            max_post_size: DEFAULT_MAX_POST_SIZE,
+            profiles: vec![],
+            typing: vec![],
+            notifications: ChannelNotifications::default(),
+            id: "c".into(),
+            name: "c".into(),
+            kind: ChannelKind::Public,
+            header: None,
+            members: 1,
+            pinned: 0,
+            files: 0,
+            guests: 0,
+            timezones: 0,
+            favorite: false,
+            muted: false,
+            posts: posts(40..100),
+            first_unread: None,
+            rights: crate::channel::ChannelRights::default(),
+            delete_others: false,
+            admins: Vec::new(),
+        };
+        let window = cx.add_window(|window, cx| ChannelView::new(Some(model), "me", window, cx));
+        let view = window.root(cx).unwrap();
+        let mut cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+        cx.simulate_resize(gpui_kit::size(px(800.), px(600.)));
+        let draw = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.run_until_parked();
+        };
+        cx.update(|_, cx| view.update(cx, |view, cx| view.set_history(false, true, false, cx)));
+        draw(&mut cx);
+        assert!(!cx.update(|_, cx| view.read(cx).history.loading));
+        let top_post = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.update(|_, cx| {
+                let view = view.read(cx);
+                let top = view.list.read(cx).logical_scroll_top();
+                let model = view.model.as_ref().unwrap();
+                let post = match view.rows.get(top.item_ix) {
+                    Some(Row::Post(index)) => model.posts[*index].id.clone(),
+                    row => panic!("not a post at the top: {row:?}"),
+                };
+                (post, top.offset_in_item)
+            })
+        };
+        // Wheel input moves the actual viewport and redraws the cached
+        // transcript. Stop well outside the list's 400 px overdraw.
+        let position = cx.update(|_, cx| view.read(cx).transcript_bounds.get().center());
+        let top_row = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.update(|_, cx| view.read(cx).list.read(cx).logical_scroll_top().item_ix)
+        };
+        for _ in 0..100 {
+            if top_row(&mut cx) <= 25 {
+                break;
+            }
+            cx.simulate_event(gpui_kit::ScrollEvent {
+                position,
+                delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(40.))),
+                ..Default::default()
+            });
+            draw(&mut cx);
+        }
+        assert!((20..=25).contains(&top_row(&mut cx)));
+        let before = top_post(&mut cx);
+        assert!(cx.update(|_, cx| view.read(cx).history.loading));
+        cx.update(|_, cx| view.update(cx, |view, cx| view.prepend_posts(posts(0..40), cx)));
+        draw(&mut cx);
+        assert_eq!(top_post(&mut cx), before);
     }
 
     /// Mattermost's edit box takes files off a sent message and adds new
@@ -15055,6 +16612,52 @@ mod tests {
         );
         channel.first_unread = None;
         assert!(unread_mentions(Some(&channel), &channel.rows()).is_empty());
+    }
+
+    #[test]
+    fn a_private_link_is_asked_about_only_outside_its_channel() {
+        let links = HashMap::from([(
+            "p1abc".to_owned(),
+            ("secret".to_owned(), "Leads".to_owned()),
+        )]);
+        let text = "see https://chat.example.com/team/pl/p1abc, thanks";
+        assert_eq!(
+            private_link_elsewhere(text, "town", &links).as_deref(),
+            Some("Leads")
+        );
+        assert_eq!(private_link_elsewhere(text, "secret", &links), None);
+        assert_eq!(
+            private_link_elsewhere("https://chat.example.com/team/pl/other", "town", &links),
+            None
+        );
+        assert_eq!(private_link_elsewhere("a /pl/ alone", "town", &links), None);
+    }
+
+    #[test]
+    fn picking_to_newest_takes_the_post_and_later_ones_but_no_system_lines() {
+        let mut channel = crate::preview::channel("town-square")
+            .or_else(|| crate::preview::channel("general"))
+            .expect("a preview channel");
+        channel.posts = vec![
+            post("a", "Today"),
+            post("b", "Today"),
+            Post {
+                kind: PostKind::System {
+                    activity: true,
+                    change: false,
+                },
+                ..post("joined", "Today")
+            },
+            post("c", "Today"),
+        ];
+        channel.first_unread = None;
+        let rows = channel.rows();
+        assert_eq!(
+            posts_from(Some(&channel), &rows, "b"),
+            vec![SharedString::from("b"), SharedString::from("c")]
+        );
+        assert!(posts_from(Some(&channel), &rows, "gone").is_empty());
+        assert!(posts_from(None, &rows, "a").is_empty());
     }
 
     #[test]
@@ -15575,6 +17178,320 @@ mod tests {
         assert!(cx.update(|_, cx| DraftBook::get(cx, &DraftKey::channel("general")).is_none()));
     }
 
+    /// A channel view on the preview's #general with the composer focused.
+    fn writing_in_general(
+        cx: &mut gpui_kit::TestAppContext,
+    ) -> (Entity<ChannelView>, &mut gpui_kit::VisualTestContext) {
+        use gpui_kit::Focusable as _;
+        cx.update(|cx| {
+            crate::ui::theme::init(cx);
+            crate::settings::SettingsStore::init(None, cx);
+        });
+        let general = crate::preview::channel("general").unwrap();
+        let (view, cx) =
+            cx.add_window_view(|window, cx| ChannelView::new(Some(general), "me", window, cx));
+        cx.update(|window, cx| {
+            let input = view.read(cx).composer.read(cx).input().clone();
+            input.read(cx).focus_handle(cx).focus(window, cx);
+            // At the newest messages, past the New messages line it opens at.
+            let list = view.read(cx).list.clone();
+            list.update(cx, |list, cx| list.scroll_to_end(cx));
+            window.draw(cx).clear(cx);
+        });
+        (view, cx)
+    }
+
+    /// A message from someone else, `ms` after the newest one in `view`.
+    fn arrives(
+        view: &Entity<ChannelView>,
+        id: &str,
+        ms: i64,
+        cx: &mut gpui_kit::VisualTestContext,
+    ) {
+        cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                let model = view.model.as_ref().unwrap();
+                let last = model.posts.iter().rfind(|post| !post.mine).unwrap();
+                let post = Post {
+                    id: id.to_string().into(),
+                    body: "Are we still on for three?".into(),
+                    created_ms: outgoing::newest_post_ms(&model.posts) + ms,
+                    status: PostStatus::Sent,
+                    continues: false,
+                    ..last.clone()
+                };
+                view.append_posts(vec![post], cx);
+            });
+            window.draw(cx).clear(cx);
+        });
+    }
+
+    /// #1894, reworked: a message that lands while the user writes with
+    /// the newest messages in view is seen; one that lands while they look
+    /// away counts until they type with it in view, and the line saying so
+    /// takes the typing line's room, moving nothing.
+    #[gpui_kit::test]
+    fn new_messages_while_writing_count_only_what_was_out_of_view(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let (view, cx) = writing_in_general(cx);
+        let count = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.update(|_, cx| view.read(cx).written_meanwhile_count())
+        };
+        let transcript = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.update(|_, cx| view.read(cx).transcript_bounds.get())
+        };
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        assert!(cx.update(|_, cx| view.read(cx).window_active));
+        assert!(cx.update(|_, cx| view.read(cx).at_newest(cx)));
+        cx.simulate_input("on it");
+        assert_eq!(count(cx), 0);
+
+        // Read as it lands, above the box.
+        arrives(&view, "seen", 1_000, cx);
+        assert_eq!(count(cx), 0);
+
+        // Away in another window: it waits.
+        let before = transcript(cx);
+        cx.deactivate_window();
+        arrives(&view, "missed", 2_000, cx);
+        assert_eq!(count(cx), 1);
+        assert_eq!(transcript(cx), before, "the line moves nothing");
+
+        // Back, it still says so until the user types with it in view.
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        assert_eq!(count(cx), 1);
+        cx.simulate_input(", see you");
+        assert_eq!(count(cx), 0);
+    }
+
+    /// #2006: with Threads or Drafts over the channel, a message that
+    /// arrives isn't seen, although the window is active and the list is at
+    /// its end; back in the channel it counts until the user types.
+    #[gpui_kit::test]
+    fn new_messages_behind_threads_or_drafts_are_not_seen(cx: &mut gpui_kit::TestAppContext) {
+        let (view, cx) = writing_in_general(cx);
+        let count = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.update(|_, cx| view.read(cx).written_meanwhile_count())
+        };
+        // A full history window: 200 posts, the oldest dropped as one comes.
+        cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                let mut model = (**view.model.as_ref().unwrap()).clone();
+                let template = model.posts.iter().rfind(|post| !post.mine).unwrap().clone();
+                let start = outgoing::newest_post_ms(&model.posts);
+                let mut at = 0;
+                while model.posts.len() < 200 {
+                    at += 1;
+                    model.posts.push(Post {
+                        id: format!("filler-{at}").into(),
+                        created_ms: start + at,
+                        continues: false,
+                        ..template.clone()
+                    });
+                }
+                view.set_model(Some(model), window, cx);
+                let list = view.list.clone();
+                list.update(cx, |list, cx| list.scroll_to_end(cx));
+            });
+            window.draw(cx).clear(cx);
+        });
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        cx.simulate_input("on it");
+
+        // Threads opens over the channel: the window says so.
+        cx.update(|_, cx| view.update(cx, |view, _| view.set_in_view(false)));
+        // Sync's patch for the window: the oldest post out, the new one in.
+        let oldest = cx.update(|_, cx| view.read(cx).model.as_ref().unwrap().posts[0].id.clone());
+        cx.update(|_, cx| view.update(cx, |view, cx| view.remove_posts(&[oldest], cx)));
+        arrives(&view, "behind", 1_000, cx);
+        assert_eq!(
+            cx.update(|_, cx| view.read(cx).model.as_ref().unwrap().posts.len()),
+            200
+        );
+        assert!(cx.update(|_, cx| view.read(cx).at_newest(cx)));
+        assert_eq!(count(cx), 1);
+
+        // Back in the channel: still new until the user types there.
+        cx.update(|_, cx| view.update(cx, |view, _| view.set_in_view(true)));
+        assert_eq!(count(cx), 1);
+        cx.simulate_input(" now");
+        assert_eq!(count(cx), 0);
+    }
+
+    /// #1894: what the user has seen goes by the server's clock, so a
+    /// message the server stamped ahead of this computer's clock, already on
+    /// screen when writing began, isn't new.
+    #[test]
+    fn the_newest_post_seen_goes_by_the_servers_clock() {
+        let post = |id: &str, created_ms, mine| Post {
+            created_ms,
+            mine,
+            ..post(id, "Today")
+        };
+        let ahead = now_ms() + 30_000;
+        let posts = [post("a", 1_000, false), post("b", ahead, false)];
+        let seen = outgoing::newest_post_ms(&posts);
+        assert_eq!(seen, ahead);
+        assert_eq!(outgoing::written_meanwhile(&posts, seen), 0);
+        let later = [
+            posts[0].clone(),
+            posts[1].clone(),
+            post("c", ahead + 1, false),
+        ];
+        assert_eq!(outgoing::written_meanwhile(&later, seen), 1);
+    }
+
+    /// The composer's row for a send shows as sync's copy will: the time of
+    /// the send, and in the run of the user's own posts above it.
+    #[test]
+    fn an_outgoing_row_is_stamped_as_its_synced_copy_will_be() {
+        let now = now_ms();
+        let zone = crate::clock::zone();
+        let today = jiff::Timestamp::from_millisecond(now)
+            .unwrap()
+            .to_zoned(zone.clone())
+            .date();
+        let (time, day, date) = crate::transcript::when(now, &zone, today);
+        let mine = |ago: i64| Post {
+            mine: true,
+            created_ms: now - ago,
+            ..post("p", &day)
+        };
+        assert_eq!(
+            outgoing_stamp(&[mine(60_000)], now),
+            (time, day.clone(), date, true)
+        );
+        assert!(outgoing_stamp(&[mine(crate::transcript::GROUP_MS)], now).3);
+        assert!(!outgoing_stamp(&[mine(crate::transcript::GROUP_MS + 1)], now).3);
+        let theirs = Post {
+            mine: false,
+            ..mine(1_000)
+        };
+        assert!(!outgoing_stamp(&[theirs], now).3);
+        assert!(!outgoing_stamp(&[], now).3);
+    }
+
+    /// Enter puts the message up as sent in the same update that empties
+    /// the box, without rebuilding the list; sync's copy and the server's
+    /// take its place without changing it, and only a send the server
+    /// hasn't taken within the grace dims as pending.
+    #[gpui_kit::test]
+    fn a_send_looks_sent_at_once_and_dims_only_when_slow(cx: &mut gpui_kit::TestAppContext) {
+        use crate::post_row::{SEND_GRACE_MS, settling};
+        let (view, cx) = writing_in_general(cx);
+        // Sends made in the millisecond the pane opened count as older.
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        let list = cx.update(|_, cx| view.read(cx).list.entity_id());
+        let last = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.update(|_, cx| {
+                let view = view.read(cx);
+                let post = view.model.as_ref().unwrap().posts.last().unwrap().clone();
+                let looks_sent = settling(&post, false, view.send_grace.slow_through());
+                (post, looks_sent, view.rows.len())
+            })
+        };
+        let draw = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.update(|window, cx| window.draw(cx).clear(cx))
+        };
+
+        // The name sync writes on the user's posts, as the window passes it.
+        let own = cx.update(|_, cx| {
+            let view = view.read(cx);
+            let post = view
+                .model
+                .as_ref()
+                .unwrap()
+                .posts
+                .iter()
+                .find(|post| post.mine);
+            post.unwrap().clone()
+        });
+        cx.update(|_, cx| view.update(cx, |view, _| view.set_my_name(own.author.clone())));
+        let header = |post: &Post, cx: &mut gpui_kit::VisualTestContext| {
+            let profile = cx.update(|_, cx| view.read(cx).profile_index.get(&post.author).copied());
+            (post.author.clone(), post.author_id.clone(), profile)
+        };
+
+        cx.simulate_input("Looks good, shipping it");
+        cx.simulate_keystrokes("enter");
+        let (sent, looks_sent, rows) = last(cx);
+        assert_eq!(sent.body.as_ref(), "Looks good, shipping it");
+        assert!(!sent.continues, "it heads a group, so its header shows");
+        assert_eq!(
+            header(&sent, cx),
+            header(&own, cx),
+            "the header names the user, with their avatar, as the server's post will"
+        );
+        assert!(header(&sent, cx).2.is_some());
+        assert_eq!(sent.status, PostStatus::Pending);
+        assert!(looks_sent, "drawn as sent from the start");
+        assert_eq!(
+            cx.update(|_, cx| view.read(cx).composer.read(cx).value(cx)),
+            ""
+        );
+        assert_eq!(
+            cx.update(|_, cx| view.read(cx).list.entity_id()),
+            list,
+            "the list stays"
+        );
+        draw(cx);
+
+        // The server takes it within the grace: its post replaces the row
+        // under a new id, with the same time and place in the run.
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(300));
+        cx.update(|_, cx| {
+            view.update(cx, |view, cx| {
+                view.remove_posts(std::slice::from_ref(&sent.id), cx);
+                view.append_posts(
+                    vec![Post {
+                        id: "p-server".into(),
+                        status: PostStatus::Sent,
+                        created_ms: sent.created_ms + 40,
+                        // The server's post names its author as sync does.
+                        author: own.author.clone(),
+                        author_id: own.author_id.clone(),
+                        ..sent.clone()
+                    }],
+                    cx,
+                );
+            })
+        });
+        draw(cx);
+        let (confirmed, _, rows_after) = last(cx);
+        assert_eq!(rows_after, rows);
+        assert_eq!(header(&confirmed, cx), header(&sent, cx));
+        assert_eq!(
+            (&confirmed.time, &confirmed.day, confirmed.continues),
+            (&sent.time, &sent.day, sent.continues)
+        );
+
+        // One the server doesn't answer stays sent-looking through the
+        // grace, then dims.
+        cx.simulate_input("Release notes are in the doc");
+        cx.simulate_keystrokes("enter");
+        draw(cx);
+        let (slow, looks_sent, _) = last(cx);
+        assert!(looks_sent);
+        assert!(
+            slow.continues,
+            "it joins the user's run, as sync's copy will"
+        );
+        let grace = u64::try_from(SEND_GRACE_MS).unwrap();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(grace - 200));
+        cx.run_until_parked();
+        assert!(last(cx).1);
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(400));
+        cx.run_until_parked();
+        assert!(!last(cx).1, "past the grace it reads Sending…");
+    }
+
     /// #188: the draft's link is asked about once typing pauses, once per
     /// link; its card shows above the composer, Remove preview hides it,
     /// and the sent post goes without a preview.
@@ -15729,7 +17646,7 @@ mod tests {
                     .unwrap();
                 this.selection = Some(row);
                 window.focus(&this.list_focus, cx);
-                cx.notify();
+                this.notify_transcript(cx);
             });
             window.draw(cx).clear(cx);
         });
@@ -15808,6 +17725,400 @@ mod tests {
             selected,
             "the post it opened from is still selected"
         );
+    }
+
+    /// A second click on a post's More button, or a right-click on the
+    /// same post, closes the menu the first opened instead of reopening it.
+    #[gpui_kit::test]
+    fn post_menus_close_on_a_second_click(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::MouseButton;
+        let (view, cx) = lightbox_view(cx);
+        select_post(&view, "p8", cx);
+        let open = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.update(|_, cx| view.read(cx).menu.read(cx).is_open())
+        };
+        press("More actions", (0., 0.), MouseButton::Left, cx);
+        assert!(open(cx));
+        press("More actions", (0., 0.), MouseButton::Left, cx);
+        assert!(!open(cx), "the second click closes it");
+        press("More actions", (0., 0.), MouseButton::Left, cx);
+        assert!(open(cx));
+        cx.simulate_keystrokes("escape");
+        // On the post's text, left of its hover bar.
+        press("More actions", (-240., 0.), MouseButton::Right, cx);
+        assert!(open(cx));
+        press("More actions", (-240., 0.), MouseButton::Right, cx);
+        assert!(!open(cx), "the second right-click closes it");
+    }
+
+    /// The header's Channel actions and Channel menu buttons close their
+    /// menu on a second click, in the main window, where the header also
+    /// drags the window.
+    #[gpui_kit::test]
+    fn header_menus_close_on_a_second_click(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::MouseButton;
+        let (view, cx) = lightbox_view(cx);
+        cx.update(|_, cx| {
+            view.update(cx, |this, cx| {
+                this.set_chrome(
+                    crate::chrome::PaneChrome {
+                        drag: true,
+                        controls: true,
+                        ..Default::default()
+                    },
+                    cx,
+                )
+            })
+        });
+        let open = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.update(|_, cx| {
+                let this = view.read(cx);
+                (
+                    this.menu.read(cx).is_open(),
+                    this.header_menu.read(cx).is_open(),
+                )
+            })
+        };
+        press("Channel actions", (0., 0.), MouseButton::Left, cx);
+        assert_eq!(open(cx), (true, false));
+        press("Channel actions", (0., 0.), MouseButton::Left, cx);
+        assert_eq!(open(cx), (false, false), "the second click closes it");
+        press("Channel menu", (0., 0.), MouseButton::Left, cx);
+        assert_eq!(open(cx), (false, true));
+        press("Channel menu", (0., 0.), MouseButton::Left, cx);
+        assert_eq!(open(cx), (false, false), "the second click closes it");
+    }
+
+    /// A post's hover bar goes once its menu closes and the pointer
+    /// leaves the post, however the menu closed.
+    #[gpui_kit::test]
+    fn a_posts_hover_bar_goes_with_its_menu(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::MouseButton;
+        use gpui_kit::test::TestQueryExt as _;
+        let (_view, cx) = lightbox_view(cx);
+        let draw = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+        };
+        // Onto p8's text, left of its code block's Copy button.
+        let hover_post = |cx: &mut gpui_kit::VisualTestContext| {
+            draw(cx);
+            let copy = cx.update(|window, _| window.find_by_label("Copy code").bounds());
+            let at = copy.center() - gpui_kit::point(px(300.), px(0.));
+            cx.simulate_mouse_move(at, None, gpui_kit::Modifiers::none());
+            draw(cx);
+        };
+        let bar_after_leaving = |cx: &mut gpui_kit::VisualTestContext| {
+            draw(cx);
+            cx.simulate_mouse_move(
+                gpui_kit::point(px(400.), px(4.)),
+                None,
+                gpui_kit::Modifiers::none(),
+            );
+            draw(cx);
+            cx.simulate_mouse_move(
+                gpui_kit::point(px(410.), px(6.)),
+                None,
+                gpui_kit::Modifiers::none(),
+            );
+            draw(cx);
+            cx.update(|window, _| window.try_find_by_label("More actions").is_some())
+        };
+        hover_post(cx);
+        assert!(cx.update(|window, _| window.try_find_by_label("More actions").is_some()));
+        press("More actions", (0., 0.), MouseButton::Left, cx);
+        cx.simulate_keystrokes("escape");
+        assert!(!bar_after_leaving(cx), "closed with Escape");
+
+        hover_post(cx);
+        press("More actions", (0., 0.), MouseButton::Left, cx);
+        press("More actions", (0., 0.), MouseButton::Left, cx);
+        assert!(!bar_after_leaving(cx), "closed with a second click");
+
+        hover_post(cx);
+        press("More actions", (0., 0.), MouseButton::Left, cx);
+        press("Copy text", (0., 0.), MouseButton::Left, cx);
+        assert!(!bar_after_leaving(cx), "closed by picking an item");
+
+        hover_post(cx);
+        press("More actions", (-240., 0.), MouseButton::Right, cx);
+        cx.simulate_keystrokes("escape");
+        assert!(
+            !bar_after_leaving(cx),
+            "a right-click menu closed with Escape"
+        );
+
+        hover_post(cx);
+        press("More actions", (-240., 0.), MouseButton::Right, cx);
+        press("More actions", (-240., 0.), MouseButton::Right, cx);
+        assert!(
+            !bar_after_leaving(cx),
+            "a right-click menu closed by another"
+        );
+    }
+
+    /// A left click that closes a post's menu only closes it, as a menu
+    /// over the web app's backdrop does: the post it lands on does not open
+    /// its thread until a further click.
+    #[gpui_kit::test]
+    fn the_click_that_closes_a_menu_opens_no_thread(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::MouseButton;
+        use gpui_kit::test::TestQueryExt as _;
+        let (view, cx) = lightbox_view(cx);
+        let opened = std::rc::Rc::new(std::cell::Cell::new(0));
+        cx.update(|_, cx| {
+            let opened = opened.clone();
+            cx.subscribe(&view, move |_, event: &ChannelEvent, _| {
+                if matches!(event, ChannelEvent::OpenThread(_)) {
+                    opened.set(opened.get() + 1);
+                }
+            })
+            .detach();
+        });
+        let draw = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+        };
+        let click = |at: gpui_kit::Point<Pixels>, cx: &mut gpui_kit::VisualTestContext| {
+            cx.simulate_mouse_move(at, None, gpui_kit::Modifiers::none());
+            cx.simulate_mouse_down(at, MouseButton::Left, gpui_kit::Modifiers::none());
+            cx.simulate_mouse_up(at, MouseButton::Left, gpui_kit::Modifiers::none());
+            draw(cx);
+        };
+        draw(cx);
+        // The empty end of p6's first line, which opens its thread.
+        let avatar = cx.update(|window, _| {
+            window
+                .elements()
+                .into_iter()
+                .find(|element| {
+                    element.path().last()
+                        == Some(&gpui_kit::ElementId::Name("post.p6.avatar".into()))
+                })
+                .map(|element| element.bounds())
+                .expect("p6 shows its avatar")
+        });
+        let size = cx.update(|window, _| window.viewport_size());
+        let thread_line = gpui_kit::point(size.width - px(60.), avatar.center().y);
+        click(thread_line, cx);
+        assert_eq!(opened.get(), 1, "a click on the post opens its thread");
+
+        // A right-click on p8, the next post, opens its menu.
+        let p8 = cx.update(|window, _| {
+            window
+                .elements()
+                .into_iter()
+                .find(|element| {
+                    element.path().last()
+                        == Some(&gpui_kit::ElementId::Name("post.p8.avatar".into()))
+                })
+                .map(|element| element.bounds())
+                .expect("p8 shows its avatar")
+        });
+        let on_p8 = gpui_kit::point(size.width - px(60.), p8.center().y);
+        cx.simulate_mouse_move(on_p8, None, gpui_kit::Modifiers::none());
+        cx.simulate_mouse_down(on_p8, MouseButton::Right, gpui_kit::Modifiers::none());
+        cx.simulate_mouse_up(on_p8, MouseButton::Right, gpui_kit::Modifiers::none());
+        draw(cx);
+        assert!(cx.update(|_, cx| view.read(cx).menu.read(cx).is_open()));
+        click(thread_line, cx);
+        assert!(!cx.update(|_, cx| view.read(cx).menu.read(cx).is_open()));
+        assert_eq!(
+            opened.get(),
+            1,
+            "the click that closed the menu opened a thread"
+        );
+        click(thread_line, cx);
+        assert_eq!(opened.get(), 2, "a further click opens it");
+    }
+
+    /// With one post's menu open, a click on another post's More actions
+    /// closes it and opens that post's menu in the same click; a second
+    /// click there closes it. A press on one's own More still toggles.
+    #[gpui_kit::test]
+    fn a_click_on_another_posts_more_moves_its_menu_there(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::MouseButton;
+        use gpui_kit::test::TestQueryExt as _;
+        let (view, cx) = lightbox_view(cx);
+        let draw = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+        };
+        let bounds = |name: &str, cx: &mut gpui_kit::VisualTestContext| {
+            cx.update(|window, _| {
+                window
+                    .elements()
+                    .into_iter()
+                    .find(|element| {
+                        element.path().last() == Some(&gpui_kit::ElementId::Name(name.into()))
+                    })
+                    .map(|element| element.bounds())
+            })
+        };
+        let open = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.update(|_, cx| view.read(cx).menu.read(cx).is_open())
+        };
+        // Hovers `post`, then clicks its More actions.
+        let more = |post: &str, cx: &mut gpui_kit::VisualTestContext| {
+            draw(cx);
+            let avatar = bounds(&format!("post.{post}.avatar"), cx).expect("the post is shown");
+            let size = cx.update(|window, _| window.viewport_size());
+            let on_post = gpui_kit::point(size.width - px(300.), avatar.center().y);
+            cx.simulate_mouse_move(on_post, None, gpui_kit::Modifiers::none());
+            draw(cx);
+            let at = bounds(&format!("post.{post}.more"), cx)
+                .expect("the post shows its hover bar")
+                .center();
+            cx.simulate_mouse_move(at, None, gpui_kit::Modifiers::none());
+            cx.simulate_mouse_down(at, MouseButton::Left, gpui_kit::Modifiers::none());
+            cx.simulate_mouse_up(at, MouseButton::Left, gpui_kit::Modifiers::none());
+            draw(cx);
+        };
+        more("p6", cx);
+        assert!(open(cx), "p6's menu opens");
+        more("p8", cx);
+        assert!(open(cx), "the click moved the menu to p8");
+        more("p8", cx);
+        assert!(!open(cx), "a second click on p8's More closes it");
+    }
+
+    /// Copy text and C copy the message as written, Markdown and all, as
+    /// Mattermost does; Copy as plain text drops the Markdown.
+    #[gpui_kit::test]
+    fn copy_text_copies_the_markdown(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::MouseButton;
+        let (view, cx) = lightbox_view(cx);
+        let body = cx.update(|_, cx| {
+            let this = view.read(cx);
+            let posts = &this.model.as_ref().unwrap().posts;
+            posts
+                .iter()
+                .find(|post| post.id == "p8")
+                .unwrap()
+                .body
+                .to_string()
+        });
+        assert!(body.contains("```rust"));
+        let copied = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.read_from_clipboard()
+                .and_then(|item| item.text())
+                .unwrap_or_default()
+        };
+        select_post(&view, "p8", cx);
+        cx.simulate_keystrokes("c");
+        assert_eq!(copied(cx), body);
+        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(String::new()));
+        press("More actions", (0., 0.), MouseButton::Left, cx);
+        press("Copy text", (0., 0.), MouseButton::Left, cx);
+        assert_eq!(copied(cx), body);
+        assert!(!plain_text(&body).contains('`'));
+    }
+
+    /// Presses and lets go of `button` at `offset` from the middle of the
+    /// button labelled `label`.
+    fn press(
+        label: &str,
+        offset: (f32, f32),
+        button: gpui_kit::MouseButton,
+        cx: &mut gpui_kit::VisualTestContext,
+    ) {
+        use gpui_kit::test::TestQueryExt as _;
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let center = cx.update(|window, _| window.find_by_label(label).bounds().center());
+        let at = center + gpui_kit::point(px(offset.0), px(offset.1));
+        cx.simulate_mouse_move(at, None, gpui_kit::Modifiers::none());
+        cx.simulate_mouse_down(at, button, gpui_kit::Modifiers::none());
+        cx.simulate_mouse_up(at, button, gpui_kit::Modifiers::none());
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+    }
+
+    /// A click on any file waiting in the tray shows it in the lightbox
+    /// among the tray's other files, a card with its icon standing in for
+    /// one Matty cannot draw. Rename is in the lightbox's bar and on a
+    /// right-click.
+    #[gpui_kit::test]
+    fn a_tray_file_opens_in_the_lightbox(cx: &mut gpui_kit::TestAppContext) {
+        use crate::attachments::PickedFile;
+        use gpui_kit::MouseButton;
+        let (view, cx) = lightbox_view(cx);
+        let mockup = include_bytes!("../assets/preview/mockup.png").to_vec();
+        let file = |name: &'static str, bytes: &[u8]| {
+            UploadSource::Picked(Arc::new(PickedFile::new(name, bytes.to_vec())))
+        };
+        let files = vec![
+            file("one.png", &mockup),
+            file("demo.mp4", b"movie"),
+            file("broken.png", b"not a picture"),
+            file("two.png", &mockup),
+        ];
+        // The middle of a thumbnail, and of a card, from its Remove button.
+        let (thumbnail, card) = ((-16., 16.), (-90., 0.));
+        view.update(cx, |this, cx| {
+            for upload in this.tray.add(files) {
+                this.tray.set_status(&upload.id, AttachmentStatus::Ready);
+            }
+            cx.notify();
+        });
+        // The lightbox's picture, and the file being renamed.
+        let shown = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.update(|_, cx| {
+                let this = view.read(cx);
+                let current = this.lightbox.read(cx).current().cloned();
+                (
+                    current
+                        .filter(|_| this.lightbox_handle.is_open())
+                        .map(|image| image.name.to_string()),
+                    this.file_rename.read(cx).handle().is_open(),
+                )
+            })
+        };
+        let size = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.update(|_, cx| view.read(cx).lightbox.read(cx).current().unwrap().size)
+        };
+        let mockup_size = image::load_from_memory(&mockup).unwrap();
+        let mockup_size = gpui_kit::size(
+            px(mockup_size.width() as f32),
+            px(mockup_size.height() as f32),
+        );
+        let card_size = gpui_kit::size(px(480.), px(320.));
+
+        press("Remove two.png", thumbnail, MouseButton::Left, cx);
+        assert_eq!(shown(cx), (Some("two.png".into()), false));
+        assert_eq!(size(cx), Some(mockup_size), "its own size");
+        assert_eq!(
+            cx.update(|_, cx| view.read(cx).lightbox.read(cx).images()[0].size),
+            None,
+            "the other picture has not been probed yet"
+        );
+        // Every file, round the end and back.
+        cx.simulate_keystrokes("right");
+        assert_eq!(shown(cx), (Some("one.png".into()), false));
+        assert_eq!(size(cx), Some(mockup_size), "measured on first visit");
+        cx.simulate_keystrokes("right");
+        assert_eq!(shown(cx), (Some("demo.mp4".into()), false));
+        assert_eq!(size(cx), Some(card_size));
+        cx.simulate_keystrokes("right");
+        assert_eq!(shown(cx), (Some("broken.png".into()), false));
+        assert_eq!(size(cx), Some(card_size), "no blank for a broken one");
+        cx.simulate_keystrokes("escape");
+        assert_eq!(shown(cx), (None, false));
+
+        press("Remove two.png", thumbnail, MouseButton::Left, cx);
+        press("Rename file", (0., 0.), MouseButton::Left, cx);
+        assert_eq!(shown(cx), (None, true));
+        cx.simulate_keystrokes("escape");
+        assert_eq!(shown(cx), (None, false));
+
+        press("Remove two.png", thumbnail, MouseButton::Right, cx);
+        assert_eq!(shown(cx), (None, true));
+        cx.simulate_keystrokes("escape");
+        press("Remove demo.mp4", card, MouseButton::Left, cx);
+        assert_eq!(shown(cx), (Some("demo.mp4".into()), false));
+        cx.simulate_keystrokes("escape");
+        press("Remove demo.mp4", card, MouseButton::Right, cx);
+        assert_eq!(shown(cx), (None, true));
     }
 
     /// #152: an image the message links to opens in the lightbox, with

@@ -156,7 +156,8 @@ fn unread_math_uses_root_fields_under_crt_and_all_fields_otherwise() {
         Unreads {
             messages: 2,
             mentions: 1,
-            urgent_mentions: 1
+            urgent_mentions: 1,
+            wide_mentions: 0
         }
     );
     assert_eq!(
@@ -164,7 +165,8 @@ fn unread_math_uses_root_fields_under_crt_and_all_fields_otherwise() {
         Unreads {
             messages: 20,
             mentions: 5,
-            urgent_mentions: 1
+            urgent_mentions: 1,
+            wide_mentions: 0
         }
     );
 
@@ -710,4 +712,183 @@ fn a_full_team_load_forgets_channels_left_while_away() {
     let snapshot = sidebar::sidebar_snapshot(conn, "t1", ME, UnreadMode::AllPosts).unwrap();
     let ids: Vec<_> = snapshot[0].channels.iter().map(|c| c.id.as_str()).collect();
     assert_eq!(ids, ["kept"]);
+}
+
+/// A team load sent before another client read the channel lands after
+/// the read: its older membership keeps the read. A membership the server
+/// changed since (a post marked unread elsewhere) still wins.
+#[test]
+fn an_older_membership_keeps_a_newer_read() {
+    let store = seeded();
+    let conn = store.conn();
+    let stale = ChannelMember {
+        last_viewed_at: 50,
+        last_update_at: 50,
+        msg_count: 7,
+        mention_count: 2,
+        ..member("town")
+    };
+    sidebar::upsert_channel_members(conn, std::slice::from_ref(&stale)).unwrap();
+    sidebar::mark_viewed(conn, "town", ME, 100, Some(100)).unwrap();
+    sidebar::upsert_channel_members(conn, std::slice::from_ref(&stale)).unwrap();
+    let read = sidebar::channel_member(conn, "town", ME).unwrap().unwrap();
+    assert_eq!(
+        (read.last_viewed_at, read.mention_count, read.msg_count),
+        (100, 0, 10)
+    );
+
+    let marked_unread = ChannelMember {
+        last_viewed_at: 40,
+        last_update_at: 120,
+        msg_count: 6,
+        mention_count: 1,
+        ..member("town")
+    };
+    sidebar::upsert_channel_members(conn, std::slice::from_ref(&marked_unread)).unwrap();
+    let unread = sidebar::channel_member(conn, "town", ME).unwrap().unwrap();
+    assert_eq!(
+        (
+            unread.last_viewed_at,
+            unread.mention_count,
+            unread.msg_count
+        ),
+        (40, 1, 6)
+    );
+}
+
+/// Opening a channel in Matty reads it at the local clock's time. A clock
+/// running ahead must not order that read after a later change the server
+/// made, such as a post marked unread in another client.
+#[test]
+fn a_fast_local_clock_cannot_hide_a_later_mark_unread() {
+    let store = seeded();
+    let conn = store.conn();
+    let known = ChannelMember {
+        last_viewed_at: 50,
+        last_update_at: 50,
+        msg_count: 7,
+        mention_count: 2,
+        ..member("town")
+    };
+    sidebar::upsert_channel_members(conn, std::slice::from_ref(&known)).unwrap();
+    // Read here, by a clock ten seconds fast.
+    sidebar::mark_viewed(conn, "town", ME, 10_100, None).unwrap();
+    // Marked unread elsewhere at server time 200, before the local "now".
+    let marked_unread = ChannelMember {
+        last_viewed_at: 60,
+        last_update_at: 200,
+        msg_count: 9,
+        mention_count: 1,
+        ..member("town")
+    };
+    sidebar::upsert_channel_members(conn, std::slice::from_ref(&marked_unread)).unwrap();
+    let member = sidebar::channel_member(conn, "town", ME).unwrap().unwrap();
+    assert_eq!(
+        (
+            member.last_viewed_at,
+            member.mention_count,
+            member.msg_count
+        ),
+        (60, 1, 9)
+    );
+}
+
+/// Followed threads in a channel the user left, or that was archived,
+/// count nowhere, as the server's thread list leaves them out.
+#[test]
+fn threads_in_left_or_archived_channels_do_not_count() {
+    let store = seeded();
+    let conn = store.conn();
+    let thread = |id: &str, channel_id: &str| UserThread {
+        id: id.into(),
+        unread_replies: 1,
+        unread_mentions: 1,
+        post: matty_api::models::Post {
+            id: id.into(),
+            channel_id: channel_id.into(),
+            ..Default::default()
+        },
+        ..UserThread::default()
+    };
+    matty_store::posts::upsert_threads(
+        conn,
+        "t1",
+        &[
+            thread("here", "town"),
+            thread("archived", "old"),
+            thread("left", "dev"),
+            thread("never", "other"),
+            thread("orphan", "gone-before"),
+        ],
+    )
+    .unwrap();
+    sidebar::delete_channel(conn, "dev").unwrap();
+    let listed: Vec<String> = matty_store::posts::threads(conn, "t1", true, 10)
+        .unwrap()
+        .into_iter()
+        .map(|thread| thread.id)
+        .collect();
+    assert_eq!(listed, ["here"]);
+    assert!(
+        matty_store::posts::thread_team(conn, "left")
+            .unwrap()
+            .is_none(),
+        "leaving drops the channel's threads"
+    );
+    let t1 = sidebar::teams_with_unreads(conn, ME, UnreadMode::CollapsedThreads)
+        .unwrap()
+        .into_iter()
+        .find(|team| team.id == "t1")
+        .unwrap();
+    // Town's own root mention, and the one thread mention left.
+    assert_eq!(t1.mentions, 2);
+}
+
+/// The muted channels with unread mentions, by membership or category,
+/// and their unread posts, for telling channel-wide mentions apart.
+#[test]
+fn muted_channels_with_mentions_list_their_unread_posts() {
+    let store = seeded();
+    let conn = store.conn();
+    let mut noisy = member("noisy");
+    noisy.msg_count = 40;
+    noisy.msg_count_root = 40;
+    noisy.mention_count = 1;
+    noisy.mention_count_root = 1;
+    noisy.last_viewed_at = 100;
+    noisy.notify_props = HashMap::from([("mark_unread".into(), "mention".into())]);
+    sidebar::upsert_channel_members(conn, &[noisy]).unwrap();
+    let muted = sidebar::muted_mentions(conn, ME, UnreadMode::AllPosts).unwrap();
+    assert_eq!(
+        muted
+            .iter()
+            .map(|m| (m.channel_id.as_str(), m.team_id.as_str(), m.mentions))
+            .collect::<Vec<_>>(),
+        [("noisy", "t1", 1)],
+        "town has mentions but is not muted"
+    );
+    let post = |id: &str, user: &str, at: i64, root: &str| matty_api::models::Post {
+        id: id.into(),
+        channel_id: "noisy".into(),
+        user_id: user.into(),
+        root_id: root.into(),
+        create_at: at,
+        message: format!("{id} @here"),
+        ..Default::default()
+    };
+    matty_store::posts::insert_posts(
+        conn,
+        &[
+            post("seen", "u1", 90, ""),
+            post("new", "u1", 110, ""),
+            post("reply", "u1", 120, "new"),
+            post("mine", ME, 130, ""),
+        ],
+    )
+    .unwrap();
+    let unread = |roots_only| {
+        matty_store::posts::unread_messages(conn, "noisy", ME, 100, roots_only, 10).unwrap()
+    };
+    assert_eq!(unread(false), ["reply @here", "new @here"]);
+    assert_eq!(unread(true), ["new @here"]);
 }

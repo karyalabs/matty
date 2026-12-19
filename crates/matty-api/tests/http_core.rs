@@ -117,6 +117,30 @@ async fn sends_the_token_and_user_agent() {
     assert_eq!(client.rate_limit().remaining, Some(9));
 }
 
+#[cfg(not(target_family = "wasm"))]
+#[tokio::test]
+async fn decodes_gzip_responses() {
+    // gzip.compress(b'{"id":"gz1","ok":true}', mtime=0)
+    const BODY: &[u8] = &[
+        31, 139, 8, 0, 0, 0, 0, 0, 2, 3, 171, 86, 202, 76, 81, 178, 82, 74, 175, 50, 84, 210, 81,
+        202, 207, 86, 178, 42, 41, 42, 77, 173, 5, 0, 53, 226, 227, 116, 22, 0, 0, 0,
+    ];
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/v4/users/me"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-encoding", "gzip")
+                .set_body_raw(BODY.to_vec(), "application/json"),
+        )
+        .mount(&server)
+        .await;
+    let client = Client::new(server.uri()).unwrap().with_token("tok");
+    let me: Value = client.get("users/me").await.unwrap();
+    assert_eq!(me["id"], "gz1");
+    assert_eq!(me["ok"], true);
+}
+
 #[tokio::test]
 async fn retries_once_after_a_429() {
     let server = MockServer::start().await;

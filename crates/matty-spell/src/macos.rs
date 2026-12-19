@@ -24,6 +24,51 @@ impl Checker {
         range.length == 0
     }
 
+    /// Checks a batch of unique words in one joined `NSString` using
+    /// `checkSpellingOfString_startingAt`, returning a `Vec<bool>` where
+    /// `true` means spelled right.
+    pub(crate) fn check_many(&self, words: &[&str]) -> Vec<bool> {
+        let mut ok = vec![true; words.len()];
+        if words.is_empty() {
+            return ok;
+        }
+        let mut joined = String::new();
+        let mut spans = Vec::with_capacity(words.len());
+        let mut utf16_offset = 0usize;
+        for (i, word) in words.iter().enumerate() {
+            if i > 0 {
+                joined.push('\n');
+                utf16_offset += 1;
+            }
+            let len = word.encode_utf16().count();
+            spans.push((utf16_offset, utf16_offset + len));
+            joined.push_str(word);
+            utf16_offset += len;
+        }
+        let checker = NSSpellChecker::sharedSpellChecker();
+        let string = NSString::from_str(&joined);
+        let total = utf16_offset;
+        let mut offset = 0usize;
+        let mut cursor = 0usize;
+        while offset < total {
+            let range = checker.checkSpellingOfString_startingAt(&string, offset as isize);
+            if range.length == 0 || range.location < offset || range.location >= total {
+                break;
+            }
+            let end = range.location.saturating_add(range.length);
+            while cursor < spans.len() && spans[cursor].1 <= range.location {
+                cursor += 1;
+            }
+            let mut idx = cursor;
+            while idx < spans.len() && spans[idx].0 < end {
+                ok[idx] = false;
+                idx += 1;
+            }
+            offset = end.max(offset + 1);
+        }
+        ok
+    }
+
     pub(crate) fn suggestions(&self, word: &str) -> Vec<String> {
         let checker = NSSpellChecker::sharedSpellChecker();
         let string = NSString::from_str(word);
