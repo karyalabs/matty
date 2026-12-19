@@ -236,6 +236,8 @@ pub struct BrowseView {
     focus_search: bool,
     sort: BrowseSort,
     sort_select: Entity<SelectState>,
+    list: gpui_kit::ListState,
+    list_key: (String, BrowseKind, bool, BrowseSort, usize),
     _subscription: gpui_kit::Subscription,
     _sort_subscription: gpui_kit::Subscription,
 }
@@ -281,6 +283,14 @@ impl BrowseView {
             focus_search: false,
             sort: BrowseSort::default(),
             sort_select,
+            list: gpui_kit::ListState::new(0, gpui_kit::ListAlignment::Top, gpui_kit::px(500.)),
+            list_key: (
+                String::new(),
+                BrowseKind::default(),
+                false,
+                BrowseSort::default(),
+                0,
+            ),
             _subscription: subscription,
             _sort_subscription: sort_subscription,
         }
@@ -460,7 +470,6 @@ impl BrowseView {
             })
             .px(theme.space(2.))
             .py(theme.space(1.5))
-            .mx(theme.space(-2.))
             .rounded(theme.radius.md)
             .flex()
             .items_center()
@@ -673,33 +682,33 @@ impl BrowseView {
     }
 }
 
-/// Keep room for the controls and let longer directories scroll independently.
-fn directory_results(
+/// Keep room for the controls and virtualize longer directories.
+fn directory_virtual_list(
     id: &'static str,
-    rows: Vec<gpui_kit::AnyElement>,
+    state: &gpui_kit::ListState,
+    is_empty: bool,
     empty: impl FnOnce() -> SharedString,
     window: &Window,
     theme: &UiTheme,
+    render_item: impl Fn(usize, &mut Window, &mut gpui_kit::App) -> gpui_kit::AnyElement + 'static,
 ) -> gpui_kit::Stateful<gpui_kit::Div> {
-    div()
-        .id(id)
-        .overflow_y_scroll()
-        .max_h((window.viewport_size().height * 0.5).min(scaled(theme, metrics::ROW_HEIGHT * 12.)))
-        .flex()
-        .flex_col()
-        .gap(theme.space(0.5))
-        .when(rows.is_empty(), |list| {
-            list.child(
-                div()
-                    .w_full()
-                    .py(theme.space(6.))
-                    .text_center()
-                    .type_style(style::UI, theme)
-                    .text_color(theme.colors.muted_foreground)
-                    .child(empty()),
-            )
-        })
-        .children(rows)
+    let max_h = (window.viewport_size().height * 0.5).min(scaled(theme, metrics::ROW_HEIGHT * 12.));
+    if is_empty {
+        return div().id(id).max_h(max_h).flex().flex_col().child(
+            div()
+                .w_full()
+                .py(theme.space(6.))
+                .text_center()
+                .type_style(style::UI, theme)
+                .text_color(theme.colors.muted_foreground)
+                .child(empty()),
+        );
+    }
+    div().id(id).child(
+        gpui_kit::list(state.clone(), render_item)
+            .with_sizing_behavior(gpui_kit::ListSizingBehavior::Infer)
+            .max_h(max_h),
+    )
 }
 
 impl Render for BrowseView {
@@ -736,13 +745,20 @@ impl Render for BrowseView {
         }
         // Reserve room for the channel name before fitting metadata beside it.
         let compact = window.viewport_size().width < scaled(&theme, 520. * theme.text_scale);
-        let rows: Vec<_> = matching
-            .iter()
-            .map(|channel| {
-                self.row(channel, picking.then_some(&now), compact, cx)
-                    .into_any_element()
-            })
-            .collect();
+        let matching_rows: std::rc::Rc<Vec<DirectoryChannel>> =
+            std::rc::Rc::new(matching.iter().map(|channel| (*channel).clone()).collect());
+        let matching_empty = matching_rows.is_empty();
+        let next_key = (
+            query.clone(),
+            kind,
+            hide_joined,
+            self.sort,
+            matching_rows.len(),
+        );
+        if self.list_key != next_key || self.list.item_count() != matching_rows.len() {
+            self.list_key = next_key;
+            self.list.reset(matching_rows.len());
+        }
         let listed = self
             .channels
             .iter()
@@ -922,9 +938,10 @@ impl Render for BrowseView {
                     })
                     .when(!picking, |row| row.child(hide_joined_box)),
             )
-            .child(directory_results(
+            .child(directory_virtual_list(
                 "browse.list",
-                rows,
+                &self.list,
+                matching_empty,
                 || {
                     if !query.is_empty() {
                         t!("browse-no-match", query = query.to_string())
@@ -936,8 +953,22 @@ impl Render for BrowseView {
                 },
                 window,
                 &theme,
+                {
+                    let rows = std::rc::Rc::clone(&matching_rows);
+                    let row_gap = theme.space(0.5);
+                    let row_now = now.clone();
+                    cx.processor(move |this, index: usize, _, cx| {
+                        let Some(channel) = rows.get(index) else {
+                            return div().into_any_element();
+                        };
+                        div()
+                            .pb(row_gap)
+                            .child(this.row(channel, picking.then_some(&row_now), compact, cx))
+                            .into_any_element()
+                    })
+                },
             ))
-            .when(picking && !matching.is_empty(), |body| {
+            .when(picking && !matching_empty, |body| {
                 body.child(self.stale_footer(cx))
             })
     }
@@ -957,6 +988,8 @@ pub struct NewMessageView {
     /// The people ticked for a group message, in the order picked.
     selected: Vec<UserProfile>,
     search: Entity<InputState>,
+    list: gpui_kit::ListState,
+    list_key: (String, usize),
     handle: DialogHandle,
     focus_search: bool,
     _subscription: gpui_kit::Subscription,
@@ -989,6 +1022,8 @@ impl NewMessageView {
             profiles: Vec::new(),
             selected: Vec::new(),
             search,
+            list: gpui_kit::ListState::new(0, gpui_kit::ListAlignment::Top, gpui_kit::px(500.)),
+            list_key: (String::new(), 0),
             handle: DialogHandle::new(false),
             focus_search: false,
             _subscription: subscription,
@@ -1169,7 +1204,6 @@ impl NewMessageView {
             .py(theme.space(1.5))
             .flex_shrink_0()
             .px(theme.space(2.))
-            .mx(theme.space(-2.))
             .rounded(theme.radius.md)
             .flex()
             .items_center()
@@ -1300,11 +1334,12 @@ impl Render for NewMessageView {
         }
         let query = self.search.read(cx).value().trim().to_lowercase();
         let compact = window.viewport_size().width < scaled(&theme, 420. * theme.text_scale);
-        let rows: Vec<_> = self
-            .matches(cx)
-            .iter()
-            .map(|profile| self.row(profile, compact, cx).into_any_element())
-            .collect();
+        let matched: std::rc::Rc<Vec<UserProfile>> = std::rc::Rc::new(self.matches(cx));
+        let next_key = (query.clone(), matched.len());
+        if self.list_key != next_key || self.list.item_count() != matched.len() {
+            self.list_key = next_key;
+            self.list.reset(matched.len());
+        }
         let count = self.selected.len();
         let note = if count == 0 {
             t!("new-message-description")
@@ -1327,12 +1362,25 @@ impl Render for NewMessageView {
             )
             .when(count > 0, |this| this.child(self.picked(cx)))
             .child(Input::new(&self.search).aria_label(t!("directory-search-people")))
-            .child(directory_results(
+            .child(directory_virtual_list(
                 "new-message.list",
-                rows,
+                &self.list,
+                matched.is_empty(),
                 || t!("directory-nobody-matches", query = query.to_string()),
                 window,
                 &theme,
+                {
+                    let row_gap = theme.space(0.5);
+                    cx.processor(move |this, index: usize, _, cx| {
+                        let Some(profile) = matched.get(index) else {
+                            return div().into_any_element();
+                        };
+                        div()
+                            .pb(row_gap)
+                            .child(this.row(profile, compact, cx))
+                            .into_any_element()
+                    })
+                },
             ))
             .child(
                 div()
@@ -1781,6 +1829,17 @@ struct TeamInvite {
     message: Option<Entity<TextareaState>>,
 }
 
+enum AddEntry {
+    Group(matty_api::models::Group),
+    GuestChannel(GuestChannel),
+    HandleList {
+        ids: Vec<SharedString>,
+        missing: Vec<String>,
+    },
+    Person(UserProfile),
+    Member(UserProfile),
+}
+
 /// The "Add members" dialog: a searchable, multi-select people list.
 pub struct AddMembersView {
     channel: SharedString,
@@ -1801,6 +1860,8 @@ pub struct AddMembersView {
     /// The channel's membership follows linked groups, so only their
     /// members can be added (#958).
     group_synced: bool,
+    list: gpui_kit::ListState,
+    list_key: (String, bool, usize),
     _subscription: gpui_kit::Subscription,
     _emails_subscription: Option<gpui_kit::Subscription>,
 }
@@ -1881,6 +1942,8 @@ impl AddMembersView {
             team: None,
             group_pending: None,
             group_synced: false,
+            list: gpui_kit::ListState::new(0, gpui_kit::ListAlignment::Top, gpui_kit::px(500.)),
+            list_key: (String::new(), false, 0),
             _subscription: subscription,
             _emails_subscription: None,
         }
@@ -2017,7 +2080,6 @@ impl AddMembersView {
             .h(scaled(&theme, metrics::ROW_HEIGHT + 8.))
             .flex_shrink_0()
             .px(theme.space(2.))
-            .mx(theme.space(-2.))
             .rounded(theme.radius.md)
             .flex()
             .items_center()
@@ -2212,7 +2274,6 @@ impl AddMembersView {
                     .aria_label(label.clone())
                     .h(scaled(&theme, metrics::ROW_HEIGHT + 8.))
                     .px(theme.space(2.))
-                    .mx(theme.space(-2.))
                     .rounded(theme.radius.md)
                     .flex()
                     .items_center()
@@ -2287,7 +2348,6 @@ impl AddMembersView {
             .aria_label(t!("add-members-group", name = group.display_name.clone()))
             .h(scaled(&theme, metrics::ROW_HEIGHT + 8.))
             .px(theme.space(2.))
-            .mx(theme.space(-2.))
             .rounded(theme.radius.md)
             .flex()
             .items_center()
@@ -2472,7 +2532,6 @@ impl AddMembersView {
             ))
             .h(scaled(&theme, metrics::ROW_HEIGHT + 8.))
             .px(theme.space(2.))
-            .mx(theme.space(-2.))
             .flex()
             .items_center()
             .gap(theme.space(3.))
@@ -2544,7 +2603,6 @@ impl AddMembersView {
             ))
             .h(scaled(&theme, metrics::ROW_HEIGHT + 8.))
             .px(theme.space(2.))
-            .mx(theme.space(-2.))
             .rounded(theme.radius.md)
             .flex()
             .items_center()
@@ -2626,47 +2684,52 @@ impl Render for AddMembersView {
         } else {
             Vec::new()
         };
-        let group_rows: Vec<_> = groups
-            .iter()
-            .map(|group| self.group_row(group, cx).into_any_element())
-            .collect();
         let as_guest = self.inviting_guests();
         let guest_message = as_guest.then(|| self.guest_message(&theme, cx));
         let team = self.team.clone();
-        let rows: Vec<_> = if as_guest {
-            team.iter()
-                .flat_map(|team| team.channels.iter())
-                .filter(|channel| query.is_empty() || channel.name.to_lowercase().contains(&query))
-                .map(|channel| self.guest_channel_row(channel, cx).into_any_element())
-                .collect()
-        } else {
-            if let Some((ids, missing)) = handle_list(&query, &self.profiles, &self.members) {
-                let mut rows = vec![self.list_row(&ids, &missing, cx)];
-                rows.extend(ids.iter().filter_map(|id| {
+        let mut entries: Vec<AddEntry> = groups.into_iter().map(AddEntry::Group).collect();
+        if as_guest {
+            entries.extend(
+                team.iter()
+                    .flat_map(|team| team.channels.iter())
+                    .filter(|channel| {
+                        query.is_empty() || channel.name.to_lowercase().contains(&query)
+                    })
+                    .cloned()
+                    .map(AddEntry::GuestChannel),
+            );
+        } else if let Some((ids, missing)) = handle_list(&query, &self.profiles, &self.members) {
+            let people: Vec<UserProfile> = ids
+                .iter()
+                .filter_map(|id| {
                     self.profiles
                         .iter()
                         .find(|profile| profile.user_id == *id)
-                        .map(|profile| self.row(profile, cx).into_any_element())
-                }));
-                rows
-            } else {
-                let mut rows: Vec<_> = self
-                    .profiles
+                        .cloned()
+                })
+                .collect();
+            entries.push(AddEntry::HandleList { ids, missing });
+            entries.extend(people.into_iter().map(AddEntry::Person));
+        } else {
+            entries.extend(
+                self.profiles
                     .iter()
                     .filter(|profile| {
                         query.is_empty()
                             || profile.display_name.to_lowercase().contains(&query)
                             || profile.username.to_lowercase().contains(&query)
                     })
-                    .map(|profile| self.row(profile, cx).into_any_element())
-                    .collect();
-                rows.extend(
-                    self.already_in(&query)
-                        .map(|profile| self.member_row(profile, cx).into_any_element()),
-                );
-                rows
-            }
-        };
+                    .cloned()
+                    .map(AddEntry::Person),
+            );
+            entries.extend(self.already_in(&query).cloned().map(AddEntry::Member));
+        }
+        let entries = std::rc::Rc::new(entries);
+        let next_key = (query.clone(), as_guest, entries.len());
+        if self.list_key != next_key || self.list.item_count() != entries.len() {
+            self.list_key = next_key;
+            self.list.reset(entries.len());
+        }
         let emails = self.typed_emails(cx).len();
         let guest_channels = team.as_ref().map_or(0, |team| team.guest_channels.len());
         let count = if as_guest { 0 } else { self.selected.len() };
@@ -2735,65 +2798,88 @@ impl Render for AddMembersView {
             } else {
                 t!("directory-search-people")
             }))
-            .child(
+            .child(if entries.is_empty() {
                 div()
                     .id("add-members.list")
-                    .overflow_y_scroll()
                     .max_h(scaled(&theme, metrics::ROW_HEIGHT * 8.))
                     .flex()
                     .flex_col()
-                    .gap(theme.space(0.5))
-                    .children(group_rows)
-                    .when(rows.is_empty() && groups.is_empty(), |list| {
-                        list.child(
-                            div()
-                                .w_full()
-                                .py(theme.space(6.))
-                                .text_center()
-                                .type_style(style::UI, &theme)
-                                .text_color(theme.colors.muted_foreground)
-                                .child(if self.loading {
-                                    t!("add-members-loading")
-                                } else if as_guest && query.is_empty() {
-                                    t!("invite-guest-no-channels")
-                                } else if as_guest {
-                                    t!("invite-guest-no-channel-matches", query = query.to_string())
-                                } else if query.is_empty() && team.is_some() && self.group_synced {
-                                    t!("invite-everyone-in-groups")
-                                } else if query.is_empty() && team.is_some() {
-                                    t!("invite-everyone-here")
-                                } else if query.is_empty() && self.group_synced {
-                                    t!("add-members-everyone-in-groups")
-                                } else if query.is_empty() {
-                                    t!("add-members-everyone-here")
-                                } else {
-                                    t!("directory-nobody-matches", query = query.to_string())
-                                })
-                                .when(
-                                    !self.loading && !query.is_empty() && team.is_none(),
-                                    |empty| {
-                                        empty.child(
-                                            div().flex().justify_center().child(
-                                                Button::new("add-members.invite-to-team")
-                                                    .variant(ButtonVariant::Link)
-                                                    .size(ButtonSize::Sm)
-                                                    .label(t!("add-members-invite-to-team"))
-                                                    .on_click(cx.listener(
-                                                        |this, _, window, cx| {
-                                                            this.handle.close(window, cx);
-                                                            cx.emit(
-                                                                AddMembersEvent::InviteToTeamInstead,
-                                                            );
-                                                        },
-                                                    )),
-                                            ),
-                                        )
-                                    },
-                                ),
-                        )
-                    })
-                    .children(rows),
-            )
+                    .child(
+                        div()
+                            .w_full()
+                            .py(theme.space(6.))
+                            .text_center()
+                            .type_style(style::UI, &theme)
+                            .text_color(theme.colors.muted_foreground)
+                            .child(if self.loading {
+                                t!("add-members-loading")
+                            } else if as_guest && query.is_empty() {
+                                t!("invite-guest-no-channels")
+                            } else if as_guest {
+                                t!("invite-guest-no-channel-matches", query = query.to_string())
+                            } else if query.is_empty() && team.is_some() && self.group_synced {
+                                t!("invite-everyone-in-groups")
+                            } else if query.is_empty() && team.is_some() {
+                                t!("invite-everyone-here")
+                            } else if query.is_empty() && self.group_synced {
+                                t!("add-members-everyone-in-groups")
+                            } else if query.is_empty() {
+                                t!("add-members-everyone-here")
+                            } else {
+                                t!("directory-nobody-matches", query = query.to_string())
+                            })
+                            .when(
+                                !self.loading && !query.is_empty() && team.is_none(),
+                                |empty| {
+                                    empty.child(
+                                        div().flex().justify_center().child(
+                                            Button::new("add-members.invite-to-team")
+                                                .variant(ButtonVariant::Link)
+                                                .size(ButtonSize::Sm)
+                                                .label(t!("add-members-invite-to-team"))
+                                                .on_click(cx.listener(|this, _, window, cx| {
+                                                    this.handle.close(window, cx);
+                                                    cx.emit(AddMembersEvent::InviteToTeamInstead);
+                                                })),
+                                        ),
+                                    )
+                                },
+                            ),
+                    )
+            } else {
+                let row_gap = theme.space(0.5);
+                let max_h = scaled(&theme, metrics::ROW_HEIGHT * 8.);
+                div().id("add-members.list").child(
+                    gpui_kit::list(
+                        self.list.clone(),
+                        cx.processor(move |this, index: usize, _, cx| {
+                            let Some(entry) = entries.get(index) else {
+                                return div().into_any_element();
+                            };
+                            let child = match entry {
+                                AddEntry::Group(group) => {
+                                    this.group_row(group, cx).into_any_element()
+                                }
+                                AddEntry::GuestChannel(channel) => {
+                                    this.guest_channel_row(channel, cx).into_any_element()
+                                }
+                                AddEntry::HandleList { ids, missing } => {
+                                    this.list_row(ids, missing, cx)
+                                }
+                                AddEntry::Person(profile) => {
+                                    this.row(profile, cx).into_any_element()
+                                }
+                                AddEntry::Member(profile) => {
+                                    this.member_row(profile, cx).into_any_element()
+                                }
+                            };
+                            div().pb(row_gap).child(child).into_any_element()
+                        }),
+                    )
+                    .with_sizing_behavior(gpui_kit::ListSizingBehavior::Infer)
+                    .max_h(max_h),
+                )
+            })
             .when_some(
                 team.as_ref().and_then(|team| team.emails.clone()),
                 |dialog, emails| {
@@ -2971,6 +3057,8 @@ pub struct JoinTeamView {
     invite_error: Option<SharedString>,
     /// A new team's name (#971).
     create: Entity<InputState>,
+    list: gpui_kit::ListState,
+    list_key: (String, usize),
     handle: DialogHandle,
     focus_search: bool,
     _subscriptions: Vec<gpui_kit::Subscription>,
@@ -3018,6 +3106,8 @@ impl JoinTeamView {
             invite,
             invite_error: None,
             create,
+            list: gpui_kit::ListState::new(0, gpui_kit::ListAlignment::Top, gpui_kit::px(500.)),
+            list_key: (String::new(), 0),
             handle: DialogHandle::new(false),
             focus_search: false,
             _subscriptions: subscriptions,
@@ -3175,7 +3265,6 @@ impl JoinTeamView {
             .aria_label(t!("teams-join-team", team = team.name.to_string()))
             .px(theme.space(2.))
             .py(theme.space(1.5))
-            .mx(theme.space(-2.))
             .rounded(theme.radius.md)
             .flex()
             .items_center()
@@ -3241,16 +3330,28 @@ impl Render for JoinTeamView {
                 .child(text)
                 .into_any_element()
         };
-        let (rows, searchable): (Vec<gpui_kit::AnyElement>, bool) = match &self.teams {
-            JoinableTeams::Loading => (vec![note(t!("teams-join-loading"))], false),
-            JoinableTeams::Unavailable => (vec![note(t!("teams-join-unavailable"))], false),
+        let (empty_note, shown_teams, searchable): (
+            Option<gpui_kit::AnyElement>,
+            std::rc::Rc<Vec<JoinableTeam>>,
+            bool,
+        ) = match &self.teams {
+            JoinableTeams::Loading => (
+                Some(note(t!("teams-join-loading"))),
+                Default::default(),
+                false,
+            ),
+            JoinableTeams::Unavailable => (
+                Some(note(t!("teams-join-unavailable"))),
+                Default::default(),
+                false,
+            ),
             JoinableTeams::Loaded(teams) if teams.is_empty() => (
-                vec![note(t!("teams-join-none", server = server.clone()))],
+                Some(note(t!("teams-join-none", server = server.clone()))),
+                Default::default(),
                 false,
             ),
             JoinableTeams::Loaded(teams) => {
-                let rows: Vec<_> = teams
-                    .clone()
+                let shown: Vec<JoinableTeam> = teams
                     .iter()
                     .filter(|team| {
                         query.is_empty()
@@ -3260,18 +3361,24 @@ impl Render for JoinTeamView {
                                 .as_ref()
                                 .is_some_and(|text| text.to_lowercase().contains(&query))
                     })
-                    .map(|team| self.row(team, cx).into_any_element())
+                    .cloned()
                     .collect();
-                if rows.is_empty() {
+                if shown.is_empty() {
                     (
-                        vec![note(t!("teams-join-no-match", query = query.clone()))],
+                        Some(note(t!("teams-join-no-match", query = query.clone()))),
+                        Default::default(),
                         true,
                     )
                 } else {
-                    (rows, true)
+                    (None, std::rc::Rc::new(shown), true)
                 }
             }
         };
+        let next_key = (query.clone(), shown_teams.len());
+        if self.list_key != next_key || self.list.item_count() != shown_teams.len() {
+            self.list_key = next_key;
+            self.list.reset(shown_teams.len());
+        }
         // Focus goes to a field that draws: the search only shows with
         // teams to search, so with none it is the invite link. Focusing the
         // hidden search left focus outside the dialog, where neither Escape
@@ -3309,16 +3416,33 @@ impl Render for JoinTeamView {
             .when(searchable, |body| {
                 body.child(Input::new(&self.search).aria_label(t!("teams-join-search")))
             })
-            .child(
+            .child(if let Some(empty) = empty_note {
                 div()
                     .id("join-team.list")
-                    .overflow_y_scroll()
                     .max_h(scaled(&theme, metrics::ROW_HEIGHT * 8.))
                     .flex()
                     .flex_col()
-                    .gap(theme.space(0.5))
-                    .children(rows),
-            )
+                    .child(empty)
+            } else {
+                let row_gap = theme.space(0.5);
+                let max_h = scaled(&theme, metrics::ROW_HEIGHT * 8.);
+                div().id("join-team.list").child(
+                    gpui_kit::list(
+                        self.list.clone(),
+                        cx.processor(move |this, index: usize, _, cx| {
+                            let Some(team) = shown_teams.get(index) else {
+                                return div().into_any_element();
+                            };
+                            div()
+                                .pb(row_gap)
+                                .child(this.row(team, cx))
+                                .into_any_element()
+                        }),
+                    )
+                    .with_sizing_behavior(gpui_kit::ListSizingBehavior::Infer)
+                    .max_h(max_h),
+                )
+            })
             .child(
                 div()
                     .pt(theme.space(3.))

@@ -7,8 +7,8 @@ use std::sync::Arc;
 
 use gpui_kit::{
     App, AppContext as _, Context, Entity, EventEmitter, Focusable as _, Image, ImageSource,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
+    Subscription, UniformListScrollHandle, Window, div,
 };
 
 use crate::style::{self, TypeStyleExt as _, scaled};
@@ -97,6 +97,7 @@ pub struct EmojiManager {
     /// The emoji whose Delete was pressed once, waiting for a second press.
     confirming: Option<String>,
     focus_name: bool,
+    scroll: UniformListScrollHandle,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -125,6 +126,7 @@ impl EmojiManager {
             admin: false,
             confirming: None,
             focus_name: false,
+            scroll: UniformListScrollHandle::new(),
             _subscriptions: subscriptions,
         }
     }
@@ -352,61 +354,74 @@ impl EmojiManager {
 
     fn list(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
-        let listed = self.listed(cx);
+        let listed = std::rc::Rc::new(self.listed(cx));
+        let count = listed.len();
         let icon = scaled(&theme, 20.);
         let heading = div()
             .type_style(style::META, &theme)
             .text_color(theme.colors.muted_foreground)
-            .child(t!("emoji-manager-listed", count = listed.len()));
-        let rows = listed.into_iter().map(|emoji| {
-            let confirming = self.confirming.as_deref() == Some(emoji.id.as_str());
-            let image = match crate::emoji::custom_source(&emoji.name, cx) {
-                Some(source) => crate::ui::theme::primitives::image(source)
-                    .size(icon)
-                    .into_any_element(),
-                None => div().size(icon).into_any_element(),
-            };
-            let id = emoji.id.clone();
-            div()
-                .id(SharedString::from(format!("emoji.manage.row.{}", emoji.id)))
-                .flex()
-                .items_center()
-                .gap(theme.space(2.))
-                .h(scaled(&theme, 32.))
-                .child(image)
-                .child(div().flex_1().truncate().child(format!(":{}:", emoji.name)))
-                .children((emoji.mine || self.admin).then(|| {
-                    Button::new(SharedString::from(format!(
-                        "emoji.manage.delete.{}",
-                        emoji.id
-                    )))
-                    .variant(if confirming {
-                        ButtonVariant::Destructive
-                    } else {
-                        ButtonVariant::Ghost
+            .child(t!("emoji-manager-listed", count = count));
+        let row_theme = theme.clone();
+        let list = gpui_kit::uniform_list(
+            "emoji.manage.list",
+            count,
+            cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
+                range
+                    .filter_map(|ix| listed.get(ix))
+                    .map(|emoji| {
+                        let confirming = this.confirming.as_deref() == Some(emoji.id.as_str());
+                        let image = match crate::emoji::custom_source(&emoji.name, cx) {
+                            Some(source) => crate::ui::theme::primitives::image(source)
+                                .size(icon)
+                                .into_any_element(),
+                            None => div().size(icon).into_any_element(),
+                        };
+                        let id = emoji.id.clone();
+                        div()
+                            .id(SharedString::from(format!("emoji.manage.row.{}", emoji.id)))
+                            .flex()
+                            .items_center()
+                            .gap(row_theme.space(2.))
+                            .h(scaled(&row_theme, 32.))
+                            .child(image)
+                            .child(div().flex_1().truncate().child(format!(":{}:", emoji.name)))
+                            .children((emoji.mine || this.admin).then(|| {
+                                Button::new(SharedString::from(format!(
+                                    "emoji.manage.delete.{}",
+                                    emoji.id
+                                )))
+                                .variant(if confirming {
+                                    ButtonVariant::Destructive
+                                } else {
+                                    ButtonVariant::Ghost
+                                })
+                                .size(ButtonSize::Sm)
+                                .label(if confirming {
+                                    t!("emoji-manager-delete-confirm")
+                                } else {
+                                    t!("emoji-manager-delete")
+                                })
+                                .aria_label(t!(
+                                    "emoji-manager-delete-label",
+                                    name = emoji.name.as_str()
+                                ))
+                                .on_click(
+                                    cx.listener(move |this, _, _, cx| this.delete(id.clone(), cx)),
+                                )
+                            }))
                     })
-                    .size(ButtonSize::Sm)
-                    .label(if confirming {
-                        t!("emoji-manager-delete-confirm")
-                    } else {
-                        t!("emoji-manager-delete")
-                    })
-                    .aria_label(t!("emoji-manager-delete-label", name = emoji.name.as_str()))
-                    .on_click(cx.listener(move |this, _, _, cx| this.delete(id.clone(), cx)))
-                }))
-        });
+                    .collect()
+            }),
+        )
+        .track_scroll(&self.scroll)
+        .with_sizing_behavior(gpui_kit::ListSizingBehavior::Infer)
+        .max_h(scaled(&theme, 220.));
         div()
             .flex()
             .flex_col()
             .gap(theme.space(1.))
             .child(heading)
-            .child(
-                div()
-                    .id("emoji.manage.list")
-                    .max_h(scaled(&theme, 220.))
-                    .overflow_y_scroll()
-                    .children(rows),
-            )
+            .child(list)
     }
 }
 
