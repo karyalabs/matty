@@ -520,7 +520,12 @@ pub(crate) fn now_ms() -> i64 {
 /// The single key [`ChannelView::selection_key`] gives a message menu item,
 /// shown beside it as the web app's menu does; the open menu runs the item
 /// when it is pressed.
+///
+/// None on a phone: it has no keys to press, and the hints crowd the menu.
 pub(crate) fn menu_key(name: &str) -> Option<&'static str> {
+    if gpui_kit::is_mobile() {
+        return None;
+    }
     Some(match name {
         "reply" => "r",
         "edit" => "e",
@@ -9156,11 +9161,17 @@ impl ChannelView {
         let mut follow = None;
         let mut organize = Vec::new();
         let window_root = post.thread_root();
-        let mut share = vec![act(
-            "thread-window",
-            t!("chan-thread-window"),
-            Box::new(move |_, _, cx| cx.emit(ChannelEvent::OpenThreadWindow(window_root.clone()))),
-        )];
+        let mut share = Vec::new();
+        // A phone has one window.
+        if !gpui_kit::is_mobile() {
+            share.push(act(
+                "thread-window",
+                t!("chan-thread-window"),
+                Box::new(move |_, _, cx| {
+                    cx.emit(ChannelEvent::OpenThreadWindow(window_root.clone()))
+                }),
+            ));
+        }
         if rights.quote && quotable(post) {
             let id = id.clone();
             share.push(act(

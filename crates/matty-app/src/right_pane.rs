@@ -5483,6 +5483,12 @@ impl RightPaneView {
             }
             .on_click(move |_, window, cx| run(window, cx))
         };
+        // The key that runs an item while the menu is open, beside it; none
+        // on a phone, which has no keys to press.
+        let keyed = |item: MenuItem, name: &str| match crate::channel::menu_key(name) {
+            Some(key) => item.shortcut(key),
+            None => item,
+        };
         let features = crate::priority::Features::read(cx);
         let body = post.body.clone();
         let plain_body = post.body.clone();
@@ -5507,14 +5513,16 @@ impl RightPaneView {
         };
         let mut copy_items = vec![
             // The text as written, Markdown and all, as Mattermost copies it.
-            rec(
+            keyed(
+                rec(
+                    "copy",
+                    t!("pane-copy-text"),
+                    Rc::new(move |_, cx| {
+                        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(body.to_string()))
+                    }),
+                ),
                 "copy",
-                t!("pane-copy-text"),
-                Rc::new(move |_, cx| {
-                    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(body.to_string()))
-                }),
-            )
-            .shortcut("c"),
+            ),
             rec(
                 "copy-plain",
                 t!("pane-copy-plain"),
@@ -5646,16 +5654,16 @@ impl RightPaneView {
             )]);
             if quote && crate::channel::quotable(post) {
                 let (view, id) = (view.clone(), id.clone());
-                more.push(
+                more.push(keyed(
                     rec(
                         "quote",
                         t!("chan-quote"),
                         Rc::new(move |window, cx| {
                             view.update(cx, |this, cx| this.quote(&id, window, cx)).ok();
                         }),
-                    )
-                    .shortcut("q"),
-                );
+                    ),
+                    "quote",
+                ));
             }
             if !post.mine
                 && private
@@ -5737,14 +5745,14 @@ impl RightPaneView {
             }
             if crate::channel::hideable(post) {
                 let id = id.clone();
-                more.push(
+                more.push(keyed(
                     rec(
                         "hide",
                         t!("chan-hide-message"),
                         Rc::new(move |_, cx| crate::hidden_users::hide_post(&id, true, cx)),
-                    )
-                    .shortcut("h"),
-                );
+                    ),
+                    "hide",
+                ));
             }
             if post.mine && post.edited {
                 more.push(emit(
@@ -6003,7 +6011,7 @@ impl RightPaneView {
             && crate::channel::editable(post, features.edit_limit_secs, crate::channel::now_ms())
         {
             let (edit_view, edit_id) = (view.clone(), post.id.clone());
-            items.push(
+            items.push(keyed(
                 rec(
                     "edit",
                     t!("pane-edit"),
@@ -6012,9 +6020,9 @@ impl RightPaneView {
                             .update(cx, |this, cx| this.start_edit(edit_id.clone(), window, cx))
                             .ok();
                     }),
-                )
-                .shortcut("e"),
-            );
+                ),
+                "edit",
+            ));
         }
         if !more.is_empty() {
             items.push(
@@ -6025,18 +6033,20 @@ impl RightPaneView {
         if own_sent {
             let (delete_view, delete_id) = (view.clone(), post.id.clone());
             items.push(
-                rec(
+                keyed(
+                    rec(
+                        "delete",
+                        t!("pane-delete"),
+                        Rc::new(move |window, cx| {
+                            delete_view
+                                .update(cx, |this, cx| {
+                                    this.ask_discard(delete_id.clone(), window, cx)
+                                })
+                                .ok();
+                        }),
+                    ),
                     "delete",
-                    t!("pane-delete"),
-                    Rc::new(move |window, cx| {
-                        delete_view
-                            .update(cx, |this, cx| {
-                                this.ask_discard(delete_id.clone(), window, cx)
-                            })
-                            .ok();
-                    }),
                 )
-                .shortcut("delete")
                 .destructive(),
             );
         }
