@@ -275,8 +275,7 @@ fn fenced(text: &str, language: &str) -> (String, bool) {
     let lines: Vec<&str> = text.lines().collect();
     let cut = lines.len() > MAX_LINES;
     let body = lines[..lines.len().min(MAX_LINES)].join("\n");
-    let longest = body.split(|c| c != '`').map(str::len).max().unwrap_or(0);
-    let fence = "`".repeat(longest.max(2) + 1);
+    let fence = matty_markdown::code_fence(&body);
     (format!("{fence}{language}\n{body}\n{fence}"), cut)
 }
 

@@ -99,6 +99,9 @@ pub(crate) trait PostHost: Sized + 'static {
     fn open_post_file(&mut self, file: SharedString, cx: &mut Context<Self>);
     /// Copies a public link to one of a post's files.
     fn copy_post_file_link(&mut self, file: SharedString, cx: &mut Context<Self>);
+    /// Copies one of a post's images at full resolution (`copy_image`
+    /// once the original is here).
+    fn copy_post_image(&mut self, file: SharedString, cx: &mut Context<Self>);
     /// Opens the right-click menu of post `id` for its `file`:
     /// [`file_items`] first, then the post's own menu.
     fn open_file_menu(
@@ -721,21 +724,17 @@ fn edit_box<H: PostHost>(
             },
         )
     }));
-    let mut tools = Vec::new();
-    if sent && !features.no_attachments {
+    let attach = (sent && !features.no_attachments).then(|| {
         let attach = view.clone();
-        tools.push(edit_tool(
-            &prefix,
-            "attach",
-            t!("chan-attach"),
-            LucideIcon::Paperclip,
-            move |_, window, cx| with(&attach, cx, |this, cx| this.attach_edit_files(window, cx)),
-            &theme,
-        ));
-    }
-    if !features.no_emoji_picker {
+        Box::new(
+            move |_: &gpui_kit::ClickEvent, window: &mut Window, cx: &mut App| {
+                with(&attach, cx, |this, cx| this.attach_edit_files(window, cx))
+            },
+        ) as crate::channel::EditAttach
+    });
+    let emoji = (!features.no_emoji_picker).then(|| {
         let (emoji, emoji_id) = (view.clone(), post.id.clone());
-        tools.push(edit_tool(
+        edit_tool(
             &prefix,
             "emoji",
             t!("chan-emoji"),
@@ -747,13 +746,13 @@ fn edit_box<H: PostHost>(
                 })
             },
             &theme,
-        ));
-    }
+        )
+    });
     post_editor(
         &prefix,
         editor,
         files,
-        tools,
+        crate::channel::EditTools { attach, emoji },
         move |window, cx| with(&cancel, cx, |this, cx| this.cancel_post_edit(window, cx)),
         move |text, window, cx| with(&save, cx, |this, cx| this.save_post_edit(text, window, cx)),
         cx,
@@ -792,7 +791,7 @@ fn waiting_marker<H: PostHost>(id: &str, due_ms: i64, theme: &UiTheme, cx: &App)
     .into_any_element()
 }
 
-/// An icon button above the edit box, with its tooltip.
+/// An icon button in the edit box's bar, with its tooltip.
 fn edit_tool(
     prefix: &str,
     name: &str,
@@ -810,7 +809,7 @@ fn edit_tool(
             .aria_label(label)
             .child(
                 gpui_icons::lucide(icon)
-                    .size(style::scaled(theme, style::metrics::ICON))
+                    .size(style::scaled(theme, style::metrics::ICON_SMALL))
                     .text_color(theme.colors.muted_foreground),
             )
             .on_click(on_click),
@@ -887,6 +886,7 @@ fn body<H: PostHost>(
             .since_read(post.edited_since_read)
             .undo(undo_offered(post, cx).then(|| id.clone()))
         }),
+        &post.channel_mentions,
         image_width,
         cx,
     )
@@ -1377,14 +1377,17 @@ pub(crate) fn file_items<H: PostHost>(
             }),
         );
     }
-    let image = files
+    let is_image = files
         .iter()
         .find(|shown| shown.id == *file)
-        .and_then(|shown| match &shown.preview {
-            Some(crate::attachments::UploadSource::Image(image)) => Some(image.clone()),
-            _ => None,
+        .is_some_and(|shown| {
+            matches!(
+                shown.preview,
+                Some(crate::attachments::UploadSource::Image(_))
+            )
         });
-    if let Some(image) = image {
+    if is_image {
+        let (view, file) = (view.clone(), file.clone());
         items.push(
             MenuItem::new(
                 gpui_kit::ElementId::Name(format!("{}.file.copy-image", H::PREFIX).into()),
@@ -1392,14 +1395,8 @@ pub(crate) fn file_items<H: PostHost>(
             )
             .icon(LucideIcon::Image)
             .on_click(move |_, _, cx| {
-                // A shown picture is a handle without bytes (they wait in
-                // decoded_images); the handle itself pastes as a 0 B file.
-                match crate::decoded_images::bytes(&image) {
-                    Some(image) => {
-                        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_image(&image))
-                    }
-                    None => tracing::warn!("copy image: its bytes have left the store"),
-                }
+                let file = file.clone();
+                with(&view, cx, |this, cx| this.copy_post_image(file, cx))
             }),
         );
     }
@@ -1419,6 +1416,111 @@ pub(crate) fn file_items<H: PostHost>(
     }
     items.push(MenuItem::separator());
     items
+}
+
+/// Puts `image` on the clipboard as a PNG, which every platform's
+/// clipboard and every app that pastes takes; another format is
+/// converted first, off the main thread (a GIF gives its first frame).
+/// `failed` runs when there is nothing to copy, such as an SVG, which
+/// does not convert, so the window can say so.
+pub(crate) fn copy_image(
+    image: &std::sync::Arc<gpui_kit::Image>,
+    failed: impl FnOnce(&mut App) + 'static,
+    cx: &mut App,
+) {
+    // A shown picture is a handle without bytes (they wait in
+    // decoded_images); the handle itself pastes as a 0 B file.
+    let Some(image) = crate::decoded_images::bytes(image) else {
+        tracing::warn!("copy image: its bytes have left the store");
+        failed(cx);
+        return;
+    };
+    if image.format == gpui_kit::ImageFormat::Png {
+        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_image(&image));
+        return;
+    }
+    let png = cx
+        .background_executor()
+        .spawn(async move { png_bytes(&image.bytes) });
+    cx.spawn(async move |cx| match png.await {
+        Some(bytes) => cx.update(|cx| {
+            let png = gpui_kit::Image::from_bytes(gpui_kit::ImageFormat::Png, bytes);
+            cx.write_to_clipboard(gpui_kit::ClipboardItem::new_image(&png))
+        }),
+        None => {
+            tracing::warn!("copy image: it could not be read");
+            cx.update(failed);
+        }
+    })
+    .detach();
+}
+
+/// `bytes`, an encoded picture, as a PNG.
+fn png_bytes(bytes: &[u8]) -> Option<Vec<u8>> {
+    let picture = image::load_from_memory(bytes).ok()?;
+    let mut png = std::io::Cursor::new(Vec::new());
+    picture.write_to(&mut png, image::ImageFormat::Png).ok()?;
+    Some(png.into_inner())
+}
+
+/// What one of [`LightboxMenu`]'s entries does.
+pub(crate) type MenuAction = Rc<dyn Fn(&mut App)>;
+
+/// What a right-click on a lightbox image offers, as its toolbar and the
+/// file's own menu do: Copy image, then saving it, its public link, and
+/// for a linked image its address and the page in the browser.
+pub(crate) struct LightboxMenu {
+    pub copy: Option<MenuAction>,
+    pub download: Option<MenuAction>,
+    pub public_link: Option<MenuAction>,
+    pub address: Option<SharedString>,
+}
+
+impl LightboxMenu {
+    pub(crate) fn items(self, prefix: &str) -> Vec<MenuItem> {
+        let id = |part: &str| gpui_kit::ElementId::Name(format!("{prefix}.lightbox.{part}").into());
+        let mut items = Vec::new();
+        if let Some(copy) = self.copy {
+            items.push(
+                MenuItem::new(id("copy-image"), t!("chan-copy-image"))
+                    .icon(LucideIcon::Image)
+                    .on_click(move |_, _, cx| copy(cx)),
+            );
+        }
+        if let Some(address) = self.address.clone() {
+            items.push(
+                MenuItem::new(id("copy-address"), t!("chan-copy-image-address"))
+                    .icon(LucideIcon::Link)
+                    .on_click(move |_, _, cx| {
+                        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
+                            address.to_string(),
+                        ))
+                    }),
+            );
+        }
+        if let Some(public_link) = self.public_link {
+            items.push(
+                MenuItem::new(id("public-link"), t!("chan-copy-public-link"))
+                    .icon(LucideIcon::Link)
+                    .on_click(move |_, _, cx| public_link(cx)),
+            );
+        }
+        if let Some(download) = self.download {
+            items.push(
+                MenuItem::new(id("download"), t!("chan-download"))
+                    .icon(LucideIcon::Download)
+                    .on_click(move |_, _, cx| download(cx)),
+            );
+        }
+        if let Some(address) = self.address {
+            items.push(
+                MenuItem::new(id("open"), t!("chan-open-in-browser"))
+                    .icon(LucideIcon::ExternalLink)
+                    .on_click(move |_, _, cx| cx.open_url(&address)),
+            );
+        }
+        items
+    }
 }
 
 /// Where a press `event` was, or `None` for a key press, which has no
@@ -1488,4 +1590,48 @@ pub(crate) fn reaction_picker(
     )
     .with_priority(1)
     .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    /// Copy image puts a PNG on the clipboard whatever the picture was.
+    #[gpui_kit::test]
+    fn copy_image_puts_a_png_on_the_clipboard(cx: &mut gpui_kit::TestAppContext) {
+        let mut jpeg = std::io::Cursor::new(Vec::new());
+        image::RgbImage::new(4, 3)
+            .write_to(&mut jpeg, image::ImageFormat::Jpeg)
+            .unwrap();
+        let picture = std::sync::Arc::new(gpui_kit::Image::from_bytes(
+            gpui_kit::ImageFormat::Jpeg,
+            jpeg.into_inner(),
+        ));
+        let failed = std::rc::Rc::new(std::cell::Cell::new(false));
+        let noted = failed.clone();
+        cx.update(|cx| super::copy_image(&picture, move |_| noted.set(true), cx));
+        cx.run_until_parked();
+        assert!(!failed.get());
+        let copied = cx.read_from_clipboard().expect("something was copied");
+        let Some(gpui_kit::ClipboardEntry::Image(png)) = copied.entries().first() else {
+            panic!("not an image: {copied:?}");
+        };
+        assert_eq!(png.format, gpui_kit::ImageFormat::Png);
+        let decoded = image::load_from_memory(&png.bytes).unwrap();
+        assert_eq!((decoded.width(), decoded.height()), (4, 3));
+    }
+
+    /// A picture that won't convert to a PNG, such as an SVG original,
+    /// copies nothing and says so.
+    #[gpui_kit::test]
+    fn a_picture_that_wont_convert_reports_the_failure(cx: &mut gpui_kit::TestAppContext) {
+        let svg = std::sync::Arc::new(gpui_kit::Image::from_bytes(
+            gpui_kit::ImageFormat::Svg,
+            br#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"/>"#.to_vec(),
+        ));
+        let failed = std::rc::Rc::new(std::cell::Cell::new(false));
+        let noted = failed.clone();
+        cx.update(|cx| super::copy_image(&svg, move |_| noted.set(true), cx));
+        cx.run_until_parked();
+        assert!(failed.get(), "the failure is reported");
+        assert!(cx.read_from_clipboard().is_none(), "nothing was copied");
+    }
 }
