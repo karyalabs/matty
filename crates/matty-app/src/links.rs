@@ -827,8 +827,10 @@ fn with_message_plugins(
                 .highlight(move |target| own.matches(target)),
         )
         // Where a link goes, as a browser's status bar or the desktop app's
-        // corner shows it: link text can say anything.
-        .link_tooltip(|url, _, cx| crate::ui::tooltip::text_tooltip(link_destination(url), cx))
+        // corner shows it: link text can say anything. In a transcript the
+        // line under the composer says it; anywhere else, a tooltip.
+        .on_link_hover(|url, window, cx| crate::link_status::hover(url, window, cx))
+        .link_tooltip(|url, window, cx| crate::link_status::link_tooltip(url, window, cx))
         // A right-click on a link opens its menu, never the link (#757);
         // a left or middle click, Enter or a tap opens it.
         .on_link_click(move |url, event, window, cx| match event {
@@ -852,10 +854,12 @@ fn with_message_plugins(
 pub(crate) const INLINE_IMAGE_MAX_WIDTH: f32 = 480.;
 const INLINE_IMAGE_MAX_HEIGHT: f32 = 500.;
 
-/// What hovering a link says: the address it opens, cut short in the
-/// middle when long, or whom a `tel:` or `mailto:` link calls or writes to.
+/// What hovering a link says: the address it opens, with its escaped
+/// letters shown as letters as browsers do and cut short in the middle when
+/// long, or whom a `tel:` or `mailto:` link calls or writes to.
 pub(crate) fn link_destination(url: &str) -> SharedString {
     const LONGEST: usize = 90;
+    let url = &readable_url(url);
     if let Some(number) = url.strip_prefix("tel:") {
         return t!("link-call", number = number.to_string());
     }
@@ -870,6 +874,113 @@ pub(crate) fn link_destination(url: &str) -> SharedString {
     let head: String = chars[..LONGEST * 2 / 3].iter().collect();
     let tail: String = chars[chars.len() - LONGEST / 3..].iter().collect();
     format!("{head}…{tail}").into()
+}
+
+/// `url` with its percent-escaped UTF-8 letters (`%C3%A9`) decoded, as a
+/// browser's status line shows them; escaped ASCII (`%20`, `%2F`) stays, so
+/// the address still reads as the one that opens, and so do escaped bytes
+/// that make no letter. So does a character that shows nothing or reorders
+/// the text around it (a zero-width space, a right-to-left override):
+/// decoded, it could make the address read as another, so it shows
+/// escaped, and is escaped when the URL has it raw.
+fn readable_url(url: &str) -> String {
+    let bytes = url.as_bytes();
+    // The byte a `%XX` at `at` escapes, when it is a non-ASCII one.
+    let escaped = |at: usize| {
+        let hex = bytes.get(at + 1..at + 3)?;
+        (bytes[at] == b'%' && hex.iter().all(u8::is_ascii_hexdigit))
+            .then(|| u8::from_str_radix(std::str::from_utf8(hex).ok()?, 16).ok())
+            .flatten()
+            .filter(|byte| *byte >= 0x80)
+    };
+    let mut out = String::with_capacity(url.len());
+    let mut at = 0;
+    while at < bytes.len() {
+        let mut run = Vec::new();
+        let mut end = at;
+        while let Some(byte) = escaped(end) {
+            run.push(byte);
+            end += 3;
+        }
+        if run.is_empty() {
+            let Some(c) = url[at..].chars().next() else {
+                break;
+            };
+            push_shown(&mut out, c);
+            at += c.len_utf8();
+            continue;
+        }
+        // The run, read once: its letters as letters, and each escape that
+        // makes none, or a hidden character, as written.
+        let escapes = |from: usize, len: usize| &url[at + from * 3..at + (from + len) * 3];
+        let mut done = 0;
+        for chunk in run.utf8_chunks() {
+            for c in chunk.valid().chars() {
+                if hidden(c) {
+                    out.push_str(escapes(done, c.len_utf8()));
+                } else {
+                    out.push(c);
+                }
+                done += c.len_utf8();
+            }
+            out.push_str(escapes(done, chunk.invalid().len()));
+            done += chunk.invalid().len();
+        }
+        at = end;
+    }
+    out
+}
+
+/// Pushes `c` onto `out`, escaped if it is [`hidden`].
+fn push_shown(out: &mut String, c: char) {
+    if hidden(c) {
+        let mut utf8 = [0; 4];
+        for byte in c.encode_utf8(&mut utf8).bytes() {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    } else {
+        out.push(c);
+    }
+}
+
+/// Whether `c` draws nothing, or changes how the text around it reads,
+/// without showing itself: controls, spaces other than ASCII's, and the
+/// format and default-ignorable characters, the bidirectional controls
+/// among them.
+fn hidden(c: char) -> bool {
+    if c.is_ascii() {
+        return c.is_ascii_control();
+    }
+    c.is_control()
+        || c.is_whitespace()
+        || matches!(
+            c,
+            '\u{00AD}'
+                | '\u{034F}'
+                | '\u{0600}'..='\u{0605}'
+                | '\u{061C}'
+                | '\u{06DD}'
+                | '\u{070F}'
+                | '\u{08E2}'
+                | '\u{115F}'
+                | '\u{1160}'
+                | '\u{17B4}'
+                | '\u{17B5}'
+                | '\u{180B}'..='\u{180F}'
+                | '\u{200B}'..='\u{200F}'
+                | '\u{202A}'..='\u{202E}'
+                | '\u{2060}'..='\u{206F}'
+                | '\u{3164}'
+                | '\u{FE00}'..='\u{FE0F}'
+                | '\u{FEFF}'
+                | '\u{FFA0}'
+                | '\u{FFF0}'..='\u{FFFB}'
+                | '\u{110BD}'
+                | '\u{110CD}'
+                | '\u{1BCA0}'..='\u{1BCA3}'
+                | '\u{1D173}'..='\u{1D17A}'
+                | '\u{E0000}'..='\u{E0FFF}'
+        )
 }
 
 #[cfg(test)]
@@ -1057,10 +1168,142 @@ mod tests {
             link_destination("mailto:ada@example.com?subject=Hi"),
             "Email ada@example.com"
         );
+        assert_eq!(
+            link_destination("https://example.com/caf%C3%A9?q=a%20b"),
+            "https://example.com/café?q=a%20b"
+        );
         let long = format!("https://example.com/{}", "a".repeat(200));
         let shown = link_destination(&long);
         assert_eq!(shown.chars().count(), 91);
         assert!(shown.starts_with("https://example.com/aaa") && shown.contains('…'));
+    }
+
+    /// A character that shows nothing or reorders the address around it
+    /// stays escaped in the address a hovered link shows, and is escaped
+    /// when the link has it raw, so the address cannot read as another.
+    #[test]
+    fn a_links_address_keeps_invisible_and_bidi_characters_escaped() {
+        use super::link_destination;
+        for (url, shown) in [
+            // Right-to-left override: "…/%E2%80%AEexe.txt" would draw as "…/txt.exe".
+            (
+                "https://example.com/%E2%80%AEexe.txt",
+                "https://example.com/%E2%80%AEexe.txt",
+            ),
+            // Right-to-left isolate, left-to-right mark, Arabic letter mark.
+            (
+                "https://example.com/%E2%81%A7a",
+                "https://example.com/%E2%81%A7a",
+            ),
+            (
+                "https://example.com/%E2%80%8Ea",
+                "https://example.com/%E2%80%8Ea",
+            ),
+            ("https://example.com/%D8%9Ca", "https://example.com/%D8%9Ca"),
+            // Zero-width space and joiner, word joiner, byte order mark.
+            (
+                "https://exa%E2%80%8Bmple.com.example.net/",
+                "https://exa%E2%80%8Bmple.com.example.net/",
+            ),
+            (
+                "https://example.com/a%E2%80%8Db",
+                "https://example.com/a%E2%80%8Db",
+            ),
+            (
+                "https://example.com/a%E2%81%A0b",
+                "https://example.com/a%E2%81%A0b",
+            ),
+            (
+                "https://example.com/a%EF%BB%BFb",
+                "https://example.com/a%EF%BB%BFb",
+            ),
+            // A soft hyphen, a no-break space, a tag character.
+            (
+                "https://example.com/a%C2%ADb",
+                "https://example.com/a%C2%ADb",
+            ),
+            (
+                "https://example.com/a%C2%A0b",
+                "https://example.com/a%C2%A0b",
+            ),
+            (
+                "https://example.com/a%F3%A0%80%A1b",
+                "https://example.com/a%F3%A0%80%A1b",
+            ),
+            // Raw in the link, they show escaped too.
+            (
+                "https://example.com/\u{202E}exe.txt",
+                "https://example.com/%E2%80%AEexe.txt",
+            ),
+            (
+                "https://exa\u{200B}mple.com/",
+                "https://exa%E2%80%8Bmple.com/",
+            ),
+            // The letters around them still show as letters.
+            (
+                "https://example.com/caf%C3%A9%E2%80%8B",
+                "https://example.com/café%E2%80%8B",
+            ),
+            (
+                "https://example.com/%D7%A9%D7%9C%D7%95%D7%9D",
+                "https://example.com/שלום",
+            ),
+        ] {
+            assert_eq!(link_destination(url), shown, "{url}");
+        }
+    }
+
+    /// Escaped bytes that make no letter stay as written, each read once,
+    /// with the letters around them still decoded; a long run of them
+    /// takes no longer than a short one, per byte.
+    #[test]
+    fn a_links_address_keeps_malformed_escapes_as_written() {
+        use super::readable_url;
+        for (url, shown) in [
+            ("https://example.com/%FF", "https://example.com/%FF"),
+            ("https://example.com/%ff%fe", "https://example.com/%ff%fe"),
+            // A lone lead byte, a cut-short letter, a stray continuation.
+            ("https://example.com/%C3", "https://example.com/%C3"),
+            ("https://example.com/%E2%82", "https://example.com/%E2%82"),
+            ("https://example.com/%A9b", "https://example.com/%A9b"),
+            // Letters next to them still read as letters.
+            ("https://example.com/%FF%C3%A9", "https://example.com/%FFé"),
+            (
+                "https://example.com/caf%c3%a9%E2%82x",
+                "https://example.com/café%E2%82x",
+            ),
+            (
+                "https://example.com/%C3%A9%FF%C3%A9",
+                "https://example.com/é%FFé",
+            ),
+            // A hidden character among them stays escaped as written.
+            (
+                "https://example.com/%FF%e2%80%8b",
+                "https://example.com/%FF%e2%80%8b",
+            ),
+            // Escaped ASCII, and a `%` that escapes nothing.
+            (
+                "https://example.com/%20%FF%2F%",
+                "https://example.com/%20%FF%2F%",
+            ),
+            ("https://example.com/%ZZ%C3%A9", "https://example.com/%ZZé"),
+        ] {
+            assert_eq!(readable_url(url), shown, "{url}");
+        }
+        // Read from each escape in turn, a run this long took minutes.
+        let long = format!("https://example.com/{}", "%FF".repeat(200_000));
+        let started = std::time::Instant::now();
+        assert_eq!(readable_url(&long), long);
+        let mixed = format!("https://example.com/{}", "%FF%C3%A9".repeat(100_000));
+        assert_eq!(
+            readable_url(&mixed),
+            format!("https://example.com/{}", "%FFé".repeat(100_000))
+        );
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(5),
+            "{:?}",
+            started.elapsed()
+        );
     }
 
     #[test]
@@ -1493,6 +1736,203 @@ mod tests {
                 cx,
             ))
         }
+    }
+
+    /// A transcript of a message that is one link, a message of plain text
+    /// and an image, and the line under its composer that shows where a
+    /// hovered link goes; a dialog over the transcript with a link in its
+    /// preview, and a preview under the line with another.
+    struct LinkPane {
+        status: gpui_kit::Entity<crate::link_status::LinkStatus>,
+    }
+
+    impl gpui_kit::Render for LinkPane {
+        fn render(
+            &mut self,
+            _: &mut gpui_kit::Window,
+            cx: &mut gpui_kit::Context<Self>,
+        ) -> impl gpui_kit::IntoElement {
+            use gpui_kit::prelude::FluentBuilder as _;
+            use gpui_kit::{InteractiveElement as _, ParentElement as _, Styled as _};
+            let message = |id: &'static str, body: &str, cx: &mut gpui_kit::Context<Self>| {
+                gpui_kit::div()
+                    .w(gpui_kit::px(800.))
+                    .debug_selector(move || id.into())
+                    .child(message_body(
+                        id,
+                        &body.to_string().into(),
+                        &[],
+                        |_, _, _| {},
+                        None,
+                        &OwnMentions::default(),
+                        None,
+                        &ChannelMentions::default(),
+                        INLINE_IMAGE_MAX_WIDTH,
+                        cx,
+                    ))
+            };
+            gpui_kit::div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .relative()
+                .child(
+                    gpui_kit::div()
+                        .flex_1()
+                        .relative()
+                        .child(self.status.read(cx).area())
+                        .map(|pane| {
+                            pane.child(message(
+                                "link-message",
+                                "[the release notes](https://example.com/caf%C3%A9/notes)",
+                                cx,
+                            ))
+                            .child(message(
+                                "text-message",
+                                "Another message, with plain words in it.",
+                                cx,
+                            ))
+                            .child(
+                                gpui_kit::div()
+                                    .w(gpui_kit::px(200.))
+                                    .h(gpui_kit::px(100.))
+                                    .debug_selector(|| "image".into()),
+                            )
+                        }),
+                )
+                .child(
+                    gpui_kit::div()
+                        .h(gpui_kit::px(20.))
+                        .relative()
+                        .debug_selector(|| "line-under-composer".into())
+                        .child(self.status.clone()),
+                )
+                .child(message(
+                    "preview-message",
+                    "[the preview's link](https://example.com/preview)",
+                    cx,
+                ))
+                .child(
+                    gpui_kit::div()
+                        .absolute()
+                        .top(gpui_kit::px(0.))
+                        .right(gpui_kit::px(0.))
+                        .w(gpui_kit::px(300.))
+                        .h(gpui_kit::px(200.))
+                        .id("dialog")
+                        .occlude()
+                        .child(message(
+                            "dialog-message",
+                            "[the dialog's link](https://example.com/dialog)",
+                            cx,
+                        )),
+                )
+        }
+    }
+
+    /// As browsers do, hovering a link shows where it goes at the bottom
+    /// left, on the line under the composer, and moving off it takes it
+    /// away: onto another message's text, onto an image, or out of the
+    /// transcript. A scroll does too (`link_status`'s own test).
+    #[gpui_kit::test]
+    fn hovering_a_link_shows_its_address_under_the_composer(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| {
+            crate::ui::theme::init(cx);
+            crate::settings::SettingsStore::init(None, cx);
+        });
+        let (_, cx) = link_pane(cx);
+        let draw = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+        };
+        let shown = |at: gpui_kit::Point<gpui_kit::Pixels>,
+                     cx: &mut gpui_kit::VisualTestContext| {
+            cx.simulate_mouse_move(at, None, Default::default());
+            draw(cx);
+            cx.debug_bounds("link-status")
+        };
+        let size = cx.update(|window, _| window.viewport_size());
+        let away = gpui_kit::point(gpui_kit::px(900.), size.height / 2.);
+        assert!(shown(away, cx).is_none());
+        let link_message = cx.debug_bounds("link-message").unwrap();
+        let link = gpui_kit::point(
+            link_message.left() + gpui_kit::px(20.),
+            link_message.center().y,
+        );
+        let text = cx.debug_bounds("text-message").unwrap().center();
+        let image = cx.debug_bounds("image").unwrap().center();
+
+        let pill = shown(link, cx).expect("the link's address shows");
+        let line = cx.debug_bounds("line-under-composer").unwrap();
+        assert_eq!(pill.left(), line.left(), "{pill:?} on {line:?}");
+        assert_eq!((pill.top(), pill.bottom()), (line.top(), line.bottom()));
+        assert!(
+            pill.size.width < line.size.width,
+            "the line's end stays clear"
+        );
+
+        assert!(shown(text, cx).is_none(), "onto another message's text");
+        assert!(shown(link, cx).is_some());
+        assert!(shown(image, cx).is_none(), "onto an image");
+        assert!(shown(link, cx).is_some());
+        assert!(shown(away, cx).is_none(), "out of the transcript");
+        assert!(shown(link, cx).is_some());
+    }
+
+    fn link_pane(
+        cx: &mut gpui_kit::TestAppContext,
+    ) -> (gpui_kit::Entity<LinkPane>, &mut gpui_kit::VisualTestContext) {
+        use gpui_kit::AppContext as _;
+        cx.add_window_view(|window, cx| LinkPane {
+            status: cx.new(|cx| crate::link_status::LinkStatus::new(window, cx)),
+        })
+    }
+
+    /// A link outside the transcript keeps its tooltip, as no line says
+    /// where it goes: in a dialog's preview drawn over the transcript (as
+    /// Channel settings'), or in a preview elsewhere. One in the
+    /// transcript has the line instead.
+    #[gpui_kit::test]
+    fn a_link_outside_a_transcript_keeps_its_tooltip(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| {
+            crate::ui::theme::init(cx);
+            crate::settings::SettingsStore::init(None, cx);
+        });
+        let (_, cx) = link_pane(cx);
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        // Hovers the link at the start of `message`: (the line, a tooltip).
+        let hover = |message: &'static str, cx: &mut gpui_kit::VisualTestContext| {
+            let away = gpui_kit::point(gpui_kit::px(900.), gpui_kit::px(260.));
+            cx.simulate_mouse_move(away, None, Default::default());
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            let bounds = cx.debug_bounds(message).expect("the message is drawn");
+            let at = gpui_kit::point(bounds.left() + gpui_kit::px(20.), bounds.center().y);
+            cx.simulate_mouse_move(at, None, Default::default());
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(1000));
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            (
+                cx.debug_bounds("link-status").is_some(),
+                cx.debug_bounds("tooltip-label").is_some(),
+            )
+        };
+        assert_eq!(
+            hover("link-message", cx),
+            (true, false),
+            "in the transcript"
+        );
+        assert_eq!(
+            hover("dialog-message", cx),
+            (false, true),
+            "in a dialog over it"
+        );
+        assert_eq!(hover("preview-message", cx), (false, true), "in a preview");
     }
 
     /// A message with an emoji, for the test below.
