@@ -2499,7 +2499,9 @@ impl MainWindow {
             right_drawer: DrawerHandle::new(false),
             right_drawer_shown: false,
             sidebar_drawer: DrawerHandle::new(false),
-            sidebar_drawer_open: crate::preview::sidebar_open(),
+            // A phone opens on the sidebar, its home screen.
+            sidebar_drawer_open: crate::preview::sidebar_open()
+                || (gpui_kit::is_mobile() && !crate::preview::enabled()),
             sidebar_peek: false,
             peek_hover: PeekHover::default(),
             peek_hide: None,
@@ -12702,6 +12704,23 @@ impl Render for MainWindow {
                     .pb(insets.bottom)
                     .pl(insets.left)
                     .child(crate::touch::long_press_as_right_click())
+                    // The back swipe from the screen's edge closes the page
+                    // on top: the right pane, then the channel back to the
+                    // sidebar.
+                    .child(crate::touch::back_swipe(
+                        cx.entity().downgrade(),
+                        |this, cx| {
+                            if this.login.is_some() {
+                                return;
+                            }
+                            if this.right_pane_open {
+                                this.right_pane_open = false;
+                            } else {
+                                this.sidebar_drawer_open = true;
+                            }
+                            cx.notify();
+                        },
+                    ))
             })
             .child(crate::idle::pointer_input({
                 let this = cx.entity().downgrade();

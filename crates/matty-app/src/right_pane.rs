@@ -6116,6 +6116,7 @@ impl RightPaneView {
         let muted = theme.colors.muted_foreground;
         // A thread can move to its own window, unless it is in one (#222).
         let thread_root = match &self.content {
+            _ if gpui_kit::is_mobile() => None,
             Some(RightPaneContent::Thread(thread)) if !self.popped_out => {
                 Some(thread.root.id.clone())
             }
@@ -6128,7 +6129,7 @@ impl RightPaneView {
             _ => None,
         };
         let listing = match &self.content {
-            _ if self.popped_out => None,
+            _ if self.popped_out || gpui_kit::is_mobile() => None,
             Some(RightPaneContent::Saved(_)) => Some(PoppedListing::Saved),
             Some(RightPaneContent::Mentions(_)) => Some(PoppedListing::Mentions),
             Some(RightPaneContent::Pinned { .. }) => Some(PoppedListing::Pinned),
@@ -6259,7 +6260,9 @@ impl RightPaneView {
                     // A compact thread already fills the pane. Only
                     // explicitly expanded panes can collapse to a split.
                     .when(
-                        !self.popped_out && (!self.chrome.leading || self.expanded),
+                        !self.popped_out
+                            && !gpui_kit::is_mobile()
+                            && (!self.chrome.leading || self.expanded),
                         |row| {
                             let (label, glyph) = if self.expanded {
                                 (t!("pane-collapse"), LucideIcon::Minimize2)
