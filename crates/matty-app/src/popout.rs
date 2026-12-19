@@ -1750,6 +1750,9 @@ impl PopOutView {
             }
             ChannelEvent::Remind { post, at } => return self.remind(post, *at, cx),
             ChannelEvent::OpenFile(id) => return self.download_file(id, cx),
+            // A popped-out channel downloads and opens; it keeps no quiet
+            // download of its own.
+            ChannelEvent::SaveFile(id) => return self.download_file(id, cx),
             ChannelEvent::CopyPublicLink(id) => return self.copy_public_link(id, cx),
             ChannelEvent::CopyImage { file, .. } => return self.copy_file_image(file, cx),
             ChannelEvent::CopyLoadedImage(image) => return self.copy_image(image, cx),
@@ -1900,6 +1903,11 @@ impl PopOutView {
                 file_ids: live.file_ids(&save.files),
             },
             ChannelEvent::CancelUpload(id) => return live.cancel_upload(id),
+            // A popped-out channel doesn't fetch PDFs yet: the viewer gives
+            // way and the file opens.
+            ChannelEvent::ViewPdf(id) => {
+                return view.update(cx, |view, cx| view.pdf_unavailable(id, window, cx));
+            }
             ChannelEvent::ViewImages(ids) => {
                 for (id, image) in live.full_images(ids) {
                     view.update(cx, |view, cx| view.set_full_image(id, image, cx));

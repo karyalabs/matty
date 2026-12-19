@@ -3152,6 +3152,9 @@ pub enum ChannelEvent {
     /// The lightbox opened on these image files; sync fetches their full
     /// size and the window hands them back through `set_full_image`.
     ViewImages(Vec<SharedString>),
+    /// The PDF viewer opened on this file; the window fetches its bytes
+    /// and hands them back through `set_pdf_bytes`, or `pdf_unavailable`.
+    ViewPdf(SharedString),
     /// The user asked to reply to this post in a thread.
     OpenThread(SharedString),
     /// "Reply with a saved reply" (#1727): the thread under `root`, with
@@ -3544,6 +3547,18 @@ enum LightboxItem {
     Link(SharedString),
     /// A file in the composer's tray, by its upload's id.
     Upload(SharedString),
+    /// A page of a PDF file on the post, by the file's id.
+    Pdf(SharedString),
+}
+
+/// A PDF attachment open in the lightbox: the document rendering its
+/// pages, what the lightbox shows for it, and the subscriptions that turn
+/// pages and render sharper as it zooms.
+struct PdfView {
+    doc: Entity<crate::pdf_viewer::PdfDocument>,
+    name: SharedString,
+    caption: SharedString,
+    _subscriptions: Vec<gpui_kit::Subscription>,
 }
 
 pub struct ChannelView {
@@ -3721,6 +3736,11 @@ pub struct ChannelView {
     /// they come; until then the lightbox shows the thumbnail.
     lightbox_post: Option<SharedString>,
     full_images: HashMap<SharedString, Arc<gpui_kit::Image>>,
+    /// The PDF the lightbox shows, when it shows one.
+    pdf: Option<PdfView>,
+    /// PDFs whose worker ran out of time: their worker may still be busy,
+    /// so they download instead of opening another (#2087).
+    slow_pdfs: std::collections::HashSet<SharedString>,
     /// The post whose body is a composer right now (PLAN §4.3 edit).
     editing: Option<Editing>,
     /// Posts that arrived while the reader was scrolled up; the jump pill
@@ -3969,6 +3989,18 @@ impl PostHost for ChannelView {
 
     fn open_post_file(&mut self, file: SharedString, cx: &mut Context<Self>) {
         cx.emit(ChannelEvent::OpenFile(file));
+    }
+
+    const PREVIEWS_FILES: bool = true;
+
+    fn save_post_file(&mut self, file: SharedString, cx: &mut Context<Self>) {
+        cx.emit(ChannelEvent::SaveFile(file));
+    }
+
+    fn view_post_file(&mut self, file: SharedString, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.open_pdf(&file, window, cx) {
+            self.open_post_file(file, cx);
+        }
     }
 
     fn copy_post_file_link(&mut self, file: SharedString, cx: &mut Context<Self>) {
@@ -4630,6 +4662,8 @@ impl ChannelView {
             lightbox_items: Vec::new(),
             lightbox_post: None,
             full_images: HashMap::new(),
+            pdf: None,
+            slow_pdfs: Default::default(),
             editing: None,
             unseen: 0,
             list_width: Rc::default(),
@@ -6652,15 +6686,18 @@ impl ChannelView {
             .as_ref()
             .and_then(|id| self.shown_post(id));
         let menu = match self.lightbox_items.get(index) {
-            Some(LightboxItem::File(file)) => {
+            Some(item @ (LightboxItem::File(file) | LightboxItem::Pdf(file))) => {
                 let action = |run: fn(&mut Self, SharedString, &mut Context<Self>)| {
                     let (view, file) = (view.clone(), file.clone());
                     Rc::new(move |cx: &mut App| {
                         view.update(cx, |this, cx| run(this, file.clone(), cx)).ok();
                     }) as crate::post_row::MenuAction
                 };
+                // A PDF's pages are no image to copy: Download and the
+                // public link only.
+                let image = matches!(item, LightboxItem::File(_));
                 crate::post_row::LightboxMenu {
-                    copy: Some(action(Self::copy_post_image)),
+                    copy: image.then(|| action(Self::copy_post_image)),
                     download: Some(action(Self::open_post_file)),
                     public_link: crate::priority::Features::read(cx)
                         .public_links
@@ -6711,12 +6748,13 @@ impl ChannelView {
             .iter()
             .filter_map(|item| match item {
                 LightboxItem::File(id) => Some(id.clone()),
-                LightboxItem::Link(_) | LightboxItem::Upload(_) => None,
+                LightboxItem::Link(_) | LightboxItem::Upload(_) | LightboxItem::Pdf(_) => None,
             })
             .collect::<Vec<_>>();
         // Only this post's full-size images stay; the app still has the
         // others' bytes should their post open again.
         self.full_images.retain(|id, _| files.contains(id));
+        self.close_pdf(cx);
         self._tray_preview = None;
         self.lightbox_items = items;
         self.lightbox_post = Some(post);
@@ -6857,6 +6895,196 @@ impl ChannelView {
         cx.notify();
     }
 
+    /// Opens the PDF viewer on post file `file_id` when it is a PDF this
+    /// build can show; returns whether it did. Its bytes come through the
+    /// window ([`ChannelEvent::ViewPdf`], then `set_pdf_bytes`).
+    fn open_pdf(
+        &mut self,
+        file_id: &SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        use crate::pdf_viewer::PdfDocument;
+        let Some((post, file)) = self.model.as_ref().and_then(|model| {
+            model.posts.iter().find_map(|post| {
+                post.files
+                    .iter()
+                    .find(|file| &file.id == file_id)
+                    .map(|file| (post, file))
+            })
+        }) else {
+            return false;
+        };
+        if !crate::pdf_viewer::opens(&file.name, file.size) || self.slow_pdfs.contains(file_id) {
+            return false;
+        }
+        let caption: SharedString = format!(
+            "{} · {}",
+            post.author,
+            ClockFormat::current(cx).format(post.time)
+        )
+        .into();
+        let (post_id, name) = (post.id.clone(), file.name.clone());
+        self.close_pdf(cx);
+        self._tray_preview = None;
+        let doc = cx.new(|_| PdfDocument::new(file_id.clone()));
+        let subscriptions = vec![
+            cx.subscribe_in(&doc, window, |this, _, event, window, cx| {
+                this.on_pdf_event(event, window, cx)
+            }),
+            // Scrolling renders the pages coming into view, and zooming in
+            // renders them sharper.
+            cx.observe_in(&self.lightbox, window, |this, _, window, cx| {
+                this.render_pdf_pages(window, cx)
+            }),
+        ];
+        self.pdf = Some(PdfView {
+            doc,
+            name,
+            caption,
+            _subscriptions: subscriptions,
+        });
+        self.lightbox_post = Some(post_id);
+        self.lightbox_items = vec![LightboxItem::Pdf(file_id.clone())];
+        self.lightbox.update(cx, |lightbox, cx| {
+            lightbox.set_layout(gpuicn::lightbox::LightboxLayout::Strip, cx)
+        });
+        self.refresh_pdf(cx);
+        self.lightbox_handle.open(window, cx);
+        cx.emit(ChannelEvent::ViewPdf(file_id.clone()));
+        cx.notify();
+        true
+    }
+
+    /// The bytes of the PDF the viewer waits for.
+    pub fn set_pdf_bytes(
+        &mut self,
+        file_id: &SharedString,
+        bytes: Arc<[u8]>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(pdf) = &self.pdf
+            && pdf.doc.read(cx).file_id() == file_id
+        {
+            pdf.doc.update(cx, |doc, cx| doc.load(bytes, cx));
+        }
+    }
+
+    /// The PDF the viewer waits for can't be had: it downloads and opens
+    /// as any other file instead.
+    pub fn pdf_unavailable(
+        &mut self,
+        file_id: &SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self
+            .pdf
+            .as_ref()
+            .is_some_and(|pdf| pdf.doc.read(cx).file_id() == file_id)
+        {
+            self.fall_back_from_pdf(window, cx);
+        }
+    }
+
+    fn fall_back_from_pdf(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(pdf) = &self.pdf else {
+            return;
+        };
+        let file = pdf.doc.read(cx).file_id().clone();
+        self.close_pdf(cx);
+        self.lightbox_handle.close(window, cx);
+        cx.emit(ChannelEvent::OpenFile(file));
+    }
+
+    fn on_pdf_event(
+        &mut self,
+        event: &crate::pdf_viewer::PdfEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::pdf_viewer::PdfEvent;
+        match event {
+            PdfEvent::Opened => {
+                let Some(pdf) = &self.pdf else { return };
+                let doc = pdf.doc.read(cx);
+                let pages = doc.page_count().unwrap_or(1);
+                self.lightbox_items = vec![LightboxItem::Pdf(doc.file_id().clone()); pages];
+                self.refresh_pdf(cx);
+                self.render_pdf_pages(window, cx);
+            }
+            PdfEvent::Page(_) => self.refresh_pdf(cx),
+            PdfEvent::Failed(failure) => {
+                if *failure == crate::pdf_viewer::PdfFailure::TooSlow
+                    && let Some(pdf) = &self.pdf
+                {
+                    self.slow_pdfs.insert(pdf.doc.read(cx).file_id().clone());
+                }
+                tracing::info!(
+                    ?failure,
+                    "the PDF can't show in the viewer; opening it instead"
+                );
+                self.fall_back_from_pdf(window, cx);
+            }
+        }
+    }
+
+    /// Asks for the pages on screen, sharp enough for how large the strip
+    /// draws them, and a page either side; lets go of pages further away.
+    fn render_pdf_pages(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::pdf_viewer::{AROUND, density_for};
+        let Some(pdf) = &self.pdf else { return };
+        let lightbox = self.lightbox.read(cx);
+        let (index, visible) = (lightbox.index(), lightbox.visible());
+        let Some(count) = pdf.doc.read(cx).page_count() else {
+            return;
+        };
+        if visible.is_empty() || lightbox.images().len() != count {
+            return;
+        }
+        let keep = visible.start.saturating_sub(AROUND)..=(visible.end - 1 + AROUND).min(count - 1);
+        let drawn: Vec<(usize, f32)> = keep
+            .clone()
+            .filter_map(|page| Some((page, f32::from(lightbox.drawn_size(page)?.width))))
+            .collect();
+        let scale = window.scale_factor();
+        pdf.doc.update(cx, |doc, cx| {
+            doc.keep(keep, cx);
+            // The worker renders the last request first: pages off screen
+            // go in first, then those on screen, the one most in view last.
+            let mut wants: Vec<(usize, f32)> = drawn
+                .into_iter()
+                .filter_map(|(page, width)| {
+                    let (page_width, _) = doc.page_size(page)?;
+                    Some((page, density_for(width, page_width, scale)))
+                })
+                .collect();
+            wants.sort_by_key(|(page, _)| (*page == index, visible.contains(page)));
+            doc.want(wants, cx);
+        });
+    }
+
+    /// Puts the PDF's pages as they are now in the lightbox, keeping the
+    /// reader's place and zoom.
+    fn refresh_pdf(&mut self, cx: &mut Context<Self>) {
+        let Some(pdf) = &self.pdf else { return };
+        let (name, caption) = (pdf.name.clone(), pdf.caption.clone());
+        let images = pdf.doc.update(cx, |doc, _| doc.images(&name, &caption));
+        self.lightbox
+            .update(cx, |lightbox, cx| lightbox.replace_images(images, cx));
+    }
+
+    /// Lets go of the PDF the viewer showed; the viewer shows one image at
+    /// a time again.
+    fn close_pdf(&mut self, cx: &mut Context<Self>) {
+        if let Some(pdf) = self.pdf.take() {
+            self.lightbox.update(cx, |lightbox, cx| {
+                lightbox.set_layout(gpuicn::lightbox::LightboxLayout::Single, cx)
+            });
+            pdf.doc.update(cx, |doc, cx| doc.close(cx));
+        }
+    }
+
     /// The lightbox, with Download for a file and Copy link and Open in
     /// browser for an image the message links to.
     fn lightbox(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -6885,7 +7113,7 @@ impl ChannelView {
         };
         let index = self.lightbox.read(cx).index();
         let actions: Vec<gpui_kit::AnyElement> = match self.lightbox_items.get(index).cloned() {
-            Some(LightboxItem::File(id)) => {
+            Some(LightboxItem::File(id) | LightboxItem::Pdf(id)) => {
                 let link = id.clone();
                 let mut actions = Vec::new();
                 if crate::priority::Features::read(cx).public_links {
@@ -7009,6 +7237,7 @@ impl ChannelView {
             .collect();
         self.lightbox_items = items;
         self.lightbox_post = None;
+        self.close_pdf(cx);
         self._tray_preview = Some(
             self.tray
                 .preview(index, &self.lightbox, |view| &view.tray, cx),
@@ -13512,6 +13741,11 @@ impl Render for ChannelView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.composer_cap = style::composer_cap(window, self.previewing);
         self.watch_relative_times(cx);
+        // A closed viewer lets go of its PDF: the worker stops and the
+        // pages leave the GPU.
+        if self.pdf.is_some() && !self.lightbox_handle.is_open() {
+            self.close_pdf(cx);
+        }
         let theme = UiTheme::read(cx).clone();
         let root = div()
             .key_context(actions::CHANNEL_VIEW)
@@ -17733,6 +17967,115 @@ mod tests {
             selected,
             "the post it opened from is still selected"
         );
+    }
+
+    /// #2086: a PDF's card opens its pages as one strip in the lightbox.
+    /// The pages render as they come into view; the wheel scrolls by its
+    /// own amount and never zooms, Ctrl with the wheel zooms, Right goes
+    /// to the next page and "N of M" follows; Escape lets the document go.
+    #[gpui_kit::test]
+    fn a_pdfs_card_opens_its_pages_as_a_strip(cx: &mut gpui_kit::TestAppContext) {
+        use crate::post_row::PostHost as _;
+        use gpui_kit::{Modifiers, ScrollDelta, ScrollEvent};
+        use gpuicn::lightbox::LightboxLayout;
+        cx.executor().allow_parking();
+        let (view, cx) = lightbox_view(cx);
+        // The window fetches the file, as the main window does.
+        cx.update(|_, cx| {
+            cx.subscribe(&view, |view, event: &ChannelEvent, cx| {
+                if let ChannelEvent::ViewPdf(id) = event {
+                    let bytes = crate::preview::pdf(id).unwrap();
+                    view.update(cx, |view, cx| view.set_pdf_bytes(id, bytes, cx));
+                }
+            })
+            .detach();
+        });
+        let rendered = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.update(|_, cx| {
+                let view = view.read(cx);
+                view.pdf
+                    .as_ref()
+                    .map(|pdf| pdf.doc.read(cx).rendered())
+                    .unwrap_or_default()
+            })
+        };
+        // The worker renders on a thread of its own: wait for it.
+        let wait_for = |cx: &mut gpui_kit::VisualTestContext, page: usize| {
+            for _ in 0..400 {
+                cx.run_until_parked();
+                cx.update(|window, cx| window.draw(cx).clear(cx));
+                if rendered(cx).contains(&page) {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            panic!("page {page} never rendered");
+        };
+        let lightbox = cx.update(|_, cx| view.read(cx).lightbox.clone());
+        let read = |cx: &mut gpui_kit::VisualTestContext| {
+            lightbox.read_with(cx, |lightbox, _| {
+                (lightbox.index(), lightbox.zoom(), lightbox.scroll())
+            })
+        };
+
+        // What a click on the card runs; the test window is too short to
+        // show the card itself.
+        cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.view_post_file("f-notes".into(), window, cx)
+            })
+        });
+        wait_for(cx, 0);
+        let (open, layout, pages) = cx.update(|_, cx| {
+            let view = view.read(cx);
+            let lightbox = view.lightbox.read(cx);
+            (
+                view.lightbox_handle.is_open(),
+                lightbox.layout(),
+                lightbox.images().len(),
+            )
+        });
+        assert_eq!((open, layout, pages), (true, LightboxLayout::Strip, 12));
+        assert_eq!(read(cx), (0, 1., px(0.)));
+
+        let middle = cx.update(|window, _| {
+            let size = window.viewport_size();
+            gpui_kit::point(size.width / 2., size.height / 2.)
+        });
+        let wheel = |cx: &mut gpui_kit::VisualTestContext, y: f32, modifiers: Modifiers| {
+            cx.simulate_event(ScrollEvent {
+                position: middle,
+                delta: ScrollDelta::Pixels(gpui_kit::point(px(0.), px(y))),
+                modifiers,
+                ..Default::default()
+            });
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+        };
+        wheel(cx, -40., Modifiers::none());
+        assert_eq!(read(cx), (0, 1., px(40.)), "40 px of scroll, not a page");
+
+        cx.simulate_keystrokes("right");
+        wait_for(cx, 1);
+        assert_eq!(read(cx).0, 1, "Right shows page 2, and it renders");
+
+        wheel(cx, -40., Modifiers::control());
+        assert!(read(cx).1 < 1., "Ctrl with the wheel zooms");
+        wheel(cx, 80., Modifiers::control());
+        assert!(read(cx).1 > 1.);
+
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let (open, gone, layout) = cx.update(|_, cx| {
+            let view = view.read(cx);
+            (
+                view.lightbox_handle.is_open(),
+                view.pdf.is_none(),
+                view.lightbox.read(cx).layout(),
+            )
+        });
+        assert_eq!((open, gone, layout), (false, true, LightboxLayout::Single));
     }
 
     /// A second click on a post's More button, or a right-click on the
