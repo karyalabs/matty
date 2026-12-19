@@ -414,7 +414,11 @@ pub(crate) fn post_message<H: PostHost>(
     )
     .timestamp(shown_time.clone())
     .gutter_time(shown_time)
-    .copy_prefix(copy_prefix(post, cx))
+    // Not on a phone: there is no drag across posts to copy, and iOS
+    // draws the hidden markers as dots in the gutter.
+    .when(!gpui_kit::is_mobile(), |row| {
+        row.copy_prefix(copy_prefix(post, cx))
+    })
     .when(
         matches!(status, PostStatus::Sent | PostStatus::Ephemeral) && !post.date.is_empty(),
         |row| row.timestamp_tooltip(sent_at(post, &time, parts.author_zone, cx)),
