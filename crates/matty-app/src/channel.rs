@@ -6462,31 +6462,9 @@ impl ChannelView {
             cx.notify();
             return;
         }
-        #[cfg(target_family = "wasm")]
-        {
-            let picked = crate::web_files::pick(true);
-            cx.spawn_in(window, async move |this, cx| {
-                if let Ok(files) = picked.recv().await {
-                    this.update(cx, |this, cx| this.add_sources(files, cx)).ok();
-                }
-            })
-            .detach();
-        }
-        #[cfg(not(target_family = "wasm"))]
-        {
-            let receiver = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
-                files: true,
-                directories: false,
-                multiple: true,
-                prompt: None,
-            });
-            cx.spawn_in(window, async move |this, cx| {
-                if let Ok(Ok(Some(paths))) = receiver.await {
-                    this.update(cx, |this, cx| this.add_paths(paths, cx)).ok();
-                }
-            })
-            .detach();
-        }
+        crate::attachments::pick_files(window, cx, |this, files, cx| {
+            this.add_sources(files, cx);
+        });
     }
 
     /// Adds files to the tray and asks sync to upload them.
