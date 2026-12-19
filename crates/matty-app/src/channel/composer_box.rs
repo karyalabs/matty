@@ -244,7 +244,7 @@ const LONGEST: usize = 4000;
 /// channel's composer and the thread's reply box alike.
 #[derive(IntoElement)]
 pub(crate) struct ComposerBox {
-    id: &'static str,
+    id: SharedString,
     composer: Entity<ComposerState>,
     cap: Pixels,
     tools: Vec<Tool>,
@@ -253,11 +253,15 @@ pub(crate) struct ComposerBox {
 }
 
 impl ComposerBox {
-    /// `id` scopes the box's own controls ("composer", "right-pane"); the
-    /// text grows up to `cap` tall.
-    pub(crate) fn new(id: &'static str, composer: &Entity<ComposerState>, cap: Pixels) -> Self {
+    /// `id` scopes the box's own controls ("composer", "right-pane", a
+    /// message's edit box); the text grows up to `cap` tall.
+    pub(crate) fn new(
+        id: impl Into<SharedString>,
+        composer: &Entity<ComposerState>,
+        cap: Pixels,
+    ) -> Self {
         Self {
-            id,
+            id: id.into(),
             composer: composer.clone(),
             cap,
             tools: Vec::new(),
@@ -408,11 +412,11 @@ impl RenderOnce for ComposerBox {
             })
             .bg(theme.colors.background)
             .debug_selector({
-                let id = self.id;
+                let id = self.id.clone();
                 move || format!("{id}.box")
             })
             .when(ringed, |frame| {
-                let id = self.id;
+                let id = self.id.clone();
                 frame.child(
                     div()
                         .absolute()
@@ -443,7 +447,7 @@ impl RenderOnce for ComposerBox {
             // The width may change before the bar hides again.
             rows.update(cx, |rows, _| rows.room = None);
             let tools = self.tools;
-            let id = self.id;
+            let id = self.id.clone();
             frame
                 .flex_col()
                 .child(div().pt(breath).child(editor))
@@ -458,7 +462,7 @@ impl RenderOnce for ComposerBox {
                         .when(slide < 1. && beside, |row| row.mt(-bar * (1. - slide)))
                         .child(div().flex_1().min_w_0().h(tool).opacity(slide).child(
                             gpui_kit::container_query(move |size, window, cx| {
-                                format_row(id, tools, size.width, window, cx)
+                                format_row(&id, tools, size.width, window, cx)
                             }),
                         ))
                         .child(right),
@@ -590,17 +594,6 @@ impl RenderOnce for ComposerBox {
     }
 }
 
-/// The formatting bar alone, for the edit box, whose own buttons sit
-/// beside it.
-pub(crate) fn format_bar(id: &'static str, tools: Vec<Tool>, cx: &App) -> impl IntoElement {
-    div()
-        .w_full()
-        .h(scaled(UiTheme::read(cx), 28.))
-        .child(gpui_kit::container_query(move |size, window, cx| {
-            format_row(id, tools, size.width, window, cx)
-        }))
-}
-
 /// A hairline between groups of buttons.
 fn divider(theme: &UiTheme) -> gpui_kit::Div {
     div()
@@ -616,7 +609,7 @@ fn divider(theme: &UiTheme) -> gpui_kit::Div {
 /// The formatting bar in `width`: the tools that fit, then "More
 /// formatting" holding the rest.
 fn format_row(
-    id: &'static str,
+    id: &str,
     tools: Vec<Tool>,
     width: Pixels,
     window: &mut Window,
@@ -664,7 +657,7 @@ fn format_row(
 /// "More formatting": the tools the bar has no room for, in a popover
 /// over the button, as the web app's hidden controls.
 fn more_formatting(
-    id: &'static str,
+    id: &str,
     hidden: Vec<Build>,
     theme: &UiTheme,
     window: &mut Window,

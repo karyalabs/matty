@@ -261,13 +261,7 @@ pub fn share_text(replies: &[Reply]) -> String {
     replies
         .iter()
         .map(|reply| {
-            let longest = reply
-                .text
-                .split(|c| c != '`')
-                .map(str::len)
-                .max()
-                .unwrap_or(0);
-            let fence = "`".repeat((longest + 1).max(3));
+            let fence = matty_markdown::code_fence(&reply.text);
             let name = reply.name.clone().unwrap_or_else(|| reply.title());
             format!("{name}\n{fence}\n{}\n{fence}", reply.text.trim_end())
         })
