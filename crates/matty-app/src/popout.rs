@@ -281,15 +281,6 @@ pub fn requests(cx: &mut App) -> Entity<Requests> {
 
 /// The open pop-outs, each with what it shows and on which server.
 /// Whether the window the user is in is a pop-out.
-pub(crate) fn notify_avatars(cx: &mut App) {
-    let Some(windows) = cx.try_global::<PopOuts>().map(|outs| outs.windows.clone()) else {
-        return;
-    };
-    for handle in windows {
-        let _ = handle.update(cx, |view, _, cx| view.notify_avatars(cx));
-    }
-}
-
 pub fn active(cx: &App) -> bool {
     let Some(active) = cx.active_window() else {
         return false;
@@ -2383,13 +2374,6 @@ impl PopOutView {
     }
 
     /// The channel view.
-    pub(crate) fn notify_avatars(&self, cx: &mut Context<Self>) {
-        match &self.content {
-            Content::Channel(view) => view.update(cx, |v, cx| v.notify_transcript(cx)),
-            Content::Thread(pane) => pane.update(cx, |v, cx| v.notify_thread(cx)),
-        }
-    }
-
     pub fn channel_view(&self) -> Option<&Entity<ChannelView>> {
         match &self.content {
             Content::Channel(view) => Some(view),

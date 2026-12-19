@@ -5578,18 +5578,10 @@ impl MainWindow {
             self.link_resolved(query, answer, window, cx);
         }
         if update.avatars {
-            gpui_kit::App::notify(cx, self.sidebar.entity_id());
-            self.channel
-                .update(cx, |view, cx| view.notify_transcript(cx));
-            self.right_pane
-                .update(cx, |pane, cx| pane.notify_thread(cx));
-            gpui_kit::App::notify(cx, self.threads.entity_id());
-            gpui_kit::App::notify(cx, self.drafts.entity_id());
-            gpui_kit::App::notify(cx, self.account.entity_id());
-            if let Some(pane) = self.split.pane.clone() {
-                pane.update(cx, |view, cx| view.notify_avatars(cx));
-            }
-            crate::popout::notify_avatars(cx);
+            // Pictures show in views MainWindow doesn't own (the Threads
+            // detail pane, open dialogs, pop-outs), and arrive rarely, so
+            // every window redraws.
+            cx.refresh_windows();
         }
         if let Some(held) = update.deleting
             && crate::held_deletes::set(&held, cx)

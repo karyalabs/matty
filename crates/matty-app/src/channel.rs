@@ -3805,8 +3805,6 @@ pub struct ChannelView {
     /// Part of every profile card's id: bumping it after a card's action
     /// closes the card, since a new id starts closed.
     profile_cards: usize,
-    /// Only one row mounts a live `HoverPopover` at a time (#784 perf).
-    active_card: Option<ActiveCard>,
     /// Dedicated counter view so typing updates never redraw `ChannelView`.
     draft_counter: Entity<DraftCounter>,
     /// Generation bumped only when transcript-visible state changes.
@@ -4649,7 +4647,6 @@ impl ChannelView {
             offline: crate::preview::connection() == crate::main_window::ConnectionState::Offline,
             connected: crate::preview::enabled(),
             profile_cards: 0,
-            active_card: None,
             draft_counter: cx.new(|_| DraftCounter::new()),
             transcript_gen: 0,
             profile_index: Rc::default(),
@@ -4721,7 +4718,6 @@ impl ChannelView {
         let switched = model.as_ref().map(|m| &m.id) != self.model.as_ref().map(|m| &m.id);
         let was_reading = self.reading_here(cx);
         if switched {
-            self.active_card = None;
             self.find = None;
             self.spotlight = None;
             self.picking = None;
@@ -11437,24 +11433,15 @@ impl ChannelView {
         post: &Post,
         profile: Option<&UserProfile>,
         card: usize,
-        active_card: Option<&ActiveCard>,
         cx: &mut Context<Self>,
     ) -> gpui_kit::AnyElement {
         if let Some(webhook) = &post.webhook {
             let avatar_id = format!("post.{id}.avatar").into();
             let avatar = crate::webhooks::avatar(avatar_id, webhook, &post.author, cx);
             return match profile {
-                Some(profile) => Self::webhook_popover(
-                    &id,
-                    "avatar",
-                    post,
-                    webhook,
-                    avatar,
-                    profile,
-                    card,
-                    active_card,
-                    cx,
-                ),
+                Some(profile) => {
+                    Self::webhook_popover(&id, "avatar", post, webhook, avatar, profile, card, cx)
+                }
                 None => avatar,
             };
         }
@@ -11488,16 +11475,7 @@ impl ChannelView {
             Some(presence) => style::presence_name(&post.author, presence),
             None => post.author.clone(),
         };
-        Self::profile_popover(
-            &id,
-            "profile",
-            label,
-            avatar,
-            profile,
-            card,
-            active_card,
-            cx,
-        )
+        Self::profile_popover(&id, "profile", label, avatar, profile, card, cx)
     }
 
     /// The author's name as a trigger for the same profile card as the
@@ -11508,7 +11486,6 @@ impl ChannelView {
         post: &Post,
         profile: Option<&UserProfile>,
         (card, density): (usize, MessageDensity),
-        active_card: Option<&ActiveCard>,
         cx: &mut Context<Self>,
     ) -> Option<gpui_kit::AnyElement> {
         if let Some(webhook) = &post.webhook {
@@ -11521,7 +11498,6 @@ impl ChannelView {
                     post.author.clone(),
                     profile,
                     card,
-                    active_card,
                     cx,
                 ),
                 None => post.author.clone().into_any_element(),
@@ -11563,8 +11539,7 @@ impl ChannelView {
             .filter(|_| tag != Some(crate::profile::AuthorTag::Bot))
             .filter(|_| SettingsStore::global(cx).read(cx).get().show_positions);
         let note = crate::profile::note_mark(&profile.user_id, cx);
-        let popover =
-            Self::profile_popover(id, "author", name, trigger, profile, card, active_card, cx);
+        let popover = Self::profile_popover(id, "author", name, trigger, profile, card, cx);
         let status = post_row::author_status("post", post, cx);
         if tag.is_none()
             && status.is_none()
@@ -11603,62 +11578,6 @@ impl ChannelView {
         )
     }
 
-    /// Lightweight trigger shown on every row until hovered or clicked, so
-    /// only one `HoverPopover` (with its focus handles and state) is mounted
-    /// at a time.
-    fn inactive_card_trigger(
-        id: &SharedString,
-        slot: &'static str,
-        label: SharedString,
-        trigger: impl IntoElement,
-        cx: &mut Context<Self>,
-    ) -> gpui_kit::AnyElement {
-        use gpui_kit::base::TestSupportExt as _;
-        let theme = UiTheme::read(cx);
-        let (hover_id, click_id) = (id.clone(), id.clone());
-        div()
-            .id(gpui_kit::ElementId::Name(
-                format!("post.{id}.{slot}.click").into(),
-            ))
-            .flex()
-            .items_center()
-            .rounded(theme.radius.sm)
-            .cursor_pointer()
-            .role(gpui_kit::Role::Button)
-            .aria_label(label)
-            .on_hover(cx.listener(move |this, over: &bool, _, cx| {
-                if *over
-                    && !this
-                        .active_card
-                        .as_ref()
-                        .is_some_and(|card| card.matches(&hover_id, slot))
-                {
-                    this.active_card = Some(ActiveCard::hover(hover_id.clone(), slot));
-                    this.notify_transcript(cx);
-                }
-            }))
-            .on_click(cx.listener(move |this, _, window, cx| {
-                cx.stop_propagation();
-                let target = click_id.clone();
-                this.active_card = Some(ActiveCard::click(click_id.clone(), slot));
-                this.notify_transcript(cx);
-                // Frame 1 opens HoverPopover and records trigger_bounds via on_prepaint;
-                // Frame 2 redraws so Positioner anchors at the measured trigger bounds.
-                cx.on_next_frame(window, move |this, _, cx| {
-                    if this
-                        .active_card
-                        .as_ref()
-                        .is_some_and(|active| active.matches(&target, slot))
-                    {
-                        this.notify_transcript(cx);
-                    }
-                });
-            }))
-            .child(trigger)
-            .test_support()
-            .into_any_element()
-    }
-
     /// `trigger` wrapped in a webhook post's card, which names the person
     /// who made the integration (`profile`) rather than offering to message
     /// them, as the webapp's does.
@@ -11671,40 +11590,18 @@ impl ChannelView {
         trigger: impl IntoElement,
         profile: &UserProfile,
         card: usize,
-        active_card: Option<&ActiveCard>,
-        cx: &mut Context<Self>,
+        _cx: &mut Context<Self>,
     ) -> gpui_kit::AnyElement {
-        let Some(active) = active_card.filter(|active| active.matches(id, slot)) else {
-            return Self::inactive_card_trigger(id, slot, post.author.clone(), trigger, cx);
-        };
         let (card_id, webhook, name, creator) = (
             id.clone(),
             webhook.clone(),
             post.author.clone(),
             profile.username.clone(),
         );
-        let (close_view, close_id) = (cx.entity().downgrade(), id.clone());
         let popover = hover_popover(
             gpui_kit::ElementId::Name(format!("post.{id}.{slot}.{card}").into()),
             post.author.clone(),
         )
-        .open_requested(active.request_open.replace(false))
-        .on_open_change(move |open, _, cx| {
-            if !*open {
-                close_view
-                    .update(cx, |this, cx| {
-                        if this
-                            .active_card
-                            .as_ref()
-                            .is_some_and(|active| active.matches(&close_id, slot))
-                        {
-                            this.active_card = None;
-                            this.notify_transcript(cx);
-                        }
-                    })
-                    .ok();
-            }
-        })
         .trigger(trigger)
         .content(move |_, cx| crate::webhooks::card(&card_id, &webhook, &name, &creator, cx));
         div()
@@ -11727,37 +11624,15 @@ impl ChannelView {
         trigger: impl IntoElement,
         profile: UserProfile,
         card: usize,
-        active_card: Option<&ActiveCard>,
         cx: &mut Context<Self>,
     ) -> gpui_kit::AnyElement {
         let label = label.into();
-        let Some(active) = active_card.filter(|active| active.matches(id, slot)) else {
-            return Self::inactive_card_trigger(id, slot, label, trigger, cx);
-        };
         let view = cx.entity().downgrade();
         let card_id = id.clone();
-        let (close_view, close_id) = (view.clone(), id.clone());
         let popover = hover_popover(
             gpui_kit::ElementId::Name(format!("post.{id}.{slot}.{card}").into()),
             label,
         )
-        .open_requested(active.request_open.replace(false))
-        .on_open_change(move |open, _, cx| {
-            if !*open {
-                close_view
-                    .update(cx, |this, cx| {
-                        if this
-                            .active_card
-                            .as_ref()
-                            .is_some_and(|active| active.matches(&close_id, slot))
-                        {
-                            this.active_card = None;
-                            this.notify_transcript(cx);
-                        }
-                    })
-                    .ok();
-            }
-        })
         .trigger(trigger)
         .content(move |_, cx| {
             let (message_view, mention_view, view_view, add_view, status_view) = (
@@ -11784,7 +11659,6 @@ impl ChannelView {
             }
             // Each action closes the card and bumps its id so reopening starts clean.
             let close = |this: &mut Self, cx: &mut Context<Self>| {
-                this.active_card = None;
                 this.profile_cards += 1;
                 this.notify_transcript(cx);
             };
@@ -11911,7 +11785,6 @@ impl ChannelView {
             MessageDensity,
             bool,
         ),
-        active_card: Option<&ActiveCard>,
         menus: &crate::interactive::Menus,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
@@ -11919,9 +11792,8 @@ impl ChannelView {
         let theme = UiTheme::read(cx).clone();
         let id = post.id.clone();
         let view = cx.entity().downgrade();
-        let avatar = Self::avatar(id.clone(), post, profile, profile_card, active_card, cx);
-        let author =
-            Self::author_name(&id, post, profile, (profile_card, density), active_card, cx);
+        let avatar = Self::avatar(id.clone(), post, profile, profile_card, cx);
+        let author = Self::author_name(&id, post, profile, (profile_card, density), cx);
         let above_body = post
             .reply_to
             .as_ref()
@@ -12662,7 +12534,6 @@ impl ChannelView {
                                         .as_ref()
                                         .is_some_and(|(id, _)| *id == post.author_id),
                                 ),
-                                this.active_card.as_ref(),
                                 &this.action_menus,
                                 cx,
                             )
@@ -13691,35 +13562,6 @@ pub(crate) fn transcript_area(body: impl IntoElement, picking: bool) -> impl Int
         .when(picking, |area| {
             area.child(div().absolute().inset_0().block_mouse_except_scroll())
         })
-}
-
-#[derive(Clone)]
-struct ActiveCard {
-    post_id: SharedString,
-    slot: &'static str,
-    request_open: Rc<std::cell::Cell<bool>>,
-}
-
-impl ActiveCard {
-    fn hover(post_id: SharedString, slot: &'static str) -> Self {
-        Self {
-            post_id,
-            slot,
-            request_open: Rc::new(std::cell::Cell::new(false)),
-        }
-    }
-
-    fn click(post_id: SharedString, slot: &'static str) -> Self {
-        Self {
-            post_id,
-            slot,
-            request_open: Rc::new(std::cell::Cell::new(true)),
-        }
-    }
-
-    fn matches(&self, post_id: &SharedString, slot: &'static str) -> bool {
-        self.slot == slot && self.post_id == *post_id
-    }
 }
 
 /// Live draft character/word counter isolated as its own view so typing never
