@@ -186,6 +186,46 @@ async fn replies_are_matched_to_requests_by_seq() {
     server.await.unwrap();
 }
 
+/// Activity goes out as the official web app sends it from the desktop
+/// app's idle monitor: never `manual`, so a status the user picked stays.
+#[tokio::test]
+async fn activity_is_reported_as_automatic() {
+    let (client, server) = mock(|mut socket| async move {
+        handshake(&mut socket).await;
+        for active in [true, false] {
+            let request = recv_json(&mut socket).await;
+            assert_eq!(request["action"], "user_update_active_status");
+            assert_eq!(
+                request["data"],
+                json!({"user_is_active": active, "manual": false})
+            );
+            send_json(
+                &mut socket,
+                json!({"status": "OK", "seq_reply": request["seq"]}),
+            )
+            .await;
+        }
+        while let Some(Ok(frame)) = socket.next().await {
+            if frame.is_close() {
+                break;
+            }
+        }
+    })
+    .await;
+
+    let (connection, _events) = WsConnection::connect(&client).await.unwrap();
+    assert!(connection.update_active_status(true).await.unwrap().is_ok());
+    assert!(
+        connection
+            .update_active_status(false)
+            .await
+            .unwrap()
+            .is_ok()
+    );
+    drop(connection);
+    server.await.unwrap();
+}
+
 #[tokio::test]
 async fn a_rejected_token_fails_connect() {
     let (client, server) = mock(|mut socket| async move {
@@ -319,4 +359,71 @@ async fn wss_uses_the_same_tls_checks_as_https() {
         panic!("expected a TLS error, got {error:?}");
     };
     assert!(message.contains("certificate"), "{message}");
+}
+
+#[tokio::test]
+async fn large_status_refresh_stays_below_the_mattermost_read_limit() {
+    let ids: Vec<_> = (0..501).map(|i| format!("{i:026}")).collect();
+    let expected = ids.clone();
+    let (client, server) = mock(move |mut socket| async move {
+        handshake(&mut socket).await;
+        for chunk in expected.chunks(100) {
+            let frame = socket.next().await.unwrap().unwrap();
+            if frame.len() > 8192 {
+                socket
+                    .close(Some(CloseFrame {
+                        code: CloseCode::Size,
+                        reason: "too large".into(),
+                    }))
+                    .await
+                    .unwrap();
+                panic!("{} bytes exceeds Mattermost's 8192-byte limit", frame.len());
+            }
+            let request: Value = serde_json::from_str(frame.to_text().unwrap()).unwrap();
+            assert_eq!(request["action"], "get_statuses_by_ids");
+            assert_eq!(request["data"]["user_ids"], json!(chunk));
+            let data: serde_json::Map<_, _> = chunk
+                .iter()
+                .map(|id| (id.clone(), json!("online")))
+                .collect();
+            send_json(
+                &mut socket,
+                json!({"status": "OK", "seq_reply": request["seq"], "data": data}),
+            )
+            .await;
+        }
+    })
+    .await;
+    let (connection, _events) = WsConnection::connect(&client).await.unwrap();
+    let refs: Vec<_> = ids.iter().map(String::as_str).collect();
+    let result = connection.get_statuses_by_ids(&refs).await;
+    server.await.unwrap();
+    let data = result.unwrap().data.unwrap();
+    assert_eq!(data.as_object().unwrap().len(), ids.len());
+    for id in ids {
+        assert_eq!(data[&id], "online");
+    }
+}
+
+#[tokio::test]
+async fn a_refused_status_batch_stops_the_refresh() {
+    let (client, server) = mock(|mut socket| async move {
+        handshake(&mut socket).await;
+        for status in ["OK", "FAIL"] {
+            let request = recv_json(&mut socket).await;
+            send_json(
+                &mut socket,
+                json!({"status": status, "seq_reply": request["seq"]}),
+            )
+            .await;
+        }
+        assert!(socket.next().await.unwrap().unwrap().is_close());
+    })
+    .await;
+    let (connection, _events) = WsConnection::connect(&client).await.unwrap();
+    let reply = connection.get_statuses_by_ids(&["u"; 201]).await.unwrap();
+    assert!(!reply.is_ok());
+    assert_eq!(reply.seq_reply, 3);
+    connection.close();
+    server.await.unwrap();
 }

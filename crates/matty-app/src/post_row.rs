@@ -99,6 +99,9 @@ pub(crate) trait PostHost: Sized + 'static {
     fn open_post_file(&mut self, file: SharedString, cx: &mut Context<Self>);
     /// Copies a public link to one of a post's files.
     fn copy_post_file_link(&mut self, file: SharedString, cx: &mut Context<Self>);
+    /// Copies one of a post's images at full resolution (`copy_image`
+    /// once the original is here).
+    fn copy_post_image(&mut self, file: SharedString, cx: &mut Context<Self>);
     /// Opens the right-click menu of post `id` for its `file`:
     /// [`file_items`] first, then the post's own menu.
     fn open_file_menu(
@@ -223,6 +226,96 @@ pub(crate) struct RowParts<'a> {
     /// The author's time zone, for their clock in the time's tooltip
     /// (#1786); `None` for the user's own posts or an unknown zone.
     pub author_zone: Option<&'a str>,
+    /// A send still in its [`SendGrace`]: drawn as sent.
+    pub settling: bool,
+}
+
+/// How long a send shows as sent before it dims as pending: a server that
+/// takes it sooner changes nothing on screen.
+pub(crate) const SEND_GRACE_MS: i64 = 1_500;
+
+/// Which of a pane's unsent posts still look sent. A send looks sent from
+/// the moment Enter is pressed, as the official client's does; only one
+/// the server hasn't taken within [`SEND_GRACE_MS`] dims and reads
+/// "Sending…". A send waiting for the connection dims at once.
+///
+/// Posts are told apart by when they were made, which the composer's row,
+/// sync's copy and the server's post share closely, rather than by id,
+/// which changes on the way.
+pub(crate) struct SendGrace {
+    /// Unsent posts made at or before this time (ms) look pending.
+    slow_through: i64,
+    /// The post time the timer waits on, and the timer.
+    waiting: Option<(i64, gpui_kit::Task<()>)>,
+}
+
+impl Default for SendGrace {
+    /// Unsent posts from before the pane opened, such as a queue kept over a
+    /// restart, look pending at once.
+    fn default() -> Self {
+        Self {
+            slow_through: crate::channel::now_ms(),
+            waiting: None,
+        }
+    }
+}
+
+impl SendGrace {
+    /// The time through which unsent posts look pending, for [`settling`].
+    pub(crate) fn slow_through(&self) -> i64 {
+        self.slow_through
+    }
+
+    /// Times the next post still settling among `posts`; when its grace
+    /// ends, `grace` finds this on the host, which draws again and calls
+    /// `rewatch` to time the next one.
+    pub(crate) fn watch<'a, V: 'static>(
+        &mut self,
+        posts: impl IntoIterator<Item = &'a Post>,
+        cx: &mut Context<V>,
+        grace: fn(&mut V) -> &mut SendGrace,
+        rewatch: fn(&mut V, &mut Context<V>),
+    ) {
+        let next = posts
+            .into_iter()
+            .filter(|post| {
+                post.status == PostStatus::Pending && post.created_ms > self.slow_through
+            })
+            .map(|post| post.created_ms)
+            .min();
+        let Some(at) = next else {
+            self.waiting = None;
+            return;
+        };
+        if self
+            .waiting
+            .as_ref()
+            .is_some_and(|(waiting, _)| *waiting == at)
+        {
+            return;
+        }
+        let left = at + SEND_GRACE_MS - crate::channel::now_ms();
+        let wait = std::time::Duration::from_millis(u64::try_from(left).unwrap_or(0));
+        let task = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(wait).await;
+            this.update(cx, |this, cx| {
+                let grace = grace(this);
+                grace.slow_through = grace.slow_through.max(at);
+                grace.waiting = None;
+                rewatch(this, cx);
+                cx.notify();
+            })
+            .ok();
+        });
+        self.waiting = Some((at, task));
+    }
+}
+
+/// Whether `post` is a send still in its grace, so drawn as sent:
+/// `slow_through` is [`SendGrace::slow_through`], `away` that the
+/// connection is down.
+pub(crate) fn settling(post: &Post, away: bool, slow_through: i64) -> bool {
+    post.status == PostStatus::Pending && !away && post.created_ms > slow_through
 }
 
 /// "Tuesday, November 3, 2026 at 09:05", with the author's own clock
@@ -234,7 +327,7 @@ fn sent_at(post: &Post, time: &str, author_zone: Option<&str>, cx: &App) -> Shar
             let at = jiff::Timestamp::from_millisecond(post.created_ms).ok()?;
             crate::profile::their_clock(
                 zone,
-                &jiff::tz::TimeZone::system(),
+                &crate::clock::zone(),
                 at,
                 crate::settings::ClockFormat::current(cx),
             )
@@ -276,7 +369,12 @@ pub(crate) fn post_message<H: PostHost>(
     let theme = UiTheme::read(cx).clone();
     let id = post.id.clone();
     let away = parts.away;
-    let time = post_time(post, away, cx);
+    let status = if parts.settling {
+        PostStatus::Sent
+    } else {
+        post.status
+    };
+    let time = post_time(post, status, away, cx);
     let held = post.status == PostStatus::Sent && crate::held_deletes::held(&id, cx);
     let waiting = post
         .mine
@@ -285,6 +383,7 @@ pub(crate) fn post_message<H: PostHost>(
     let tasks = matches!(post.kind, PostKind::Regular)
         .then(|| crate::channel::task_progress(&post.body))
         .flatten();
+    let shown_time = crate::channel::shown_time(post, status, &time, cx);
     let row = Message::new(gpui_kit::ElementId::Name(
         format!("{}.{id}", H::PREFIX).into(),
     ))
@@ -313,11 +412,11 @@ pub(crate) fn post_message<H: PostHost>(
         }),
         |row, name| row.author_element(name),
     )
-    .timestamp(crate::channel::shown_time(post, &time, cx))
-    .gutter_time(crate::channel::shown_time(post, &time, cx))
+    .timestamp(shown_time.clone())
+    .gutter_time(shown_time)
     .copy_prefix(copy_prefix(post, cx))
     .when(
-        matches!(post.status, PostStatus::Sent | PostStatus::Ephemeral) && !post.date.is_empty(),
+        matches!(status, PostStatus::Sent | PostStatus::Ephemeral) && !post.date.is_empty(),
         |row| row.timestamp_tooltip(sent_at(post, &time, parts.author_zone, cx)),
     )
     // A queued post (#195), or one waiting for a reply, keeps its header so its
@@ -335,7 +434,7 @@ pub(crate) fn post_message<H: PostHost>(
         |row| row.bg(theme.colors.primary.opacity(0.05)),
     )
     .avatar(parts.avatar)
-    .status(match post.status {
+    .status(match status {
         // Dimmed while its delete waits (#1542).
         PostStatus::Sent if held => MessageStatus::Pending,
         PostStatus::Sent | PostStatus::Ephemeral => MessageStatus::Sent,
@@ -411,15 +510,19 @@ pub(crate) fn post_message<H: PostHost>(
     }
     if post.edited && !edited_in_text(post, cx) && parts.editor.is_none() {
         let (history, history_id) = (view.clone(), id.clone());
-        row = row.header_child(crate::channel::edited_marker(
-            element_id::<H>(&id, "edited"),
-            post.mine,
-            &theme,
-            move |_, cx| {
+        let open_history = post.mine.then(|| {
+            Rc::new(move |_: &mut Window, cx: &mut App| {
                 with(&history, cx, |this, cx| {
                     this.open_edit_history(history_id.clone(), cx)
                 })
-            },
+            }) as crate::channel::OpenEditHistory
+        });
+        row = row.header_child(crate::channel::edited_hint(
+            element_id::<H>(&id, "edited"),
+            open_history,
+            post.edited_since_read,
+            undo_offered(post, cx).then(|| id.clone()),
+            &theme,
         ));
     }
     let ack_view = view.clone();
@@ -447,7 +550,7 @@ pub(crate) fn post_message<H: PostHost>(
     }
     // A meeting link gets a Join button (#1706), opened the way a click
     // on the link opens it.
-    if post.status == crate::channel::PostStatus::Sent
+    if status == PostStatus::Sent
         && post.burn.is_none()
         && parts.editor.is_none()
         && let Some((provider, url)) = crate::meetings::in_message(&post.body)
@@ -621,21 +724,17 @@ fn edit_box<H: PostHost>(
             },
         )
     }));
-    let mut tools = Vec::new();
-    if sent && !features.no_attachments {
+    let attach = (sent && !features.no_attachments).then(|| {
         let attach = view.clone();
-        tools.push(edit_tool(
-            &prefix,
-            "attach",
-            t!("chan-attach"),
-            LucideIcon::Paperclip,
-            move |_, window, cx| with(&attach, cx, |this, cx| this.attach_edit_files(window, cx)),
-            &theme,
-        ));
-    }
-    if !features.no_emoji_picker {
+        Box::new(
+            move |_: &gpui_kit::ClickEvent, window: &mut Window, cx: &mut App| {
+                with(&attach, cx, |this, cx| this.attach_edit_files(window, cx))
+            },
+        ) as crate::channel::EditAttach
+    });
+    let emoji = (!features.no_emoji_picker).then(|| {
         let (emoji, emoji_id) = (view.clone(), post.id.clone());
-        tools.push(edit_tool(
+        edit_tool(
             &prefix,
             "emoji",
             t!("chan-emoji"),
@@ -647,13 +746,13 @@ fn edit_box<H: PostHost>(
                 })
             },
             &theme,
-        ));
-    }
+        )
+    });
     post_editor(
         &prefix,
         editor,
         files,
-        tools,
+        crate::channel::EditTools { attach, emoji },
         move |window, cx| with(&cancel, cx, |this, cx| this.cancel_post_edit(window, cx)),
         move |text, window, cx| with(&save, cx, |this, cx| this.save_post_edit(text, window, cx)),
         cx,
@@ -692,7 +791,7 @@ fn waiting_marker<H: PostHost>(id: &str, due_ms: i64, theme: &UiTheme, cx: &App)
     .into_any_element()
 }
 
-/// An icon button above the edit box, with its tooltip.
+/// An icon button in the edit box's bar, with its tooltip.
 fn edit_tool(
     prefix: &str,
     name: &str,
@@ -710,7 +809,7 @@ fn edit_tool(
             .aria_label(label)
             .child(
                 gpui_icons::lucide(icon)
-                    .size(style::scaled(theme, style::metrics::ICON))
+                    .size(style::scaled(theme, style::metrics::ICON_SMALL))
                     .text_color(theme.colors.muted_foreground),
             )
             .on_click(on_click),
@@ -784,7 +883,10 @@ fn body<H: PostHost>(
                 });
                 open
             }))
+            .since_read(post.edited_since_read)
+            .undo(undo_offered(post, cx).then(|| id.clone()))
         }),
+        &post.channel_mentions,
         image_width,
         cx,
     )
@@ -825,6 +927,11 @@ fn folded_body<H: PostHost>(
                 }),
         )
         .into_any_element()
+}
+
+/// Whether Undo follows the Edited marker of the user's post, just edited.
+fn undo_offered(post: &Post, cx: &App) -> bool {
+    post.mine && crate::edit_undo::offered(&post.id, cx)
 }
 
 /// Whether an edited post says so after its words, as Mattermost does;
@@ -1039,12 +1146,14 @@ pub(crate) fn hover_actions<H: PostHost>(
             !menu_open,
             tip,
             label,
-            button.on_click(move |event: &gpui_kit::ClickEvent, window, cx| {
-                let at = event.position();
-                with(&more_view, cx, |this, cx| {
-                    this.open_post_menu_at(&more_post, at, window, cx)
-                })
-            }),
+            button
+                .opens_menu()
+                .on_click(move |event: &gpui_kit::ClickEvent, window, cx| {
+                    let at = event.position();
+                    with(&more_view, cx, |this, cx| {
+                        this.open_post_menu_at(&more_post, at, window, cx)
+                    })
+                }),
         ))
         .into_any_element()
 }
@@ -1089,6 +1198,7 @@ pub(crate) fn link_items<H: PostHost>(
             gpui_kit::ElementId::Name(format!("{}.link.open", H::PREFIX).into()),
             t!("chan-open-link"),
         )
+        .icon(LucideIcon::ExternalLink)
         .on_click(move |_, _, cx| {
             let url = url.clone();
             with(&view, cx, |this, cx| this.open_post_link(url, cx))
@@ -1104,6 +1214,7 @@ pub(crate) fn link_items<H: PostHost>(
                 gpui_kit::ElementId::Name(format!("{}.link.open-all", H::PREFIX).into()),
                 t!("chan-open-all-links", count = count),
             )
+            .icon(LucideIcon::ExternalLink)
             .on_click(move |_, _, cx| {
                 for url in &all {
                     let url = url.clone();
@@ -1119,6 +1230,7 @@ pub(crate) fn link_items<H: PostHost>(
                 gpui_kit::ElementId::Name(format!("{}.link.copy", H::PREFIX).into()),
                 t!("chan-copy-link-address"),
             )
+            .icon(LucideIcon::Link)
             .on_click(move |_, _, cx| {
                 cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(url.to_string()))
             }),
@@ -1130,6 +1242,7 @@ pub(crate) fn link_items<H: PostHost>(
                 gpui_kit::ElementId::Name(format!("{}.link.mute-previews", H::PREFIX).into()),
                 t!("chan-mute-previews", host = host.clone()),
             )
+            .icon(LucideIcon::EyeOff)
             .on_click(move |_, _, cx| {
                 let Some(store) = crate::settings::SettingsStore::try_global(cx) else {
                     return;
@@ -1146,6 +1259,7 @@ pub(crate) fn link_items<H: PostHost>(
                 gpui_kit::ElementId::Name(format!("{}.link.trust-images", H::PREFIX).into()),
                 t!("chan-trust-images", host = host.clone()),
             )
+            .icon(LucideIcon::ShieldCheck)
             .on_click(move |_, _, cx| {
                 let Some(store) = crate::settings::SettingsStore::try_global(cx) else {
                     return;
@@ -1234,6 +1348,7 @@ pub(crate) fn file_items<H: PostHost>(
             gpui_kit::ElementId::Name(format!("{}.file.download", H::PREFIX).into()),
             t!("chan-download"),
         )
+        .icon(LucideIcon::Download)
         .on_click(move |_, _, cx| {
             let file = file.clone();
             with(&view, cx, |this, cx| this.open_post_file(file, cx))
@@ -1251,6 +1366,7 @@ pub(crate) fn file_items<H: PostHost>(
                 gpui_kit::ElementId::Name(format!("{}.file.download-all", H::PREFIX).into()),
                 t!("chan-download-all", count = files.len()),
             )
+            .icon(LucideIcon::Download)
             .on_click(move |_, _, cx| {
                 let waiting = quiet_downloads(&ids, cx);
                 with(&view, cx, |this, cx| {
@@ -1261,28 +1377,26 @@ pub(crate) fn file_items<H: PostHost>(
             }),
         );
     }
-    let image = files
+    let is_image = files
         .iter()
         .find(|shown| shown.id == *file)
-        .and_then(|shown| match &shown.preview {
-            Some(crate::attachments::UploadSource::Image(image)) => Some(image.clone()),
-            _ => None,
+        .is_some_and(|shown| {
+            matches!(
+                shown.preview,
+                Some(crate::attachments::UploadSource::Image(_))
+            )
         });
-    if let Some(image) = image {
+    if is_image {
+        let (view, file) = (view.clone(), file.clone());
         items.push(
             MenuItem::new(
                 gpui_kit::ElementId::Name(format!("{}.file.copy-image", H::PREFIX).into()),
                 t!("chan-copy-image"),
             )
+            .icon(LucideIcon::Image)
             .on_click(move |_, _, cx| {
-                // A shown picture is a handle without bytes (they wait in
-                // decoded_images); the handle itself pastes as a 0 B file.
-                match crate::decoded_images::bytes(&image) {
-                    Some(image) => {
-                        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_image(&image))
-                    }
-                    None => tracing::warn!("copy image: its bytes have left the store"),
-                }
+                let file = file.clone();
+                with(&view, cx, |this, cx| this.copy_post_image(file, cx))
             }),
         );
     }
@@ -1293,6 +1407,7 @@ pub(crate) fn file_items<H: PostHost>(
                 gpui_kit::ElementId::Name(format!("{}.file.public-link", H::PREFIX).into()),
                 t!("chan-copy-public-link"),
             )
+            .icon(LucideIcon::Link)
             .on_click(move |_, _, cx| {
                 let file = file.clone();
                 with(&view, cx, |this, cx| this.copy_post_file_link(file, cx))
@@ -1301,6 +1416,111 @@ pub(crate) fn file_items<H: PostHost>(
     }
     items.push(MenuItem::separator());
     items
+}
+
+/// Puts `image` on the clipboard as a PNG, which every platform's
+/// clipboard and every app that pastes takes; another format is
+/// converted first, off the main thread (a GIF gives its first frame).
+/// `failed` runs when there is nothing to copy, such as an SVG, which
+/// does not convert, so the window can say so.
+pub(crate) fn copy_image(
+    image: &std::sync::Arc<gpui_kit::Image>,
+    failed: impl FnOnce(&mut App) + 'static,
+    cx: &mut App,
+) {
+    // A shown picture is a handle without bytes (they wait in
+    // decoded_images); the handle itself pastes as a 0 B file.
+    let Some(image) = crate::decoded_images::bytes(image) else {
+        tracing::warn!("copy image: its bytes have left the store");
+        failed(cx);
+        return;
+    };
+    if image.format == gpui_kit::ImageFormat::Png {
+        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_image(&image));
+        return;
+    }
+    let png = cx
+        .background_executor()
+        .spawn(async move { png_bytes(&image.bytes) });
+    cx.spawn(async move |cx| match png.await {
+        Some(bytes) => cx.update(|cx| {
+            let png = gpui_kit::Image::from_bytes(gpui_kit::ImageFormat::Png, bytes);
+            cx.write_to_clipboard(gpui_kit::ClipboardItem::new_image(&png))
+        }),
+        None => {
+            tracing::warn!("copy image: it could not be read");
+            cx.update(failed);
+        }
+    })
+    .detach();
+}
+
+/// `bytes`, an encoded picture, as a PNG.
+fn png_bytes(bytes: &[u8]) -> Option<Vec<u8>> {
+    let picture = image::load_from_memory(bytes).ok()?;
+    let mut png = std::io::Cursor::new(Vec::new());
+    picture.write_to(&mut png, image::ImageFormat::Png).ok()?;
+    Some(png.into_inner())
+}
+
+/// What one of [`LightboxMenu`]'s entries does.
+pub(crate) type MenuAction = Rc<dyn Fn(&mut App)>;
+
+/// What a right-click on a lightbox image offers, as its toolbar and the
+/// file's own menu do: Copy image, then saving it, its public link, and
+/// for a linked image its address and the page in the browser.
+pub(crate) struct LightboxMenu {
+    pub copy: Option<MenuAction>,
+    pub download: Option<MenuAction>,
+    pub public_link: Option<MenuAction>,
+    pub address: Option<SharedString>,
+}
+
+impl LightboxMenu {
+    pub(crate) fn items(self, prefix: &str) -> Vec<MenuItem> {
+        let id = |part: &str| gpui_kit::ElementId::Name(format!("{prefix}.lightbox.{part}").into());
+        let mut items = Vec::new();
+        if let Some(copy) = self.copy {
+            items.push(
+                MenuItem::new(id("copy-image"), t!("chan-copy-image"))
+                    .icon(LucideIcon::Image)
+                    .on_click(move |_, _, cx| copy(cx)),
+            );
+        }
+        if let Some(address) = self.address.clone() {
+            items.push(
+                MenuItem::new(id("copy-address"), t!("chan-copy-image-address"))
+                    .icon(LucideIcon::Link)
+                    .on_click(move |_, _, cx| {
+                        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
+                            address.to_string(),
+                        ))
+                    }),
+            );
+        }
+        if let Some(public_link) = self.public_link {
+            items.push(
+                MenuItem::new(id("public-link"), t!("chan-copy-public-link"))
+                    .icon(LucideIcon::Link)
+                    .on_click(move |_, _, cx| public_link(cx)),
+            );
+        }
+        if let Some(download) = self.download {
+            items.push(
+                MenuItem::new(id("download"), t!("chan-download"))
+                    .icon(LucideIcon::Download)
+                    .on_click(move |_, _, cx| download(cx)),
+            );
+        }
+        if let Some(address) = self.address {
+            items.push(
+                MenuItem::new(id("open"), t!("chan-open-in-browser"))
+                    .icon(LucideIcon::ExternalLink)
+                    .on_click(move |_, _, cx| cx.open_url(&address)),
+            );
+        }
+        items
+    }
 }
 
 /// Where a press `event` was, or `None` for a key press, which has no
@@ -1370,4 +1590,48 @@ pub(crate) fn reaction_picker(
     )
     .with_priority(1)
     .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    /// Copy image puts a PNG on the clipboard whatever the picture was.
+    #[gpui_kit::test]
+    fn copy_image_puts_a_png_on_the_clipboard(cx: &mut gpui_kit::TestAppContext) {
+        let mut jpeg = std::io::Cursor::new(Vec::new());
+        image::RgbImage::new(4, 3)
+            .write_to(&mut jpeg, image::ImageFormat::Jpeg)
+            .unwrap();
+        let picture = std::sync::Arc::new(gpui_kit::Image::from_bytes(
+            gpui_kit::ImageFormat::Jpeg,
+            jpeg.into_inner(),
+        ));
+        let failed = std::rc::Rc::new(std::cell::Cell::new(false));
+        let noted = failed.clone();
+        cx.update(|cx| super::copy_image(&picture, move |_| noted.set(true), cx));
+        cx.run_until_parked();
+        assert!(!failed.get());
+        let copied = cx.read_from_clipboard().expect("something was copied");
+        let Some(gpui_kit::ClipboardEntry::Image(png)) = copied.entries().first() else {
+            panic!("not an image: {copied:?}");
+        };
+        assert_eq!(png.format, gpui_kit::ImageFormat::Png);
+        let decoded = image::load_from_memory(&png.bytes).unwrap();
+        assert_eq!((decoded.width(), decoded.height()), (4, 3));
+    }
+
+    /// A picture that won't convert to a PNG, such as an SVG original,
+    /// copies nothing and says so.
+    #[gpui_kit::test]
+    fn a_picture_that_wont_convert_reports_the_failure(cx: &mut gpui_kit::TestAppContext) {
+        let svg = std::sync::Arc::new(gpui_kit::Image::from_bytes(
+            gpui_kit::ImageFormat::Svg,
+            br#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"/>"#.to_vec(),
+        ));
+        let failed = std::rc::Rc::new(std::cell::Cell::new(false));
+        let noted = failed.clone();
+        cx.update(|cx| super::copy_image(&svg, move |_| noted.set(true), cx));
+        cx.run_until_parked();
+        assert!(failed.get(), "the failure is reported");
+        assert!(cx.read_from_clipboard().is_none(), "nothing was copied");
+    }
 }

@@ -345,6 +345,7 @@ pub fn menu_item(prefix: &str, post: &Post, channel: &SharedString, cx: &App) ->
                 gpui_kit::ElementId::Name(format!("{prefix}.nudge.cancel").into()),
                 t!("nudge-cancel"),
             )
+            .icon(gpui_icons::LucideIcon::BellOff)
             .on_click(move |_, _, cx| cancel(&id, cx)),
         );
     }
@@ -373,11 +374,14 @@ pub fn menu_item(prefix: &str, post: &Post, channel: &SharedString, cx: &App) ->
             arm(request, cx)
         })
     });
-    Some(MenuItem::submenu(
-        gpui_kit::ElementId::Name(format!("{prefix}.nudge").into()),
-        t!("nudge-menu"),
-        items,
-    ))
+    Some(
+        MenuItem::submenu(
+            gpui_kit::ElementId::Name(format!("{prefix}.nudge").into()),
+            t!("nudge-menu"),
+            items,
+        )
+        .icon(gpui_icons::LucideIcon::BellRing),
+    )
 }
 
 #[cfg(test)]

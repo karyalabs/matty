@@ -397,3 +397,80 @@ fn typing_on_the_second_pane_goes_to_its_composer(cx: &mut gpui_kit::TestAppCont
     assert_eq!(right.1, "hi", "the second pane's composer");
     assert_eq!(left.1, "", "not the main one");
 }
+
+/// Lets timers run out, then draws.
+fn settle(cx: &mut VisualTestContext) {
+    for _ in 0..3 {
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(400));
+    }
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+}
+
+/// A draft is marked in the sidebar only while its pane is out of sight:
+/// both panes count while side by side, and once the split folds, only
+/// the focused one does. Unfolding hides the marks again.
+#[gpui_kit::test]
+fn a_draft_in_a_folded_away_pane_is_marked(cx: &mut gpui_kit::TestAppContext) {
+    let (mut cx, main) = split_window(cx, "town-square");
+    let marked = |cx: &mut VisualTestContext, id: &str| {
+        let (drafted, _) = cx.update(|_, cx| matty_app::test_support::sidebar_drafts(&main, cx));
+        drafted.iter().any(|drafted| drafted == id)
+    };
+    let count = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| matty_app::test_support::sidebar_drafts(&main, cx).1)
+    };
+    let before = count(&mut cx);
+
+    // A draft in each pane, side by side: neither is marked.
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-shift-l"
+    } else {
+        "ctrl-shift-l"
+    });
+    cx.simulate_input("left draft");
+    cx.simulate_keystrokes("f6");
+    settle(&mut cx);
+    assert!(has(&mut cx, "Right pane, town-square, focused"));
+    cx.simulate_input("right draft");
+    settle(&mut cx);
+    assert!(!marked(&mut cx, "general") && !marked(&mut cx, "town-square"));
+    assert_eq!(count(&mut cx), before);
+
+    // Folded with the second pane focused, the first one's draft is out of
+    // sight.
+    let wide = cx.update(|window, _| window.viewport_size());
+    let narrow = gpui_kit::size(gpui_kit::px(390.), gpui_kit::px(720.));
+    cx.simulate_resize(narrow);
+    settle(&mut cx);
+    assert!(marked(&mut cx, "general"), "the hidden first pane's draft");
+    assert!(!marked(&mut cx, "town-square"));
+    assert_eq!(count(&mut cx), before + 1);
+
+    // Unfolded, both show again.
+    cx.simulate_resize(wide);
+    settle(&mut cx);
+    assert!(!marked(&mut cx, "general") && !marked(&mut cx, "town-square"));
+    assert_eq!(count(&mut cx), before);
+
+    // Folded with the first pane focused, the second one's is.
+    cx.simulate_keystrokes("f6");
+    settle(&mut cx);
+    assert!(has(&mut cx, "Left pane, general, focused"));
+    cx.simulate_resize(narrow);
+    settle(&mut cx);
+    assert!(
+        marked(&mut cx, "town-square"),
+        "the hidden second pane's draft"
+    );
+    assert!(!marked(&mut cx, "general"));
+    assert_eq!(count(&mut cx), before + 1);
+
+    cx.simulate_resize(wide);
+    settle(&mut cx);
+    assert!(!marked(&mut cx, "general") && !marked(&mut cx, "town-square"));
+    assert_eq!(count(&mut cx), before);
+}

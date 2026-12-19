@@ -300,3 +300,64 @@ async fn email_invites_say_which_went_out() {
     })
     .await;
 }
+
+/// A muted channel's mention that the cache cannot explain fetches the
+/// channel's unread posts once; an `@here` there (the user takes those in
+/// it) then counts as channel-wide, which the app icon leaves out.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_muted_channels_unexplained_mention_fetches_its_unread_posts() {
+    let server = server().await;
+    for mock in [
+        get(
+            "users/me/teams",
+            json!([
+                {"id": "t1", "name": "one", "display_name": "One", "type": "O"},
+                {"id": "t2", "name": "two", "display_name": "Two", "type": "O"}
+            ]),
+        ),
+        get(
+            "users/me/teams/t2/channels",
+            json!([{"id": "c2", "team_id": "t2", "type": "O", "name": "c2",
+                    "display_name": "C2", "total_msg_count": 3, "total_msg_count_root": 3}]),
+        ),
+        get(
+            &format!("users/{ME}/teams/t2/channels/members"),
+            json!([{"channel_id": "c2", "user_id": ME, "msg_count": 2, "mention_count": 1,
+                    "msg_count_root": 2, "mention_count_root": 1, "last_viewed_at": 50,
+                    "notify_props": {"mark_unread": "mention",
+                                     "ignore_channel_mentions": "off"}}]),
+        ),
+        get(
+            "users/me/teams/t2/channels/categories",
+            json!({"categories": [{"id": "cat2", "team_id": "t2", "type": "channels",
+                    "display_name": "Channels", "channel_ids": ["c2"]}], "order": ["cat2"]}),
+        ),
+        get(
+            &format!("users/{ME}/channels/c2/posts/unread"),
+            json!({"order": ["p1"], "posts": {"p1": {"id": "p1", "channel_id": "c2",
+                    "user_id": "ada", "root_id": "", "create_at": 100, "update_at": 100,
+                    "message": "@here deploy at noon"}}}),
+        ),
+    ] {
+        mock.mount(&server).await;
+    }
+    let sync = matty_sync::spawn(matty_store::Store::open_in_memory().unwrap()).unwrap();
+    let changes = sync.subscribe();
+    sync.send(Command::Connect {
+        client: matty_api::Client::new(server.uri())
+            .unwrap()
+            .with_token("token"),
+    });
+    next(&changes, |c| {
+        matches!(c, ChangeSet::Unreads { teams }
+            if teams.iter().any(|t| t.id == "t2" && t.mentions == 1 && t.wide_mentions == 1))
+    })
+    .await;
+    let asked = common::requested(&server)
+        .await
+        .iter()
+        .filter(|path| path.ends_with("/channels/c2/posts/unread"))
+        .count();
+    assert_eq!(asked, 1);
+    drop(sync);
+}

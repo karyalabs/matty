@@ -138,11 +138,9 @@ pub fn bare_link(text: &str, link: &str) -> Option<std::ops::Range<usize>> {
         let end = start + link.len();
         from = end;
         let before = &text[..start];
-        let in_code = before.matches("```").count() % 2 == 1
-            || before
-                .rsplit('\n')
-                .next()
-                .is_some_and(|line| line.replace("```", "").matches('`').count() % 2 == 1);
+        let (lines, line) = before.rsplit_once('\n').unwrap_or(("", before));
+        let in_code = matty_markdown::Fences::open_at_end(lines)
+            || line.replace("```", "").matches('`').count() % 2 == 1;
         let wrapped = before.ends_with('(') || before.ends_with('<') || before.ends_with('[');
         if !in_code && !wrapped {
             return Some(start..end);
@@ -173,6 +171,11 @@ mod tests {
         assert_eq!(bare_link("<https://github.com/a>", url), None);
         assert_eq!(bare_link("run `curl https://github.com/a`", url), None);
         assert_eq!(bare_link("```\nhttps://github.com/a\n```", url), None);
+        assert_eq!(
+            bare_link("````\n```\n```\nhttps://github.com/a\n````", url),
+            None,
+            "a ``` line inside a long fence closes nothing"
+        );
         assert_eq!(
             bare_link("[Repo](https://github.com/a) and https://github.com/a", url),
             Some(33..53)

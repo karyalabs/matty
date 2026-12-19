@@ -765,7 +765,7 @@ makes it testable with fixtures taken from the Mattermost webapp's own tests.
 
 Keep server-backed preferences on the server (they sync to the user's other
 clients) and app preferences locally.
-Settings is its own window with search, seven sections and one "Synced" or
+Settings is a modal panel over the main window with search, seven sections and one "Synced" or
 "This computer only" tag per group; the full layout and every row are in
 `docs/specs/settings-window-and-team-switcher.md` §1.
 

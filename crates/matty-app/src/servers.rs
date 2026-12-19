@@ -144,6 +144,7 @@ impl Settings {
             .position(|server| server.data_key == data_key)?;
         let removed = self.servers.remove(index);
         self.opens_on.remove(data_key);
+        self.last_places.remove(data_key);
         if self
             .account
             .as_ref()

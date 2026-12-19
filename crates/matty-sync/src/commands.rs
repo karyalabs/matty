@@ -1579,42 +1579,57 @@ pub(crate) async fn run(
                 all_teams,
                 cached,
             } => {
-                let results = if all_teams {
-                    client.search_posts_everywhere(&query).await?
-                } else {
-                    client.search_posts(&team_id, &query).await?
+                use futures_util::StreamExt as _;
+
+                let posts_fut = async {
+                    if all_teams {
+                        client.search_posts_everywhere(&query).await
+                    } else {
+                        client.search_posts(&team_id, &query).await
+                    }
                 };
-                let posts: Vec<_> = results.list.ordered().cloned().collect();
                 // The first page also finds files (#207); a server that
                 // cannot search them still answers with its posts.
-                let files = if query.page == 0 {
-                    let found = if all_teams {
-                        client.search_files_everywhere(&query).await
-                    } else {
-                        client.search_files(&team_id, &query).await
-                    };
-                    match found {
-                        Ok(found) => found
-                            .ordered()
-                            .filter(|file| file.delete_at == 0)
-                            .cloned()
-                            .collect(),
-                        Err(error) => {
-                            tracing::warn!(%error, "file search failed");
-                            Vec::new()
+                let files_fut = async {
+                    if query.page == 0 {
+                        let found = if all_teams {
+                            client.search_files_everywhere(&query).await
+                        } else {
+                            client.search_files(&team_id, &query).await
+                        };
+                        match found {
+                            Ok(found) => found
+                                .ordered()
+                                .filter(|file| file.delete_at == 0)
+                                .cloned()
+                                .collect(),
+                            Err(error) => {
+                                tracing::warn!(%error, "file search failed");
+                                Vec::new()
+                            }
                         }
+                    } else {
+                        Vec::new()
                     }
-                } else {
-                    Vec::new()
                 };
-                let mut channels: Vec<matty_api::models::Channel> = Vec::new();
+                let (results, files) = tokio::join!(posts_fut, files_fut);
+                let results = results?;
+                let posts: Vec<_> = results.list.ordered().cloned().collect();
+                let mut missing = Vec::new();
+                let mut seen = std::collections::HashSet::new();
                 for post in &posts {
-                    if cached.contains(&post.channel_id)
-                        || channels.iter().any(|channel| channel.id == post.channel_id)
-                    {
-                        continue;
+                    if !cached.contains(&post.channel_id) && seen.insert(post.channel_id.clone()) {
+                        missing.push(post.channel_id.clone());
                     }
-                    match client.channel(&post.channel_id).await {
+                }
+                let mut channels: Vec<matty_api::models::Channel> = Vec::new();
+                let mut fetched = futures_util::stream::iter(missing.into_iter().map(|id| {
+                    let client = client.clone();
+                    async move { client.channel(&id).await }
+                }))
+                .buffer_unordered(6);
+                while let Some(outcome) = fetched.next().await {
+                    match outcome {
                         Ok(channel) => channels.push(channel),
                         Err(error) => tracing::warn!(%error, "result's channel failed"),
                     }
@@ -1775,20 +1790,33 @@ pub(crate) async fn run(
                         channel_ids,
                         collapsed_threads,
                     } => {
-                        // Channel by channel, in the digest's order: each
-                        // one's first few unread posts, oldest first.
+                        use futures_util::StreamExt as _;
+
+                        // In the digest's order: each channel's first few
+                        // unread posts, oldest first.
+                        let collapsed = *collapsed_threads;
+                        let ids: Vec<String> =
+                            channel_ids.iter().take(DIGEST_CHANNELS).cloned().collect();
+                        let mut fetched =
+                            futures_util::stream::iter(ids.into_iter().map(|channel_id| {
+                                let client = client.clone();
+                                let user_id = user_id.clone();
+                                async move {
+                                    client
+                                        .posts_around_unread(
+                                            &user_id,
+                                            &channel_id,
+                                            0,
+                                            DIGEST_POSTS,
+                                            collapsed,
+                                        )
+                                        .await
+                                }
+                            }))
+                            .buffered(6);
                         let mut posts = Vec::new();
-                        for channel_id in channel_ids.iter().take(DIGEST_CHANNELS) {
-                            let list = match client
-                                .posts_around_unread(
-                                    &user_id,
-                                    channel_id,
-                                    0,
-                                    DIGEST_POSTS,
-                                    *collapsed_threads,
-                                )
-                                .await
-                            {
+                        while let Some(result) = fetched.next().await {
+                            let list = match result {
                                 Ok(list) => list,
                                 Err(error) if told(&error).is_none() => {
                                     return Ok(Some(Loaded::ListingOffline(listing)));

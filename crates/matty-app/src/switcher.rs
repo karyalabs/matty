@@ -23,6 +23,7 @@ use crate::ui::{
 
 mod places;
 
+pub(crate) use places::RECENT;
 use places::{ALL_SERVERS, NO_SERVER_MATCH, SERVER_PREFIX, TEAM_PREFIX};
 pub use places::{Elsewhere, RecentThread, ServerChannels, TeamChannels};
 
@@ -141,16 +142,13 @@ fn send_target<'a>(
     if target.is_empty() || text.is_empty() || target.chars().count() > 64 {
         return None;
     }
-    let mut rows: Vec<&crate::sidebar::ChannelRow> = Vec::new();
-    for row in model
+    let mut seen = std::collections::HashSet::new();
+    let rows: Vec<_> = model
         .categories
         .iter()
         .flat_map(|category| category.rows.iter())
-    {
-        if !rows.iter().any(|seen| seen.id == row.id) {
-            rows.push(row);
-        }
-    }
+        .filter(|row| seen.insert(&row.id))
+        .collect();
     let names = |row: &crate::sidebar::ChannelRow| -> Vec<String> {
         [Some(&row.name), row.real_name.as_ref(), row.handle.as_ref()]
             .into_iter()
@@ -887,7 +885,7 @@ impl Switcher {
     ) {
         // Direct messages lead with the person's avatar and presence (#135),
         // unless a draft's pencil stands in for it.
-        let people: Vec<(SharedString, SharedString, Presence, SharedString)> = model
+        let people: Vec<(SharedString, SharedString, Option<Presence>, SharedString)> = model
             .categories
             .iter()
             .flat_map(|category| category.rows.iter())
@@ -898,7 +896,7 @@ impl Switcher {
                 ChannelKind::Direct { presence } => Some((
                     row.id.clone(),
                     row.name.clone(),
-                    presence,
+                    style::shown_presence(presence, row.tag),
                     row.person.clone().unwrap_or_default(),
                 )),
                 _ => None,
@@ -925,27 +923,25 @@ impl Switcher {
                             .relative()
                             .size(slot)
                             .flex_shrink_0()
-                            .child(
+                            .child(style::with_presence(
                                 crate::avatars::with_picture(
                                     Avatar::new(gpui_kit::ElementId::Name(
                                         format!("switcher.avatar.{id}").into(),
                                     ))
                                     .size(AvatarSize::Sm)
                                     .fallback(initial)
-                                    .aria_label(name.clone())
-                                    .status(style::avatar_status(
-                                        *presence,
-                                        &style::Palette::read(cx),
-                                    ))
-                                    .status_size(style::scaled(theme, 6.))
-                                    .ring_color(theme.colors.popover),
+                                    .aria_label(name.clone()),
                                     person,
                                     cx,
                                 )
                                 .w(slot)
                                 .h(slot)
                                 .text_size(theme.text(9.)),
-                            )
+                                18.,
+                                *presence,
+                                theme.colors.popover,
+                                cx,
+                            ))
                             .into_any_element(),
                     )
                 },
@@ -1013,6 +1009,11 @@ impl Switcher {
         // Building the dialog moves focus onto it as it opens; the field
         // takes it from there in the same frame.
         let element = dialog("switcher", &self.handle, popup, window, cx);
+        let element = if self.handle.is_open() {
+            element.accessibility_label(t!("keymap-quick-switcher"))
+        } else {
+            element
+        };
         if std::mem::take(&mut self.focus_field) && self.handle.is_open() {
             let field = gpui_kit::Focusable::focus_handle(self.command.read(cx), cx);
             window.focus(&field, cx);
@@ -1037,17 +1038,21 @@ mod tests {
         )
         .handle("ada");
         let model = SidebarModel {
-            categories: vec![Category::new(
-                "channels",
-                "Channels",
-                vec![
-                    ChannelRow::new("c1", "Design", ChannelKind::Public).handle("design"),
-                    ChannelRow::new("c2", "Design Reviews", ChannelKind::Public)
-                        .handle("design-reviews"),
-                    ChannelRow::new("c3", "Town Square", ChannelKind::Public).handle("town-square"),
-                    ada,
-                ],
-            )],
+            categories: vec![
+                Category::new(
+                    "channels",
+                    "Channels",
+                    vec![
+                        ChannelRow::new("c1", "Design", ChannelKind::Public).handle("design"),
+                        ChannelRow::new("c2", "Design Reviews", ChannelKind::Public)
+                            .handle("design-reviews"),
+                        ChannelRow::new("c3", "Town Square", ChannelKind::Public)
+                            .handle("town-square"),
+                        ada.clone(),
+                    ],
+                ),
+                Category::new("favorites", "Favorites", vec![ada]),
+            ],
             ..SidebarModel::default()
         };
         let target = |query: &str| {

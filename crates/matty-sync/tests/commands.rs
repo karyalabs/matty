@@ -68,3 +68,82 @@ async fn a_refused_reaction_is_undone() {
     ));
     next(&changes, |c| reactions(c).is_some_and(|r| r.is_empty())).await;
 }
+
+/// The server's answer to a post's edit, slow for one text: what a busy
+/// server does with the first of two quick edits. It notes when each
+/// edit arrived.
+struct SlowEdit {
+    slow: &'static str,
+    arrived: std::sync::Arc<std::sync::Mutex<Vec<(String, std::time::Instant)>>>,
+}
+
+impl wiremock::Respond for SlowEdit {
+    fn respond(&self, request: &wiremock::Request) -> ResponseTemplate {
+        let body: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
+        let message = body["message"].as_str().unwrap_or_default().to_owned();
+        self.arrived
+            .lock()
+            .unwrap()
+            .push((message.clone(), std::time::Instant::now()));
+        let delay = if message == self.slow {
+            SLOW
+        } else {
+            std::time::Duration::ZERO
+        };
+        ResponseTemplate::new(200)
+            .set_body_json(json!({
+                "id": "p1", "channel_id": "c1", "user_id": ME, "create_at": 100,
+                "update_at": 200, "edit_at": 200, "message": message
+            }))
+            .set_delay(delay)
+    }
+}
+
+const SLOW: std::time::Duration = std::time::Duration::from_millis(800);
+
+/// An edit and its Undo, sent one right after the other, reach the server
+/// in that order even when the edit's request is slow: the Undo waits for
+/// it, so the edit can't land last and put back what Undo took away.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_posts_edits_reach_the_server_in_the_order_they_were_made() {
+    let server = server().await;
+    let arrived = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    Mock::given(method("PUT"))
+        .and(path("/api/v4/posts/p1/patch"))
+        .respond_with(SlowEdit {
+            slow: "B",
+            arrived: arrived.clone(),
+        })
+        .expect(2)
+        .mount(&server)
+        .await;
+    let (sync, _changes) = connected(&server).await;
+    // A to B, then Undo puts A back at once.
+    for message in ["B", "A"] {
+        sync.send(Command::EditPost {
+            post_id: "p1".into(),
+            message: message.into(),
+            file_ids: None,
+        });
+    }
+    // Both answered: the slow edit, then the Undo after it.
+    for _ in 0..100 {
+        if arrived.lock().unwrap().len() == 2 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    tokio::time::sleep(SLOW).await;
+    let arrived = arrived.lock().unwrap().clone();
+    let order: Vec<&str> = arrived
+        .iter()
+        .map(|(message, _)| message.as_str())
+        .collect();
+    assert_eq!(order, ["B", "A"]);
+    // Undo left only once the slow edit was answered.
+    assert!(
+        arrived[1].1.duration_since(arrived[0].1) >= SLOW,
+        "Undo went {:?} after the edit, before its answer",
+        arrived[1].1.duration_since(arrived[0].1)
+    );
+}

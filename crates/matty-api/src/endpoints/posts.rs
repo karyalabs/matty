@@ -692,7 +692,18 @@ impl Client {
     /// `POST drafts`: creates or replaces the draft for its channel and root.
     /// Only when the server allows synced drafts.
     pub async fn save_draft(&self, draft: &Draft) -> Result<Draft, ApiError> {
-        self.post("drafts", draft).await
+        let body = serde_json::to_vec(draft).map_err(|e| ApiError::Decode(e.to_string()))?;
+        let response = self
+            .send_with(
+                Method::POST,
+                "drafts",
+                &[],
+                Some(body),
+                &self.connection_header(),
+            )
+            .await?;
+        let bytes = response.bytes().await.map_err(ApiError::from_transport)?;
+        serde_json::from_slice(&bytes).map_err(|e| ApiError::Decode(e.to_string()))
     }
 
     /// `GET users/{user_id}/teams/{team_id}/drafts`. The server answers
@@ -715,6 +726,8 @@ impl Client {
             path.push('/');
             path.push_str(root_id);
         }
-        self.delete::<Value>(&path).await.map(|_| ())
+        self.send_with(Method::DELETE, &path, &[], None, &self.connection_header())
+            .await
+            .map(|_| ())
     }
 }

@@ -105,6 +105,11 @@ impl LinkCheck {
         self.handle.open(window, cx);
     }
 
+    /// Whether the confirmation dialog is currently open.
+    pub fn is_open(&self) -> bool {
+        self.handle.is_open()
+    }
+
     /// The dialog, which calls `open` with the link on Open anyway.
     pub fn dialog<V: 'static>(
         &self,
@@ -115,6 +120,20 @@ impl LinkCheck {
         window: &mut Window,
         cx: &mut App,
     ) -> crate::ui::alert_dialog::AlertDialog {
+        if !self.handle.is_open() {
+            return check_dialog(
+                prefix,
+                &self.handle,
+                CheckTexts {
+                    title: SharedString::default(),
+                    description: SharedString::default(),
+                    back: SharedString::default(),
+                    send: SharedString::default(),
+                },
+                window,
+                cx,
+            );
+        }
         let (shown, real) = self
             .held
             .as_ref()

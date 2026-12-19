@@ -3,7 +3,7 @@
 //! props; this turns them into what the views show, and works out when a
 //! preset clears.
 
-use gpui_kit::{App, IntoElement, ParentElement as _, SharedString, Styled as _, div, img};
+use gpui_kit::{App, IntoElement, ParentElement as _, SharedString, Styled as _, div};
 use matty_api::models::CustomStatus;
 
 use crate::t;
@@ -85,7 +85,7 @@ impl StatusLine {
             ),
             _ => t!(
                 "until-day-short",
-                day = until.strftime("%b %-d").to_string(),
+                day = crate::clock::short_date(until.date()),
                 time = time
             ),
         })
@@ -225,7 +225,11 @@ pub fn emoji(name: &str, size: gpui_kit::Pixels, cx: &App) -> gpui_kit::AnyEleme
             .into_any_element();
     }
     match crate::emoji::custom_source(name, cx) {
-        Some(source) => img(source).flex_shrink_0().size(size).into_any_element(),
+        // gpuicn's image keys its element by the picture, so a GIF plays.
+        Some(source) => crate::ui::theme::primitives::image(source)
+            .flex_shrink_0()
+            .size(size)
+            .into_any_element(),
         None => div()
             .flex_shrink_0()
             .text_size(size * 0.75)

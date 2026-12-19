@@ -6,7 +6,7 @@
 use gpui_kit::{Context, SharedString, Window};
 
 use super::{ConnectionState, MainWindow};
-use crate::switcher::{Elsewhere, SwitcherEvent, TeamChannels};
+use crate::switcher::{Elsewhere, RECENT, SwitcherEvent, TeamChannels};
 use crate::ui::toast::Notice;
 
 /// How many closed conversations the switcher offers again.
@@ -29,6 +29,10 @@ impl MainWindow {
         for id in visited.iter().rev() {
             if !recent.contains(id) {
                 recent.push(id.clone());
+                // Ranking skips the selected channel, so keep one spare.
+                if recent.len() > RECENT {
+                    break;
+                }
             }
         }
         let (teams, servers) = match &self.live {
@@ -90,6 +94,9 @@ impl MainWindow {
     /// Direct messages closed this session that are still closed, the
     /// latest first (#1736).
     fn reopenable(&self, cx: &Context<Self>) -> Vec<(SharedString, SharedString)> {
+        if self.recently_closed.is_empty() {
+            return Vec::new();
+        }
         let model = self.sidebar.read(cx).model();
         let open: std::collections::HashSet<&SharedString> = model
             .categories

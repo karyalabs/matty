@@ -80,14 +80,16 @@ pub fn evict_to(
     }
 
     let mut used = bytes_before;
+    let mut to_remove = Vec::new();
     for (key, size) in media.least_recent(conn)? {
         if used <= cap_bytes {
             break;
         }
-        media.remove(conn, &key)?;
         used -= size;
-        evicted.media += 1;
+        to_remove.push(key);
     }
+    evicted.media = to_remove.len();
+    media.remove_batch(conn, &to_remove)?;
 
     if used > cap_bytes {
         evicted.posts = trim_history(conn, keep, || Ok(usage(conn, media)? <= cap_bytes))?;

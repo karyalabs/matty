@@ -44,6 +44,7 @@ Press [[Ctrl+/]] in Matty for the shortcut sheet, or open **Settings › Keyboar
 | [[Ctrl+Alt+W]] | Close a split view pane |
 | [[Ctrl+W]] | Close a window |
 | [[Ctrl+,]] | Settings |
+| [[Ctrl+Q]] | Quit Matty, also when it keeps running after its window closes |
 | [[F11]] (Mac: [[Ctrl+Cmd+F]]) | Full screen |
 | [[Ctrl+=]] / [[Ctrl+-]] / [[Ctrl+0]] | Zoom in / out / reset |
 | [[Ctrl+Shift+Y]] | Light or dark |

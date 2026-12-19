@@ -321,7 +321,7 @@ def xdo_journey(args, display, pid, perf_log):
         settle(perf_log, 8, quiet=1)  # the first sync fills the sidebar
         # Nothing has focus after the sign-in card goes, so keys reach no
         # binding until a click in the window; then open a first channel.
-        xdo.click(WINDOW[0] // 6, 16)
+        xdo.click(120, 16)
         xdo.key("ctrl+k")
         settle(perf_log, 0.3)
         xdo.type(args.start_channel, 40)
@@ -357,23 +357,24 @@ def xdo_journey(args, display, pid, perf_log):
     notes = {"split": split_journey(args, xdo, perf_log)}
     for _ in range(2):
         glyphs = count(perf_log, "key_to_glyph")
-        xdo.click(WINDOW[0] * 3 // 5, WINDOW[1] - 72)  # the composer
+        xdo.key("ctrl+shift+l")
         settle(perf_log, 0.3)
         xdo.type(SENTENCE, 120)
         settle(perf_log, 0.3)
         if count(perf_log, "key_to_glyph") > glyphs:
             break
-        log("the composer took no text; trying once more")
+    else:
+        raise SystemExit("perf-run: no key-to-glyph samples after two typing attempts")
     xdo.shot("2-typed")
     xdo.key("ctrl+a")
     xdo.key("BackSpace")
     # The composer keeps focus: its caret blinks.
     notes["focused"] = idle_window(args, pid, args.idle_focused)
 
-    xdo.key("alt+Down")
-    settle(perf_log, 0.3)
+    # Stay in the long channel for both idle samples.
     # An empty spot in the title bar takes focus out of the composer.
-    xdo.click(WINDOW[0] // 6, 16)
+    xdo.click(120, 16)
+    xdo.shot("3-idle")
     notes.update(idle_window(args, pid, args.idle))
     return notes
 
@@ -383,8 +384,8 @@ def split_journey(args, xdo, perf_log):
     in turn. Returns the window the scrolling took, for the report."""
     # Cmd/Ctrl+\ opens the channel before this one beside it and focuses
     # it; the switcher then opens the long channel in that pane.
-    # The shortcut needs focus in the window: the composer has it.
-    xdo.click(WINDOW[0] * 3 // 5, WINDOW[1] - 72)
+    # Focus the composer without guessing the height of its toolbar.
+    xdo.key("ctrl+shift+l")
     settle(perf_log, 0.3)
     xdo.key("ctrl+backslash")
     settle(perf_log, 0.5)
@@ -412,8 +413,7 @@ def split_journey(args, xdo, perf_log):
         settle(perf_log, 0.3)
     end = time.time()
     xdo.shot("1c-split-scrolled")
-    # Closes the second pane (it has focus), as the user would.
-    xdo.click(*right)
+    # Scrolling preserves focus. Clicking here could open a thread instead.
     settle(perf_log, 0.3)
     xdo.key("ctrl+alt+w")
     settle(perf_log, 0.5)

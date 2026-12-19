@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Exercise the imported identity before compiling either architecture.
+# Only this known trust-chain failure on a shared Mac earns one hosted try.
+set -euo pipefail
+probe="$(mktemp -d "$RUNNER_TEMP/matty-sign.XXXXXXXX")"
+trap 'rm -rf "$probe"' EXIT
+echo 'int main(void) { return 0; }' | xcrun clang -x c - -o "$probe/probe"
+if codesign --force --sign "$MATTY_SIGN_IDENTITY" --options runtime --timestamp \
+	"$probe/probe" 2>"$probe/log"; then
+	codesign --verify --strict "$probe/probe"
+else
+	cat "$probe/log" >&2
+	if [[ "$MAC_RUNNER_KIND" == self-hosted ]] &&
+		grep -Fq 'Warning: unable to build chain to self-signed root for signer' "$probe/log" &&
+		grep -Fxq "$probe/probe: errSecInternalComponent" "$probe/log"; then
+		echo "::warning::The shared Mac cannot build the signing chain. Retrying macOS once on GitHub."
+		echo "retry=true" >>"$GITHUB_OUTPUT"
+	else
+		exit 1
+	fi
+fi

@@ -1,5 +1,11 @@
 # Engineering process: the Karya Labs framework
 
+> **Superseded on 2026-12-19.** The tiers, labels, merge queue and `ci`
+> check below were replaced by one required `check`, `after-merge.yml` and
+> `nightly.yml`, with no merge queue. [CI.md](CI.md) describes CI as it is.
+> This page stays as the record of how and why the earlier process was
+> designed.
+
 Status: **process of record, decided by Arya on 2026-11-06** (all
 recommendations in section 6 accepted). It covers every Karya Labs
 repository as one project: `karyalabs/matty`, `karyalabs/gpuicn`,
@@ -308,26 +314,17 @@ Arya decided all of these on 2026-11-06: "go with the recommendations".
 ### 7.1 The dependency chain
 
 ```
-karyalabs/zed (GPUI fork) ──▶ gpuicn, matty, gpui-av (through [patch.crates-io])
+zed-industries/gpui ──▶ Matty’s local patch series ──▶ matty
 gpui-icons ──▶ gpuicn ──▶ matty ──▶ homebrew-matty
                   │
                   └──▶ ui.imajha.com (gpuicn's site)
 karyalabs/.github: shared actions used by all of them
 ```
 
-GPUI itself comes from Karya Labs' fork `karyalabs/zed` by default: it
-publishes gpui-pre-compatible crates (same names and versions, additive
-patches) on `crates/gpui-pre-<version>`, and each workspace swaps them in with
-`[patch.crates-io]`. A gpui-pre pin bump therefore also means rebasing the
-fork's patches onto the new snapshot's `zed-rev` (branch
-`gpui-pre/<version>`) and regenerating the crates with
-`karya/publish.sh <version>` on karyalabs/zed, before the consumers move their
-patch branch. Matty's steps are in `docs/PINS.md`; the plan of record is the
-fork's `karya/README.md` and gpui-av `docs/spec.md` section 4.3.
-
-Today each link is crossed by hand: a gpuicn release needs a hand-made
-Matty pin bump PR, and nothing tells gpuicn that a change will break Matty
-until Matty bumps the pin.
+gpuicn uses upstream GPUI. Matty prepares its own pinned sources as
+described in [PINS.md](PINS.md). The gpuicn consumer check builds Matty
+before publication. See the [release train](release-pipeline.md) for
+the approved publication, pin and release sequence.
 
 ### 7.2 Shared building blocks in `karyalabs/.github`
 
