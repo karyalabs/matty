@@ -27,6 +27,11 @@ env:
 jobs:
   check:
     uses: ./.github/workflows/check.yml
+    # A called workflow gets no more than this; its release-train job
+    # reads pull requests.
+    permissions:
+      contents: read
+      pull-requests: read
 
   # The browser build (docs/web.md): it compiles, links and fits
   # Cloudflare's 25 MiB file limit.
