@@ -96,7 +96,10 @@ impl Report {
             pairs.append_pair("title", "Matty quit unexpectedly"); // i18n-ignore: the report is in English for maintainers
             pairs.append_pair(
                 "what-happened",
-                &format!("Matty quit unexpectedly.\n\n```\n{crash}\n```\n\nWhat I was doing:\n"),
+                &format!(
+                    "Matty quit unexpectedly.\n\n{fence}\n{crash}\n{fence}\n\nWhat I was doing:\n",
+                    fence = matty_markdown::code_fence(crash)
+                ),
             ); // i18n-ignore: the report is in English for maintainers
         }
         pairs.finish();

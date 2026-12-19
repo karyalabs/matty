@@ -212,11 +212,12 @@ pub fn message_body(
     on_link_menu: Option<LinkMenu>,
     own: &OwnMentions,
     edited: Option<EditedMark>,
+    channels: &ChannelMentions,
     image_width: f32,
     cx: &App,
 ) -> ShowMore {
     let id = id.into();
-    let (source, emoji_only) = cached_source(body, cx);
+    let (source, emoji_only) = cached_source(body, channels, cx);
     let source = if own.marks.is_empty() {
         source
     } else {
@@ -244,7 +245,8 @@ pub fn message_body(
     if emoji_only {
         view = view.text_size(UiTheme::read(cx).text(30.));
     }
-    ShowMore::new((id, "more"), view)
+    // As in Mattermost: a button on a rule, the whole row easy to hit.
+    ShowMore::new((id, "more"), view).divider_button()
 }
 
 /// `image_sizes` with the sizes `body` gives its images with Mattermost's
@@ -351,8 +353,9 @@ struct SourceCache {
     emoticons: bool,
     /// The issue-key rules the sources were made with (#1507).
     rules: Vec<crate::settings::LinkRule>,
-    // The source and whether to lay it out at the large emoji size.
-    sources: std::collections::HashMap<SharedString, (SharedString, bool)>,
+    // The source and whether to lay it out at the large emoji size, by
+    // body and the channels the server found mentioned in it.
+    sources: std::collections::HashMap<(SharedString, ChannelMentions), (SharedString, bool)>,
 }
 
 thread_local! {
@@ -542,7 +545,11 @@ fn marked_source(source: SharedString, marks: &Arc<[String]>) -> SharedString {
 /// emoji list (#788): a hash lookup a frame instead of the fence, emoji
 /// and line-break passes. The same `SharedString` comes back each frame,
 /// so the text view recognizes a long one by pointer.
-fn cached_source(body: &SharedString, cx: &App) -> (SharedString, bool) {
+fn cached_source(
+    body: &SharedString,
+    mentioned: &ChannelMentions,
+    cx: &App,
+) -> (SharedString, bool) {
     let custom = cx.try_global::<crate::emoji::CustomEmoji>();
     let emoji = custom.map_or((0, 0), crate::emoji::CustomEmoji::identity);
     let channel_names = cx.try_global::<ChannelNames>();
@@ -571,16 +578,14 @@ fn cached_source(body: &SharedString, cx: &App) -> (SharedString, bool) {
             cache.rules = rules.to_vec();
             cache.sources.clear();
         }
-        if let Some(source) = cache.sources.get(body) {
+        let key = (body.clone(), mentioned.clone());
+        if let Some(source) = cache.sources.get(&key) {
             return source.clone();
         }
         let is_custom = |name: &str| custom.is_some_and(|known| known.contains(name));
         let source: SharedString = if formatting {
             let source = body_source_with(body, emoticons, &is_custom, rules);
-            match channel_names {
-                Some(names) => names.label(&source),
-                None => source,
-            }
+            resolve_channels(&source, channel_names, mentioned)
         } else {
             plain_source(body)
         }
@@ -595,9 +600,7 @@ fn cached_source(body: &SharedString, cx: &App) -> (SharedString, bool) {
         let emoji_only = only_emoji(text, &|name| {
             crate::emoji::lookup(name).is_some() || is_custom(name)
         });
-        cache
-            .sources
-            .insert(body.clone(), (source.clone(), emoji_only));
+        cache.sources.insert(key, (source.clone(), emoji_only));
         (source, emoji_only)
     })
 }
@@ -626,15 +629,70 @@ impl ChannelNames {
     pub fn identity(&self) -> (usize, u64) {
         (std::rc::Rc::as_ptr(&self.0) as usize, self.1.get())
     }
+}
 
-    /// `source` with its channel mentions labeled by display name.
-    pub(crate) fn label(&self, source: &str) -> String {
-        let names = self.0.borrow();
-        if names.is_empty() {
-            return source.to_owned();
-        }
-        matty_markdown::label_channel_links(source, &|name| names.get(name).cloned())
+/// The channels the server found mentioned in a post, by URL name, with
+/// their display names (`props.channel_mentions`): a public channel the
+/// user is not in, or one archived or renamed since, still links where the
+/// post mentions it, as in Mattermost.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct ChannelMentions(Arc<[(String, String)]>);
+
+impl ChannelMentions {
+    pub fn of(post: &matty_api::models::Post) -> Self {
+        let Some(serde_json::Value::Object(mentions)) = post.props.get("channel_mentions") else {
+            return Self::default();
+        };
+        let mut known: Vec<(String, String)> = mentions
+            .iter()
+            .map(|(name, value)| {
+                let shown = match value {
+                    serde_json::Value::String(shown) => Some(shown.as_str()),
+                    value => value.get("display_name").and_then(|shown| shown.as_str()),
+                };
+                (name.to_ascii_lowercase(), shown.unwrap_or(name).to_owned())
+            })
+            .collect();
+        known.sort();
+        Self(known.into())
     }
+
+    #[cfg(test)]
+    pub fn named(known: &[(&str, &str)]) -> Self {
+        Self(
+            known
+                .iter()
+                .map(|(name, shown)| ((*name).to_owned(), (*shown).to_owned()))
+                .collect(),
+        )
+    }
+
+    fn get(&self, name: &str) -> Option<String> {
+        self.0
+            .iter()
+            .find(|(known, _)| known == name)
+            .map(|(_, shown)| shown.clone())
+    }
+}
+
+/// `source` with its `~name` links resolved as Mattermost resolves them:
+/// a channel the user is in, or one the post was found to mention,
+/// links under its display name; any other `~word` stays text.
+pub(crate) fn resolve_channels(
+    source: &str,
+    names: Option<&ChannelNames>,
+    mentioned: &ChannelMentions,
+) -> String {
+    if !source.contains("](matty://channel/") {
+        return source.to_owned();
+    }
+    let names = names.map(|names| names.0.borrow());
+    matty_markdown::resolve_channel_links(source, &|name| {
+        names
+            .as_ref()
+            .and_then(|names| names.get(name).cloned())
+            .or_else(|| mentioned.get(name))
+    })
 }
 
 /// Opens a menu for a link right-clicked in a message, at the pointer.
@@ -657,10 +715,11 @@ pub fn markdown_body(
     let emoticons = crate::settings::SettingsStore::try_global(cx)
         .is_none_or(|store| store.read(cx).get().emoticons);
     let source = body_source_with(body, emoticons, &is_custom, &link_rules(cx));
-    let source = match cx.try_global::<ChannelNames>() {
-        Some(names) => names.label(&source),
-        None => source,
-    }
+    let source = resolve_channels(
+        &source,
+        cx.try_global::<ChannelNames>(),
+        &ChannelMentions::default(),
+    )
     .into();
     markdown_from_source(
         id,
@@ -1303,10 +1362,14 @@ mod tests {
         cx.update(|cx| cx.set_global(emoji.clone()));
         // Long enough to live on the heap rather than inline.
         let body: SharedString = format!("hi :partyparrot: {}", "and more ".repeat(8)).into();
-        let (first, second) =
-            cx.update(|cx| (cached_source(&body, cx).0, cached_source(&body, cx).0));
+        let (first, second) = cx.update(|cx| {
+            (
+                cached_source(&body, &ChannelMentions::default(), cx).0,
+                cached_source(&body, &ChannelMentions::default(), cx).0,
+            )
+        });
         let single: SharedString = ":partyparrot:".into();
-        assert!(!cx.update(|cx| cached_source(&single, cx).1));
+        assert!(!cx.update(|cx| cached_source(&single, &ChannelMentions::default(), cx).1));
         assert!(first.starts_with("hi :partyparrot: and more"));
         assert_eq!(
             first.as_ptr(),
@@ -1317,9 +1380,102 @@ mod tests {
             name: "partyparrot".into(),
             ..Default::default()
         }]);
-        let third = cx.update(|cx| cached_source(&body, cx).0);
-        assert!(cx.update(|cx| cached_source(&single, cx).1));
+        let third = cx.update(|cx| cached_source(&body, &ChannelMentions::default(), cx).0);
+        assert!(cx.update(|cx| cached_source(&single, &ChannelMentions::default(), cx).1));
         assert!(third.starts_with("hi ![:partyparrot:](emoji:partyparrot) and more"));
+    }
+
+    /// As in Mattermost, `~name` links only to a channel the client knows:
+    /// one in the sidebars, or one the server found the post mentions (a
+    /// public channel the user is not in, one renamed or archived since).
+    /// Anything else, "it took ~12 years", stays the text it was written as.
+    #[gpui_kit::test]
+    fn only_known_channels_link(cx: &mut gpui_kit::TestAppContext) {
+        let names = ChannelNames::default();
+        names.set(
+            [
+                ("town-square".to_owned(), "Town Square".to_owned()),
+                ("off_topic".to_owned(), "Off-Topic".to_owned()),
+            ]
+            .into(),
+        );
+        cx.update(|cx| cx.set_global(names.clone()));
+        let mentioned = ChannelMentions::named(&[("design-review", "Design Review")]);
+        let source =
+            |body: &str, mentioned: &ChannelMentions, cx: &mut gpui_kit::TestAppContext| {
+                let body: SharedString = body.to_owned().into();
+                cx.update(|cx| cached_source(&body, mentioned, cx).0.to_string())
+            };
+        let none = ChannelMentions::default();
+        assert_eq!(
+            source("it took ~12 years", &none, cx),
+            "it took \\~12 years"
+        );
+        assert_eq!(
+            source("see ~town-square. and ~off_topic!", &none, cx),
+            "see [~Town Square](matty://channel/town-square). \
+             and [~Off-Topic](matty://channel/off_topic)!"
+        );
+        assert_eq!(
+            source("in ~design-review, not ~design", &mentioned, cx),
+            "in [~Design Review](matty://channel/design-review), not \\~design"
+        );
+        assert_eq!(
+            source("in ~design-review", &none, cx),
+            "in \\~design-review",
+            "the same text in a post that does not mention it"
+        );
+        assert_eq!(source("~~struck~~ and ~", &none, cx), "~~struck~~ and ~");
+        // A channel the user joins links from then on.
+        names.set([("design".to_owned(), "Design".to_owned())].into());
+        assert_eq!(
+            source("in ~design-review, not ~design", &mentioned, cx),
+            "in [~Design Review](matty://channel/design-review), not \
+             [~Design](matty://channel/design)"
+        );
+    }
+
+    /// The composer's preview links a channel mention as the message will.
+    #[gpui_kit::test]
+    fn the_preview_links_only_known_channels(cx: &mut gpui_kit::TestAppContext) {
+        let names = ChannelNames::default();
+        names.set([("town-square".to_owned(), "Town Square".to_owned())].into());
+        cx.update(|cx| cx.set_global(names));
+        let source = cx.update(|cx| {
+            resolve_channels(
+                &body_source("~12 and ~town-square", true, &|_| false),
+                cx.try_global::<ChannelNames>(),
+                &ChannelMentions::default(),
+            )
+        });
+        assert_eq!(
+            source,
+            "\\~12 and [~Town Square](matty://channel/town-square)"
+        );
+    }
+
+    /// The server's `channel_mentions`, by name, with their display names.
+    #[test]
+    fn a_posts_channel_mentions_come_from_the_server() {
+        let post = |props: serde_json::Value| matty_api::models::Post {
+            props: serde_json::from_value(props).expect("props are an object"),
+            ..Default::default()
+        };
+        assert_eq!(
+            ChannelMentions::of(&post(serde_json::json!({
+                "channel_mentions": {
+                    "release-notes": {"display_name": "Release Notes", "team_name": "core"},
+                    "Old-Name": "Old Name",
+                }
+            }))),
+            ChannelMentions::named(
+                &[("old-name", "Old Name"), ("release-notes", "Release Notes"),]
+            )
+        );
+        assert_eq!(
+            ChannelMentions::of(&post(serde_json::json!({"from_webhook": "true"}))),
+            ChannelMentions::default()
+        );
     }
 
     /// A message body drawing one Markdown image, for the tests below.
@@ -1340,6 +1496,7 @@ mod tests {
                 None,
                 &OwnMentions::default(),
                 None,
+                &ChannelMentions::default(),
                 INLINE_IMAGE_MAX_WIDTH,
                 cx,
             ))
@@ -1364,6 +1521,7 @@ mod tests {
                 None,
                 &OwnMentions::default(),
                 None,
+                &ChannelMentions::default(),
                 INLINE_IMAGE_MAX_WIDTH,
                 cx,
             ))

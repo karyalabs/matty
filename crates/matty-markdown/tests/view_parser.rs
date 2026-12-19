@@ -138,3 +138,37 @@ fn no_backslash_shows_that_was_not_typed() {
         }
     }
 }
+
+/// A message's source through Matty's passes, as `matty-app`'s
+/// `body_source` runs them, then read by the view's parser.
+fn read_message(text: &str) -> String {
+    let text = matty_markdown::close_fences_with_trailing_text(text);
+    let (text, _) = matty_markdown::image_dimensions(&text);
+    let text = matty_markdown::emoticons_as_emoji_codes(&text);
+    let text = matty_markdown::mattermost_strong(&text);
+    let text = matty_markdown::link_entities_in_source(&text, &|name| name == "tada");
+    read(&text)
+}
+
+/// A fence of four backticks or tildes, as people write to show code that
+/// has fences, holds ``` lines as code, and nothing inside it is rewritten:
+/// mentions, emoji, links and sized images stay as typed.
+#[test]
+fn a_long_fence_holds_shorter_ones_as_code() {
+    let inner =
+        "```rust\nlet x = 1;\n```\n@ana :tada: ~town-square #release ![a](a.png =10x10) **b**";
+    for (text, shown) in [
+        (
+            format!("Write it like this:\n````\n{inner}\n````\nthen send"),
+            format!("p(Write it like this:) code({inner}) p(then send)"),
+        ),
+        (
+            format!("~~~~\n{inner}\n~~~\n~~~~"),
+            format!("code({inner}\n~~~)"),
+        ),
+        // ``` cannot close ````: CommonMark runs the block to the end.
+        ("````\na\n```\nb".to_owned(), "code(a\n```\nb)".to_owned()),
+    ] {
+        assert_eq!(read_message(&text), shown, "{text:?}");
+    }
+}

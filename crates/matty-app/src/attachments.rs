@@ -1568,6 +1568,47 @@ mod tests {
         assert!(matches!(file(None, 0, 0).shown_as(), Shown::Loading));
     }
 
+    struct Cards(Vec<PostFile>);
+
+    impl gpui_kit::Render for Cards {
+        fn render(
+            &mut self,
+            _: &mut Window,
+            cx: &mut gpui_kit::Context<Self>,
+        ) -> impl gpui_kit::IntoElement {
+            div()
+                .debug_selector(|| "files".into())
+                .w(gpui_kit::px(900.))
+                .child(post_files("cards", &self.0, |_, _, _| {}, |_, _, _| {}, cx))
+        }
+    }
+
+    /// A file card under a message names a file in full on hover when its
+    /// name is cut off, as gpuicn's card does.
+    #[gpui_kit::test]
+    fn a_cut_off_file_name_shows_in_full_on_hover(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(crate::test_support::init);
+        let file = PostFile {
+            name: "Quarterly planning notes for the design review, final draft (2).pdf".into(),
+            ..notes()
+        };
+        let window = cx.add_window(|_, _| Cards(vec![file]));
+        let mut cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+        for _ in 0..2 {
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+        }
+        // The one card sits at the row's start: 240 × 56.
+        let files = cx.debug_bounds("files").expect("the files are drawn");
+        let card = files.origin + gpui_kit::point(gpui_kit::px(120.), gpui_kit::px(28.));
+        cx.simulate_mouse_move(card, None, Default::default());
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(550));
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(cx.debug_bounds("tooltip-label").is_some());
+    }
+
     #[test]
     fn only_a_mostly_sideways_scroll_stays_in_the_strip() {
         use gpui_kit::{point, px};
