@@ -38,6 +38,8 @@ pub type OwnAttributes = (
 );
 
 /// A running sync engine and what the window last heard from it.
+type TeamChannelIndex = (Arc<[SidebarSection]>, HashMap<String, (usize, usize)>);
+
 pub struct Live {
     sync: SyncHandle,
     /// The team the sidebar shows: the first in the user's order until
@@ -47,6 +49,8 @@ pub struct Live {
     /// The server's address, for message links.
     server: String,
     sections: HashMap<String, Arc<[SidebarSection]>>,
+    /// Per-team O(1) index rebuilt lazily when `sections`'s `Arc` changes.
+    channel_index: std::cell::RefCell<HashMap<String, TeamChannelIndex>>,
     /// Each team's channel rows for the quick switcher, with the sections
     /// they came from: rebuilt only when that team's sidebar changes
     /// (#793).
@@ -1199,6 +1203,7 @@ impl Live {
                 teams: Vec::new(),
                 server: account.server.clone(),
                 sections: HashMap::new(),
+                channel_index: Default::default(),
                 switcher_rows: Default::default(),
                 presence: HashMap::new(),
                 last_active: HashMap::new(),
@@ -3572,33 +3577,25 @@ impl Live {
             channel_handles: Default::default(),
         };
         self.fill_listed(&mut model.results);
-        model.muted = model
-            .results
-            .iter()
-            .map(|item| item.channel_id.clone())
-            .filter(|channel_id| {
-                self.row_on_any_team(channel_id)
-                    .0
-                    .is_some_and(|row| row.muted)
-            })
-            .collect();
-        model.channel_names = model
-            .results
-            .iter()
-            .filter_map(|item| {
-                let name = self.channel_name(&item.channel_id)?;
-                Some((item.channel_id.clone(), name))
-            })
-            .collect();
-        model.channel_handles = model
-            .results
-            .iter()
-            .filter_map(|item| {
-                let channel = self.sidebar_channel_anywhere(&item.channel_id)?;
-                matches!(channel.kind.as_str(), "O" | "P")
-                    .then(|| (item.channel_id.clone(), channel.name.clone().into()))
-            })
-            .collect();
+        let mut seen = std::collections::HashSet::new();
+        for item in &model.results {
+            if !seen.insert(item.channel_id.as_ref()) {
+                continue;
+            }
+            if let Some((_, _, channel)) = self.channel_loc_anywhere(&item.channel_id) {
+                if channel.muted {
+                    model.muted.insert(item.channel_id.clone());
+                }
+                model
+                    .channel_names
+                    .insert(item.channel_id.clone(), self.sidebar_name(channel).into());
+                if matches!(channel.kind.as_str(), "O" | "P") {
+                    model
+                        .channel_handles
+                        .insert(item.channel_id.clone(), channel.name.clone().into());
+                }
+            }
+        }
         Some(model)
     }
 
@@ -3608,13 +3605,66 @@ impl Live {
             .map(|channel| self.sidebar_name(channel).into())
     }
 
+    fn channel_coords_in_team(
+        &self,
+        team_id: &str,
+        sections: &Arc<[SidebarSection]>,
+        channel_id: &str,
+    ) -> Option<(usize, usize)> {
+        let mut cache = self.channel_index.borrow_mut();
+        let entry = match cache.get_mut(team_id) {
+            Some(entry) if Arc::ptr_eq(&entry.0, sections) => entry,
+            _ => {
+                let mut index = HashMap::new();
+                for (sec_ix, section) in sections.iter().enumerate() {
+                    for (ch_ix, channel) in section.channels.iter().enumerate() {
+                        index.entry(channel.id.clone()).or_insert((sec_ix, ch_ix));
+                    }
+                }
+                cache.insert(team_id.to_owned(), (Arc::clone(sections), index));
+                cache.get_mut(team_id)?
+            }
+        };
+        entry.1.get(channel_id).copied()
+    }
+
+    fn channel_loc_in_team(
+        &self,
+        team_id: &str,
+        channel_id: &str,
+    ) -> Option<(&SidebarSection, &SidebarChannel)> {
+        let sections = self.sections.get(team_id)?;
+        let (sec_ix, ch_ix) = self.channel_coords_in_team(team_id, sections, channel_id)?;
+        let section = sections.get(sec_ix)?;
+        let channel = section.channels.get(ch_ix)?;
+        Some((section, channel))
+    }
+
+    fn channel_loc_anywhere(
+        &self,
+        channel_id: &str,
+    ) -> Option<(&String, &SidebarSection, &SidebarChannel)> {
+        if let Some(team_id) = &self.team
+            && let Some((section, channel)) = self.channel_loc_in_team(team_id, channel_id)
+        {
+            return Some((team_id, section, channel));
+        }
+        for (team_id, sections) in &self.sections {
+            if let Some((sec_ix, ch_ix)) =
+                self.channel_coords_in_team(team_id, sections, channel_id)
+                && let Some(section) = sections.get(sec_ix)
+                && let Some(channel) = section.channels.get(ch_ix)
+            {
+                return Some((team_id, section, channel));
+            }
+        }
+        None
+    }
+
     /// A channel as any team's sidebar holds it.
     fn sidebar_channel_anywhere(&self, channel_id: &str) -> Option<&SidebarChannel> {
-        self.sections
-            .values()
-            .flat_map(|sections| sections.iter())
-            .flat_map(|section| section.channels.iter())
-            .find(|channel| channel.id == channel_id)
+        self.channel_loc_anywhere(channel_id)
+            .map(|(_, _, channel)| channel)
     }
 
     /// Why `channel_id` takes no new posts, as the note that stands in for
@@ -4011,11 +4061,9 @@ impl Live {
     /// A direct message hidden by the sidebar's limit on conversations
     /// counts: opening it shows it (matty#955).
     pub fn row(&self, channel_id: &str) -> Option<ChannelRow> {
-        let sections = self.sections.get(self.team.as_ref()?)?;
-        self.categories_showing(sections, Some(channel_id))
-            .into_iter()
-            .flat_map(|category| category.rows)
-            .find(|row| row.id.as_ref() == channel_id)
+        let team_id = self.team.as_ref()?;
+        let (section, channel) = self.channel_loc_in_team(team_id, channel_id)?;
+        Some(self.channel_row_in(section, channel))
     }
 
     /// Whether each channel in the teams' sidebars has unread messages or
@@ -4033,14 +4081,9 @@ impl Live {
     /// with whether the teams' sidebars have arrived, so a missing row
     /// can be told from one not loaded yet.
     pub fn row_on_any_team(&self, channel_id: &str) -> (Option<ChannelRow>, bool) {
-        let row = self.row(channel_id).or_else(|| {
-            self.sections.values().find_map(|sections| {
-                self.categories_showing(sections, Some(channel_id))
-                    .into_iter()
-                    .flat_map(|category| category.rows)
-                    .find(|row| row.id.as_ref() == channel_id)
-            })
-        });
+        let row = self
+            .channel_loc_anywhere(channel_id)
+            .map(|(_, section, channel)| self.channel_row_in(section, channel));
         (row, !self.sections.is_empty())
     }
 
@@ -5824,13 +5867,7 @@ impl Live {
     }
 
     pub fn channel_link(&self, channel_id: &str) -> Option<String> {
-        let (team_id, channel) = self.sections.iter().find_map(|(team_id, sections)| {
-            sections
-                .iter()
-                .flat_map(|section| section.channels.iter())
-                .find(|channel| channel.id == channel_id)
-                .map(|channel| (team_id, channel))
-        })?;
+        let (team_id, _, channel) = self.channel_loc_anywhere(channel_id)?;
         let team_id = if matches!(channel.kind.as_str(), "D" | "G") {
             self.team.as_ref().unwrap_or(team_id)
         } else {
@@ -5873,6 +5910,80 @@ impl Live {
         categories
     }
 
+    fn channel_row(&self, channel: &SidebarChannel) -> ChannelRow {
+        let kind = match channel.kind.as_str() {
+            "P" => ChannelKind::Private,
+            "D" => ChannelKind::Direct {
+                presence: channel
+                    .dm_user_id
+                    .as_ref()
+                    .and_then(|id| self.presence.get(id).copied())
+                    .unwrap_or(Presence::Offline),
+            },
+            // Mattermost names a group by its people, comma-separated.
+            "G" => ChannelKind::Group {
+                members: channel.display_name.split(", ").count(),
+            },
+            _ => ChannelKind::Public,
+        };
+        let mut row = ChannelRow::new(channel.id.clone(), self.sidebar_name(channel), kind);
+        if channel.kind == "D"
+            && let Some(user_id) = &channel.dm_user_id
+        {
+            row = row.person(user_id.clone());
+            // The freshest copy of the person: a status
+            // change arrives as a user update.
+            let person = self.users.get(user_id).or(channel.dm_user.as_ref());
+            if let Some(status) = person.and_then(crate::custom_status::StatusLine::of) {
+                row = row.status(status);
+            }
+            row.tag =
+                person.and_then(|person| crate::profile::AuthorTag::shown(person, self.guest_tags));
+            row.deactivated = person.is_some_and(|person| person.delete_at != 0);
+            row.position = person
+                .map(|person| person.position.trim())
+                .filter(|position| !position.is_empty())
+                .map(|position| position.to_owned().into());
+        }
+        if let Some(person) = &channel.dm_user {
+            row = row.handle(person.username.clone());
+        } else if matches!(row.kind, ChannelKind::Public | ChannelKind::Private) {
+            // `~` mentions and links use the URL name.
+            row = row.handle(channel.name.clone());
+        }
+        row.shared = channel.shared;
+        row.active_at = channel.active_at;
+        row.purpose = Some(channel.purpose.trim())
+            .filter(|purpose| !purpose.is_empty())
+            .map(|purpose| purpose.to_owned().into());
+        if channel.unreads.messages > 0 {
+            row = row.unread();
+        }
+        row.unread_count = usize::try_from(channel.unreads.messages).unwrap_or(0);
+        let mentions = usize::try_from(channel.unreads.mentions).unwrap_or(0);
+        row = row.mentions(mentions);
+        row.wide_mentions = usize::try_from(channel.unreads.wide_mentions).unwrap_or(0);
+        row.urgent = mentions > 0 && channel.unreads.urgent_mentions > 0;
+        if channel.muted {
+            row = row.muted();
+        }
+        row
+    }
+
+    fn channel_row_in(&self, section: &SidebarSection, channel: &SidebarChannel) -> ChannelRow {
+        let mut row = self.channel_row(channel);
+        if self.unread_section
+            && crate::sidebar::CategoryKind::from_server(&section.kind)
+                == crate::sidebar::CategoryKind::Favorites
+            && (row.unread
+                || row.mentions > 0
+                || self.kept_unread.as_deref() == Some(row.id.as_ref()))
+        {
+            row.favorite = true;
+        }
+        row
+    }
+
     fn server_categories(&self, sections: &[SidebarSection], open: Option<&str>) -> Vec<Category> {
         sections
             .iter()
@@ -5893,70 +6004,7 @@ impl Live {
                     .into_iter()
                     .zip(shown)
                     .filter_map(|(channel, shown)| shown.then_some(channel))
-                    .map(|channel| {
-                        let kind = match channel.kind.as_str() {
-                            "P" => ChannelKind::Private,
-                            "D" => ChannelKind::Direct {
-                                presence: channel
-                                    .dm_user_id
-                                    .as_ref()
-                                    .and_then(|id| self.presence.get(id).copied())
-                                    .unwrap_or(Presence::Offline),
-                            },
-                            // Mattermost names a group by its people, comma-separated.
-                            "G" => ChannelKind::Group {
-                                members: channel.display_name.split(", ").count(),
-                            },
-                            _ => ChannelKind::Public,
-                        };
-                        let mut row =
-                            ChannelRow::new(channel.id.clone(), self.sidebar_name(channel), kind);
-                        if channel.kind == "D"
-                            && let Some(user_id) = &channel.dm_user_id
-                        {
-                            row = row.person(user_id.clone());
-                            // The freshest copy of the person: a status
-                            // change arrives as a user update.
-                            let person = self.users.get(user_id).or(channel.dm_user.as_ref());
-                            if let Some(status) =
-                                person.and_then(crate::custom_status::StatusLine::of)
-                            {
-                                row = row.status(status);
-                            }
-                            row.tag = person.and_then(|person| {
-                                crate::profile::AuthorTag::shown(person, self.guest_tags)
-                            });
-                            row.deactivated = person.is_some_and(|person| person.delete_at != 0);
-                            row.position = person
-                                .map(|person| person.position.trim())
-                                .filter(|position| !position.is_empty())
-                                .map(|position| position.to_owned().into());
-                        }
-                        if let Some(person) = &channel.dm_user {
-                            row = row.handle(person.username.clone());
-                        } else if matches!(row.kind, ChannelKind::Public | ChannelKind::Private) {
-                            // `~` mentions and links use the URL name.
-                            row = row.handle(channel.name.clone());
-                        }
-                        row.shared = channel.shared;
-                        row.active_at = channel.active_at;
-                        row.purpose = Some(channel.purpose.trim())
-                            .filter(|purpose| !purpose.is_empty())
-                            .map(|purpose| purpose.to_owned().into());
-                        if channel.unreads.messages > 0 {
-                            row = row.unread();
-                        }
-                        row.unread_count = usize::try_from(channel.unreads.messages).unwrap_or(0);
-                        let mentions = usize::try_from(channel.unreads.mentions).unwrap_or(0);
-                        row = row.mentions(mentions);
-                        row.wide_mentions =
-                            usize::try_from(channel.unreads.wide_mentions).unwrap_or(0);
-                        row.urgent = mentions > 0 && channel.unreads.urgent_mentions > 0;
-                        if channel.muted {
-                            row = row.muted();
-                        }
-                        row
-                    })
+                    .map(|channel| self.channel_row(channel))
                     .collect();
                 let mut category =
                     Category::new(section.id.clone(), section.display_name.clone(), rows);

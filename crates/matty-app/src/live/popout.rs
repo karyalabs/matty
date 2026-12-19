@@ -87,6 +87,7 @@ impl Live {
             teams: self.teams.clone(),
             server: self.server.clone(),
             sections: self.sections.clone(),
+            channel_index: Default::default(),
             switcher_rows: Default::default(),
             early: None,
             presence: self.presence.clone(),

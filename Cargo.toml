@@ -143,12 +143,20 @@ strip = "debuginfo"
 gpui = { opt-level = 3 }
 gpui_sum_tree = { opt-level = 3 }
 gpui_renderer_wgpu = { opt-level = 3 }
+gpui_renderer_d3d11 = { opt-level = 3 }
 gpui_platform_macos = { opt-level = 3 }
 gpui_platform_apple = { opt-level = 3 }
+gpui_platform_linux = { opt-level = 3 }
+gpui_platform_windows = { opt-level = 3 }
 taffy = { opt-level = 3 }
 harfrust = { opt-level = 3 }
+cosmic-text = { opt-level = 3 }
+swash = { opt-level = 3 }
+skrifa = { opt-level = 3 }
+read-fonts = { opt-level = 3 }
 gpui-base = { opt-level = 3 }
 gpui-component = { opt-level = 3 }
+gpuicn = { opt-level = 3 }
 
 # The browser build (scripts/web). "s", not "z": measured on the demo, "z"
 # makes every frame about 30% slower for 15% less download (18.7 against
@@ -165,12 +173,20 @@ lto = "fat"
 gpui = { opt-level = "s" }
 gpui_sum_tree = { opt-level = "s" }
 gpui_renderer_wgpu = { opt-level = "s" }
+gpui_renderer_d3d11 = { opt-level = "s" }
 gpui_platform_macos = { opt-level = "s" }
 gpui_platform_apple = { opt-level = "s" }
+gpui_platform_linux = { opt-level = "s" }
+gpui_platform_windows = { opt-level = "s" }
 taffy = { opt-level = "s" }
 harfrust = { opt-level = "s" }
+cosmic-text = { opt-level = "s" }
+swash = { opt-level = "s" }
+skrifa = { opt-level = "s" }
+read-fonts = { opt-level = "s" }
 gpui-base = { opt-level = "s" }
 gpui-component = { opt-level = "s" }
+gpuicn = { opt-level = "s" }
 # Matty's own crates that no frame runs through (sync, the API client,
 # the store, Markdown parsing, spelling, notification rules, updates)
 # are built for size, keeping the download under Cloudflare's 25 MiB

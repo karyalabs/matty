@@ -105,6 +105,8 @@ pub struct DraftsView {
     /// Its part in the window's chrome (`crate::chrome`).
     chrome: crate::chrome::PaneChrome,
     model: DraftsModel,
+    /// Precomputed single-line plain-text previews kept 1:1 with `model.drafts`.
+    previews: Vec<SharedString>,
     /// The Scheduled tab's list, where the server allows scheduling
     /// (#220).
     scheduled: Option<gpui_kit::Entity<crate::scheduled::ScheduledView>>,
@@ -187,9 +189,15 @@ impl EventEmitter<DraftsEvent> for DraftsView {}
 
 impl DraftsView {
     pub fn new(model: DraftsModel) -> Self {
+        let previews = model
+            .drafts
+            .iter()
+            .map(|draft| preview_text(&draft.body))
+            .collect();
         Self {
             chrome: Default::default(),
             model,
+            previews,
             scheduled: None,
             scheduled_tab: false,
             confirm: DialogHandle::new(false),
@@ -254,12 +262,26 @@ impl DraftsView {
     }
 
     pub fn set_model(&mut self, model: DraftsModel, cx: &mut Context<Self>) {
+        self.previews = model
+            .drafts
+            .iter()
+            .map(|draft| preview_text(&draft.body))
+            .collect();
         self.model = model;
         cx.notify();
     }
 
     fn remove(&mut self, draft: &Draft, cx: &mut Context<Self>) {
-        self.model.drafts.retain(|d| d != draft);
+        let mut idx = 0;
+        self.model.drafts.retain(|d| {
+            let keep = d != draft;
+            if !keep && idx < self.previews.len() {
+                self.previews.remove(idx);
+            } else {
+                idx += 1;
+            }
+            keep
+        });
         cx.notify();
     }
 
@@ -306,15 +328,17 @@ impl DraftsView {
                 cx.emit(DraftsEvent::Delete(draft));
             }
             Confirm::DeleteAll => {
+                self.previews.clear();
                 for draft in std::mem::take(&mut self.model.drafts) {
                     cx.emit(DraftsEvent::Delete(draft));
                 }
                 cx.notify();
             }
             Confirm::DeleteOld => {
-                let (old, kept) = std::mem::take(&mut self.model.drafts)
+                let (old, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.model.drafts)
                     .into_iter()
                     .partition(|draft| draft.stale);
+                self.previews = kept.iter().map(|draft| preview_text(&draft.body)).collect();
                 self.model.drafts = kept;
                 for draft in old {
                     cx.emit(DraftsEvent::Delete(draft));
@@ -664,11 +688,16 @@ impl DraftsView {
 
     fn row(&self, index: usize, draft: &Draft, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let open = draft.clone();
+        let preview = self
+            .previews
+            .get(index)
+            .map(SharedString::as_ref)
+            .unwrap_or("");
         MessageRow {
             destination: &draft.channel_name,
             direct: draft.direct,
             thread: draft.thread_root.is_some(),
-            body: &draft.body,
+            preview,
             when: match draft.aside {
                 Some(_) => t!("drafts-set-aside-when", when = draft.updated.to_string()),
                 None => draft.updated.clone(),
@@ -695,12 +724,23 @@ impl DraftsView {
     }
 }
 
+/// Single-line plain-text preview for draft and scheduled message rows.
+pub(crate) fn preview_text(body: &str) -> SharedString {
+    let plain = crate::channel::plain_text(body);
+    let preview = if plain.trim().is_empty() {
+        body
+    } else {
+        &plain
+    };
+    preview.trim().replace(['\n', '\r'], " ").into()
+}
+
 /// Both tabs use the same reading order and a separate menu hit target.
 pub(crate) struct MessageRow<'a> {
     pub destination: &'a SharedString,
     pub direct: bool,
     pub thread: bool,
-    pub body: &'a str,
+    pub preview: &'a str,
     pub when: SharedString,
     pub failed: bool,
     pub details: String,
@@ -728,13 +768,7 @@ impl MessageRow<'_> {
         } else {
             LucideIcon::Hash
         };
-        let plain = crate::channel::plain_text(self.body);
-        let preview = if plain.trim().is_empty() {
-            self.body
-        } else {
-            &plain
-        };
-        let preview = preview.trim().replace(['\n', '\r'], " ");
+        let preview = self.preview.to_owned();
         let label = [
             action.as_ref(),
             destination.as_ref(),

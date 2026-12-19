@@ -134,6 +134,7 @@ pub fn source(image: &Arc<Image>, fit: Fit) -> ImageSource {
             window: None,
             touched: Instant::now(),
             waiting: HashSet::new(),
+            views: HashSet::new(),
         });
         if entry.image.strong_count() == 0 {
             entry.image = Arc::downgrade(image);
@@ -342,6 +343,9 @@ struct Entry {
     touched: Instant,
     /// The views to redraw when the decode lands.
     waiting: HashSet<EntityId>,
+    /// The views that have laid this picture out, so eviction passes notify
+    /// only them instead of refreshing every window.
+    views: HashSet<EntityId>,
 }
 
 enum State {
@@ -360,11 +364,13 @@ fn load(
     window: &mut Window,
     cx: &mut App,
 ) -> Option<Result<Arc<RenderImage>, ImageCacheError>> {
+    let view = window.current_view();
     let start = STORE.with(|store| {
         let mut store = store.borrow_mut();
         let entry = store.entries.get_mut(&key)?;
         entry.window = Some(window.window_handle().window_id());
         entry.touched = Instant::now();
+        entry.views.insert(view);
         match &entry.state {
             State::Ready(image, _) => return Some(Ok(Ok(image.clone()))),
             State::Failed => {
@@ -373,7 +379,7 @@ fn load(
                 ))));
             }
             State::Decoding | State::Fetching => {
-                entry.waiting.insert(window.current_view());
+                entry.waiting.insert(view);
                 return None;
             }
             State::Idle => {}
@@ -382,7 +388,7 @@ fn load(
             entry.state = State::Failed;
             return None;
         };
-        entry.waiting.insert(window.current_view());
+        entry.waiting.insert(view);
         if !image.bytes.is_empty() {
             entry.state = State::Decoding;
             return Some(Err(Start::Decode(image)));
@@ -538,12 +544,26 @@ pub fn relieve(cx: &mut App) {
 /// lets go of what did not: the oldest while over [`LOW_WATER`], and any
 /// not drawn for [`IDLE`].
 fn start_pass(cx: &mut App) {
-    let already = STORE.with(|store| std::mem::replace(&mut store.borrow_mut().passing, true));
-    if already {
+    let Some(views) = STORE.with(|store| {
+        let mut store = store.borrow_mut();
+        if std::mem::replace(&mut store.passing, true) {
+            return None;
+        }
+        Some(
+            store
+                .entries
+                .values()
+                .filter(|entry| matches!(entry.state, State::Ready(..)))
+                .flat_map(|entry| entry.views.iter().copied())
+                .collect::<HashSet<_>>(),
+        )
+    }) else {
         return;
-    }
+    };
     let mark = Instant::now();
-    cx.refresh_windows();
+    for view in views {
+        cx.notify(view);
+    }
     let settle = cx.background_executor().timer(SETTLE);
     cx.spawn(async move |cx| {
         settle.await;
@@ -553,13 +573,13 @@ fn start_pass(cx: &mut App) {
 }
 
 fn finish_pass(mark: Instant, cx: &mut App) {
-    let dropped = STORE.with(|store| {
+    let (dropped, evicted_views) = STORE.with(|store| {
         let mut store = store.borrow_mut();
         store.passing = false;
         let now = Instant::now();
-        let dropped = evict(&mut store, mark, now);
+        let evicted = evict(&mut store, mark, now);
         store.pressed = false;
-        dropped
+        evicted
     });
     if dropped.is_empty() {
         return;
@@ -572,15 +592,20 @@ fn finish_pass(mark: Instant, cx: &mut App) {
     for image in dropped {
         cx.drop_image(image, None);
     }
-    // No frame may draw a tile the atlas no longer has.
-    cx.refresh_windows();
+    for view in evicted_views {
+        cx.notify(view);
+    }
 }
 
 /// Takes from `store` what goes: of the pictures not drawn since `mark`,
 /// the oldest first while over [`LOW_WATER`] (all of them under memory
 /// pressure), and any not drawn for [`IDLE`] before `now`. Forgets
 /// entries whose bytes are gone.
-fn evict(store: &mut Store, mark: Instant, now: Instant) -> Vec<Arc<RenderImage>> {
+fn evict(
+    store: &mut Store,
+    mark: Instant,
+    now: Instant,
+) -> (Vec<Arc<RenderImage>>, HashSet<EntityId>) {
     let mut stale: Vec<(Instant, Key)> = store
         .entries
         .iter()
@@ -589,6 +614,7 @@ fn evict(store: &mut Store, mark: Instant, now: Instant) -> Vec<Arc<RenderImage>
         .collect();
     stale.sort_by_key(|(touched, _)| *touched);
     let mut dropped = Vec::new();
+    let mut evicted_views = HashSet::new();
     let floor = if store.pressed { 0 } else { LOW_WATER };
     for (touched, key) in stale {
         let idle = now.saturating_duration_since(touched) >= IDLE;
@@ -600,13 +626,14 @@ fn evict(store: &mut Store, mark: Instant, now: Instant) -> Vec<Arc<RenderImage>
         };
         if let State::Ready(image, bytes) = std::mem::replace(&mut entry.state, State::Idle) {
             store.kept -= bytes;
+            evicted_views.extend(entry.views.drain());
             dropped.push(image);
         }
     }
     store.entries.retain(|_, entry| {
         !(matches!(entry.state, State::Idle | State::Failed) && entry.image.strong_count() == 0)
     });
-    dropped
+    (dropped, evicted_views)
 }
 
 /// An image used in its window's latest frame cannot have scrolled away.
@@ -824,6 +851,7 @@ mod tests {
                 window: None,
                 touched,
                 waiting: HashSet::new(),
+                views: HashSet::new(),
             },
         );
         store.kept += bytes;
@@ -859,7 +887,7 @@ mod tests {
             &image,
         );
         let mark = start + Duration::from_secs(3);
-        let dropped = evict(&mut store, mark, mark);
+        let (dropped, _) = evict(&mut store, mark, mark);
         assert_eq!(dropped.len(), 3, "down to the low water mark");
         assert_eq!(store.kept, 50 * mb);
         assert!(matches!(
@@ -877,7 +905,7 @@ mod tests {
         ready(&mut store, 1, 1 << 20, start, &image);
         ready(&mut store, 2, 1 << 20, start + IDLE, &image);
         let now = start + IDLE + Duration::from_secs(1);
-        let dropped = evict(&mut store, now, now);
+        let (dropped, _) = evict(&mut store, now, now);
         assert_eq!(dropped.len(), 1);
         assert!(matches!(store.entries[&(1, Fit::Tile)].state, State::Idle));
         assert!(matches!(
@@ -902,7 +930,7 @@ mod tests {
         store.pressed = true;
         // Picture 2 was drawn after the pass began: it is on screen.
         let mark = start + Duration::from_secs(1);
-        let dropped = evict(&mut store, mark, mark);
+        let (dropped, _) = evict(&mut store, mark, mark);
         assert_eq!(dropped.len(), 1);
         assert!(matches!(store.entries[&(1, Fit::Tile)].state, State::Idle));
         assert!(matches!(

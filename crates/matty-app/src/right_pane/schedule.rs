@@ -204,7 +204,7 @@ mod tests {
         let thread = crate::preview::thread("general", &posts[0].id).expect("a fixture thread");
         cx.update(|_, cx| {
             view.update(cx, |pane, cx| {
-                pane.set_content(Some(RightPaneContent::Thread(Box::new(thread))), cx)
+                pane.set_content(Some(RightPaneContent::Thread(std::rc::Rc::new(thread))), cx)
             })
         });
         let events = Rc::new(RefCell::new(Vec::new()));
@@ -249,7 +249,7 @@ mod tests {
             let Some(RightPaneContent::Thread(thread)) = view.read(cx).content.clone() else {
                 panic!("the thread stays open");
             };
-            (thread.channel_id, thread.root.id)
+            (thread.channel_id.clone(), thread.root.id.clone())
         });
         assert_eq!(
             events.borrow().as_slice(),

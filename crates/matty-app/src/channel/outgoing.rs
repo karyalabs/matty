@@ -589,6 +589,15 @@ pub(crate) fn check_dialog(
         theme::UiTheme,
     };
     use gpui_kit::{ElementId, ParentElement as _, Styled as _, div};
+    if !handle.is_open() {
+        return alert_dialog(
+            ElementId::Name(prefix.to_string().into()),
+            handle,
+            div(),
+            window,
+            cx,
+        );
+    }
     let id = |part: &str| ElementId::Name(format!("{prefix}.{part}").into());
     let theme = UiTheme::read(cx).clone();
     let popup = dialog_popup(id("popup"), texts.title.clone(), cx)

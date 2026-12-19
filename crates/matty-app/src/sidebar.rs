@@ -980,6 +980,10 @@ pub struct SidebarView {
     row_menu: Entity<MenuState>,
     /// The Unreads filter is on: only rows that need reading show.
     unreads_only: bool,
+    /// Cached filtered model while `unreads_only` is active.
+    unreads_cache: Option<SidebarModel>,
+    /// Bumped whenever `model` or `unreads_only` changes, so observers skip hover/scroll notifies.
+    model_version: u64,
     /// The row the middle button went down on, so that only a full
     /// middle click on one row pops it out.
     middle_down: Option<SharedString>,
@@ -1181,6 +1185,8 @@ impl SidebarView {
             rights: crate::teams::TeamRights::default(),
             row_menu,
             unreads_only: false,
+            unreads_cache: None,
+            model_version: 0,
             middle_down: None,
             collapse_unreads: false,
             hidden_rows: std::rc::Rc::new(crate::user_notes::hidden(cx)),
@@ -1278,8 +1284,18 @@ impl SidebarView {
         self.set_unreads_only(!self.unreads_only, cx);
     }
 
+    fn model_changed(&mut self) {
+        self.model_version = self.model_version.wrapping_add(1);
+        self.unreads_cache = self.unreads_only.then(|| self.model.unreads());
+    }
+
+    pub fn model_version(&self) -> u64 {
+        self.model_version
+    }
+
     fn set_unreads_only(&mut self, on: bool, cx: &mut Context<Self>) {
         self.unreads_only = on;
+        self.model_changed();
         cx.notify();
     }
 
@@ -1287,7 +1303,11 @@ impl SidebarView {
     /// leaves, so Alt+Up/Down walks what the user sees.
     pub fn shown(&self) -> std::borrow::Cow<'_, SidebarModel> {
         if self.unreads_only {
-            std::borrow::Cow::Owned(self.model.unreads())
+            if let Some(cached) = self.unreads_cache.as_ref() {
+                std::borrow::Cow::Borrowed(cached)
+            } else {
+                std::borrow::Cow::Owned(self.model.unreads())
+            }
         } else {
             std::borrow::Cow::Borrowed(&self.model)
         }
@@ -1299,6 +1319,7 @@ impl SidebarView {
             row.unread = false;
             row.unread_count = 0;
             row.mentions = 0;
+            self.model_changed();
             cx.notify();
         }
     }
@@ -1306,6 +1327,7 @@ impl SidebarView {
     pub fn set_muted(&mut self, id: &str, muted: bool, cx: &mut Context<Self>) {
         if let Some(row) = self.model.row_mut(id) {
             row.muted = muted;
+            self.model_changed();
             cx.notify();
         }
     }
@@ -1324,6 +1346,7 @@ impl SidebarView {
 
     pub fn set_favorite(&mut self, id: &str, favorite: bool, cx: &mut Context<Self>) {
         self.model.set_favorite(id, favorite);
+        self.model_changed();
         cx.notify();
     }
 
@@ -2095,6 +2118,7 @@ impl SidebarView {
             return false;
         }
         self.model = model;
+        self.model_changed();
         cx.notify();
         true
     }
@@ -2114,6 +2138,7 @@ impl SidebarView {
             row.mentions = 0;
         }
         self.model.selected = id;
+        self.model_changed();
         cx.notify();
     }
 
@@ -2122,6 +2147,7 @@ impl SidebarView {
     pub fn highlight(&mut self, id: Option<SharedString>, cx: &mut Context<Self>) {
         if self.model.selected != id {
             self.model.selected = id;
+            self.model_changed();
             cx.notify();
         }
     }
@@ -2130,6 +2156,7 @@ impl SidebarView {
     pub fn mark_unread(&mut self, id: &str, cx: &mut Context<Self>) {
         if let Some(row) = self.model.row_mut(id) {
             row.unread = true;
+            self.model_changed();
             cx.notify();
         }
     }
@@ -2175,6 +2202,7 @@ impl SidebarView {
 
     pub fn mark_all_read(&mut self, cx: &mut Context<Self>) {
         self.model.mark_all_read();
+        self.model_changed();
         cx.notify();
     }
 
@@ -2185,6 +2213,7 @@ impl SidebarView {
 
     pub fn mark_many_read(&mut self, ids: &[SharedString], cx: &mut Context<Self>) {
         self.model.mark_read(ids);
+        self.model_changed();
         cx.notify();
     }
 
@@ -2198,6 +2227,7 @@ impl SidebarView {
             .find(|c| &c.id == id && c.kind != CategoryKind::Unreads)
         {
             category.collapsed = !category.collapsed;
+            self.model_changed();
             cx.notify();
         }
     }
@@ -2215,6 +2245,7 @@ impl SidebarView {
                 category.collapsed = collapse;
             }
         }
+        self.model_changed();
         cx.notify();
     }
 
@@ -3531,13 +3562,16 @@ impl SidebarView {
         let drawn: std::rc::Rc<[usize]> = self.model.drawn_categories().collect();
         let groups = drawn
             .iter()
-            .filter_map(|&index| self.model.categories.get(index))
-            .map(|category| {
+            .filter_map(|&index| self.model.categories.get(index).map(|cat| (index, cat)))
+            .map(|(cat_ix, category)| {
                 let header = {
-                    let (view, category) = (view.clone(), category.clone());
+                    let view = view.clone();
                     move |window: &mut Window, cx: &mut App| {
                         view.update(cx, |this, cx| {
-                            this.category_header(&category, window, cx)
+                            let Some(category) = this.model.categories.get(cat_ix) else {
+                                return div().into_any_element();
+                            };
+                            this.category_header(category, window, cx)
                                 .into_any_element()
                         })
                     }
@@ -3548,15 +3582,23 @@ impl SidebarView {
                 )
                 .header(header)
                 .rows(self.shown_rows(category).into_iter().map(|row| {
-                    let (view, row) = (view.clone(), row.clone());
+                    let (view, row_id) = (view.clone(), row.id.clone());
                     SortableRow::new(
                         element_id("sidebar.drag", &row.id),
                         row.name.clone(),
                         move |_: &mut Window, cx: &mut App| {
-                            // The 1px under each row keeps the static list's spacing.
-                            let strong = row.unread && !row.muted;
                             view.update(cx, |this, cx| {
-                                let drawn = div().pb(px(1.)).child(this.peekable(&row, cx));
+                                let Some(row) = this
+                                    .model
+                                    .categories
+                                    .get(cat_ix)
+                                    .and_then(|cat| cat.rows.iter().find(|r| r.id == row_id))
+                                else {
+                                    return div().into_any_element();
+                                };
+                                // The 1px under each row keeps the static list's spacing.
+                                let strong = row.unread && !row.muted;
+                                let drawn = div().pb(px(1.)).child(this.peekable(row, cx));
                                 if strong {
                                     this.track_unread(drawn).into_any_element()
                                 } else {
@@ -3638,6 +3680,7 @@ impl SidebarView {
             let index = index.min(category.rows.len());
             category.rows.insert(index, row);
         }
+        self.model_changed();
         cx.emit(SidebarEvent::PlaceChannel {
             channel_id,
             category_id,
@@ -3662,6 +3705,7 @@ impl SidebarView {
         }
         let id = self.model.categories[from].id.clone();
         move_group(&mut self.model.categories, from, to);
+        self.model_changed();
         cx.emit(SidebarEvent::PlaceCategory {
             id,
             index: to - unreads,

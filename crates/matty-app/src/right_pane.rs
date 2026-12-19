@@ -674,7 +674,7 @@ pub struct SavedResult {
 /// What the pane shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RightPaneContent {
-    Thread(Box<ThreadModel>),
+    Thread(std::rc::Rc<ThreadModel>),
     ChannelInfo(ChannelModel),
     /// The current channel's files, newest first (#208); `None` while
     /// they load.
@@ -1204,6 +1204,14 @@ pub(crate) fn own_choices(channel_id: &str, cx: &App) -> Vec<OwnChoice> {
         .collect()
 }
 
+type ClockCacheEntry = (
+    SharedString,
+    u64,
+    i64,
+    Vec<crate::profile::LocalTime>,
+    Option<Option<(u16, u16)>>,
+);
+
 pub struct RightPaneView {
     /// Its part in the window's chrome (`crate::chrome`).
     chrome: crate::chrome::PaneChrome,
@@ -1425,6 +1433,18 @@ pub struct RightPaneView {
     expanded: bool,
     /// The menus on the thread's attachments (#211).
     action_menus: std::rc::Rc<std::cell::RefCell<crate::interactive::Menus>>,
+    /// Cached dialog host so closed dialogs skip rebuilding every frame.
+    dialogs: Option<Entity<crate::dialog_layer::DialogLayer<Self>>>,
+    /// Cached thread transcript view isolated from composer/dialog redraws.
+    thread_transcript: Option<Entity<ThreadTranscript>>,
+    /// Generation bumped only when thread transcript state changes.
+    thread_gen: u64,
+    /// `thread_gen` at which `action_menus` was last synchronized.
+    menus_gen: u64,
+    /// Generation bumped when channel info profiles change.
+    profiles_gen: u64,
+    /// Cached `(channel_id, profiles_gen, minute_bucket, local_times, work_hours)`.
+    clock_cache: std::cell::RefCell<Option<ClockCacheEntry>>,
     /// Slash commands typed in the reply composer (#210).
     slash: crate::slash::Slash,
     /// Picks a custom time for "Schedule message" (#220).
@@ -1870,7 +1890,7 @@ impl PostHost for RightPaneView {
             editing.removed.push(file);
         }
         self.list.update(cx, |list, cx| list.remeasure(cx));
-        cx.notify();
+        self.notify_thread(cx);
     }
 
     fn open_edit_history(&mut self, id: SharedString, cx: &mut Context<Self>) {
@@ -1895,7 +1915,7 @@ impl PostHost for RightPaneView {
                 .added
                 .set_status(&file, AttachmentStatus::Uploading(0.));
             cx.emit(RightPaneEvent::RetryUpload(file));
-            cx.notify();
+            self.notify_thread(cx);
         }
     }
 }
@@ -2024,13 +2044,13 @@ impl RightPaneView {
         // heights (#1490).
         cx.observe_global::<crate::hidden_users::HiddenUsers>(|this, cx| {
             this.list.update(cx, |list, cx| list.remeasure(cx));
-            cx.notify();
+            this.notify_thread(cx);
         })
         .detach();
         // Undo after a just-edited message's Edited marker comes and goes.
         cx.observe_global::<crate::edit_undo::EditUndo>(|this, cx| {
             this.list.update(cx, |list, cx| list.remeasure(cx));
-            cx.notify();
+            this.notify_thread(cx);
         })
         .detach();
         // A channel's note shows in its info (#1526).
@@ -2046,7 +2066,7 @@ impl RightPaneView {
                 let send_on = store.read(cx).get().send_on;
                 crate::channel::follow_send_key(&this.composer, send_on, cx);
                 this.list.update(cx, |list, cx| list.remeasure(cx));
-                cx.notify();
+                this.notify_thread(cx);
             },
         )
         .detach();
@@ -2230,7 +2250,7 @@ impl RightPaneView {
                     && let Some(before) = this.selection_before_menu.take()
                 {
                     this.selection = before;
-                    cx.notify();
+                    this.notify_thread(cx);
                 }
             }),
             cx.subscribe(
@@ -2492,6 +2512,12 @@ impl RightPaneView {
             permalink: None,
             popped_out: false,
             action_menus: Default::default(),
+            dialogs: None,
+            thread_transcript: None,
+            thread_gen: 0,
+            menus_gen: u64::MAX,
+            profiles_gen: 0,
+            clock_cache: std::cell::RefCell::new(None),
             slash: Default::default(),
             schedule_dialog,
             remind_dialog,
@@ -2510,9 +2536,15 @@ impl RightPaneView {
         }
     }
 
+    pub(crate) fn notify_thread(&mut self, cx: &mut Context<Self>) {
+        self.thread_gen = self.thread_gen.wrapping_add(1);
+        cx.notify();
+    }
+
     fn mutate_info(&mut self, change: impl FnOnce(&mut ChannelModel), cx: &mut Context<Self>) {
         if let Some(RightPaneContent::ChannelInfo(channel)) = self.content.as_mut() {
             change(channel);
+            self.profiles_gen = self.profiles_gen.wrapping_add(1);
             cx.notify();
         }
     }
@@ -2696,6 +2728,16 @@ impl RightPaneView {
     }
 
     fn lightbox(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !self.lightbox_handle.is_open() {
+            return lightbox(
+                "right-pane.lightbox",
+                &self.lightbox_handle,
+                &self.lightbox,
+                Vec::new(),
+                window,
+                cx,
+            );
+        }
         let theme = UiTheme::read(cx).clone();
         let index = self.lightbox.read(cx).index();
         if let Some(LightboxItem::Upload(id)) = self.lightbox_items.get(index).cloned() {
@@ -2819,7 +2861,7 @@ impl RightPaneView {
 
     fn thread_mut(&mut self) -> Option<&mut ThreadModel> {
         match self.content.as_mut()? {
-            RightPaneContent::Thread(thread) => Some(thread),
+            RightPaneContent::Thread(thread) => Some(std::rc::Rc::make_mut(thread)),
             _ => None,
         }
     }
@@ -3084,7 +3126,7 @@ impl RightPaneView {
             list.append(1, cx);
             list.scroll_to_end(cx);
         });
-        cx.notify();
+        self.notify_thread(cx);
         if !answered.is_empty() {
             crate::saved_done::set_mentions(&answered, true, cx);
         }
@@ -3202,7 +3244,7 @@ impl RightPaneView {
             .filter(|editing| editing.added.uploads().iter().any(|upload| upload.id == id))
         {
             editing.added.set_status(id, status);
-            cx.notify();
+            self.notify_thread(cx);
             return;
         }
         if !self.tray.uploads().iter().any(|upload| upload.id == id) {
@@ -3256,7 +3298,7 @@ impl RightPaneView {
             });
         }
         self.list.update(cx, |list, cx| list.remeasure(cx));
-        cx.notify();
+        self.notify_thread(cx);
     }
 
     fn retry_upload(&mut self, id: &SharedString, cx: &mut Context<Self>) {
@@ -3418,7 +3460,7 @@ impl RightPaneView {
             return false;
         };
         change(post);
-        cx.notify();
+        self.notify_thread(cx);
         true
     }
 
@@ -3488,7 +3530,7 @@ impl RightPaneView {
             self.offline = offline;
             // The older-replies row changes, and asks for its page once back.
             self.list.update(cx, |list, cx| list.remeasure(cx));
-            cx.notify();
+            self.notify_thread(cx);
         }
     }
 
@@ -3517,7 +3559,7 @@ impl RightPaneView {
         if self.away != away {
             self.away = away;
             self.list.update(cx, |list, cx| list.remeasure(cx));
-            cx.notify();
+            self.notify_thread(cx);
         }
     }
 
@@ -3608,7 +3650,7 @@ impl RightPaneView {
             _subscription: subscription,
         });
         self.list.update(cx, |list, cx| list.remeasure(cx));
-        cx.notify();
+        self.notify_thread(cx);
     }
 
     fn cancel_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -3619,7 +3661,7 @@ impl RightPaneView {
             self.composer
                 .update(cx, |composer, cx| composer.focus(window, cx));
             self.list.update(cx, |list, cx| list.remeasure(cx));
-            cx.notify();
+            self.notify_thread(cx);
         }
     }
 
@@ -3810,7 +3852,7 @@ impl RightPaneView {
             root: thread.root.id.clone(),
             following: thread.following,
         };
-        cx.notify();
+        self.notify_thread(cx);
         cx.emit(event);
     }
 
@@ -4054,7 +4096,7 @@ impl RightPaneView {
             Self::revealed_burns,
             |this, cx| {
                 this.list.update(cx, |list, cx| list.remeasure(cx));
-                cx.notify();
+                this.notify_thread(cx);
             },
             |_, id, cx| cx.emit(RightPaneEvent::Burn(crate::burn::BurnRequest::Expired(id))),
         );
@@ -4086,6 +4128,7 @@ impl RightPaneView {
             self.mentions_later_tab = false;
         }
         if matches!(content, Some(RightPaneContent::ChannelInfo(_))) {
+            self.profiles_gen = self.profiles_gen.wrapping_add(1);
             if self.info_clock.is_none() {
                 self.info_clock = Some(cx.spawn(async move |this, cx| {
                     loop {
@@ -4093,7 +4136,7 @@ impl RightPaneView {
                         cx.background_executor()
                             .timer(std::time::Duration::from_secs((60 - past) as u64))
                             .await;
-                        if this.update(cx, |_, cx| cx.notify()).is_err() {
+                        if this.update(cx, |this, cx| this.notify_thread(cx)).is_err() {
                             break;
                         }
                     }
@@ -4222,7 +4265,7 @@ impl RightPaneView {
                     .ok();
             });
         }
-        cx.notify();
+        self.notify_thread(cx);
     }
 
     /// Where the composer's draft belongs: the shown thread.
@@ -4316,11 +4359,11 @@ impl RightPaneView {
     /// reader sees (#122).
     pub fn set_thread(&mut self, thread: ThreadModel, cx: &mut Context<Self>) {
         let Some(RightPaneContent::Thread(shown)) = &self.content else {
-            self.set_content(Some(RightPaneContent::Thread(Box::new(thread))), cx);
+            self.set_content(Some(RightPaneContent::Thread(std::rc::Rc::new(thread))), cx);
             return;
         };
         if shown.root.id != thread.root.id {
-            self.set_content(Some(RightPaneContent::Thread(Box::new(thread))), cx);
+            self.set_content(Some(RightPaneContent::Thread(std::rc::Rc::new(thread))), cx);
             return;
         }
         // Replies before the one that was first came from an older page.
@@ -4330,7 +4373,7 @@ impl RightPaneView {
         };
         let Some(older) = older.filter(|older| shown.replies.len() + older <= thread.replies.len())
         else {
-            self.set_content(Some(RightPaneContent::Thread(Box::new(thread))), cx);
+            self.set_content(Some(RightPaneContent::Thread(std::rc::Rc::new(thread))), cx);
             return;
         };
         let newer = thread.replies.len() - shown.replies.len() - older;
@@ -4352,7 +4395,7 @@ impl RightPaneView {
                     .map(|(index, _)| THREAD_HEAD + older + index)
                     .collect()
             });
-        self.content = Some(RightPaneContent::Thread(Box::new(thread)));
+        self.content = Some(RightPaneContent::Thread(std::rc::Rc::new(thread)));
         if paged {
             self.loading_older = false;
         }
@@ -4384,7 +4427,7 @@ impl RightPaneView {
             self.refresh_find_tint();
         }
         self.apply_pending_jump(cx);
-        cx.notify();
+        self.notify_thread(cx);
     }
 
     /// Recounts find's matches; the tint moves to the shown one, and a
@@ -4440,7 +4483,7 @@ impl RightPaneView {
             Some(row) => {
                 self.list
                     .update(cx, |list, cx| list.scroll_to_item(row, cx));
-                cx.notify();
+                self.notify_thread(cx);
             }
             None => cx.emit(RightPaneEvent::Notice(t!("notice-no-new-replies"))),
         }
@@ -4461,11 +4504,11 @@ impl RightPaneView {
                 .await;
             this.update(cx, |this, cx| {
                 this.permalink = None;
-                cx.notify();
+                this.notify_thread(cx);
             })
             .ok();
         }));
-        cx.notify();
+        self.notify_thread(cx);
     }
 
     fn apply_pending_jump(&mut self, cx: &mut Context<Self>) {
@@ -4525,7 +4568,7 @@ impl RightPaneView {
                 this.list.update(cx, |list, cx| {
                     list.remeasure_items(THREAD_HEAD - 1..THREAD_HEAD, cx)
                 });
-                cx.notify();
+                this.notify_thread(cx);
             })
             .ok();
         });
@@ -4575,7 +4618,7 @@ impl RightPaneView {
                                     if let Some(RightPaneContent::Thread(thread)) =
                                         &mut this.content
                                     {
-                                        thread.failed_older = false;
+                                        std::rc::Rc::make_mut(thread).failed_older = false;
                                     }
                                     this.request_older(cx);
                                 })),
@@ -4607,7 +4650,7 @@ impl RightPaneView {
             self.composer
                 .update(cx, |composer, cx| composer.focus(window, cx));
         }
-        cx.notify();
+        self.notify_thread(cx);
     }
 
     /// The post on thread row `row`: the root, or a reply after the
@@ -4705,7 +4748,7 @@ impl RightPaneView {
             }
             _ => return false,
         }
-        cx.notify();
+        self.notify_thread(cx);
         true
     }
 
@@ -4717,7 +4760,7 @@ impl RightPaneView {
         }
         self.selection = Some(if rows > THREAD_HEAD { rows - 1 } else { 0 });
         window.focus(&self.thread_focus, cx);
-        cx.notify();
+        self.notify_thread(cx);
     }
 
     /// Links in this thread (#1623): the links in its root and loaded
@@ -4753,7 +4796,7 @@ impl RightPaneView {
         // The reply box goes while picking: Escape needs focus in the pane.
         window.focus(&self.thread_focus, cx);
         self.list.update(cx, |list, cx| list.remeasure(cx));
-        cx.notify();
+        self.notify_thread(cx);
     }
 
     fn toggle_picked(&mut self, id: &SharedString, cx: &mut Context<Self>) {
@@ -4767,7 +4810,7 @@ impl RightPaneView {
             None => picked.push(id.clone()),
         }
         self.list.update(cx, |list, cx| list.remeasure(cx));
-        cx.notify();
+        self.notify_thread(cx);
     }
 
     fn stop_picking(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -4775,7 +4818,7 @@ impl RightPaneView {
         self.list.update(cx, |list, cx| list.remeasure(cx));
         self.composer
             .update(cx, |composer, cx| composer.focus(window, cx));
-        cx.notify();
+        self.notify_thread(cx);
     }
 
     /// The thread's picked posts, root first, in thread order.
@@ -5016,7 +5059,7 @@ impl RightPaneView {
         if row.is_some() {
             self.selection = row;
             window.focus(&self.thread_focus, cx);
-            cx.notify();
+            self.notify_thread(cx);
         }
     }
 
@@ -5134,7 +5177,7 @@ impl RightPaneView {
     /// The signed-in user's username, from the server.
     pub fn set_me_username(&mut self, username: SharedString, cx: &mut Context<Self>) {
         self.me_username = username;
-        cx.notify();
+        self.notify_thread(cx);
     }
 
     fn pick_emoji(&mut self, name: SharedString, window: &mut Window, cx: &mut Context<Self>) {
@@ -6209,14 +6252,14 @@ impl RightPaneView {
             && *shown != profile
         {
             *shown = profile;
-            cx.notify();
+            self.notify_thread(cx);
         }
     }
 
     pub fn set_profiles(&mut self, profiles: Vec<UserProfile>, cx: &mut Context<Self>) {
         if self.profiles != profiles {
             self.profiles = profiles.clone();
-            cx.notify();
+            self.notify_thread(cx);
         }
         self.mutate_info(|channel| channel.profiles = profiles, cx);
     }
@@ -6597,7 +6640,7 @@ impl RightPaneView {
             self.selection = None;
         }
         self.list.update(cx, |list, cx| list.remeasure(cx));
-        cx.notify();
+        self.notify_thread(cx);
     }
 
     /// The person the open thread is narrowed to, by user id and name.
@@ -6673,7 +6716,7 @@ impl RightPaneView {
     fn show_thread_files(&mut self, root: Option<SharedString>, cx: &mut Context<Self>) {
         if self.thread_files != root {
             self.thread_files = root;
-            cx.notify();
+            self.notify_thread(cx);
         }
     }
 
@@ -6730,9 +6773,12 @@ impl RightPaneView {
             })
     }
 
-    fn thread(&self, thread: &ThreadModel, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn thread_transcript_body(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+        let Some(RightPaneContent::Thread(thread)) = &self.content else {
+            return div().into_any_element();
+        };
         let theme = UiTheme::read(cx).clone();
-        let model = thread.clone();
+        let model = std::rc::Rc::clone(thread);
         let view = cx.entity().downgrade();
         let selection = self.selection;
         let permalink = self.permalink.clone();
@@ -6770,116 +6816,129 @@ impl RightPaneView {
         let image_width = self.inline_image_width(cx);
         let only = self.thread_person().map(|(id, _)| id.clone());
         let only_rows = only.clone();
-        let selectable_model = model.clone();
-        let transcript =
-            MessageList::new(
-                "right-pane.thread",
-                &self.list,
-                move |index, _, cx| match index {
-                    0 => Self::post_row(
-                        &view,
-                        &model.root,
+        let selectable_model = std::rc::Rc::clone(&model);
+        MessageList::new(
+            "right-pane.thread",
+            &self.list,
+            move |index, _, cx| match index {
+                0 => Self::post_row(
+                    &view,
+                    &model.root,
+                    true,
+                    highlight(0, &model.root),
+                    (
+                        (away, false),
+                        None,
+                        Some(&menus.borrow()),
                         true,
-                        highlight(0, &model.root),
-                        (
-                            (away, false),
-                            None,
-                            Some(&menus.borrow()),
-                            true,
-                            image_width,
-                        ),
-                        Self::author_in(&view, &model.root.author, cx),
-                        cx,
-                    )
-                    .into_any_element(),
-                    // A closed thread with nothing in it, as after its root
-                    // was deleted, has no count or Follow to offer.
-                    1 if model.closed.is_some()
-                        && model.replies.is_empty()
-                        && model.reply_count == 0 =>
-                    {
+                        image_width,
+                    ),
+                    Self::author_in(&view, &model.root.author, cx),
+                    cx,
+                )
+                .into_any_element(),
+                // A closed thread with nothing in it, as after its root
+                // was deleted, has no count or Follow to offer.
+                1 if model.closed.is_some()
+                    && model.replies.is_empty()
+                    && model.reply_count == 0 =>
+                {
+                    div().into_any_element()
+                }
+                1 => Self::replies_divider(&view, &model, cx).into_any_element(),
+                2 => view
+                    .update(cx, |this, cx| {
+                        this.request_older(cx);
+                        this.older_row(cx).into_any_element()
+                    })
+                    .unwrap_or_else(|_| div().into_any_element()),
+                index => match model.replies.get(index - THREAD_HEAD) {
+                    Some(reply) if only_rows.as_ref().is_some_and(|id| *id != reply.author_id) => {
                         div().into_any_element()
                     }
-                    1 => Self::replies_divider(&view, &model, cx).into_any_element(),
-                    2 => view
-                        .update(cx, |this, cx| {
-                            this.request_older(cx);
-                            this.older_row(cx).into_any_element()
-                        })
-                        .unwrap_or_else(|_| div().into_any_element()),
-                    index => match model.replies.get(index - THREAD_HEAD) {
-                        Some(reply)
-                            if only_rows.as_ref().is_some_and(|id| *id != reply.author_id) =>
-                        {
-                            div().into_any_element()
+                    Some(reply) => {
+                        let editor = editing
+                            .as_ref()
+                            .filter(|(post, _)| *post == reply.id)
+                            .map(|(_, editor)| editor);
+                        let row = Self::post_row(
+                            &view,
+                            reply,
+                            false,
+                            highlight(index, reply),
+                            (
+                                (away, crate::post_row::settling(reply, away, slow_through)),
+                                editor,
+                                Some(&menus.borrow()),
+                                true,
+                                image_width,
+                            ),
+                            Self::author_in(&view, &reply.author, cx),
+                            cx,
+                        );
+                        if model.new_from.as_ref() == Some(&reply.id) {
+                            div()
+                                .child(new_messages_divider(
+                                    "thread-new-messages",
+                                    crate::t!("chan-new-messages"),
+                                    cx,
+                                ))
+                                .child(row)
+                                .into_any_element()
+                        } else {
+                            row.into_any_element()
                         }
-                        Some(reply) => {
-                            let editor = editing
-                                .as_ref()
-                                .filter(|(post, _)| *post == reply.id)
-                                .map(|(_, editor)| editor);
-                            let row = Self::post_row(
-                                &view,
-                                reply,
-                                false,
-                                highlight(index, reply),
-                                (
-                                    (away, crate::post_row::settling(reply, away, slow_through)),
-                                    editor,
-                                    Some(&menus.borrow()),
-                                    true,
-                                    image_width,
-                                ),
-                                Self::author_in(&view, &reply.author, cx),
-                                cx,
-                            );
-                            if model.new_from.as_ref() == Some(&reply.id) {
-                                div()
-                                    .child(new_messages_divider(
-                                        "thread-new-messages",
-                                        crate::t!("chan-new-messages"),
-                                        cx,
-                                    ))
-                                    .child(row)
-                                    .into_any_element()
-                            } else {
-                                row.into_any_element()
-                            }
-                        }
-                        None => div().into_any_element(),
-                    },
+                    }
+                    None => div().into_any_element(),
                 },
-            )
-            .size_full()
-            .pt(theme.space(2.))
-            .track_focus(&self.thread_focus)
-            .selected(self.selection)
-            .selectable(move |index, _| {
-                index == 0
-                    || (index >= THREAD_HEAD
-                        && selectable_model
-                            .replies
-                            .get(index - THREAD_HEAD)
-                            .is_some_and(|reply| {
-                                only.as_ref().is_none_or(|id| *id == reply.author_id)
-                            }))
+            },
+        )
+        .size_full()
+        .pt(theme.space(2.))
+        .track_focus(&self.thread_focus)
+        .selected(self.selection)
+        .selectable(move |index, _| {
+            index == 0
+                || (index >= THREAD_HEAD
+                    && selectable_model
+                        .replies
+                        .get(index - THREAD_HEAD)
+                        .is_some_and(|reply| only.as_ref().is_none_or(|id| *id == reply.author_id)))
+        })
+        .on_select({
+            let view = cx.entity().downgrade();
+            move |&index, window, cx| {
+                view.update(cx, |this, cx| this.select_row(index, window, cx))
+                    .ok();
+            }
+        })
+        .on_key({
+            let view = cx.entity().downgrade();
+            move |event, selected, window, cx| {
+                view.update(cx, |this, cx| {
+                    this.selection_key(&event.keystroke, selected, window, cx)
+                })
+                .unwrap_or(false)
+            }
+        })
+        .into_any_element()
+    }
+
+    fn thread(
+        &mut self,
+        thread: &std::rc::Rc<ThreadModel>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let theme = UiTheme::read(cx).clone();
+        let thread_gen = self.thread_gen;
+        let transcript = self
+            .thread_transcript
+            .get_or_insert_with(|| {
+                let pane = cx.entity();
+                cx.new(|cx| ThreadTranscript::new(pane, thread_gen, cx))
             })
-            .on_select({
-                let view = cx.entity().downgrade();
-                move |&index, window, cx| {
-                    view.update(cx, |this, cx| this.select_row(index, window, cx))
-                        .ok();
-                }
-            })
-            .on_key({
-                let view = cx.entity().downgrade();
-                move |event, selected, window, cx| {
-                    view.update(cx, |this, cx| {
-                        this.selection_key(&event.keystroke, selected, window, cx)
-                    })
-                    .unwrap_or(false)
-                }
-            });
+            .clone()
+            .cached(gpui_kit::StyleRefinement::default().size_full());
         let send_on = SettingsStore::global(cx).read(cx).get().send_on;
         let send = Button::new("right-pane.send")
             .variant(ButtonVariant::Default)
@@ -10181,6 +10240,8 @@ impl RightPaneView {
         // A to Z, narrowed by the member search.
         let typed = self.member_filter.read(cx).value().trim().to_lowercase();
         let query = (is_channel && self.member_filter_channel == channel.id).then_some(typed);
+        let admin_ids: std::collections::HashSet<&str> =
+            channel.admins.iter().map(AsRef::as_ref).collect();
         let mut shown: Vec<_> = channel
             .profiles
             .iter()
@@ -10190,7 +10251,7 @@ impl RightPaneView {
                         || profile.username.to_lowercase().contains(query)
                 })
             })
-            .map(|profile| (profile, channel.admins.contains(&profile.user_id)))
+            .map(|profile| (profile, admin_ids.contains(profile.user_id.as_str())))
             .collect();
         shown.sort_by_cached_key(|(profile, _)| profile.display_name.to_lowercase());
         let (admins, others): (Vec<_>, Vec<_>) = shown.into_iter().partition(|(_, admin)| *admin);
@@ -10478,7 +10539,7 @@ impl RightPaneView {
             .child(about)
             .child(actions)
             .when(!direct, |pane| {
-                pane.children(Self::local_times(channel, cx)).child(members)
+                pane.children(self.local_times(channel, cx)).child(members)
             })
     }
 
@@ -10486,8 +10547,33 @@ impl RightPaneView {
     /// (#1532); night-time ones dimmed with a moon. It counts only the
     /// members loaded with a time zone, and says so when that is not all of
     /// them.
-    fn local_times(channel: &ChannelModel, cx: &App) -> Option<gpui_kit::Div> {
-        let times = crate::profile::local_times(&channel.profiles, jiff::Timestamp::now());
+    fn local_times(&self, channel: &ChannelModel, cx: &App) -> Option<gpui_kit::Div> {
+        let now = jiff::Timestamp::now();
+        let bucket = now.as_second().div_euclid(60);
+        let (times, overlap) = {
+            let mut cache = self.clock_cache.borrow_mut();
+            if let Some((id, cached_gen, cached_bucket, times, overlap)) = cache.as_ref()
+                && *id == channel.id
+                && *cached_gen == self.profiles_gen
+                && *cached_bucket == bucket
+            {
+                (times.clone(), *overlap)
+            } else {
+                let (times, overlap) = crate::profile::channel_clock_summary(
+                    &channel.profiles,
+                    now,
+                    crate::clock::now().time_zone(),
+                );
+                *cache = Some((
+                    channel.id.clone(),
+                    self.profiles_gen,
+                    bucket,
+                    times.clone(),
+                    overlap,
+                ));
+                (times, overlap)
+            }
+        };
         if times.len() < 2 {
             return None;
         }
@@ -10542,34 +10628,27 @@ impl RightPaneView {
                     }),
                 ))
                 // The hours everyone here is at work (#1803).
-                .children(
-                    crate::profile::shared_work_hours(
-                        &channel.profiles,
-                        jiff::Timestamp::now(),
-                        crate::clock::now().time_zone(),
-                    )
-                    .map(|hours| {
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(theme.space(1.))
-                            .type_style(style::META, theme)
-                            .text_color(muted)
-                            .child(
-                                lucide(LucideIcon::Briefcase)
-                                    .size(scaled(theme, metrics::ICON_TINY))
-                                    .text_color(muted),
-                            )
-                            .child(match hours {
-                                Some((start, end)) => t!(
-                                    "pane-work-hours",
-                                    start = clock.format(start),
-                                    end = clock.format(end)
-                                ),
-                                None => t!("pane-work-hours-none"),
-                            })
-                    }),
-                )
+                .children(overlap.map(|hours| {
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(theme.space(1.))
+                        .type_style(style::META, theme)
+                        .text_color(muted)
+                        .child(
+                            lucide(LucideIcon::Briefcase)
+                                .size(scaled(theme, metrics::ICON_TINY))
+                                .text_color(muted),
+                        )
+                        .child(match hours {
+                            Some((start, end)) => t!(
+                                "pane-work-hours",
+                                start = clock.format(start),
+                                end = clock.format(end)
+                            ),
+                            None => t!("pane-work-hours-none"),
+                        })
+                }))
                 .when(partial, |block| {
                     block.child(
                         div()
@@ -11160,32 +11239,61 @@ fn listed_matches(text: &str, query: &str) -> bool {
     query.split_whitespace().all(|word| text.contains(word))
 }
 
-impl Render for RightPaneView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.composer_cap = style::composer_cap(window, self.previewing);
-        self.watch_burns(cx);
-        if std::mem::take(&mut self.clear_list_filter) {
-            self.list_filter
-                .update(cx, |filter, cx| filter.set_value("", window, cx));
+/// Cached view for [`RightPaneView`]'s thread transcript so composer typing
+/// and dialog updates do not rebuild the message list.
+struct ThreadTranscript {
+    pane: gpui_kit::WeakEntity<RightPaneView>,
+    last_gen: u64,
+    _follow: gpui_kit::Subscription,
+}
+
+impl ThreadTranscript {
+    fn new(pane: Entity<RightPaneView>, last_gen: u64, cx: &mut Context<Self>) -> Self {
+        Self {
+            last_gen,
+            _follow: cx.observe(&pane, |this, pane, cx| {
+                let current = pane.read(cx).thread_gen;
+                if current != this.last_gen {
+                    this.last_gen = current;
+                    cx.notify();
+                }
+            }),
+            pane: pane.downgrade(),
         }
-        let ready = match (&self.content, &self.reply_with) {
-            (Some(RightPaneContent::Thread(thread)), Some((root, _))) => {
-                thread.root.id == *root && self.draft.key() == self.draft_key().as_ref()
-            }
-            _ => false,
+    }
+}
+
+impl Render for ThreadTranscript {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let Some(pane) = self.pane.upgrade() else {
+            return div().into_any_element();
         };
-        if ready && let Some((_, text)) = self.reply_with.take() {
-            self.append_to_reply(&text, window, cx);
-        }
-        if self.focus_reply && matches!(self.content, Some(RightPaneContent::Thread(_))) {
-            self.focus_reply = false;
-            self.composer
-                .update(cx, |composer, cx| composer.focus(window, cx));
-        }
-        let theme = UiTheme::read(cx).clone();
-        let root = div()
-            .child(self.between.clone())
-            .child(self.lightbox(window, cx))
+        pane.update(cx, |this, cx| this.thread_transcript_body(cx))
+    }
+}
+
+impl RightPaneView {
+    fn any_dialog_open(&self, cx: &gpui_kit::App) -> bool {
+        self.leave.is_open()
+            || self.link_check.is_open()
+            || self.source.is_open()
+            || self.no_attachment.is_open()
+            || self.duplicate.is_open()
+            || self.quiet_thread.is_open()
+            || self.reset_mine.is_open()
+            || self.secret_check.is_open()
+            || self.send_guard.is_open()
+            || self.file_rename.read(cx).handle().is_open()
+            || self.reply_editor.read(cx).handle().is_open()
+            || self.discard.is_open()
+    }
+
+    fn render_dialogs(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::AnyElement {
+        div()
             .child(self.leave_dialog(window, cx))
             .child(self.link_check.dialog(
                 "right-pane.link-check",
@@ -11226,6 +11334,46 @@ impl Render for RightPaneView {
                 crate::ui::dialog::dialog("saved-replies.editor", &handle, popup, window, cx)
             })
             .child(self.discard_dialog(window, cx))
+            .into_any_element()
+    }
+}
+
+impl Render for RightPaneView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.composer_cap = style::composer_cap(window, self.previewing);
+        self.watch_burns(cx);
+        if std::mem::take(&mut self.clear_list_filter) {
+            self.list_filter
+                .update(cx, |filter, cx| filter.set_value("", window, cx));
+        }
+        let ready = match (&self.content, &self.reply_with) {
+            (Some(RightPaneContent::Thread(thread)), Some((root, _))) => {
+                thread.root.id == *root && self.draft.key() == self.draft_key().as_ref()
+            }
+            _ => false,
+        };
+        if ready && let Some((_, text)) = self.reply_with.take() {
+            self.append_to_reply(&text, window, cx);
+        }
+        if self.focus_reply && matches!(self.content, Some(RightPaneContent::Thread(_))) {
+            self.focus_reply = false;
+            self.composer
+                .update(cx, |composer, cx| composer.focus(window, cx));
+        }
+        let theme = UiTheme::read(cx).clone();
+        let root = div()
+            .child(self.between.clone())
+            .child(self.lightbox(window, cx))
+            .child({
+                let was_open = self.any_dialog_open(cx);
+                crate::dialog_layer::DialogLayer::cached(
+                    &mut self.dialogs,
+                    cx,
+                    was_open,
+                    Self::any_dialog_open,
+                    Self::render_dialogs,
+                )
+            })
             .child(self.schedule_dialog.clone())
             .child(self.remind_dialog.clone())
             .child(self.links_dialog.clone())
@@ -11269,7 +11417,10 @@ impl Render for RightPaneView {
             // the sidebar's line beside it already draws one.
             .bg(theme.colors.background);
         self.watch_sends(cx);
-        if let Some(RightPaneContent::Thread(thread)) = &self.content {
+        if let Some(RightPaneContent::Thread(thread)) = &self.content
+            && self.menus_gen != self.thread_gen
+        {
+            self.menus_gen = self.thread_gen;
             let has_embeds = std::iter::once(&thread.root)
                 .chain(&thread.replies)
                 .any(|post| !post.embeds.is_empty());
@@ -11292,7 +11443,13 @@ impl Render for RightPaneView {
                     });
             }
         }
-        match self.content.clone() {
+        let cloned_content = match &self.content {
+            Some(RightPaneContent::Thread(thread)) => {
+                Some(RightPaneContent::Thread(std::rc::Rc::clone(thread)))
+            }
+            other => other.clone(),
+        };
+        match cloned_content {
             Some(RightPaneContent::Thread(thread))
                 if self.thread_files.as_ref() == Some(&thread.root.id) =>
             {
@@ -11696,7 +11853,7 @@ impl crate::find_bar::FindHost for RightPaneView {
             }
             None => self.permalink = None,
         }
-        cx.notify();
+        self.notify_thread(cx);
     }
 
     /// Closes the find bar and goes back to the reply box.
@@ -11705,7 +11862,7 @@ impl crate::find_bar::FindHost for RightPaneView {
             self.permalink = None;
             self.composer
                 .update(cx, |composer, cx| composer.focus(window, cx));
-            cx.notify();
+            self.notify_thread(cx);
         }
     }
 }
@@ -12814,7 +12971,7 @@ mod tests {
         let key = |k: &'static str| gpui_kit::Keystroke::parse(k).unwrap();
         cx.update(|window, cx| {
             view.update(cx, |view, cx| {
-                view.set_content(Some(RightPaneContent::Thread(Box::new(thread))), cx);
+                view.set_content(Some(RightPaneContent::Thread(std::rc::Rc::new(thread))), cx);
                 let reply = Some(THREAD_HEAD);
                 assert!(view.selection_key(&key("p"), reply, window, cx));
                 assert!(view.selection_key(&key("s"), reply, window, cx));
@@ -12892,7 +13049,7 @@ mod tests {
         let mut cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
         cx.update(|window, cx| {
             view.update(cx, |view, cx| {
-                view.set_content(Some(RightPaneContent::Thread(Box::new(thread))), cx);
+                view.set_content(Some(RightPaneContent::Thread(std::rc::Rc::new(thread))), cx);
                 // The root is the channel's to edit; the reply is the pane's.
                 view.start_edit("root".into(), window, cx);
                 assert!(view.editing.is_none());
@@ -12972,7 +13129,7 @@ mod tests {
         let mut cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
         cx.update(|window, cx| {
             view.update(cx, |view, cx| {
-                view.set_content(Some(RightPaneContent::Thread(Box::new(thread))), cx);
+                view.set_content(Some(RightPaneContent::Thread(std::rc::Rc::new(thread))), cx);
                 view.start_edit("r1".into(), window, cx);
                 view.add_edit_sources(
                     vec![UploadSource::Path(std::path::PathBuf::from(
@@ -13059,7 +13216,7 @@ mod tests {
         };
         cx.update(|window, cx| {
             view.update(cx, |view, cx| {
-                view.set_content(Some(RightPaneContent::Thread(Box::new(thread))), cx);
+                view.set_content(Some(RightPaneContent::Thread(std::rc::Rc::new(thread))), cx);
                 // Online, it is on its way: no menu items, no editor.
                 view.set_away(false, cx);
                 let reply = view.reply_post(&"me:2".into()).unwrap().clone();
@@ -13121,7 +13278,7 @@ mod tests {
         });
         let posts = crate::preview::channel("general").unwrap().posts;
         let thread = |index: usize| {
-            RightPaneContent::Thread(Box::new(
+            RightPaneContent::Thread(std::rc::Rc::new(
                 crate::preview::thread("general", &posts[index].id).unwrap(),
             ))
         };
@@ -13198,7 +13355,7 @@ mod tests {
             crate::settings::SettingsStore::init(None, cx);
         });
         let posts = crate::preview::channel("general").unwrap().posts;
-        let thread = RightPaneContent::Thread(Box::new(
+        let thread = RightPaneContent::Thread(std::rc::Rc::new(
             crate::preview::thread("general", &posts[0].id).unwrap(),
         ));
         let (pane, cx) = cx.add_window_view(|window, cx| RightPaneView::new("me", window, cx));
@@ -13276,7 +13433,7 @@ mod tests {
         let posts = crate::preview::channel("general").unwrap().posts;
         let model = crate::preview::thread("general", &posts[0].id).unwrap();
         let name = model.channel_name.clone();
-        let thread = RightPaneContent::Thread(Box::new(model));
+        let thread = RightPaneContent::Thread(std::rc::Rc::new(model));
         let (pane, cx) = cx.add_window_view(|window, cx| RightPaneView::new("me", window, cx));
         let sent = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
         cx.update(|window, cx| {

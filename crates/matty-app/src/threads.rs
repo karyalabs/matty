@@ -136,7 +136,7 @@ enum ListEntry {
     Snoozed(usize),
     /// The quiet threads' offer to unfollow them.
     Quiet,
-    Thread(Box<ThreadRow>),
+    Thread(usize, SharedString),
     /// Under a filtered list: no matches, or load more to search them.
     FilteredEnd(bool),
     /// Loading or Retry while the server has more.
@@ -150,7 +150,7 @@ impl ListEntry {
         match self {
             Self::Snoozed(_) => "snoozed".into(),
             Self::Quiet => "quiet".into(),
-            Self::Thread(row) => row.id().clone(),
+            Self::Thread(_, id) => id.clone(),
             Self::FilteredEnd(_) => "filtered-end".into(),
             Self::More => "more".into(),
             Self::End => "end".into(),
@@ -224,6 +224,8 @@ pub struct ThreadsView {
     /// Each thread's searchable text, lowercased, built with the model so
     /// filtering doesn't parse every root on every frame.
     haystacks: Vec<String>,
+    /// Precomputed plain-text root snippet kept 1:1 with `model.threads`.
+    previews: Vec<SharedString>,
     /// The rows Unfollow took out and where they were, for Undo (#1571).
     unfollowed: Vec<(usize, ThreadRow)>,
     /// Snoozed threads show in the list, each saying when it comes back
@@ -304,6 +306,7 @@ impl ThreadsView {
             is_saved: None,
             filter,
             haystacks: Vec::new(),
+            previews: Vec::new(),
             unfollowed: Vec::new(),
             show_snoozed: false,
             snooze_wake: None,
@@ -331,6 +334,12 @@ impl ThreadsView {
     pub fn set_model(&mut self, model: ThreadsModel, cx: &mut Context<Self>) {
         self.model = model;
         self.haystacks = self.model.threads.iter().map(haystack).collect();
+        self.previews = self
+            .model
+            .threads
+            .iter()
+            .map(|row| snippet(&row.thread.root.body).into())
+            .collect();
         self.loading_more = false;
         let keep = self
             .selected
@@ -386,6 +395,10 @@ impl ThreadsView {
         let index = index.min(self.model.threads.len());
         self.haystacks
             .insert(index.min(self.haystacks.len()), haystack(&row));
+        self.previews.insert(
+            index.min(self.previews.len()),
+            snippet(&row.thread.root.body).into(),
+        );
         self.model.threads.insert(index, row);
         cx.notify();
     }
@@ -470,7 +483,7 @@ impl ThreadsView {
     /// Shows `thread` in the detail pane.
     fn show(&mut self, thread: ThreadModel, cx: &mut Context<Self>) {
         self.shown = Some(thread.root.id.clone());
-        let content = Some(RightPaneContent::Thread(Box::new(thread)));
+        let content = Some(RightPaneContent::Thread(std::rc::Rc::new(thread)));
         self.detail
             .update(cx, |pane, cx| pane.set_content(content, cx));
         cx.notify();
@@ -551,7 +564,14 @@ impl ThreadsView {
         let entry = match items.get(index) {
             Some(ListEntry::Snoozed(count)) => Some(self.snoozed_row(*count, cx)),
             Some(ListEntry::Quiet) => self.quiet_row(cx),
-            Some(ListEntry::Thread(row)) => Some(self.row(row, cx).into_any_element()),
+            Some(ListEntry::Thread(ix, _)) => self.model.threads.get(*ix).map(|row| {
+                let preview = self
+                    .previews
+                    .get(*ix)
+                    .map(SharedString::as_ref)
+                    .unwrap_or("");
+                self.row(row, preview, cx).into_any_element()
+            }),
             Some(ListEntry::FilteredEnd(none)) => self.filtered_end(*none, cx),
             Some(ListEntry::More) => self.more_row(cx),
             Some(ListEntry::End) => self.end_row(cx),
@@ -1057,6 +1077,9 @@ impl ThreadsView {
                 if index < self.haystacks.len() {
                     self.haystacks.remove(index);
                 }
+                if index < self.previews.len() {
+                    self.previews.remove(index);
+                }
                 // Where it sat in the full list, so Undo, restoring in
                 // this order, puts each back in place.
                 unfollowed.push((index + unfollowed.len(), row));
@@ -1230,9 +1253,12 @@ impl ThreadsView {
     /// What the detail side shows before a thread is picked: like the
     /// official client, it says how many threads have unread replies and
     /// offers to show only those.
-    fn pick_a_thread(&self, rows: &[ThreadRow], cx: &mut Context<Self>) -> gpui_kit::AnyElement {
-        let unread = rows.iter().filter(|row| row.summary.unread()).count();
-        let state = if rows.is_empty() {
+    fn pick_a_thread(&self, indices: &[usize], cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+        let unread = indices
+            .iter()
+            .filter(|&&ix| self.model.threads[ix].summary.unread())
+            .count();
+        let state = if indices.is_empty() {
             style::empty_state(
                 LucideIcon::Search,
                 t!("threads-search-title"),
@@ -1435,6 +1461,9 @@ impl ThreadsView {
                     if index < self.haystacks.len() {
                         self.haystacks.remove(index);
                     }
+                    if index < self.previews.len() {
+                        self.previews.remove(index);
+                    }
                     // Only the latest has an Undo.
                     self.unfollowed = vec![(index, row)];
                 }
@@ -1448,7 +1477,12 @@ impl ThreadsView {
         cx.notify();
     }
 
-    fn row(&self, row: &ThreadRow, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn row(
+        &self,
+        row: &ThreadRow,
+        preview: &str,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
         let clock = ClockFormat::current(cx);
         let root = &row.thread.root;
@@ -1638,7 +1672,7 @@ impl ThreadsView {
                             .overflow_hidden()
                             .type_style(style::UI, &theme)
                             .text_color(theme.colors.muted_foreground)
-                            .child(root_preview(root, &theme)),
+                            .child(root_preview(root, preview, &theme)),
                     )
                     .child(
                         div()
@@ -1852,10 +1886,13 @@ pub(crate) fn ago(millis: i64, now: &jiff::Zoned) -> Option<SharedString> {
 /// What a row shows of its root: the first line of its message, or for a
 /// root with no text, its first file's name and size, or its first message
 /// attachment's title and text, as Mattermost's Threads list does.
-fn root_preview(root: &crate::channel::Post, theme: &UiTheme) -> gpui_kit::AnyElement {
-    let line = snippet(&root.body);
-    if !line.is_empty() {
-        return div().child(line).into_any_element();
+fn root_preview(
+    root: &crate::channel::Post,
+    preview: &str,
+    theme: &UiTheme,
+) -> gpui_kit::AnyElement {
+    if !preview.is_empty() {
+        return div().child(preview.to_owned()).into_any_element();
     }
     if let Some(file) = root.files.first() {
         return div()
@@ -1973,7 +2010,9 @@ impl Render for ThreadsView {
             detail.set_expanded(self.expanded && !self.compact, cx);
         });
         if single && show_detail {
-            return div().size_full().child(self.detail.clone());
+            return div()
+                .size_full()
+                .child(crate::main_window::cached_pane(&self.detail));
         }
         let theme = UiTheme::read(cx).clone();
         let query = self.query(cx);
@@ -1983,40 +2022,43 @@ impl Render for ThreadsView {
         let now_ms = jiff::Timestamp::now().as_millisecond();
         self.wake_for_snoozes(now_ms, cx);
         let mut snoozed = 0;
-        let rows: Vec<ThreadRow> = self
+        let mut row_indices: Vec<usize> = self
             .model
             .threads
             .iter()
+            .enumerate()
             .zip(&self.haystacks)
-            .filter(|(row, _)| !self.unread_only || row.summary.unread())
-            .filter(|(row, _)| self.narrows_to(row))
+            .filter(|((_, row), _)| !self.unread_only || row.summary.unread())
+            .filter(|((_, row), _)| self.narrows_to(row))
             .filter(|(_, haystack)| matches_filter(haystack, &query))
             // A filter finds snoozed threads too, as it is a search.
-            .filter(|(row, _)| {
+            .filter(|((_, row), _)| {
                 let away = crate::thread_snooze::until(row.id(), now_ms, cx).is_some();
                 snoozed += usize::from(away);
                 !away || self.show_snoozed || filtering
             })
-            .map(|(row, _)| row.clone())
+            .map(|((ix, _), _)| ix)
             .collect();
         // Pinned threads first, the latest pinned on top (#1646); the
         // rest keep the server's order, newest reply first.
-        let mut rows = rows;
-        rows.sort_by_key(|row| {
-            std::cmp::Reverse(crate::thread_snooze::pinned_at(row.id(), cx).unwrap_or(i64::MIN))
+        row_indices.sort_by_key(|&ix| {
+            std::cmp::Reverse(
+                crate::thread_snooze::pinned_at(self.model.threads[ix].id(), cx)
+                    .unwrap_or(i64::MIN),
+            )
         });
-        let mut items = Vec::with_capacity(rows.len() + 4);
+        let mut items = Vec::with_capacity(row_indices.len() + 4);
         if snoozed > 0 && !filtering {
             items.push(ListEntry::Snoozed(snoozed));
         }
         if !filtered && self.quiet_row(cx).is_some() {
             items.push(ListEntry::Quiet);
         }
-        let empty = rows.is_empty() && snoozed == 0;
+        let empty = row_indices.is_empty() && snoozed == 0;
         items.extend(
-            rows.iter()
-                .cloned()
-                .map(|row| ListEntry::Thread(Box::new(row))),
+            row_indices
+                .iter()
+                .map(|&ix| ListEntry::Thread(ix, self.model.threads[ix].id().clone())),
         );
         if filtered {
             if self.filtered_end(empty, cx).is_some() {
@@ -2055,7 +2097,7 @@ impl Render for ThreadsView {
             })
             .child(self.filter_row(filtering, cx))
             .child(
-                if rows.is_empty() && snoozed == 0 && !(filtered && self.model.more) {
+                if row_indices.is_empty() && snoozed == 0 && !(filtered && self.model.more) {
                     self.empty(filtered, cx).into_any_element()
                 } else {
                     div()
@@ -2084,7 +2126,7 @@ impl Render for ThreadsView {
             ))
             .when(!self.compact, |row| {
                 row.child(div().flex_1().min_w_0().h_full().child(if show_detail {
-                    self.detail.clone().into_any_element()
+                    crate::main_window::cached_pane(&self.detail)
                 } else {
                     // An empty top row over the picker, as the thread's
                     // header would be, holds the window controls and drags
@@ -2108,7 +2150,7 @@ impl Render for ThreadsView {
                             div()
                                 .flex_1()
                                 .min_h_0()
-                                .child(self.pick_a_thread(&rows, cx)),
+                                .child(self.pick_a_thread(&row_indices, cx)),
                         )
                         .into_any_element()
                 }))

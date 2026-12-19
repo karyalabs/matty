@@ -27,6 +27,9 @@ pub fn source_dialog(
     window: &mut Window,
     cx: &mut App,
 ) -> impl IntoElement + use<> {
+    if !handle.is_open() {
+        return dialog(id, handle, div(), window, cx);
+    }
     let element_id = |part: &str| gpui_kit::ElementId::Name(format!("{id}.{part}").into());
     let body = body.map_or("", |body| body.as_ref());
     let source: SharedString = if wide {

@@ -684,6 +684,7 @@ fn failure(code: &str) -> SharedString {
 /// The Scheduled tab of the Drafts view.
 pub struct ScheduledView {
     rows: Vec<Row>,
+    previews: Vec<SharedString>,
     actions: Entity<MenuState>,
     dialog: Entity<ScheduleDialog>,
     /// The message the dialog edits.
@@ -714,6 +715,7 @@ impl ScheduledView {
         );
         Self {
             rows: Vec::new(),
+            previews: Vec::new(),
             actions: cx.new(|cx| MenuState::new([], cx).compact().consume_dismissing_press()),
             dialog,
             editing: None,
@@ -729,6 +731,10 @@ impl ScheduledView {
 
     pub fn set_rows(&mut self, rows: Vec<Row>, cx: &mut Context<Self>) {
         if self.rows != rows {
+            self.previews = rows
+                .iter()
+                .map(|row| crate::drafts::preview_text(&row.post.message))
+                .collect();
             self.rows = rows;
             cx.notify();
         }
@@ -749,7 +755,16 @@ impl ScheduledView {
     }
 
     pub(crate) fn remove(&mut self, id: &str, cx: &mut Context<Self>) {
-        self.rows.retain(|row| row.post.id != id);
+        let mut idx = 0;
+        self.rows.retain(|row| {
+            let keep = row.post.id != id;
+            if !keep && idx < self.previews.len() {
+                self.previews.remove(idx);
+            } else {
+                idx += 1;
+            }
+            keep
+        });
         cx.notify();
     }
 
@@ -902,11 +917,16 @@ impl ScheduledView {
             } // i18n-ignore: separator
             details.push_str(&t!("scheduled-files", count = row.post.file_ids.len()));
         }
+        let preview = self
+            .previews
+            .get(index)
+            .map(SharedString::as_ref)
+            .unwrap_or("");
         crate::drafts::MessageRow {
             destination: &row.place,
             direct: row.direct,
             thread: !row.post.root_id.is_empty(),
-            body: &row.post.message,
+            preview,
             when: if failed {
                 failure(&row.post.error_code)
             } else {

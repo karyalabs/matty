@@ -3805,6 +3805,12 @@ pub struct ChannelView {
     /// Part of every profile card's id: bumping it after a card's action
     /// closes the card, since a new id starts closed.
     profile_cards: usize,
+    /// Only one row mounts a live `HoverPopover` at a time (#784 perf).
+    active_card: Option<ActiveCard>,
+    /// Dedicated counter view so typing updates never redraw `ChannelView`.
+    draft_counter: Entity<DraftCounter>,
+    /// Generation bumped only when transcript-visible state changes.
+    transcript_gen: u64,
     /// Where each display name's profile sits in the model's `profiles`,
     /// for the rows' avatars and cards: a lookup, not a scan of what can be
     /// the channel's whole member list (#790).
@@ -4075,7 +4081,7 @@ impl PostHost for ChannelView {
             editing.removed.push(file);
         }
         self.list.update(cx, |list, cx| list.remeasure(cx));
-        cx.notify();
+        self.notify_transcript(cx);
     }
 
     fn open_edit_history(&mut self, id: SharedString, cx: &mut Context<Self>) {
@@ -4100,7 +4106,7 @@ impl PostHost for ChannelView {
                 .added
                 .set_status(&file, AttachmentStatus::Uploading(0.));
             cx.emit(ChannelEvent::RetryUpload(file));
-            cx.notify();
+            self.notify_transcript(cx);
         }
     }
 }
@@ -4116,7 +4122,7 @@ impl ChannelView {
         // heights (#1490).
         cx.observe_global::<crate::hidden_users::HiddenUsers>(|this, cx| {
             this.list.update(cx, |list, cx| list.remeasure(cx));
-            cx.notify();
+            this.notify_transcript(cx);
         })
         .detach();
         cx.observe_window_activation(window, |this, window, _| {
@@ -4126,14 +4132,14 @@ impl ChannelView {
         // Undo after a just-edited message's Edited marker comes and goes.
         cx.observe_global::<crate::edit_undo::EditUndo>(|this, cx| {
             this.list.update(cx, |list, cx| list.remeasure(cx));
-            cx.notify();
+            this.notify_transcript(cx);
         })
         .detach();
         // A color tag given or taken away shows beside the composer (#1667);
         // the name's menu lists the user's own links (#1685).
         cx.observe_global::<crate::user_notes::UserNotes>(|this, cx| {
             this.rebuild_header_menu(cx);
-            cx.notify();
+            this.notify_transcript(cx);
         })
         .detach();
         cx.subscribe(
@@ -4150,7 +4156,7 @@ impl ChannelView {
                     this.guard_outside = outside;
                     this.rebuild_header_menu(cx);
                 }
-                cx.notify();
+                this.notify_transcript(cx);
             },
         )
         .detach();
@@ -4331,7 +4337,7 @@ impl ChannelView {
                     && let Some(before) = this.selection_before_menu.take()
                 {
                     this.selection = before;
-                    cx.notify();
+                    this.notify_transcript(cx);
                 }
             }),
             // Typed or set (a draft, a send, a cleared command): the slash
@@ -4409,7 +4415,7 @@ impl ChannelView {
                     model.notifications = notifications;
                 }
                 this.rebuild_header_menu(cx);
-                cx.notify();
+                this.notify_transcript(cx);
                 cx.emit(ChannelEvent::SetNotifications {
                     muted,
                     notifications,
@@ -4427,6 +4433,7 @@ impl ChannelView {
                         let chrome = this.composer_chrome();
                         this.draft_len = text.chars().count();
                         this.draft_words = draft_words(&text, this.draft_len);
+                        this.sync_draft_counter(cx);
                         this.sent.edited(&text);
                         this.draft_changed(&text, cx);
                         let slash_changed = this.slash.edited(&text);
@@ -4642,6 +4649,9 @@ impl ChannelView {
             offline: crate::preview::connection() == crate::main_window::ConnectionState::Offline,
             connected: crate::preview::enabled(),
             profile_cards: 0,
+            active_card: None,
+            draft_counter: cx.new(|_| DraftCounter::new()),
+            transcript_gen: 0,
             profile_index: Rc::default(),
             split_controls: false,
             action_menus: Default::default(),
@@ -4711,6 +4721,7 @@ impl ChannelView {
         let switched = model.as_ref().map(|m| &m.id) != self.model.as_ref().map(|m| &m.id);
         let was_reading = self.reading_here(cx);
         if switched {
+            self.active_card = None;
             self.find = None;
             self.spotlight = None;
             self.picking = None;
@@ -4813,6 +4824,7 @@ impl ChannelView {
             self.slash.reset();
         }
         self.model = model.map(Rc::new);
+        self.sync_draft_counter(cx);
         self.refresh_mention_hops();
         self.take_private_reply(window, cx);
         self.watch_burns(cx);
@@ -4825,7 +4837,7 @@ impl ChannelView {
         if !switched {
             self.follow_meanwhile(was_reading, cx);
         }
-        cx.notify();
+        self.notify_transcript(cx);
     }
 
     /// Keeps where the reader is in the open channel, for when they come
@@ -5041,7 +5053,7 @@ impl ChannelView {
         }
         self.list
             .update(cx, |list, cx| list.scroll_to_item(divider, cx));
-        cx.notify();
+        self.notify_transcript(cx);
     }
 
     /// "Mark as read up to here" (#1555): the channel is unread from the
@@ -5103,7 +5115,7 @@ impl ChannelView {
                 }
             }
         }
-        cx.notify();
+        self.notify_transcript(cx);
     }
 
     fn jump_without_back(&mut self, post: SharedString, cx: &mut Context<Self>) {
@@ -5131,11 +5143,11 @@ impl ChannelView {
                 .await;
             this.update(cx, |this, cx| {
                 this.permalink = None;
-                cx.notify();
+                this.notify_transcript(cx);
             })
             .ok();
         }));
-        cx.notify();
+        self.notify_transcript(cx);
     }
 
     fn apply_pending_jump(&mut self, cx: &mut Context<Self>) {
@@ -5197,7 +5209,7 @@ impl ChannelView {
         self.apply_pending_jump(cx);
         self.refresh_find();
         self.keep_permalink(cx);
-        cx.notify();
+        self.notify_transcript(cx);
     }
 
     /// The post a jump just marked stays where the jump put it while the
@@ -5243,7 +5255,7 @@ impl ChannelView {
         if model.prepend_posts(posts) == 0 {
             self.list
                 .update(cx, |list, cx| list.remeasure_items(0..1, cx));
-            cx.notify();
+            self.notify_transcript(cx);
             return;
         }
         self.rows = Rc::new(model.rows());
@@ -5263,7 +5275,7 @@ impl ChannelView {
         });
         self.apply_pending_jump(cx);
         self.refresh_find();
-        cx.notify();
+        self.notify_transcript(cx);
     }
 
     /// Sync reports where the history stands after a page: at the start,
@@ -5296,7 +5308,7 @@ impl ChannelView {
                 list.scroll_to_end(cx);
             }
         });
-        cx.notify();
+        self.notify_transcript(cx);
     }
 
     /// The connection went down or came back: waiting sends read "Will
@@ -5305,7 +5317,7 @@ impl ChannelView {
         if self.away != away {
             self.away = away;
             self.list.update(cx, |list, cx| list.remeasure(cx));
-            cx.notify();
+            self.notify_transcript(cx);
         }
     }
 
@@ -5314,7 +5326,7 @@ impl ChannelView {
     pub fn set_connected(&mut self, connected: bool, cx: &mut Context<Self>) {
         if self.connected != connected {
             self.connected = connected;
-            cx.notify();
+            self.notify_transcript(cx);
         }
     }
 
@@ -5362,7 +5374,7 @@ impl ChannelView {
                 list.remeasure_items(row..row + 1, cx);
             }
         });
-        cx.notify();
+        self.notify_transcript(cx);
     }
 
     fn watch_burns(&mut self, cx: &mut Context<Self>) {
@@ -5457,7 +5469,7 @@ impl ChannelView {
     /// comes on screen (#1897), until told to stop.
     pub fn wait_for_newest(&mut self, wait: bool, cx: &mut Context<Self>) {
         self.wait_for_newest = wait.then_some((false, false));
-        cx.notify();
+        self.notify_transcript(cx);
     }
 
     fn check_newest(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -5472,7 +5484,7 @@ impl ChannelView {
         if at_newest && !was_at_newest {
             cx.on_next_frame(window, |_, _, cx| cx.emit(ChannelEvent::ReachedNewest));
         } else if recheck {
-            cx.on_next_frame(window, |_, _, cx| cx.notify());
+            cx.on_next_frame(window, |this, _, cx| this.notify_transcript(cx));
         }
     }
 
@@ -5501,7 +5513,7 @@ impl ChannelView {
                 this.list.update(cx, |list, cx| {
                     list.remeasure_items(last.saturating_sub(1)..last, cx)
                 });
-                cx.notify();
+                this.notify_transcript(cx);
             })
             .ok();
         });
@@ -5599,7 +5611,7 @@ impl ChannelView {
             view.update(cx, |this, cx| {
                 this.list
                     .update(cx, |list, cx| list.remeasure_items(0..1, cx));
-                cx.notify();
+                this.notify_transcript(cx);
             })
             .ok();
         });
@@ -5925,7 +5937,7 @@ impl ChannelView {
             self.editing = None;
         }
         self.refresh_find();
-        cx.notify();
+        self.notify_transcript(cx);
     }
 
     /// Removes a post the server deleted. Only its rows leave the list, so
@@ -5972,7 +5984,7 @@ impl ChannelView {
             self.editing = None;
         }
         self.refresh_find();
-        cx.notify();
+        self.notify_transcript(cx);
     }
 
     fn remove_run(&mut self, run: std::ops::Range<usize>, cx: &mut Context<Self>) {
@@ -6078,7 +6090,7 @@ impl ChannelView {
         self.composer.update(cx, |composer, cx| {
             composer.set_placeholder(placeholder, window, cx);
         });
-        cx.notify();
+        self.notify_transcript(cx);
     }
 
     pub fn set_details(&mut self, details: crate::live::Details, cx: &mut Context<Self>) {
@@ -6104,7 +6116,7 @@ impl ChannelView {
                 let model = self.model.clone();
                 self.refresh_header_menu(model.as_deref(), cx);
             }
-            cx.notify();
+            self.notify_transcript(cx);
         }
     }
 
@@ -6156,7 +6168,7 @@ impl ChannelView {
         {
             model.profiles = profiles;
             self.index_profiles();
-            cx.notify();
+            self.notify_transcript(cx);
         }
     }
 
@@ -6189,7 +6201,7 @@ impl ChannelView {
                 self.list
                     .update(cx, |list, cx| list.remeasure_items(last - 1..last, cx));
             }
-            cx.notify();
+            self.notify_transcript(cx);
         }
     }
 
@@ -6205,7 +6217,7 @@ impl ChannelView {
         {
             model.admins = admins;
             model.members_loaded = true;
-            cx.notify();
+            self.notify_transcript(cx);
         }
     }
 
@@ -6330,6 +6342,7 @@ impl ChannelView {
         let text = self.composer.read(cx).value(cx);
         self.draft_len = text.chars().count();
         self.draft_words = draft_words(&text, self.draft_len);
+        self.sync_draft_counter(cx);
     }
 
     /// Quote: the post's Markdown, or the part of it selected, quoted, at
@@ -6358,19 +6371,28 @@ impl ChannelView {
             .map_or(DEFAULT_MAX_POST_SIZE, |channel| channel.max_post_size)
     }
 
+    fn sync_draft_counter(&self, cx: &mut Context<Self>) {
+        let (len, words, max) = (self.draft_len, self.draft_words, self.max_post_size());
+        self.draft_counter
+            .update(cx, |counter, cx| counter.set(len, words, max, cx));
+    }
+
+    pub(crate) fn notify_transcript(&mut self, cx: &mut Context<Self>) {
+        self.transcript_gen = self.transcript_gen.wrapping_add(1);
+        cx.notify();
+    }
+
     /// What this view draws around the composer that depends on the
     /// draft: whether it is empty (the key context), whether it can be
-    /// sent, the length counter while it shows, and the link it previews.
-    fn composer_chrome(&self) -> (bool, bool, Option<(usize, usize)>, Option<SharedString>) {
+    /// sent, whether the counter is shown, whether it exceeds the max length
+    /// (Send as file), and the link it previews.
+    fn composer_chrome(&self) -> (bool, bool, bool, bool, Option<SharedString>) {
         let max = self.max_post_size();
-        let counter = (self.draft_len > max
-            || self.draft_len + max / 10 >= max
-            || self.draft_len >= LONG_DRAFT)
-            .then_some((self.draft_len, self.draft_words));
         (
             self.draft_len == 0,
             self.can_send(),
-            counter,
+            DraftCounter::is_shown(self.draft_len, max),
+            self.draft_len > max,
             self.link.url().cloned(),
         )
     }
@@ -6493,7 +6515,7 @@ impl ChannelView {
             .filter(|editing| editing.added.uploads().iter().any(|upload| upload.id == id))
         {
             editing.added.set_status(id, status);
-            cx.notify();
+            self.notify_transcript(cx);
             return;
         }
         if !self.tray.uploads().iter().any(|upload| upload.id == id) {
@@ -6547,7 +6569,7 @@ impl ChannelView {
             });
         }
         self.list.update(cx, |list, cx| list.remeasure(cx));
-        cx.notify();
+        self.notify_transcript(cx);
     }
 
     fn retry_upload(&mut self, id: &SharedString, cx: &mut Context<Self>) {
@@ -6729,6 +6751,16 @@ impl ChannelView {
     /// The lightbox, with Download for a file and Copy link and Open in
     /// browser for an image the message links to.
     fn lightbox(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !self.lightbox_handle.is_open() {
+            return lightbox(
+                "channel.lightbox",
+                &self.lightbox_handle,
+                &self.lightbox,
+                Vec::new(),
+                window,
+                cx,
+            );
+        }
         let theme = UiTheme::read(cx).clone();
         let icon = |icon: LucideIcon| {
             lucide(icon)
@@ -6928,7 +6960,10 @@ impl ChannelView {
         if let Some(left) = left {
             cx.emit(ChannelEvent::SaveDraft(left));
         }
-        self.draft_len = self.composer.read(cx).value(cx).chars().count();
+        let text = self.composer.read(cx).value(cx);
+        self.draft_len = text.chars().count();
+        self.draft_words = draft_words(&text, self.draft_len);
+        self.sync_draft_counter(cx);
         self.link = Default::default();
         self._link_task = None;
     }
@@ -6976,7 +7011,10 @@ impl ChannelView {
             .draft
             .refresh(&self.composer, &mut self.tray, window, cx)
         {
-            self.draft_len = self.composer.read(cx).value(cx).chars().count();
+            let text = self.composer.read(cx).value(cx);
+            self.draft_len = text.chars().count();
+            self.draft_words = draft_words(&text, self.draft_len);
+            self.sync_draft_counter(cx);
             cx.notify();
         }
     }
@@ -7045,6 +7083,8 @@ impl ChannelView {
             self.composer
                 .update(cx, |composer, cx| composer.set_value("", window, cx));
             self.draft_len = 0;
+            self.draft_words = 0;
+            self.sync_draft_counter(cx);
             return;
         }
         // `s/old/new/` fixes the last message instead of posting (#1501);
@@ -7083,6 +7123,8 @@ impl ChannelView {
             self.composer
                 .update(cx, |composer, cx| composer.set_value("", window, cx));
             self.draft_len = 0;
+            self.draft_words = 0;
+            self.sync_draft_counter(cx);
             return;
         }
         if self.guarded(cx) {
@@ -7166,7 +7208,10 @@ impl ChannelView {
                 cx.background_executor()
                     .timer(std::time::Duration::from_secs(30))
                     .await;
-                if this.update(cx, |_, cx| cx.notify()).is_err() {
+                if this
+                    .update(cx, |this, cx| this.notify_transcript(cx))
+                    .is_err()
+                {
                     break;
                 }
             }
@@ -7182,7 +7227,7 @@ impl ChannelView {
             store.update(cx, |settings| settings.set_display_in(&id, display))
         });
         self.rebuild_header_menu(cx);
-        cx.notify();
+        self.notify_transcript(cx);
     }
 
     /// Where this channel opens when unread (#1773).
@@ -7213,7 +7258,7 @@ impl ChannelView {
             })
         });
         self.rebuild_header_menu(cx);
-        cx.notify();
+        self.notify_transcript(cx);
     }
 
     /// How many loaded posts hiding bot and integration posts leaves out.
@@ -7263,7 +7308,7 @@ impl ChannelView {
                 list.reset(total, cx);
             }
         });
-        cx.notify();
+        self.notify_transcript(cx);
     }
 
     /// What the user hid in this channel (#1678, #1722).
@@ -7356,7 +7401,7 @@ impl ChannelView {
             }
         });
         self.rebuild_header_menu(cx);
-        cx.notify();
+        self.notify_transcript(cx);
     }
 
     /// "Tell me about the next message here" (#1768): on or off for this
@@ -7709,6 +7754,8 @@ impl ChannelView {
         self.composer
             .update(cx, |composer, cx| composer.set_value("", window, cx));
         self.draft_len = 0;
+        self.draft_words = 0;
+        self.sync_draft_counter(cx);
         let unfurl = self.link.sent(&body);
         self._link_task = None;
         let file_ids_empty = file_ids.is_empty();
@@ -7875,7 +7922,7 @@ impl ChannelView {
                 list.scroll_to_item(row, cx);
             }
         });
-        cx.notify();
+        self.notify_transcript(cx);
     }
 
     fn cancel_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -7886,7 +7933,7 @@ impl ChannelView {
             self.composer
                 .update(cx, |composer, cx| composer.focus(window, cx));
             self.list.update(cx, |list, cx| list.remeasure(cx));
-            cx.notify();
+            self.notify_transcript(cx);
         }
     }
 
@@ -7979,7 +8026,7 @@ impl ChannelView {
             return false;
         };
         change(post);
-        cx.notify();
+        self.notify_transcript(cx);
         true
     }
 
@@ -8236,7 +8283,7 @@ impl ChannelView {
             self.list
                 .update(cx, |list, cx| list.remeasure_items(row..row + 1, cx));
         }
-        cx.notify();
+        self.notify_transcript(cx);
     }
 
     /// "Select messages" from a post's menu (#1499): picking starts with
@@ -8286,7 +8333,7 @@ impl ChannelView {
         let rows = self.list.read(cx).item_count();
         self.list
             .update(cx, |list, cx| list.remeasure_items(0..rows, cx));
-        cx.notify();
+        self.notify_transcript(cx);
     }
 
     /// The picked posts as one text, in channel order: each starts with
@@ -9038,7 +9085,7 @@ impl ChannelView {
                         .is_some_and(|(id, _)| *id == author_id);
                     this.spotlight = (!on).then(|| (author_id.clone(), name.clone()));
                     this.list.update(cx, |list, cx| list.remeasure(cx));
-                    cx.notify();
+                    this.notify_transcript(cx);
                 }),
             ));
         }
@@ -9425,7 +9472,7 @@ impl ChannelView {
         if row.is_some() {
             self.selection = row;
             window.focus(&self.list_focus, cx);
-            cx.notify();
+            self.notify_transcript(cx);
         }
     }
 
@@ -10459,7 +10506,7 @@ impl ChannelView {
             }
             ChannelField::ConvertGroup => return,
         };
-        cx.notify();
+        self.notify_transcript(cx);
         cx.emit(event);
     }
 
@@ -10487,7 +10534,7 @@ impl ChannelView {
             return;
         }
         model.banner = Some(banner.clone());
-        cx.notify();
+        self.notify_transcript(cx);
         cx.emit(ChannelEvent::SetBanner(banner));
     }
 
@@ -11390,15 +11437,24 @@ impl ChannelView {
         post: &Post,
         profile: Option<&UserProfile>,
         card: usize,
+        active_card: Option<&ActiveCard>,
         cx: &mut Context<Self>,
     ) -> gpui_kit::AnyElement {
         if let Some(webhook) = &post.webhook {
             let avatar_id = format!("post.{id}.avatar").into();
             let avatar = crate::webhooks::avatar(avatar_id, webhook, &post.author, cx);
             return match profile {
-                Some(profile) => {
-                    Self::webhook_popover(&id, "avatar", post, webhook, avatar, profile, card, cx)
-                }
+                Some(profile) => Self::webhook_popover(
+                    &id,
+                    "avatar",
+                    post,
+                    webhook,
+                    avatar,
+                    profile,
+                    card,
+                    active_card,
+                    cx,
+                ),
                 None => avatar,
             };
         }
@@ -11432,7 +11488,16 @@ impl ChannelView {
             Some(presence) => style::presence_name(&post.author, presence),
             None => post.author.clone(),
         };
-        Self::profile_popover(&id, "profile", label, avatar, profile, card, cx)
+        Self::profile_popover(
+            &id,
+            "profile",
+            label,
+            avatar,
+            profile,
+            card,
+            active_card,
+            cx,
+        )
     }
 
     /// The author's name as a trigger for the same profile card as the
@@ -11443,6 +11508,7 @@ impl ChannelView {
         post: &Post,
         profile: Option<&UserProfile>,
         (card, density): (usize, MessageDensity),
+        active_card: Option<&ActiveCard>,
         cx: &mut Context<Self>,
     ) -> Option<gpui_kit::AnyElement> {
         if let Some(webhook) = &post.webhook {
@@ -11455,6 +11521,7 @@ impl ChannelView {
                     post.author.clone(),
                     profile,
                     card,
+                    active_card,
                     cx,
                 ),
                 None => post.author.clone().into_any_element(),
@@ -11496,7 +11563,8 @@ impl ChannelView {
             .filter(|_| tag != Some(crate::profile::AuthorTag::Bot))
             .filter(|_| SettingsStore::global(cx).read(cx).get().show_positions);
         let note = crate::profile::note_mark(&profile.user_id, cx);
-        let popover = Self::profile_popover(id, "author", name, trigger, profile, card, cx);
+        let popover =
+            Self::profile_popover(id, "author", name, trigger, profile, card, active_card, cx);
         let status = post_row::author_status("post", post, cx);
         if tag.is_none()
             && status.is_none()
@@ -11535,30 +11603,108 @@ impl ChannelView {
         )
     }
 
+    /// Lightweight trigger shown on every row until hovered or clicked, so
+    /// only one `HoverPopover` (with its focus handles and state) is mounted
+    /// at a time.
+    fn inactive_card_trigger(
+        id: &SharedString,
+        slot: &'static str,
+        label: SharedString,
+        trigger: impl IntoElement,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::AnyElement {
+        use gpui_kit::base::TestSupportExt as _;
+        let theme = UiTheme::read(cx);
+        let (hover_id, click_id) = (id.clone(), id.clone());
+        div()
+            .id(gpui_kit::ElementId::Name(
+                format!("post.{id}.{slot}.click").into(),
+            ))
+            .flex()
+            .items_center()
+            .rounded(theme.radius.sm)
+            .cursor_pointer()
+            .role(gpui_kit::Role::Button)
+            .aria_label(label)
+            .on_hover(cx.listener(move |this, over: &bool, _, cx| {
+                if *over
+                    && !this
+                        .active_card
+                        .as_ref()
+                        .is_some_and(|card| card.matches(&hover_id, slot))
+                {
+                    this.active_card = Some(ActiveCard::hover(hover_id.clone(), slot));
+                    this.notify_transcript(cx);
+                }
+            }))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                cx.stop_propagation();
+                let target = click_id.clone();
+                this.active_card = Some(ActiveCard::click(click_id.clone(), slot));
+                this.notify_transcript(cx);
+                // Frame 1 opens HoverPopover and records trigger_bounds via on_prepaint;
+                // Frame 2 redraws so Positioner anchors at the measured trigger bounds.
+                cx.on_next_frame(window, move |this, _, cx| {
+                    if this
+                        .active_card
+                        .as_ref()
+                        .is_some_and(|active| active.matches(&target, slot))
+                    {
+                        this.notify_transcript(cx);
+                    }
+                });
+            }))
+            .child(trigger)
+            .test_support()
+            .into_any_element()
+    }
+
     /// `trigger` wrapped in a webhook post's card, which names the person
     /// who made the integration (`profile`) rather than offering to message
     /// them, as the webapp's does.
     #[allow(clippy::too_many_arguments)]
     fn webhook_popover(
         id: &SharedString,
-        slot: &str,
+        slot: &'static str,
         post: &Post,
         webhook: &crate::webhooks::Webhook,
         trigger: impl IntoElement,
         profile: &UserProfile,
         card: usize,
-        _cx: &mut Context<Self>,
+        active_card: Option<&ActiveCard>,
+        cx: &mut Context<Self>,
     ) -> gpui_kit::AnyElement {
+        let Some(active) = active_card.filter(|active| active.matches(id, slot)) else {
+            return Self::inactive_card_trigger(id, slot, post.author.clone(), trigger, cx);
+        };
         let (card_id, webhook, name, creator) = (
             id.clone(),
             webhook.clone(),
             post.author.clone(),
             profile.username.clone(),
         );
+        let (close_view, close_id) = (cx.entity().downgrade(), id.clone());
         let popover = hover_popover(
             gpui_kit::ElementId::Name(format!("post.{id}.{slot}.{card}").into()),
             post.author.clone(),
         )
+        .open_requested(active.request_open.replace(false))
+        .on_open_change(move |open, _, cx| {
+            if !*open {
+                close_view
+                    .update(cx, |this, cx| {
+                        if this
+                            .active_card
+                            .as_ref()
+                            .is_some_and(|active| active.matches(&close_id, slot))
+                        {
+                            this.active_card = None;
+                            this.notify_transcript(cx);
+                        }
+                    })
+                    .ok();
+            }
+        })
         .trigger(trigger)
         .content(move |_, cx| crate::webhooks::card(&card_id, &webhook, &name, &creator, cx));
         div()
@@ -11573,21 +11719,45 @@ impl ChannelView {
     /// `trigger` wrapped in the author's profile card: resting on it opens
     /// the card, and a click or Enter pins it (gpuicn's hover popover,
     /// #118). `slot` keeps the avatar's card and the name's apart.
+    #[allow(clippy::too_many_arguments)]
     fn profile_popover(
         id: &SharedString,
-        slot: &str,
+        slot: &'static str,
         label: impl Into<SharedString>,
         trigger: impl IntoElement,
         profile: UserProfile,
         card: usize,
+        active_card: Option<&ActiveCard>,
         cx: &mut Context<Self>,
     ) -> gpui_kit::AnyElement {
+        let label = label.into();
+        let Some(active) = active_card.filter(|active| active.matches(id, slot)) else {
+            return Self::inactive_card_trigger(id, slot, label, trigger, cx);
+        };
         let view = cx.entity().downgrade();
         let card_id = id.clone();
+        let (close_view, close_id) = (view.clone(), id.clone());
         let popover = hover_popover(
             gpui_kit::ElementId::Name(format!("post.{id}.{slot}.{card}").into()),
             label,
         )
+        .open_requested(active.request_open.replace(false))
+        .on_open_change(move |open, _, cx| {
+            if !*open {
+                close_view
+                    .update(cx, |this, cx| {
+                        if this
+                            .active_card
+                            .as_ref()
+                            .is_some_and(|active| active.matches(&close_id, slot))
+                        {
+                            this.active_card = None;
+                            this.notify_transcript(cx);
+                        }
+                    })
+                    .ok();
+            }
+        })
         .trigger(trigger)
         .content(move |_, cx| {
             let (message_view, mention_view, view_view, add_view, status_view) = (
@@ -11612,10 +11782,11 @@ impl ChannelView {
                         .ok();
                 });
             }
-            // Each action closes the card by giving it a fresh id.
+            // Each action closes the card and bumps its id so reopening starts clean.
             let close = |this: &mut Self, cx: &mut Context<Self>| {
+                this.active_card = None;
                 this.profile_cards += 1;
-                cx.notify();
+                this.notify_transcript(cx);
             };
             profile_card(
                 &card_id,
@@ -11715,6 +11886,7 @@ impl ChannelView {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn post_row(
         (channel, post_index, continuation): (&Rc<ChannelModel>, usize, bool),
         profile: Option<&UserProfile>,
@@ -11739,6 +11911,7 @@ impl ChannelView {
             MessageDensity,
             bool,
         ),
+        active_card: Option<&ActiveCard>,
         menus: &crate::interactive::Menus,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
@@ -11746,8 +11919,9 @@ impl ChannelView {
         let theme = UiTheme::read(cx).clone();
         let id = post.id.clone();
         let view = cx.entity().downgrade();
-        let avatar = Self::avatar(id.clone(), post, profile, profile_card, cx);
-        let author = Self::author_name(&id, post, profile, (profile_card, density), cx);
+        let avatar = Self::avatar(id.clone(), post, profile, profile_card, active_card, cx);
+        let author =
+            Self::author_name(&id, post, profile, (profile_card, density), active_card, cx);
         let above_body = post
             .reply_to
             .as_ref()
@@ -12488,6 +12662,7 @@ impl ChannelView {
                                         .as_ref()
                                         .is_some_and(|(id, _)| *id == post.author_id),
                                 ),
+                                this.active_card.as_ref(),
                                 &this.action_menus,
                                 cx,
                             )
@@ -12512,7 +12687,7 @@ impl ChannelView {
                                         && !seen.borrow().contains(&id)
                                     {
                                         seen.borrow_mut().push(id.clone());
-                                        view.update(cx, |_, cx| cx.notify()).ok();
+                                        view.update(cx, |this, cx| this.notify_transcript(cx)).ok();
                                     }
                                 })
                                 .into_any_element()
@@ -12564,7 +12739,7 @@ impl ChannelView {
             self.composer
                 .update(cx, |composer, cx| composer.focus(window, cx));
         }
-        cx.notify();
+        self.notify_transcript(cx);
     }
 
     /// Enters selection mode on the newest post, from Shift+Tab in the
@@ -12577,7 +12752,7 @@ impl ChannelView {
         if newest.is_some() {
             self.selection = newest;
             window.focus(&self.list_focus, cx);
-            cx.notify();
+            self.notify_transcript(cx);
         }
     }
 
@@ -12654,7 +12829,7 @@ impl ChannelView {
             "enter" => return self.open_selected_images(id, window, cx),
             _ => return false,
         }
-        cx.notify();
+        self.notify_transcript(cx);
         true
     }
 
@@ -12793,7 +12968,7 @@ impl ChannelView {
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.spotlight = None;
                             this.list.update(cx, |list, cx| list.remeasure(cx));
-                            cx.notify();
+                            this.notify_transcript(cx);
                         })),
                 ),
         )
@@ -13059,27 +13234,8 @@ impl ChannelView {
         let theme = UiTheme::read(cx).clone();
         let max = self.max_post_size();
         let over = self.draft_len > max;
-        // The counter appears in the last tenth and stays while over. A
-        // long draft shows its words and characters before that (#1781).
-        let near = over || self.draft_len + max / 10 >= max;
-        let counter = (near || self.draft_len >= LONG_DRAFT).then(|| {
-            div()
-                .text_color(if over {
-                    theme.colors.destructive
-                } else {
-                    theme.colors.muted_foreground
-                })
-                .child(if near {
-                    format!("{} / {}", self.draft_len, max).into()
-                } else {
-                    t!(
-                        "chan-draft-count",
-                        words = self.draft_words,
-                        characters = self.draft_len
-                    )
-                })
-                .into_any_element()
-        });
+        let counter = DraftCounter::is_shown(self.draft_len, max)
+            .then(|| self.draft_counter.clone().into_any_element());
         // Too long to send: offer it as a text file instead, as Discord
         // and Slack do (#1491).
         let as_file = (over && !crate::priority::Features::read(cx).no_attachments).then(|| {
@@ -13284,6 +13440,30 @@ fn empty_text(connected: bool) -> (SharedString, SharedString) {
 }
 
 impl ChannelView {
+    fn any_dialog_open(&self, cx: &gpui_kit::App) -> bool {
+        self.delete.is_open()
+            || self.source.is_open()
+            || self.edit.read(cx).handle().is_open()
+            || self.banner_edit.read(cx).handle().is_open()
+            || self.notifications.read(cx).handle().is_open()
+            || self.add_members.read(cx).handle().is_open()
+            || self.leave.is_open()
+            || self.channel_wide.is_open()
+            || self.no_attachment.is_open()
+            || self.duplicate.is_open()
+            || self.private_link_check.is_open()
+            || self.mistyped_check.is_open()
+            || self.link_check.is_open()
+            || self.secret_check.is_open()
+            || self.send_guard.is_open()
+            || self.file_rename.read(cx).handle().is_open()
+            || self.reply_editor.read(cx).handle().is_open()
+            || self.persistent.is_open()
+            || self.archive.is_open()
+            || self.tick.is_open()
+            || self.convert.is_open()
+    }
+
     fn render_dialogs(
         &mut self,
         window: &mut Window,
@@ -13388,11 +13568,12 @@ impl Render for ChannelView {
         let Some(channel) = self.model.clone() else {
             return root.child(Self::empty(self.connected, cx));
         };
+        let transcript_gen = self.transcript_gen;
         let transcript = self
             .transcript
             .get_or_insert_with(|| {
                 let channel = cx.entity();
-                cx.new(|cx| Transcript::new(channel, cx))
+                cx.new(|cx| Transcript::new(channel, transcript_gen, cx))
             })
             .clone();
         let body = transcript.cached(gpui_kit::StyleRefinement::default().size_full());
@@ -13412,7 +13593,7 @@ impl Render for ChannelView {
                 let painted = f32::from(bounds.size.width);
                 if (width.get() - painted).abs() >= 1. {
                     width.set(painted);
-                    view.update(cx, |_, cx| cx.notify()).ok();
+                    view.update(cx, |this, cx| this.notify_transcript(cx)).ok();
                 }
             })
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
@@ -13481,11 +13662,16 @@ impl Render for ChannelView {
                 &self.menu,
                 t!("chan-message-actions"),
             ))
-            .child(crate::dialog_layer::DialogLayer::cached(
-                &mut self.dialogs,
-                cx,
-                Self::render_dialogs,
-            ))
+            .child({
+                let was_open = self.any_dialog_open(cx);
+                crate::dialog_layer::DialogLayer::cached(
+                    &mut self.dialogs,
+                    cx,
+                    was_open,
+                    Self::any_dialog_open,
+                    Self::render_dialogs,
+                )
+            })
             .child(self.lightbox(window, cx))
             .child(self.schedule_dialog.clone())
             .child(self.jump_date.clone())
@@ -13507,19 +13693,119 @@ pub(crate) fn transcript_area(body: impl IntoElement, picking: bool) -> impl Int
         })
 }
 
+#[derive(Clone)]
+struct ActiveCard {
+    post_id: SharedString,
+    slot: &'static str,
+    request_open: Rc<std::cell::Cell<bool>>,
+}
+
+impl ActiveCard {
+    fn hover(post_id: SharedString, slot: &'static str) -> Self {
+        Self {
+            post_id,
+            slot,
+            request_open: Rc::new(std::cell::Cell::new(false)),
+        }
+    }
+
+    fn click(post_id: SharedString, slot: &'static str) -> Self {
+        Self {
+            post_id,
+            slot,
+            request_open: Rc::new(std::cell::Cell::new(true)),
+        }
+    }
+
+    fn matches(&self, post_id: &SharedString, slot: &'static str) -> bool {
+        self.slot == slot && self.post_id == *post_id
+    }
+}
+
+/// Live draft character/word counter isolated as its own view so typing never
+/// redraws `ChannelView` or `Transcript`.
+struct DraftCounter {
+    len: usize,
+    words: usize,
+    max: usize,
+}
+
+impl DraftCounter {
+    fn new() -> Self {
+        Self {
+            len: 0,
+            words: 0,
+            max: DEFAULT_MAX_POST_SIZE,
+        }
+    }
+
+    fn is_shown(len: usize, max: usize) -> bool {
+        len > max || len + max / 10 >= max || len >= LONG_DRAFT
+    }
+
+    fn set(&mut self, len: usize, words: usize, max: usize, cx: &mut Context<Self>) {
+        if self.len == len && self.words == words && self.max == max {
+            return;
+        }
+        let was_shown = Self::is_shown(self.len, self.max);
+        let now_shown = Self::is_shown(len, max);
+        self.len = len;
+        self.words = words;
+        self.max = max;
+        if was_shown || now_shown {
+            cx.notify();
+        }
+    }
+}
+
+impl Render for DraftCounter {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let over = self.len > self.max;
+        let near = over || self.len + self.max / 10 >= self.max;
+        if !near && self.len < LONG_DRAFT {
+            return div().into_any_element();
+        }
+        let theme = UiTheme::read(cx);
+        div()
+            .text_color(if over {
+                theme.colors.destructive
+            } else {
+                theme.colors.muted_foreground
+            })
+            .child(if near {
+                format!("{} / {}", self.len, self.max).into()
+            } else {
+                t!(
+                    "chan-draft-count",
+                    words = self.words,
+                    characters = self.len
+                )
+            })
+            .into_any_element()
+    }
+}
+
 /// A [`ChannelView`]'s messages as a view of their own, drawn from the
 /// channel view's state. GPUI reuses a cached view's last frame until that
-/// view is notified, so this one follows every notify of the channel view,
-/// but not the composer redrawing itself as the user types (#818).
+/// view is notified, so this one follows transcript-affecting notifies of
+/// the channel view, skipping composer-only and dialog-only redraws (#818).
 pub struct Transcript {
     channel: gpui_kit::WeakEntity<ChannelView>,
+    last_gen: u64,
     _follow: gpui_kit::Subscription,
 }
 
 impl Transcript {
-    fn new(channel: Entity<ChannelView>, cx: &mut Context<Self>) -> Self {
+    fn new(channel: Entity<ChannelView>, last_gen: u64, cx: &mut Context<Self>) -> Self {
         Self {
-            _follow: cx.observe(&channel, |_, _, cx| cx.notify()),
+            last_gen,
+            _follow: cx.observe(&channel, |this, channel, cx| {
+                let current = channel.read(cx).transcript_gen;
+                if current != this.last_gen {
+                    this.last_gen = current;
+                    cx.notify();
+                }
+            }),
             channel: channel.downgrade(),
         }
     }
@@ -13561,7 +13847,7 @@ impl ChannelView {
                     .await;
                 this.update(cx, |this, cx| {
                     this.day_shown = false;
-                    cx.notify();
+                    this.notify_transcript(cx);
                 })
                 .ok();
             }));
@@ -13590,7 +13876,7 @@ impl ChannelView {
                         // It stays while the pointer is on it, to be clicked.
                         .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                             this.day_hovered = *hovered;
-                            cx.notify();
+                            this.notify_transcript(cx);
                         }))
                         .on_click(cx.listener(|this, _, window, cx| {
                             cx.stop_propagation();
@@ -17411,7 +17697,7 @@ mod tests {
                     .unwrap();
                 this.selection = Some(row);
                 window.focus(&this.list_focus, cx);
-                cx.notify();
+                this.notify_transcript(cx);
             });
             window.draw(cx).clear(cx);
         });
