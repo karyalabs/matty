@@ -371,20 +371,10 @@ fn unclosed_fence_split(text: &str) -> Option<(usize, usize)> {
     for line in text.split_inclusive('\n') {
         let start = offset;
         offset += line.len();
-        let body = line.trim_end_matches(['\n', '\r']);
-        let indent = body.len() - body.trim_start_matches(' ').len();
-        if indent > 3 {
-            continue;
-        }
-        let trimmed = &body[indent..];
-        let Some(fence_char) = trimmed.chars().next().filter(|c| matches!(c, '`' | '~')) else {
+        let Some((fence_char, fence_len, after)) = crate::fence::fence_of(line, Some(3)) else {
             continue;
         };
-        let fence_len = trimmed.len() - trimmed.trim_start_matches(fence_char).len();
-        if fence_len < 3 {
-            continue;
-        }
-        let after = &trimmed[fence_len..];
+        let indent = line.len() - line.trim_start_matches(' ').len();
         match &mut open {
             None => {
                 // A backtick fence's info string cannot hold a backtick.
@@ -430,18 +420,9 @@ pub fn image_dimensions(text: &str) -> (String, Vec<ImageDimensions>) {
         return (text.to_owned(), sizes);
     }
     let mut out = String::with_capacity(text.len());
-    let mut fence: Option<&str> = None;
+    let mut fences = crate::Fences::new();
     for line in text.split_inclusive('\n') {
-        let trimmed = line.trim_start();
-        if let Some(open) = fence {
-            if trimmed.starts_with(open) {
-                fence = None;
-            }
-            out.push_str(line);
-            continue;
-        }
-        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
-            fence = Some(&trimmed[..3]);
+        if fences.code_line(line) {
             out.push_str(line);
             continue;
         }
@@ -693,6 +674,13 @@ mod tests {
             "![a](a.png \"=100\")",
             "![a](a.png =big)",
             "```\n![a](a.png =10x10)\n```",
+            // A long fence holds shorter ones, which close nothing.
+            "````\n```\n![a](a.png =10x10)\n```\n````",
+            "~~~~\n~~~\n![a](a.png =10x10)\n~~~~",
+            // ``` cannot close ````: the rest is code to the end.
+            "````\n```\n![a](a.png =10x10)",
+            // A fence in a nested list item, four spaces in.
+            "- a\n  - b\n    ```\n    ![a](a.png =10x10)\n    ```",
         ] {
             assert_eq!(
                 image_dimensions(text),
@@ -700,5 +688,7 @@ mod tests {
                 "{text:?}"
             );
         }
+        let (_, sizes) = image_dimensions("````\n```\n````\n![a](a.png =10x10)");
+        assert_eq!(sizes.len(), 1, "an image after the block is sized");
     }
 }

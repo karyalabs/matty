@@ -760,11 +760,15 @@ pub enum RightPaneEvent {
     /// dropped it.
     Delete(SharedString),
     /// "Remove from channel" on a member in the channel info (#208).
+    /// Every channel info action names the channel its pane showed when
+    /// it was drawn: a menu can outlive the pane's channel.
     RemoveMember {
+        channel_id: SharedString,
         user_id: SharedString,
     },
     /// "Make channel admin" or "Remove channel admin" on a member (#208).
     SetChannelAdmin {
+        channel_id: SharedString,
         user_id: SharedString,
         admin: bool,
     },
@@ -908,11 +912,19 @@ pub enum RightPaneEvent {
     OpenFile(SharedString),
     /// The user asked for a file's public link, to copy.
     CopyPublicLink(SharedString),
+    /// Copy image for a file, as `ChannelEvent::CopyImage`.
+    CopyImage {
+        file: SharedString,
+        preview: Option<std::sync::Arc<gpui_kit::Image>>,
+    },
+    /// Copy image for a picture already here whole, as
+    /// `ChannelEvent::CopyLoadedImage`.
+    CopyLoadedImage(std::sync::Arc<gpui_kit::Image>),
     /// The lightbox opened on these image files; the window hands their
     /// full size back through `set_full_image`.
     ViewImages(Vec<SharedString>),
-    /// The channel info pane asked for the pinned listing.
-    OpenPinned,
+    /// The channel info pane asked for the channel's pinned listing.
+    OpenPinned(SharedString),
     /// "View edit history" on one of the user's edited posts (#963).
     OpenEditHistory(SharedString),
     /// "Restore" on an earlier version in the edit history (#963).
@@ -923,18 +935,18 @@ pub enum RightPaneEvent {
         current: SharedString,
     },
     /// "Files" in the channel info (#208).
-    OpenChannelFiles,
+    OpenChannelFiles(SharedString),
     /// "Copy link" in the channel info: the channel's address.
     CopyChannelLink(SharedString),
     /// "Notifications" in the channel info: the channel's preferences.
-    OpenChannelNotifications,
+    OpenChannelNotifications(SharedString),
     /// "Add members" in the channel info (#208).
-    AddMembers,
+    AddMembers(SharedString),
     /// "Add a channel purpose" or "Add a channel header" in the channel
     /// info, where it has none.
-    EditChannel(crate::channel_settings::ChannelField),
+    EditChannel(SharedString, crate::channel_settings::ChannelField),
     /// Unarchive on an archived channel's info.
-    Unarchive,
+    Unarchive(SharedString),
     /// The user clicked a link or an entity chip in a message (#103).
     /// A slash command in the reply composer needs the server or the
     /// window (#210).
@@ -1585,6 +1597,91 @@ impl RightPaneView {
     }
 }
 
+impl RightPaneView {
+    /// The image viewer, with a right-click menu for the image it shows, as
+    /// in the channel.
+    fn new_lightbox(cx: &mut Context<Self>) -> Entity<LightboxState> {
+        let view = cx.weak_entity();
+        cx.new(|cx| {
+            let mut lightbox = LightboxState::new([]);
+            lightbox.set_context_menu(
+                move |index, _, _, cx| {
+                    view.upgrade()
+                        .map(|this| this.read(cx).lightbox_menu(&view, index, cx))
+                        .unwrap_or_default()
+                },
+                cx,
+            );
+            lightbox
+        })
+    }
+
+    /// The thread's posts, whose images the lightbox shows.
+    fn lightbox_posts(&self) -> Vec<&Post> {
+        match &self.content {
+            Some(RightPaneContent::Thread(thread)) => std::iter::once(&thread.root)
+                .chain(thread.replies.iter())
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// A right-click on the lightbox's image `index`: Copy image (a file's
+    /// original, fetched if need be), then what the file or link offers.
+    fn lightbox_menu(
+        &self,
+        view: &gpui_kit::WeakEntity<Self>,
+        index: usize,
+        cx: &App,
+    ) -> Vec<crate::ui::menu::MenuItem> {
+        let posts = self.lightbox_posts();
+        let menu = match self.lightbox_items.get(index) {
+            Some(LightboxItem::File(file)) => {
+                let action = |run: fn(&mut Self, SharedString, &mut Context<Self>)| {
+                    let (view, file) = (view.clone(), file.clone());
+                    Rc::new(move |cx: &mut App| {
+                        view.update(cx, |this, cx| run(this, file.clone(), cx)).ok();
+                    }) as crate::post_row::MenuAction
+                };
+                crate::post_row::LightboxMenu {
+                    copy: Some(action(Self::copy_post_image)),
+                    download: Some(action(Self::open_post_file)),
+                    public_link: crate::priority::Features::read(cx)
+                        .public_links
+                        .then(|| action(Self::copy_post_file_link)),
+                    address: None,
+                }
+            }
+            Some(LightboxItem::Link(url)) => crate::post_row::LightboxMenu {
+                copy: posts
+                    .iter()
+                    .flat_map(|post| post.embeds.iter())
+                    .find_map(|embed| match embed {
+                        crate::embeds::Embed::Image(image) if image.url == *url => {
+                            image.loaded.clone()
+                        }
+                        _ => None,
+                    })
+                    .map(|image| {
+                        let view = view.clone();
+                        Rc::new(move |cx: &mut App| {
+                            let image = image.clone();
+                            view.update(cx, |_, cx| {
+                                cx.emit(RightPaneEvent::CopyLoadedImage(image))
+                            })
+                            .ok();
+                        }) as crate::post_row::MenuAction
+                    }),
+                download: None,
+                public_link: None,
+                address: Some(url.clone()),
+            },
+            Some(LightboxItem::Upload(_)) | None => return Vec::new(),
+        };
+        menu.items("thread")
+    }
+}
+
 impl PostHost for RightPaneView {
     const PREFIX: &'static str = "thread";
 
@@ -1738,6 +1835,19 @@ impl PostHost for RightPaneView {
 
     fn copy_post_file_link(&mut self, file: SharedString, cx: &mut Context<Self>) {
         cx.emit(RightPaneEvent::CopyPublicLink(file));
+    }
+
+    fn copy_post_image(&mut self, file: SharedString, cx: &mut Context<Self>) {
+        let preview = self.lightbox_posts().into_iter().find_map(|post| {
+            post.files
+                .iter()
+                .find(|shown| shown.id == file)
+                .and_then(|shown| match &shown.preview {
+                    Some(crate::attachments::UploadSource::Image(image)) => Some(image.clone()),
+                    _ => None,
+                })
+        });
+        cx.emit(RightPaneEvent::CopyImage { file, preview });
     }
 
     fn open_file_menu(
@@ -2117,6 +2227,25 @@ impl RightPaneView {
                         })
                         .unwrap_or(false);
                 }
+                // Up in an empty reply box edits the user's latest reply in
+                // the thread, as Up in the channel's composer does
+                // (`actions::EditLastMessage`); the editor would take it.
+                let mods = &keystroke.modifiers;
+                if keystroke.key == "up"
+                    && !(mods.shift || mods.alt || mods.control || mods.platform)
+                {
+                    return keys
+                        .update(cx, |this, cx| {
+                            if this.draft_len > 0 {
+                                return false;
+                            }
+                            if let Some(id) = this.last_own_reply() {
+                                this.start_edit(id, window, cx);
+                            }
+                            true
+                        })
+                        .unwrap_or(false);
+                }
                 if keystroke.key != "enter"
                     || !(keystroke.modifiers.control || keystroke.modifiers.platform)
                 {
@@ -2460,7 +2589,7 @@ impl RightPaneView {
             unreads_mentions: false,
             suggestions: Vec::new(),
             suggestion_at: None,
-            lightbox: cx.new(|_| LightboxState::new([])),
+            lightbox: Self::new_lightbox(cx),
             _tray_preview: None,
             lightbox_handle: DialogHandle::new(false),
             lightbox_items: Vec::new(),
@@ -3057,6 +3186,7 @@ impl RightPaneView {
             body: body.clone(),
             reactions: vec![],
             mentions_me: false,
+            channel_mentions: Default::default(),
             own_mentions: Default::default(),
             edited: false,
             edited_since_read: false,
@@ -3555,6 +3685,33 @@ impl RightPaneView {
     fn author_in(view: &gpui_kit::WeakEntity<Self>, author: &str, cx: &App) -> Author {
         view.upgrade()
             .and_then(|pane| pane.read(cx).author_of(author))
+    }
+
+    /// The reply box's key context: a composer, empty while nothing is
+    /// typed in it, for the bindings `actions::COMPOSER` and
+    /// `actions::COMPOSER_EMPTY` name.
+    fn composer_context(&self, cx: &App) -> gpui_kit::KeyContext {
+        let mut key = gpui_kit::KeyContext::new_with_defaults(cx.platform_info().os);
+        key.add(actions::COMPOSER);
+        if self.draft_len == 0 {
+            key.add("empty"); // i18n-ignore: a key context
+        }
+        key
+    }
+
+    /// The user's latest reply in the thread that Up in the empty reply box
+    /// edits: sent, or waiting to send, as in the channel. The root is
+    /// edited in its channel, as the row's E does.
+    fn last_own_reply(&self) -> Option<SharedString> {
+        let Some(RightPaneContent::Thread(thread)) = &self.content else {
+            return None;
+        };
+        thread.replies.iter().rev().find_map(|post| {
+            (post.mine
+                && post.kind == PostKind::Regular
+                && (post.status == PostStatus::Sent || waiting_to_send(post, self.away)))
+            .then(|| post.id.clone())
+        })
     }
 
     fn reply_post(&self, id: &SharedString) -> Option<&Post> {
@@ -6955,6 +7112,25 @@ impl RightPaneView {
                 (None, None) => pane.child(
                     div()
                         .flex_shrink_0()
+                        // The reply box is a composer as the channel's is:
+                        // its shortcuts in `actions::bindings()` reach it,
+                        // and Up in it empty edits the user's latest reply.
+                        .key_context(self.composer_context(cx))
+                        .on_action(
+                            cx.listener(|this, _: &actions::EditLastMessage, window, cx| {
+                                if let Some(id) = this.last_own_reply() {
+                                    this.start_edit(id, window, cx);
+                                }
+                            }),
+                        )
+                        .on_action(cx.listener(|this, _: &actions::UndoEdit, window, cx| {
+                            let Some(post) = crate::edit_undo::offered_post(cx).filter(|post| {
+                                this.draft_len == 0 && this.thread_post(post).is_some()
+                            }) else {
+                                return;
+                            };
+                            window.defer(cx, move |_, cx| crate::edit_undo::undo(&post, cx));
+                        }))
                         .on_action(cx.listener(|this, _: &UploadFiles, window, cx| {
                             this.choose_files(window, cx)
                         }))
@@ -9820,7 +9996,11 @@ impl RightPaneView {
                 ChannelKind::Group { .. } => true,
                 ChannelKind::Direct { .. } => false,
             };
+        // Every action here names this channel: a click can come after the
+        // pane moved on to another.
+        let info_id = channel.id.clone();
         let add_text = |id: &'static str, field: ChannelField, cx: &mut Context<Self>| {
+            let edited = info_id.clone();
             Button::new(id)
                 .variant(ButtonVariant::Link)
                 .size(ButtonSize::Sm)
@@ -9829,13 +10009,14 @@ impl RightPaneView {
                     ChannelField::Purpose => t!("pane-add-purpose"),
                     _ => t!("pane-add-header"),
                 })
-                .on_click(
-                    cx.listener(move |_, _, _, cx| cx.emit(RightPaneEvent::EditChannel(field))),
-                )
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    cx.emit(RightPaneEvent::EditChannel(edited.clone(), field))
+                }))
         };
         // As the official client's About area: a pencil shows beside the
         // name, purpose and header on hover, for people who may edit them.
         let pencil = |group: &'static str, field: ChannelField, cx: &mut Context<Self>| {
+            let edited = info_id.clone();
             let label = match field {
                 ChannelField::Name => t!("pane-rename-channel"),
                 ChannelField::Purpose => t!("pane-edit-purpose"),
@@ -9856,7 +10037,7 @@ impl RightPaneView {
                                 .text_color(muted),
                         )
                         .on_click(cx.listener(move |_, _, _, cx| {
-                            cx.emit(RightPaneEvent::EditChannel(field))
+                            cx.emit(RightPaneEvent::EditChannel(edited.clone(), field))
                         })),
                 )
         };
@@ -10090,7 +10271,10 @@ impl RightPaneView {
                     LucideIcon::Pin,
                     false,
                 )
-                .on_click(cx.listener(|_, _, _, cx| cx.emit(RightPaneEvent::OpenPinned))),
+                .on_click(cx.listener({
+                    let id = info_id.clone();
+                    move |_, _, _, cx| cx.emit(RightPaneEvent::OpenPinned(id.clone()))
+                })),
             )
             .child(
                 chip(
@@ -10103,7 +10287,10 @@ impl RightPaneView {
                     LucideIcon::Paperclip,
                     false,
                 )
-                .on_click(cx.listener(|_, _, _, cx| cx.emit(RightPaneEvent::OpenChannelFiles))),
+                .on_click(cx.listener({
+                    let id = info_id.clone();
+                    move |_, _, _, cx| cx.emit(RightPaneEvent::OpenChannelFiles(id.clone()))
+                })),
             )
             // As in Mattermost's channel info: its notification preferences
             // and its link.
@@ -10114,9 +10301,10 @@ impl RightPaneView {
                     LucideIcon::BellRing,
                     false,
                 )
-                .on_click(
-                    cx.listener(|_, _, _, cx| cx.emit(RightPaneEvent::OpenChannelNotifications)),
-                ),
+                .on_click(cx.listener({
+                    let id = info_id.clone();
+                    move |_, _, _, cx| cx.emit(RightPaneEvent::OpenChannelNotifications(id.clone()))
+                })),
             )
             .child({
                 let channel_id = channel_id.clone();
@@ -10396,8 +10584,11 @@ impl RightPaneView {
                                                 )
                                                 .child(t!("pane-add")),
                                         )
-                                        .on_click(cx.listener(|_, _, _, cx| {
-                                            cx.emit(RightPaneEvent::AddMembers)
+                                        .on_click(cx.listener({
+                                            let add_to = info_id.clone();
+                                            move |_, _, _, cx| {
+                                                cx.emit(RightPaneEvent::AddMembers(add_to.clone()))
+                                            }
                                         })),
                                 )
                             }),
@@ -10440,8 +10631,16 @@ impl RightPaneView {
                                 || profile.tag == Some(crate::profile::AuthorTag::Bot))
                             && (!channel.rights.guests_only_removable
                                 || profile.tag == Some(crate::profile::AuthorTag::Guest));
-                        Self::member_row(profile, admin, (roles, removable), managing, &view, cx)
-                            .into_any_element()
+                        Self::member_row(
+                            profile,
+                            &channel.id,
+                            admin,
+                            (roles, removable),
+                            managing,
+                            &view,
+                            cx,
+                        )
+                        .into_any_element()
                     })
                     .collect();
                 let heading = (!rows.is_empty() && !title.is_empty()).then(|| {
@@ -10473,7 +10672,12 @@ impl RightPaneView {
             .gap(theme.space(5.))
             .p(theme.space(4.))
             .when(channel.archived, |pane| {
-                pane.child(archived_note(channel.rights.unarchive, &theme, cx))
+                pane.child(archived_note(
+                    channel.id.clone(),
+                    channel.rights.unarchive,
+                    &theme,
+                    cx,
+                ))
             })
             .child(about)
             .child(actions)
@@ -10591,12 +10795,14 @@ impl RightPaneView {
     /// and removing them (#208).
     fn member_items(
         view: &gpui_kit::WeakEntity<Self>,
+        channel_id: &SharedString,
         profile: &UserProfile,
         admin: bool,
         (roles, removable): (bool, bool),
     ) -> Vec<MenuItem> {
         let (role_view, role_user) = (view.clone(), profile.user_id.clone());
         let (view, user_id) = (view.clone(), profile.user_id.clone());
+        let (role_channel, channel_id) = (channel_id.clone(), channel_id.clone());
         let role = if admin {
             t!("pane-remove-admin")
         } else {
@@ -10607,6 +10813,7 @@ impl RightPaneView {
             items.push(
                 MenuItem::new("info.member.admin", role).on_click(move |_, _, cx| {
                     let event = RightPaneEvent::SetChannelAdmin {
+                        channel_id: role_channel.clone(),
                         user_id: role_user.clone(),
                         admin: !admin,
                     };
@@ -10620,6 +10827,7 @@ impl RightPaneView {
                     .destructive()
                     .on_click(move |_, _, cx| {
                         let event = RightPaneEvent::RemoveMember {
+                            channel_id: channel_id.clone(),
                             user_id: user_id.clone(),
                         };
                         view.update(cx, |_, cx| cx.emit(event)).ok();
@@ -10632,8 +10840,10 @@ impl RightPaneView {
     /// One member, with an Admin badge for a channel admin. `roles` (a
     /// channel admin's) and `removable` (managing members) fill its
     /// right-click menu, [`Self::member_items`].
+    #[allow(clippy::too_many_arguments)]
     fn member_row(
         profile: &UserProfile,
+        channel_id: &SharedString,
         admin: bool,
         (roles, removable): (bool, bool),
         managing: bool,
@@ -10642,6 +10852,7 @@ impl RightPaneView {
     ) -> impl IntoElement + use<> {
         let menu_view = view.clone();
         let menu_profile = profile.clone();
+        let menu_channel = channel_id.clone();
         let theme = UiTheme::read(cx).clone();
         let initial: String = profile.display_name.chars().take(1).collect();
         let username = profile.username.clone();
@@ -10654,6 +10865,7 @@ impl RightPaneView {
         .trigger_with(move |_, _, cx| {
             let (role_view, role_profile) = (menu_view.clone(), menu_profile.clone());
             let (menu_view, menu_profile) = (menu_view.clone(), menu_profile.clone());
+            let (role_channel, menu_channel) = (menu_channel.clone(), menu_channel.clone());
             div()
                 .id(gpui_kit::ElementId::Name(
                     format!("info.member.{}", row_profile.username).into(),
@@ -10664,6 +10876,7 @@ impl RightPaneView {
                         move |event: &gpui_kit::MouseDownEvent, window, cx| {
                             let items = Self::member_items(
                                 &menu_view,
+                                &menu_channel,
                                 &menu_profile,
                                 admin,
                                 (roles, removable),
@@ -10727,6 +10940,7 @@ impl RightPaneView {
                 )
                 .when(managing && (roles || removable), |row| {
                     let (menu_view, menu_profile) = (role_view, role_profile);
+                    let menu_channel = role_channel;
                     // The row's own press opens the profile card; the role
                     // button keeps its press to itself.
                     row.child(div().flex_1()).child(
@@ -10764,6 +10978,7 @@ impl RightPaneView {
                                         cx.stop_propagation();
                                         let items = Self::member_items(
                                             &menu_view,
+                                            &menu_channel,
                                             &menu_profile,
                                             admin,
                                             (roles, removable),
@@ -11584,6 +11799,7 @@ fn closed_note(note: SharedString, theme: &UiTheme) -> impl IntoElement + use<> 
 /// The official Channel info's note on an archived channel, with
 /// Unarchive for those who may.
 fn archived_note(
+    channel_id: SharedString,
     may_unarchive: bool,
     theme: &UiTheme,
     cx: &mut Context<RightPaneView>,
@@ -11617,7 +11833,9 @@ fn archived_note(
                     .variant(ButtonVariant::Outline)
                     .size(ButtonSize::Sm)
                     .label(t!("chan-unarchive"))
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(RightPaneEvent::Unarchive))),
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        cx.emit(RightPaneEvent::Unarchive(channel_id.clone()))
+                    })),
             )
         })
 }
@@ -12253,6 +12471,7 @@ mod tests {
             body: format!("Reply {id}").into(),
             reactions: vec![],
             mentions_me: false,
+            channel_mentions: Default::default(),
             own_mentions: Default::default(),
             edited: false,
             edited_since_read: false,
@@ -12367,6 +12586,67 @@ mod tests {
             waiting_on: Vec::new(),
             people: Vec::new(),
         }
+    }
+
+    /// A member's menu names the channel its info showed when the menu
+    /// opened: chosen after the pane moved on to another channel, Remove
+    /// and Make admin still act on that one.
+    #[gpui_kit::test]
+    fn a_member_menu_acts_on_the_channel_it_opened_on(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::test::TestQueryExt as _;
+        let (view, events, mut cx) = pane(cx);
+        let info = |id: &str| {
+            let mut channel = crate::preview::channel("general").unwrap();
+            channel.id = id.into();
+            channel
+        };
+        let person = info("town").profiles[0].clone();
+        let draw = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.run_until_parked();
+        };
+        cx.update(|window, cx| {
+            view.update(cx, |pane, cx| {
+                pane.set_content(Some(RightPaneContent::ChannelInfo(info("town"))), cx);
+                let items = RightPaneView::member_items(
+                    &cx.entity().downgrade(),
+                    &"town".into(),
+                    &person,
+                    false,
+                    (true, true),
+                );
+                pane.open_menu(
+                    "member",
+                    items,
+                    gpui_kit::point(px(40.), px(40.)),
+                    window,
+                    cx,
+                );
+            })
+        });
+        draw(&mut cx);
+        // The pane moves on to another channel before the user chooses.
+        cx.update(|_, cx| {
+            view.update(cx, |pane, cx| {
+                pane.set_content(Some(RightPaneContent::ChannelInfo(info("general"))), cx)
+            })
+        });
+        draw(&mut cx);
+        let remove = cx.update(|window, _| window.find_by_label("Remove from channel").bounds());
+        cx.simulate_click(remove.center(), Default::default());
+        draw(&mut cx);
+        let named: Vec<String> = events
+            .borrow()
+            .iter()
+            .filter_map(|event| match event {
+                RightPaneEvent::RemoveMember { channel_id, .. }
+                | RightPaneEvent::SetChannelAdmin { channel_id, .. } => {
+                    Some(channel_id.to_string())
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(named, ["town"]);
     }
 
     fn pane(
