@@ -10974,7 +10974,8 @@ impl ChannelView {
     }
 
     fn compact(&self, theme: &UiTheme) -> bool {
-        matches!(self.list_width.get(), width if width > 0. && width < f32::from(scaled(theme, 640.)))
+        gpui_kit::is_mobile()
+            || matches!(self.list_width.get(), width if width > 0. && width < f32::from(scaled(theme, 640.)))
             || (self.chrome.leading && self.chrome.sidebar_hidden && self.chrome.stacked)
     }
 
