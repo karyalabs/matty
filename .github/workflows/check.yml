@@ -121,15 +121,56 @@ jobs:
         with:
           command: check advisories bans licenses sources
 
-  # The required check: one name to wait on, green only when every job passed.
+  # A release-train PR (docs/releasing.md) may only carry the one generated
+  # commit the active plan approved, on the plan's base. No checkout and no
+  # PR code: only GitHub's records of the PR and commits.
+  release-train:
+    if: github.event_name == 'pull_request' && startsWith(github.head_ref, 'train/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -eo pipefail
+          reject() { echo "::error::$1. Regenerate the release plan before merging."; exit 1; }
+          repo="repos/$GITHUB_REPOSITORY"
+          pull=$(gh api "$repo/pulls/$PR")
+          branch=$(jq -er '.head.ref' <<<"$pull")
+          [[ "$branch" =~ ^train/(pin|matty)/([0-9a-f]{40})/([0-9a-f]{40})/[0-9a-f]{64}$ ]] ||
+            reject "Malformed release train branch"
+          base="${BASH_REMATCH[2]}" tree="${BASH_REMATCH[3]}"
+          plan=$(gh api "repos/karyalabs/matty/contents/plan.json?ref=release-train-state" --jq .content | base64 -d)
+          [[ "$(jq -er .digest <<<"$plan")" == "${branch##*/}" ]] || reject "Inactive release plan"
+          head=$(jq -er '.head.sha' <<<"$pull")
+          [[ "$BASE" == "$base" && "$HEAD" == "$head" && "$GITHUB_HEAD_REF" == "$branch" ]] || reject "Stale base or head"
+          jq -e --arg repo "$GITHUB_REPOSITORY" --arg base "$base" '
+            .state == "open" and .head.repo.full_name == $repo and
+            .base.ref == "master" and .base.sha == $base
+          ' <<<"$pull" >/dev/null || reject "Release PR changed repository or base"
+          gh api "$repo/git/commits/$head" |
+            jq -e --arg sha "$head" --arg tree "$tree" --arg base "$base" '
+              .sha == $sha and .tree.sha == $tree and [.parents[].sha] == [$base]
+            ' >/dev/null || reject "Unexpected parent or tree for $head"
+
+  # The required check: one name to wait on, green only when every job passed
+  # (release-train runs only for release-train PRs).
   check:
     if: ${{ !cancelled() }}
-    needs: [linux, macos, deny]
+    needs: [linux, macos, deny, release-train]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
       - env:
           RESULTS: linux=${{ needs.linux.result }} macos=${{ needs.macos.result }} deny=${{ needs.deny.result }}
+          TRAIN: ${{ needs.release-train.result }}
         run: |
-          echo "$RESULTS" | tr ' ' '\n'
+          echo "$RESULTS release-train=$TRAIN" | tr ' ' '\n'
           [[ "$RESULTS" != *=failure* && "$RESULTS" != *=cancelled* && "$RESULTS" != *=skipped* ]]
+          [[ "$TRAIN" == success || "$TRAIN" == skipped ]]
