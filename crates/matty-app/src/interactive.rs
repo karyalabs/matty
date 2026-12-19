@@ -410,6 +410,9 @@ impl Menus {
         cx: &mut Context<T>,
         on_choice: impl Fn(&mut T, ActionChoice, &mut Context<T>) + Clone + 'static,
     ) {
+        if posts.is_empty() && self.states.is_empty() {
+            return;
+        }
         let mut seen = HashSet::new();
         for post in posts {
             for action in actions_of(&post.embeds) {

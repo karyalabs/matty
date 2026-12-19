@@ -75,8 +75,25 @@ pub fn provider(url: &str) -> Option<Provider> {
     None
 }
 
+fn might_have_meeting_link(body: &str) -> bool {
+    let contains_ascii_ci = |needle: &[u8]| {
+        body.as_bytes()
+            .windows(needle.len())
+            .any(|window| window.eq_ignore_ascii_case(needle))
+    };
+    contains_ascii_ci(b"https://")
+        && (contains_ascii_ci(b"zoom.")
+            || contains_ascii_ci(b"meet.google.")
+            || contains_ascii_ci(b"teams.")
+            || contains_ascii_ci(b"webex.")
+            || contains_ascii_ci(b"meet.jit.si"))
+}
+
 /// The first meeting link in a message's text, with what it joins.
 pub fn in_message(body: &str) -> Option<(Provider, SharedString)> {
+    if !might_have_meeting_link(body) {
+        return None;
+    }
     let document = matty_markdown::parse(body);
     matty_markdown::web_links(&document)
         .into_iter()

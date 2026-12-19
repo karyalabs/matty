@@ -2308,6 +2308,7 @@ impl RightPaneView {
                 window,
                 |this, composer, event: &ComposerEvent, window, cx| match event {
                     ComposerEvent::Change => {
+                        let chrome = this.reply_composer_chrome();
                         let send_on = SettingsStore::global(cx).read(cx).get().send_on;
                         crate::channel::follow_send_key(composer, send_on, cx);
                         let text = composer.read(cx).value(cx);
@@ -2319,7 +2320,9 @@ impl RightPaneView {
                         if !this.draft.is_saved(&text) {
                             this.schedule_draft_save(cx);
                         }
-                        cx.notify();
+                        if this.reply_composer_chrome() != chrome {
+                            cx.notify();
+                        }
                     }
                     ComposerEvent::Submit(text) => this.reply(text.clone(), window, cx),
                     ComposerEvent::Autocomplete {
@@ -3358,6 +3361,14 @@ impl RightPaneView {
         });
         self.schedule_draft_save(cx);
         cx.notify();
+    }
+
+    fn reply_composer_chrome(&self) -> (bool, bool, Option<SharedString>) {
+        (
+            self.draft_len > 0,
+            self.slash.error().is_some(),
+            self.link.url().cloned(),
+        )
     }
 
     /// Follows the reply draft's first link, asked about after a pause in
@@ -11259,16 +11270,27 @@ impl Render for RightPaneView {
             .bg(theme.colors.background);
         self.watch_sends(cx);
         if let Some(RightPaneContent::Thread(thread)) = &self.content {
-            let posts: Vec<Post> = std::iter::once(&thread.root)
+            let has_embeds = std::iter::once(&thread.root)
                 .chain(&thread.replies)
-                .filter(|post| !post.embeds.is_empty())
-                .cloned()
-                .collect();
-            self.action_menus
-                .borrow_mut()
-                .sync(&posts, window, cx, |this, choice, cx| {
-                    this.run_action(choice, cx)
-                });
+                .any(|post| !post.embeds.is_empty());
+            if has_embeds {
+                let posts: Vec<Post> = std::iter::once(&thread.root)
+                    .chain(&thread.replies)
+                    .filter(|post| !post.embeds.is_empty())
+                    .cloned()
+                    .collect();
+                self.action_menus
+                    .borrow_mut()
+                    .sync(&posts, window, cx, |this, choice, cx| {
+                        this.run_action(choice, cx)
+                    });
+            } else {
+                self.action_menus
+                    .borrow_mut()
+                    .sync(&[], window, cx, |this, choice, cx| {
+                        this.run_action(choice, cx)
+                    });
+            }
         }
         match self.content.clone() {
             Some(RightPaneContent::Thread(thread))

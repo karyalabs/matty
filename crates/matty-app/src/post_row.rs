@@ -324,7 +324,7 @@ fn sent_at(post: &Post, time: &str, author_zone: Option<&str>, cx: &App) -> Shar
             let at = jiff::Timestamp::from_millisecond(post.created_ms).ok()?;
             crate::profile::their_clock(
                 zone,
-                &jiff::tz::TimeZone::system(),
+                &crate::clock::zone(),
                 at,
                 crate::settings::ClockFormat::current(cx),
             )

@@ -2809,7 +2809,7 @@ fn name_color(user_id: &str, dark: bool) -> gpui_kit::Hsla {
 /// The day a post was made, as search's `on:` reads it, in this
 /// computer's zone (the zone search is sent with).
 pub fn local_day(created_ms: i64) -> Option<SharedString> {
-    local_day_in(created_ms, &jiff::tz::TimeZone::system())
+    local_day_in(created_ms, &crate::clock::zone())
 }
 
 fn local_day_in(created_ms: i64, zone: &jiff::tz::TimeZone) -> Option<SharedString> {
