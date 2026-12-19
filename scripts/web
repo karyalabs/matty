@@ -121,7 +121,7 @@ build() {
     if [[ "$profile" == web ]] && command -v wasm-opt >/dev/null; then
         # The features rustc's wasm32 target emits, plus threads. Not
         # --all-features: newer binaryen then emits imports browsers reject.
-        wasm-opt -Oz --merge-similar-functions --strip-debug --enable-threads --enable-bulk-memory --enable-mutable-globals \
+        wasm-opt -Oz --converge --merge-similar-functions --strip-debug --enable-threads --enable-bulk-memory --enable-mutable-globals \
             --enable-nontrapping-float-to-int --enable-sign-ext --enable-reference-types \
             --enable-multivalue "$app/matty-web_bg.wasm" -o "$app/matty-web_bg.wasm"
     fi
