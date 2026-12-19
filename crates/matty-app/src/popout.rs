@@ -1071,6 +1071,13 @@ impl PopOutView {
         if update.signed_out {
             return self.close(window, cx);
         }
+        if let Some(image) = update.copy_image.take() {
+            self.copy_image(&image, cx);
+        }
+        if update.copy_failed {
+            self.toasts
+                .update(cx, crate::main_window::copy_image_failed);
+        }
         if update.categories.is_some() {
             self.open_with_sync(window, cx);
             let directory = self.live.as_ref().map(Live::directory).unwrap_or_default();
@@ -1468,6 +1475,31 @@ impl PopOutView {
         self.kept_unread = true;
     }
 
+    /// Copy image for a file, at full resolution, as the main window does.
+    fn copy_file_image(&mut self, file_id: &SharedString, cx: &mut Context<Self>) {
+        if let Some(image) = self
+            .live
+            .as_mut()
+            .and_then(|live| live.copy_original(file_id))
+        {
+            self.copy_image(&image, cx);
+        }
+    }
+
+    /// Puts `image` on the clipboard, or says in this window it couldn't.
+    fn copy_image(&self, image: &std::sync::Arc<gpui_kit::Image>, cx: &mut Context<Self>) {
+        let toasts = self.toasts.downgrade();
+        crate::post_row::copy_image(
+            image,
+            move |cx| {
+                toasts
+                    .update(cx, crate::main_window::copy_image_failed)
+                    .ok();
+            },
+            cx,
+        );
+    }
+
     /// Asks the server for a file's public link; it's copied when it comes.
     fn copy_public_link(&mut self, file_id: &SharedString, cx: &mut Context<Self>) {
         let Some(live) = &self.live else {
@@ -1719,6 +1751,8 @@ impl PopOutView {
             ChannelEvent::Remind { post, at } => return self.remind(post, *at, cx),
             ChannelEvent::OpenFile(id) => return self.download_file(id, cx),
             ChannelEvent::CopyPublicLink(id) => return self.copy_public_link(id, cx),
+            ChannelEvent::CopyImage { file, .. } => return self.copy_file_image(file, cx),
+            ChannelEvent::CopyLoadedImage(image) => return self.copy_image(image, cx),
             ChannelEvent::Upload { id, name, source } => {
                 let job = crate::live::UploadJob::new(
                     channel.to_string(),
@@ -2208,6 +2242,8 @@ impl PopOutView {
             RightPaneEvent::Remind { post, at } => return self.remind(post, *at, cx),
             RightPaneEvent::OpenFile(id) => return self.download_file(id, cx),
             RightPaneEvent::CopyPublicLink(id) => return self.copy_public_link(id, cx),
+            RightPaneEvent::CopyImage { file, .. } => return self.copy_file_image(file, cx),
+            RightPaneEvent::CopyLoadedImage(image) => return self.copy_image(image, cx),
             RightPaneEvent::Upload { id, name, source } => {
                 let job = crate::live::UploadJob::new(
                     channel.to_string(),
@@ -2615,5 +2651,46 @@ mod tests {
             .unwrap();
         cx.run_until_parked();
         assert_eq!(saved(cx), 0);
+    }
+
+    /// A Copy image that can't be had says so in the pop-out, in its own
+    /// toast stack, as the main window does.
+    #[gpui_kit::test]
+    fn a_failed_copy_image_shows_a_toast_in_the_pop_out(cx: &mut TestAppContext) {
+        cx.update(crate::test_support::init);
+        let main = Live::with_channel_for_tests();
+        let (fork, _) = main.fork();
+        let (_keep, quiet) = async_channel::unbounded();
+        let server = main.server().to_owned();
+        let popped = cx.add_window(|window, cx| {
+            PopOutView::new(
+                Target::Channel("c".into()),
+                server,
+                Some((fork, quiet)),
+                Host::Window,
+                window,
+                cx,
+            )
+        });
+        cx.run_until_parked();
+        let toast_shown = |cx: &mut TestAppContext| {
+            popped
+                .update(cx, |view, _, cx| {
+                    view.toasts.read(cx).contains("copy-image")
+                })
+                .unwrap()
+        };
+        popped
+            .update(cx, |view, _, cx| view.copy_file_image(&"f1".into(), cx))
+            .unwrap();
+        assert!(!toast_shown(cx), "the original is on its way");
+        let missing = matty_sync::ChangeSet::ImageMissing {
+            file_id: "f1".into(),
+            size: matty_sync::ImageSize::Original,
+        };
+        popped
+            .update(cx, |view, window, cx| view.apply(&missing, window, cx))
+            .unwrap();
+        assert!(toast_shown(cx), "Couldn't copy the image");
     }
 }

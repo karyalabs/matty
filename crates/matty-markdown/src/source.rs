@@ -454,10 +454,15 @@ fn escaped(text: &str) -> String {
 }
 
 /// `source` with each `~name` channel link that [`link_entities_in_source`]
-/// wrote labeled `~Display Name` instead, the way Mattermost shows a
-/// channel mention, for the channels `display_name` knows. A link the
-/// writer labeled themselves, or an unknown channel, stays as it is.
-pub fn label_channel_links(source: &str, display_name: &dyn Fn(&str) -> Option<String>) -> String {
+/// wrote resolved against the channels `display_name` knows, as Mattermost
+/// resolves a channel mention: a known channel's link labeled `~Display
+/// Name`, and an unknown name back to the text it was written as, so "it
+/// took ~12 years" keeps its `~12` (with the tilde escaped, so it starts no
+/// strikethrough). A link the writer labeled themselves stays as it is.
+pub fn resolve_channel_links(
+    source: &str,
+    display_name: &dyn Fn(&str) -> Option<String>,
+) -> String {
     const TARGET: &str = "](matty://channel/";
     let mut out = String::with_capacity(source.len());
     let mut copied = 0;
@@ -481,17 +486,25 @@ pub fn label_channel_links(source: &str, display_name: &dyn Fn(&str) -> Option<S
         {
             continue;
         }
-        let Some(shown) = display_name(name) else {
-            continue;
-        };
-        out.push_str(&source[copied..open + 2]);
-        for c in shown.chars() {
-            if matches!(c, '\\' | '*' | '_' | '[' | ']' | '`' | '<' | '>' | '~') {
-                out.push('\\');
+        out.push_str(&source[copied..open]);
+        match display_name(name) {
+            Some(shown) => {
+                out.push_str("[~");
+                for c in shown.chars() {
+                    if matches!(c, '\\' | '*' | '_' | '[' | ']' | '`' | '<' | '>' | '~') {
+                        out.push('\\');
+                    }
+                    out.push(c);
+                }
+                copied = close;
             }
-            out.push(c);
+            None => {
+                out.push_str("\\~");
+                out.push_str(label);
+                copied = name_start + name_len + 1;
+                from = copied;
+            }
         }
-        copied = close;
     }
     out.push_str(&source[copied..]);
     out
@@ -916,13 +929,52 @@ mod tests {
     fn channel_links_show_display_names() {
         let names = |name: &str| (name == "town-square").then(|| "Town Square [HQ]".to_owned());
         assert_eq!(
-            label_channel_links(
-                &rewrite("see ~Town-Square, ~off-topic and [here](matty://channel/town-square)"),
+            resolve_channel_links(
+                &rewrite("see ~Town-Square, and [here](matty://channel/town-square)"),
                 &names
             ),
             "see [~Town Square \\[HQ\\]](matty://channel/town-square), \
-             [~off-topic](matty://channel/off-topic) and [here](matty://channel/town-square)"
+             and [here](matty://channel/town-square)"
         );
+    }
+
+    /// As in Mattermost, `~name` links only when it names a channel the
+    /// client knows; anything else stays the text it was written as.
+    #[test]
+    fn an_unknown_channel_mention_stays_text() {
+        let names = |name: &str| {
+            ["town-square", "off_topic", "release-2026-11"]
+                .contains(&name)
+                .then(|| name.to_uppercase())
+        };
+        let resolved = |text: &str| resolve_channel_links(&rewrite(text), &names);
+        for (text, shown) in [
+            ("it took ~12 years", "it took \\~12 years"),
+            (
+                "~nope, but ~town-square.",
+                "\\~nope, but [~TOWN-SQUARE](matty://channel/town-square).",
+            ),
+            // Names with underscores and hyphens, punctuation after them.
+            ("~off_topic!", "[~OFF\\_TOPIC](matty://channel/off_topic)!"),
+            (
+                "(~release-2026-11)",
+                "([~RELEASE-2026-11](matty://channel/release-2026-11))",
+            ),
+            (
+                "~release-2026-11-",
+                "[~RELEASE-2026-11](matty://channel/release-2026-11)-",
+            ),
+            // An unknown name with an underscore keeps its escape.
+            ("~not_here", "\\~not\\_here"),
+            // A tilde alone, strikethrough, and an approximate range.
+            ("~ alone", "~ alone"),
+            ("~~struck~~", "~~struck~~"),
+            ("~12 to ~15 years", "\\~12 to \\~15 years"),
+            // Direct and group message names are known only when told.
+            ("~abc__def", "\\~abc\\_\\_def"),
+        ] {
+            assert_eq!(resolved(text), shown, "{text}");
+        }
     }
 
     #[test]

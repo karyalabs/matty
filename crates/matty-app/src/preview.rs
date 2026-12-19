@@ -1102,6 +1102,7 @@ pub fn channel(id: &str) -> Option<ChannelModel> {
         body: body.into(),
         reactions: vec![],
         mentions_me: false,
+        channel_mentions: Default::default(),
         own_mentions: crate::links::OwnMentions {
             username: "arya".into(),
             channel_wide: true,
@@ -1172,7 +1173,8 @@ pub fn channel(id: &str) -> Option<ChannelModel> {
                 "Sam Okafor",
                 "09:14",
                 "Yesterday",
-                "Thanks! Notes are in ~release-2026-11, and the checklist is pinned there. :shipit:",
+                "Thanks! Notes are in ~release-2026-11, and the checklist is pinned there. \
+                 Only took ~12 years. :shipit:",
             )
         },
         Post {
@@ -1403,6 +1405,17 @@ pub fn channel(id: &str) -> Option<ChannelModel> {
                 id: "f-notes".into(),
                 name: "review-notes.pdf".into(),
                 size: 2_516_582,
+                preview: None,
+                width: 0,
+                height: 0,
+                missing: false,
+            },
+            // A name too long for its card, which shows it whole on hover.
+            PostFile {
+                id: "f-checklist".into(),
+                name: "Sidebar review checklist for the design guild, with open questions.pdf"
+                    .into(),
+                size: 184_320,
                 preview: None,
                 width: 0,
                 height: 0,
@@ -2033,6 +2046,7 @@ pub fn incoming(channel_id: &str) -> Vec<Post> {
         body: body.into(),
         reactions: vec![],
         mentions_me: false,
+        channel_mentions: Default::default(),
         own_mentions: Default::default(),
         edited: false,
         edited_since_read: false,
@@ -2375,8 +2389,20 @@ pub fn avatars() -> crate::avatars::Avatars {
 }
 
 /// The fixtures' custom emoji (`:shipit:`) and team icon (Design Guild),
-/// as sync would hand them over (#153).
+/// as sync would hand them over (#153), and their channels' names, which
+/// `~name` mentions link to.
 pub fn share_pictures(cx: &mut gpui_kit::App) {
+    let names = crate::links::ChannelNames::default();
+    names.set(
+        sidebar()
+            .categories
+            .iter()
+            .flat_map(|category| &category.rows)
+            .filter(|row| matches!(row.kind, ChannelKind::Public | ChannelKind::Private))
+            .map(|row| (row.id.to_string(), row.name.to_string()))
+            .collect(),
+    );
+    cx.set_global(names);
     let custom = crate::emoji::CustomEmoji::default();
     custom.set(&[matty_api::models::Emoji {
         id: "e-shipit".into(),
@@ -2626,6 +2652,7 @@ pub(crate) fn thread_in(channel: &ChannelModel, post_id: &str) -> Option<ThreadM
         body: body.into(),
         reactions: vec![],
         mentions_me: false,
+        channel_mentions: Default::default(),
         own_mentions: Default::default(),
         edited: false,
         edited_since_read: false,
@@ -2773,7 +2800,9 @@ pub(crate) fn thread_in(channel: &ChannelModel, post_id: &str) -> Option<ThreadM
                 "r2",
                 "Sam Okafor",
                 "08:35",
-                "Yes, use a fenced block with the language name.",
+                "Yes, use a fenced block with the language name. To show the fences \
+                 themselves, wrap them in four backticks:\n\n````\n```md\n\
+                 ![Diagram](https://example.com/diagram.png =300x200)\n```\n````",
                 false,
             ),
             reply("r3", "Arya", "08:36", "That worked, thanks!", false),

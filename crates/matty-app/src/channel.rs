@@ -48,7 +48,7 @@ use crate::ui::{
     attachment::Attachment,
     avatar::{Avatar, AvatarSize},
     button::{Button, ButtonSize, ButtonVariant, style_button},
-    composer::{Composer, ComposerEvent, ComposerState, ComposerSuggestion},
+    composer::{ComposerEvent, ComposerState, ComposerSuggestion},
     dialog::{DialogHandle, dialog, dialog_description, dialog_popup, dialog_title},
     emoji_picker::{EmojiPicker, EmojiPickerEvent, EmojiPickerState},
     empty::EmptyContent,
@@ -1105,13 +1105,25 @@ pub(crate) fn edit_composer(
     composer
 }
 
-/// The in-place editor for a post: its composer, its files, the key hint and the
-/// Cancel and Save buttons. `prefix` scopes the button ids.
+/// What the edit box's paperclip does.
+pub(crate) type EditAttach = Box<dyn Fn(&gpui_kit::ClickEvent, &mut Window, &mut App)>;
+
+/// The edit box's own buttons beside its formatting: attach, while the
+/// post's files can change, and emoji.
+pub(crate) struct EditTools {
+    pub attach: Option<EditAttach>,
+    pub emoji: Option<gpui_kit::AnyElement>,
+}
+
+/// The in-place editor for a post, laid out as the composer: one box with
+/// the text, the formatting bar and its Aa, attach and emoji, and Cancel
+/// and Save at its right end; the post's files, the mention note and the
+/// key hint under it. `prefix` scopes the ids.
 pub(crate) fn post_editor(
     prefix: &str,
     editor: &crate::post_row::EditBox,
     files: Vec<crate::ui::attachment::Attachment>,
-    tools: Vec<gpui_kit::AnyElement>,
+    tools: EditTools,
     cancel: impl Fn(&mut Window, &mut App) + 'static,
     save: impl Fn(SharedString, &mut Window, &mut App) + 'static,
     cx: &App,
@@ -1119,35 +1131,38 @@ pub(crate) fn post_editor(
     let theme = UiTheme::read(cx).clone();
     let (composer, cap) = (&editor.composer, editor.cap);
     let text = composer.clone();
+    let cancel = Button::new(gpui_kit::ElementId::Name(format!("{prefix}.cancel").into()))
+        .variant(ButtonVariant::Ghost)
+        .size(ButtonSize::Sm)
+        .label(t!("chan-cancel"))
+        .on_click(move |_, window, cx| cancel(window, cx));
+    let save = Button::new(gpui_kit::ElementId::Name(format!("{prefix}.save").into()))
+        .variant(ButtonVariant::Default)
+        .size(ButtonSize::Sm)
+        .label(t!("chan-save-edit"))
+        .on_click(move |_, window, cx| {
+            let value = text.read(cx).value(cx);
+            save(value, window, cx)
+        });
+    let mut box_ = composer_box::ComposerBox::new(prefix.to_owned(), composer, cap)
+        .tools(format_bar::format_tools(composer, &editor.heading));
+    if let Some(attach) = tools.attach {
+        box_ = box_.attach(move |event, window, cx| attach(event, window, cx));
+    }
+    let box_ = box_
+        .trailing(tools.emoji)
+        .trailing(Some(div().w(theme.space(1.))))
+        .trailing(Some(cancel))
+        .trailing(Some(save));
     div()
+        .key_context(actions::EDIT_BOX)
+        // Aa's key works here as in the composer.
+        .on_action(|_: &actions::ToggleFormatting, _, cx| composer_box::toggle_format_bar(cx))
         .flex()
         .flex_col()
         .gap(theme.space(2.))
         .pt(theme.space(1.))
-        // The composer's formatting row, then the attach and emoji
-        // buttons, as Mattermost's edit box has.
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(theme.space(2.))
-                .child(div().flex_1().min_w_0().children(
-                    (!SettingsStore::global(cx).read(cx).get().hide_formatting).then(|| {
-                        composer_box::format_bar(
-                            "edit",
-                            format_bar::format_tools(composer, &editor.heading),
-                            cx,
-                        )
-                    }),
-                ))
-                .children(tools),
-        )
-        .child(
-            Composer::new(composer)
-                .type_style(style::BODY, &theme)
-                .max_height(cap)
-                .rounded(theme.radius.md),
-        )
+        .child(box_)
         // The post's files, each removable, under the text as in
         // Mattermost's edit box.
         .children((!files.is_empty()).then(|| {
@@ -1173,35 +1188,13 @@ pub(crate) fn post_editor(
                 )
                 .child(t!("chan-edit-mention-note"))
         }))
+        // The keys, under the box as Mattermost's "ENTER to Save, ESC to
+        // Cancel".
         .child(
             div()
-                .flex()
-                .items_center()
-                .gap(theme.space(2.))
-                .child(
-                    div()
-                        .flex_1()
-                        .type_style(style::META, &theme)
-                        .text_color(theme.colors.muted_foreground)
-                        .child(t!("chan-edit-hint")),
-                )
-                .child(
-                    Button::new(gpui_kit::ElementId::Name(format!("{prefix}.cancel").into()))
-                        .variant(ButtonVariant::Ghost)
-                        .size(ButtonSize::Sm)
-                        .label(t!("chan-cancel"))
-                        .on_click(move |_, window, cx| cancel(window, cx)),
-                )
-                .child(
-                    Button::new(gpui_kit::ElementId::Name(format!("{prefix}.save").into()))
-                        .variant(ButtonVariant::Default)
-                        .size(ButtonSize::Sm)
-                        .label(t!("chan-save-edit"))
-                        .on_click(move |_, window, cx| {
-                            let value = text.read(cx).value(cx);
-                            save(value, window, cx)
-                        }),
-                ),
+                .type_style(style::META, &theme)
+                .text_color(theme.colors.muted_foreground)
+                .child(t!("chan-edit-hint")),
         )
 }
 
@@ -1595,6 +1588,9 @@ pub struct Post {
     /// Which of the body's mentions are the viewer's, to fill as in
     /// Mattermost; other mentions read as links.
     pub own_mentions: crate::links::OwnMentions,
+    /// The channels the server found the body mentions, which link even
+    /// when the user is not in them.
+    pub channel_mentions: crate::links::ChannelMentions,
     pub edited: bool,
     /// Someone else edited it after the user last read the channel
     /// (#2038).
@@ -3144,6 +3140,15 @@ pub enum ChannelEvent {
     SaveFile(SharedString),
     /// The user asked for a file's public link, to copy.
     CopyPublicLink(SharedString),
+    /// Copy image for a file: its original, full resolution, which may
+    /// have to be fetched; `preview` is the picture on screen, for the
+    /// preview data, which has no server to fetch from.
+    CopyImage {
+        file: SharedString,
+        preview: Option<Arc<gpui_kit::Image>>,
+    },
+    /// Copy image for a picture already here whole, such as a linked one.
+    CopyLoadedImage(Arc<gpui_kit::Image>),
     /// The lightbox opened on these image files; sync fetches their full
     /// size and the window hands them back through `set_full_image`.
     ViewImages(Vec<SharedString>),
@@ -3970,6 +3975,23 @@ impl PostHost for ChannelView {
         cx.emit(ChannelEvent::CopyPublicLink(file));
     }
 
+    fn copy_post_image(&mut self, file: SharedString, cx: &mut Context<Self>) {
+        let preview = self
+            .model
+            .iter()
+            .flat_map(|model| model.posts.iter())
+            .find_map(|post| {
+                post.files
+                    .iter()
+                    .find(|shown| shown.id == file)
+                    .and_then(|shown| match &shown.preview {
+                        Some(crate::attachments::UploadSource::Image(image)) => Some(image.clone()),
+                        _ => None,
+                    })
+            });
+        cx.emit(ChannelEvent::CopyImage { file, preview });
+    }
+
     fn open_file_menu(
         &mut self,
         id: SharedString,
@@ -4602,7 +4624,7 @@ impl ChannelView {
             tray: UploadTray::new("upload"),
             dialogs: None,
             transcript: None,
-            lightbox: cx.new(|_| LightboxState::new([])),
+            lightbox: Self::new_lightbox(cx),
             _tray_preview: None,
             lightbox_handle: DialogHandle::new(false),
             lightbox_items: Vec::new(),
@@ -5112,6 +5134,23 @@ impl ChannelView {
             }
         }
         self.notify_transcript(cx);
+    }
+
+    /// The jump waiting for its post, the post asked of sync, and the post
+    /// tinted as a permalink target.
+    #[cfg(test)]
+    pub(crate) fn jump_for_tests(
+        &self,
+    ) -> (
+        Option<SharedString>,
+        Option<SharedString>,
+        Option<SharedString>,
+    ) {
+        (
+            self.pending_jump.clone(),
+            self.jump_asked.clone(),
+            self.permalink.clone(),
+        )
     }
 
     fn jump_without_back(&mut self, post: SharedString, cx: &mut Context<Self>) {
@@ -6582,6 +6621,80 @@ impl ChannelView {
         self.send_confirmed(text, window, cx);
     }
 
+    /// The image viewer, with a right-click menu for the image it shows.
+    fn new_lightbox(cx: &mut Context<Self>) -> Entity<LightboxState> {
+        let view = cx.weak_entity();
+        cx.new(|cx| {
+            let mut lightbox = LightboxState::new([]);
+            lightbox.set_context_menu(
+                move |index, _, _, cx| {
+                    view.upgrade()
+                        .map(|this| this.read(cx).lightbox_menu(&view, index, cx))
+                        .unwrap_or_default()
+                },
+                cx,
+            );
+            lightbox
+        })
+    }
+
+    /// A right-click on the lightbox's image `index`: Copy image (a file's
+    /// original, fetched if need be; a linked image as loaded), then what
+    /// the file or link offers.
+    fn lightbox_menu(
+        &self,
+        view: &gpui_kit::WeakEntity<Self>,
+        index: usize,
+        cx: &App,
+    ) -> Vec<crate::ui::menu::MenuItem> {
+        let post = self
+            .lightbox_post
+            .as_ref()
+            .and_then(|id| self.shown_post(id));
+        let menu = match self.lightbox_items.get(index) {
+            Some(LightboxItem::File(file)) => {
+                let action = |run: fn(&mut Self, SharedString, &mut Context<Self>)| {
+                    let (view, file) = (view.clone(), file.clone());
+                    Rc::new(move |cx: &mut App| {
+                        view.update(cx, |this, cx| run(this, file.clone(), cx)).ok();
+                    }) as crate::post_row::MenuAction
+                };
+                crate::post_row::LightboxMenu {
+                    copy: Some(action(Self::copy_post_image)),
+                    download: Some(action(Self::open_post_file)),
+                    public_link: crate::priority::Features::read(cx)
+                        .public_links
+                        .then(|| action(Self::copy_post_file_link)),
+                    address: None,
+                }
+            }
+            Some(LightboxItem::Link(url)) => crate::post_row::LightboxMenu {
+                copy: post
+                    .and_then(|post| {
+                        post.embeds.iter().find_map(|embed| match embed {
+                            crate::embeds::Embed::Image(image) if image.url == *url => {
+                                image.loaded.clone()
+                            }
+                            _ => None,
+                        })
+                    })
+                    .map(|image| {
+                        let view = view.clone();
+                        Rc::new(move |cx: &mut App| {
+                            let image = image.clone();
+                            view.update(cx, |_, cx| cx.emit(ChannelEvent::CopyLoadedImage(image)))
+                                .ok();
+                        }) as crate::post_row::MenuAction
+                    }),
+                download: None,
+                public_link: None,
+                address: Some(url.clone()),
+            },
+            Some(LightboxItem::Upload(_)) | None => return Vec::new(),
+        };
+        menu.items("post")
+    }
+
     /// Opens the lightbox over the images of `post`, at image `index`:
     /// its image files first, then the images its message links to.
     fn open_lightbox(
@@ -7714,6 +7827,7 @@ impl ChannelView {
             body: body.clone(),
             reactions: vec![],
             mentions_me: false,
+            channel_mentions: Default::default(),
             own_mentions: Default::default(),
             edited: false,
             edited_since_read: false,
@@ -15728,6 +15842,7 @@ mod tests {
             body: "hi".into(),
             reactions: vec![],
             mentions_me: false,
+            channel_mentions: Default::default(),
             own_mentions: Default::default(),
             edited: false,
             edited_since_read: false,

@@ -11,8 +11,7 @@ use crate::ui::dialog::{DialogHandle, dialog, dialog_close, dialog_popup, dialog
 /// `body` fenced so that nothing in it, backticks included, ends the
 /// block early.
 pub fn fenced(body: &str) -> String {
-    let longest = body.split(|c| c != '`').map(str::len).max().unwrap_or(0);
-    let fence = "`".repeat(longest.max(2) + 1);
+    let fence = matty_markdown::code_fence(body);
     format!("{fence}\n{body}\n{fence}") // i18n-ignore: Markdown
 }
 
@@ -71,6 +70,7 @@ pub fn source_dialog(
                     None,
                     &Default::default(),
                     None,
+                    &Default::default(),
                     if wide { width - 48. } else { 480. },
                     cx,
                 )),
@@ -87,5 +87,17 @@ mod tests {
             super::fenced("```rust\nx\n```"),
             "````\n```rust\nx\n```\n````"
         );
+        // The source comes back whole from the block it is shown in.
+        for body in [
+            "````\n```\nx\n```\n````",
+            "~~~~\n~~~\n@ana :tada:\n~~~~",
+            "a `` b",
+        ] {
+            assert_eq!(
+                matty_markdown::code_blocks(&super::fenced(body)),
+                [(None, format!("{body}\n"))],
+                "{body:?}"
+            );
+        }
     }
 }

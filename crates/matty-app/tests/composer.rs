@@ -444,3 +444,123 @@ fn a_draft_is_marked_only_once_its_channel_is_left(cx: &mut TestAppContext) {
     );
     assert_eq!(count, before);
 }
+
+/// Editing a message uses the composer's box: the text, the formatting
+/// bar with its Aa, and Cancel and Save inside one border. Enter saves,
+/// Escape and Cancel give up, Save saves.
+#[gpui_kit::test]
+fn a_message_edits_in_the_composers_box(cx: &mut TestAppContext) {
+    let mut cx = open(cx, 1400.);
+    let editing = |cx: &mut VisualTestContext| cx.debug_bounds("post.edit.box");
+    let edit = |cx: &mut VisualTestContext| {
+        click(cx, "Message");
+        // Up in the empty composer edits the last message of mine.
+        cx.simulate_keystrokes("up");
+        settle(cx);
+        editing(cx).expect("the edit box opened")
+    };
+    let inside = |outer: Bounds<Pixels>, inner: Bounds<Pixels>| {
+        inner.left() >= outer.left()
+            && inner.right() <= outer.right()
+            && inner.top() >= outer.top()
+            && inner.bottom() <= outer.bottom()
+    };
+
+    let frame = edit(&mut cx);
+    let save = all(&mut cx, "Save")
+        .into_iter()
+        .map(|save| save.bounds())
+        .find(|save| inside(frame, *save))
+        .expect("Save is inside the edit box");
+    assert!(
+        all(&mut cx, "Cancel")
+            .iter()
+            .any(|cancel| inside(frame, cancel.bounds()) && cancel.bounds().right() <= save.left()),
+        "Cancel sits before Save, inside the box"
+    );
+    let bars = |cx: &mut VisualTestContext| all(cx, "Bold").len();
+    assert_eq!(bars(&mut cx), 2, "the edit box has its formatting bar");
+
+    // Aa, by its key with the caret in the edit, hides the bar here as in
+    // the composer.
+    let text = all(&mut cx, "Message")
+        .into_iter()
+        .find(|text| inside(frame, text.bounds()))
+        .expect("the edit box's text");
+    click_at(&mut cx, text.bounds().center());
+    assert!(in_text_field(&mut cx));
+    cx.simulate_keystrokes(&primary("alt-t"));
+    settle(&mut cx);
+    assert_eq!(bars(&mut cx), 0);
+    let frame = editing(&mut cx).expect("still editing");
+    assert!(
+        all(&mut cx, "Save")
+            .iter()
+            .any(|save| inside(frame, save.bounds())),
+        "Save stays inside the box"
+    );
+    click(&mut cx, "Show formatting");
+    assert_eq!(bars(&mut cx), 2);
+
+    // Enter saves, closing the box.
+    let frame = editing(&mut cx).unwrap();
+    let text = all(&mut cx, "Message")
+        .into_iter()
+        .find(|text| inside(frame, text.bounds()))
+        .expect("the edit box's text");
+    click_at(&mut cx, text.bounds().center());
+    cx.simulate_keystrokes(&primary("end"));
+    cx.simulate_input(" Updated.");
+    cx.simulate_keystrokes("enter");
+    settle(&mut cx);
+    assert!(editing(&mut cx).is_none(), "Enter saved");
+
+    // Escape gives up.
+    edit(&mut cx);
+    cx.simulate_keystrokes("escape");
+    settle(&mut cx);
+    assert!(editing(&mut cx).is_none(), "Escape cancelled");
+
+    // So do the buttons.
+    let frame = edit(&mut cx);
+    let cancel = all(&mut cx, "Cancel")
+        .into_iter()
+        .find(|cancel| inside(frame, cancel.bounds()))
+        .unwrap();
+    click_at(&mut cx, cancel.bounds().center());
+    assert!(editing(&mut cx).is_none(), "Cancel cancelled");
+    let frame = edit(&mut cx);
+    let save = all(&mut cx, "Save")
+        .into_iter()
+        .find(|save| inside(frame, save.bounds()))
+        .unwrap();
+    click_at(&mut cx, save.bounds().center());
+    assert!(editing(&mut cx).is_none(), "Save saved");
+}
+
+/// A reply edits in the same box, in the thread pane.
+#[gpui_kit::test]
+fn a_reply_edits_in_the_composers_box(cx: &mut TestAppContext) {
+    let mut cx = open(cx, 1400.);
+    click(&mut cx, "Message");
+    // Shift+Up replies to the newest message, with the caret in the reply.
+    cx.simulate_keystrokes("shift-up");
+    settle(&mut cx);
+    cx.simulate_input("On my way.");
+    cx.simulate_keystrokes("enter");
+    settle(&mut cx);
+    // Shift+Tab selects the newest reply, mine; E edits it.
+    cx.simulate_keystrokes("shift-tab");
+    settle(&mut cx);
+    cx.simulate_keystrokes("e");
+    settle(&mut cx);
+    let frame = cx
+        .debug_bounds("thread.edit.box")
+        .expect("the reply's edit box opened");
+    let save = all(&mut cx, "Save")
+        .into_iter()
+        .find(|save| frame.contains(&save.bounds().center()))
+        .expect("Save is inside the reply's edit box");
+    click_at(&mut cx, save.bounds().center());
+    assert!(cx.debug_bounds("thread.edit.box").is_none(), "Save saved");
+}

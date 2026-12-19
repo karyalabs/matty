@@ -61,6 +61,7 @@ Use preview data (`MATTY_PREVIEW=1`, or `?preview=1` on the web), a
 | 10 | Click Expand in the right pane, then Collapse | The pane takes the channel's place, then gives it back |
 | 11 | Press Shift+Up in the empty composer and type | The thread opens and the text lands in its reply box |
 | 12 | Click a thread's reply count and type | Same |
+| 12a | Send a reply, then press Up in the empty reply box; Escape; then do the same in a thread picked in Threads | Your latest reply in that thread opens for editing, each time |
 | 13 | Open a menu (channel name, a row's Options), press Escape, press Cmd+K | The menu closes and the switcher opens without a click first |
 | 14 | Hover every button in the header and the composer's toolbar and click each once | Every button does something, and its tooltip names its shortcut where it has one |
 

@@ -129,6 +129,7 @@ impl MediaCache {
         {
             let mut file = fs::File::create(&partial)?;
             file.write_all(bytes)?;
+            file.sync_all()?;
         }
         fs::rename(&partial, &path)?;
         Ok(())

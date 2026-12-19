@@ -609,6 +609,10 @@ pub const COMPOSER: &str = "Composer";
 /// Ctrl/Cmd+Enter would otherwise confirm the row as Enter does.
 pub const SWITCHER: &str = "Switcher > Combobox";
 pub const COMPOSER_EMPTY: &str = "Composer && empty";
+/// A message's edit box, laid out as the composer.
+pub const EDIT_BOX: &str = "EditBox";
+/// The composer or an edit box: both have the formatting bar.
+pub const COMPOSER_OR_EDIT: &str = "Composer || EditBox";
 /// A channel or thread in a window of its own (#222).
 pub const POP_OUT: &str = "PopOut";
 /// Split view's second pane, in the main window (#222).
@@ -851,7 +855,7 @@ pub fn bindings() -> Vec<Binding> {
         row!(
             "Formatting bar",
             ToggleFormatting,
-            Some(COMPOSER),
+            Some(COMPOSER_OR_EDIT),
             "cmd-alt-t",
             "ctrl-alt-t"
         ),

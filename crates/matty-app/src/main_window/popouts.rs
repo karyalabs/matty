@@ -22,7 +22,7 @@ impl MainWindow {
         channel: Option<SharedString>,
         cx: &mut Context<Self>,
     ) {
-        let Some(channel) = channel.or_else(|| self.selected_channel.clone()) else {
+        let Some(channel) = channel.or_else(|| self.shown_channel(cx)) else {
             return;
         };
         crate::popout::open(self.live.as_ref(), Target::Thread { root, channel }, cx);
@@ -37,11 +37,11 @@ impl MainWindow {
     ) {
         use crate::right_pane::PoppedListing;
         let target = match listing {
-            PoppedListing::Pinned => match self.selected_channel.clone() {
+            PoppedListing::Pinned => match self.shown_channel(cx) {
                 Some(channel) => Target::Pinned(channel),
                 None => return,
             },
-            PoppedListing::Files => match self.selected_channel.clone() {
+            PoppedListing::Files => match self.shown_channel(cx) {
                 Some(channel) => Target::Files(channel),
                 None => return,
             },
@@ -93,7 +93,7 @@ impl MainWindow {
         if self.threads_open || self.drafts_open {
             return;
         }
-        if let Some(id) = self.selected_channel.clone() {
+        if let Some(id) = self.shown_channel(cx) {
             self.pop_out_channel(id, cx);
         }
     }
@@ -129,8 +129,7 @@ impl MainWindow {
             Ask::Show { channel, post } => {
                 self.open_channel(channel, window, cx);
                 if let Some(post) = post {
-                    self.channel
-                        .update(cx, |channel, cx| channel.jump_to(post, cx));
+                    self.jump_in_channel(post, window, cx);
                 }
             }
             Ask::OpenLink(url) => self.open_message_link(url, window, cx),
