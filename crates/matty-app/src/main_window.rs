@@ -2655,7 +2655,7 @@ impl MainWindow {
             ..crate::settings::SavedAccount::default()
         };
         self.login = None;
-        self.connection = ConnectionState::Demo;
+        self.show_demo_banner(cx);
         self.run_live(&account, Ok(Live::start_with(sync, &account)), window, cx);
         if let Some(live) = &self.live {
             live.send(matty_sync::Command::ShowCache);
@@ -8693,7 +8693,7 @@ impl MainWindow {
         }
         if crate::demo() {
             crate::set_demo(false);
-            self.connection = ConnectionState::Online;
+            self.leave_demo(cx);
         }
         match &self.live {
             Some(live) => live.send(matty_sync::Command::SignOut),
@@ -8864,6 +8864,19 @@ impl MainWindow {
                 self.banner_timer = None;
             }
         }
+    }
+
+    /// The demo's state, and its strip with Connect your server (the way out
+    /// of the demo), which has no grace and opens at once.
+    fn show_demo_banner(&mut self, cx: &mut Context<Self>) {
+        self.connection = ConnectionState::Demo;
+        self.update_banner(cx);
+    }
+
+    /// Back from the demo's state, closing its strip.
+    fn leave_demo(&mut self, cx: &mut Context<Self>) {
+        self.connection = ConnectionState::Online;
+        self.update_banner(cx);
     }
 
     fn open_banner(&mut self, now: web_time::Instant, cx: &mut Context<Self>) {
@@ -12877,6 +12890,30 @@ mod banner_tests {
             cx.update(|_, cx| main.read(cx).banner.clone()),
             RECONNECTING
         );
+    }
+
+    /// The web demo's strip, with Connect your server (the way out of the
+    /// demo). The demo sets its state itself rather than through
+    /// `set_connection` (`start_demo` and `sign_out` call these), and its strip
+    /// still opens at once; leaving the demo closes it.
+    #[gpui_kit::test]
+    fn the_demo_shows_its_banner_at_once(cx: &mut gpui_kit::TestAppContext) {
+        let (main, cx) = window(cx);
+        cx.update(|_, cx| main.update(cx, |main, cx| main.show_demo_banner(cx)));
+        cx.run_until_parked();
+        assert_eq!(
+            cx.update(|_, cx| main.read(cx).banner.clone()),
+            ConnectionState::Demo,
+            "no grace for the demo"
+        );
+        let (text, _) = super::banner_text(&ConnectionState::Demo, 0).unwrap();
+        assert!(text.starts_with("This is a demo workspace"));
+
+        cx.update(|_, cx| main.update(cx, |main, cx| main.leave_demo(cx)));
+        cx.run_until_parked();
+        cx.executor().advance_clock(Duration::from_millis(1100));
+        cx.run_until_parked();
+        assert!(!open(&main, cx), "left the demo");
     }
 
     #[gpui_kit::test]
