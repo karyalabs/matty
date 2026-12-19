@@ -6511,9 +6511,9 @@ impl RightPaneView {
             cx,
         )
         // The hover toolbar is built only for the hovered or selected row
-        // (#674).
+        // (#674). A phone uses a long press instead.
         // No toolbar while picking messages: a click picks (#1617).
-        .when(in_thread && !picking, |row| {
+        .when(in_thread && !picking && !gpui_kit::is_mobile(), |row| {
             let (view, post) = (view.clone(), post.clone());
             row.actions_with(move |_, cx| Self::hover_actions(&view, &post, cx))
         })

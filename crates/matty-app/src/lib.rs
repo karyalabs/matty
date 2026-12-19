@@ -114,6 +114,7 @@ pub mod teams;
 pub mod thread_snooze;
 pub mod threads;
 pub mod timed_mute;
+mod touch;
 pub mod transcript;
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 pub mod tray;

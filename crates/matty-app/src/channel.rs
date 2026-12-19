@@ -11980,9 +11980,9 @@ impl ChannelView {
             })
         })
         // The hover toolbar is built only for the hovered or selected row
-        // (#674).
+        // (#674). A phone uses a long press instead.
         // No toolbar while picking messages: a click picks (#1499).
-        .when(!picking, |row| {
+        .when(!picking && !gpui_kit::is_mobile(), |row| {
             row.actions_with({
                 // Keep the same snapshot as the row, without cloning a post
                 // (including files and reactions) for every layout pass.

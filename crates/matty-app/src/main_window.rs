@@ -12701,6 +12701,7 @@ impl Render for MainWindow {
                     .pr(insets.right)
                     .pb(insets.bottom)
                     .pl(insets.left)
+                    .child(crate::touch::long_press_as_right_click())
             })
             .child(crate::idle::pointer_input({
                 let this = cx.entity().downgrade();
