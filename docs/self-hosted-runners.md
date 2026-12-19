@@ -27,13 +27,12 @@ What runs where with all three platforms configured:
 
 | Job | Runner |
 | --- | --- |
-| CI `linux`, `web`, `linux packages` | OVH box. During merge groups with Linux packaging, web runs on GitHub-hosted Ubuntu. |
-| CI `macos`, `macos universal bundle` | Mac mini |
-| CI `changes`, `deny`, `ci` | GitHub's Ubuntu (seconds to a minute each) |
-| CI `integration` (live Mattermost) | GitHub's Ubuntu: on the box the server could not reach the tests' integrations on the host, and four servers beside the builds broke timing-sensitive tests |
-| CI `windows`, `windows installer` | Organization Windows runner for master and maintainer PRs to master. Hosted otherwise. |
-| CI `windows-tray` | When the VPS runs the workspace, GitHub-hosted Windows runs the native window visibility test in parallel. Hosted workspace runs already include it. |
-| CI `windows installer smoke test` | GitHub-hosted Windows, using the MSI from `windows installer` |
+| Check `linux` (pull requests and after merge), After merge `web`, Nightly `linux`, `linux packages` | OVH box |
+| Check `macos`, Nightly `macos`, `macos universal bundle` | Mac mini, `jarvis-ci-1` and `jarvis-ci-2` (the `ci` user) |
+| Check `deny`, `check`, After merge `integration`, Nightly `integration`, `deny` | GitHub's Ubuntu: on the box the live server could not reach the tests' integrations on the host |
+| Nightly `windows`, `windows installer` | Organization Windows runner (scheduled and manual runs only) |
+| Nightly `windows-tray`, `windows installer smoke test` | GitHub-hosted Windows (an interactive desktop and a fresh user profile) |
+| Pull requests from forks | GitHub's runners for every job |
 | Release `macos universal` (signing, notarization) | Hosted for publication, Mac mini for dry runs |
 | Release `linux x86_64` and web build | Hosted for publication, OVH box for dry runs |
 | Release `windows x86_64` | Organization Windows runner on master, hosted otherwise |
@@ -122,52 +121,30 @@ updates the packages and toolchains.
 
 ## macOS: the Mac mini
 
-Register a separate runner for Matty next to the ones the other repositories
-use. A runner belongs to one repository, so this does not touch them.
+Two runners, `jarvis-ci-1` and `jarvis-ci-2`, registered to the karyalabs
+organization with the labels `karya-ci` and `karya-ci-macos` only. They run
+as `ci`, a standard (non-admin) macOS user with no secrets and no access to
+the other users' home folders, as LaunchDaemons
+(`/Library/LaunchDaemons/dev.karyalabs.runner.jarvis-ci-N.plist`), so they
+start at boot with nobody logged in. Their work folders are
+`/Users/ci/runners/jarvis-ci-N/_work` on the internal disk. The GPUI tests
+run fine without a desktop session.
 
-1. Make sure the Mac has:
-   - Xcode or its command line tools (`xcode-select --install`); the
-     release job needs `xcrun notarytool` and `stapler`.
-   - rustup with Matty's toolchain and both macOS targets:
+`KARYA_MACOS_RUNNER` is `["karya-ci-macos"]`, so Matty's and gpuicn's
+workflows (and release dry runs) use them; `check.yml` names the label
+directly.
 
-     ```sh
-     curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
-     ~/.cargo/bin/rustup toolchain install 1.100.1 --profile minimal \
-       -c rustfmt,clippy -t aarch64-apple-darwin,x86_64-apple-darwin
-     ```
+To add a runner, as an admin on the Mac: create a registration token
+(organization settings, Actions, Runners, New runner), unpack actions/runner
+into `/Users/ci/runners/<name>` as `ci`, run `./config.sh --unattended --url
+https://github.com/karyalabs --no-default-labels --labels
+karya-ci,karya-ci-macos --work _work`, copy `bin/runsvc.sh` next to it, and
+load a LaunchDaemon with `UserName` `ci` that runs it, like the two above.
+Each macOS job sets `RUSTUP_HOME` to `~/.rustup-runners/<runner>` so two
+runners never install a toolchain at the same time.
 
-   - `gh` (`brew install gh`): the macOS job uses it to open the "macOS CI is
-     failing on master" issue.
-   - Optionally Rosetta (`softwareupdate --install-rosetta --agree-to-license`),
-     so the universal bundle job also runs the Intel slice.
-2. Open <https://github.com/karyalabs/matty/settings/actions/runners/new>,
-   pick **macOS** and **ARM64**, and copy the version in the download URL and
-   the token.
-3. In Terminal, as the user the other runners use:
-
-   ```sh
-   mkdir ~/actions-runner-matty && cd ~/actions-runner-matty
-   curl -sSfLO https://github.com/actions/runner/releases/download/v<VERSION>/actions-runner-osx-arm64-<VERSION>.tar.gz
-   tar xzf actions-runner-osx-arm64-<VERSION>.tar.gz
-   ./config.sh --unattended --url https://github.com/karyalabs/matty \
-     --token <TOKEN> --name mac-mini-matty --labels matty --work _work
-   echo "$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin" > .path
-   ./svc.sh install && ./svc.sh start
-   ```
-
-   The service is a LaunchAgent, so that user must stay logged in, and the
-   Mac must not sleep (System Settings, Energy: prevent automatic sleeping).
-   Signing needs the logged-in session too.
-4. Check it shows as **Idle**, then set `MATTY_MACOS_RUNNER` to
-   `["self-hosted","macOS","ARM64","matty"]`.
-
-One runner means one macOS job at a time. On master each merge queues the
-`macos` and `macos universal bundle` jobs, and only the newest waiting one
-of each is kept (docs/CI.md), so a burst of merges does not pile up.
-
-The release job imports the Developer ID certificate into a temporary
-keychain in the job's temp folder and deletes it at the end, even when the
-job fails, so the certificate never stays on the Mac.
+Release signing happens on GitHub's macOS machines when publishing; the
+Mac mini only builds dry runs, with a temporary keychain the job deletes.
 
 ## Upkeep
 
@@ -217,6 +194,6 @@ The jobs look after themselves:
   runner folder's `.env` to change that.
 
 If jobs sit at "Waiting for a runner", the machine or its service is down:
-run `sudo ./svc.sh status` in the runner's folder (`~matty-ci/matty-runner-1`
-on the box, `~/actions-runner-matty` on the Mac), or delete the variable
-to fall back to GitHub's runners.
+run `sudo ./svc.sh status` in the runner's folder (`~matty-ci/matty-runner-1`)
+on the box, or `sudo launchctl print system/dev.karyalabs.runner.jarvis-ci-1`
+on the Mac, or delete the variable to fall back to GitHub's runners.

@@ -17,10 +17,9 @@ name: Check
 #
 # Heavier work (Linux tests, web build, live Mattermost, packages, Windows) runs after
 # merge and nightly, and reports a failure as an issue without blocking
-# anyone: see after-merge.yml and the nightly run of ci.yml.
+# anyone: see after-merge.yml and nightly.yml.
 on:
   pull_request:
-  merge_group:
   workflow_call:
   workflow_dispatch:
 

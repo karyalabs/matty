@@ -31,11 +31,14 @@ Deploy [gpuicn support](https://github.com/karyalabs/gpuicn/pull/286)
 and this workflow to their default branches before using the combined path.
 Use the existing Karya GitHub App installation for both repositories, with
 Contents and Pull requests write and metadata read. Keep the required
-`ci` check, squash queue, PR body in squash messages and auto-merge enabled.
+`check` check, squash merges, PR body in squash messages and auto-merge
+enabled. Without a merge queue the train merges its PR itself once `check`
+is green; a merge that lands on any parent other than the plan's base stops
+the train.
 Restrict who can update workflow files and the bot state ref. The controller
 does not change repository settings.
 
-1. Use the [review queue](review-events.md) for ordinary changes. Finish the
+1. Review and merge ordinary changes as usual ([review-events.md](review-events.md)). Finish the
    reviews and let GitHub merge the selected PRs. A plan covers the resulting
    default-branch commits. It cannot authorize pending contributor code.
 2. In Matty **Actions → Release train → Run workflow**, select **master** and

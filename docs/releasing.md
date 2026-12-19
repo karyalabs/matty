@@ -26,8 +26,8 @@ green master, plus a hotfix release when a release-blocking fix lands.
    demo.karyalabs.dev/matty.
 3. Nothing else is pushed by hand: no tags.
 
-The release PR's CI and merge queue check nothing when only the version and
-the changelog changed ([CI.md](CI.md)), so it lands in about a minute. The
+The release PR runs the usual `check` ([CI.md](CI.md)), so it lands in a
+few minutes. The
 Release workflow builds macOS, Linux, Windows and the web bundle side by
 side; the deploy after publishing only uploads the web bundle. Windows, on
 GitHub's runners, is the longest build; it restores CI's nightly cache.
@@ -48,10 +48,10 @@ once on GitHub's macos-15 runner with the same commit and signing steps.
 Linux, Windows and web keep their original builds. Other errors stop
 the Mac job. No retry switches a signed build to ad hoc signing.
 
-Before publishing, Release checks the latest `ci.yml` push run on master
-for the exact release SHA and the `ci` job in its current attempt. Both
-must have completed successfully. If CI is still running, use **Re-run
-failed jobs** in Release once CI passes. This keeps the built packages.
+Before publishing, Release checks the latest `after-merge.yml` run on
+master for the exact release SHA and the `check` job in its current
+attempt. Both must have completed successfully. If After merge is still
+running, use **Re-run failed jobs** in Release once it passes. This keeps the built packages.
 If code needs fixing, merge the fix and run **Release** on master with
 **Publish the release** checked. The manual hosted desktop option still
 routes both Mac and Windows builds to GitHub.

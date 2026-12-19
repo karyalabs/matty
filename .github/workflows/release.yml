@@ -472,21 +472,21 @@ jobs:
     permissions:
       actions: read
     steps:
-      - name: Require successful push CI for this exact master commit
+      - name: Require a successful After merge run for this exact master commit
         env:
           GH_TOKEN: ${{ github.token }}
           SHA: ${{ needs.plan.outputs.sha }}
         run: |
           set -eo pipefail
           [[ "$GITHUB_REF" == refs/heads/master && "$SHA" == "$GITHUB_SHA" ]]
-          echo "If push CI is still running, re-run failed jobs once it passes."
+          echo "If After merge is still running, re-run failed jobs once it passes."
           api="repos/$GITHUB_REPOSITORY/actions"
-          run=$(gh api "$api/workflows/ci.yml/runs?event=push&branch=master&head_sha=$SHA&per_page=1" |
+          run=$(gh api "$api/workflows/after-merge.yml/runs?event=push&branch=master&head_sha=$SHA&per_page=1" |
             jq -er --arg sha "$SHA" --arg repo "$GITHUB_REPOSITORY" '
               .workflow_runs[0]
               | select(.event == "push" and .head_branch == "master" and
                 .head_sha == $sha and .head_repository.full_name == $repo and
-                .path == ".github/workflows/ci.yml" and
+                .path == ".github/workflows/after-merge.yml" and
                 .status == "completed" and .conclusion == "success")
               | [.id, .run_attempt] | @tsv')
           read -r id attempt <<<"$run"
@@ -494,7 +494,7 @@ jobs:
           gh api "$api/runs/$id/attempts/$attempt/jobs?per_page=100" |
             jq -e --arg sha "$SHA" --argjson id "$id" --argjson attempt "$attempt" '
               .total_count == (.jobs | length) and
-              ([.jobs[] | select(.name == "ci")] | length == 1 and
+              ([.jobs[] | select(.name == "check / check")] | length == 1 and
                 (.[0] | .run_id == $id and .run_attempt == $attempt and .head_sha == $sha
                   and .status == "completed" and .conclusion == "success"))'
           echo "Validated $SHA in $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$id/attempts/$attempt"

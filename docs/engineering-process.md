@@ -1,5 +1,11 @@
 # Engineering process: the Karya Labs framework
 
+> **Superseded on 2026-12-19.** The tiers, labels, merge queue and `ci`
+> check below were replaced by one required `check`, `after-merge.yml` and
+> `nightly.yml`, with no merge queue. [CI.md](CI.md) describes CI as it is.
+> This page stays as the record of how and why the earlier process was
+> designed.
+
 Status: **process of record, decided by Arya on 2026-11-06** (all
 recommendations in section 6 accepted). It covers every Karya Labs
 repository as one project: `karyalabs/matty`, `karyalabs/gpuicn`,
