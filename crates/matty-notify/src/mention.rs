@@ -77,44 +77,55 @@ impl MentionKeys {
 
     /// Whether `message` mentions the user directly or by a keyword.
     pub fn mentioned(&self, message: &str) -> bool {
-        let message = &without_code(message);
-        (!self.username.is_empty() && has_word(message, &format!("@{}", self.username)))
-            || self
-                .first_name
-                .as_deref()
-                .is_some_and(|name| has_word(message, name))
-            || self.keywords.iter().any(|key| has_word(message, key))
-            || self
-                .groups
-                .iter()
-                .any(|group| has_word(message, &format!("@{group}")))
+        self.mentioned_impl(message, true)
     }
 
     /// Whether `message` names the user (`@username`, their first name
     /// or one of their groups), leaving out their keywords.
     pub fn named(&self, message: &str) -> bool {
-        Self {
-            keywords: Vec::new(),
-            ..self.clone()
-        }
-        .mentioned(message)
+        self.mentioned_impl(message, false)
+    }
+
+    fn mentioned_impl(&self, message: &str, include_keywords: bool) -> bool {
+        let haystack = without_code(message).to_lowercase();
+        (!self.username.is_empty() && has_word_lower(&haystack, &self.username, true))
+            || self
+                .first_name
+                .as_deref()
+                .is_some_and(|name| has_word_lower(&haystack, name, false))
+            || (include_keywords
+                && self
+                    .keywords
+                    .iter()
+                    .any(|key| has_word_lower(&haystack, key, false)))
+            || self
+                .groups
+                .iter()
+                .any(|group| has_word_lower(&haystack, group, true))
     }
 
     /// Whether `message` uses `@channel`, `@all` or `@here` and the user
     /// takes those.
     pub fn channel_mentioned(&self, message: &str) -> bool {
-        let message = &without_code(message);
-        self.channel_wide
-            && ["@channel", "@all", "@here"]
-                .iter()
-                .any(|key| has_word(message, key))
+        if !self.channel_wide {
+            return false;
+        }
+        let haystack = without_code(message).to_lowercase();
+        ["@channel", "@all", "@here"]
+            .iter()
+            .any(|key| has_word_lower(&haystack, key, false))
     }
 
     /// Whether `message` has one of the highlight-only keywords. These
     /// mark the post but never notify.
     pub fn highlighted(&self, message: &str) -> bool {
-        let message = &without_code(message);
-        self.highlight.iter().any(|key| has_word(message, key))
+        if self.highlight.is_empty() {
+            return false;
+        }
+        let haystack = without_code(message).to_lowercase();
+        self.highlight
+            .iter()
+            .any(|key| has_word_lower(&haystack, key, false))
     }
 }
 
@@ -262,9 +273,34 @@ pub fn has_word(message: &str, key: &str) -> bool {
         return false;
     }
     let haystack = message.to_lowercase();
-    let needle = key.to_lowercase();
+    has_word_lower(&haystack, key, false)
+}
+
+fn has_word_lower(haystack: &str, key: &str, with_at: bool) -> bool {
+    if key.is_empty() {
+        return false;
+    }
+    let needle: std::borrow::Cow<'_, str> = if with_at {
+        let mut s = String::with_capacity(key.len() + 1);
+        s.push('@');
+        if key.is_ascii() {
+            s.push_str(key);
+            s.make_ascii_lowercase();
+        } else {
+            s.extend(key.chars().flat_map(char::to_lowercase));
+        }
+        std::borrow::Cow::Owned(s)
+    } else if key.is_ascii() {
+        if key.bytes().any(|b| b.is_ascii_uppercase()) {
+            std::borrow::Cow::Owned(key.to_ascii_lowercase())
+        } else {
+            std::borrow::Cow::Borrowed(key)
+        }
+    } else {
+        std::borrow::Cow::Owned(key.to_lowercase())
+    };
     let at_key = needle.starts_with('@');
-    haystack.match_indices(&needle).any(|(at, _)| {
+    haystack.match_indices(needle.as_ref()).any(|(at, _)| {
         let head = &haystack[..at];
         let before = head.chars().next_back();
         // `mail@arya` is no mention, and `@arya` is not the keyword `arya`.

@@ -807,6 +807,7 @@ pub fn teams_with_unreads(
              FROM threads th JOIN channels ch ON ch.id = th.channel_id AND ch.team_id = th.team_id
              JOIN channel_members m ON m.channel_id = ch.id AND m.user_id = ?1
              WHERE th.is_following = 1 AND th.delete_at = 0 AND ch.delete_at = 0
+               AND (th.unread_replies > 0 OR th.unread_mentions > 0)
              GROUP BY th.team_id",
         )?;
         let mut rows = threads.query([user_id])?;
@@ -954,6 +955,30 @@ pub fn channel_by_name(conn: &Connection, team_id: &str, name: &str) -> Result<O
         Some(id) => channel(conn, &id),
         None => Ok(None),
     }
+}
+
+/// A cached channel's team id (empty for direct and group messages).
+pub fn channel_team_id(conn: &Connection, channel_id: &str) -> Result<Option<String>> {
+    Ok(conn
+        .prepare_cached("SELECT team_id FROM channels WHERE id = ?1")?
+        .query_row([channel_id], |row| row.get(0))
+        .optional()?)
+}
+
+/// A cached custom emoji's `update_at` timestamp.
+pub fn emoji_update_at(conn: &Connection, emoji_id: &str) -> Result<Option<i64>> {
+    Ok(conn
+        .prepare_cached("SELECT update_at FROM emoji WHERE id = ?1")?
+        .query_row([emoji_id], |row| row.get(0))
+        .optional()?)
+}
+
+/// A cached user's `last_picture_update` timestamp.
+pub fn user_picture_update(conn: &Connection, user_id: &str) -> Result<Option<i64>> {
+    Ok(conn
+        .prepare_cached("SELECT last_picture_update FROM users WHERE id = ?1")?
+        .query_row([user_id], |row| row.get(0))
+        .optional()?)
 }
 
 /// A cached user by username, ignoring case as Mattermost does.

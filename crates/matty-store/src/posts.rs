@@ -439,6 +439,35 @@ pub fn post(conn: &Connection, post_id: &str) -> Result<Option<Post>> {
     Ok(Some(post))
 }
 
+/// Whether a cached post row exists for `post_id` (deleted or not).
+pub fn exists(conn: &Connection, post_id: &str) -> Result<bool> {
+    Ok(conn
+        .prepare_cached("SELECT EXISTS (SELECT 1 FROM posts WHERE id = ?1)")?
+        .query_row([post_id], |row| row.get(0))?)
+}
+
+/// Cached posts matching `ids` (deleted or not), with reactions and files.
+pub fn posts_by_ids(conn: &Connection, ids: &[&str]) -> Result<Vec<Post>> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut posts = Vec::with_capacity(ids.len());
+    // Stay well below SQLite's bind parameter limit.
+    for chunk in ids.chunks(500) {
+        let placeholders = std::iter::repeat_n("?", chunk.len())
+            .collect::<Vec<_>>()
+            .join(", ");
+        let sql = format!("SELECT {POST_COLUMNS} FROM posts WHERE id IN ({placeholders})");
+        let mut statement = conn.prepare_cached(&sql)?;
+        let rows = statement.query_map(rusqlite::params_from_iter(chunk), post_from_row)?;
+        for post in rows {
+            posts.push(post?);
+        }
+    }
+    attach(conn, &mut posts)?;
+    Ok(posts)
+}
+
 /// A thread: the root then its live replies, oldest first, with reactions and
 /// files. Without the root cached, only the replies that are.
 pub fn thread(conn: &Connection, root_id: &str) -> Result<Vec<Post>> {
@@ -509,7 +538,7 @@ pub fn find(
     // Keep JSON and other metadata out of the sort. Only decode the requested page.
     let mut statement = conn.prepare_cached(
         "SELECT rowid, channel_id, user_id, message FROM posts
-         WHERE delete_at = 0 AND channel_id IN
+         WHERE delete_at = 0 AND +channel_id IN
              (SELECT id FROM channels WHERE ?1 IS NULL OR team_id = ?1 OR team_id = '')
          ORDER BY create_at DESC",
     )?;

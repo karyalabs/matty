@@ -60,7 +60,7 @@ pub(crate) fn apply(
         WsEvent::Posted(posted) => {
             let post = posted.post;
             // Already stored: a duplicate, or `post_edited` got here first.
-            if posts::post(conn, &post.id)?.is_some() {
+            if posts::exists(conn, &post.id)? {
                 return Ok(());
             }
             let mentions_me = me.is_some_and(|me| posted.mentions.iter().any(|id| id == me));
@@ -379,8 +379,8 @@ pub(crate) fn apply(
             dirty.teams.insert(team_id);
         }
         WsEvent::ThreadUpdated { thread, .. } => {
-            let team_id = match sidebar::channel(conn, &thread.post.channel_id)? {
-                Some(channel) => channel.team_id,
+            let team_id = match sidebar::channel_team_id(conn, &thread.post.channel_id)? {
+                Some(team_id) => team_id,
                 None => posts::thread_team(conn, &thread.id)?.unwrap_or_default(),
             };
             posts::upsert_threads(conn, &team_id, std::slice::from_ref(&*thread))?;
@@ -397,9 +397,7 @@ pub(crate) fn apply(
             };
             if !read.channel_id.is_empty() {
                 posts::mark_channel_threads_read(conn, &read.channel_id, viewed_at)?;
-                let team_id = sidebar::channel(conn, &read.channel_id)?
-                    .map(|channel| channel.team_id)
-                    .unwrap_or_default();
+                let team_id = sidebar::channel_team_id(conn, &read.channel_id)?.unwrap_or_default();
                 dirty.thread_lists.insert(team_id);
             } else if !read.team_id.is_empty() {
                 posts::mark_team_threads_read(conn, &read.team_id, viewed_at)?;
@@ -595,9 +593,9 @@ pub(crate) fn touch_channel(
     dirty: &mut Dirty,
 ) -> Result<(), StoreError> {
     dirty.unreads = true;
-    match sidebar::channel(conn, channel_id)? {
-        Some(channel) if !channel.team_id.is_empty() => {
-            dirty.teams.insert(channel.team_id);
+    match sidebar::channel_team_id(conn, channel_id)? {
+        Some(team_id) if !team_id.is_empty() => {
+            dirty.teams.insert(team_id);
         }
         _ => dirty.all_teams = true,
     }

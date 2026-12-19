@@ -21,6 +21,9 @@ use crate::parse::options;
 /// 1 (`Steps:\n3. Open`), where CommonMark reads the line as more of the
 /// paragraph: the paragraph ends before it.
 pub fn hard_line_breaks(text: &str) -> String {
+    if !text.contains('\n') && !text.contains('\r') {
+        return text.to_owned();
+    }
     let split = split_before_numbered_lists(text);
     let text = split.as_deref().unwrap_or(text);
     let mut out = String::with_capacity(text.len() + 16);
@@ -144,6 +147,9 @@ fn quote_prefix(line: &str) -> &str {
 /// a block marker (`1.`, `-`, `#`, `>`) has the marker escaped, so the
 /// message keeps its blocks.
 pub fn mattermost_strong(text: &str) -> String {
+    if !text.contains("**") && !text.contains("__") {
+        return text.to_owned();
+    }
     let mut out = String::with_capacity(text.len() + 8);
     let mut copied = 0;
     for (open, close) in unmatched_strong_pairs(text) {
@@ -337,6 +343,9 @@ fn escape_block_start(line: &str, out: &mut String) -> usize {
 /// the fence moves to its own line, below the block. A fence that does
 /// close later is left alone.
 pub fn close_fences_with_trailing_text(text: &str) -> String {
+    if !text.contains("```") && !text.contains("~~~") {
+        return text.to_owned();
+    }
     let mut text = text.to_owned();
     // Each pass splits one line, and a split line is never a candidate again.
     while let Some((at, fence_len)) = unclosed_fence_split(&text) {

@@ -4611,15 +4611,8 @@ impl Engine {
     fn stored_version(&self, picture: Picture, id: &str) -> i64 {
         let conn = self.store.conn();
         match picture {
-            Picture::Avatar => sidebar::users(conn, &[id.to_owned()])
-                .ok()
-                .and_then(|users| users.first().map(|user| user.last_picture_update)),
-            Picture::Emoji => sidebar::custom_emoji(conn).ok().and_then(|emoji| {
-                emoji
-                    .into_iter()
-                    .find(|one| one.id == id)
-                    .map(|one| one.update_at)
-            }),
+            Picture::Avatar => sidebar::user_picture_update(conn, id).ok().flatten(),
+            Picture::Emoji => sidebar::emoji_update_at(conn, id).ok().flatten(),
             Picture::TeamIcon => None,
         }
         .unwrap_or(0)
@@ -5178,7 +5171,11 @@ impl Engine {
                     .push(ChangeSet::Connection(Connection::Failed { error }));
             }
             Loaded::Emoji(emoji) => {
-                sidebar::upsert_emoji(self.store.conn(), &emoji)?;
+                if !emoji.is_empty() {
+                    let tx = self.store.write()?;
+                    sidebar::upsert_emoji(&tx, &emoji)?;
+                    tx.commit()?;
+                }
                 dirty.emoji = true;
             }
             Loaded::Groups { groups, mine } => {
@@ -5220,7 +5217,11 @@ impl Engine {
                 members,
                 total,
             } => {
-                sidebar::upsert_users(self.store.conn(), &members)?;
+                if !members.is_empty() {
+                    let tx = self.store.write()?;
+                    sidebar::upsert_users(&tx, &members)?;
+                    tx.commit()?;
+                }
                 dirty.direct.push(ChangeSet::GroupMembers {
                     group_id,
                     members: Arc::from(members),
@@ -5228,9 +5229,11 @@ impl Engine {
                 });
             }
             Loaded::Users(users) => {
-                sidebar::upsert_users(self.store.conn(), &users)?;
-                self.sent_users.extend(users.iter().map(|u| u.id.clone()));
                 if !users.is_empty() {
+                    let tx = self.store.write()?;
+                    sidebar::upsert_users(&tx, &users)?;
+                    tx.commit()?;
+                    self.sent_users.extend(users.iter().map(|u| u.id.clone()));
                     dirty.direct.push(ChangeSet::Users(Arc::from(users)));
                 }
             }
@@ -5386,7 +5389,7 @@ impl Engine {
                 // above it as if nothing came between (#1015). The latest
                 // snapshot leaves them out until an older page reaches them.
                 let joins = list.prev_post_id.is_empty()
-                    || posts::post(self.store.conn(), &list.prev_post_id)?.is_some();
+                    || posts::exists(self.store.conn(), &list.prev_post_id)?;
                 let fetched: Vec<_> = list.posts.into_values().collect();
                 if !joins && let Some(oldest) = fetched.iter().map(|p| p.create_at).min() {
                     let floor = self.floors.entry(channel_id.clone()).or_insert(oldest - 1);
@@ -5509,7 +5512,11 @@ impl Engine {
                 });
             }
             Loaded::Suggested { term, users } => {
-                sidebar::upsert_users(self.store.conn(), &users)?;
+                if !users.is_empty() {
+                    let tx = self.store.write()?;
+                    sidebar::upsert_users(&tx, &users)?;
+                    tx.commit()?;
+                }
                 self.sent_users.extend(users.iter().map(|u| u.id.clone()));
                 let users: Arc<[matty_api::models::User]> = Arc::from(users);
                 if !users.is_empty() {
@@ -5599,7 +5606,11 @@ impl Engine {
                 })
             }
             Loaded::People { team_id, users } => {
-                sidebar::upsert_users(self.store.conn(), &users)?;
+                if !users.is_empty() {
+                    let tx = self.store.write()?;
+                    sidebar::upsert_users(&tx, &users)?;
+                    tx.commit()?;
+                }
                 dirty.direct.push(ChangeSet::People {
                     team_id,
                     users: Arc::from(users),
@@ -5616,7 +5627,11 @@ impl Engine {
                 invite_id,
                 users,
             } => {
-                sidebar::upsert_users(self.store.conn(), &users)?;
+                if !users.is_empty() {
+                    let tx = self.store.write()?;
+                    sidebar::upsert_users(&tx, &users)?;
+                    tx.commit()?;
+                }
                 dirty.direct.push(ChangeSet::TeamNonMembers {
                     team_id,
                     invite_id,
@@ -5634,7 +5649,11 @@ impl Engine {
                 users,
                 admins,
             } => {
-                sidebar::upsert_users(self.store.conn(), &users)?;
+                if !users.is_empty() {
+                    let tx = self.store.write()?;
+                    sidebar::upsert_users(&tx, &users)?;
+                    tx.commit()?;
+                }
                 dirty.direct.push(ChangeSet::TeamPeople {
                     team_id,
                     users: Arc::from(users),
@@ -5725,7 +5744,11 @@ impl Engine {
                 });
             }
             Loaded::NonMembers { channel_id, users } => {
-                sidebar::upsert_users(self.store.conn(), &users)?;
+                if !users.is_empty() {
+                    let tx = self.store.write()?;
+                    sidebar::upsert_users(&tx, &users)?;
+                    tx.commit()?;
+                }
                 dirty.direct.push(ChangeSet::NonMembers {
                     channel_id,
                     users: Arc::from(users),
@@ -5742,7 +5765,11 @@ impl Engine {
                 users,
                 admins,
             } => {
-                sidebar::upsert_users(self.store.conn(), &users)?;
+                if !users.is_empty() {
+                    let tx = self.store.write()?;
+                    sidebar::upsert_users(&tx, &users)?;
+                    tx.commit()?;
+                }
                 dirty.direct.push(ChangeSet::ChannelMembers {
                     channel_id,
                     users: Arc::from(users),
@@ -6350,10 +6377,16 @@ impl Engine {
             let pages = self.thread_list_pages.get(&team_id);
             let limit = THREAD_LIST + pages.map_or(0, |pages| pages.extra);
             let list = posts::threads(conn, &team_id, false, limit).and_then(|threads| {
-                let roots = threads
+                let ids: Vec<&str> = threads.iter().map(|thread| thread.id.as_str()).collect();
+                let mut by_id: std::collections::HashMap<String, matty_api::models::Post> =
+                    posts::posts_by_ids(conn, &ids)?
+                        .into_iter()
+                        .map(|post| (post.id.clone(), post))
+                        .collect();
+                let roots: Vec<_> = threads
                     .iter()
-                    .filter_map(|thread| posts::post(conn, &thread.id).transpose())
-                    .collect::<Result<Vec<_>, _>>()?;
+                    .filter_map(|thread| by_id.remove(&thread.id))
+                    .collect();
                 Ok((threads, roots))
             });
             match list {

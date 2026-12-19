@@ -436,6 +436,13 @@ const EMOTICONS: &[(&str, &str)] = &[
 /// counts only between non-word characters, and code, links and URLs are
 /// left alone.
 pub fn emoticons_as_emoji_codes(text: &str) -> String {
+    if !text
+        .as_bytes()
+        .iter()
+        .any(|&b| matches!(b, b':' | b';' | b'x' | b'X' | b'<'))
+    {
+        return text.to_owned();
+    }
     let word = |c: char| c.is_ascii_alphanumeric() || c == '_';
     let mut out = String::with_capacity(text.len());
     let mut copied = 0;
