@@ -1,0 +1,487 @@
+diff --git a/crates/gpui/src/elements/img.rs b/crates/gpui/src/elements/img.rs
+index 161bbf3c7f51f4653fab9a106950e1c48d0e3bd5..058897d4df24323ce43792c416fd34fe15dcca6c 100644
+--- a/crates/gpui/src/elements/img.rs
++++ b/crates/gpui/src/elements/img.rs
+@@ -16,10 +16,12 @@ use http_client::{
+ };
+ use image::{ImageError, ImageFormat};
+ use std::{
++    cell::Cell,
+     fs,
+     io::{self, Read as _},
+     ops::{Deref, DerefMut},
+     path::{Path, PathBuf},
++    rc::Rc,
+     str::FromStr,
+     sync::Arc,
+     time::Duration,
+@@ -264,6 +266,7 @@ impl DerefMut for Stateful<Img> {
+ struct ImgState {
+     frame_index: usize,
+     last_frame_time: Option<Instant>,
++    next_frame: Option<(Rc<Cell<bool>>, Task<()>)>,
+     started_loading: Option<(Instant, Task<()>)>,
+ }
+ 
+@@ -302,6 +305,7 @@ impl Element for Img {
+                 state.unwrap_or(ImgState {
+                     frame_index: 0,
+                     last_frame_time: None,
++                    next_frame: None,
+                     started_loading: None,
+                 })
+             });
+@@ -326,6 +330,7 @@ impl Element for Img {
+                         Some(Ok(data)) => {
+                             let frame_count = data.frame_count();
+                             let max_frame_index = frame_count.saturating_sub(1);
++                            let mut next_frame_remaining = None;
+ 
+                             if let Some(state) = &mut state {
+                                 state.frame_index = state.frame_index.min(max_frame_index);
+@@ -342,15 +347,28 @@ impl Element for Img {
+                                                     (state.frame_index + 1) % frame_count;
+                                                 state.last_frame_time =
+                                                     Some(current_time - (elapsed - frame_duration));
++                                                state.next_frame = None;
+                                             }
+                                         } else {
+                                             state.last_frame_time = Some(current_time);
++                                            state.next_frame = None;
+                                         }
++                                        let frame_duration =
++                                            Duration::from(data.delay(state.frame_index));
++                                        let elapsed = state
++                                            .last_frame_time
++                                            .map_or(Duration::ZERO, |last| {
++                                                current_time.saturating_duration_since(last)
++                                            });
++                                        next_frame_remaining =
++                                            Some(frame_duration.saturating_sub(elapsed));
+                                     } else {
+                                         state.last_frame_time = None;
++                                        state.next_frame = None;
+                                     }
+                                 } else {
+                                     state.last_frame_time = None;
++                                    state.next_frame = None;
+                                 }
+                                 state.started_loading = None;
+                                 frame_index = state.frame_index;
+@@ -391,11 +409,30 @@ impl Element for Img {
+                             }
+ 
+                             if global_id.is_some()
+-                                && data.frame_count() > 1
+-                                && window.is_window_active()
+-                                && !cx.reduce_motion()
++                                && let Some(remaining) = next_frame_remaining
++                                && let Some(state) = &mut state
+                             {
+-                                window.request_animation_frame();
++                                if remaining <= Duration::from_millis(8) {
++                                    state.next_frame = None;
++                                    window.request_animation_frame();
++                                } else if state
++                                    .next_frame
++                                    .as_ref()
++                                    .is_none_or(|(pending, _)| !pending.get())
++                                {
++                                    let current_view = window.current_view();
++                                    let pending = Rc::new(Cell::new(true));
++                                    let pending_flag = pending.clone();
++                                    let task = window.spawn(cx, async move |cx| {
++                                        cx.background_executor().timer(remaining).await;
++                                        pending_flag.set(false);
++                                        cx.update(move |window, _cx| {
++                                            window.redraw_view(current_view);
++                                        })
++                                        .ok();
++                                    });
++                                    state.next_frame = Some((pending, task));
++                                }
+                             }
+                         }
+                         Some(_err) => {
+@@ -406,10 +443,12 @@ impl Element for Img {
+                             }
+                             if let Some(state) = &mut state {
+                                 state.started_loading = None;
++                                state.next_frame = None;
+                             }
+                         }
+                         None => {
+                             if let Some(state) = &mut state {
++                                state.next_frame = None;
+                                 if let Some((started_loading, _)) = state.started_loading {
+                                     if started_loading.elapsed() > LOADING_DELAY
+                                         && let Some(loading) = self.style.loading.as_ref()
+diff --git a/crates/gpui/src/elements/list.rs b/crates/gpui/src/elements/list.rs
+index c8da5c18ba0618ccb74000d42b99cab8721455e1..f1d44554106affe4efbfa3c8754394a69d5e4af8 100644
+--- a/crates/gpui/src/elements/list.rs
++++ b/crates/gpui/src/elements/list.rs
+@@ -1013,8 +1013,10 @@ impl StateInner {
+         let mut all_ready = true;
+         let measured_items = self.items.iter().enumerate().map(|(ix, item)| {
+             let size = item.size().unwrap_or_else(|| {
+-                let mut element = render_item(ix, window, cx);
+-                element.layout_as_root(available_item_space, window, cx)
++                window.with_id(ix, |window| {
++                    let mut element = render_item(ix, window, cx);
++                    element.layout_as_root(available_item_space, window, cx)
++                })
+             });
+ 
+             let ready = self.is_item_ready(ix, cx);
+@@ -1082,8 +1084,11 @@ impl StateInner {
+             {
+                 (size, self.is_item_ready(item_index, cx))
+             } else {
+-                let mut element = render_item(item_index, window, cx);
+-                let element_size = element.layout_as_root(available_item_space, window, cx);
++                let (element, element_size) = window.with_id(item_index, |window| {
++                    let mut element = render_item(item_index, window, cx);
++                    let element_size = element.layout_as_root(available_item_space, window, cx);
++                    (element, element_size)
++                });
+                 let ready = self.is_item_ready(item_index, cx);
+                 if ix == 0
+                     && ready
+@@ -1132,8 +1137,11 @@ impl StateInner {
+                 cursor.prev();
+                 if let Some(item) = cursor.item() {
+                     let item_index = cursor.start().0;
+-                    let mut element = render_item(item_index, window, cx);
+-                    let element_size = element.layout_as_root(available_item_space, window, cx);
++                    let (element, element_size) = window.with_id(item_index, |window| {
++                        let mut element = render_item(item_index, window, cx);
++                        let element_size = element.layout_as_root(available_item_space, window, cx);
++                        (element, element_size)
++                    });
+                     let ready = self.is_item_ready(item_index, cx);
+                     provisional |= !ready;
+                     rendered_height += element_size.height;
+@@ -1190,15 +1198,18 @@ impl StateInner {
+             while leading_overdraw < self.overdraw {
+                 cursor.prev();
+                 if let Some(item) = cursor.item() {
++                    let item_index = cursor.start().0;
+                     let size = if let ListItem::Measured { size, .. } = item {
+                         *size
+                     } else {
+-                        let mut element = render_item(cursor.start().0, window, cx);
+-                        element.layout_as_root(available_item_space, window, cx)
++                        window.with_id(item_index, |window| {
++                            let mut element = render_item(item_index, window, cx);
++                            element.layout_as_root(available_item_space, window, cx)
++                        })
+                     };
+ 
+                     leading_overdraw += size.height;
+-                    let ready = self.is_item_ready(cursor.start().0, cx);
++                    let ready = self.is_item_ready(item_index, cx);
+                     measured_items.push_front(item.with_measurement(size, ready));
+                     if !ready {
+                         break;
+@@ -1235,8 +1246,11 @@ impl StateInner {
+             while let Some(item) = cursor.item() {
+                 if item.contains_focused(window, cx) {
+                     let item_index = cursor.start().0;
+-                    let mut element = render_item(cursor.start().0, window, cx);
+-                    let size = element.layout_as_root(available_item_space, window, cx);
++                    let (element, size) = window.with_id(item_index, |window| {
++                        let mut element = render_item(item_index, window, cx);
++                        let size = element.layout_as_root(available_item_space, window, cx);
++                        (element, size)
++                    });
+                     item_layouts.push_back(ItemLayout {
+                         index: item_index,
+                         element,
+@@ -1290,8 +1304,10 @@ impl StateInner {
+                 let mut item_origin = bounds.origin + Point::new(padding.left, padding.top);
+                 item_origin.y -= layout_response.scroll_top.offset_in_item;
+                 for item in &mut layout_response.item_layouts {
+-                    window.with_content_mask(Some(ContentMask { bounds }), |window| {
+-                        item.element.prepaint_at(item_origin, window, cx);
++                    window.with_id(item.index, |window| {
++                        window.with_content_mask(Some(ContentMask { bounds }), |window| {
++                            item.element.prepaint_at(item_origin, window, cx);
++                        });
+                     });
+ 
+                     if let Some(autoscroll_bounds) = window.take_autoscroll()
+@@ -1314,13 +1330,16 @@ impl StateInner {
+                                         offset_in_item = Pixels::ZERO;
+                                         break;
+                                     };
++                                    let prev_index = cursor.start().0;
+                                     let size = prev_item.size().unwrap_or_else(|| {
+-                                        let mut element = render_item(cursor.start().0, window, cx);
+-                                        let item_available_size =
+-                                            size(item_width.into(), AvailableSpace::MinContent);
+-                                        element.layout_as_root(item_available_size, window, cx)
++                                        window.with_id(prev_index, |window| {
++                                            let mut element = render_item(prev_index, window, cx);
++                                            let item_available_size =
++                                                size(item_width.into(), AvailableSpace::MinContent);
++                                            element.layout_as_root(item_available_size, window, cx)
++                                        })
+                                     });
+-                                    item_ix = cursor.start().0;
++                                    item_ix = prev_index;
+                                     offset_in_item += size.height;
+                                 }
+                             }
+@@ -1342,11 +1361,14 @@ impl StateInner {
+                                 cursor.prev();
+                                 let Some(item) = cursor.item() else { break };
+ 
++                                let prev_index = cursor.start().0;
+                                 let size = item.size().unwrap_or_else(|| {
+-                                    let mut item = render_item(cursor.start().0, window, cx);
+-                                    let item_available_size =
+-                                        size(item_width.into(), AvailableSpace::MinContent);
+-                                    item.layout_as_root(item_available_size, window, cx)
++                                    window.with_id(prev_index, |window| {
++                                        let mut item = render_item(prev_index, window, cx);
++                                        let item_available_size =
++                                            size(item_width.into(), AvailableSpace::MinContent);
++                                        item.layout_as_root(item_available_size, window, cx)
++                                    })
+                                 });
+                                 height -= size.height;
+                             }
+@@ -1625,7 +1647,9 @@ impl Element for List {
+ 
+         window.with_content_mask(Some(ContentMask { bounds }), |window| {
+             for item in &mut prepaint.layout.item_layouts {
+-                item.element.paint(window, cx);
++                window.with_id(item.index, |window| {
++                    item.element.paint(window, cx);
++                });
+             }
+         });
+     }
+diff --git a/crates/gpui/src/text_system/line_layout.rs b/crates/gpui/src/text_system/line_layout.rs
+index 5f586d1a9dde7a48af504c511aed124368e96a0c..b5fdaf0b34d09127a6a01f641c4772213d9e6cc4 100644
+--- a/crates/gpui/src/text_system/line_layout.rs
++++ b/crates/gpui/src/text_system/line_layout.rs
+@@ -653,17 +653,38 @@ impl WrappedLineLayout {
+     }
+ }
+ 
+-/// Moves the layouts in `unused` that are held outside the cache into `cache`, and drops
+-/// the rest. The two never share a key, so only the smaller map's entries are moved.
+-fn keep_held_layouts<V>(
+-    cache: &mut FxHashMap<Arc<CacheKey>, Arc<V>>,
++const MAX_CACHED_LINES: usize = 4096;
++const MAX_CACHED_WRAPPED_LINES: usize = 4096;
++
++fn retain_unused<V>(
++    retained: &mut FxHashMap<Arc<CacheKey>, (u64, Arc<V>)>,
+     unused: &mut FxHashMap<Arc<CacheKey>, Arc<V>>,
++    frame: u64,
++    max_entries: usize,
+ ) {
+-    unused.retain(|_, layout| Arc::strong_count(layout) > 1);
+-    if unused.len() > cache.len() {
+-        std::mem::swap(cache, unused);
++    for (key, layout) in unused.drain() {
++        retained.insert(key, (frame, layout));
++    }
++    evict_retained(retained, max_entries);
++}
++
++fn evict_retained<V>(retained: &mut FxHashMap<Arc<CacheKey>, (u64, Arc<V>)>, max_entries: usize) {
++    if retained.len() <= max_entries {
++        return;
++    }
++    let mut candidates: Vec<(u64, Arc<CacheKey>)> = retained
++        .iter()
++        .filter(|(_, (_, layout))| Arc::strong_count(layout) == 1)
++        .map(|(key, (frame, _))| (*frame, key.clone()))
++        .collect();
++    let excess = retained.len() - max_entries;
++    if candidates.len() > excess {
++        candidates.select_nth_unstable_by_key(excess, |(frame, _)| *frame);
++        candidates.truncate(excess);
++    }
++    for (_, key) in candidates {
++        retained.remove(&key);
+     }
+-    cache.extend(unused.drain());
+ }
+ 
+ pub(crate) struct LineLayoutCache {
+@@ -672,7 +693,7 @@ pub(crate) struct LineLayoutCache {
+     platform_text_system: Arc<dyn PlatformTextSystem>,
+     /// Advances when [`TextSystem::add_fonts`] successfully changes the font database.
+     font_generation: Arc<AtomicUsize>,
+-    /// Records the generation represented by both frame caches.
++    /// Records the generation represented by all cache tiers.
+     cached_font_generation: AtomicUsize,
+ }
+ 
+@@ -686,6 +707,9 @@ struct WrapScratch {
+ struct LineLayoutCacheState {
+     previous_frame: FrameCache,
+     current_frame: FrameCache,
++    retained_lines: FxHashMap<Arc<CacheKey>, (u64, Arc<LineLayout>)>,
++    retained_wrapped_lines: FxHashMap<Arc<CacheKey>, (u64, Arc<WrappedLineLayout>)>,
++    frame_counter: u64,
+ }
+ 
+ #[derive(Default)]
+@@ -740,6 +764,7 @@ impl LineLayoutCache {
+         let LineLayoutCacheState {
+             previous_frame,
+             current_frame,
++            ..
+         } = &mut *state;
+ 
+         for key in &previous_frame.used_lines[range.start.lines_index..range.end.lines_index] {
+@@ -774,20 +799,27 @@ impl LineLayoutCache {
+ 
+     pub fn finish_frame(&self) {
+         let _font_generation = self.clear_if_font_generation_changed();
+-        let LineLayoutCacheState {
+-            previous_frame,
+-            current_frame,
+-        } = &mut *self.state.borrow_mut();
+-        std::mem::swap(previous_frame, current_frame);
+-        // Text that kept its measurement isn't shaped again, so the layouts it holds must
+-        // stay cached. Wrapped lines go first, since they hold their unwrapped lines.
+-        keep_held_layouts(
+-            &mut previous_frame.wrapped_lines,
+-            &mut current_frame.wrapped_lines,
++        let state = &mut *self.state.borrow_mut();
++        state.frame_counter = state.frame_counter.wrapping_add(1);
++        let frame = state.frame_counter;
++        std::mem::swap(&mut state.previous_frame, &mut state.current_frame);
++        // Move unused layouts from the frame before last into a bounded
++        // multi-frame cache, always keeping layouts still held externally.
++        // Wrapped lines go first, since they hold their unwrapped lines.
++        retain_unused(
++            &mut state.retained_wrapped_lines,
++            &mut state.current_frame.wrapped_lines,
++            frame,
++            MAX_CACHED_WRAPPED_LINES,
+         );
+-        keep_held_layouts(&mut previous_frame.lines, &mut current_frame.lines);
+-        current_frame.used_lines.clear();
+-        current_frame.used_wrapped_lines.clear();
++        retain_unused(
++            &mut state.retained_lines,
++            &mut state.current_frame.lines,
++            frame,
++            MAX_CACHED_LINES,
++        );
++        state.current_frame.used_lines.clear();
++        state.current_frame.used_wrapped_lines.clear();
+     }
+ 
+     #[cfg(test)]
+@@ -824,8 +856,17 @@ impl LineLayoutCache {
+         drop(state);
+ 
+         let mut state = self.state.borrow_mut();
+-        let previous_frame_entry = state.previous_frame.wrapped_lines.remove_entry(key);
+-        if let Some((key, layout)) = previous_frame_entry {
++        let cached_entry = state
++            .previous_frame
++            .wrapped_lines
++            .remove_entry(key)
++            .or_else(|| {
++                state
++                    .retained_wrapped_lines
++                    .remove_entry(key)
++                    .map(|(key, (_, layout))| (key, layout))
++            });
++        if let Some((key, layout)) = cached_entry {
+             state
+                 .current_frame
+                 .wrapped_lines
+@@ -902,8 +943,15 @@ impl LineLayoutCache {
+         let LineLayoutCacheState {
+             previous_frame,
+             current_frame,
++            retained_lines,
++            ..
+         } = &mut *state;
+-        if let Some((key, layout)) = previous_frame.lines.remove_entry(key) {
++        let cached_entry = previous_frame.lines.remove_entry(key).or_else(|| {
++            retained_lines
++                .remove_entry(key)
++                .map(|(key, (_, layout))| (key, layout))
++        });
++        if let Some((key, layout)) = cached_entry {
+             current_frame.lines.insert(key.clone(), layout.clone());
+             current_frame.used_lines.push(key);
+             layout
+@@ -1109,10 +1157,46 @@ mod tests {
+             text_system.finish_frame();
+         }
+ 
++        // Unheld entries remain cached within capacity, then evict when capacity is exceeded.
++        assert!(dropped.upgrade().is_some());
++        {
++            let mut state = text_system.line_layout_cache.state.borrow_mut();
++            evict_retained(&mut state.retained_wrapped_lines, 1);
++            evict_retained(&mut state.retained_lines, 1);
++        }
++
+         assert!(Arc::ptr_eq(&shape("held"), &held));
+         assert!(dropped.upgrade().is_none());
+     }
+ 
++    #[test]
++    fn unused_layouts_survive_across_frames_until_font_generation_changes() {
++        let font_generation = Arc::new(AtomicUsize::new(0));
++        let cache = LineLayoutCache::new(Arc::new(NoopTextSystem::new()), font_generation.clone());
++        let runs = [FontRun {
++            len: 5,
++            font_id: FontId(1),
++        }];
++
++        // Frame 1: shape line.
++        let first = cache.layout_line("hello", px(14.), &runs, None);
++        cache.finish_frame();
++
++        // Frame 2: unused (moves into retained cache at end of frame).
++        cache.finish_frame();
++
++        // Frame 3: still a pointer-equal cache hit.
++        let third = cache.layout_line("hello", px(14.), &runs, None);
++        assert!(Arc::ptr_eq(&first, &third));
++
++        // Bumping font generation clears retained and frame caches.
++        cache.finish_frame();
++        cache.finish_frame();
++        font_generation.fetch_add(1, Ordering::Release);
++        let after_gen = cache.layout_line("hello", px(14.), &runs, None);
++        assert!(!Arc::ptr_eq(&first, &after_gen));
++    }
++
+     fn glyph_at(x: f32, index: usize) -> ShapedGlyph {
+         ShapedGlyph {
+             id: GlyphId(0),
+diff --git a/crates/gpui_renderer_wgpu/src/cosmic_text_system.rs b/crates/gpui_renderer_wgpu/src/cosmic_text_system.rs
+index d63da25e3a04d9eeb9129e4bc926dec295f62334..68975f09ac55739502fd8de7fd3cdffba03ee3a9 100644
+--- a/crates/gpui_renderer_wgpu/src/cosmic_text_system.rs
++++ b/crates/gpui_renderer_wgpu/src/cosmic_text_system.rs
+@@ -1088,6 +1088,15 @@ fn compute_run_spans(
+         return spans;
+     }
+     let run_text = &text[run_offset..run_end];
++    if run_text.is_ascii() && run_text.bytes().all(|byte| covers(primary, byte as char)) {
++        spans.push(RunSpan {
++            start: run_offset,
++            end: run_end,
++            slot: None,
++            font_id: primary,
++        });
++        return spans;
++    }
+     let mut span_start = run_offset;
+     let mut span_slot: Option<usize> = None;
+     let mut span_font_id = primary;
