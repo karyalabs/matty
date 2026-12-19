@@ -237,7 +237,7 @@ pub struct BrowseView {
     sort: BrowseSort,
     sort_select: Entity<SelectState>,
     list: gpui_kit::ListState,
-    list_key: (String, BrowseKind, bool, BrowseSort, usize),
+    list_key: (String, BrowseKind, bool, BrowseSort),
     _subscription: gpui_kit::Subscription,
     _sort_subscription: gpui_kit::Subscription,
 }
@@ -289,7 +289,6 @@ impl BrowseView {
                 BrowseKind::default(),
                 false,
                 BrowseSort::default(),
-                0,
             ),
             _subscription: subscription,
             _sort_subscription: sort_subscription,
@@ -748,16 +747,12 @@ impl Render for BrowseView {
         let matching_rows: std::rc::Rc<Vec<DirectoryChannel>> =
             std::rc::Rc::new(matching.iter().map(|channel| (*channel).clone()).collect());
         let matching_empty = matching_rows.is_empty();
-        let next_key = (
-            query.clone(),
-            kind,
-            hide_joined,
-            self.sort,
-            matching_rows.len(),
-        );
-        if self.list_key != next_key || self.list.item_count() != matching_rows.len() {
+        let next_key = (query.clone(), kind, hide_joined, self.sort);
+        if self.list_key != next_key {
             self.list_key = next_key;
             self.list.reset(matching_rows.len());
+        } else {
+            crate::right_pane::fit_list(&self.list, matching_rows.len());
         }
         let listed = self
             .channels
@@ -989,7 +984,7 @@ pub struct NewMessageView {
     selected: Vec<UserProfile>,
     search: Entity<InputState>,
     list: gpui_kit::ListState,
-    list_key: (String, usize),
+    list_key: String,
     handle: DialogHandle,
     focus_search: bool,
     _subscription: gpui_kit::Subscription,
@@ -1023,7 +1018,7 @@ impl NewMessageView {
             selected: Vec::new(),
             search,
             list: gpui_kit::ListState::new(0, gpui_kit::ListAlignment::Top, gpui_kit::px(500.)),
-            list_key: (String::new(), 0),
+            list_key: String::new(),
             handle: DialogHandle::new(false),
             focus_search: false,
             _subscription: subscription,
@@ -1335,10 +1330,12 @@ impl Render for NewMessageView {
         let query = self.search.read(cx).value().trim().to_lowercase();
         let compact = window.viewport_size().width < scaled(&theme, 420. * theme.text_scale);
         let matched: std::rc::Rc<Vec<UserProfile>> = std::rc::Rc::new(self.matches(cx));
-        let next_key = (query.clone(), matched.len());
-        if self.list_key != next_key || self.list.item_count() != matched.len() {
+        let next_key = query.clone();
+        if self.list_key != next_key {
             self.list_key = next_key;
             self.list.reset(matched.len());
+        } else {
+            crate::right_pane::fit_list(&self.list, matched.len());
         }
         let count = self.selected.len();
         let note = if count == 0 {
@@ -1861,7 +1858,7 @@ pub struct AddMembersView {
     /// members can be added (#958).
     group_synced: bool,
     list: gpui_kit::ListState,
-    list_key: (String, bool, usize),
+    list_key: (String, bool),
     _subscription: gpui_kit::Subscription,
     _emails_subscription: Option<gpui_kit::Subscription>,
 }
@@ -1943,7 +1940,7 @@ impl AddMembersView {
             group_pending: None,
             group_synced: false,
             list: gpui_kit::ListState::new(0, gpui_kit::ListAlignment::Top, gpui_kit::px(500.)),
-            list_key: (String::new(), false, 0),
+            list_key: (String::new(), false),
             _subscription: subscription,
             _emails_subscription: None,
         }
@@ -2725,10 +2722,12 @@ impl Render for AddMembersView {
             entries.extend(self.already_in(&query).cloned().map(AddEntry::Member));
         }
         let entries = std::rc::Rc::new(entries);
-        let next_key = (query.clone(), as_guest, entries.len());
-        if self.list_key != next_key || self.list.item_count() != entries.len() {
+        let next_key = (query.clone(), as_guest);
+        if self.list_key != next_key {
             self.list_key = next_key;
             self.list.reset(entries.len());
+        } else {
+            crate::right_pane::fit_list(&self.list, entries.len());
         }
         let emails = self.typed_emails(cx).len();
         let guest_channels = team.as_ref().map_or(0, |team| team.guest_channels.len());
@@ -3058,7 +3057,7 @@ pub struct JoinTeamView {
     /// A new team's name (#971).
     create: Entity<InputState>,
     list: gpui_kit::ListState,
-    list_key: (String, usize),
+    list_key: String,
     handle: DialogHandle,
     focus_search: bool,
     _subscriptions: Vec<gpui_kit::Subscription>,
@@ -3107,7 +3106,7 @@ impl JoinTeamView {
             invite_error: None,
             create,
             list: gpui_kit::ListState::new(0, gpui_kit::ListAlignment::Top, gpui_kit::px(500.)),
-            list_key: (String::new(), 0),
+            list_key: String::new(),
             handle: DialogHandle::new(false),
             focus_search: false,
             _subscriptions: subscriptions,
@@ -3374,10 +3373,12 @@ impl Render for JoinTeamView {
                 }
             }
         };
-        let next_key = (query.clone(), shown_teams.len());
-        if self.list_key != next_key || self.list.item_count() != shown_teams.len() {
+        let next_key = query.clone();
+        if self.list_key != next_key {
             self.list_key = next_key;
             self.list.reset(shown_teams.len());
+        } else {
+            crate::right_pane::fit_list(&self.list, shown_teams.len());
         }
         // Focus goes to a field that draws: the search only shows with
         // teams to search, so with none it is the invite link. Focusing the

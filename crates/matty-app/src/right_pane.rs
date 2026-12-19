@@ -1223,9 +1223,51 @@ enum InfoEntry {
     LoadAllMembers,
 }
 
-type ListingKey = (&'static str, usize, bool, Option<SharedString>);
-type FilesKey = (bool, Option<SharedString>, Option<SharedString>, usize);
-type InfoKey = (SharedString, Option<String>, bool, usize);
+/// Keeps a list's scroll place when only its length changed, such as a
+/// "More results" page or "Load all members" appending rows, or a row
+/// removed: the rows past the old end are new, the rest keep their place.
+/// A new query or kind of list resets it instead.
+pub(crate) fn fit_list(list: &gpui_kit::ListState, count: usize) {
+    let old = list.item_count();
+    if count > old {
+        list.splice(old..old, count - old);
+    } else if count < old {
+        list.splice(count..old, 0);
+    }
+}
+
+#[cfg(test)]
+mod fit_list_tests {
+    use gpui_kit::{ListAlignment, ListOffset, ListState, px};
+
+    #[test]
+    fn a_longer_or_shorter_list_keeps_its_place() {
+        let list = ListState::new(10, ListAlignment::Top, px(500.));
+        list.scroll_to(ListOffset {
+            item_ix: 6,
+            offset_in_item: px(0.),
+        });
+
+        super::fit_list(&list, 15);
+        assert_eq!(
+            (list.item_count(), list.logical_scroll_top().item_ix),
+            (15, 6)
+        );
+
+        super::fit_list(&list, 12);
+        assert_eq!(
+            (list.item_count(), list.logical_scroll_top().item_ix),
+            (12, 6)
+        );
+
+        list.reset(12);
+        assert_eq!(list.logical_scroll_top().item_ix, 0);
+    }
+}
+
+type ListingKey = (&'static str, Option<SharedString>);
+type FilesKey = (bool, Option<SharedString>, Option<SharedString>);
+type InfoKey = (SharedString, Option<String>, bool);
 
 type ClockCacheEntry = (
     SharedString,
@@ -2546,15 +2588,15 @@ impl RightPaneView {
             profiles_gen: 0,
             clock_cache: std::cell::RefCell::new(None),
             listing_state: std::cell::RefCell::new((
-                ("", 0, false, None),
+                ("", None),
                 gpui_kit::ListState::new(0, gpui_kit::ListAlignment::Top, px(500.)),
             )),
             files_state: std::cell::RefCell::new((
-                (false, None, None, 0),
+                (false, None, None),
                 gpui_kit::ListState::new(0, gpui_kit::ListAlignment::Top, px(500.)),
             )),
             info_state: std::cell::RefCell::new((
-                (SharedString::default(), None, false, 0),
+                (SharedString::default(), None, false),
                 gpui_kit::ListState::new(0, gpui_kit::ListAlignment::Top, px(600.)),
             )),
             slash: Default::default(),
@@ -7764,7 +7806,6 @@ impl RightPaneView {
             with_channel,
             self.file_author.clone(),
             typed.as_deref().map(|s| SharedString::from(s.to_owned())),
-            shown.len(),
         );
         let shown_files: std::rc::Rc<Vec<FoundFile>> =
             std::rc::Rc::new(shown.into_iter().cloned().collect());
@@ -7782,9 +7823,11 @@ impl RightPaneView {
         }
         let files_list = {
             let mut slot = self.files_state.borrow_mut();
-            if slot.0 != files_key || slot.1.item_count() != shown_files.len() {
+            if slot.0 != files_key {
                 slot.0 = files_key;
                 slot.1.reset(shown_files.len());
+            } else {
+                fit_list(&slot.1, shown_files.len());
             }
             slot.1.clone()
         };
@@ -8450,17 +8493,14 @@ impl RightPaneView {
             return style::centered_empty(empty.0, empty.1, empty.2, cx).into_any_element();
         }
         let total = items.len() + usize::from(more.is_some());
-        let listing_key: ListingKey = (
-            id,
-            total,
-            more.is_some(),
-            items.first().map(|item| item.post.id.clone()),
-        );
+        let listing_key: ListingKey = (id, items.first().map(|item| item.post.id.clone()));
         let list = {
             let mut slot = self.listing_state.borrow_mut();
-            if slot.0 != listing_key || slot.1.item_count() != total {
+            if slot.0 != listing_key {
                 slot.0 = listing_key;
                 slot.1.reset(total);
+            } else {
+                fit_list(&slot.1, total);
             }
             slot.1.clone()
         };
@@ -10648,12 +10688,14 @@ impl RightPaneView {
             }
         }
         let total = entries.len();
-        let info_key: InfoKey = (channel.id.clone(), query, managing, total);
+        let info_key: InfoKey = (channel.id.clone(), query, managing);
         let info_list = {
             let mut slot = self.info_state.borrow_mut();
-            if slot.0 != info_key || slot.1.item_count() != total {
+            if slot.0 != info_key {
                 slot.0 = info_key;
                 slot.1.reset(total);
+            } else {
+                fit_list(&slot.1, total);
             }
             slot.1.clone()
         };
