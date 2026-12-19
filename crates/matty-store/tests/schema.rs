@@ -127,6 +127,7 @@ fn the_planned_indexes_exist() {
             "channel_bookmarks",
             vec!["channel_id", "sort_order"],
         ),
+        ("posts_pinned", "posts", vec!["channel_id"]),
     ];
     for (index, table, columns) in expected {
         let (found_table, found_columns) = index_columns(&store, index);

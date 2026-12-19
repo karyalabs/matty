@@ -94,7 +94,7 @@ impl MainWindow {
 
     /// Where the user is in the team on screen: a channel, Threads or
     /// Drafts, by its sidebar id.
-    fn place(&self) -> Option<SharedString> {
+    pub(super) fn place(&self) -> Option<SharedString> {
         if self.threads_open {
             Some(THREADS_ID.into())
         } else if self.drafts_open {
@@ -184,7 +184,7 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let rows: Vec<crate::sidebar::ChannelRow> = self
+        let mut rows: Vec<crate::sidebar::ChannelRow> = self
             .sidebar
             .read(cx)
             .model()
@@ -192,6 +192,14 @@ impl MainWindow {
             .iter()
             .flat_map(|category| category.rows.iter().cloned())
             .collect();
+        // A direct message past the sidebar's limit is still a place to
+        // come back to.
+        if let Some(place) = &place
+            && !rows.iter().any(|row| &row.id == place)
+            && let Some(row) = self.live.as_ref().and_then(|live| live.row(place))
+        {
+            rows.push(row);
+        }
         match arrival(place, &rows) {
             Arrival::Threads => self.show_threads(cx),
             Arrival::Drafts => self.show_drafts(cx),
@@ -208,45 +216,92 @@ impl MainWindow {
             .update(cx, |view, cx| view.set_model(None, window, cx));
     }
 
-    /// The first sidebar from a server came with nothing open, as after
-    /// signing in: the team opens where the user last was in it this
-    /// session, else at its town square or first channel, so the window
+    /// The first sidebar from a server came with nothing open, as at launch
+    /// or after signing in: the team opens where the user last was in it,
+    /// even before Matty closed ([`Self::recall_places`]), else at its town square or first channel, so the window
     /// does not sit empty while connected.
     pub(super) fn open_first_channel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let somewhere = self.selected_channel.is_some() || self.threads_open || self.drafts_open;
-        if somewhere || self.live.is_none() {
+        if self.selected_channel.is_some() || self.live.is_none() {
             return;
         }
-        let place = self
-            .teams_model
-            .read(cx)
-            .current()
-            .and_then(|team| self.team_places.get(team).cloned());
-        self.arrive_in_team(place, window, cx);
-        self.remember_opening_channel(cx);
+        if !self.threads_open && !self.drafts_open {
+            let place = self
+                .teams_model
+                .read(cx)
+                .current()
+                .and_then(|team| self.team_places.get(team).cloned());
+            self.arrive_in_team(place, window, cx);
+        }
+        // Threads or Drafts can reopen before sync sends the team's rows.
+        // Once they arrive, load the channel a panel will return to, without
+        // visiting it or consuming its unread mark.
+        if (self.threads_open || self.drafts_open)
+            && !self.sidebar.read(cx).model().categories.is_empty()
+            && let Some(live) = &self.live
+        {
+            let settings = self.settings.read(cx).get();
+            let saved = settings.opens_on.get(&self.shown_server(cx));
+            if let Some(row) = saved
+                .and_then(|id| live.row(id))
+                .or_else(|| default_channel(&live.directory()).and_then(|id| live.row(&id)))
+            {
+                self.kept_unread =
+                    (row.unread || row.mentions > 0 || settings.keeps_unread(&row.id))
+                        .then(|| row.id.clone());
+                self.selected_channel = Some(row.id.clone());
+                self.load_live_channel(row, window, cx);
+            }
+        }
     }
 
-    /// Notes the channel this server opened on, for the next launch to
-    /// fetch its posts with the account ([`matty_sync::Command::Prefetch`]).
-    fn remember_opening_channel(&mut self, cx: &mut Context<Self>) {
-        let Some(channel_id) = self.selected_channel.clone() else {
+    /// Notes where the user is, for this team when they come back to it
+    /// and for the next launch, which opens on this team and place and
+    /// fetches the channel's posts with the account
+    /// ([`matty_sync::Command::Prefetch`]).
+    pub(super) fn remember_place(&mut self, cx: &mut Context<Self>) {
+        let (Some(team), Some(place)) = (self.current_team(cx), self.place()) else {
             return;
         };
-        let settings = self.settings.read(cx).get();
-        let Some(key) = settings.account.as_ref().map(|account| account.data_key()) else {
-            return;
-        };
-        if crate::demo() || crate::preview::enabled() {
+        self.team_places.insert(team.clone(), place.clone());
+        if self.live.is_none() || crate::demo() || crate::preview::enabled() {
             return;
         }
-        if settings.opens_on.get(&key).map(String::as_str) == Some(channel_id.as_ref()) {
+        let key = self.shown_server(cx);
+        if key.is_empty() {
             return;
         }
+        let channel = self.selected_channel.clone();
         self.settings.update(cx, |settings, cx| {
-            settings.update(cx, |s| {
-                s.opens_on.insert(key, channel_id.to_string());
+            settings.note(cx, |s| {
+                if let Some(channel) = channel {
+                    s.opens_on.insert(key.clone(), channel.to_string());
+                }
+                let last = s.last_places.entry(key).or_default();
+                last.team = team.to_string();
+                last.places.insert(team.to_string(), place.to_string());
             })
         });
+    }
+
+    /// Brings back where the user last was on `server` (its data key), so
+    /// its first sidebar opens there rather than at a town square.
+    pub(super) fn recall_places(
+        &mut self,
+        server: &str,
+        live: &mut crate::live::Live,
+        cx: &gpui_kit::App,
+    ) {
+        let Some(last) = self.settings.read(cx).get().last_places.get(server) else {
+            return;
+        };
+        if !last.team.is_empty() {
+            live.open_on_team(last.team.clone());
+        }
+        for (team, place) in &last.places {
+            self.team_places
+                .entry(team.clone().into())
+                .or_insert_with(|| place.clone().into());
+        }
     }
 
     /// Sync's teams changed: the rail follows. When the team on screen is
@@ -401,5 +456,156 @@ mod tests {
         assert_eq!(default_channel(&rows).as_deref(), Some("c1"));
         assert_eq!(default_channel(&[dm]).as_deref(), Some("dm"));
         assert_eq!(default_channel(&[]), None);
+    }
+
+    /// A main window over an account's cache, as at launch, with what sync
+    /// first sends of a server with two teams.
+    fn launch(
+        settings: crate::settings::Settings,
+        cx: &mut gpui_kit::TestAppContext,
+    ) -> (
+        gpui_kit::Entity<super::MainWindow>,
+        &mut gpui_kit::VisualTestContext,
+    ) {
+        use crate::live::tests::{channel, section, team};
+        use matty_sync::ChangeSet;
+        use std::sync::Arc;
+
+        cx.update(crate::test_support::init);
+        let (view, cx) = cx.add_window_view(super::MainWindow::new);
+        let dir = tempfile::tempdir().unwrap();
+        let account = account();
+        view.update_in(cx, |this, window, cx| {
+            // Once the window is up: it would look for a session otherwise.
+            this.settings
+                .update(cx, |store, cx| store.update(cx, |s| *s = settings));
+            let (live, _) =
+                crate::live::Live::start(dir.path().join("account.sqlite"), &account).unwrap();
+            // The test says what sync sends: the engine's own thread would
+            // wake the window at any time.
+            let (sender, changes) = async_channel::unbounded();
+            std::mem::forget(sender);
+            this.run_live(&account, Ok((live, changes)), window, cx);
+            let changes = [
+                ChangeSet::Unreads {
+                    teams: Arc::from(vec![team("t1"), team("t2")]),
+                },
+                ChangeSet::Sidebar {
+                    team_id: "t1".into(),
+                    sections: Arc::from(vec![section(
+                        "c1",
+                        vec![channel("town", "O", 0, 0), channel("general", "O", 1, 1)],
+                    )]),
+                },
+                ChangeSet::Sidebar {
+                    team_id: "t2".into(),
+                    sections: Arc::from(vec![section(
+                        "c2",
+                        vec![channel("lobby", "O", 0, 0), channel("design", "O", 0, 0)],
+                    )]),
+                },
+            ];
+            for change in &changes {
+                this.apply(change, window, cx);
+            }
+        });
+        // The engine may still be opening the file; let the folder outlive it.
+        std::mem::forget(dir);
+        (view, cx)
+    }
+
+    fn account() -> crate::settings::SavedAccount {
+        crate::settings::SavedAccount {
+            server: "http://localhost".into(),
+            user_id: "me".into(),
+            username: "me".into(),
+            display_name: "Me".into(),
+            ..Default::default()
+        }
+    }
+
+    /// Where the window is: the team, and the place in it.
+    fn at(
+        view: &gpui_kit::Entity<super::MainWindow>,
+        cx: &mut gpui_kit::VisualTestContext,
+    ) -> (String, String) {
+        view.update(cx, |this, cx| {
+            (
+                this.current_team(cx).unwrap_or_default().to_string(),
+                this.place().unwrap_or_default().to_string(),
+            )
+        })
+    }
+
+    fn saved(
+        view: &gpui_kit::Entity<super::MainWindow>,
+        cx: &mut gpui_kit::VisualTestContext,
+    ) -> crate::settings::Settings {
+        view.update(cx, |this, cx| this.settings.read(cx).get().clone())
+    }
+
+    fn signed_in() -> crate::settings::Settings {
+        crate::settings::Settings {
+            account: Some(account()),
+            ..Default::default()
+        }
+    }
+
+    /// The next launch opens on the team and channel on screen when Matty
+    /// closed, and each other team where the user last was in it.
+    #[gpui_kit::test]
+    fn a_launch_opens_where_the_user_left_off(cx: &mut gpui_kit::TestAppContext) {
+        let (view, window) = launch(signed_in(), cx);
+        assert_eq!(at(&view, window), ("t1".into(), "town".into()));
+        view.update_in(window, |this, window, cx| {
+            this.open_channel("general".into(), window, cx);
+            this.switch_team("t2".into(), window, cx);
+            this.open_channel("design".into(), window, cx);
+        });
+        let left = saved(&view, window);
+        let key = account().data_key();
+        // Its posts are fetched with the account, before the sidebar.
+        assert_eq!(left.opens_on.get(&key).map(String::as_str), Some("design"));
+
+        let (view, window) = launch(left, cx);
+        assert_eq!(at(&view, window), ("t2".into(), "design".into()));
+        view.update_in(window, |this, window, cx| {
+            this.switch_team("t1".into(), window, cx)
+        });
+        assert_eq!(at(&view, window), ("t1".into(), "general".into()));
+    }
+
+    /// Threads is a place too; a channel the user has left is not.
+    #[gpui_kit::test]
+    fn a_launch_opens_threads_again_but_not_a_channel_that_is_gone(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let (view, window) = launch(signed_in(), cx);
+        view.update_in(window, |this, window, cx| {
+            this.open_channel("general".into(), window, cx);
+            this.show_threads(cx);
+        });
+        let mut left = saved(&view, window);
+        let (view, window) = launch(left.clone(), cx);
+        assert_eq!(at(&view, window), ("t1".into(), super::THREADS_ID.into()));
+
+        view.update_in(window, |this, window, cx| {
+            assert_eq!(
+                this.sidebar.read(cx).model().selected.as_deref(),
+                Some(super::THREADS_ID)
+            );
+            assert!(this.sidebar.read(cx).is_unread("general"));
+            this.search("".into(), window, cx);
+            let sidebar = this.sidebar.read(cx);
+            assert_eq!(sidebar.model().selected.as_deref(), Some("general"));
+            assert!(sidebar.is_unread("general"));
+            assert_eq!(this.channel.read(cx).model().unwrap().id, "general");
+        });
+
+        let last = left.last_places.get_mut(&account().data_key()).unwrap();
+        last.team = "gone".into();
+        last.places.insert("t1".into(), "left".into());
+        let (view, window) = launch(left, cx);
+        assert_eq!(at(&view, window), ("t1".into(), "town".into()));
     }
 }

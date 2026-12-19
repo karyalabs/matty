@@ -2,10 +2,14 @@
 ## Preferences contrast warning, so they start in lower case.
 
 contrast-message-text = message text
+contrast-composer-placeholder = the message box's placeholder
 contrast-timestamps-and-muted-text = timestamps and muted text
 contrast-message-text-on-a-mention-row = message text on a mention row
 contrast-timestamps-on-a-mention-row = timestamps on a mention row
 contrast-timestamps-on-a-hovered-row = timestamps on a hovered row
+contrast-last-reply-in-a-thread-footer = last reply in a thread footer
+contrast-last-reply-on-a-hovered-post = last reply on a hovered post
+contrast-last-reply-on-a-hovered-thread-footer = last reply on a hovered thread footer
 contrast-mention-chip = mention chip
 contrast-mention-of-you = mention of you
 contrast-links = links

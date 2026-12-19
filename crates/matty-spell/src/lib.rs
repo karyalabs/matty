@@ -6,17 +6,23 @@
 //! A draft is Markdown, so code, links, mentions, channel links and emoji
 //! shortcodes are never checked.
 
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 #[cfg(target_os = "macos")]
 mod macos;
+
+const SPELL_CACHE_CAP: usize = 4096;
 
 /// A spell checker: the platform's, or one built from a Hunspell
 /// dictionary.
 pub struct Speller {
     backend: Backend,
     /// Words the user chose to ignore this session, lowercased.
-    ignored: std::collections::HashSet<String>,
+    ignored: HashSet<String>,
+    /// Bounded cache for backend word lookups (never includes `ignored`).
+    cache: RefCell<HashMap<String, bool>>,
 }
 
 enum Backend {
@@ -78,26 +84,87 @@ impl Speller {
     fn with(backend: Backend) -> Self {
         Self {
             backend,
-            ignored: Default::default(),
+            ignored: HashSet::new(),
+            cache: RefCell::new(HashMap::new()),
         }
+    }
+
+    fn is_ignored(&self, word: &str) -> bool {
+        !self.ignored.is_empty() && self.ignored.contains(&word.to_lowercase())
+    }
+
+    fn check_backend(&self, word: &str) -> bool {
+        if let Some(&cached) = self.cache.borrow().get(word) {
+            return cached;
+        }
+        let ok = match &self.backend {
+            Backend::Hunspell(dictionary) => dictionary.check(word),
+            #[cfg(target_os = "macos")]
+            Backend::MacOs(checker) => checker.check(word),
+        };
+        let mut cache = self.cache.borrow_mut();
+        if cache.len() >= SPELL_CACHE_CAP {
+            cache.clear();
+        }
+        cache.insert(word.to_owned(), ok);
+        ok
     }
 
     /// Whether `word` is spelled right, or ignored.
     pub fn check(&self, word: &str) -> bool {
-        if self.ignored.contains(&word.to_lowercase()) {
+        if self.is_ignored(word) {
             return true;
         }
-        match &self.backend {
-            Backend::Hunspell(dictionary) => dictionary.check(word),
-            #[cfg(target_os = "macos")]
-            Backend::MacOs(checker) => checker.check(word),
-        }
+        self.check_backend(word)
     }
 
     /// The byte ranges of the misspelled words in a Markdown draft.
     pub fn misspelled(&self, text: &str) -> Vec<Range<usize>> {
-        words(text)
-            .filter(|range| !self.check(&text[range.clone()]))
+        let ranges: Vec<Range<usize>> = words(text).collect();
+        if ranges.is_empty() {
+            return Vec::new();
+        }
+        let mut unique: HashMap<&str, bool> = HashMap::new();
+        #[cfg(target_os = "macos")]
+        let mut uncached: Vec<&str> = Vec::new();
+        for range in &ranges {
+            let word = &text[range.clone()];
+            if unique.contains_key(word) {
+                continue;
+            }
+            if self.is_ignored(word) {
+                unique.insert(word, true);
+                continue;
+            }
+            #[cfg(target_os = "macos")]
+            if matches!(self.backend, Backend::MacOs(_)) {
+                if let Some(&cached) = self.cache.borrow().get(word) {
+                    unique.insert(word, cached);
+                } else {
+                    unique.insert(word, true);
+                    uncached.push(word);
+                }
+                continue;
+            }
+            unique.insert(word, self.check_backend(word));
+        }
+        #[cfg(target_os = "macos")]
+        if let Backend::MacOs(checker) = &self.backend
+            && !uncached.is_empty()
+        {
+            let checked = checker.check_many(&uncached);
+            let mut cache = self.cache.borrow_mut();
+            if cache.len() + uncached.len() > SPELL_CACHE_CAP {
+                cache.clear();
+            }
+            for (word, ok) in uncached.into_iter().zip(checked) {
+                unique.insert(word, ok);
+                cache.insert(word.to_owned(), ok);
+            }
+        }
+        ranges
+            .into_iter()
+            .filter(|range| !unique.get(&text[range.clone()]).copied().unwrap_or(true))
             .collect()
     }
 
@@ -127,12 +194,35 @@ impl Speller {
 /// `@mentions`, `~channel` links, `:emoji:` shortcodes, and words with
 /// digits, inner capitals (`camelCase`) or one letter.
 pub fn words(text: &str) -> impl Iterator<Item = Range<usize>> + '_ {
-    let skipped = skipped_spans(text);
+    let skipped = merge_spans(skipped_spans(text));
     let mut spans = Vec::new();
     let mut start: Option<usize> = None;
-    let chars: Vec<(usize, char)> = text.char_indices().collect();
-    for (index, &(at, ch)) in chars.iter().enumerate() {
-        let next = chars.get(index + 1).map(|&(_, next)| next);
+    let mut skip_idx = 0usize;
+    let mut chars = text.char_indices().peekable();
+    let mut push_if_valid = |range: Range<usize>| {
+        while skip_idx < skipped.len() && skipped[skip_idx].end <= range.start {
+            skip_idx += 1;
+        }
+        if skip_idx < skipped.len()
+            && skipped[skip_idx].start <= range.start
+            && range.end <= skipped[skip_idx].end
+        {
+            return;
+        }
+        let word = &text[range.clone()];
+        let before = text[..range.start].chars().next_back();
+        let after = text[range.end..].chars().next();
+        if word.chars().count() > 1
+            && !word.chars().any(|ch| ch.is_numeric())
+            && !word.chars().skip(1).any(char::is_uppercase)
+            && !matches!(before, Some('@' | '~' | ':' | '/' | '.' | '_' | '#'))
+            && !matches!(after, Some(':' | '/' | '_' | '@'))
+        {
+            spans.push(range);
+        }
+    };
+    while let Some((at, ch)) = chars.next() {
+        let next = chars.peek().map(|&(_, next)| next);
         let apostrophe = matches!(ch, '\'' | '\u{2019}');
         let inside = ch.is_alphanumeric()
             // An apostrophe joins letters: don't, it's.
@@ -142,28 +232,34 @@ pub fn words(text: &str) -> impl Iterator<Item = Range<usize>> + '_ {
         match (inside, start) {
             (true, None) => start = Some(at),
             (false, Some(from)) => {
-                spans.push(from..at);
+                push_if_valid(from..at);
                 start = None;
             }
             _ => {}
         }
     }
     if let Some(from) = start {
-        spans.push(from..text.len());
+        push_if_valid(from..text.len());
     }
-    spans.into_iter().filter(move |range| {
-        let word = &text[range.clone()];
-        let before = text[..range.start].chars().next_back();
-        let after = text[range.end..].chars().next();
-        word.chars().count() > 1
-            && !word.chars().any(|ch| ch.is_numeric())
-            && !word.chars().skip(1).any(char::is_uppercase)
-            && !matches!(before, Some('@' | '~' | ':' | '/' | '.' | '_' | '#'))
-            && !matches!(after, Some(':' | '/' | '_' | '@'))
-            && !skipped
-                .iter()
-                .any(|skip| skip.start <= range.start && range.end <= skip.end)
-    })
+    spans.into_iter()
+}
+
+fn merge_spans(mut spans: Vec<Range<usize>>) -> Vec<Range<usize>> {
+    if spans.len() <= 1 {
+        return spans;
+    }
+    spans.sort_unstable_by_key(|span| (span.start, span.end));
+    let mut merged: Vec<Range<usize>> = Vec::with_capacity(spans.len());
+    for span in spans {
+        if let Some(last) = merged.last_mut()
+            && span.start <= last.end
+        {
+            last.end = last.end.max(span.end);
+        } else {
+            merged.push(span);
+        }
+    }
+    merged
 }
 
 /// Code, link targets and URLs: spans whose words are never checked.
@@ -213,7 +309,9 @@ fn skipped_spans(text: &str) -> Vec<Range<usize>> {
         from = end;
     }
     // Bare URLs, paths, mentions and channel links, up to the next space.
-    for (start, token) in tokens(text) {
+    let mut tok_start: Option<usize> = None;
+    let mut check_token = |start: usize, end: usize| {
+        let token = &text[start..end];
         // Mentions and channel links run to the end of the token, hyphens
         // and dots included (`~town-square`, `@ana.lee`).
         if token.contains("://")
@@ -222,29 +320,22 @@ fn skipped_spans(text: &str) -> Vec<Range<usize>> {
             || (token.contains('/') && !token.contains("]("))
             || token.starts_with(['@', '~'])
         {
-            spans.push(start..start + token.len());
+            spans.push(start..end);
         }
-    }
-    spans
-}
-
-/// Whitespace-separated tokens with their byte offsets.
-fn tokens(text: &str) -> Vec<(usize, &str)> {
-    let mut out = Vec::new();
-    let mut start = None;
+    };
     for (at, ch) in text.char_indices() {
         if ch.is_whitespace() {
-            if let Some(from) = start.take() {
-                out.push((from, &text[from..at]));
+            if let Some(start) = tok_start.take() {
+                check_token(start, at);
             }
-        } else if start.is_none() {
-            start = Some(at);
+        } else if tok_start.is_none() {
+            tok_start = Some(at);
         }
     }
-    if let Some(from) = start {
-        out.push((from, &text[from..]));
+    if let Some(start) = tok_start {
+        check_token(start, text.len());
     }
-    out
+    spans
 }
 
 /// The languages to look for, best first, from the POSIX locale variables:

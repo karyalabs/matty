@@ -3,7 +3,8 @@
 //! from the keymap row in [`actions::bindings`], so the menu and the
 //! shortcut always do the same thing and macOS shows the keys beside the
 //! item. Linux and Windows have no app menu bar; GPUI keeps the menus there
-//! without drawing them.
+//! without drawing them, and the sidebar's server menu offers the app's
+//! own items instead (`teams::app_items`).
 
 use gpui_kit::base::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
 use gpui_kit::{Action, App, KeyBinding, Menu, MenuItem, OsAction, SystemMenuType};
@@ -46,12 +47,13 @@ const APP_NAME: &str = "Matty"; // i18n-ignore: a name
 pub fn init(cx: &mut App) {
     if cfg!(target_os = "macos") {
         cx.bind_keys([
-            KeyBinding::new("cmd-q", Quit, None),
             KeyBinding::new("cmd-h", Hide, None),
             KeyBinding::new("alt-cmd-h", HideOthers, None),
             KeyBinding::new("cmd-m", Minimize, None),
         ]);
     }
+    // Quits outright, also while "Keep running when closed" keeps Matty
+    // running after its window closes, as the tray's Quit does.
     cx.on_action(|_: &Quit, cx| cx.quit());
     cx.on_action(|_: &Hide, cx| cx.hide());
     cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
@@ -95,6 +97,8 @@ pub fn menus() -> Vec<Menu> {
     let dialog = |action: &dyn Action| keymap_item(&keymap, action, true);
     vec![
         Menu::new(APP_NAME).items([
+            MenuItem::action(t!("about-menu"), crate::about::ShowAbout),
+            MenuItem::separator(),
             dialog(&actions::OpenSettings),
             MenuItem::action(t!("menu-check-updates"), CheckForUpdates),
             MenuItem::separator(),
@@ -107,7 +111,7 @@ pub fn menus() -> Vec<Menu> {
             MenuItem::action(t!("menu-hide-others"), HideOthers),
             MenuItem::action(t!("menu-show-all"), ShowAll),
             MenuItem::separator(),
-            MenuItem::action(t!("menu-quit"), Quit),
+            item(&Quit),
         ]),
         Menu::new(t!("menu-file")).items([
             item(&actions::OpenInNewWindow),
@@ -264,6 +268,7 @@ mod tests {
         );
         let actions: HashSet<_> = items().into_iter().map(|(_, action)| action).collect();
         for expected in [
+            crate::about::ShowAbout.name(),
             actions::OpenSettings.name(),
             CheckForUpdates.name(),
             SignOut.name(),

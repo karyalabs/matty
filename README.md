@@ -243,9 +243,12 @@ message text by default, but look before you attach one.
 ## Building
 
 Matty builds with the Rust toolchain pinned in `rust-toolchain.toml`
-(rustup installs it on first build).
+(rustup installs it on first build). With Git and Python 3 installed, prepare
+GPUI once per checkout and again when the patch series changes. On Windows
+use `python` for Python 3.
 
 ```sh
+python3 scripts/prepare-gpui.py
 cargo run -p matty
 ```
 
@@ -261,7 +264,9 @@ MATTY_PREVIEW=1 cargo run -p matty
 The demo opens at the latest message in #general. Use
 `MATTY_PREVIEW=activity` to show the unread divider, simulated typing and new arrivals.
 Use `MATTY_PREVIEW=failures` to try Retry all in #general. Use
-`MATTY_PREVIEW=loading` to inspect loading states in #gpui and Threads.
+`MATTY_PREVIEW=loading` to inspect loading states in #gpui and Threads. Use
+`MATTY_PREVIEW=expires` to have the session expire 30 seconds after launch. Use
+`MATTY_PREVIEW=long-names` for a group message named after its eight members.
 
 On macOS, notifications only show from an app bundle. `scripts/dev-bundle`
 builds an ad-hoc signed `target/Matty Dev.app` with its own bundle id and

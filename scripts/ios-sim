@@ -3,7 +3,7 @@
 # app bundle. With --run it installs and opens it in a simulator; with
 # --screenshot PATH it also takes pictures of the demo workspace (PATH), the
 # sidebar (PATH-sidebar.png) and a thread (PATH-thread.png), then shuts the
-# simulator down (CI uses this).
+# simulator down.
 #
 #   scripts/ios-sim [--run | --screenshot PATH] [extra cargo arguments]
 #

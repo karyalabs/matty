@@ -69,3 +69,17 @@ fn with_the_tray_up_closing_keeps_the_window(cx: &mut TestAppContext) {
     assert_eq!(sent_to_tray.get(), 2, "the shortcut did not send to tray");
     assert_eq!(cx.windows().len(), 1, "the main window closed");
 }
+
+#[gpui_kit::test]
+fn closing_from_full_screen_exits_before_hiding(cx: &mut TestAppContext) {
+    let (mut cx, hidden) = open(cx);
+    cx.update(|window, _| window.toggle_fullscreen());
+    cx.run_until_parked();
+    assert!(cx.update(|window, _| window.is_fullscreen()));
+
+    cx.simulate_keystrokes("secondary-w");
+    cx.run_until_parked();
+    assert!(!cx.update(|window, _| window.is_fullscreen()));
+    assert_eq!(hidden.get(), 1);
+    assert_eq!(cx.windows().len(), 1);
+}

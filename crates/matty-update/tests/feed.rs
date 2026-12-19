@@ -143,3 +143,34 @@ async fn a_download_that_does_not_match_is_deleted() {
     assert!(matches!(error, UpdateError::Checksum), "{error:?}");
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
 }
+
+#[tokio::test]
+async fn stable_update_behind_a_full_page_of_prereleases() {
+    let feed = Feed::start().await;
+    let manifest = feed.manifest("1.0.1");
+    feed.release("1.0.1", false, &manifest, &manifest).await;
+    let betas: Vec<_> = (1..=30)
+        .map(|n| serde_json::json!({"tag_name": format!("v1.1.0-beta.{n}"), "prerelease": true}))
+        .collect();
+    Mock::given(path("/repos/karyalabs/matty/releases"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(betas))
+        .up_to_n_times(1)
+        .with_priority(1)
+        .mount(&feed.server)
+        .await;
+
+    let update = feed
+        .updater("1.0.0")
+        .check(Channel::Stable)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(update.version, Version::parse("1.0.1").unwrap());
+    let requests = feed.server.received_requests().await.unwrap();
+    assert!(
+        requests[1]
+            .url
+            .query_pairs()
+            .any(|(key, value)| key == "page" && value == "2")
+    );
+}

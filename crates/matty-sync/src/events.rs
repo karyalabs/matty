@@ -30,6 +30,12 @@ pub(crate) enum Fetch {
     /// A channel's counts, after someone else joined or left it; only an
     /// open channel's are asked for.
     Stats(String),
+    /// A muted channel's unread posts, to tell the user's own mentions in
+    /// it from channel-wide ones; with Collapsed Reply Threads, roots only.
+    UnreadPosts {
+        channel_id: String,
+        collapsed_threads: bool,
+    },
 }
 
 /// Asks once for a channel's new counts after someone else joined or left
@@ -54,7 +60,7 @@ pub(crate) fn apply(
         WsEvent::Posted(posted) => {
             let post = posted.post;
             // Already stored: a duplicate, or `post_edited` got here first.
-            if posts::post(conn, &post.id)?.is_some() {
+            if posts::exists(conn, &post.id)? {
                 return Ok(());
             }
             let mentions_me = me.is_some_and(|me| posted.mentions.iter().any(|id| id == me));
@@ -116,6 +122,7 @@ pub(crate) fn apply(
             }
             posts::insert_posts(conn, std::slice::from_ref(&*post))?;
             touch_posts(&post, dirty);
+            touch_thread_lists(conn, &post, dirty)?;
         }
         WsEvent::PostDeleted(post) => {
             touch_thread_list(conn, &post.id, &post.root_id, dirty)?;
@@ -140,12 +147,14 @@ pub(crate) fn apply(
                 });
             }
             if stored.root_id.is_empty() {
-                // The server deleted its replies with it.
+                // The server deleted its replies and thread with it.
                 posts::mark_replies_deleted(conn, &post.id, post.delete_at)?;
+                dirty.unreads = true;
             } else {
                 posts::add_replies(conn, &stored.root_id, -1)?;
             }
             touch_posts(&stored, dirty);
+            touch_thread_lists(conn, &stored, dirty)?;
         }
         WsEvent::EphemeralMessage(post) => {
             dirty.direct.push(ChangeSet::Ephemeral(Arc::from(post)));
@@ -206,14 +215,14 @@ pub(crate) fn apply(
         }
         WsEvent::ChannelViewed { channel_id } => {
             if let Some(me) = me {
-                sidebar::mark_viewed(conn, &channel_id, me, 0)?;
+                sidebar::mark_viewed(conn, &channel_id, me, 0, None)?;
                 touch_channel(conn, &channel_id, dirty)?;
             }
         }
         WsEvent::MultipleChannelsViewed { channel_times } => {
             if let Some(me) = me {
                 for (channel_id, viewed_at) in channel_times {
-                    sidebar::mark_viewed(conn, &channel_id, me, viewed_at)?;
+                    sidebar::mark_viewed(conn, &channel_id, me, viewed_at, Some(viewed_at))?;
                     touch_channel(conn, &channel_id, dirty)?;
                 }
             }
@@ -244,6 +253,8 @@ pub(crate) fn apply(
         } => {
             touch_channel(conn, &channel_id, dirty)?;
             sidebar::set_channel_deleted(conn, &channel_id, delete_at.max(1))?;
+            // Its threads leave the lists.
+            dirty.thread_lists.insert(String::new());
         }
         WsEvent::ChannelMemberUpdated(member) => {
             if me_is(&member.user_id) {
@@ -286,6 +297,7 @@ pub(crate) fn apply(
                 }
                 touch_channel(conn, &channel_id, dirty)?;
                 sidebar::delete_channel(conn, &channel_id)?;
+                dirty.thread_lists.insert(String::new());
             } else {
                 stats_change(channel_id, fetches);
             }
@@ -367,13 +379,30 @@ pub(crate) fn apply(
             dirty.teams.insert(team_id);
         }
         WsEvent::ThreadUpdated { thread, .. } => {
-            let team_id = match sidebar::channel(conn, &thread.post.channel_id)? {
-                Some(channel) => channel.team_id,
+            let team_id = match sidebar::channel_team_id(conn, &thread.post.channel_id)? {
+                Some(team_id) => team_id,
                 None => posts::thread_team(conn, &thread.id)?.unwrap_or_default(),
             };
             posts::upsert_threads(conn, &team_id, std::slice::from_ref(&*thread))?;
             dirty.thread_lists.insert(team_id);
             dirty.threads.insert(thread.id.clone());
+        }
+        WsEvent::ThreadReadChanged(read) if read.thread_id.is_empty() => {
+            // Another client's bulk read: the server sends no timestamp for
+            // "Mark all as read".
+            let viewed_at = if read.timestamp > 0 {
+                read.timestamp
+            } else {
+                posts::now_ms()
+            };
+            if !read.channel_id.is_empty() {
+                posts::mark_channel_threads_read(conn, &read.channel_id, viewed_at)?;
+                let team_id = sidebar::channel_team_id(conn, &read.channel_id)?.unwrap_or_default();
+                dirty.thread_lists.insert(team_id);
+            } else if !read.team_id.is_empty() {
+                posts::mark_team_threads_read(conn, &read.team_id, viewed_at)?;
+                dirty.thread_lists.insert(read.team_id);
+            }
         }
         WsEvent::ThreadReadChanged(read) => {
             posts::mark_thread_read(
@@ -546,6 +575,16 @@ pub(crate) fn touch_posts(post: &Post, dirty: &mut Dirty) {
     dirty.threads.insert(root.clone());
 }
 
+/// The Threads lists, when `post` starts a thread in them: its edit or
+/// delete shows there too.
+fn touch_thread_lists(conn: &Connection, post: &Post, dirty: &mut Dirty) -> Result<(), StoreError> {
+    if post.root_id.is_empty() && posts::has_thread_root(conn, std::slice::from_ref(post))? {
+        // Every open list: a direct message's thread is in each team's.
+        dirty.thread_lists.insert(String::new());
+    }
+    Ok(())
+}
+
 /// The sidebar the channel is in and the team rail. Direct and group
 /// messages show in every team's sidebar.
 pub(crate) fn touch_channel(
@@ -554,9 +593,9 @@ pub(crate) fn touch_channel(
     dirty: &mut Dirty,
 ) -> Result<(), StoreError> {
     dirty.unreads = true;
-    match sidebar::channel(conn, channel_id)? {
-        Some(channel) if !channel.team_id.is_empty() => {
-            dirty.teams.insert(channel.team_id);
+    match sidebar::channel_team_id(conn, channel_id)? {
+        Some(team_id) if !team_id.is_empty() => {
+            dirty.teams.insert(team_id);
         }
         _ => dirty.all_teams = true,
     }

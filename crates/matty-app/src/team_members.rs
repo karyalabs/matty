@@ -10,7 +10,7 @@ use gpui_kit::{
 };
 
 use crate::profile::UserProfile;
-use crate::style::{self, Palette, TypeStyleExt as _, metrics, scaled};
+use crate::style::{self, TypeStyleExt as _, metrics, scaled};
 use crate::t;
 use crate::ui::{
     avatar::{Avatar, AvatarSize},
@@ -204,7 +204,6 @@ impl TeamMembersView {
 
     fn row(&self, person: &TeamPerson, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
-        let palette = Palette::read(cx);
         let profile = &person.profile;
         let username = profile.username.clone();
         let initial: String = profile.display_name.chars().take(1).collect();
@@ -235,20 +234,22 @@ impl TeamMembersView {
             .on_click(
                 cx.listener(move |this, _, window, cx| this.message(chosen.clone(), window, cx)),
             )
-            .child(
-                div().flex_shrink_0().child(crate::avatars::with_picture(
+            .child(style::with_presence(
+                crate::avatars::with_picture(
                     Avatar::new(gpui_kit::ElementId::Name(
                         format!("team-members.{username}.avatar").into(),
                     ))
                     .size(AvatarSize::Sm)
                     .fallback(initial)
-                    .aria_label(profile.display_name.clone())
-                    .status(style::avatar_status(profile.presence, &palette))
-                    .ring_color(theme.colors.popover),
+                    .aria_label(profile.display_name.clone()),
                     &profile.user_id,
                     cx,
-                )),
-            )
+                ),
+                24.,
+                style::shown_presence(profile.presence, profile.tag),
+                theme.colors.popover,
+                cx,
+            ))
             // The handle gives way first, so the name stays readable.
             .child(
                 div()

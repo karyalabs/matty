@@ -329,6 +329,9 @@ pub struct TeamsModel {
     /// The teams whose tabs did not fit, and their menu.
     more: Entity<MenuState>,
     hidden: Vec<SharedString>,
+    /// This build updates itself, so the server menu offers Check for
+    /// updates.
+    updates_itself: bool,
 }
 
 impl EventEmitter<TeamsEvent> for TeamsModel {}
@@ -349,9 +352,19 @@ const MORE_WIDTH: f32 = 220.;
 
 impl TeamsModel {
     pub fn new(teams: Vec<Team>, current: Option<SharedString>, cx: &mut Context<Self>) -> Self {
-        let menu = cx.new(|cx| MenuState::new([], cx).width(px(MENU_WIDTH)));
-        let more = cx.new(|cx| MenuState::new([], cx).width(px(MORE_WIDTH)));
-        let team_menu = cx.new(|cx| MenuState::new([], cx));
+        let menu = cx.new(|cx| {
+            MenuState::new([], cx)
+                .compact()
+                .consume_dismissing_press()
+                .width(px(MENU_WIDTH))
+        });
+        let more = cx.new(|cx| {
+            MenuState::new([], cx)
+                .compact()
+                .consume_dismissing_press()
+                .width(px(MORE_WIDTH))
+        });
+        let team_menu = cx.new(|cx| MenuState::new([], cx).compact().consume_dismissing_press());
         let mut this = Self {
             teams,
             current,
@@ -361,9 +374,20 @@ impl TeamsModel {
             team_menu,
             more,
             hidden: Vec::new(),
+            updates_itself: false,
         };
         this.refresh_menu(cx);
         this
+    }
+
+    /// Whether this build updates itself; the server menu offers Check for
+    /// updates only then, the way it is offered nowhere a package manager
+    /// or the web page brings new versions.
+    pub fn set_updates_itself(&mut self, updates_itself: bool, cx: &mut Context<Self>) {
+        if self.updates_itself != updates_itself {
+            self.updates_itself = updates_itself;
+            self.refresh_menu(cx);
+        }
     }
 
     pub fn servers(&self) -> &[Server] {
@@ -559,10 +583,7 @@ impl TeamsModel {
                     }),
             );
         }
-        self.team_menu.update(cx, |menu, cx| {
-            menu.set_items(items, cx);
-            menu.open_at(Some(at), window, cx);
-        });
+        crate::pointer_menu::open_at(&self.team_menu, team.id.clone(), items, at, window, cx);
     }
 
     /// The current server's name, as the menu's first label names it.
@@ -612,8 +633,9 @@ impl TeamsModel {
 
     /// Rebuilds the menus: the server menu lists servers only, then adding
     /// a server, joining a team (when the server has one team, so there are
-    /// no tabs to join from) and managing servers (spec §6); the More menu
-    /// lists the teams whose tabs do not fit (spec §7).
+    /// no tabs to join from) and managing servers (spec §6), then the app's
+    /// own items ([`app_items`]); the More menu lists the teams whose tabs
+    /// do not fit (spec §7).
     pub fn refresh_menu(&mut self, cx: &mut Context<Self>) {
         let view = cx.entity().downgrade();
         let emit = move |event: TeamsEvent| {
@@ -662,7 +684,10 @@ impl TeamsModel {
                     })),
                 );
             }
-            items.push(
+            // The team's own pages under one item, as the server menu
+            // gathers more below.
+            let mut pages = Vec::new();
+            pages.push(
                 MenuItem::new("teams.members", members_label(team.manage))
                     .icon(LucideIcon::Users)
                     .on_click(emit(TeamsEvent::Members {
@@ -672,7 +697,7 @@ impl TeamsModel {
                     })),
             );
             if team.manage {
-                items.push(
+                pages.push(
                     MenuItem::new("teams.settings", t!("teams-settings"))
                         .icon(LucideIcon::Settings)
                         .on_click(emit(TeamsEvent::Settings {
@@ -681,7 +706,7 @@ impl TeamsModel {
                 );
             }
             if team.integrations && crate::priority::Features::read(cx).integrations {
-                items.push(
+                pages.push(
                     MenuItem::new("teams.integrations", t!("teams-integrations"))
                         .icon(LucideIcon::Webhook)
                         .on_click(emit(TeamsEvent::Integrations {
@@ -690,7 +715,7 @@ impl TeamsModel {
                 );
             }
             if let Some(console) = team.console.clone() {
-                items.push(
+                pages.push(
                     MenuItem::new("teams.console", t!("teams-console"))
                         .icon(LucideIcon::ShieldCheck)
                         .trailing(|_, cx| {
@@ -705,6 +730,14 @@ impl TeamsModel {
                         })
                         .on_click(move |_, _, cx| cx.open_url(&console)),
                 );
+            }
+            if pages.len() > 1 {
+                items.push(
+                    MenuItem::submenu("teams.team", t!("teams-team-menu"), pages)
+                        .icon(LucideIcon::UsersRound),
+                );
+            } else {
+                items.extend(pages);
             }
         }
         items.push(
@@ -728,6 +761,9 @@ impl TeamsModel {
                 .icon(LucideIcon::Server)
                 .on_click(emit(TeamsEvent::ManageServers)),
         );
+        if !cfg!(target_os = "macos") {
+            items.extend(app_items(self.updates_itself));
+        }
         self.menu.update(cx, |menu, cx| menu.set_items(items, cx));
         self.refresh_more(cx);
     }
@@ -1000,14 +1036,85 @@ impl TeamsModel {
             div()
                 .w_full()
                 .child(tabs.end(end))
-                .child(
-                    Menu::new(&self.team_menu, t!("teams-tabs"))
-                        .context_area(div())
-                        .disabled(true),
-                )
+                .child(crate::pointer_menu::host(&self.team_menu, t!("teams-tabs")))
                 .into_any_element(),
         )
     }
+}
+
+/// The app's own items, after the server's: About, Settings, Help (the
+/// shortcuts, the logs, a problem report, updates) and Quit. The macOS
+/// menu bar holds them there; Linux, Windows and the browser draw no menu
+/// bar, so the server menu in the window's top-left corner offers them, as
+/// the Mattermost desktop app's menu in that corner does. The browser has
+/// no logs folder, no update to install and nothing to quit.
+fn app_items(updates_itself: bool) -> Vec<MenuItem> {
+    use crate::actions;
+    let run = |action: fn() -> Box<dyn gpui_kit::Action>| {
+        move |_: &gpui_kit::ClickEvent, window: &mut Window, cx: &mut App| {
+            window.dispatch_action(action(), cx)
+        }
+    };
+    // The shortcut the keymap row labelled `label` has, as the menu bar shows.
+    let keys = |item: MenuItem, label: &str| match actions::keys_for(label) {
+        Some(keys) => item.shortcut(keys),
+        None => item,
+    };
+    let desktop = !cfg!(target_family = "wasm");
+    // About and Settings stay in sight; help and troubleshooting go under
+    // Help, as in the account menu, to keep the server menu short.
+    let mut help = vec![keys(
+        MenuItem::new("teams.app.shortcuts", t!("keymap-keyboard-shortcuts"))
+            .icon(LucideIcon::Keyboard)
+            .on_click(run(|| Box::new(actions::ShowShortcuts))),
+        "Keyboard shortcuts", // i18n-ignore: a keymap row's label
+    )];
+    if desktop {
+        help.push(
+            MenuItem::new("teams.app.logs", t!("menu-open-logs"))
+                .icon(LucideIcon::FolderOpen)
+                .on_click(run(|| Box::new(crate::menu::OpenLogs))),
+        );
+    }
+    help.push(
+        MenuItem::new("teams.app.report", t!("menu-report-problem"))
+            .icon(LucideIcon::Bug)
+            .on_click(run(|| Box::new(crate::menu::ReportProblem))),
+    );
+    if updates_itself && desktop {
+        help.push(
+            MenuItem::new("teams.app.check-updates", t!("menu-check-updates"))
+                .icon(LucideIcon::RefreshCw)
+                .on_click(run(|| Box::new(crate::menu::CheckForUpdates))),
+        );
+    }
+    let mut items = vec![
+        MenuItem::separator(),
+        MenuItem::new("teams.app.about", t!("about-menu"))
+            .icon(LucideIcon::Info)
+            .on_click(run(|| Box::new(crate::about::ShowAbout))),
+        keys(
+            MenuItem::new(
+                "teams.app.settings",
+                t!("menu-dialog-item", name = t!("keymap-settings").to_string()),
+            )
+            .icon(LucideIcon::Settings2)
+            .on_click(run(|| Box::new(actions::OpenSettings))),
+            "Settings", // i18n-ignore: a keymap row's label
+        ),
+        MenuItem::submenu("teams.app.help", t!("menu-help"), help)
+            .icon(LucideIcon::CircleQuestionMark),
+    ];
+    if desktop {
+        items.push(MenuItem::separator());
+        items.push(keys(
+            MenuItem::new("teams.app.quit", t!("menu-quit"))
+                .icon(LucideIcon::Power)
+                .on_click(run(|| Box::new(crate::menu::Quit))),
+            "Quit Matty", // i18n-ignore: a keymap row's label
+        ));
+    }
+    items
 }
 
 /// "View members", or "Manage members" for a team admin, as the web app.
@@ -1281,6 +1388,80 @@ mod tests {
         model.read_with(cx, |model, _| assert_eq!(model.elsewhere(), (6, true)));
         let quiet = cx.new(|cx| TeamsModel::new(vec![Team::new("a", "Matty")], None, cx));
         quiet.read_with(cx, |model, _| assert_eq!(model.elsewhere(), (0, false)));
+    }
+
+    /// The header's server button with its menu, for the test below.
+    struct Header(Entity<TeamsModel>);
+
+    impl gpui_kit::Render for Header {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .w(px(260.))
+                .p(px(8.))
+                .flex()
+                .child(self.0.update(cx, |model, cx| {
+                    model.header_button("Server".into(), false, cx)
+                }))
+        }
+    }
+
+    /// An admin's server menu, with several servers and teams, keeps to a
+    /// short list: the team's own pages go under Team.
+    #[gpui_kit::test]
+    fn an_admins_server_menu_gathers_the_team_pages(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::test::TestQueryExt as _;
+        cx.update(|cx| {
+            crate::ui::theme::init(cx);
+            crate::settings::SettingsStore::init(None, cx);
+        });
+        let teams = vec![
+            Team::new("a", "Matty")
+                .manage(true)
+                .integrations(true)
+                .console(Some("https://chat.example.com/admin_console".into())),
+            Team::new("b", "Design"),
+            Team::new("c", "Open Source"),
+        ];
+        let model = cx.new(|cx| TeamsModel::new(teams, Some("a".into()), cx));
+        model.update(cx, |model, cx| {
+            model.set_servers(
+                vec![
+                    Server::new("Acme"),
+                    Server::new("Other"),
+                    Server::new("Third"),
+                ],
+                Some(0),
+                cx,
+            )
+        });
+        let (_, cx) = cx.add_window_view(|_, _| Header(model.clone()));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.update(|window, cx| {
+            let menu = model.read(cx).menu.clone();
+            menu.update(cx, |menu, cx| menu.open(window, cx));
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let labels: Vec<String> = cx.update(|window, _| {
+            window
+                .elements()
+                .into_iter()
+                .filter_map(|element| element.label().map(str::to_owned))
+                .collect()
+        });
+        // The eight server controls precede the app items. macOS puts
+        // the latter in the system menu, and the browser has no Quit.
+        let app = if cfg!(target_os = "macos") {
+            0
+        } else if cfg!(target_family = "wasm") {
+            3
+        } else {
+            4
+        };
+        assert_eq!(labels.len(), 8 + app, "{labels:?}");
+        assert!(labels.iter().any(|label| label == "Team"), "{labels:?}");
+        for page in ["Manage members", "Team settings\u{2026}", "System Console"] {
+            assert!(!labels.iter().any(|label| label == page), "{labels:?}");
+        }
     }
 
     #[gpui_kit::test]

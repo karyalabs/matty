@@ -6,7 +6,7 @@
 use gpui_icons::{LucideIcon, lucide};
 use gpui_kit::{
     App, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _,
 };
 
 use crate::sidebar::Presence;
@@ -255,42 +255,84 @@ pub struct LocalTime {
     pub late: bool,
 }
 
-/// `people`'s clocks at `at`, people grouped by their zone's offset (so
-/// Berlin and Paris are one), most people first. Bots and people with no
-/// zone are left out.
-pub fn local_times(people: &[UserProfile], at: jiff::Timestamp) -> Vec<LocalTime> {
-    let mut by_offset: Vec<(i32, LocalTime)> = Vec::new();
+/// Deduplicates non-bot members' IANA time zones into `(zone_name, member_count)`.
+fn count_zones(people: &[UserProfile]) -> std::collections::HashMap<&str, usize> {
+    let mut counts = std::collections::HashMap::new();
     for person in people {
         if person.tag == Some(AuthorTag::Bot) {
             continue;
         }
-        let Some(zone) = person
-            .time_zone
-            .as_deref()
-            .and_then(|zone| jiff::tz::TimeZone::get(zone).ok())
-        else {
+        if let Some(zone) = person.time_zone.as_deref() {
+            *counts.entry(zone).or_insert(0) += 1;
+        }
+    }
+    counts
+}
+
+/// Computes both grouped member local times and shared work hours in a single
+/// pass over deduplicated IANA time zones.
+pub fn channel_clock_summary(
+    people: &[UserProfile],
+    at: jiff::Timestamp,
+    viewer: &jiff::tz::TimeZone,
+) -> (Vec<LocalTime>, Option<Option<(u16, u16)>>) {
+    let counts = count_zones(people);
+    let mut by_offset: std::collections::HashMap<i32, LocalTime> = std::collections::HashMap::new();
+    let mut work_offsets: Vec<i32> = Vec::new();
+    for (zone_name, people_count) in counts {
+        let Ok(zone) = jiff::tz::TimeZone::get(zone_name) else {
             continue;
         };
         let offset = zone.to_offset(at).seconds();
-        match by_offset.iter_mut().find(|(seen, _)| *seen == offset) {
-            Some((_, time)) => time.people += 1,
-            None => {
+        by_offset
+            .entry(offset)
+            .and_modify(|time| time.people += people_count)
+            .or_insert_with(|| {
                 let there = at.to_zoned(zone);
-                by_offset.push((
-                    offset,
-                    LocalTime {
-                        minutes: there.hour() as u16 * 60 + there.minute() as u16,
-                        people: 1,
-                        late: crate::channel::late_hour(there.hour()),
-                    },
-                ));
-            }
-        }
+                work_offsets.push(offset / 60);
+                LocalTime {
+                    minutes: there.hour() as u16 * 60 + there.minute() as u16,
+                    people: people_count,
+                    late: crate::channel::late_hour(there.hour()),
+                }
+            });
     }
-    by_offset.sort_by(|(a_offset, a), (b_offset, b)| {
+    let mut times: Vec<(i32, LocalTime)> = by_offset.into_iter().collect();
+    times.sort_by(|(a_offset, a), (b_offset, b)| {
         b.people.cmp(&a.people).then(a_offset.cmp(b_offset))
     });
-    by_offset.into_iter().map(|(_, time)| time).collect()
+    let overlap = (work_offsets.len() >= 2)
+        .then(|| work_overlap(&work_offsets, viewer.to_offset(at).seconds() / 60));
+    (times.into_iter().map(|(_, time)| time).collect(), overlap)
+}
+
+/// `people`'s clocks at `at`, people grouped by their zone's offset (so
+/// Berlin and Paris are one), most people first. Bots and people with no
+/// zone are left out.
+pub fn local_times(people: &[UserProfile], at: jiff::Timestamp) -> Vec<LocalTime> {
+    let mut by_offset: std::collections::HashMap<i32, LocalTime> = std::collections::HashMap::new();
+    for (zone_name, people_count) in count_zones(people) {
+        let Ok(zone) = jiff::tz::TimeZone::get(zone_name) else {
+            continue;
+        };
+        let offset = zone.to_offset(at).seconds();
+        by_offset
+            .entry(offset)
+            .and_modify(|time| time.people += people_count)
+            .or_insert_with(|| {
+                let there = at.to_zoned(zone);
+                LocalTime {
+                    minutes: there.hour() as u16 * 60 + there.minute() as u16,
+                    people: people_count,
+                    late: crate::channel::late_hour(there.hour()),
+                }
+            });
+    }
+    let mut times: Vec<(i32, LocalTime)> = by_offset.into_iter().collect();
+    times.sort_by(|(a_offset, a), (b_offset, b)| {
+        b.people.cmp(&a.people).then(a_offset.cmp(b_offset))
+    });
+    times.into_iter().map(|(_, time)| time).collect()
 }
 
 /// The hours everyone in `people` is at work (#1803), taking work as
@@ -303,15 +345,8 @@ pub fn shared_work_hours(
     viewer: &jiff::tz::TimeZone,
 ) -> Option<Option<(u16, u16)>> {
     let mut offsets: Vec<i32> = Vec::new();
-    for person in people {
-        if person.tag == Some(AuthorTag::Bot) {
-            continue;
-        }
-        let Some(zone) = person
-            .time_zone
-            .as_deref()
-            .and_then(|zone| jiff::tz::TimeZone::get(zone).ok())
-        else {
+    for (zone_name, _) in count_zones(people) {
+        let Ok(zone) = jiff::tz::TimeZone::get(zone_name) else {
             continue;
         };
         let offset = zone.to_offset(at).seconds() / 60;
@@ -720,38 +755,27 @@ fn identity(
     cx: &App,
 ) -> gpui_kit::Div {
     let theme = UiTheme::read(cx).clone();
-    let dot = presence_color(profile, &theme, &Palette::read(cx));
     let initial: String = profile.display_name.chars().take(1).collect();
     div()
         .flex()
         .items_center()
         .gap(theme.space(3.))
-        .child(
-            div()
-                .relative()
-                .flex_shrink_0()
-                .child(crate::avatars::with_picture(
-                    Avatar::new(gpui_kit::ElementId::Name(
-                        format!("profile.{id}.avatar").into(),
-                    ))
-                    .size(AvatarSize::Lg)
-                    .fallback(initial)
-                    .aria_label(profile.display_name.clone()),
-                    &profile.user_id,
-                    cx,
+        .child(style::with_presence(
+            crate::avatars::with_picture(
+                Avatar::new(gpui_kit::ElementId::Name(
+                    format!("profile.{id}.avatar").into(),
                 ))
-                .child(
-                    div()
-                        .absolute()
-                        .bottom(px(-1.))
-                        .right(px(-1.))
-                        .size(scaled(&theme, 12.))
-                        .rounded_full()
-                        .bg(dot)
-                        .border_2()
-                        .border_color(surface),
-                ),
-        )
+                .size(AvatarSize::Lg)
+                .fallback(initial)
+                .aria_label(profile.display_name.clone()),
+                &profile.user_id,
+                cx,
+            ),
+            40.,
+            style::shown_presence(profile.presence, profile.tag),
+            surface,
+            cx,
+        ))
         .child(
             div()
                 .min_w_0()

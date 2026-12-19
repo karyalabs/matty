@@ -257,7 +257,10 @@ impl Global for PopOuts {}
 
 fn pop_outs(cx: &mut App) -> &mut PopOuts {
     if !cx.has_global::<PopOuts>() {
-        let closed = cx.on_window_closed(|cx, _| close_with_main_window(cx));
+        let closed = cx.on_window_closed(|cx, id| {
+            crate::decoded_images::window_closed(id, cx);
+            close_with_main_window(cx);
+        });
         cx.set_global(PopOuts {
             _closed: Some(closed),
             ..PopOuts::default()
@@ -521,7 +524,7 @@ fn first_content(target: &Target, preview: bool, live: Option<&Live>) -> Option<
     match target {
         Target::Thread { root, channel } => crate::preview::thread(channel, root)
             .filter(|_| preview)
-            .map(|thread| RightPaneContent::Thread(Box::new(thread))),
+            .map(|thread| RightPaneContent::Thread(std::rc::Rc::new(thread))),
         Target::Listing(PoppedListing::Saved) => {
             Some(RightPaneContent::Saved(listed(crate::preview::saved)))
         }
@@ -617,6 +620,14 @@ pub struct PopOutView {
 impl EventEmitter<PaneEvent> for PopOutView {}
 
 impl PopOutView {
+    /// The draft its composer holds, a channel's or a thread's.
+    pub(crate) fn draft_key(&self, cx: &App) -> Option<crate::composer_draft::DraftKey> {
+        match &self.content {
+            Content::Channel(view) => view.read(cx).draft_key(),
+            Content::Thread(view) => view.read(cx).draft_key(),
+        }
+    }
+
     /// `channel` as the second pane of split view, in the main window.
     /// `live` is a fork of the main window's sync; `None` in the preview.
     /// Its toasts join the main window's `toasts`, so there is one stack.
@@ -653,8 +664,9 @@ impl PopOutView {
             Some((live, changes)) => (Some(live), Some(changes)),
             None => (None, None),
         };
-        let me: SharedString = match live.as_ref().and_then(Live::me_user) {
-            Some(user) => crate::transcript::display_name(user).into(),
+        // As sync names the user's posts, so a send's row keeps its header.
+        let me: SharedString = match live.as_ref().and_then(Live::my_display_name) {
+            Some(name) => name.into(),
             None if crate::preview::enabled() => "Arya".into(), // i18n-ignore: preview data
             None => t!("popout-you"),
         };
@@ -815,7 +827,9 @@ impl PopOutView {
                 let model = live.open(row);
                 view.update(cx, |view, cx| view.set_model(Some(model), window, cx));
             }
-            (Target::Thread { root, .. }, Content::Thread(_)) => live.open_thread(root),
+            (Target::Thread { root, .. }, Content::Thread(_)) => {
+                live.open_thread(root);
+            }
             (Target::Listing(PoppedListing::Saved), Content::Thread(_)) => live.show_saved(),
             (Target::Pinned(channel), Content::Thread(_)) => live.show_pinned(channel),
             (Target::Files(channel), Content::Thread(_)) => {
@@ -1057,6 +1071,13 @@ impl PopOutView {
         if update.signed_out {
             return self.close(window, cx);
         }
+        if let Some(image) = update.copy_image.take() {
+            self.copy_image(&image, cx);
+        }
+        if update.copy_failed {
+            self.toasts
+                .update(cx, crate::main_window::copy_image_failed);
+        }
         if update.categories.is_some() {
             self.open_with_sync(window, cx);
             let directory = self.live.as_ref().map(Live::directory).unwrap_or_default();
@@ -1205,6 +1226,7 @@ impl PopOutView {
                 Some(ChannelUpdate::Replace(model)) => view.set_model(Some(*model), window, cx),
                 Some(ChannelUpdate::Patch {
                     removed,
+                    deleted,
                     prepended,
                     updated,
                     appended,
@@ -1218,6 +1240,7 @@ impl PopOutView {
                         .filter(|post| post.id.starts_with("pending-"))
                         .map(|post| post.id.clone())
                         .collect();
+                    view.mark_deleted(&deleted, cx);
                     view.remove_posts(&[local, removed].concat(), cx);
                     for post in updated {
                         view.update_post(post, cx);
@@ -1452,6 +1475,31 @@ impl PopOutView {
         self.kept_unread = true;
     }
 
+    /// Copy image for a file, at full resolution, as the main window does.
+    fn copy_file_image(&mut self, file_id: &SharedString, cx: &mut Context<Self>) {
+        if let Some(image) = self
+            .live
+            .as_mut()
+            .and_then(|live| live.copy_original(file_id))
+        {
+            self.copy_image(&image, cx);
+        }
+    }
+
+    /// Puts `image` on the clipboard, or says in this window it couldn't.
+    fn copy_image(&self, image: &std::sync::Arc<gpui_kit::Image>, cx: &mut Context<Self>) {
+        let toasts = self.toasts.downgrade();
+        crate::post_row::copy_image(
+            image,
+            move |cx| {
+                toasts
+                    .update(cx, crate::main_window::copy_image_failed)
+                    .ok();
+            },
+            cx,
+        );
+    }
+
     /// Asks the server for a file's public link; it's copied when it comes.
     fn copy_public_link(&mut self, file_id: &SharedString, cx: &mut Context<Self>) {
         let Some(live) = &self.live else {
@@ -1596,6 +1644,11 @@ impl PopOutView {
         cx: &mut Context<Self>,
     ) {
         let channel = self.target.channel().clone();
+        // A newer edit here: the main window's Undo for the post must not
+        // put an older text back over it.
+        if let ChannelEvent::SaveEdit { post, .. } = event {
+            crate::edit_undo::superseded(post, cx);
+        }
         match event {
             // A split pane's threads open in the right pane, as the main
             // pane's do.
@@ -1698,6 +1751,8 @@ impl PopOutView {
             ChannelEvent::Remind { post, at } => return self.remind(post, *at, cx),
             ChannelEvent::OpenFile(id) => return self.download_file(id, cx),
             ChannelEvent::CopyPublicLink(id) => return self.copy_public_link(id, cx),
+            ChannelEvent::CopyImage { file, .. } => return self.copy_file_image(file, cx),
+            ChannelEvent::CopyLoadedImage(image) => return self.copy_image(image, cx),
             ChannelEvent::Upload { id, name, source } => {
                 let job = crate::live::UploadJob::new(
                     channel.to_string(),
@@ -1995,6 +2050,10 @@ impl PopOutView {
         cx: &mut Context<Self>,
     ) {
         let channel = self.target.channel().clone();
+        // As for the channel's edits: a newer one supersedes Undo.
+        if let RightPaneEvent::SaveEdit { post, .. } = event {
+            crate::edit_undo::superseded(post, cx);
+        }
         // A listing's own threads open and close in its window.
         match event {
             RightPaneEvent::OpenThread(root) => {
@@ -2183,6 +2242,8 @@ impl PopOutView {
             RightPaneEvent::Remind { post, at } => return self.remind(post, *at, cx),
             RightPaneEvent::OpenFile(id) => return self.download_file(id, cx),
             RightPaneEvent::CopyPublicLink(id) => return self.copy_public_link(id, cx),
+            RightPaneEvent::CopyImage { file, .. } => return self.copy_file_image(file, cx),
+            RightPaneEvent::CopyLoadedImage(image) => return self.copy_image(image, cx),
             RightPaneEvent::Upload { id, name, source } => {
                 let job = crate::live::UploadJob::new(
                     channel.to_string(),
@@ -2213,8 +2274,24 @@ impl PopOutView {
                 files,
                 unfurl,
                 remind,
+                to_channel,
             } => {
                 let channel_id = live.thread_channel().unwrap_or_else(|| channel.to_string());
+                // "Reply and send to the channel" (#2029): the copy first,
+                // without the files, which stay in the thread.
+                if to_channel.is_some() && !text.trim().is_empty() {
+                    live.send(matty_sync::Command::SendPost {
+                        pending_post_id: String::new(),
+                        channel_id: channel_id.clone(),
+                        root_id: String::new(),
+                        message: text.to_string(),
+                        file_ids: Vec::new(),
+                        local_files: Vec::new(),
+                        props: crate::embeds::send_props(*unfurl),
+                        kind: String::new(),
+                        priority: None,
+                    });
+                }
                 let (file_ids, local_files) = live.take_files(files);
                 let pending = match (remind, live.me_user()) {
                     (Some(due), Some(me)) => {
@@ -2342,14 +2419,17 @@ impl PopOutView {
 }
 
 impl Render for PopOutView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        crate::decoded_images::frame_drawn();
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Split panes share the main window's frame.
+        if self.host != Host::Split {
+            crate::decoded_images::frame_drawn(window, cx);
+        }
         let theme = UiTheme::read(cx).clone();
         if self.host == Host::Split {
             // The main window's selection root and toasts are around it.
             let content = match &self.content {
-                Content::Channel(view) => view.clone().into_any_element(),
-                Content::Thread(pane) => pane.clone().into_any_element(),
+                Content::Channel(view) => crate::main_window::channel_pane(view),
+                Content::Thread(pane) => crate::main_window::cached_pane(pane),
             };
             return div()
                 .key_context(actions::SPLIT_PANE)
@@ -2368,10 +2448,10 @@ impl Render for PopOutView {
         let title = self.title(cx);
         let view = cx.weak_entity();
         let content = match &self.content {
-            Content::Channel(view) => view.clone().into_any_element(),
-            Content::Thread(pane) => pane.clone().into_any_element(),
+            Content::Channel(view) => crate::main_window::channel_pane(view),
+            Content::Thread(pane) => crate::main_window::cached_pane(pane),
         };
-        div()
+        let root = div()
             .key_context(actions::POP_OUT)
             .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &CloseWindow, window, cx| this.close(window, cx)))
@@ -2412,8 +2492,8 @@ impl Render for PopOutView {
                 ),
             )
             .child(self.interactive_dialog.clone())
-            .child(self.toasts.clone())
-            .into_any_element()
+            .child(self.toasts.clone());
+        crate::chrome::window_frame(root).into_any_element()
     }
 }
 
@@ -2571,5 +2651,46 @@ mod tests {
             .unwrap();
         cx.run_until_parked();
         assert_eq!(saved(cx), 0);
+    }
+
+    /// A Copy image that can't be had says so in the pop-out, in its own
+    /// toast stack, as the main window does.
+    #[gpui_kit::test]
+    fn a_failed_copy_image_shows_a_toast_in_the_pop_out(cx: &mut TestAppContext) {
+        cx.update(crate::test_support::init);
+        let main = Live::with_channel_for_tests();
+        let (fork, _) = main.fork();
+        let (_keep, quiet) = async_channel::unbounded();
+        let server = main.server().to_owned();
+        let popped = cx.add_window(|window, cx| {
+            PopOutView::new(
+                Target::Channel("c".into()),
+                server,
+                Some((fork, quiet)),
+                Host::Window,
+                window,
+                cx,
+            )
+        });
+        cx.run_until_parked();
+        let toast_shown = |cx: &mut TestAppContext| {
+            popped
+                .update(cx, |view, _, cx| {
+                    view.toasts.read(cx).contains("copy-image")
+                })
+                .unwrap()
+        };
+        popped
+            .update(cx, |view, _, cx| view.copy_file_image(&"f1".into(), cx))
+            .unwrap();
+        assert!(!toast_shown(cx), "the original is on its way");
+        let missing = matty_sync::ChangeSet::ImageMissing {
+            file_id: "f1".into(),
+            size: matty_sync::ImageSize::Original,
+        };
+        popped
+            .update(cx, |view, window, cx| view.apply(&missing, window, cx))
+            .unwrap();
+        assert!(toast_shown(cx), "Couldn't copy the image");
     }
 }

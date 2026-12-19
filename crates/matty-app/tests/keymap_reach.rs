@@ -32,7 +32,7 @@ impl Render for Root {
 }
 
 /// Rows that are not expected to run an action here, and why.
-const ELSEWHERE: [(&str, &str); 14] = [
+const ELSEWHERE: &[(&str, &str)] = &[
     // The composer reads these keys itself, so that the same keys format
     // an edit and a reply (`channel::format_shortcut`, tested there).
     ("Bold", "the composer handles the key"),
@@ -49,12 +49,16 @@ const ELSEWHERE: [(&str, &str); 14] = [
     // (`Place::Reply` gets to the reply box with Shift+Up).
     ("Edit last message", "the composer handles the key"),
     ("Reply to last message", "the composer handles the key"),
+    // Cmd/Ctrl+Z in an empty composer, only while an edit's Undo shows.
+    ("Undo edit", "the composer handles the key"),
     // Ctrl+Up and Ctrl+Down walk the sent messages (`composer_history`).
     ("Previous sent message", "the composer handles the key"),
     ("Next sent message", "the composer handles the key"),
     // Handled for every window by `menu::init`, which tests leave out, and
     // by the main window where closing hides Matty (tests/close_keeps_running.rs).
     ("Close window", "handled app-wide"),
+    // Handled app-wide by `menu::init`; tests/app_menu.rs presses it.
+    ("Quit Matty", "handled app-wide"),
 ];
 
 /// Where focus rests when the keys are pressed.

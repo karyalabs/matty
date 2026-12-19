@@ -18,6 +18,7 @@ fi
 
 bin="${MATTY_BIN:-}"
 if [[ -z "$bin" ]]; then
+	python3 scripts/prepare-gpui.py
 	if [[ "$profile" == release ]]; then
 		cargo build --release -p matty
 	else
