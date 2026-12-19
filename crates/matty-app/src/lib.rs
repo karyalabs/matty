@@ -55,6 +55,8 @@ pub mod instance;
 pub mod integrations;
 pub mod interactive;
 pub mod interactive_dialog;
+#[cfg(target_os = "ios")]
+mod ios_files;
 pub mod issue_link;
 pub mod link_check;
 pub mod links;
@@ -114,6 +116,7 @@ pub mod teams;
 pub mod thread_snooze;
 pub mod threads;
 pub mod timed_mute;
+mod touch;
 pub mod transcript;
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 pub mod tray;

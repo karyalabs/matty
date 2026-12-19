@@ -296,7 +296,10 @@ impl ComposerBox {
 impl RenderOnce for ComposerBox {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = UiTheme::read(cx).clone();
-        let shown = !SettingsStore::global(cx).read(cx).get().hide_formatting;
+        // A phone never shows the bar or its toggle: the keyboard needs the
+        // room.
+        let mobile = gpui_kit::is_mobile();
+        let shown = !SettingsStore::global(cx).read(cx).get().hide_formatting && !mobile;
         let slide = slide(shown, window, cx);
         // The ring stays while focus is anywhere in the box, as the web
         // app's :focus-within does, so a press on Bold does not flash it
@@ -391,8 +394,7 @@ impl RenderOnce for ComposerBox {
             .flex_none()
             .items_center()
             .gap(theme.space(0.5))
-            .child(toggle)
-            .child(divider(&theme))
+            .when(!mobile, |right| right.child(toggle).child(divider(&theme)))
             .children(attach)
             .children(self.trailing);
 
