@@ -671,6 +671,214 @@ async fn threads_and_drafts() {
     assert!(posts::draft(store.conn(), "c1", "").unwrap().is_none());
 }
 
+/// Another client marking direct and group messages read sends one
+/// `thread_read_changed` per conversation with no thread, only its channel
+/// (`MarkAllDirectAndGroupMessagesViewed`). Failing: the threads keep their
+/// unread mentions, so the dock badge keeps counting them.
+#[tokio::test]
+async fn a_channel_wide_thread_read_clears_its_threads() {
+    let thread = UserThread {
+        id: "d1".into(),
+        reply_count: 1,
+        last_reply_at: 30,
+        unread_replies: 1,
+        unread_mentions: 1,
+        post: post("d1", "dm", "", "u2", 10),
+        ..UserThread::default()
+    };
+    let (seen, store, _dir) = run(vec![
+        Command::OpenThreadList {
+            team_id: "t1".into(),
+        },
+        event(WsEvent::ThreadUpdated {
+            thread: Box::new(thread),
+            previous_unread_replies: 0,
+            previous_unread_mentions: 0,
+        }),
+        event(WsEvent::ThreadReadChanged(ThreadReadChanged {
+            channel_id: "dm".into(),
+            timestamp: 40,
+            ..ThreadReadChanged::default()
+        })),
+    ])
+    .await;
+    let list = seen
+        .iter()
+        .rev()
+        .find_map(|c| match c {
+            ChangeSet::ThreadList { threads, .. } => Some(threads.clone()),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(
+        (
+            list[0].id.as_str(),
+            list[0].unread_replies,
+            list[0].unread_mentions
+        ),
+        ("d1", 0, 0),
+        "the list the badge counts"
+    );
+    let stored = posts::threads(store.conn(), "t1", true, 10).unwrap();
+    assert!(stored.is_empty(), "still unread: {stored:?}");
+}
+
+/// "Mark all as read" in another client's Threads view names only the
+/// team (`UpdateThreadsReadForUser`), and no time.
+#[tokio::test]
+async fn a_team_wide_thread_read_clears_the_teams_threads() {
+    let thread = UserThread {
+        id: "r1".into(),
+        reply_count: 1,
+        last_reply_at: 30,
+        unread_replies: 1,
+        unread_mentions: 1,
+        post: post("r1", "c1", "", "u2", 10),
+        ..UserThread::default()
+    };
+    let (_, store, _dir) = run(vec![
+        event(WsEvent::ThreadUpdated {
+            thread: Box::new(thread),
+            previous_unread_replies: 0,
+            previous_unread_mentions: 0,
+        }),
+        event(WsEvent::ThreadReadChanged(ThreadReadChanged {
+            team_id: "t1".into(),
+            ..ThreadReadChanged::default()
+        })),
+    ])
+    .await;
+    assert!(
+        posts::threads(store.conn(), "t1", true, 10)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+/// In a muted channel where the user takes `@channel`, `@all` and `@here`,
+/// the sidebar and the rail say which mentions only those made, so the
+/// app icon can leave them out; naming the user still counts.
+#[tokio::test]
+async fn channel_wide_mentions_in_a_muted_channel_are_told_apart() {
+    let me = User {
+        id: ME.into(),
+        username: "arya".into(),
+        notify_props: HashMap::from([("channel".to_owned(), "true".to_owned())]),
+        ..User::default()
+    };
+    let muted = ChannelMember {
+        channel_id: "c1".into(),
+        user_id: ME.into(),
+        msg_count: 2,
+        msg_count_root: 2,
+        notify_props: HashMap::from([
+            ("mark_unread".to_owned(), "mention".to_owned()),
+            ("ignore_channel_mentions".to_owned(), "off".to_owned()),
+        ]),
+        ..ChannelMember::default()
+    };
+    let mut wide = post("p2", "c1", "", "u2", 20);
+    wide.message = "@here standup".into();
+    let mut named = post("p3", "c1", "", "u2", 21);
+    named.message = "@arya can you look".into();
+    let (seen, _, _dir) = run(vec![
+        event(WsEvent::UserUpdated(Box::new(me))),
+        event(WsEvent::ChannelMemberUpdated(Box::new(muted))),
+        posted(wide, &[ME]),
+        posted(named, &[ME]),
+    ])
+    .await;
+    let row = seen
+        .iter()
+        .rev()
+        .find_map(|c| match c {
+            ChangeSet::Sidebar { team_id, sections } if team_id == "t1" => sections[0]
+                .channels
+                .iter()
+                .find(|channel| channel.id == "c1")
+                .cloned(),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!((row.unreads.mentions, row.unreads.wide_mentions), (2, 1));
+    let team = seen
+        .iter()
+        .rev()
+        .find_map(|c| match c {
+            ChangeSet::Unreads { teams } => teams.iter().find(|t| t.id == "t1").cloned(),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!((team.mentions, team.wide_mentions), (2, 1));
+}
+
+#[tokio::test]
+async fn a_root_edit_reaches_the_threads_list() {
+    let thread = UserThread {
+        id: "r1".into(),
+        reply_count: 1,
+        last_reply_at: 30,
+        post: post("r1", "c1", "", "u2", 10),
+        ..UserThread::default()
+    };
+    let (seen, _, _dir) = run(vec![
+        Command::OpenThreadList {
+            team_id: "t1".into(),
+        },
+        event(WsEvent::ThreadUpdated {
+            thread: Box::new(thread),
+            previous_unread_replies: 0,
+            previous_unread_mentions: 0,
+        }),
+        event(WsEvent::PostEdited(Box::new(Post {
+            message: "reworded".into(),
+            edit_at: 20,
+            ..post("r1", "c1", "", "u2", 10)
+        }))),
+    ])
+    .await;
+    let roots = seen
+        .iter()
+        .rev()
+        .find_map(|c| match c {
+            ChangeSet::ThreadList { roots, .. } => Some(roots.clone()),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(roots[0].message, "reworded");
+
+    // Deleted, the thread leaves the list.
+    let (seen, _, _dir) = run(vec![
+        Command::OpenThreadList {
+            team_id: "t1".into(),
+        },
+        event(WsEvent::ThreadUpdated {
+            thread: Box::new(UserThread {
+                id: "r1".into(),
+                reply_count: 1,
+                post: post("r1", "c1", "", "u2", 10),
+                ..UserThread::default()
+            }),
+            previous_unread_replies: 0,
+            previous_unread_mentions: 0,
+        }),
+        event(WsEvent::PostDeleted(Box::new(Post {
+            delete_at: 40,
+            ..post("r1", "c1", "", "u2", 10)
+        }))),
+    ])
+    .await;
+    let threads = seen
+        .iter()
+        .rev()
+        .find_map(|c| match c {
+            ChangeSet::ThreadList { threads, .. } => Some(threads.clone()),
+            _ => None,
+        })
+        .unwrap();
+    assert!(threads.is_empty(), "{threads:?}");
+}
+
 #[tokio::test]
 async fn open_threads_get_their_replies() {
     let (seen, _, _dir) = run(vec![

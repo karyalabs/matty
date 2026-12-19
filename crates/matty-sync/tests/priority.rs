@@ -265,6 +265,101 @@ async fn a_message_is_scheduled_then_cancelled() {
     .unwrap();
 }
 
+/// A row stays visible until cancellation succeeds. It must not send while
+/// that request is outstanding, and a refused cancellation can be retried.
+#[tokio::test(flavor = "multi_thread")]
+async fn send_now_cannot_overtake_a_pending_cancellation() {
+    let server = server().await;
+    Mock::given(method("DELETE"))
+        .and(path("/api/v4/posts/schedule/s1"))
+        .respond_with(
+            ResponseTemplate::new(403)
+                .set_body_json(json!({"id": "rejected", "message": "Denied", "status_code": 403}))
+                .set_delay(Duration::from_millis(150)),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/v4/posts"))
+        .respond_with(common::created())
+        .expect(0)
+        .mount(&server)
+        .await;
+    let (sync, changes) = connected(&server).await;
+    sync.send(Command::Event(Box::new(
+        matty_api::ws::WsEvent::ScheduledPostCreated(ScheduledPost {
+            id: "s1".into(),
+            user_id: ME.into(),
+            ..scheduled()
+        }),
+    )));
+    next(&changes, |c| listed(c) == Some(vec!["s1".to_owned()])).await;
+    sync.send(Command::DeleteScheduled { id: "s1".into() });
+    sync.send(Command::SendScheduledNow { id: "s1".into() });
+    next(&changes, |change| {
+        match change {
+            ChangeSet::Scheduled(posts) => assert!(posts.iter().any(|p| p.id == "s1")),
+            ChangeSet::Outbox { sends, .. } => assert!(sends.is_empty()),
+            ChangeSet::Failed(CommandError::Server {
+                action: "delete scheduled message",
+                ..
+            }) => return true,
+            _ => {}
+        }
+        false
+    })
+    .await;
+
+    Mock::given(method("DELETE"))
+        .and(path("/api/v4/posts/schedule/s1"))
+        .respond_with(ResponseTemplate::new(201).set_body_json(json!({"id": "s1"})))
+        .with_priority(1)
+        .expect(1)
+        .mount(&server)
+        .await;
+    sync.send(Command::DeleteScheduled { id: "s1".into() });
+    next(&changes, |c| listed(c) == Some(Vec::new())).await;
+}
+
+/// The server still owns the scheduled copy. A second copy in the offline
+/// outbox would post on reconnect even if the original had already fired.
+#[tokio::test]
+async fn offline_send_now_keeps_the_schedule_and_does_not_queue_a_duplicate() {
+    let store = matty_store::Store::open_in_memory().unwrap();
+    matty_store::posts::set_cursor(store.conn(), "me", ME).unwrap();
+    let sync = matty_sync::spawn(store).unwrap();
+    let changes = sync.subscribe();
+    let post = ScheduledPost {
+        id: "s1".into(),
+        user_id: ME.into(),
+        ..scheduled()
+    };
+    sync.send(Command::Event(Box::new(
+        matty_api::ws::WsEvent::ScheduledPostCreated(post),
+    )));
+    next(&changes, |c| listed(c) == Some(vec!["s1".to_owned()])).await;
+    sync.send(Command::SendScheduledNow { id: "s1".into() });
+    drop(sync);
+
+    // Drain the whole batch: the outbox update can follow the refusal.
+    let mut refused = None;
+    while let Ok(change) = tokio::time::timeout(Duration::from_secs(15), changes.recv())
+        .await
+        .unwrap()
+    {
+        match change {
+            ChangeSet::Failed(CommandError::Offline { action }) => {
+                refused = Some(action);
+            }
+            ChangeSet::Scheduled(posts) => assert!(posts.iter().any(|post| post.id == "s1")),
+            ChangeSet::Outbox { sends, .. } => assert!(sends.is_empty()),
+            _ => {}
+        }
+    }
+    assert_eq!(refused, Some("send scheduled message now"));
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn send_now_posts_the_scheduled_message_with_its_priority() {
     let server = server().await;

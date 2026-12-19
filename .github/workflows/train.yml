@@ -1,0 +1,83 @@
+name: Release train
+run-name: Train ${{ inputs.operation || 'resume' }} ${{ inputs.digest }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        type: choice
+        options: [preview, approve, resume, stop]
+        default: preview
+        required: true
+      matty:
+        description: Exact Matty version for preview or approval
+        type: string
+      gpuicn:
+        description: Optional gpuicn version to publish and pin first
+        type: string
+      notes:
+        description: Matty changelog entry without the version heading
+        type: string
+      digest:
+        description: Exact preview digest for approval or stop
+        type: string
+  repository_dispatch:
+    types: [gpuicn-published]
+  push:
+    branches: [master]
+    paths: [Cargo.toml]
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  plan:
+    # An event only wakes reconciliation. Its payload never selects a version.
+    if: >-
+      github.repository == 'karyalabs/matty' &&
+      ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' &&
+        github.actor_id == '99560530' && github.run_attempt == 1) ||
+       (github.event_name == 'repository_dispatch' && github.ref == 'refs/heads/master') ||
+       (github.event_name == 'push' && contains(github.event.head_commit.message, 'Train-Plan:')) ||
+       github.event_name == 'release')
+    concurrency:
+      group: ${{ inputs.operation == 'preview' && github.run_id || 'release-train-writer' }}
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'release' && 'refs/heads/master' || github.sha }}
+          sparse-checkout: scripts/ci
+          persist-credentials: false
+      - name: Check for an active plan
+        id: state
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          refs=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/heads/release-train-state")
+          if jq -e 'any(.[]; .ref=="refs/heads/release-train-state")' <<<"$refs" >/dev/null; then
+            gh api "repos/$GITHUB_REPOSITORY/contents/plan.json?ref=release-train-state" --jq .content |
+              base64 -d | jq -r '"active=" + (has("plan")|tostring)' >> "$GITHUB_OUTPUT"
+          fi
+      - name: Mint only for approved transitions
+        if: inputs.operation == 'approve' || (inputs.operation != 'preview' && steps.state.outputs.active == 'true')
+        id: bot
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ secrets.KARYA_BOT_APP_ID }}
+          private-key: ${{ secrets.KARYA_BOT_PRIVATE_KEY }}
+          owner: karyalabs
+          repositories: matty,gpuicn
+          permission-contents: write
+          permission-pull-requests: write
+      - name: Preview or advance one verified transition
+        if: github.event_name == 'workflow_dispatch' || steps.bot.outputs.token != ''
+        env:
+          LOCAL_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.bot.outputs.token || github.token }}
+        run: python3 scripts/ci/train.py

@@ -33,6 +33,7 @@ chan-tick-tasks-too-long = The message would be too long to save with that task.
 chan-tasks-done = { $done } of { $total } done
 chan-saved = Saved
 chan-edited = Edited
+chan-edited-since-read = Edited since you last read it
 chan-pending-offline = Will send when back online
 chan-sending = Sending…
 chan-not-sent = Not sent
@@ -93,13 +94,13 @@ chan-remind-custom = Custom…
 
 ## A message's menus and hover toolbar
 
-chan-share-menu = Share and reply
-chan-organize-menu = Organize
+chan-more-menu = More
 chan-copy-more = Copy and view options
 chan-copy-text = Copy text
 chan-copy-links = Copy links
 chan-forward-picked = Forward
 chan-copy-markdown = Copy as Markdown
+chan-copy-plain = Copy as plain text
 chan-copy-table = Copy table
 chan-save-table = Save table as a file…
 chan-save-table-first = Saved the first table as { $file }.
@@ -193,6 +194,10 @@ chan-old-draft-discard = Discard
 chan-search-day = Search messages from this day
 chan-copy-id = Copy message ID
 chan-copy-image = Copy image
+# When the full-size image to copy couldn't be fetched.
+chan-copy-image-failed = Couldn't copy the image
+# A linked image's right-click menu in the image viewer.
+chan-copy-image-address = Copy image address
 chan-copy-public-link = Copy public link
 chan-public-link-failed = Couldn't get a public link: { $error }
 chan-open-link = Open link
@@ -207,7 +212,6 @@ chan-add-reaction-menu = Add reaction…
 chan-add-reaction = Add reaction
 chan-more-actions = More actions
 chan-actions = Channel actions
-chan-writing-tools = More writing tools
 chan-message-actions = Message actions
 
 ## Threads under a post
@@ -216,8 +220,8 @@ chan-replies = { $count ->
         [one] { $count } reply
        *[other] { $count } replies
     }
-chan-open-thread = Open thread, { $replies }
 chan-last-reply = Last reply { $when }
+chan-open-thread = Open thread, { $replies }, { $last }
 chan-following = Following
 chan-follow = Follow
 chan-replying-label = Open thread: commented on { $name }'s message: { $excerpt }
@@ -273,6 +277,9 @@ chan-download-all = Download all { $count } files
 
 chan-menu = Channel menu
 chan-menu-notifications = Notification preferences…
+chan-menu-find = Find in here
+chan-menu-alerts = Alerts and reminders
+chan-menu-shown = View options
 chan-menu-mute-channel = Mute channel
 chan-menu-unmute-channel = Unmute channel
 chan-menu-mute-conversation = Mute conversation
@@ -286,7 +293,6 @@ chan-menu-manage-members = Manage members
 chan-menu-create-like = New channel like this…
 chan-threads-here = Threads here
 chan-saved-here = Saved here
-chan-update-status = Update your status
 chan-menu-leave = Leave channel…
 chan-menu-convert = Convert to private channel…
 chan-menu-archive = Archive channel…
@@ -352,12 +358,15 @@ chan-convert = Make private
 chan-leave-label = Leave channel
 chan-leave-title = Leave { $name }?
 chan-leave-description = You stop receiving its messages and it leaves your sidebar. You can join again later.
+chan-leave-description-private = You stop receiving its messages and it leaves your sidebar. This channel is private: to come back, someone in it has to add you again.
+chan-leave-mute-instead = Mute instead
 chan-leave = Leave
 
 ## The composer
 
-chan-placeholder-direct = Message { $name }
-chan-placeholder-channel = Message #{ $name }
+# The composer's placeholder: the channel's name, or the person's in a
+# direct message, as Mattermost's "Write to Town Square".
+chan-placeholder = Write to { $name }
 chan-placeholder-none = Write a message…
 chan-emoji = Emoji
 chan-attach = Attach files
@@ -369,6 +378,8 @@ chan-hide-formatting = Hide formatting
 chan-preview = Preview
 chan-mention = Mention someone
 chan-send = Send
+# Under the composer, at its right end: opens the messaging help.
+chan-help = Help
 chan-drop = Files go into the message you are writing.
 chan-typing-one = { $name } is typing…
 chan-typing-two = { $first } and { $second } are typing…
@@ -380,6 +391,7 @@ chan-dm-ooo = { $name } is out of office
 chan-dm-late = The time for { $name } is { $time }
 chan-dm-late-schedule = Schedule for { $time } { $user }’s time
 chan-time-hint = { $mine } your time is { $theirs } for { $name }
+chan-zoned-time = { $written } is { $mine } your time
 chan-time-add = Add
 chan-time-added = { $time } for { $name }
 chan-time-next-day = { $time } the next day
@@ -452,6 +464,13 @@ chan-groups-description = { $count ->
        *[other] { $count } people are in { $mentions }. Each of them in this channel gets a notification.
     }
 chan-edit-history = View edit history
+# After the Edited marker of a message the user just edited, for a few
+# seconds: puts the old text back.
+chan-edit-undo = Undo
+chan-edit-undo-label = Undo your edit
+# Read out by screen readers when an edit is saved; { $keys } is the key,
+# such as Ctrl+Z.
+chan-edit-undo-status = Message edited. { $keys } in the empty message box undoes it.
 
 ## File preview (#1002)
 
@@ -570,8 +589,6 @@ palette-read-except = { $count ->
        *[other] Mark read except mentions ({ $count } channels)
     }
 undo-read-undo = Undo
-# After saving an edit to a message, with Undo to put the old text back.
-undo-edit-done = Message edited
 chan-deleting = Deleting…
 chan-deleting-undo = Undo
 chan-deleting-now = Delete now
@@ -616,6 +633,7 @@ file-rename-earlier = Move earlier
 file-rename-later = Move later
 # "Select messages" (#1499): pick several messages to copy together.
 chan-select-messages = Select messages
+chan-select-to-newest = Select from here to newest
 chan-picked = { $count ->
         [one] { $count } message selected
        *[other] { $count } messages selected
@@ -675,6 +693,8 @@ source-title = Message source
 wide-title = Tables and code
 chan-send-when-online = Send when { $name } is online
 chan-set-draft-aside = Set draft aside
+chan-draft-files-pending = Attachments aren’t ready. Open the draft to check the uploads.
+chan-restore-aside-files = This channel has a draft with attachments. Send it or remove the files before opening the other draft.
 chan-held-for-online = { $count ->
     [one] Your message will send when { $name } is online.
    *[other] { $count } messages will send when { $name } is online.
@@ -728,6 +748,17 @@ chan-fold-show-label = Show { $what }
 chan-paste-list = Paste { $count } lines as a list
 chan-menu-next-message = Tell me about the next message here
 chan-menu-next-message-off = Stop waiting for the next message
+chan-private-link-title = Share a link to a private message?
+chan-private-link-description = It links to a message in { $place }, which isn't open to everyone here. People who can't see { $place } won't see the message, but they'll know it's there.
+chan-private-link-send = Send anyway
+chan-menu-join-watch = Tell me when someone joins
+chan-menu-join-watch-off = Stop telling me when someone joins
+chan-join-watch-on = Someone joining here will notify you, whatever this channel's settings.
+chan-join-watch-off = People joining here no longer notify you.
+chan-menu-header-watch = Tell me when the header changes
+chan-menu-header-watch-off = Stop telling me when the header changes
+chan-header-watch-on = A header change here will notify you, whatever this channel's settings.
+chan-header-watch-off = Header changes here no longer notify you.
 chan-menu-notify-only = Only notify me from here for an hour
 chan-menu-notify-only-off = Notify me from everywhere again
 chan-notify-only-on = Only { $channel } notifies you { $until }
@@ -769,6 +800,8 @@ why-all-activity = This channel notifies for every message.
 why-hidden = You hid its author, or it holds a word you muted.
 why-vip = Its author is one of your VIPs, so every message from them notifies.
 why-next-message = You asked to be told about the next message in this channel.
+why-header-change = You asked to be told when this channel's header changes.
+why-joined = You asked to be told when someone joins this channel.
 why-muted-team = You muted this team for yourself; only mentions notify.
 why-notify-only = For a while you asked to be notified only from another channel.
 why-muted-thread = You muted this thread; only mentions notify.

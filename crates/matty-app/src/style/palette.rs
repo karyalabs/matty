@@ -379,12 +379,15 @@ pub fn tokens(colors: &StyleColors, mode: ThemeMode) -> Tokens {
             n(pick(0.52, 0.42), 2.5),
         )
     } else {
+        // Muted is a step above cards and popovers, as it is a step below
+        // them in light: it marks the highlighted row of a list in a popover
+        // and inline code. Hover and secondary stay a step above it.
         (
             n(0.215, 1.6),
             n(0.25, 1.6),
-            n(0.262, 1.5),
-            n(0.285, 1.5),
-            n(0.30, 1.5),
+            n(0.31, 1.5),
+            n(0.33, 1.5),
+            n(0.34, 1.5),
             n(pick(0.31, 0.37), 1.4),
             n(pick(0.41, 0.56), 1.4),
             n(pick(0.915, 0.97), 0.8),
@@ -463,15 +466,16 @@ pub fn tokens(colors: &StyleColors, mode: ThemeMode) -> Tokens {
     );
     let side_quiet = solve(side_quiet, &side_surfaces, text_minimum, Toward::Away);
     // Muted channels: the one text below 4.5:1, since a person asked not
-    // to see them; still 3:1, or 4.5:1 with high contrast.
+    // to see them, and clearly quieter than a read channel; still 3:1, or
+    // 4.5:1 with high contrast.
     let side_faint = solve(
         lch(
-            if side_dark { 0.60 } else { 0.62 },
+            if side_dark { 0.50 } else { 0.66 },
             (side.c * 1.5).min(0.03),
             side.h,
         ),
         &[side_rgb],
-        pick(3.2, 4.5),
+        pick(3., 4.5),
         Toward::Away,
     );
     let sidebar_field = if sidebar_contrasts {

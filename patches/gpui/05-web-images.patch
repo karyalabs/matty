@@ -1,0 +1,28 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index caac7494f8d514c897a59711363ca48f35347841..7a136d0fcca3e25b22bd7e54b915547f52619221 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -90,7 +90,9 @@ heck = "0.5"
+ http = "1.1"
+ http-body = "1.0"
+ icu_segmenter = { version = "2.3.0", default-features = false, features = ["compiled_data"] }
+-image = { version = "0.25.1", default-features = false, features = ["bmp", "dds", "exr", "ff", "gif", "hdr", "ico", "jpeg", "png", "pnm", "qoi", "rayon", "tga", "tiff", "webp"] }
++# karyalabs: the web build decodes only the formats browsers show; gpui adds
++# the rest for native targets (keeps the wasm about 340 KB smaller).
++image = { version = "0.25.1", default-features = false, features = ["bmp", "gif", "ico", "jpeg", "png", "rayon", "webp"] }
+ inventory = "0.3.19"
+ itertools = "0.14.0"
+ jiff = "0.2"
+diff --git a/crates/gpui/Cargo.toml b/crates/gpui/Cargo.toml
+index eafe78239fcc0b0649004f7390e6a72477271a67..cef52a703c22cf80482d3e1cf5b20f228be73ebe 100644
+--- a/crates/gpui/Cargo.toml
++++ b/crates/gpui/Cargo.toml
+@@ -131,6 +131,8 @@ async-channel = { workspace = true, features = ["std"] }
+
+ [target.'cfg(not(target_family = "wasm"))'.dependencies]
+ pollster.workspace = true
++# karyalabs: image formats browsers don't show, native only.
++image = { workspace = true, features = ["dds", "exr", "ff", "hdr", "pnm", "qoi", "tga", "tiff"] }
+
+ [target.'cfg(any(target_os = "macos", target_os = "linux", target_os = "windows", target_os = "ios"))'.dependencies]
+ async-tungstenite = { workspace = true, optional = true }

@@ -92,9 +92,9 @@ below hold for both.
    with a link or a button.
 8. *Things that are not text reach 3:1*: presence dots (solved apart for
    the page and for the sidebar), the focus ring, badges, and in High
-   contrast the outline of fields and switches. A muted channel's name is
-   dimmed to no less than 3:1; it used to be 60% opacity, which fell to
-   about 2.5:1.
+   contrast the outline of fields and switches. A muted channel's name and
+   icon are dimmed, well below a read channel but to no less than 3:1; it
+   used to be 60% opacity, which fell to about 2.5:1.
 9. *A color a person picks is kept when it can be.* When an accent cannot
    carry a label or be seen on the page it moves in lightness only, and
    Settings says so.
@@ -129,8 +129,8 @@ Graphite's tokens, as an example of what the rules give:
 | `card`, `popover` | `#feffff` | `#212223` | Cards, menus, dialogs |
 | `sidebar` / `sidebar-foreground` | `#f3f4f5` / `#1d1e20` | `#121314` / `#e2e3e4` | Sidebar, title bar |
 | `sidebar-accent` | `#e7e8ea` | `#1c1d1f` | Hovered sidebar row |
-| `muted` / `muted-foreground` | `#eeeff1` / `#66686b` | `#242426` / `#a0a1a3` | Quiet fills; timestamps, placeholders |
-| `accent` | `#eaebed` | `#292a2c` | Hover on buttons and menu items |
+| `muted` / `muted-foreground` | `#eeeff1` / `#66686b` | `#2f3032` / `#a0a1a3` | Quiet fills; timestamps, placeholders |
+| `accent` | `#eaebed` | `#343537` | Hover on buttons and menu items |
 | `border` / `input` | `#dcdddf` / `#bcbec0` | `#2f3032` / `#494a4c` | Hairlines / field and switch outlines |
 | `primary` / `primary-foreground` | `#1f2226` / `#fafafa` | `#e1e5ea` / `#0d0d0d` | Buttons, send, mention counts |
 | `link` | `#345fb2` | `#91b7fe` | Links, people and channel mentions |
@@ -150,7 +150,7 @@ the same rules:
 | --- | --- |
 | `online`, `away`, `dnd` | Presence dots on the page |
 | `sidebar_online`, `sidebar_away`, `sidebar_dnd` | The same dots on the sidebar |
-| `sidebar_faint` | A muted channel's name |
+| `sidebar_faint` | A muted channel's name and icon |
 | `sidebar_field` | The fill behind Jump to and the compose button on the sidebar |
 | `sidebar_selected` | The selected sidebar row |
 
@@ -211,11 +211,11 @@ machine falls back to Plex, and Settings says so.
 | Role | Size / line | Weight | Where |
 | --- | --- | --- | --- |
 | `title` | 17 / 24 | SemiBold | Channel name in the header, dialog titles |
-| `body` | 14.5 / 22 | Regular | Post text, composer |
-| `ui` | 13.5 / 20 | Regular | Sidebar rows, buttons, menus |
-| `ui_strong` | 13.5 / 20 | SemiBold | Unread rows, author names, labels |
+| `body` | 15 / 22 | Regular | Post text, composer |
+| `ui` | 14 / 20 | Regular | Sidebar rows, buttons, menus |
+| `ui_strong` | 14 / 20 | SemiBold | Unread rows, author names, labels |
 | `meta` | 12 / 16 | Regular | Timestamps, counts, descriptions |
-| `label` | 11 / 16 | Medium, uppercase | Menu section labels |
+| `label` | 12 / 16 | Medium, uppercase | Sidebar categories, menu section labels |
 | `code` | 13 / 20 | Mono | Inline code and blocks |
 
 ## 4. Layout
@@ -287,16 +287,22 @@ machine falls back to Plex, and Settings says so.
     `muted-foreground` pencil in its icon slot while another channel is
     open, as Mattermost does.
   - **Footer** (48px, hairline on top): the account button, filling the
-    row up to Settings (26px avatar with the presence dot, the name in
+    row up to Settings (26px avatar with the presence badge, the name in
     `ui_strong`, the custom status or presence in `meta`), which opens the
     account menu upward (presence and Do not disturb, status, profile,
     Settings, Help, sign out); then Settings.
+- **Presence** is a badge over an avatar's bottom-right corner
+  (`style::with_presence`): the presence color with a check (online), clock
+  (away) or minus (Do not disturb) cut out of it, and a hollow ring for
+  offline, so it reads without its color. It is 11px with its ring on a 20px
+  sidebar avatar and 14px on a post's, and cut out of the fill behind it, the
+  selected row's included. Bots have none.
 - **Channel view** has a 46px header (name in `title`, star, info and
   Channel actions when space allows) over the post list and the composer. Posts use 20px
   horizontal gutters, 32px avatars, Medium author and `meta` time, grouped
   within five minutes of the same author, day dividers with a centered pill,
   and the "New messages" rule. The composer is a bordered card
-  with 10px radius, 12px padding and a formatting row below the text.
+  with 10px radius, 12px padding and a formatting bar below the text.
 - **Right pane** (default 400px, 320 to 640) shares the header height and
   separates from the channel with a hairline.
 - **Empty and loading states** center a 40px icon in a tinted circle, a
@@ -472,7 +478,11 @@ machine falls back to Plex, and Settings says so.
   A chip shows "Uploading…
   60%" with a progress bar, then its meta line; a failed one turns
   `destructive`, says "Upload failed" and gets Retry. Each has a remove
-  button. Send stays disabled while any file is uploading or failed, and
+  button. Clicking a chip opens the tray's files in the lightbox, with
+  Rename file in its bar; a file Matty cannot draw, such as a movie, shows
+  as a `card` with its type icon in `muted-foreground`. Right-clicking a
+  chip renames the file. Send stays disabled while any file is uploading or
+  failed, and
   a post may be files alone; the tray clears on send. Enter while files
   upload queues the send: the Send button spins, a muted line says
   "Sends when the uploads finish…", and the post goes when the last one
@@ -487,10 +497,14 @@ machine falls back to Plex, and Settings says so.
   before Close, and Escape returning focus. The thread pane and the Saved,
   Pinned, Mentions and Search listings show the same chips and lightbox.
 - **Editing in place** (PLAN §4.3 edit): Edit in a post's menu, or Up in
-  an empty composer for the last own post, swaps the post body for a
-  `Composer` holding the text with the caret at the end, a `meta` hint
-  "Enter to save · Escape to cancel" and Ghost Cancel and Default Save
-  buttons, and scrolls the row into view (`design-25`). Enter or Save
+  an empty composer for the last own post, swaps the post body for an
+  edit box laid out as the composer: one bordered box with the text (caret
+  at the end), the formatting bar and its Aa (Cmd/Ctrl+Alt+T, the same
+  setting as the composer's), attach and emoji, and Ghost Cancel and
+  Default Save at its right end. The post's files and the `meta` hint
+  "Enter to save · Escape to cancel" sit under it, as Mattermost puts its
+  helper text under its edit box. The row scrolls into view
+  (`design-25`). Enter or Save
   keeps the text and adds "(edited)" at once; Escape, Cancel, an unchanged
   or emptied body closes the editor with nothing sent. Shift+Up in an
   empty composer still opens the newest post's thread. Focus returns to
@@ -538,13 +552,14 @@ machine falls back to Plex, and Settings says so.
   its empty state with the purpose as its line. Sync owns both on the
   server (PLAN §4.3).
 - **Settings** (#731, spec `docs/specs/settings-window-and-team-switcher.md`
-  §1) replaced the Preferences drawer: its own window (an overlay on the
-  web), 880×640 by default and remembered, with a search field and seven
-  sections (General, Appearance, Messages, Notifications, Servers,
-  Keyboard, Advanced) on the left and the open section's rows on the
-  right, built from gpuicn `Item` and `ItemGroup`. Cmd/Ctrl+, opens it,
-  Cmd/Ctrl+W and Escape close it. Groups have sentence case labels and one
-  "Synced" or "This computer only" tag. A setting the
+  §1) replaced the Preferences drawer: a modal panel over the main window,
+  as in Mattermost (bordered, on a scrim, up to 1040×760 and smaller in a
+  smaller window), with a search field and seven sections (General,
+  Appearance, Messages, Notifications, Servers, Keyboard, Advanced) on the
+  left and the open section's rows on the right, built from gpuicn `Item`
+  and `ItemGroup`. Cmd/Ctrl+, opens it; Cmd/Ctrl+W, Escape, its close
+  button and a click beside it close it. Groups have sentence case labels
+  and one "Synced" or "This computer only" tag. A setting the
   Mattermost account keeps is synced: message display (`display_settings/
   message_display`, `clean` or `compact`), clock (`use_military_time`),
   names (`name_format`: nickname, full name or username, falling back as
@@ -715,11 +730,30 @@ machine falls back to Plex, and Settings says so.
   scrollable column. Narrow windows drop the outer card.
 - **Settings**. Group search results by section. In narrow windows, open
   the section list from the header and use Escape to return to the page.
-- **Writing**. Wide composers group formatting under T and secondary
-  actions under More writing tools. Narrow channels and replies share one row with a tools
-  button, text field, emoji and Send. Open + for attachments, formatting,
-  preview and scheduling. Close Preview directly in its header. Keyboard
-  shortcuts remain available while controls are folded.
+- **Writing**. Composers follow Mattermost's layout at every width: the
+  formatting bar under the text, then Aa, the paperclip, emoji, scheduling
+  and Send at its right end. Bold, italic, strikethrough and Text style,
+  link, code and quote, then the lists, then what Matty adds (code block,
+  checklist, table, date, priority, burn-on-read, Preview, saved replies,
+  mention). A 1px `input`-colored divider separates each pair of groups
+  shown, and comes before More formatting options when the bar runs short
+  and folds the rest there, keeping bold, italic and priority longest. The
+  fold is measured, dividers included, in the frame that draws it, so
+  opening a thread never shows the old layout first. Aa or
+  Cmd/Ctrl+Alt+T hides the bar (kept as `hide_formatting`). The text then
+  shares its row with the buttons, growing up a line at a time with the
+  buttons at its foot, until a line (wrapped or not) would reach them;
+  then it takes a row of its own. Unlike Mattermost, a new line alone does
+  not move the buttons. Both changes slide for 180 ms: the box's height
+  moves from one layout to the other with the text at its top, then
+  stops. Focus brightens the box's grey border a step (45% of the text
+  color over the box, not the blue ring) and keeps it while focus is
+  anywhere inside the box. The placeholder says "Write to <channel>" (or
+  the person) and "Reply to this thread…", in the quietest step of the
+  text color that still reads at 4.5:1.
+  Help, under the box at the right, opens the messaging help, whose pages
+  scroll in a ScrollArea with its scrollbar. Close Preview directly in its
+  header.
 - **Pop-out windows** (#222): "Open in new window" on a sidebar row, a
   post's menu ("Open thread in new window"), the thread pane's header, or
   Cmd/Ctrl+Shift+O opens the channel or thread alone in its own window:

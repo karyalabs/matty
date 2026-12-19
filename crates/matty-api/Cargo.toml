@@ -16,6 +16,7 @@ reqwest.workspace = true
 tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 bytes.workspace = true
 futures-util.workspace = true
+flate2 = "1.1"
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
@@ -24,7 +25,7 @@ url.workspace = true
 web-time.workspace = true
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
-reqwest = { workspace = true, features = ["rustls", "http2", "stream"] }
+reqwest = { workspace = true, features = ["rustls", "http2", "stream", "gzip"] }
 rustls.workspace = true
 rustls-platform-verifier.workspace = true
 tokio-tungstenite.workspace = true

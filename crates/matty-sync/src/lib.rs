@@ -20,6 +20,7 @@ mod engine;
 mod events;
 pub mod io;
 mod load;
+mod muted;
 #[cfg(not(target_family = "wasm"))]
 mod netwatch;
 mod outbox;

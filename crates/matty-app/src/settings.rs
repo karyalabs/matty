@@ -144,8 +144,8 @@ pub enum SendKey {
     Enter,
     /// Ctrl+Enter, or Cmd+Enter on macOS.
     ModEnter,
-    /// Enter, except in a code block that is still open (an odd number of
-    /// ``` fences), where Enter starts a new line and Ctrl+Enter sends.
+    /// Enter, except in a code block that is still open, where Enter starts
+    /// a new line and Ctrl+Enter sends.
     CodeBlocks,
 }
 
@@ -155,7 +155,7 @@ impl SendKey {
         match self {
             Self::Enter => true,
             Self::ModEnter => false,
-            Self::CodeBlocks => text.matches("```").count().is_multiple_of(2),
+            Self::CodeBlocks => !matty_markdown::Fences::open_at_end(text),
         }
     }
 }
@@ -330,6 +330,16 @@ pub struct PopOutPlace {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub root_id: Option<String>,
     pub bounds: WindowGeometry,
+}
+
+/// Where the user last was on a server: the team on screen, and the
+/// place last open in each team by its sidebar id (a channel, Threads or
+/// Drafts), as the official client remembers them.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ServerPlaces {
+    pub team: String,
+    pub places: std::collections::BTreeMap<String, String>,
 }
 
 /// Split view's second channel on a server, to open again at launch
@@ -634,8 +644,6 @@ impl Default for HoverButtons {
 #[serde(default)]
 pub struct Settings {
     pub window: Option<WindowGeometry>,
-    /// Where the Settings window was (#732).
-    pub settings_window: Option<WindowGeometry>,
     pub sidebar_width: f32,
     pub right_pane_width: f32,
     pub theme: ThemeChoice,
@@ -687,6 +695,9 @@ pub struct Settings {
     /// mention, as the Mattermost desktop app's "Show red badge … to
     /// indicate unread messages" does; off, it shows mention counts only.
     pub unread_badge: bool,
+    /// The app icon's badge counts `@channel`, `@all` and `@here` in muted
+    /// channels too; off, only mentions of the user by name count there.
+    pub badge_muted_channel_wide: bool,
     /// The line under the composer says who is typing; off, as with the
     /// official client's "Disable 'User is typing…' messages", it stays
     /// empty.
@@ -705,6 +716,9 @@ pub struct Settings {
     /// A channel opened with more new messages than fit stays unread until
     /// the user scrolls down to its newest message (#1897).
     pub read_at_bottom: bool,
+    /// The end of a channel offers the next unread one (#1857); off, it
+    /// ends at the newest message, and only the shortcut goes on.
+    pub next_unread_link: bool,
     /// Once a day, read threads quiet for a month are unfollowed (#1899).
     pub auto_unfollow_quiet: bool,
     /// The day that last happened, as `YYYY-MM-DD`.
@@ -714,6 +728,12 @@ pub struct Settings {
     pub keep_followed: Vec<String>,
     /// Search results leave out messages from muted channels.
     pub search_hide_muted: bool,
+    /// Search and Recent mentions leave out bots and integrations until
+    /// the user turns it off (#2045).
+    pub search_no_bots: bool,
+    /// Search shows one result per thread until the user turns it off
+    /// (#2045).
+    pub search_per_thread: bool,
     /// Bots and webhooks notify only when they name the user or write to
     /// them directly.
     pub quiet_bots: bool,
@@ -739,12 +759,17 @@ pub struct Settings {
     /// sound name (#1791); `None` plays the usual one. On this computer.
     pub direct_sound: Option<String>,
     pub vip_sound: Option<String>,
+    /// Notifications play the Mattermost apps' own sound files instead of
+    /// the computer's sounds, for ears trained on them. On this computer.
+    pub mattermost_sounds: bool,
     /// Checks for updates on its own every few hours, as the desktop
     /// app's "Automatically check for updates". Off, only Check now does.
     pub check_updates_automatically: bool,
     pub log_level: LogLevel,
     pub load_remote_images: RemoteImages,
     pub clock: ClockFormat,
+    /// How dates read (#2042).
+    pub date_style: crate::clock::DateStyle,
     /// The day weeks start on (#1752).
     pub week_start: WeekStart,
     /// Enter sends by default; Ctrl+Enter for people who write in paragraphs.
@@ -819,6 +844,11 @@ pub struct Settings {
     /// The unanswered reminder covers direct and group messages too,
     /// until the user writes back there (#1815).
     pub direct_reminder: bool,
+    /// A question the user sends gets the default reply reminder (#2039).
+    pub remind_questions: bool,
+    /// While on Do not disturb, the first direct message from each
+    /// person gets one automatic answer (#2041).
+    pub dnd_reply: bool,
     /// Asks before a message that looks like it holds a key or token
     /// goes (#1504).
     pub secret_check: bool,
@@ -840,9 +870,11 @@ pub struct Settings {
     /// Others see when the user is typing; off, Matty sends no typing
     /// events, while still showing other people's.
     pub send_typing: bool,
-    /// The composer shows its formatting row: strikethrough, link,
-    /// heading, quote and lists (#219).
-    pub format_bar: bool,
+    /// The composer's formatting bar is hidden (Aa, Cmd/Ctrl+Alt+T), as
+    /// Mattermost's "advanced_text_editor" preference. Shown by default
+    /// (#219); the earlier `format_bar` key, off by default, is dropped so
+    /// everyone starts from the new default.
+    pub hide_formatting: bool,
     /// Misspelled words in drafts get a wavy underline, as the desktop
     /// app's "Check spelling" does.
     pub check_spelling: bool,
@@ -856,8 +888,9 @@ pub struct Settings {
     pub display: MessageDisplay,
     /// How people's names read in messages, threads and profiles.
     pub name_format: NameFormat,
-    /// Turns off the eases on panes, banners and disclosures (DESIGN.md §1);
-    /// the OS reduced-motion setting does the same on its own.
+    /// Turns off the eases on panes, banners and disclosures (DESIGN.md §1)
+    /// and holds animated emoji still; the OS reduced-motion setting does
+    /// the same on its own.
     pub reduce_motion: bool,
     /// Link previews start collapsed: the account's `collapse_previews`
     /// display setting (#187).
@@ -937,10 +970,13 @@ pub struct Settings {
     pub servers: Vec<SavedAccount>,
     /// Servers whose check went through, newest first.
     pub recent_servers: Vec<RecentServer>,
-    /// The channel each server last opened on at launch, by account
+    /// The channel last shown on each server, by account
     /// [`data_key`](SavedAccount::data_key): sync fetches its posts with the
     /// account at the next launch, before the sidebar has picked it.
     pub opens_on: std::collections::BTreeMap<String, String>,
+    /// Where the user last was on each server, by account
+    /// [`data_key`](SavedAccount::data_key): the next launch opens there.
+    pub last_places: std::collections::BTreeMap<String, ServerPlaces>,
     /// The last searches, newest first, at most [`RECENT_SEARCHES`] (#129).
     pub recent_searches: Vec<String>,
     /// Who the user mentioned lately, as (account, username), newest last,
@@ -969,6 +1005,10 @@ pub struct Settings {
     /// Channels that stay unread when opened, until marked read, by
     /// channel id (#1852).
     pub keep_unread: Vec<String>,
+    /// Channels whose header changes notify, by channel id (#2032).
+    pub header_watch: Vec<String>,
+    /// Channels where someone joining notifies, by channel id (#2036).
+    pub join_watch: Vec<String>,
     /// Teams muted for the user, by id (#1855): no unread mark, and only
     /// mentions notify.
     pub muted_teams: Vec<String>,
@@ -1059,7 +1099,6 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             window: None,
-            settings_window: None,
             sidebar_width: SIDEBAR_DEFAULT,
             right_pane_width: RIGHT_PANE_DEFAULT,
             theme: ThemeChoice::System,
@@ -1080,16 +1119,20 @@ impl Default for Settings {
             reaction_notifications: true,
             quiet_hours: crate::quiet_hours::QuietHours::default(),
             unread_badge: true,
+            badge_muted_channel_wide: false,
             show_typing: true,
             tint_own: false,
             show_positions: false,
             sidebar_times: false,
             sidebar_unread_counts: false,
             read_at_bottom: false,
+            next_unread_link: true,
             auto_unfollow_quiet: false,
             quiet_unfollowed_on: String::new(),
             keep_followed: Vec::new(),
             search_hide_muted: false,
+            search_no_bots: false,
+            search_per_thread: false,
             quiet_bots: false,
             paused_servers: std::collections::BTreeMap::new(),
             hover_buttons: HoverButtons::default(),
@@ -1101,13 +1144,15 @@ impl Default for Settings {
             status_everywhere: false,
             direct_sound: None,
             vip_sound: None,
+            mattermost_sounds: false,
             check_updates_automatically: true,
             log_level: LogLevel::Info,
             load_remote_images: RemoteImages::Always,
             clock: ClockFormat::TwentyFourHour,
+            date_style: crate::clock::DateStyle::MonthFirst,
             week_start: WeekStart::System,
             send_on: SendKey::Enter,
-            format_bar: false,
+            hide_formatting: false,
             undo_send: 0,
             attachment_check: true,
             undo_delete: 0,
@@ -1135,6 +1180,8 @@ impl Default for Settings {
             muted_word_hours: 0,
             muted_word_ends: Vec::new(),
             direct_reminder: false,
+            remind_questions: false,
+            dnd_reply: false,
             secret_check: true,
             paused_summary: true,
             away_summary: true,
@@ -1172,6 +1219,7 @@ impl Default for Settings {
             servers: Vec::new(),
             recent_servers: Vec::new(),
             opens_on: Default::default(),
+            last_places: Default::default(),
             recent_searches: Vec::new(),
             recent_mentions: Vec::new(),
             recent_commands: Vec::new(),
@@ -1182,6 +1230,8 @@ impl Default for Settings {
             guard_outside: false,
             unguarded_channels: Vec::new(),
             keep_unread: Vec::new(),
+            header_watch: Vec::new(),
+            join_watch: Vec::new(),
             muted_teams: Vec::new(),
             notify_only: None,
             keywords_ignored: Vec::new(),
@@ -1360,6 +1410,32 @@ impl Settings {
         self.keep_unread.retain(|id| id != channel_id);
         if keep {
             self.keep_unread.push(channel_id.to_owned());
+        }
+    }
+
+    /// Whether a header change in `channel_id` notifies (#2032).
+    pub fn watches_header(&self, channel_id: &str) -> bool {
+        self.header_watch.iter().any(|id| id == channel_id)
+    }
+
+    /// Whether someone joining `channel_id` notifies (#2036).
+    pub fn watches_joins(&self, channel_id: &str) -> bool {
+        self.join_watch.iter().any(|id| id == channel_id)
+    }
+
+    /// Notifies about people joining `channel_id`, or stops (#2036).
+    pub fn set_join_watch(&mut self, channel_id: &str, watch: bool) {
+        self.join_watch.retain(|id| id != channel_id);
+        if watch {
+            self.join_watch.push(channel_id.to_owned());
+        }
+    }
+
+    /// Notifies about header changes in `channel_id`, or stops (#2032).
+    pub fn set_header_watch(&mut self, channel_id: &str, watch: bool) {
+        self.header_watch.retain(|id| id != channel_id);
+        if watch {
+            self.header_watch.push(channel_id.to_owned());
         }
     }
 
@@ -1563,6 +1639,17 @@ impl Settings {
         self.recent_servers.truncate(RECENT_SERVERS);
     }
 
+    /// The sounds notifications play here: the system's where the
+    /// Mattermost ones would not keep to its notification rules
+    /// ([`matty_notify::MATTERMOST_SOUNDS`]), whatever was saved.
+    pub fn sound_style(&self) -> matty_notify::SoundStyle {
+        if self.mattermost_sounds && matty_notify::MATTERMOST_SOUNDS {
+            matty_notify::SoundStyle::Mattermost
+        } else {
+            matty_notify::SoundStyle::System
+        }
+    }
+
     /// The settings another computer can take (#1587): everything but
     /// what [`take_local`](Self::take_local) keeps to this one.
     pub fn portable(&self) -> Self {
@@ -1585,7 +1672,6 @@ impl Settings {
         self.welcome_seen = from.welcome_seen;
         self.graphite_default_restored = from.graphite_default_restored;
         self.window = from.window;
-        self.settings_window = from.settings_window;
         self.download_folder = from.download_folder.clone();
         self.launch_at_login = from.launch_at_login;
         self.launch_minimized = from.launch_minimized;
@@ -1594,6 +1680,7 @@ impl Settings {
         self.servers = from.servers.clone();
         self.recent_servers = from.recent_servers.clone();
         self.opens_on = from.opens_on.clone();
+        self.last_places = from.last_places.clone();
         self.recent_searches = from.recent_searches.clone();
         self.recent_mentions = from.recent_mentions.clone();
         self.paused_servers = from.paused_servers.clone();
@@ -1615,6 +1702,7 @@ impl Settings {
         self.status_everywhere = from.status_everywhere;
         self.direct_sound = from.direct_sound.clone();
         self.vip_sound = from.vip_sound.clone();
+        self.mattermost_sounds = from.mattermost_sounds;
         self.quiet_people = from.quiet_people.clone();
         self.due_told_on = from.due_told_on.clone();
         self.dnd_since = from.dnd_since.clone();
@@ -1977,6 +2065,7 @@ impl SettingsStore {
                 kept_places,
             }
         });
+        crate::clock::set_date_style(store.read(cx).settings.date_style);
         cx.set_global(GlobalSettings(store.clone()));
         store
     }
@@ -2000,19 +2089,34 @@ impl SettingsStore {
     /// at once: a browser quit or killed in the next moments must still find
     /// the account on the next launch.
     pub fn update(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Settings)) {
+        if self.change(cx, change) {
+            cx.emit(SettingsChanged);
+            cx.notify();
+        }
+    }
+
+    /// Applies and writes `change` as [`Self::update`] does, without
+    /// telling anyone: for what only the next launch reads, noted too often
+    /// (each channel opened) to redraw every view for.
+    pub fn note(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Settings)) {
+        self.change(cx, change);
+    }
+
+    /// Applies `change` and schedules the write; `false` when nothing
+    /// changed.
+    fn change(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Settings)) -> bool {
         let mut next = self.settings.clone();
         change(&mut next);
         let next = next.sanitize();
         if next == self.settings {
-            return;
+            return false;
         }
         let at_once =
             next.account != self.settings.account || next.servers != self.settings.servers;
+        crate::clock::set_date_style(next.date_style);
         self.settings = next;
-        cx.emit(SettingsChanged);
-        cx.notify();
         let Some(path) = self.path.clone() else {
-            return;
+            return true;
         };
         let settings = self.disk_snapshot();
         #[cfg(target_family = "wasm")]
@@ -2050,6 +2154,7 @@ impl SettingsStore {
                 }
             }));
         }
+        true
     }
 
     fn disk_snapshot(&self) -> Settings {
@@ -2279,6 +2384,43 @@ mod tests {
         };
         let saved: Settings = serde_json::from_str(&serde_json::to_string(&off)?)?;
         assert!(!saved.show_typing);
+        Ok(())
+    }
+
+    /// #1857: older files show Next unread, as before the setting.
+    #[test]
+    fn next_unread_shows_unless_switched_off() -> serde_json::Result<()> {
+        let older: Settings = serde_json::from_str("{}")?;
+        assert!(older.next_unread_link);
+        let off = Settings {
+            next_unread_link: false,
+            ..Settings::default()
+        };
+        let saved: Settings = serde_json::from_str(&serde_json::to_string(&off)?)?;
+        assert!(!saved.next_unread_link);
+        Ok(())
+    }
+
+    /// The system's sounds until the person picks Mattermost's, on this
+    /// computer only.
+    #[test]
+    fn mattermost_sounds_are_chosen_on_each_computer() -> serde_json::Result<()> {
+        let older: Settings = serde_json::from_str("{}")?;
+        assert_eq!(older.sound_style(), matty_notify::SoundStyle::System);
+        let chosen = Settings {
+            mattermost_sounds: true,
+            ..Settings::default()
+        };
+        // Windows keeps its own sound, so Focus Assist still silences it.
+        let expected = if cfg!(any(target_os = "linux", target_os = "macos")) {
+            matty_notify::SoundStyle::Mattermost
+        } else {
+            matty_notify::SoundStyle::System
+        };
+        assert_eq!(chosen.sound_style(), expected);
+        let saved: Settings = serde_json::from_str(&serde_json::to_string(&chosen)?)?;
+        assert!(saved.mattermost_sounds);
+        assert!(!chosen.portable().mattermost_sounds);
         Ok(())
     }
 
@@ -2721,6 +2863,14 @@ mod tests {
         assert!(!key.submits_on_enter("```rust\nfn main() {}"));
         assert!(key.submits_on_enter("```rust\nfn main() {}\n```"));
         assert!(SendKey::Enter.submits_on_enter("```"));
+        // A long fence holds shorter ones: ``` lines inside it close
+        // nothing, and only a fence as long closes it.
+        assert!(!key.submits_on_enter("````\n```rust\nx\n```"));
+        assert!(key.submits_on_enter("````\n```rust\nx\n```\n````"));
+        assert!(key.submits_on_enter("~~~~\n```\n~~~~"));
+        // A block in a nested list item sits four spaces in.
+        assert!(!key.submits_on_enter("- a\n  - b\n    ```\n    code"));
+        assert!(key.submits_on_enter("- a\n  - b\n    ```\n    code\n    ```"));
         assert!(!SendKey::ModEnter.submits_on_enter("plain"));
     }
 

@@ -51,8 +51,13 @@ pub fn set_team_order(conn: &Connection, team_ids: &[String]) -> Result<()> {
     Ok(())
 }
 
-/// Removes a team the user left, with its channels and categories.
+/// Removes a team the user left, with its channels, categories and
+/// followed threads.
 pub fn delete_team(conn: &Connection, team_id: &str) -> Result<()> {
+    conn.execute(
+        "DELETE FROM threads WHERE channel_id IN (SELECT id FROM channels WHERE team_id = ?1)",
+        [team_id],
+    )?;
     conn.execute(
         "DELETE FROM channel_members WHERE channel_id IN (SELECT id FROM channels WHERE team_id = ?1)",
         [team_id],
@@ -115,8 +120,10 @@ pub fn upsert_channels(conn: &Connection, channels: &[Channel]) -> Result<bool> 
     Ok(left_messages)
 }
 
-/// Removes a channel the user left, and their membership.
+/// Removes a channel the user left, their membership and the threads they
+/// followed in it, as the web app drops them.
 pub fn delete_channel(conn: &Connection, channel_id: &str) -> Result<()> {
+    conn.execute("DELETE FROM threads WHERE channel_id = ?1", [channel_id])?;
     conn.execute(
         "DELETE FROM channel_members WHERE channel_id = ?1",
         [channel_id],
@@ -161,20 +168,36 @@ pub fn forget_other_memberships(
 /// Inserts or replaces channel memberships, keeping both the root and the
 /// non-root counts. A scheme admin is stored with `channel_admin` in its
 /// roles, so the store needs no column for the flag.
+///
+/// A membership from before a read the store already has (a team load or
+/// channel fetch sent before another client read the channel, landing after
+/// its `multiple_channels_viewed`) keeps the stored read state: it would
+/// bring the read mentions back. One the server changed since, such as a
+/// post marked unread elsewhere, has a newer `last_update_at` and wins.
 pub fn upsert_channel_members(conn: &Connection, members: &[ChannelMember]) -> Result<()> {
-    let mut statement = conn.prepare_cached(
+    // Not older on both clocks: the server's state from after the stored one.
+    let fresh = "(excluded.last_update_at = 0
+                  OR excluded.last_update_at >= channel_members.last_update_at
+                  OR excluded.last_viewed_at >= channel_members.last_viewed_at)";
+    let read_state = [
+        "last_viewed_at",
+        "msg_count",
+        "mention_count",
+        "msg_count_root",
+        "mention_count_root",
+        "urgent_mention_count",
+        "last_update_at",
+    ]
+    .map(|column| format!("{column} = CASE WHEN {fresh} THEN excluded.{column} ELSE {column} END"))
+    .join(", ");
+    let mut statement = conn.prepare_cached(&format!(
         "INSERT INTO channel_members (channel_id, user_id, roles, last_viewed_at, msg_count,
              mention_count, msg_count_root, mention_count_root, urgent_mention_count,
              notify_props, last_update_at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
          ON CONFLICT (channel_id, user_id) DO UPDATE SET
-             roles = excluded.roles, last_viewed_at = excluded.last_viewed_at,
-             msg_count = excluded.msg_count, mention_count = excluded.mention_count,
-             msg_count_root = excluded.msg_count_root,
-             mention_count_root = excluded.mention_count_root,
-             urgent_mention_count = excluded.urgent_mention_count,
-             notify_props = excluded.notify_props, last_update_at = excluded.last_update_at",
-    )?;
+             roles = excluded.roles, notify_props = excluded.notify_props, {read_state}"
+    ))?;
     for member in members {
         let admin = member.scheme_admin
             && !member
@@ -377,11 +400,8 @@ pub fn delete_preferences(conn: &Connection, preferences: &[Preference]) -> Resu
 /// One preference's value, if set.
 pub fn preference(conn: &Connection, category: &str, name: &str) -> Result<Option<String>> {
     Ok(conn
-        .query_row(
-            "SELECT value FROM preferences WHERE category = ?1 AND name = ?2",
-            [category, name],
-            |row| row.get(0),
-        )
+        .prepare_cached("SELECT value FROM preferences WHERE category = ?1 AND name = ?2")?
+        .query_row([category, name], |row| row.get(0))
         .optional()?)
 }
 
@@ -442,6 +462,10 @@ pub struct Unreads {
     pub mentions: i64,
     /// Mentions in urgent-priority posts.
     pub urgent_mentions: i64,
+    /// In a muted channel, those of `mentions` that only `@channel`, `@all`
+    /// or `@here` made, as far as its cached posts tell; 0 elsewhere. The
+    /// sync engine fills it in, so the badge can leave them out.
+    pub wide_mentions: i64,
 }
 
 impl Unreads {
@@ -471,6 +495,7 @@ pub fn unreads(channel: &Channel, member: &ChannelMember, mode: UnreadMode) -> U
         messages: (total - seen).max(0),
         mentions: mentions.max(0),
         urgent_mentions: member.urgent_mention_count.max(0),
+        wide_mentions: 0,
     }
 }
 
@@ -539,23 +564,41 @@ const SNAPSHOT: &str = "
            m.msg_count, m.mention_count, m.msg_count_root, m.mention_count_root,
            m.urgent_mention_count, m.notify_props,
            u.username, u.first_name, u.last_name, u.nickname,
-           ch.last_root_post_at, coalesce(json_extract(ch.data, '$.create_at'), 0),
+           ch.last_root_post_at, ch.data,
            coalesce(m.last_viewed_at, 0), coalesce(u.is_bot, 0), coalesce(u.delete_at, 0),
-           coalesce(json_extract(ch.data, '$.shared'), 0),
-           coalesce(json_extract(ch.data, '$.purpose'), '')
+           p.value
     FROM categories cat
     LEFT JOIN category_channels cc ON cc.category_id = cat.id
     LEFT JOIN channels ch ON ch.id = cc.channel_id AND ch.delete_at = 0
     LEFT JOIN channel_members m ON m.channel_id = ch.id AND m.user_id = ?2
-    LEFT JOIN users u ON ch.kind = 'D' AND u.id = (
+    LEFT JOIN users u ON ch.kind = 'D' AND instr(ch.name, '__') > 0 AND u.id = (
         CASE
             WHEN ch.name = ?2 || '__' || ?2 THEN ?2
             WHEN substr(ch.name, 1, length(?2) + 2) = ?2 || '__'
                 THEN substr(ch.name, length(?2) + 3)
             ELSE substr(ch.name, 1, instr(ch.name, '__') - 1)
         END)
+    LEFT JOIN preferences p ON
+        (ch.kind = 'D' AND instr(ch.name, '__') > 0 AND p.category = 'direct_channel_show' AND p.name = (
+            CASE
+                WHEN ch.name = ?2 || '__' || ?2 THEN ?2
+                WHEN substr(ch.name, 1, length(?2) + 2) = ?2 || '__'
+                    THEN substr(ch.name, length(?2) + 3)
+                ELSE substr(ch.name, 1, instr(ch.name, '__') - 1)
+            END))
+        OR (ch.kind = 'G' AND p.category = 'group_channel_show' AND p.name = ch.id)
     WHERE cat.team_id = ?1
     ORDER BY cat.sort_order, cat.id, cc.sort_order";
+
+#[derive(Default, serde::Deserialize)]
+struct ChannelMeta {
+    #[serde(default)]
+    create_at: Option<i64>,
+    #[serde(default)]
+    shared: Option<bool>,
+    #[serde(default)]
+    purpose: Option<String>,
+}
 
 /// The preference (category, name) that shows a direct or group
 /// conversation in the sidebar; Mattermost hides one the user closed by
@@ -613,14 +656,14 @@ pub fn sidebar_snapshot(
         let Some(msg_count) = row.get::<_, Option<i64>>(13)? else {
             continue;
         };
-        let kind: String = row.get(7)?;
-        let name: String = row.get(8)?;
         // Closed by the user, until they open it again.
-        if let Some((category, key)) = show_preference(&kind, &channel_id, &name, user_id)
-            && preference(conn, category, &key)?.as_deref() == Some("false")
-        {
+        if row.get::<_, Option<String>>(28)?.as_deref() == Some("false") {
             continue;
         }
+        let kind: String = row.get(7)?;
+        let name: String = row.get(8)?;
+        let data: String = row.get(24)?;
+        let meta: ChannelMeta = serde_json::from_str(&data).unwrap_or_default();
         let channel = Channel {
             total_msg_count: row.get(11)?,
             total_msg_count_root: row.get(12)?,
@@ -662,7 +705,7 @@ pub fn sidebar_snapshot(
             UnreadMode::CollapsedThreads => row.get(23)?,
             UnreadMode::AllPosts => last_post_at,
         };
-        let created: i64 = row.get(24)?;
+        let created = meta.create_at.unwrap_or(0);
         section.channels.push(SidebarChannel {
             id: channel_id,
             muted: section.muted || member.is_muted(),
@@ -675,8 +718,8 @@ pub fn sidebar_snapshot(
             last_post_at,
             active_at: newest.max(created),
             last_viewed_at: row.get(25)?,
-            shared: row.get(28)?,
-            purpose: row.get(29)?,
+            shared: meta.shared.unwrap_or(false),
+            purpose: meta.purpose.unwrap_or_default(),
         });
     }
     Ok(sections)
@@ -697,6 +740,9 @@ pub struct TeamWithUnreads {
     /// Collapsed Reply Threads its followed threads, as the webapp counts
     /// them.
     pub mentions: i64,
+    /// Of `mentions`, those in muted channels that only `@channel`, `@all`
+    /// or `@here` made (see [`Unreads::wide_mentions`]).
+    pub wide_mentions: i64,
     /// The team's `last_team_icon_update`: 0 when it has no icon, else the
     /// version of the icon to show on the rail (#89).
     pub icon: i64,
@@ -728,6 +774,7 @@ pub fn teams_with_unreads(
                 display_name: row.get(2)?,
                 has_unreads: false,
                 mentions: 0,
+                wide_mentions: 0,
                 icon,
                 group_constrained,
             })
@@ -773,10 +820,12 @@ pub fn teams_with_unreads(
         let mut threads = conn.prepare_cached(
             "SELECT th.team_id, SUM(th.unread_mentions), MAX(th.unread_replies > 0)
              FROM threads th JOIN channels ch ON ch.id = th.channel_id AND ch.team_id = th.team_id
+             JOIN channel_members m ON m.channel_id = ch.id AND m.user_id = ?1
              WHERE th.is_following = 1 AND th.delete_at = 0 AND ch.delete_at = 0
+               AND (th.unread_replies > 0 OR th.unread_mentions > 0)
              GROUP BY th.team_id",
         )?;
-        let mut rows = threads.query([])?;
+        let mut rows = threads.query([user_id])?;
         while let Some(row) = rows.next()? {
             let team_id: String = row.get(0)?;
             if let Some(team) = result.iter_mut().find(|team| team.id == team_id) {
@@ -786,6 +835,57 @@ pub fn teams_with_unreads(
         }
     }
     Ok(result)
+}
+
+/// A muted channel with unread mentions, for telling the user's own
+/// mentions from channel-wide ones.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MutedMentions {
+    /// Channel id.
+    pub channel_id: String,
+    /// Its team; empty for a direct or group message.
+    pub team_id: String,
+    /// Unread mentions, in the requested mode.
+    pub mentions: i64,
+    /// When the user last read it: the unread posts are newer.
+    pub last_viewed_at: i64,
+    /// The user's notification preferences in it.
+    pub notify_props: std::collections::HashMap<String, String>,
+}
+
+/// The channels the user muted, by their membership or their category,
+/// that have unread mentions.
+pub fn muted_mentions(
+    conn: &Connection,
+    user_id: &str,
+    mode: UnreadMode,
+) -> Result<Vec<MutedMentions>> {
+    let mentions = match mode {
+        UnreadMode::CollapsedThreads => "m.mention_count_root",
+        UnreadMode::AllPosts => "m.mention_count",
+    };
+    let mut statement = conn.prepare_cached(&format!(
+        "SELECT ch.id, ch.team_id, {mentions}, m.last_viewed_at, m.notify_props
+         FROM channels ch JOIN channel_members m ON m.channel_id = ch.id AND m.user_id = ?1
+         WHERE ch.delete_at = 0 AND {mentions} > 0
+           AND (json_extract(m.notify_props, '$.mark_unread') = 'mention'
+                OR ch.id IN (SELECT cc.channel_id FROM category_channels cc
+                             JOIN categories cat ON cat.id = cc.category_id
+                             WHERE cat.muted = 1))"
+    ))?;
+    let muted = statement
+        .query_map([user_id], |row| {
+            let notify_props: String = row.get(4)?;
+            Ok(MutedMentions {
+                channel_id: row.get(0)?,
+                team_id: row.get(1)?,
+                mentions: row.get(2)?,
+                last_viewed_at: row.get(3)?,
+                notify_props: serde_json::from_str(&notify_props).unwrap_or_default(),
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(muted)
 }
 
 // Live updates from WebSocket events (#36).
@@ -870,6 +970,30 @@ pub fn channel_by_name(conn: &Connection, team_id: &str, name: &str) -> Result<O
         Some(id) => channel(conn, &id),
         None => Ok(None),
     }
+}
+
+/// A cached channel's team id (empty for direct and group messages).
+pub fn channel_team_id(conn: &Connection, channel_id: &str) -> Result<Option<String>> {
+    Ok(conn
+        .prepare_cached("SELECT team_id FROM channels WHERE id = ?1")?
+        .query_row([channel_id], |row| row.get(0))
+        .optional()?)
+}
+
+/// A cached custom emoji's `update_at` timestamp.
+pub fn emoji_update_at(conn: &Connection, emoji_id: &str) -> Result<Option<i64>> {
+    Ok(conn
+        .prepare_cached("SELECT update_at FROM emoji WHERE id = ?1")?
+        .query_row([emoji_id], |row| row.get(0))
+        .optional()?)
+}
+
+/// A cached user's `last_picture_update` timestamp.
+pub fn user_picture_update(conn: &Connection, user_id: &str) -> Result<Option<i64>> {
+    Ok(conn
+        .prepare_cached("SELECT last_picture_update FROM users WHERE id = ?1")?
+        .query_row([user_id], |row| row.get(0))
+        .optional()?)
 }
 
 /// A cached user by username, ignoring case as Mattermost does.
@@ -976,23 +1100,33 @@ pub fn count_post(
 }
 
 /// The user read the channel up to `viewed_at` (`channel_viewed`,
-/// `multiple_channels_viewed`): everything in it counts as seen.
+/// `multiple_channels_viewed`): everything in it counts as seen. `server_at`
+/// is the server's time of the read, when it said; only a server time moves
+/// `last_update_at`, which orders the server's memberships, so a fast local
+/// clock cannot put a read after a later change made elsewhere.
 pub fn mark_viewed(
     conn: &Connection,
     channel_id: &str,
     user_id: &str,
     viewed_at: i64,
+    server_at: Option<i64>,
 ) -> Result<()> {
     conn.prepare_cached(
         "UPDATE channel_members SET
              msg_count = (SELECT total_msg_count FROM channels WHERE id = ?1),
              msg_count_root = (SELECT total_msg_count_root FROM channels WHERE id = ?1),
              mention_count = 0, mention_count_root = 0, urgent_mention_count = 0,
-             last_viewed_at = MAX(last_viewed_at, ?3)
+             last_viewed_at = MAX(last_viewed_at, ?3),
+             last_update_at = MAX(last_update_at, ?4)
          WHERE channel_id = ?1 AND user_id = ?2
            AND EXISTS (SELECT 1 FROM channels WHERE id = ?1)",
     )?
-    .execute(params![channel_id, user_id, viewed_at])?;
+    .execute(params![
+        channel_id,
+        user_id,
+        viewed_at,
+        server_at.unwrap_or(0)
+    ])?;
     Ok(())
 }
 

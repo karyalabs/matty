@@ -159,7 +159,7 @@ fn the_switcher_reaches_every_team_and_other_servers(cx: &mut gpui_kit::TestAppC
     cx.run_until_parked();
     let composer = draw(&mut cx)
         .into_iter()
-        .any(|element| element.placeholder() == Some("Message #deploys"));
+        .any(|element| element.placeholder() == Some("Write to deploys"));
     assert!(composer, "deploys is open");
 }
 

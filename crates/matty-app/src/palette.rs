@@ -120,6 +120,8 @@ fn channel_items(group: &SharedString, commands: &[ChannelCommand]) -> Vec<Comma
                     LucideIcon::MessageSquare
                 } else if command.id == "app.recent-notifications" {
                     LucideIcon::Bell
+                } else if command.id == "app.about" {
+                    LucideIcon::Info
                 } else if command.id.starts_with("app.") {
                     LucideIcon::AlarmClock
                 } else {
@@ -256,6 +258,11 @@ impl Palette {
             .max_w(style::scaled(&theme, style::metrics::SWITCHER_MAX_WIDTH))
             .type_style(style::UI, &theme);
         let element = dialog("palette", &self.handle, popup, window, cx);
+        let element = if self.handle.is_open() {
+            element.accessibility_label(t!("keymap-command-palette"))
+        } else {
+            element
+        };
         if std::mem::take(&mut self.focus_field) && self.handle.is_open() {
             let field = gpui_kit::Focusable::focus_handle(self.command.read(cx), cx);
             window.focus(&field, cx);

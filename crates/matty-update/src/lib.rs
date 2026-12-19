@@ -289,13 +289,17 @@ pub struct Candidate {
 /// not `v` + semver are skipped; stable skips anything marked pre-release
 /// either by its version or by GitHub.
 pub fn pick(releases: &[Release], channel: Channel, current: &Version) -> Option<Candidate> {
+    newest_signed(releases, channel).filter(|candidate| candidate.version > *current)
+}
+
+fn newest_signed(releases: &[Release], channel: Channel) -> Option<Candidate> {
     releases
         .iter()
         .filter(|release| !release.draft)
         .filter(|release| channel == Channel::Beta || !release.prerelease)
         .filter_map(|release| {
             let version = Version::parse(release.tag_name.strip_prefix('v')?).ok()?;
-            if !channel.accepts(&version) || version <= *current {
+            if !channel.accepts(&version) {
                 return None;
             }
             let url = |name: &str| {
@@ -385,21 +389,36 @@ impl Updater {
     /// Looks for an update on `channel`. `Ok(None)` means this build is the
     /// newest there.
     pub async fn check(&self, channel: Channel) -> Result<Option<Update>, UpdateError> {
-        let url = format!(
-            "{}/repos/{}/releases?per_page=30",
-            self.api, self.repository
-        );
-        let list = self
-            .get(&url, MAX_RELEASE_LIST, "the release list", |request| {
-                request
-                    .header("accept", "application/vnd.github+json")
-                    .timeout(Duration::from_secs(30))
-            })
-            .await?;
-        let releases: Vec<Release> = serde_json::from_slice(&list)
-            .map_err(|error| UpdateError::Malformed(format!("release list: {error}")))?;
-        let Some(candidate) = pick(&releases, channel, &self.current) else {
-            return Ok(None);
+        // A run of prereleases can push the stable build off the first
+        // page. Stop at a signed release even when already up to date.
+        const PAGE_SIZE: usize = 30;
+        let mut remaining = MAX_RELEASE_LIST;
+        let mut page = 1;
+        let candidate = loop {
+            let url = format!(
+                "{}/repos/{}/releases?per_page={PAGE_SIZE}&page={page}",
+                self.api, self.repository
+            );
+            let list = self
+                .get(&url, remaining, "the release list", |request| {
+                    request
+                        .header("accept", "application/vnd.github+json")
+                        .timeout(Duration::from_secs(30))
+                })
+                .await?;
+            remaining -= list.len() as u64;
+            let releases: Vec<Release> = serde_json::from_slice(&list)
+                .map_err(|error| UpdateError::Malformed(format!("release list: {error}")))?;
+            if let Some(candidate) = newest_signed(&releases, channel) {
+                if candidate.version <= self.current {
+                    return Ok(None);
+                }
+                break candidate;
+            }
+            if releases.len() < PAGE_SIZE {
+                return Ok(None);
+            }
+            page += 1;
         };
         let quick = |request: reqwest::RequestBuilder| request.timeout(Duration::from_secs(30));
         let manifest = self

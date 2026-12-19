@@ -1,18 +1,31 @@
-//! The idle time on Linux. Under Wayland, X11 only sees input to X apps,
-//! so the desktop's own idle service answers there: GNOME's Mutter idle
-//! monitor, or the freedesktop screen saver KDE Plasma serves. Under X11,
-//! the MIT-SCREEN-SAVER extension knows.
+//! The idle time on Linux. Under X11, the MIT-SCREEN-SAVER extension
+//! knows. Under Wayland, X11 only sees input to X apps, so the desktop
+//! answers: GNOME's Mutter idle monitor, then the compositor's
+//! `ext-idle-notify-v1` (KDE Plasma, Sway and other wlroots desktops), then
+//! the freedesktop screen saver where it gives the idle time at all (KDE's
+//! answers NotSupported under Wayland).
 
 use std::sync::OnceLock;
 use std::time::Duration;
 
+mod idle_notify;
+
 pub(super) async fn idle() -> Option<Duration> {
     if std::env::var_os("WAYLAND_DISPLAY").is_some() {
-        return desktop_service().await;
+        if let Some(idle) = mutter().await {
+            return Some(idle);
+        }
+        if let Some(idle) = idle_notify::idle() {
+            return Some(idle);
+        }
+        return screen_saver().await;
     }
-    match x11() {
+    if let Some(idle) = x11() {
+        return Some(idle);
+    }
+    match mutter().await {
         Some(idle) => Some(idle),
-        None => desktop_service().await,
+        None => screen_saver().await,
     }
 }
 
@@ -39,9 +52,9 @@ fn x11() -> Option<Duration> {
     Some(Duration::from_millis(u64::from(info.ms_since_user_input)))
 }
 
-async fn desktop_service() -> Option<Duration> {
-    let connection = session_bus().await?;
-    let gnome = connection
+async fn mutter() -> Option<Duration> {
+    session_bus()
+        .await?
         .call_method(
             Some("org.gnome.Mutter.IdleMonitor"),
             "/org/gnome/Mutter/IdleMonitor/Core",
@@ -51,11 +64,13 @@ async fn desktop_service() -> Option<Duration> {
         )
         .await
         .ok()
-        .and_then(|reply| reply.body().deserialize::<u64>().ok());
-    if let Some(milliseconds) = gnome {
-        return Some(Duration::from_millis(milliseconds));
-    }
-    connection
+        .and_then(|reply| reply.body().deserialize::<u64>().ok())
+        .map(Duration::from_millis)
+}
+
+async fn screen_saver() -> Option<Duration> {
+    session_bus()
+        .await?
         .call_method(
             Some("org.freedesktop.ScreenSaver"),
             "/org/freedesktop/ScreenSaver",

@@ -55,9 +55,10 @@ impl Watches {
             .retain(|running| running.watch.data_key() != data_key);
     }
 
-    /// The server's mentions and whether it has unreads, while it runs.
-    pub(super) fn unreads(&self, data_key: &str) -> Option<(usize, bool)> {
-        self.get(data_key).map(ServerWatch::unreads)
+    /// The server's mentions and whether it has unreads, while it runs
+    /// (see [`ServerWatch::unreads`]).
+    pub(super) fn unreads(&self, data_key: &str, count_wide: bool) -> Option<(usize, bool)> {
+        self.get(data_key).map(|watch| watch.unreads(count_wide))
     }
 }
 
@@ -271,6 +272,8 @@ impl MainWindow {
         }
         self.notifier.show(&notification);
         self.remember_notification(&notification);
+        self.shown_notifications
+            .shown(data_key, &notification, arrival.collapsed_threads);
         let notified = &mut self.watches.notified;
         notified.push_back((notification.post_id, data_key.to_owned()));
         while notified.len() > NOTIFIED {
@@ -395,6 +398,7 @@ impl MainWindow {
             }
             Heard::Ended => {
                 self.watches.stop(data_key);
+                self.refresh_about(cx);
                 // The shown server's own sync asks to sign in again; another
                 // asks when the user switches to it.
                 if !self.is_shown(data_key, cx) {

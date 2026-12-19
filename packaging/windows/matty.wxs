@@ -42,6 +42,19 @@
         <RemoveFolder Id="RemoveProgramsFolder" Directory="ProgramsFolder" On="uninstall" />
       </Component>
 
+      <!-- Matty's license, and NOTICE with the licenses of what matty.exe
+           bundles: the Mattermost sounds and emoji list, the IBM Plex fonts. -->
+      <Component Id="Notices" Guid="078B13BC-915C-47A1-B2DA-6280DC3B5DC2">
+        <File Id="License" Source="$(sys.SOURCEFILEDIR)..\..\LICENSE" Name="LICENSE.txt" />
+        <File Id="Notice" Source="$(sys.SOURCEFILEDIR)..\..\NOTICE" Name="NOTICE.txt" />
+        <File Id="ApacheLicense" Name="LICENSE-Apache-2.0.txt"
+              Source="$(sys.SOURCEFILEDIR)..\..\crates\matty-notify\assets\sounds\LICENSE-Apache-2.0.txt" />
+        <File Id="FontLicense" Name="OFL.txt"
+              Source="$(sys.SOURCEFILEDIR)..\..\crates\matty-app\assets\fonts\OFL.txt" />
+        <RegistryValue Root="HKCU" Key="Software\Matty" Name="Notices"
+                       Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+
       <!-- The shortcut's AppUserModelID is what lets the app's toasts show. -->
       <Component Id="StartMenu" Guid="E788F285-EB8C-4D1F-894E-1CBF35AC9950" Directory="ProgramMenuFolder">
         <Shortcut Id="MattyShortcut" Name="Matty"

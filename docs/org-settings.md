@@ -41,17 +41,14 @@ Rules → **Rulesets** → New ruleset → New branch ruleset:
 - Name `default branches`, enforcement Active, no bypass list.
 - Target branches: Add target → "Include default branch".
 - Rules: Restrict deletions; Require linear history; Block force pushes;
-  Require status checks to pass, with the check `ci` (source GitHub
-  Actions) and "Require branches to be up to date" left off (the merge
-  queue does that); **Require merge queue**: merge method Squash, build
-  concurrency 2 for Matty and 5 elsewhere, group size 1 to 5, wait 1 minute, "Only merge non-failing
-  pull requests", status check timeout 60 minutes.
+  Require status checks to pass, with the check `check` in Matty and
+  gpuicn (`ci` in the others until they move to the same CI), source GitHub
+  Actions, and "Require branches to be up to date" left off (after-merge
+  checks master instead). No merge queue ([CI.md](CI.md)).
 
 Leave "Require a pull request before merging" off for now: the release
-workflows of gpuicn and gpui-icons push only tags, and Claude merges
-through the queue. Claude checks it by sending one PR through the queue in
-each repository. With the queue on, Claude merges by enabling auto-merge,
-which queues the PR.
+workflows of gpuicn and gpui-icons push only tags. Pull requests merge by
+auto-merge once the required check is green.
 
 ## 4. Let karya-karta create release tags
 

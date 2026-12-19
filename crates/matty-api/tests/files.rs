@@ -373,6 +373,33 @@ async fn an_outside_image_goes_without_the_session_token() {
 }
 
 #[tokio::test]
+async fn a_gzipped_outside_image_is_held_to_the_cap_as_it_inflates() {
+    use std::io::Write as _;
+    // About 21 KB on the wire, 21 MiB once inflated: over the 20 MiB cap.
+    let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
+    gz.write_all(&vec![0u8; 21 * 1024 * 1024]).unwrap();
+    let body = gz.finish().unwrap();
+    let outside = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/bomb.png"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "image/png")
+                .insert_header("content-encoding", "gzip")
+                .set_body_bytes(body),
+        )
+        .mount(&outside)
+        .await;
+    let client = Client::new("https://chat.example.com").unwrap();
+
+    let bomb = client
+        .outside_image(&format!("{}/bomb.png", outside.uri()))
+        .await;
+
+    assert!(matches!(bomb, Err(ApiError::Decode(_))), "{bomb:?}");
+}
+
+#[tokio::test]
 async fn a_download_streams_the_servers_bytes_with_rising_progress() {
     let server = MockServer::start().await;
     let body: Vec<u8> = (0..3_000_000u32).map(|i| (i % 253) as u8).collect();

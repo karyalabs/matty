@@ -24,6 +24,7 @@ pub const PSEUDO: &str = "en-XA";
 struct Strings {
     english: FluentBundle<FluentResource>,
     pseudo: bool,
+    plain_cache: std::collections::HashMap<String, SharedString>,
 }
 
 thread_local! {
@@ -53,6 +54,7 @@ fn strings(pseudo: bool) -> Strings {
     Strings {
         english: bundle("en", ENGLISH),
         pseudo,
+        plain_cache: std::collections::HashMap::new(),
     }
 }
 
@@ -110,6 +112,10 @@ pub fn text(id: &str, args: &[(&str, FluentValue<'_>)]) -> SharedString {
     STRINGS.with(|cell| {
         let mut cell = cell.borrow_mut();
         let strings = cell.get_or_insert_with(|| strings(false));
+        let plain = args.is_empty();
+        if plain && let Some(cached) = strings.plain_cache.get(id) {
+            return cached.clone();
+        }
         let Some(pattern) = strings
             .english
             .get_message(id)
@@ -118,7 +124,7 @@ pub fn text(id: &str, args: &[(&str, FluentValue<'_>)]) -> SharedString {
             tracing::warn!(id, "no string for this id");
             return SharedString::from(id.to_owned());
         };
-        let args = (!args.is_empty()).then(|| {
+        let args = (!plain).then(|| {
             let mut fluent = FluentArgs::new();
             for (name, value) in args {
                 fluent.set(*name, value.clone());
@@ -132,11 +138,15 @@ pub fn text(id: &str, args: &[(&str, FluentValue<'_>)]) -> SharedString {
         if !errors.is_empty() {
             tracing::warn!(id, ?errors, "string did not format cleanly");
         }
-        if strings.pseudo {
+        let result = if strings.pseudo {
             pseudo(&formatted).into()
         } else {
             SharedString::from(formatted.into_owned())
+        };
+        if plain {
+            strings.plain_cache.insert(id.to_owned(), result.clone());
         }
+        result
     })
 }
 

@@ -175,7 +175,7 @@ Launch, with nothing cached in the browser:
   copy that fails to start unregisters it. `?sw=1` tries it on a local
   build.
 - Sync loads drafts, scheduled messages and emoji beside the teams, and
-  fetches the channel the server last opened on with the account
+  fetches the channel last shown on the server with the account
   (`Command::Prefetch`, `Settings::opens_on`), so the first channel doesn't
   wait for the sidebar (#816).
 

@@ -93,6 +93,11 @@ impl ServerWatch {
         &self.data_key
     }
 
+    /// What the server said about itself, once it has.
+    pub fn config(&self) -> Option<&ServerCapabilities> {
+        self.config.as_deref()
+    }
+
     /// The engine, for a window to show the server over.
     pub fn sync(&self) -> SyncHandle {
         self.sync.clone()
@@ -109,8 +114,10 @@ impl ServerWatch {
     }
 
     /// The server's mentions, and whether anything unmuted is unread, across
-    /// its teams and direct messages, as the sidebar counts them.
-    pub fn unreads(&self) -> (usize, bool) {
+    /// its teams and direct messages, as the sidebar counts them; with
+    /// `count_wide` off, without `@channel`, `@all` and `@here` in muted
+    /// channels, as the app icon counts them.
+    pub fn unreads(&self, count_wide: bool) -> (usize, bool) {
         let mut seen = std::collections::HashSet::new();
         let mut mentions = 0;
         let mut unread = false;
@@ -125,10 +132,26 @@ impl ServerWatch {
             if !seen.insert(channel.id.as_str()) {
                 continue;
             }
-            mentions += usize::try_from(channel.unreads.mentions).unwrap_or(0);
+            let wide = if count_wide {
+                0
+            } else {
+                channel.unreads.wide_mentions
+            };
+            mentions += usize::try_from(channel.unreads.mentions - wide).unwrap_or(0);
             unread |= channel.unreads.messages > 0 && !channel.muted;
         }
         (mentions, unread || mentions > 0)
+    }
+
+    /// Whether each channel in the server's sidebars has unread messages
+    /// or mentions, for withdrawing notifications once it is read.
+    pub fn channel_unreads(&self) -> HashMap<String, bool> {
+        self.sections
+            .values()
+            .flat_map(|sections| sections.iter())
+            .flat_map(|section| section.channels.iter())
+            .map(|channel| (channel.id.clone(), channel.unreads.is_unread()))
+            .collect()
     }
 
     /// The server's channels, each with its team's name, in rail then
@@ -334,7 +357,7 @@ mod tests {
             unreads: Unreads {
                 messages,
                 mentions,
-                urgent_mentions: 0,
+                ..Unreads::default()
             },
             muted,
             last_post_at: 0,
@@ -363,23 +386,33 @@ mod tests {
     #[test]
     fn totals_count_each_channel_once_across_teams() {
         let mut watch = watch();
-        assert_eq!(watch.unreads(), (0, false));
+        assert_eq!(watch.unreads(false), (0, false));
         let dm = channel("dm", 1, 1, false);
         assert_eq!(
             watch.apply(&sidebar("t1", vec![channel("a", 3, 2, false), dm.clone()])),
             Heard::Unreads
         );
         watch.apply(&sidebar("t2", vec![channel("b", 0, 0, false), dm]));
-        assert_eq!(watch.unreads(), (3, true));
+        assert_eq!(watch.unreads(false), (3, true));
     }
 
     #[test]
     fn a_muted_channel_counts_its_mentions_but_not_its_unreads() {
         let mut watch = watch();
         watch.apply(&sidebar("t1", vec![channel("a", 5, 0, true)]));
-        assert_eq!(watch.unreads(), (0, false));
+        assert_eq!(watch.unreads(false), (0, false));
         watch.apply(&sidebar("t1", vec![channel("a", 5, 1, true)]));
-        assert_eq!(watch.unreads(), (1, true));
+        assert_eq!(watch.unreads(false), (1, true));
+    }
+
+    #[test]
+    fn channel_wide_mentions_in_a_muted_channel_count_only_when_asked() {
+        let mut watch = watch();
+        let mut muted = channel("a", 5, 3, true);
+        muted.unreads.wide_mentions = 2;
+        watch.apply(&sidebar("t1", vec![muted]));
+        assert_eq!(watch.unreads(false), (1, true));
+        assert_eq!(watch.unreads(true), (3, true));
     }
 
     #[test]
@@ -396,6 +429,7 @@ mod tests {
             has_unreads: false,
             mentions: 0,
             icon: 0,
+            wide_mentions: 0,
             group_constrained: false,
         };
         watch.apply(&ChangeSet::Unreads {
@@ -430,7 +464,7 @@ mod tests {
         watch.apply(&ChangeSet::Unreads {
             teams: Arc::from(Vec::new()),
         });
-        assert_eq!(watch.unreads(), (0, false));
+        assert_eq!(watch.unreads(false), (0, false));
     }
 
     #[test]
@@ -498,6 +532,7 @@ mod tests {
                 has_unreads: true,
                 mentions: 0,
                 icon: 0,
+                wide_mentions: 0,
                 group_constrained: false,
             }]),
         };
