@@ -3,6 +3,11 @@
 //! fence is three or more backticks or tildes, and only a fence of the same
 //! character, at least as long, closes it. So a block opened with ````
 //! holds ``` lines as code, as people write when their code has fences.
+//!
+//! A fence counts at any indent: one in a nested list item sits four or
+//! more spaces in, past CommonMark's three for a top-level fence, and these
+//! scans do not track list items. A fence-like line in an indented code
+//! block reads as a fence too, as it always has here.
 
 /// The fenced block a run of lines is in, if any.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -20,7 +25,7 @@ impl Fences {
     /// Reads the next line (with or without its line ending), and says
     /// whether it is code: a fence, or a line inside a fenced block.
     pub fn code_line(&mut self, line: &str) -> bool {
-        let fence = fence_of(line);
+        let fence = fence_of(line, None);
         match (self.open, fence) {
             (Some((mark, len)), Some((found, found_len, after)))
                 if found == mark && found_len >= len && after.trim().is_empty() =>
@@ -56,13 +61,20 @@ impl Fences {
 
 /// The fence `line` starts with: its character, its length and what
 /// follows it, when the line has three or more backticks or tildes after
-/// at most three spaces (four make an indented code block).
-pub(crate) fn fence_of(line: &str) -> Option<(char, usize, &str)> {
+/// its indent, of at most `max_indent` spaces when given (CommonMark's
+/// three for a top-level fence; four make an indented code block).
+pub(crate) fn fence_of(line: &str, max_indent: Option<usize>) -> Option<(char, usize, &str)> {
     let line = line.trim_end_matches(['\n', '\r']);
-    let indent = line.len() - line.trim_start_matches(' ').len();
-    if indent > 3 {
-        return None;
-    }
+    let indent = match max_indent {
+        Some(max) => {
+            let indent = line.len() - line.trim_start_matches(' ').len();
+            if indent > max {
+                return None;
+            }
+            indent
+        }
+        None => line.len() - line.trim_start_matches([' ', '\t']).len(),
+    };
     let rest = &line[indent..];
     let mark = rest.chars().next().filter(|c| matches!(c, '`' | '~'))?;
     let len = rest.len() - rest.trim_start_matches(mark).len();
@@ -120,12 +132,30 @@ mod tests {
     #[test]
     fn what_is_not_a_fence() {
         assert_eq!(code_lines("```a``` inline\ntext"), [false, false]);
-        assert_eq!(code_lines("    ```\nindented"), [false, false]);
+        assert_eq!(
+            fence_of("    ```", Some(3)),
+            None,
+            "indented code at the top level"
+        );
         assert_eq!(code_lines("``\nnot"), [false, false]);
         assert_eq!(
             code_lines("   ```rust\nfn a() {}\n   ```"),
             [true, true, true]
         );
+    }
+
+    /// A fence in a nested list item sits four or more spaces in, and the
+    /// view reads it as code.
+    #[test]
+    fn a_fence_in_a_nested_list_is_code() {
+        assert_eq!(
+            code_lines("- a\n  - b\n    ```\n    code\n    ```\n- c"),
+            [false, false, true, true, true, false]
+        );
+        assert!(Fences::open_at_end(
+            "- a\n  - b\n    ````\n    ```\n    code"
+        ));
+        assert!(Fences::open_at_end("- a\n\t- b\n\t\t~~~\n"));
     }
 
     #[test]

@@ -2868,6 +2868,9 @@ mod tests {
         assert!(!key.submits_on_enter("````\n```rust\nx\n```"));
         assert!(key.submits_on_enter("````\n```rust\nx\n```\n````"));
         assert!(key.submits_on_enter("~~~~\n```\n~~~~"));
+        // A block in a nested list item sits four spaces in.
+        assert!(!key.submits_on_enter("- a\n  - b\n    ```\n    code"));
+        assert!(key.submits_on_enter("- a\n  - b\n    ```\n    code\n    ```"));
         assert!(!SendKey::ModEnter.submits_on_enter("plain"));
     }
 

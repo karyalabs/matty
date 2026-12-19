@@ -2465,6 +2465,9 @@ mod tests {
             "````\n```\n@channel\n```\n@all\n````"
         ));
         assert!(mentions_channel_wide("````\n```\n````\n@here"));
+        assert!(!mentions_channel_wide(
+            "- a\n  - b\n    ```\n    @channel\n    ```"
+        ));
         assert!(mentions_channel_wide("heads up @HERE."));
         assert!(mentions_channel_wide("ping @all, thanks"));
         assert!(!mentions_channel_wide("@channels and @hereford"));

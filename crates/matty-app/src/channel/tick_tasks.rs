@@ -325,7 +325,8 @@ mod tests {
 
     #[test]
     fn tasks_in_a_long_fence_are_code() {
-        let body = "````\n```\n- [ ] code\n```\n- [ ] still code\n````\n- [ ] Ship";
+        let body = "````\n```\n- [ ] code\n```\n- [ ] still code\n````\n- [ ] Ship\n\
+                    - a\n  - b\n    ```\n    - [ ] nested code\n    ```";
         let found = tasks(body);
         assert_eq!(
             found

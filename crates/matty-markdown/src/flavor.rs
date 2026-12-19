@@ -362,7 +362,7 @@ fn unclosed_fence_split(text: &str) -> Option<(usize, usize)> {
     for line in text.split_inclusive('\n') {
         let start = offset;
         offset += line.len();
-        let Some((fence_char, fence_len, after)) = crate::fence::fence_of(line) else {
+        let Some((fence_char, fence_len, after)) = crate::fence::fence_of(line, Some(3)) else {
             continue;
         };
         let indent = line.len() - line.trim_start_matches(' ').len();
@@ -670,6 +670,8 @@ mod tests {
             "~~~~\n~~~\n![a](a.png =10x10)\n~~~~",
             // ``` cannot close ````: the rest is code to the end.
             "````\n```\n![a](a.png =10x10)",
+            // A fence in a nested list item, four spaces in.
+            "- a\n  - b\n    ```\n    ![a](a.png =10x10)\n    ```",
         ] {
             assert_eq!(
                 image_dimensions(text),
