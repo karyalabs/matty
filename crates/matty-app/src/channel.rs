@@ -48,7 +48,7 @@ use crate::ui::{
     attachment::Attachment,
     avatar::{Avatar, AvatarSize},
     button::{Button, ButtonSize, ButtonVariant, style_button},
-    composer::{Composer, ComposerEvent, ComposerState, ComposerSuggestion},
+    composer::{ComposerEvent, ComposerState, ComposerSuggestion},
     dialog::{DialogHandle, dialog, dialog_description, dialog_popup, dialog_title},
     emoji_picker::{EmojiPicker, EmojiPickerEvent, EmojiPickerState},
     empty::EmptyContent,
@@ -1105,13 +1105,25 @@ pub(crate) fn edit_composer(
     composer
 }
 
-/// The in-place editor for a post: its composer, its files, the key hint and the
-/// Cancel and Save buttons. `prefix` scopes the button ids.
+/// What the edit box's paperclip does.
+pub(crate) type EditAttach = Box<dyn Fn(&gpui_kit::ClickEvent, &mut Window, &mut App)>;
+
+/// The edit box's own buttons beside its formatting: attach, while the
+/// post's files can change, and emoji.
+pub(crate) struct EditTools {
+    pub attach: Option<EditAttach>,
+    pub emoji: Option<gpui_kit::AnyElement>,
+}
+
+/// The in-place editor for a post, laid out as the composer: one box with
+/// the text, the formatting bar and its Aa, attach and emoji, and Cancel
+/// and Save at its right end; the post's files, the mention note and the
+/// key hint under it. `prefix` scopes the ids.
 pub(crate) fn post_editor(
     prefix: &str,
     editor: &crate::post_row::EditBox,
     files: Vec<crate::ui::attachment::Attachment>,
-    tools: Vec<gpui_kit::AnyElement>,
+    tools: EditTools,
     cancel: impl Fn(&mut Window, &mut App) + 'static,
     save: impl Fn(SharedString, &mut Window, &mut App) + 'static,
     cx: &App,
@@ -1119,35 +1131,38 @@ pub(crate) fn post_editor(
     let theme = UiTheme::read(cx).clone();
     let (composer, cap) = (&editor.composer, editor.cap);
     let text = composer.clone();
+    let cancel = Button::new(gpui_kit::ElementId::Name(format!("{prefix}.cancel").into()))
+        .variant(ButtonVariant::Ghost)
+        .size(ButtonSize::Sm)
+        .label(t!("chan-cancel"))
+        .on_click(move |_, window, cx| cancel(window, cx));
+    let save = Button::new(gpui_kit::ElementId::Name(format!("{prefix}.save").into()))
+        .variant(ButtonVariant::Default)
+        .size(ButtonSize::Sm)
+        .label(t!("chan-save-edit"))
+        .on_click(move |_, window, cx| {
+            let value = text.read(cx).value(cx);
+            save(value, window, cx)
+        });
+    let mut box_ = composer_box::ComposerBox::new(prefix.to_owned(), composer, cap)
+        .tools(format_bar::format_tools(composer, &editor.heading));
+    if let Some(attach) = tools.attach {
+        box_ = box_.attach(move |event, window, cx| attach(event, window, cx));
+    }
+    let box_ = box_
+        .trailing(tools.emoji)
+        .trailing(Some(div().w(theme.space(1.))))
+        .trailing(Some(cancel))
+        .trailing(Some(save));
     div()
+        .key_context(actions::EDIT_BOX)
+        // Aa's key works here as in the composer.
+        .on_action(|_: &actions::ToggleFormatting, _, cx| composer_box::toggle_format_bar(cx))
         .flex()
         .flex_col()
         .gap(theme.space(2.))
         .pt(theme.space(1.))
-        // The composer's formatting row, then the attach and emoji
-        // buttons, as Mattermost's edit box has.
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(theme.space(2.))
-                .child(div().flex_1().min_w_0().children(
-                    (!SettingsStore::global(cx).read(cx).get().hide_formatting).then(|| {
-                        composer_box::format_bar(
-                            "edit",
-                            format_bar::format_tools(composer, &editor.heading),
-                            cx,
-                        )
-                    }),
-                ))
-                .children(tools),
-        )
-        .child(
-            Composer::new(composer)
-                .type_style(style::BODY, &theme)
-                .max_height(cap)
-                .rounded(theme.radius.md),
-        )
+        .child(box_)
         // The post's files, each removable, under the text as in
         // Mattermost's edit box.
         .children((!files.is_empty()).then(|| {
@@ -1173,35 +1188,13 @@ pub(crate) fn post_editor(
                 )
                 .child(t!("chan-edit-mention-note"))
         }))
+        // The keys, under the box as Mattermost's "ENTER to Save, ESC to
+        // Cancel".
         .child(
             div()
-                .flex()
-                .items_center()
-                .gap(theme.space(2.))
-                .child(
-                    div()
-                        .flex_1()
-                        .type_style(style::META, &theme)
-                        .text_color(theme.colors.muted_foreground)
-                        .child(t!("chan-edit-hint")),
-                )
-                .child(
-                    Button::new(gpui_kit::ElementId::Name(format!("{prefix}.cancel").into()))
-                        .variant(ButtonVariant::Ghost)
-                        .size(ButtonSize::Sm)
-                        .label(t!("chan-cancel"))
-                        .on_click(move |_, window, cx| cancel(window, cx)),
-                )
-                .child(
-                    Button::new(gpui_kit::ElementId::Name(format!("{prefix}.save").into()))
-                        .variant(ButtonVariant::Default)
-                        .size(ButtonSize::Sm)
-                        .label(t!("chan-save-edit"))
-                        .on_click(move |_, window, cx| {
-                            let value = text.read(cx).value(cx);
-                            save(value, window, cx)
-                        }),
-                ),
+                .type_style(style::META, &theme)
+                .text_color(theme.colors.muted_foreground)
+                .child(t!("chan-edit-hint")),
         )
 }
 
@@ -1595,6 +1588,9 @@ pub struct Post {
     /// Which of the body's mentions are the viewer's, to fill as in
     /// Mattermost; other mentions read as links.
     pub own_mentions: crate::links::OwnMentions,
+    /// The channels the server found the body mentions, which link even
+    /// when the user is not in them.
+    pub channel_mentions: crate::links::ChannelMentions,
     pub edited: bool,
     /// Someone else edited it after the user last read the channel
     /// (#2038).
@@ -3144,6 +3140,15 @@ pub enum ChannelEvent {
     SaveFile(SharedString),
     /// The user asked for a file's public link, to copy.
     CopyPublicLink(SharedString),
+    /// Copy image for a file: its original, full resolution, which may
+    /// have to be fetched; `preview` is the picture on screen, for the
+    /// preview data, which has no server to fetch from.
+    CopyImage {
+        file: SharedString,
+        preview: Option<Arc<gpui_kit::Image>>,
+    },
+    /// Copy image for a picture already here whole, such as a linked one.
+    CopyLoadedImage(Arc<gpui_kit::Image>),
     /// The lightbox opened on these image files; sync fetches their full
     /// size and the window hands them back through `set_full_image`.
     ViewImages(Vec<SharedString>),
@@ -3805,8 +3810,6 @@ pub struct ChannelView {
     /// Part of every profile card's id: bumping it after a card's action
     /// closes the card, since a new id starts closed.
     profile_cards: usize,
-    /// Only one row mounts a live `HoverPopover` at a time (#784 perf).
-    active_card: Option<ActiveCard>,
     /// Dedicated counter view so typing updates never redraw `ChannelView`.
     draft_counter: Entity<DraftCounter>,
     /// Generation bumped only when transcript-visible state changes.
@@ -3970,6 +3973,23 @@ impl PostHost for ChannelView {
 
     fn copy_post_file_link(&mut self, file: SharedString, cx: &mut Context<Self>) {
         cx.emit(ChannelEvent::CopyPublicLink(file));
+    }
+
+    fn copy_post_image(&mut self, file: SharedString, cx: &mut Context<Self>) {
+        let preview = self
+            .model
+            .iter()
+            .flat_map(|model| model.posts.iter())
+            .find_map(|post| {
+                post.files
+                    .iter()
+                    .find(|shown| shown.id == file)
+                    .and_then(|shown| match &shown.preview {
+                        Some(crate::attachments::UploadSource::Image(image)) => Some(image.clone()),
+                        _ => None,
+                    })
+            });
+        cx.emit(ChannelEvent::CopyImage { file, preview });
     }
 
     fn open_file_menu(
@@ -4604,7 +4624,7 @@ impl ChannelView {
             tray: UploadTray::new("upload"),
             dialogs: None,
             transcript: None,
-            lightbox: cx.new(|_| LightboxState::new([])),
+            lightbox: Self::new_lightbox(cx),
             _tray_preview: None,
             lightbox_handle: DialogHandle::new(false),
             lightbox_items: Vec::new(),
@@ -4649,7 +4669,6 @@ impl ChannelView {
             offline: crate::preview::connection() == crate::main_window::ConnectionState::Offline,
             connected: crate::preview::enabled(),
             profile_cards: 0,
-            active_card: None,
             draft_counter: cx.new(|_| DraftCounter::new()),
             transcript_gen: 0,
             profile_index: Rc::default(),
@@ -4721,7 +4740,6 @@ impl ChannelView {
         let switched = model.as_ref().map(|m| &m.id) != self.model.as_ref().map(|m| &m.id);
         let was_reading = self.reading_here(cx);
         if switched {
-            self.active_card = None;
             self.find = None;
             self.spotlight = None;
             self.picking = None;
@@ -5116,6 +5134,23 @@ impl ChannelView {
             }
         }
         self.notify_transcript(cx);
+    }
+
+    /// The jump waiting for its post, the post asked of sync, and the post
+    /// tinted as a permalink target.
+    #[cfg(test)]
+    pub(crate) fn jump_for_tests(
+        &self,
+    ) -> (
+        Option<SharedString>,
+        Option<SharedString>,
+        Option<SharedString>,
+    ) {
+        (
+            self.pending_jump.clone(),
+            self.jump_asked.clone(),
+            self.permalink.clone(),
+        )
     }
 
     fn jump_without_back(&mut self, post: SharedString, cx: &mut Context<Self>) {
@@ -6586,6 +6621,80 @@ impl ChannelView {
         self.send_confirmed(text, window, cx);
     }
 
+    /// The image viewer, with a right-click menu for the image it shows.
+    fn new_lightbox(cx: &mut Context<Self>) -> Entity<LightboxState> {
+        let view = cx.weak_entity();
+        cx.new(|cx| {
+            let mut lightbox = LightboxState::new([]);
+            lightbox.set_context_menu(
+                move |index, _, _, cx| {
+                    view.upgrade()
+                        .map(|this| this.read(cx).lightbox_menu(&view, index, cx))
+                        .unwrap_or_default()
+                },
+                cx,
+            );
+            lightbox
+        })
+    }
+
+    /// A right-click on the lightbox's image `index`: Copy image (a file's
+    /// original, fetched if need be; a linked image as loaded), then what
+    /// the file or link offers.
+    fn lightbox_menu(
+        &self,
+        view: &gpui_kit::WeakEntity<Self>,
+        index: usize,
+        cx: &App,
+    ) -> Vec<crate::ui::menu::MenuItem> {
+        let post = self
+            .lightbox_post
+            .as_ref()
+            .and_then(|id| self.shown_post(id));
+        let menu = match self.lightbox_items.get(index) {
+            Some(LightboxItem::File(file)) => {
+                let action = |run: fn(&mut Self, SharedString, &mut Context<Self>)| {
+                    let (view, file) = (view.clone(), file.clone());
+                    Rc::new(move |cx: &mut App| {
+                        view.update(cx, |this, cx| run(this, file.clone(), cx)).ok();
+                    }) as crate::post_row::MenuAction
+                };
+                crate::post_row::LightboxMenu {
+                    copy: Some(action(Self::copy_post_image)),
+                    download: Some(action(Self::open_post_file)),
+                    public_link: crate::priority::Features::read(cx)
+                        .public_links
+                        .then(|| action(Self::copy_post_file_link)),
+                    address: None,
+                }
+            }
+            Some(LightboxItem::Link(url)) => crate::post_row::LightboxMenu {
+                copy: post
+                    .and_then(|post| {
+                        post.embeds.iter().find_map(|embed| match embed {
+                            crate::embeds::Embed::Image(image) if image.url == *url => {
+                                image.loaded.clone()
+                            }
+                            _ => None,
+                        })
+                    })
+                    .map(|image| {
+                        let view = view.clone();
+                        Rc::new(move |cx: &mut App| {
+                            let image = image.clone();
+                            view.update(cx, |_, cx| cx.emit(ChannelEvent::CopyLoadedImage(image)))
+                                .ok();
+                        }) as crate::post_row::MenuAction
+                    }),
+                download: None,
+                public_link: None,
+                address: Some(url.clone()),
+            },
+            Some(LightboxItem::Upload(_)) | None => return Vec::new(),
+        };
+        menu.items("post")
+    }
+
     /// Opens the lightbox over the images of `post`, at image `index`:
     /// its image files first, then the images its message links to.
     fn open_lightbox(
@@ -7718,6 +7827,7 @@ impl ChannelView {
             body: body.clone(),
             reactions: vec![],
             mentions_me: false,
+            channel_mentions: Default::default(),
             own_mentions: Default::default(),
             edited: false,
             edited_since_read: false,
@@ -11437,24 +11547,15 @@ impl ChannelView {
         post: &Post,
         profile: Option<&UserProfile>,
         card: usize,
-        active_card: Option<&ActiveCard>,
         cx: &mut Context<Self>,
     ) -> gpui_kit::AnyElement {
         if let Some(webhook) = &post.webhook {
             let avatar_id = format!("post.{id}.avatar").into();
             let avatar = crate::webhooks::avatar(avatar_id, webhook, &post.author, cx);
             return match profile {
-                Some(profile) => Self::webhook_popover(
-                    &id,
-                    "avatar",
-                    post,
-                    webhook,
-                    avatar,
-                    profile,
-                    card,
-                    active_card,
-                    cx,
-                ),
+                Some(profile) => {
+                    Self::webhook_popover(&id, "avatar", post, webhook, avatar, profile, card, cx)
+                }
                 None => avatar,
             };
         }
@@ -11488,16 +11589,7 @@ impl ChannelView {
             Some(presence) => style::presence_name(&post.author, presence),
             None => post.author.clone(),
         };
-        Self::profile_popover(
-            &id,
-            "profile",
-            label,
-            avatar,
-            profile,
-            card,
-            active_card,
-            cx,
-        )
+        Self::profile_popover(&id, "profile", label, avatar, profile, card, cx)
     }
 
     /// The author's name as a trigger for the same profile card as the
@@ -11508,7 +11600,6 @@ impl ChannelView {
         post: &Post,
         profile: Option<&UserProfile>,
         (card, density): (usize, MessageDensity),
-        active_card: Option<&ActiveCard>,
         cx: &mut Context<Self>,
     ) -> Option<gpui_kit::AnyElement> {
         if let Some(webhook) = &post.webhook {
@@ -11521,7 +11612,6 @@ impl ChannelView {
                     post.author.clone(),
                     profile,
                     card,
-                    active_card,
                     cx,
                 ),
                 None => post.author.clone().into_any_element(),
@@ -11563,8 +11653,7 @@ impl ChannelView {
             .filter(|_| tag != Some(crate::profile::AuthorTag::Bot))
             .filter(|_| SettingsStore::global(cx).read(cx).get().show_positions);
         let note = crate::profile::note_mark(&profile.user_id, cx);
-        let popover =
-            Self::profile_popover(id, "author", name, trigger, profile, card, active_card, cx);
+        let popover = Self::profile_popover(id, "author", name, trigger, profile, card, cx);
         let status = post_row::author_status("post", post, cx);
         if tag.is_none()
             && status.is_none()
@@ -11603,62 +11692,6 @@ impl ChannelView {
         )
     }
 
-    /// Lightweight trigger shown on every row until hovered or clicked, so
-    /// only one `HoverPopover` (with its focus handles and state) is mounted
-    /// at a time.
-    fn inactive_card_trigger(
-        id: &SharedString,
-        slot: &'static str,
-        label: SharedString,
-        trigger: impl IntoElement,
-        cx: &mut Context<Self>,
-    ) -> gpui_kit::AnyElement {
-        use gpui_kit::base::TestSupportExt as _;
-        let theme = UiTheme::read(cx);
-        let (hover_id, click_id) = (id.clone(), id.clone());
-        div()
-            .id(gpui_kit::ElementId::Name(
-                format!("post.{id}.{slot}.click").into(),
-            ))
-            .flex()
-            .items_center()
-            .rounded(theme.radius.sm)
-            .cursor_pointer()
-            .role(gpui_kit::Role::Button)
-            .aria_label(label)
-            .on_hover(cx.listener(move |this, over: &bool, _, cx| {
-                if *over
-                    && !this
-                        .active_card
-                        .as_ref()
-                        .is_some_and(|card| card.matches(&hover_id, slot))
-                {
-                    this.active_card = Some(ActiveCard::hover(hover_id.clone(), slot));
-                    this.notify_transcript(cx);
-                }
-            }))
-            .on_click(cx.listener(move |this, _, window, cx| {
-                cx.stop_propagation();
-                let target = click_id.clone();
-                this.active_card = Some(ActiveCard::click(click_id.clone(), slot));
-                this.notify_transcript(cx);
-                // Frame 1 opens HoverPopover and records trigger_bounds via on_prepaint;
-                // Frame 2 redraws so Positioner anchors at the measured trigger bounds.
-                cx.on_next_frame(window, move |this, _, cx| {
-                    if this
-                        .active_card
-                        .as_ref()
-                        .is_some_and(|active| active.matches(&target, slot))
-                    {
-                        this.notify_transcript(cx);
-                    }
-                });
-            }))
-            .child(trigger)
-            .test_support()
-            .into_any_element()
-    }
-
     /// `trigger` wrapped in a webhook post's card, which names the person
     /// who made the integration (`profile`) rather than offering to message
     /// them, as the webapp's does.
@@ -11671,40 +11704,18 @@ impl ChannelView {
         trigger: impl IntoElement,
         profile: &UserProfile,
         card: usize,
-        active_card: Option<&ActiveCard>,
-        cx: &mut Context<Self>,
+        _cx: &mut Context<Self>,
     ) -> gpui_kit::AnyElement {
-        let Some(active) = active_card.filter(|active| active.matches(id, slot)) else {
-            return Self::inactive_card_trigger(id, slot, post.author.clone(), trigger, cx);
-        };
         let (card_id, webhook, name, creator) = (
             id.clone(),
             webhook.clone(),
             post.author.clone(),
             profile.username.clone(),
         );
-        let (close_view, close_id) = (cx.entity().downgrade(), id.clone());
         let popover = hover_popover(
             gpui_kit::ElementId::Name(format!("post.{id}.{slot}.{card}").into()),
             post.author.clone(),
         )
-        .open_requested(active.request_open.replace(false))
-        .on_open_change(move |open, _, cx| {
-            if !*open {
-                close_view
-                    .update(cx, |this, cx| {
-                        if this
-                            .active_card
-                            .as_ref()
-                            .is_some_and(|active| active.matches(&close_id, slot))
-                        {
-                            this.active_card = None;
-                            this.notify_transcript(cx);
-                        }
-                    })
-                    .ok();
-            }
-        })
         .trigger(trigger)
         .content(move |_, cx| crate::webhooks::card(&card_id, &webhook, &name, &creator, cx));
         div()
@@ -11727,37 +11738,15 @@ impl ChannelView {
         trigger: impl IntoElement,
         profile: UserProfile,
         card: usize,
-        active_card: Option<&ActiveCard>,
         cx: &mut Context<Self>,
     ) -> gpui_kit::AnyElement {
         let label = label.into();
-        let Some(active) = active_card.filter(|active| active.matches(id, slot)) else {
-            return Self::inactive_card_trigger(id, slot, label, trigger, cx);
-        };
         let view = cx.entity().downgrade();
         let card_id = id.clone();
-        let (close_view, close_id) = (view.clone(), id.clone());
         let popover = hover_popover(
             gpui_kit::ElementId::Name(format!("post.{id}.{slot}.{card}").into()),
             label,
         )
-        .open_requested(active.request_open.replace(false))
-        .on_open_change(move |open, _, cx| {
-            if !*open {
-                close_view
-                    .update(cx, |this, cx| {
-                        if this
-                            .active_card
-                            .as_ref()
-                            .is_some_and(|active| active.matches(&close_id, slot))
-                        {
-                            this.active_card = None;
-                            this.notify_transcript(cx);
-                        }
-                    })
-                    .ok();
-            }
-        })
         .trigger(trigger)
         .content(move |_, cx| {
             let (message_view, mention_view, view_view, add_view, status_view) = (
@@ -11784,7 +11773,6 @@ impl ChannelView {
             }
             // Each action closes the card and bumps its id so reopening starts clean.
             let close = |this: &mut Self, cx: &mut Context<Self>| {
-                this.active_card = None;
                 this.profile_cards += 1;
                 this.notify_transcript(cx);
             };
@@ -11911,7 +11899,6 @@ impl ChannelView {
             MessageDensity,
             bool,
         ),
-        active_card: Option<&ActiveCard>,
         menus: &crate::interactive::Menus,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
@@ -11919,9 +11906,8 @@ impl ChannelView {
         let theme = UiTheme::read(cx).clone();
         let id = post.id.clone();
         let view = cx.entity().downgrade();
-        let avatar = Self::avatar(id.clone(), post, profile, profile_card, active_card, cx);
-        let author =
-            Self::author_name(&id, post, profile, (profile_card, density), active_card, cx);
+        let avatar = Self::avatar(id.clone(), post, profile, profile_card, cx);
+        let author = Self::author_name(&id, post, profile, (profile_card, density), cx);
         let above_body = post
             .reply_to
             .as_ref()
@@ -12662,7 +12648,6 @@ impl ChannelView {
                                         .as_ref()
                                         .is_some_and(|(id, _)| *id == post.author_id),
                                 ),
-                                this.active_card.as_ref(),
                                 &this.action_menus,
                                 cx,
                             )
@@ -13691,35 +13676,6 @@ pub(crate) fn transcript_area(body: impl IntoElement, picking: bool) -> impl Int
         .when(picking, |area| {
             area.child(div().absolute().inset_0().block_mouse_except_scroll())
         })
-}
-
-#[derive(Clone)]
-struct ActiveCard {
-    post_id: SharedString,
-    slot: &'static str,
-    request_open: Rc<std::cell::Cell<bool>>,
-}
-
-impl ActiveCard {
-    fn hover(post_id: SharedString, slot: &'static str) -> Self {
-        Self {
-            post_id,
-            slot,
-            request_open: Rc::new(std::cell::Cell::new(false)),
-        }
-    }
-
-    fn click(post_id: SharedString, slot: &'static str) -> Self {
-        Self {
-            post_id,
-            slot,
-            request_open: Rc::new(std::cell::Cell::new(true)),
-        }
-    }
-
-    fn matches(&self, post_id: &SharedString, slot: &'static str) -> bool {
-        self.slot == slot && self.post_id == *post_id
-    }
 }
 
 /// Live draft character/word counter isolated as its own view so typing never
@@ -15886,6 +15842,7 @@ mod tests {
             body: "hi".into(),
             reactions: vec![],
             mentions_me: false,
+            channel_mentions: Default::default(),
             own_mentions: Default::default(),
             edited: false,
             edited_since_read: false,

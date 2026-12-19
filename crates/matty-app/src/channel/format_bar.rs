@@ -771,14 +771,10 @@ fn in_code(value: &str, at: usize) -> bool {
     let Some(before) = value.get(..at) else {
         return false;
     };
-    let fences = before
-        .lines()
-        .filter(|line| line.trim_start().starts_with("```"))
-        .count();
-    if fences % 2 == 1 {
+    let (lines, line) = before.rsplit_once('\n').unwrap_or(("", before));
+    if matty_markdown::Fences::open_at_end(lines) {
         return true;
     }
-    let line = before.rsplit('\n').next().unwrap_or("");
     line.matches('`').count() % 2 == 1
 }
 
@@ -869,33 +865,36 @@ pub(crate) fn format_lines(
 }
 
 /// After a newline typed at `cursor` in `value` under a code fence that
-/// opens a block (```` ``` ```` or ```` ```rust ````) with no fence after
-/// it, the closing fence to put below the cursor, as code editors close a
-/// bracket.
-pub(crate) fn close_fence(value: &str, cursor: usize) -> Option<&'static str> {
+/// opens a block (```` ``` ````, ```` ```rust ```` or a longer fence, for
+/// code that holds fences) that nothing after it closes, the closing fence
+/// to put below the cursor, as code editors close a bracket.
+pub(crate) fn close_fence(value: &str, cursor: usize) -> Option<String> {
     let before = value.get(..cursor)?.strip_suffix('\n')?;
     let line_start = before.rfind('\n').map_or(0, |at| at + 1);
     let line = before[line_start..].trim_end();
-    let language = line.strip_prefix("```")?;
-    if !language
-        .chars()
-        .all(|c| c.is_alphanumeric() || matches!(c, '+' | '-' | '#' | '.' | '_'))
+    let run = line.len() - line.trim_start_matches('`').len();
+    if run < 3
+        || !line[run..]
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '+' | '-' | '#' | '.' | '_'))
     {
         return None;
     }
-    let fence = |text: &str| {
-        text.lines()
-            .filter(|line| line.trim_start().starts_with("```"))
-            .count()
-    };
-    // An even count above means this fence opens; any fence below means
-    // the block is already closed. Text after the caret on its line would
-    // be glued to the closing fence, which then opens a block instead.
+    // This fence opens a block when none is open above it, and the block
+    // is already closed when a fence below closes it. Text after the caret
+    // on its line would be glued to the closing fence, which then opens a
+    // block instead.
+    if matty_markdown::Fences::open_at_end(&before[..line_start]) {
+        return None;
+    }
     let rest = &value[cursor..];
-    (fence(&before[..line_start]) % 2 == 0
-        && fence(rest) == 0
-        && (rest.is_empty() || rest.starts_with('\n')))
-    .then_some("\n```")
+    let mut fences = matty_markdown::Fences::new();
+    fences.code_line(line);
+    for below in rest.lines() {
+        fences.code_line(below);
+    }
+    (fences.is_open() && (rest.is_empty() || rest.starts_with('\n')))
+        .then(|| format!("\n{}", "`".repeat(run)))
 }
 
 /// After a newline typed at `cursor` in `value`, the edit that continues
@@ -906,13 +905,7 @@ pub(crate) fn close_fence(value: &str, cursor: usize) -> Option<&'static str> {
 pub(crate) fn continue_list(value: &str, cursor: usize) -> Option<(Range<usize>, String)> {
     let before = value.get(..cursor)?.strip_suffix('\n')?;
     let line_start = before.rfind('\n').map_or(0, |at| at + 1);
-    if before[..line_start]
-        .lines()
-        .filter(|line| line.trim_start().starts_with("```"))
-        .count()
-        % 2
-        == 1
-    {
+    if matty_markdown::Fences::open_at_end(&before[..line_start]) {
         return None;
     }
     let line = &before[line_start..];
@@ -1929,7 +1922,7 @@ pub(crate) fn continue_list_at_cursor(
         let cursor = selection.start;
         composer.input().update(cx, |input, cx| {
             input.set_selected_range(cursor..cursor, cx);
-            input.replace(fence.to_string(), window, cx);
+            input.replace(fence, window, cx);
             input.set_selected_range(cursor..cursor, cx);
         });
         return;
@@ -2655,8 +2648,14 @@ mod tests {
 
     #[test]
     fn a_newline_under_an_opening_fence_closes_it() {
-        assert_eq!(close_fence("```\n", 4), Some("\n```"));
-        assert_eq!(close_fence("Look:\n```rust\n", 14), Some("\n```"));
+        let closes = |fence: &str| Some(fence.to_owned());
+        assert_eq!(close_fence("```\n", 4), closes("\n```"));
+        assert_eq!(close_fence("Look:\n```rust\n", 14), closes("\n```"));
+        // A long fence closes with one as long, and shorter fences below
+        // close nothing.
+        assert_eq!(close_fence("````md\n", 7), closes("\n````"));
+        assert_eq!(close_fence("````\n\n```\nx\n```", 5), closes("\n````"));
+        assert_eq!(close_fence("````\n\nx\n````", 5), None);
         // A closing fence, one already closed below, or a fence in a line.
         assert_eq!(close_fence("```\nx\n```\n", 10), None);
         assert_eq!(close_fence("```\n\nx\n```", 4), None);
@@ -2684,6 +2683,10 @@ mod tests {
         assert_eq!(fence("a\nb\nc", 2..3), "a\n```\nb\n```\nc");
         assert_eq!(fence("", 0..0), "```\n\n```");
         assert_eq!(fence("```\nx\n```", 0..9), "````\n```\nx\n```\n````");
+        assert_eq!(
+            fence("````\n```\nx\n```\n````", 0..19),
+            "`````\n````\n```\nx\n```\n````\n`````"
+        );
         assert_eq!(fence("x\ny", 0..2), "```\nx\n```\ny");
     }
 

@@ -130,6 +130,8 @@ impl MainWindow {
     /// Cmd/Ctrl+\: with a split, focus its second pane; otherwise open the
     /// channel before this one beside it, or this one when there is none.
     fn split_from_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // A held switch first shows the channel it switches to.
+        self.end_pending_open(window, cx);
         if self.shown_split().is_some() {
             return self.focus_pane_composer(Pane::Second, window, cx);
         }
@@ -155,6 +157,8 @@ impl MainWindow {
         if self.login.is_some() {
             return;
         }
+        // A held switch first shows the channel it switches to.
+        self.end_pending_open(window, cx);
         // Split view sits beside a channel, not Threads or Drafts.
         if (self.threads_open || self.drafts_open)
             && let Some(main) = self.selected_channel.clone()
@@ -250,6 +254,8 @@ impl MainWindow {
     /// Ends split view. `forget` drops its saved place, as the user closing
     /// it does; signing out keeps it for next time.
     fn close_split(&mut self, forget: bool, window: &mut Window, cx: &mut Context<Self>) {
+        // A held switch first shows the channel it switches to.
+        self.end_pending_open(window, cx);
         let Some(pane) = self.split.pane.take() else {
             return;
         };
@@ -364,6 +370,8 @@ impl MainWindow {
     /// Cmd/Ctrl+Alt+\ or the header's "Swap panes": the two channels trade
     /// places, and focus stays on the same side.
     pub(super) fn swap_panes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // A held switch first shows the channel it switches to.
+        self.end_pending_open(window, cx);
         let (Some(second), Some(main)) = (
             self.shown_split()
                 .map(|pane| pane.read(cx).channel_id().clone()),
@@ -397,6 +405,8 @@ impl MainWindow {
     /// Makes `pane` the focused one: the sidebar marks its channel, and
     /// its channel counts as read if the user can see its newest post.
     fn focus_pane(&mut self, pane: Pane, window: &mut Window, cx: &mut Context<Self>) {
+        // A held switch first shows the channel it switches to.
+        self.end_pending_open(window, cx);
         if self.shown_split().is_none() || self.split.focused == pane {
             return;
         }

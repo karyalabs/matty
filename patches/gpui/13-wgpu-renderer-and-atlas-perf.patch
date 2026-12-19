@@ -17,7 +17,7 @@ index 08d31698157e629155d1c77bb7aba5aaf6b7f01e..852ad37656362d016143d29c02a8709f
  
  fn load_underline(instance_id: u32) -> Underline {
 diff --git a/crates/gpui_renderer_wgpu/src/wgpu_atlas.rs b/crates/gpui_renderer_wgpu/src/wgpu_atlas.rs
-index 29fe202fdfe235c10b5ca1f67c3e572cb0547db8..2a153cacaa58b010183e7842266bec64f1478408 100644
+index 9fb74babfb58cfc55d5bc2b52fc260da49bc901d..1ab804d5df0fefa24f0274863f383f88162aadd3 100644
 --- a/crates/gpui_renderer_wgpu/src/wgpu_atlas.rs
 +++ b/crates/gpui_renderer_wgpu/src/wgpu_atlas.rs
 @@ -471,6 +471,8 @@ impl WgpuAtlasTextures {
@@ -228,7 +228,7 @@ index 29fe202fdfe235c10b5ca1f67c3e572cb0547db8..2a153cacaa58b010183e7842266bec64
      live_atlas_keys: u32,
  }
  
-@@ -1090,4 +1209,54 @@ mod tests {
+@@ -1101,4 +1220,54 @@ mod tests {
          assert!(!atlas.take_glyphs_invalidated());
          Ok(())
      }

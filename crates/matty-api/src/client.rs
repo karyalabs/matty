@@ -609,12 +609,32 @@ impl Client {
         {
             return Err(ApiError::Decode("image too large".into()));
         }
-        let bytes = response.bytes().await.map_err(ApiError::from_transport)?;
+        // Read in chunks and stop at the cap: a gzip answer has no length
+        // to check first, and a few kilobytes of it can inflate to
+        // gigabytes, from any host a message links to.
+        #[cfg(not(target_family = "wasm"))]
+        let bytes = {
+            let mut response = response;
+            let mut bytes = Vec::new();
+            while let Some(chunk) = response.chunk().await.map_err(ApiError::from_transport)? {
+                if (bytes.len() + chunk.len()) as u64 > MAX_OUTSIDE_IMAGE {
+                    return Err(ApiError::Decode("image too large".into()));
+                }
+                bytes.extend_from_slice(&chunk);
+            }
+            bytes
+        };
+        #[cfg(target_family = "wasm")]
+        let bytes = response
+            .bytes()
+            .await
+            .map_err(ApiError::from_transport)?
+            .to_vec();
         if bytes.len() as u64 > MAX_OUTSIDE_IMAGE {
             return Err(ApiError::Decode("image too large".into()));
         }
         Ok(Fetched::Fresh {
-            bytes: bytes.to_vec(),
+            bytes,
             etag: None,
             content_type,
         })

@@ -3547,9 +3547,9 @@ dependencies = [
 
 [[package]]
 name = "gpuicn"
-version = "0.15.3"
+version = "0.15.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7b0356e92b69d84cd0c7a94c7a77602e5c6491e7d8b1e626f97b0b5292b0fee6"
+checksum = "f5a090804a5b8f55623ac2d554521e06444b0adaa0ccbb7a5b95d1bb244321b3"
 dependencies = [
  "gpui-icons",
  "gpui-kit",
@@ -4792,6 +4792,7 @@ name = "matty-api"
 version = "1.0.0-rc.6"
 dependencies = [
  "bytes",
+ "flate2",
  "futures-util",
  "getrandom 0.4.3",
  "gloo-net",

@@ -223,7 +223,7 @@ index 4829c517516ed7293384b199b53e3800cd2ed39e..2edebbef42a047ece35c20f709b31883
                  if let Some(tooltip_builder) = self.tooltip_builder.clone() {
                      let active_tooltip = interactive_state.active_tooltip.clone();
 diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
-index 8cb4c3ed73a03956742c082853d806ca6dec54da..4084069dcffb8dad18a585564c147d7d5829f4f2 100644
+index aac4f627a0f92e4d128e5fe4629a1c96464f75de..bdbb1f545606bc32d064aca9551c13d5e587a9d2 100644
 --- a/crates/gpui/src/window.rs
 +++ b/crates/gpui/src/window.rs
 @@ -520,7 +520,7 @@ pub(crate) struct FocusRef {
@@ -235,7 +235,7 @@ index 8cb4c3ed73a03956742c082853d806ca6dec54da..4084069dcffb8dad18a585564c147d7d
          window.focus == Some(*self)
      }
  
-@@ -1605,9 +1605,13 @@ pub struct Window {
+@@ -1599,9 +1599,13 @@ pub struct Window {
      /// Views that read the window's focus while they were drawn. They are
      /// redrawn when focus moves, so the rest of the window can keep its cache.
      focus_dependent_views: RefCell<FxHashSet<EntityId>>,
@@ -252,7 +252,7 @@ index 8cb4c3ed73a03956742c082853d806ca6dec54da..4084069dcffb8dad18a585564c147d7d
      pub(crate) activation_observers: SingleSubscriberSet<AnyObserver>,
      pub(crate) focus: Option<FocusId>,
      focus_enabled: bool,
-@@ -2813,7 +2817,9 @@ impl Window {
+@@ -2807,7 +2811,9 @@ impl Window {
              refreshing: false,
              frame_number: 0,
              focus_dependent_views: RefCell::default(),
@@ -263,7 +263,7 @@ index 8cb4c3ed73a03956742c082853d806ca6dec54da..4084069dcffb8dad18a585564c147d7d
              activation_observers: SingleSubscriberSet::new(),
              focus: None,
              focus_enabled: true,
-@@ -3069,31 +3075,67 @@ impl Window {
+@@ -3063,31 +3069,79 @@ impl Window {
          }
      }
  
@@ -282,6 +282,18 @@ index 8cb4c3ed73a03956742c082853d806ca6dec54da..4084069dcffb8dad18a585564c147d7d
 -    /// Schedules a frame that redraws the views that read the window's focus,
 -    /// and dispatches the focus events.
 -    fn focus_changed(&mut self) {
++    /// Forgets the views waiting on focus handles that have since been
++    /// released, such as a row's handle once the row is gone. Their ids are
++    /// never reused, so nothing could redraw those views through them.
++    fn prune_focus_id_dependencies(&self, cx: &App) {
++        let mut by_focus = self.focus_id_dependent_views.borrow_mut();
++        if by_focus.is_empty() {
++            return;
++        }
++        let focus_handles = cx.focus_handles.read();
++        by_focus.retain(|focus_id, _| focus_handles.handles.contains_key(*focus_id));
++    }
++
 +    fn record_keyboard_modality_dependency(&self) {
 +        if let Some(view_id) = self.rendered_entity_stack.last() {
 +            self.keyboard_modality_dependent_views
@@ -340,7 +352,7 @@ index 8cb4c3ed73a03956742c082853d806ca6dec54da..4084069dcffb8dad18a585564c147d7d
              }
          }
      }
-@@ -3127,13 +3169,14 @@ impl Window {
+@@ -3121,13 +3175,14 @@ impl Window {
              return;
          }
  
@@ -356,7 +368,7 @@ index 8cb4c3ed73a03956742c082853d806ca6dec54da..4084069dcffb8dad18a585564c147d7d
      }
  
      /// Remove focus from all elements within this context's window.
-@@ -3144,12 +3187,13 @@ impl Window {
+@@ -3138,12 +3193,13 @@ impl Window {
              return;
          }
  
@@ -371,7 +383,7 @@ index 8cb4c3ed73a03956742c082853d806ca6dec54da..4084069dcffb8dad18a585564c147d7d
      }
  
      /// Blur the window and don't allow anything in it to be focused again.
-@@ -4231,13 +4275,13 @@ impl Window {
+@@ -4225,13 +4281,13 @@ impl Window {
      /// Returns true if the last input event was keyboard-based (key press, tab navigation, etc.)
      /// This is used for focus-visible styling to show focus indicators only for keyboard navigation.
      pub fn last_input_was_keyboard(&self) -> bool {
@@ -387,7 +399,15 @@ index 8cb4c3ed73a03956742c082853d806ca6dec54da..4084069dcffb8dad18a585564c147d7d
          self.last_input_modality == InputModality::Touch
      }
  
-@@ -4412,7 +4456,7 @@ impl Window {
+@@ -4259,6 +4315,7 @@ impl Window {
+             self.refresh();
+         }
+         self.invalidate_entities();
++        self.prune_focus_id_dependencies(cx);
+         self.frame_number += 1;
+         cx.entities.clear_accessed();
+         debug_assert!(self.rendered_entity_stack.is_empty());
+@@ -4406,7 +4463,7 @@ impl Window {
          // schedule another frame here to render the new focus state and dispatch the
          // resulting focus events.
          if self.focus != focus_before_listeners {
@@ -396,7 +416,7 @@ index 8cb4c3ed73a03956742c082853d806ca6dec54da..4084069dcffb8dad18a585564c147d7d
          }
          self.needs_present.set(true);
  
-@@ -6387,7 +6431,7 @@ impl Window {
+@@ -6390,7 +6447,7 @@ impl Window {
      /// This method should only be called as part of the prepaint phase of element drawing.
      pub fn set_focus_handle(&mut self, focus_handle: &FocusHandle, _: &App) {
          self.invalidator.debug_assert_prepaint();
@@ -405,7 +425,7 @@ index 8cb4c3ed73a03956742c082853d806ca6dec54da..4084069dcffb8dad18a585564c147d7d
              self.next_frame.focus = Some(focus_handle.id);
          }
          self.next_frame.dispatch_tree.set_focus_id(focus_handle.id);
-@@ -6684,7 +6728,11 @@ impl Window {
+@@ -6687,7 +6744,11 @@ impl Window {
              _ => self.last_input_modality,
          };
          if self.last_input_modality != old_modality {
@@ -418,7 +438,7 @@ index 8cb4c3ed73a03956742c082853d806ca6dec54da..4084069dcffb8dad18a585564c147d7d
          }
  
          // Handlers may set this to false by calling `stop_propagation`.
-@@ -12528,6 +12576,182 @@ mod tests {
+@@ -12625,6 +12686,239 @@ mod tests {
          let (_, _, inner_after_second_pane) = redraw_scope_renders(&root, cx);
          assert_eq!(inner_after_second_pane, inner_after_pane);
      }
@@ -476,6 +496,63 @@ index 8cb4c3ed73a03956742c082853d806ca6dec54da..4084069dcffb8dad18a585564c147d7d
 +        let hovered = settle(cx);
 +        cx.simulate_keystrokes("a");
 +        assert!(settle(cx) > hovered);
++    }
++
++    #[gpui::test]
++    fn released_focus_handles_leave_no_focus_dependencies(cx: &mut TestAppContext) {
++        struct FocusableBox {
++            focus: FocusHandle,
++        }
++        impl Render for FocusableBox {
++            fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
++                let focused = self.focus.is_focused(window);
++                div()
++                    .size(px(10.))
++                    .track_focus(&self.focus)
++                    .when(focused, |box_| box_.opacity(0.5))
++            }
++        }
++        struct Root {
++            boxes: Vec<crate::Entity<FocusableBox>>,
++        }
++        impl Render for Root {
++            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
++                div().flex().children(self.boxes.iter().cloned())
++            }
++        }
++        let (root, cx) = cx.add_window_view(|_, cx| Root {
++            boxes: (0..20)
++                .map(|_| {
++                    cx.new(|cx| FocusableBox {
++                        focus: cx.focus_handle(),
++                    })
++                })
++                .collect(),
++        });
++        // The frame that stops drawing a view still holds it, so its handle
++        // is released, and forgotten, by the frame after.
++        let tracked = |cx: &mut crate::VisualTestContext| {
++            for _ in 0..2 {
++                cx.run_until_parked();
++                cx.update(|window, cx| {
++                    window.refresh();
++                    window.draw(cx).clear(cx);
++                });
++            }
++            cx.update(|window, _| window.focus_id_dependent_views.borrow().len())
++        };
++        assert_eq!(tracked(cx), 20);
++        // Rows scroll away: their views and handles are released.
++        root.update(cx, |root, cx| {
++            root.boxes.truncate(5);
++            cx.notify();
++        });
++        assert_eq!(tracked(cx), 5);
++        root.update(cx, |root, cx| {
++            root.boxes.clear();
++            cx.notify();
++        });
++        assert_eq!(tracked(cx), 0);
 +    }
 +
 +    #[gpui::test]

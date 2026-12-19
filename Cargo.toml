@@ -17,7 +17,7 @@ publish = false
 # Every shared dependency version lives here. Upstream UI pins are exact and
 # move together; see docs/PINS.md before changing any of them.
 [workspace.dependencies]
-gpuicn = "=0.15.3"
+gpuicn = "=0.15.6"
 gpui-kit = { version = "=1.0.0", default-features = false, features = ["gpui-pre", "x11", "component"] }
 # Compiles matty.exe's icon and version resource (crates/matty/build.rs).
 embed-resource = "=3.0.12"
@@ -217,3 +217,27 @@ idna = { opt-level = "z" }
 reqwest = { opt-level = "z" }
 usvg = { opt-level = "z" }
 resvg = { opt-level = "z" }
+# Run once, not per frame: the shader compiler (pipelines are built at
+# start), image decoding and SVG drawing (the results are cached), the
+# WebSocket client, config and language-server types, SQLite, and the
+# panic backtrace.
+naga = { opt-level = "z" }
+image = { opt-level = "z" }
+png = { opt-level = "z" }
+gif = { opt-level = "z" }
+zune-jpeg = { opt-level = "z" }
+image-webp = { opt-level = "z" }
+moxcms = { opt-level = "z" }
+tiny-skia = { opt-level = "z" }
+roxmltree = { opt-level = "z" }
+svgtypes = { opt-level = "z" }
+tungstenite = { opt-level = "z" }
+toml_edit = { opt-level = "z" }
+toml_parser = { opt-level = "z" }
+serde-saphyr = { opt-level = "z" }
+lsp-types = { opt-level = "z" }
+schemars = { opt-level = "z" }
+rusqlite = { opt-level = "z" }
+gimli = { opt-level = "z" }
+addr2line = { opt-level = "z" }
+rustc-demangle = { opt-level = "z" }
