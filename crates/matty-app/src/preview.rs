@@ -361,6 +361,76 @@ pub fn sidebar() -> SidebarModel {
         until: None,
         duration: crate::custom_status::Duration::DontClear,
     };
+    // `MATTY_PREVIEW=unreads`: the Unreads section over a channel filed
+    // under Channels and a category of the user's own (#2174).
+    let unreads = value().as_deref() == Some("unreads");
+    let mut categories = preview_kinds(vec![
+        Category::new(
+            "favorites",
+            "Favorites",
+            vec![
+                public("design", "design").unread().mentions(2),
+                dm("priya", "Priya Nair", Presence::Online)
+                    .status(preview_status("calendar", "In a meeting"))
+                    .unread(),
+            ],
+        ),
+        Category::new(
+            "channels",
+            "Channels",
+            vec![
+                public("general", "general"),
+                public("town-square", "town-square").unread(),
+                public("random", "random").muted(),
+                ChannelRow::new("release-2026-11", "release-2026-11", ChannelKind::Private),
+                if unreads {
+                    public("gpui", "gpui").unread().mentions(1)
+                } else {
+                    public("gpui", "gpui")
+                },
+                // `MATTY_PREVIEW=priority`: the mention is urgent.
+                ChannelRow {
+                    urgent: value().as_deref() == Some("priority"),
+                    ..public("help-desk", "help-desk").unread().mentions(1)
+                },
+            ],
+        ),
+        Category::new(
+            "direct",
+            "Direct messages",
+            vec![
+                dm("sam", "Sam Okafor", Presence::Away),
+                dm("lena", "Lena Fischer", Presence::Dnd)
+                    .status(preview_status("headphones", "Focusing"))
+                    .unread()
+                    .mentions(1),
+                group_row(),
+                // `MATTY_PREVIEW=ooo`: an automatic reply is on.
+                dm(
+                    "jonas",
+                    "Jonas Weber",
+                    if value().as_deref() == Some("ooo") {
+                        Presence::OutOfOffice
+                    } else {
+                        Presence::Offline
+                    },
+                ),
+            ],
+        ),
+    ]);
+    if unreads {
+        categories.push(Category {
+            kind: CategoryKind::Custom,
+            ..Category::new(
+                "gpui-work",
+                "GPUI work",
+                vec![public("gpui", "gpui").unread().mentions(1)],
+            )
+        });
+        if let Some(section) = crate::live::unreads_section(&mut categories, None) {
+            categories.insert(0, section);
+        }
+    }
     SidebarModel {
         loading: false,
         selected: Some("general".into()),
@@ -370,56 +440,7 @@ pub fn sidebar() -> SidebarModel {
         thread_mentions: 1,
         drafts: 2,
         drafted: ["design".into()].into_iter().collect(),
-        categories: preview_kinds(vec![
-            Category::new(
-                "favorites",
-                "Favorites",
-                vec![
-                    public("design", "design").unread().mentions(2),
-                    dm("priya", "Priya Nair", Presence::Online)
-                        .status(preview_status("calendar", "In a meeting"))
-                        .unread(),
-                ],
-            ),
-            Category::new(
-                "channels",
-                "Channels",
-                vec![
-                    public("general", "general"),
-                    public("town-square", "town-square").unread(),
-                    public("random", "random").muted(),
-                    ChannelRow::new("release-2026-11", "release-2026-11", ChannelKind::Private),
-                    public("gpui", "gpui"),
-                    // `MATTY_PREVIEW=priority`: the mention is urgent.
-                    ChannelRow {
-                        urgent: value().as_deref() == Some("priority"),
-                        ..public("help-desk", "help-desk").unread().mentions(1)
-                    },
-                ],
-            ),
-            Category::new(
-                "direct",
-                "Direct messages",
-                vec![
-                    dm("sam", "Sam Okafor", Presence::Away),
-                    dm("lena", "Lena Fischer", Presence::Dnd)
-                        .status(preview_status("headphones", "Focusing"))
-                        .unread()
-                        .mentions(1),
-                    group_row(),
-                    // `MATTY_PREVIEW=ooo`: an automatic reply is on.
-                    dm(
-                        "jonas",
-                        "Jonas Weber",
-                        if value().as_deref() == Some("ooo") {
-                            Presence::OutOfOffice
-                        } else {
-                            Presence::Offline
-                        },
-                    ),
-                ],
-            ),
-        ]),
+        categories,
     }
 }
 
