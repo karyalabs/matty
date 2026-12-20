@@ -473,7 +473,8 @@ fn a_click_right_after_closing_the_right_pane_drawer_lands(cx: &mut gpui_kit::Te
         panel.contains(&actions.center()),
         "the drawer covers the channel's actions"
     );
-    let saved = all(&mut cx, "Saved messages").len();
+    // The channel actions list its members first.
+    let saved = all(&mut cx, "42 members").len();
     cx.simulate_keystrokes("escape");
     assert_eq!(
         pressed(&mut cx, "Channel files"),
@@ -484,7 +485,55 @@ fn a_click_right_after_closing_the_right_pane_drawer_lands(cx: &mut gpui_kit::Te
     assert!(cx.debug_bounds("drawer-panel").is_some());
     click(&mut cx, "Channel actions");
     assert!(
-        all(&mut cx, "Saved messages").len() > saved,
+        all(&mut cx, "42 members").len() > saved,
         "the first click opens the channel's actions"
     );
+}
+
+/// Mentions and Saved stay at the window's top right edge whatever shows
+/// beside the channel (#2162).
+#[gpui_kit::test]
+fn mentions_and_saved_stay_at_the_window_edge(cx: &mut gpui_kit::TestAppContext) {
+    let mut cx = preview(cx);
+    cx.simulate_resize(size(px(1200.), px(800.)));
+    let at_edge = |cx: &mut VisualTestContext, when: &str| {
+        let right = frame_right(cx);
+        let saved = all(cx, "Saved messages");
+        assert_eq!(saved.len(), 1, "one Saved button {when}");
+        assert!(
+            right - saved[0].right() < px(120.),
+            "Saved is at the window's edge {when}: {saved:?} {right:?}"
+        );
+    };
+    at_edge(&mut cx, "beside a lone channel");
+    // A narrow window's compact header keeps them as buttons.
+    cx.simulate_resize(size(px(600.), px(800.)));
+    at_edge(&mut cx, "in a compact header");
+    cx.simulate_resize(size(px(1200.), px(800.)));
+    cx.simulate_keystrokes("ctrl-\\");
+    at_edge(&mut cx, "in split view");
+    click(&mut cx, "Threads");
+    at_edge(&mut cx, "in Threads");
+}
+
+/// At ~820px the pinned sidebar steps aside so a right pane docks beside
+/// the channel instead of covering all but a sliver of it (#2161).
+#[gpui_kit::test]
+fn a_right_pane_docks_at_820px_with_the_sidebar_aside(cx: &mut gpui_kit::TestAppContext) {
+    let mut cx = preview(cx);
+    cx.simulate_resize(size(px(820.), px(800.)));
+    assert!(shown(&mut cx, "Threads"), "the sidebar is pinned");
+    click(&mut cx, "Recent mentions");
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(400));
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(
+        cx.debug_bounds("drawer-panel").is_none(),
+        "the pane docks rather than sliding over the channel"
+    );
+    assert!(!shown(&mut cx, "Threads"), "the sidebar stepped aside");
+    // Closing the pane, a second click on Mentions, brings the sidebar back.
+    click(&mut cx, "Recent mentions");
+    assert_eq!(pressed(&mut cx, "Recent mentions"), Some(false));
+    assert!(shown(&mut cx, "Threads"), "the sidebar is back");
 }

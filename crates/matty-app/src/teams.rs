@@ -848,6 +848,18 @@ impl TeamsModel {
                 count = n
             ),
         };
+        // The badge says how many and where (#2163).
+        let servers = self
+            .servers
+            .iter()
+            .enumerate()
+            .filter(|(index, server)| self.current_server != Some(*index) && server.mentions > 0)
+            .count();
+        let tip_text = match (mentions, unread) {
+            (0, false) => t!("teams-switch"),
+            (0, true) => t!("teams-switch-unread"),
+            (count, _) => t!("teams-switch-mentions", count = count, servers = servers),
+        };
         let style_theme = theme.clone();
         let open = self.menu.read(cx).is_open();
         div()
@@ -856,7 +868,7 @@ impl TeamsModel {
             .min_w_0()
             .flex()
             .when(!open, |tip| {
-                tip.anchored_tooltip(move |_, cx| text_tooltip(t!("teams-switch"), cx))
+                tip.anchored_tooltip(move |_, cx| text_tooltip(tip_text.clone(), cx))
             })
             .child(
                 Menu::new(&self.menu, label)

@@ -8,10 +8,16 @@
   same view at the same window size (plus dark mode for color changes, and a
   video or GIF for motion). Otherwise write "Not applicable" with the reason.
   Do not open a pull request for a visible change without them.
-- Screenshots never go in this repository (CI rejects new images under
-  `docs/`). Push them to `karyalabs/assets` under `matty/<PR number>/` and
-  link the `https://raw.githubusercontent.com/karyalabs/assets/main/...`
-  URLs from the PR body.
+- Screenshots never go in a git repository (CI rejects new images under
+  `docs/`). Publish them as a pull request artifact on the PR's Artifacts tab
+  with `scripts/pr-screenshots.py <PR> --pair "<view>" before.png after.png`
+  (one `--pair` per view and theme; it embeds the images, ties the artifact
+  to the head commit, and the same `--name` adds a new version). Then point
+  the PR body's Screenshots section at
+  `https://github.com/karyalabs/matty/pull/<PR>/artifacts`. A person can also
+  drop images straight into the PR description. Do not push PR screenshots
+  to `karyalabs/assets`; it keeps only images with a stable home (README,
+  website, release notes).
 - How CI, releases and the other Karya Labs repositories fit together:
   `docs/engineering-process.md`. Releases: `docs/releasing.md`.
 - Reusable UI comes from gpuicn; never build a local substitute for a gpuicn

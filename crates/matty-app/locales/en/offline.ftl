@@ -53,3 +53,27 @@ offline-empty-saved = None of your saved messages are on this computer yet. They
 offline-empty-files = A channel's files load from the server when you're back online.
 offline-empty-pinned = None of this channel's pinned messages are on this computer yet. They load when you're back online.
 offline-empty-thread = Matty hasn't saved this thread on this computer yet. Its replies load when you're back online.
+
+## Messages waiting to send, in the connection banner (main_window/outbox.rs, #2158)
+
+outbox-count = { $count ->
+    [one] 1 message waiting to send
+   *[other] { $count } messages waiting to send
+}
+outbox-title = Messages waiting to send
+outbox-waiting = Waiting to send
+outbox-uploading = { $count ->
+    [one] Waiting to upload 1 file
+   *[other] Waiting to upload { $count } files
+}
+outbox-failed = Couldn't send
+outbox-files = { $count ->
+    [one] 1 file
+   *[other] { $count } files
+}
+outbox-unknown-place = A conversation
+outbox-jump = Jump to message
+outbox-edit = Take back to edit
+outbox-discard = Discard
+outbox-discarded = Message discarded
+outbox-undo = Undo

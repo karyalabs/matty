@@ -99,7 +99,7 @@ pane-back-pinned = Back to pinned messages
 pane-back-mentions = Back to recent mentions
 pane-back-files = Back to channel files
 pane-search-empty = Find a message
-pane-search-empty-detail = Search for words or an “exact phrase”. Choose a person or channel to narrow your search.
+pane-search-empty-detail = Search for words or an “exact phrase”. Narrow it with from:@person, in:#channel, or on:, before: and after: a date. Put - in front of any of these to leave it out.
 pane-search-from = From
 pane-search-in = In channel
 pane-search-reset = Clear search
@@ -360,6 +360,11 @@ pane-mentions-later-label = Answer { $author }'s mention later
 pane-mentions-wake = Bring back
 pane-mentions-wake-label = Bring { $author }'s mention back now
 pane-mentions-handle-all = Mark all handled
+# The mentions the filters show, marked handled.
+pane-mentions-handle-shown = { $count ->
+    [one] Handle 1 shown
+   *[other] Handle { $count } shown
+}
 pane-mentions-handled-all = { $count ->
     [one] 1 mention marked handled
    *[other] { $count } mentions marked handled

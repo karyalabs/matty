@@ -97,11 +97,17 @@ fn items(
             let keys = binding.keys(platform);
             let mut item = CommandItem::new(binding.label, binding.name())
                 .group(group_name(binding.group()))
-                .icon(group_icon(binding.group()))
+                .icon(
+                    actions::palette_icon(binding.label)
+                        .unwrap_or_else(|| group_icon(binding.group())),
+                )
                 // The English label finds a command in any language.
                 .keywords([binding.label]);
             if !actions::browser_keeps(keys) {
                 item = item.shortcut(keys);
+            }
+            if let Some(description) = command_description(binding.label) {
+                item = item.description(description);
             }
             item
         })
@@ -137,6 +143,18 @@ fn group_name(group: KeyGroup) -> SharedString {
         KeyGroup::Messages => t!("prefs-keys-messages"),
         KeyGroup::TeamsAndServers => t!("prefs-keys-teams"),
         KeyGroup::Window => t!("prefs-keys-window"),
+    }
+}
+
+/// What tells apart the palette's look-alike rows (#2170): a new search
+/// of every message, back to the search that is open, and find in the
+/// open channel.
+fn command_description(label: &str) -> Option<SharedString> {
+    match label {
+        "Search" => Some(t!("palette-search-detail")),
+        "Focus search" => Some(t!("palette-focus-search-detail")),
+        "Find in channel" => Some(t!("palette-find-detail")),
+        _ => None,
     }
 }
 
@@ -294,6 +312,23 @@ mod tests {
             .find(|row| row.value.as_ref() == "Quick switcher")
             .expect("the switcher row");
         assert_eq!(switcher.shortcut.as_deref(), Some("ctrl-k"));
+    }
+
+    /// #2170: commands show their own icons, and the three find rows say
+    /// how they differ.
+    #[test]
+    fn commands_have_their_own_icons_and_find_rows_differ() {
+        let bindings = actions::bindings();
+        let rows = items(&bindings, Platform::Other, |_| true);
+        let icons: std::collections::HashSet<_> = rows.iter().filter_map(|row| row.icon).collect();
+        assert!(icons.len() > 20, "{} distinct icons", icons.len());
+        for label in ["Search", "Focus search", "Find in channel"] {
+            let row = rows.iter().find(|row| row.value.as_ref() == label);
+            assert!(
+                row.and_then(|row| row.description.as_ref()).is_some(),
+                "{label} says what it searches"
+            );
+        }
     }
 
     #[test]

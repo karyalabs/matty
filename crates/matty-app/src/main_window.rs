@@ -191,10 +191,10 @@ fn banner_grace(state: &ConnectionState) -> std::time::Duration {
     }
 }
 
-/// What the connection banner says for `state` with `queued` messages
-/// waiting, and whether it is the offline one (with Retry now); `None`
-/// when online (#162).
-fn banner_text(state: &ConnectionState, queued: usize) -> Option<(SharedString, bool)> {
+/// What the connection banner says for `state`, and whether it is the
+/// offline one (with Retry now); `None` when online (#162). The messages
+/// waiting to send follow it as a link to their list (#195, #2158).
+fn banner_text(state: &ConnectionState) -> Option<(SharedString, bool)> {
     let (text, offline): (SharedString, bool) = match state {
         ConnectionState::Online => return None,
         ConnectionState::Reconnecting { attempt } if *attempt <= 1 => {
@@ -218,12 +218,6 @@ fn banner_text(state: &ConnectionState, queued: usize) -> Option<(SharedString, 
                 .into(),
             false,
         ),
-    };
-    // What is waiting goes when the connection is back (#195).
-    let text = match queued {
-        0 => text,
-        1 => format!("{text} 1 message waiting to send.").into(),
-        n => format!("{text} {n} messages waiting to send.").into(),
     };
     Some((text, offline))
 }
@@ -303,6 +297,7 @@ mod font_menus;
 mod layout;
 mod open_items;
 mod other_servers;
+mod outbox;
 mod popouts;
 mod priority;
 mod quick_switch;
@@ -378,6 +373,12 @@ pub struct MainWindow {
     window_title: SharedString,
     /// Cmd+Shift+D hides the sidebar for this session.
     sidebar_visible: bool,
+    /// The pinned sidebar stepped aside this frame so the right pane docks
+    /// beside the channel (#2161).
+    sidebar_aside: bool,
+    /// The user brought the sidebar back while it stepped aside; it stays
+    /// until the right pane closes.
+    keep_sidebar: bool,
     /// Focus mode (#1602): whether the sidebar and the right pane were
     /// open before it hid them, to bring them back.
     focus_saved: Option<(bool, bool)>,
@@ -552,6 +553,9 @@ pub struct MainWindow {
     banner_timer: Option<gpui_kit::Task<()>>,
     /// Messages waiting to send, for the banner (#195).
     queued: usize,
+    /// Every unsent message, oldest first, for the banner's list (#2158).
+    outbox: Vec<matty_sync::Outgoing>,
+    outbox_menu: Entity<crate::ui::menu::MenuState>,
     /// The system console's announcement banner, when an admin set one.
     announcement: Option<matty_api::capabilities::Announcement>,
     /// The banner text the user closed, so it stays closed until an admin
@@ -1667,7 +1671,9 @@ impl MainWindow {
                             });
                         }
                     }
-                    ChannelEvent::OpenNextUnread(id) => this.triage_to(id.clone(), window, cx),
+                    ChannelEvent::OpenNextUnread => {
+                        this.step_unread(crate::sidebar::Step::Next, window, cx)
+                    }
                     ChannelEvent::SuggestPeople(term) => {
                         // The mistyped mention check (#1853) needs the whole
                         // member list: ask for it once as a mention is typed.
@@ -2471,6 +2477,8 @@ impl MainWindow {
             selected_channel,
             window_title: SharedString::default(),
             sidebar_visible: true,
+            sidebar_aside: false,
+            keep_sidebar: false,
             focus_saved: None,
             dialogs: None,
             settings_host: Default::default(),
@@ -2573,6 +2581,12 @@ impl MainWindow {
             announcement_closed: None,
             asked_public_link: None,
             queued: crate::preview::queued(),
+            outbox: Vec::new(),
+            outbox_menu: cx.new(|cx| {
+                crate::ui::menu::MenuState::new([], cx)
+                    .compact()
+                    .consume_dismissing_press()
+            }),
             history,
             history_at: 0,
             live: None,
@@ -2685,13 +2699,14 @@ impl MainWindow {
                 .collect();
             crate::profile::TalkedAt::set(talked, cx);
             // The end of the open channel offers the next unread (#1857).
-            let next = this.sidebar.read(cx).shown().next_unread();
-            this.channel
-                .update(cx, |view, cx| view.set_next_unread(next, cx));
+            this.offer_next_unread(cx);
         })
         .detach();
-        cx.observe(&this.teams_model, |this, _, cx| this.update_badge(cx))
-            .detach();
+        cx.observe(&this.teams_model, |this, _, cx| {
+            this.update_badge(cx);
+            this.offer_next_unread(cx);
+        })
+        .detach();
         this.update_badge(cx);
         #[cfg(not(target_family = "wasm"))]
         cx.on_app_quit(|this: &mut Self, _| this.clear_badge_on_quit())
@@ -5582,6 +5597,9 @@ impl MainWindow {
             self.queued = queued;
             cx.notify();
         }
+        if let Some(outbox) = update.outbox {
+            self.set_outbox(outbox, cx);
+        }
         if let Some((display_name, username)) = update.me {
             self.renamed(display_name, username, cx);
         }
@@ -5905,6 +5923,12 @@ impl MainWindow {
         match event {
             LoginEvent::CheckServer(url) => {
                 model.busy = true;
+                // A pasted channel or message link opens once signed in,
+                // as one clicked elsewhere does (#2172).
+                let typed = view.read(cx).server_url(cx);
+                if let Some(page) = crate::server_links::PendingPage::pasted(&typed, url) {
+                    this.pending_page = Some(page);
+                }
                 let url = url.clone();
                 let view = view.downgrade();
                 cx.spawn_in(window, async move |_, cx| {
@@ -8603,6 +8627,11 @@ impl MainWindow {
         cx.stop_propagation();
     }
 
+    /// The sidebar is pinned and hasn't stepped aside for the right pane.
+    pub(super) fn sidebar_shown(&self) -> bool {
+        self.sidebar_visible && !self.sidebar_aside
+    }
+
     /// Keeps the narrow-window drawers in step with their open flags, and
     /// lets a dismissal from a drawer (Escape, the backdrop) clear the flag.
     fn sync_drawers(&mut self, layout: Layout, window: &mut Window, cx: &mut Context<Self>) {
@@ -8762,7 +8791,7 @@ impl MainWindow {
         }
         if self.peek_hover.any() {
             self.peek_hide = None;
-            if !self.sidebar_visible && !self.sidebar_peek {
+            if !self.sidebar_shown() && !self.sidebar_peek {
                 self.sidebar_peek = true;
                 cx.notify();
             }
@@ -8818,7 +8847,7 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<gpui_kit::AnyElement> {
-        if self.sidebar_visible || narrow || self.login.is_some() {
+        if self.sidebar_shown() || narrow || self.login.is_some() {
             self.end_peek();
             self.sidebar
                 .update(cx, |sidebar, cx| sidebar.set_floating(false, cx));
@@ -9116,6 +9145,23 @@ impl MainWindow {
     /// so) don't slide it down and straight back up. Once open, it follows
     /// the state at once and stays at least `BANNER_SHOWN_AT_LEAST`.
     fn update_banner(&mut self, cx: &mut Context<Self>) {
+        self.update_banner_state(cx);
+        self.mark_presence_stale(cx);
+    }
+
+    /// While the banner says the connection is gone, presence on screen
+    /// is as old as the connection: others' fades and the user's own
+    /// reads Offline (#2158).
+    fn mark_presence_stale(&mut self, cx: &mut Context<Self>) {
+        let stale = !matches!(self.banner, ConnectionState::Online | ConnectionState::Demo);
+        if style::PresenceStale::read(cx) != stale {
+            cx.set_global(style::PresenceStale(stale));
+            self.account.update(cx, |_, cx| cx.notify());
+            cx.refresh_windows();
+        }
+    }
+
+    fn update_banner_state(&mut self, cx: &mut Context<Self>) {
         let now = cx.background_executor().now();
         match (&self.connection, &self.banner) {
             (ConnectionState::Online, ConnectionState::Online) => {
@@ -9176,6 +9222,7 @@ impl MainWindow {
         self.banner_last = self.connection.clone();
         self.banner_at = Some(now);
         self.banner_timer = None;
+        self.mark_presence_stale(cx);
         cx.notify();
     }
 
@@ -9388,7 +9435,7 @@ impl MainWindow {
         } else {
             &self.banner_last
         };
-        let (text, offline) = banner_text(state, self.queued)?;
+        let (text, offline) = banner_text(state)?;
         let icon: gpui_kit::AnyElement = if offline {
             lucide(LucideIcon::WifiOff)
                 .size(scaled(&theme, metrics::ICON_SMALL))
@@ -9431,6 +9478,9 @@ impl MainWindow {
             // In a narrow window the words give way, so the button after
             // them stays on screen.
             .child(div().min_w_0().truncate().child(text))
+            // What is waiting goes when the connection is back (#195); the
+            // count opens the list and never gives way to the words.
+            .children(self.outbox_link(cx))
             .when(matches!(state, ConnectionState::Demo), |row| {
                 row.child(
                     Button::new("banner.connect")
@@ -12444,18 +12494,38 @@ impl Render for MainWindow {
         style::set_reduced_motion(reduce_motion, cx);
         let theme = UiTheme::read(cx).clone();
         let prefs = self.settings.read(cx).get();
-        let layout = Layout::fit(
-            f32::from(crate::chrome::content_width(window)),
-            theme.text_scale,
-            prefs.sidebar_width,
-            self.sidebar_visible,
-            (self.right_pane_open
-                && !self.right_pane_expanded()
-                && !self.threads_open
-                && !self.drafts_open)
-                .then_some(prefs.right_pane_width),
-            self.shown_split().is_some() && !self.right_pane_expanded(),
-        );
+        let right = (self.right_pane_open
+            && !self.right_pane_expanded()
+            && !self.threads_open
+            && !self.drafts_open)
+            .then_some(prefs.right_pane_width);
+        let split = self.shown_split().is_some() && !self.right_pane_expanded();
+        let width = f32::from(crate::chrome::content_width(window));
+        let fit = |pinned| {
+            Layout::fit(
+                width,
+                theme.text_scale,
+                prefs.sidebar_width,
+                pinned,
+                right,
+                split,
+            )
+        };
+        let mut layout = fit(self.sidebar_visible);
+        // A right pane that can't dock beside the pinned sidebar but can
+        // without it: the sidebar steps aside into its peek instead of the
+        // pane covering all but a sliver of the channel (#2161).
+        if right.is_none() {
+            self.keep_sidebar = false;
+        }
+        self.sidebar_aside = self.sidebar_visible
+            && !self.keep_sidebar
+            && !layout.docked
+            && !layout.sidebar_drawer
+            && fit(false).docked;
+        if self.sidebar_aside {
+            layout = fit(false);
+        }
         // A channel or thread opened, left, or folded out of sight: its
         // draft mark follows what this frame draws.
         let shown = self.shown_drafts(layout.split, cx);
@@ -12497,7 +12567,7 @@ impl Render for MainWindow {
         self.expect_channel_width(layout, cx);
         self.sync_title(window, cx);
         let content = self.content(layout, cx);
-        let frame = if self.sidebar_visible && !narrow_sidebar {
+        let frame = if self.sidebar_shown() && !narrow_sidebar {
             Resizable::new("main.sidebar-split", "Resize sidebar", sidebar_width)
                 .first(cached_pane(&self.sidebar))
                 .second(content)
@@ -12539,6 +12609,10 @@ impl Render for MainWindow {
                 this.focus_saved = None;
                 if narrow_sidebar {
                     this.sidebar_drawer_open = !this.sidebar_drawer_open;
+                } else if this.sidebar_aside {
+                    // Asked back while it stepped aside: it stays, and the
+                    // right pane goes back to a drawer.
+                    this.keep_sidebar = true;
                 } else {
                     this.sidebar_visible = !this.sidebar_visible;
                 }
@@ -13272,7 +13346,7 @@ mod banner_tests {
             ConnectionState::Demo,
             "no grace for the demo"
         );
-        let (text, _) = super::banner_text(&ConnectionState::Demo, 0).unwrap();
+        let (text, _) = super::banner_text(&ConnectionState::Demo).unwrap();
         assert!(text.starts_with("This is a demo workspace"));
 
         cx.update(|_, cx| main.update(cx, |main, cx| main.leave_demo(cx)));
@@ -13467,36 +13541,25 @@ mod tests {
 
     #[test]
     fn the_banner_says_what_the_connection_is_doing() {
-        let say = |state, queued| {
-            banner_text(&state, queued).map(|(text, offline)| (text.to_string(), offline))
-        };
-        assert_eq!(say(ConnectionState::Online, 0), None);
+        let say = |state| banner_text(&state).map(|(text, offline)| (text.to_string(), offline));
         assert_eq!(
-            say(ConnectionState::Online, 3),
+            say(ConnectionState::Online),
             None,
             "nothing shows while online"
         );
         assert_eq!(
-            say(ConnectionState::Reconnecting { attempt: 1 }, 0),
+            say(ConnectionState::Reconnecting { attempt: 1 }),
             Some(("Connection lost. Reconnecting…".into(), false))
         );
         assert_eq!(
-            say(ConnectionState::Reconnecting { attempt: 4 }, 0),
+            say(ConnectionState::Reconnecting { attempt: 4 }),
             Some(("Connection lost. Reconnecting (attempt 4)…".into(), false))
         );
         let offline = "You're offline. Matty shows what it has and sends when you're back.";
         assert_eq!(
-            say(ConnectionState::Offline, 0),
+            say(ConnectionState::Offline),
             Some((offline.into(), true)),
             "only the offline banner offers Retry now"
-        );
-        assert_eq!(
-            say(ConnectionState::Offline, 1),
-            Some((format!("{offline} 1 message waiting to send."), true))
-        );
-        assert_eq!(
-            say(ConnectionState::Reconnecting { attempt: 2 }, 5).map(|(text, _)| text),
-            Some("Connection lost. Reconnecting (attempt 2)… 5 messages waiting to send.".into())
         );
     }
 

@@ -12,12 +12,13 @@ mode when the change touches color or theming. A short video or GIF is
 better for motion and interactions.
 Write "Not applicable: <reason>" for changes with no visible effect
 (API, sync, store, CI, docs).
-Host the images in karyalabs/assets (matty/<PR number>/), never in docs/.
+Publish them on this PR's Artifacts tab (scripts/pr-screenshots.py) and link
+it below, or drop the images into this description. Never in docs/ or
+another repository. Viewing artifacts needs "Pull Request Artifacts" on in
+github.com → Feature preview.
 -->
 
-| Before | After |
-| --- | --- |
-|  |  |
+Artifacts tab: https://github.com/karyalabs/matty/pull/<PR number>/artifacts
 
 ## How it was tested
 

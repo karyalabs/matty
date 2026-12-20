@@ -717,6 +717,20 @@ pub fn with_presence(
     badged(avatar, width, presence.zip(status), surface, cx)
 }
 
+/// While the app is offline (#2158), what it shows of others' presence is
+/// as old as the connection: their badges fade, and the user's own reads
+/// Offline.
+#[derive(Clone, Copy, Default)]
+pub struct PresenceStale(pub bool);
+
+impl gpui_kit::Global for PresenceStale {}
+
+impl PresenceStale {
+    pub fn read(cx: &App) -> bool {
+        cx.try_global::<Self>().is_some_and(|stale| stale.0)
+    }
+}
+
 /// [`with_presence`] for an avatar on the sidebar, whose badges are solved
 /// against the sidebar's fill rather than the page's.
 pub fn with_sidebar_presence(
@@ -754,6 +768,9 @@ fn badge_size(avatar: f32) -> (f32, f32) {
     }
 }
 
+/// How much of a presence color shows while it is stale.
+const STALE_PRESENCE: f32 = 0.4;
+
 fn badged(
     avatar: Avatar,
     width: f32,
@@ -767,6 +784,22 @@ fn badged(
         return frame.child(avatar);
     };
     let theme = UiTheme::read(cx);
+    // Stale presence fades toward the surface (#2158).
+    let status = match status {
+        crate::ui::avatar::AvatarStatus::Custom { color, label } if PresenceStale::read(cx) => {
+            crate::ui::avatar::AvatarStatus::Custom {
+                color: crate::contrast::over(
+                    gpui_kit::Rgba {
+                        a: STALE_PRESENCE,
+                        ..color
+                    },
+                    surface,
+                ),
+                label,
+            }
+        }
+        status => status,
+    };
     let (outer, ring) = badge_size(width);
     let outer = scaled(theme, outer);
     let mark = match presence {

@@ -55,7 +55,7 @@ jobs:
             grep -iE '\.(png|jpe?g|gif|webp|mp4|mov)$' || true)
           if [[ -n "$added" ]]; then
             echo "::error::This pull request adds images under docs/: $added"
-            echo "Put screenshots in karyalabs/assets (matty/<PR number>/...) and link them from the PR body; see AGENTS.md."
+            echo "Publish screenshots on the PR's Artifacts tab instead (scripts/pr-screenshots.py); see AGENTS.md."
             exit 1
           fi
       - name: Free disk space

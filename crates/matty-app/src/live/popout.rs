@@ -155,6 +155,7 @@ impl Live {
             shown_unread: None,
             failed: Default::default(),
             queued: self.queued.clone(),
+            outbox: self.outbox.clone(),
             channel: None,
             member: None,
             stats: None,

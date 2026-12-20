@@ -482,6 +482,110 @@ pub fn shortcut_for(label: &str) -> Option<gpui_kit::SharedString> {
         .map(|keys| format_shortcut(keys, platform.os()))
 }
 
+/// The command palette's icon for the row labelled `label` (#2170), so
+/// rows of one group don't all share the group's; `None` keeps the
+/// group's.
+pub fn palette_icon(label: &str) -> Option<gpui_icons::LucideIcon> {
+    // A table rather than a match: smaller in the web build.
+    PALETTE_ICONS
+        .iter()
+        .find(|(row, _)| *row == label)
+        .map(|(_, icon)| *icon)
+}
+
+/// [`palette_icon`]'s rows: a keymap label and its icon.
+const PALETTE_ICONS: &[(&str, gpui_icons::LucideIcon)] = &[
+    ("Quick switcher", gpui_icons::LucideIcon::Command),
+    ("Direct messages", gpui_icons::LucideIcon::MessageSquarePlus),
+    ("Browse channels", gpui_icons::LucideIcon::Hash),
+    ("Create channel", gpui_icons::LucideIcon::Plus),
+    ("Search", gpui_icons::LucideIcon::TextSearch),
+    ("Focus search", gpui_icons::LucideIcon::Search),
+    ("Find in channel", gpui_icons::LucideIcon::ScanSearch),
+    ("Previous channel", gpui_icons::LucideIcon::ChevronUp),
+    ("Previous team", gpui_icons::LucideIcon::ChevronUp),
+    ("Previous server", gpui_icons::LucideIcon::ChevronUp),
+    ("Next channel", gpui_icons::LucideIcon::ChevronDown),
+    ("Next team", gpui_icons::LucideIcon::ChevronDown),
+    ("Next server", gpui_icons::LucideIcon::ChevronDown),
+    (
+        "Previous unread channel",
+        gpui_icons::LucideIcon::ChevronsUp,
+    ),
+    ("Next unread channel", gpui_icons::LucideIcon::ChevronsDown),
+    ("Back", gpui_icons::LucideIcon::ArrowLeft),
+    ("Forward", gpui_icons::LucideIcon::ArrowRight),
+    ("Unreads filter", gpui_icons::LucideIcon::ListFilter),
+    ("Channel info", gpui_icons::LucideIcon::Info),
+    ("Toggle right pane", gpui_icons::LucideIcon::PanelRight),
+    ("Close right pane", gpui_icons::LucideIcon::PanelRight),
+    ("Expand right pane", gpui_icons::LucideIcon::Maximize2),
+    ("Recent mentions", gpui_icons::LucideIcon::AtSign),
+    ("All unreads", gpui_icons::LucideIcon::Inbox),
+    ("Saved messages", gpui_icons::LucideIcon::Bookmark),
+    ("Note to self", gpui_icons::LucideIcon::NotebookPen),
+    ("Upload files", gpui_icons::LucideIcon::Paperclip),
+    ("Bold", gpui_icons::LucideIcon::Type),
+    ("Italic", gpui_icons::LucideIcon::Type),
+    ("Strikethrough", gpui_icons::LucideIcon::Type),
+    ("Formatting bar", gpui_icons::LucideIcon::Type),
+    ("Preview message", gpui_icons::LucideIcon::Eye),
+    (
+        "Paste as plain text",
+        gpui_icons::LucideIcon::ClipboardPaste,
+    ),
+    ("Paste as quote", gpui_icons::LucideIcon::TextQuote),
+    ("Quote", gpui_icons::LucideIcon::TextQuote),
+    ("Link", gpui_icons::LucideIcon::Link),
+    ("Inline code", gpui_icons::LucideIcon::Code),
+    ("Code block", gpui_icons::LucideIcon::SquareCode),
+    ("Bulleted list", gpui_icons::LucideIcon::List),
+    ("Numbered list", gpui_icons::LucideIcon::ListOrdered),
+    ("Emoji picker", gpui_icons::LucideIcon::Sticker),
+    ("React to last message", gpui_icons::LucideIcon::Sticker),
+    ("Edit last message", gpui_icons::LucideIcon::Pencil),
+    ("Undo edit", gpui_icons::LucideIcon::Undo2),
+    ("Reply to last message", gpui_icons::LucideIcon::Reply),
+    ("Previous sent message", gpui_icons::LucideIcon::ArrowUpDown),
+    ("Next sent message", gpui_icons::LucideIcon::ArrowUpDown),
+    (
+        "Open result in new window",
+        gpui_icons::LucideIcon::ExternalLink,
+    ),
+    ("Open in new window", gpui_icons::LucideIcon::ExternalLink),
+    (
+        "Open result in split view",
+        gpui_icons::LucideIcon::Columns2,
+    ),
+    ("Open in split view", gpui_icons::LucideIcon::Columns2),
+    (
+        "Go to my last message",
+        gpui_icons::LucideIcon::MessageSquareReply,
+    ),
+    (
+        "Jump to new messages",
+        gpui_icons::LucideIcon::ArrowDownToLine,
+    ),
+    ("Focus composer", gpui_icons::LucideIcon::SquarePen),
+    ("Mark channel read", gpui_icons::LucideIcon::Check),
+    ("Mark all read", gpui_icons::LucideIcon::CheckCheck),
+    ("Toggle sidebar", gpui_icons::LucideIcon::PanelLeft),
+    ("Focus mode", gpui_icons::LucideIcon::Focus),
+    ("Reopen closed thread", gpui_icons::LucideIcon::RotateCcw),
+    ("Zoom in", gpui_icons::LucideIcon::ZoomIn),
+    ("Zoom out", gpui_icons::LucideIcon::ZoomOut),
+    ("Reset zoom", gpui_icons::LucideIcon::RefreshCw),
+    ("Toggle full screen", gpui_icons::LucideIcon::Maximize),
+    ("Toggle dark mode", gpui_icons::LucideIcon::Moon),
+    ("Settings", gpui_icons::LucideIcon::Settings),
+    ("Keyboard shortcuts", gpui_icons::LucideIcon::Keyboard),
+    ("Close window", gpui_icons::LucideIcon::X),
+    ("Close pane", gpui_icons::LucideIcon::X),
+    ("Focus other pane", gpui_icons::LucideIcon::ArrowLeftRight),
+    ("Swap panes", gpui_icons::LucideIcon::ArrowLeftRight),
+    ("Quit Matty", gpui_icons::LucideIcon::Power),
+];
+
 /// The keys bound to the row labelled `label` on this platform, written
 /// as a binding (`ctrl-,`) for a menu item to show, or `None` when the
 /// keymap has no such row or the browser keeps its keys.

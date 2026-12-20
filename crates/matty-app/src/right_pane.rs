@@ -166,6 +166,13 @@ impl ListedPost {
     }
 }
 
+/// The tick on the search date chip in use (#2169).
+fn date_tick(theme: &UiTheme) -> impl IntoElement {
+    lucide(LucideIcon::Check)
+        .size(scaled(theme, metrics::ICON_SMALL))
+        .flex_shrink_0()
+}
+
 /// The kinds of file the Files lists filter by, as in Mattermost.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum FileKind {
@@ -616,7 +623,7 @@ fn suggestions(query: &str, hints: &SearchHints) -> Vec<Suggestion> {
     } else if let Some(typed) = word.strip_prefix("in:") {
         (
             "in:",
-            typed.trim_start_matches('~'),
+            typed.trim_start_matches(['~', '#']),
             hints
                 .channels
                 .iter()
@@ -4366,10 +4373,13 @@ impl RightPaneView {
         if !matches!(content, Some(RightPaneContent::EditHistory(_))) {
             self.history_changes.clear();
         }
-        if !matches!(content, Some(RightPaneContent::Saved(_))) {
+        // A thread opened from a listing, and Back to it, keep the
+        // listing's tab (#2169).
+        let to_thread = keep_back && matches!(content, Some(RightPaneContent::Thread(_)));
+        if !to_thread && !matches!(content, Some(RightPaneContent::Saved(_))) {
             self.saved_done_tab = false;
         }
-        if !matches!(content, Some(RightPaneContent::Mentions(_))) {
+        if !to_thread && !matches!(content, Some(RightPaneContent::Mentions(_))) {
             self.mentions_done_tab = false;
             self.mentions_later_tab = false;
         }
@@ -9424,6 +9434,7 @@ impl RightPaneView {
         done_tab: bool,
         later_tab: bool,
         (to_do, done, later): (usize, usize, usize),
+        handle: Option<(usize, bool)>,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx);
@@ -9487,19 +9498,29 @@ impl RightPaneView {
             .justify_between()
             .gap(theme.space(2.))
             .child(tabs)
-            .when(!done_tab && !later_tab && to_do > 1, |row| {
-                let view = cx.entity().downgrade();
-                row.child(
-                    Button::new("right-pane.mentions.handle-all")
-                        .variant(ButtonVariant::Ghost)
-                        .size(ButtonSize::Sm)
-                        .label(t!("pane-mentions-handle-all"))
-                        .on_click(move |_, _, cx| {
-                            view.update(cx, |pane, cx| pane.handle_all_mentions(cx))
-                                .ok();
-                        }),
-                )
-            })
+            // Counted and done on the same mentions, those the filters
+            // show (#2169).
+            .when_some(
+                handle.filter(|(shown, filtered)| *shown > usize::from(!filtered)),
+                |row, (shown, filtered)| {
+                    let view = cx.entity().downgrade();
+                    let label = if filtered {
+                        t!("pane-mentions-handle-shown", count = shown)
+                    } else {
+                        t!("pane-mentions-handle-all")
+                    };
+                    row.child(
+                        Button::new("right-pane.mentions.handle-all")
+                            .variant(ButtonVariant::Ghost)
+                            .size(ButtonSize::Sm)
+                            .label(label)
+                            .on_click(move |_, _, cx| {
+                                view.update(cx, |pane, cx| pane.handle_all_mentions(cx))
+                                    .ok();
+                            }),
+                    )
+                },
+            )
     }
 
     /// Marks every mention on To answer handled, those the filters show
@@ -9536,7 +9557,7 @@ impl RightPaneView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let first = crate::settings::WeekStart::current(cx).first_day();
-        let theme = UiTheme::read(cx);
+        let theme = UiTheme::read(cx).clone();
         div()
             .flex()
             .flex_wrap()
@@ -9555,6 +9576,8 @@ impl RightPaneView {
                         ButtonVariant::Outline
                     })
                     .size(ButtonSize::Sm)
+                    // The date in use shows a tick as well as its fill (#2169).
+                    .when(on, |chip| chip.child(date_tick(&theme)))
                     .label(preset.label())
                     .aria_label(t!("pane-search-date", date = preset.label().to_string()))
                     .on_click(cx.listener(move |_, _, _, cx| {
@@ -9574,6 +9597,7 @@ impl RightPaneView {
                         ButtonVariant::Outline
                     })
                     .size(ButtonSize::Sm)
+                    .when(on, |chip| chip.child(date_tick(&theme)))
                     .label(t!("search-between"))
                     .aria_label(t!("search-between-title"))
                     .on_click(cx.listener(move |this, _, window, cx| {
@@ -12124,7 +12148,8 @@ impl Render for RightPaneView {
                 let marking = crate::saved_done::editable(cx);
                 root.child(self.chromed_header(window, t!("pane-mentions"), None, cx))
                     .when(!posts.is_empty() && marking, |root| {
-                        root.child(self.mention_tabs(done_tab, later_tab, counts, cx))
+                        let handle = (!done_tab && !later_tab).then_some((shown.len(), filtered));
+                        root.child(self.mention_tabs(done_tab, later_tab, counts, handle, cx))
                     })
                     .when(!posts.is_empty(), |root| {
                         root.child(self.mention_filters(cx))
@@ -12851,6 +12876,7 @@ mod tests {
         assert_eq!(inserts("deploy from:a"), ["from:ada", "from:alan"]);
         assert_eq!(inserts("from:@tur"), ["from:alan"]);
         assert_eq!(inserts("in:squ"), ["in:town-square"]);
+        assert_eq!(inserts("in:#squ"), ["in:town-square"]);
         assert_eq!(inserts("in:"), ["in:town-square", "in:random"]);
         // A finished word, a plain word and an exact match suggest nothing.
         assert!(inserts("from:ada ").is_empty());

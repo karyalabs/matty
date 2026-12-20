@@ -950,7 +950,7 @@ impl MainWindow {
             destinations: !self.threads_open,
             back: self.history_at > 0,
             forward: self.history_at + 1 < self.history.len(),
-            sidebar_hidden: !self.sidebar_visible || layout.sidebar_drawer,
+            sidebar_hidden: !self.sidebar_shown() || layout.sidebar_drawer,
             controls: false,
             controls_row: false,
             drag: true,
@@ -993,12 +993,24 @@ impl MainWindow {
                     ..pane
                 });
             } else if layout.split {
-                second = ends(second);
+                // The window's Mentions and Saved stay at its trailing
+                // edge, in the second pane's header (#2162).
+                main.destinations = false;
+                second = ends(PaneChrome {
+                    destinations: nav.destinations,
+                    panel,
+                    ..second
+                });
             } else {
                 main = ends(main);
             }
         }
-        let view = ends(nav);
+        // Threads and Drafts keep them too: either opens its listing back
+        // beside the last channel (#2162).
+        let view = ends(PaneChrome {
+            destinations: true,
+            ..nav
+        });
         if !layout.split && self.second_focused() && !self.right_pane_expanded() {
             second = main;
         }

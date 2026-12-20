@@ -220,6 +220,9 @@ pub struct Live {
     failed: std::collections::HashSet<String>,
     /// Per channel, sends still waiting to go.
     queued: HashMap<String, usize>,
+    /// Per channel, every unsent message, failed ones included, oldest
+    /// first, for the outbox list (#2158).
+    outbox: HashMap<String, Arc<[matty_sync::Outgoing]>>,
     /// The open channel as stored, the user's membership, and its counts
     /// once fetched.
     channel: Option<Arc<Channel>>,
@@ -535,6 +538,10 @@ pub struct Update {
     /// Messages waiting to send across every channel, failed ones left
     /// out, for the connection banner (#195).
     pub queued: Option<usize>,
+    /// Every unsent message across channels, failed ones included, oldest
+    /// first, when that changed: the outbox list behind the banner's count
+    /// (#2158).
+    pub outbox: Option<Vec<matty_sync::Outgoing>>,
     /// The user's own presence from the server, with when Do not disturb
     /// ends if the server said (#190).
     pub own_presence: Option<(Presence, Option<i64>)>,
@@ -1295,6 +1302,7 @@ impl Live {
                 interactive: Default::default(),
                 failed: Default::default(),
                 queued: HashMap::new(),
+                outbox: HashMap::new(),
                 channel: None,
                 member: None,
                 stats: None,
@@ -2475,6 +2483,17 @@ impl Live {
         self.names_of(&self.typing)
     }
 
+    /// Every unsent message, oldest first, whatever its channel.
+    fn outbox_rows(&self) -> Vec<matty_sync::Outgoing> {
+        let mut rows: Vec<matty_sync::Outgoing> = self
+            .outbox
+            .values()
+            .flat_map(|sends| sends.iter().cloned())
+            .collect();
+        rows.sort_by_key(|send| send.created_at);
+        rows
+    }
+
     fn thread_typing_names(&self) -> Vec<SharedString> {
         self.names_of(&self.thread_typing)
     }
@@ -2927,7 +2946,7 @@ impl Live {
             })
             .map(|post| crate::right_pane::ListedPost {
                 channel_id: post.channel_id.clone().into(),
-                channel_name: self.listed_place(post),
+                channel_name: self.listed_place(post, None),
                 plain_name: self.channel_name(&post.channel_id).unwrap_or_default(),
                 post: crate::transcript::listed_with_replies(post, &self.users, &viewer),
             })
@@ -3666,6 +3685,11 @@ impl Live {
             .map(|info| self.found_file(info, &viewer))
             .collect();
         let marks = search_marks(terms);
+        // Searching This team, its results need not name it (#2169).
+        let shown_team = self
+            .team
+            .as_deref()
+            .filter(|_| self.search_scope() == Some(false));
         let mut model = crate::right_pane::SearchModel {
             files,
             query: terms.clone().into(),
@@ -3682,7 +3706,7 @@ impl Live {
                     listed.own_mentions = listed.own_mentions.with_marks(marks.iter().cloned());
                     crate::right_pane::ListedPost {
                         channel_id: post.channel_id.clone().into(),
-                        channel_name: self.listed_place(post),
+                        channel_name: self.listed_place(post, shown_team),
                         plain_name: self.channel_name(&post.channel_id).unwrap_or_default(),
                         post: listed,
                     }
@@ -3821,7 +3845,13 @@ impl Live {
     /// a channel when the post is part of a thread, the team after it when
     /// the user is in more than one, and "Direct Message (with ana)" for a
     /// direct message.
-    fn listed_place(&self, post: &matty_api::models::Post) -> SharedString {
+    /// The team is left out when it is `shown_team`, the one a search
+    /// was kept to (#2169).
+    fn listed_place(
+        &self,
+        post: &matty_api::models::Post,
+        shown_team: Option<&str>,
+    ) -> SharedString {
         let channel = self
             .sections
             .iter()
@@ -3850,7 +3880,8 @@ impl Live {
             .teams
             .iter()
             .find(|team| &team.id == team_id)
-            .filter(|_| self.teams.len() > 1 && !matches!(channel.kind.as_str(), "D" | "G"));
+            .filter(|_| self.teams.len() > 1 && !matches!(channel.kind.as_str(), "D" | "G"))
+            .filter(|team| shown_team != Some(team.id.as_str()));
         match team {
             Some(team) => format!("{name} · {}", team.display_name).into(),
             None => name,
@@ -5481,6 +5512,14 @@ impl Live {
                 let now: usize = self.queued.values().sum();
                 if now != before {
                     update.queued = Some(now);
+                }
+                if self.outbox.get(channel_id).map_or(&[][..], |old| &**old) != &**sends {
+                    if sends.is_empty() {
+                        self.outbox.remove(channel_id);
+                    } else {
+                        self.outbox.insert(channel_id.clone(), sends.clone());
+                    }
+                    update.outbox = Some(self.outbox_rows());
                 }
                 if !self.is_open(channel_id) {
                     return update;
@@ -10146,11 +10185,13 @@ pub(crate) mod tests {
             update.search.unwrap().results[0].post.author.as_ref(),
             "ada"
         );
-        // With a second team, each result names its team; a reply or a
-        // root with replies reads "Thread in", as in Mattermost.
+        // With a second team, each result of a search of all teams names
+        // its team; a reply or a root with replies reads "Thread in", as
+        // in Mattermost.
         live.apply(&ChangeSet::Unreads {
             teams: Arc::from(vec![team("t1"), team("t2")]),
         });
+        live.set_search_all_teams(true);
         let reply = matty_api::models::Post {
             root_id: "p1".into(),
             ..hit("p3", "town")
@@ -10173,6 +10214,20 @@ pub(crate) mod tests {
                 .map(|r| r.channel_name.as_ref())
                 .collect::<Vec<_>>(),
             ["town · Team t1", "Thread in town · Team t1"]
+        );
+        // Kept to This team, the results need not name it (#2169).
+        live.set_search_all_teams(false);
+        let names = live.search_model().map(|model| {
+            model
+                .results
+                .iter()
+                .map(|r| r.channel_name.to_string())
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(live.team(), Some("t1"));
+        assert_eq!(
+            names.as_deref(),
+            Some(&["town".to_owned(), "Thread in town".to_owned()][..])
         );
     }
 

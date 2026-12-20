@@ -555,20 +555,6 @@ impl SidebarModel {
         .map(|row| row.id.clone())
     }
 
-    /// The unread channel the end of the open channel points to (#1857):
-    /// the next one after it in sidebar order, else the first from the
-    /// top, as triage wraps round, with its name and mentions. Never the
-    /// open channel.
-    pub fn next_unread(&self) -> Option<(SharedString, SharedString, usize)> {
-        let row = match self.unread_ahead(Step::Next) {
-            Some(id) => self.rows().find(|row| row.id == id)?,
-            None => self
-                .rows()
-                .find(|row| row.unread && !row.muted && self.selected.as_ref() != Some(&row.id))?,
-        };
-        Some((row.id.clone(), row.name.clone(), row.mentions))
-    }
-
     /// What the Unreads filter shows (PLAN §4.4): rows with unread posts
     /// (muted ones only for a mention) and the open channel, in their
     /// categories; categories left empty drop out. Rows that ask for the
@@ -577,17 +563,22 @@ impl SidebarModel {
     pub fn unreads(&self) -> SidebarModel {
         let mut model = self.clone();
         let mut important = Vec::new();
+        let mut muted = Vec::new();
         for category in &mut model.categories {
             category.rows.retain(|row| {
                 (row.unread && !row.muted)
                     || row.mentions > 0
                     || self.selected.as_ref() == Some(&row.id)
             });
-            let (asks, rest) = std::mem::take(&mut category.rows)
+            let (asks, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut category.rows)
                 .into_iter()
                 .partition(asks_for_user);
             category.rows = rest;
-            important.extend(asks);
+            // A mention in a muted channel waits apart, under the rest
+            // (#2168): the user chose not to be pulled there.
+            let (quiet, loud): (Vec<_>, Vec<_>) = asks.into_iter().partition(|row| row.muted);
+            important.extend(loud);
+            muted.extend(quiet);
         }
         model
             .categories
@@ -596,6 +587,15 @@ impl SidebarModel {
             let mut group = Category::new(IMPORTANT_ID, crate::t!("sidebar-important"), important);
             group.kind = CategoryKind::Unreads;
             model.categories.insert(0, group);
+        }
+        if !muted.is_empty() {
+            let mut group = Category::new(
+                MUTED_MENTIONS_ID,
+                crate::t!("sidebar-muted-mentions"),
+                muted,
+            );
+            group.kind = CategoryKind::Unreads;
+            model.categories.push(group);
         }
         model
     }
@@ -803,7 +803,7 @@ const PEEK_OPEN_DELAY: std::time::Duration = std::time::Duration::from_millis(38
 const PEEK_CLOSE_DELAY: std::time::Duration = std::time::Duration::from_millis(220);
 
 /// The sidebar header's height (spec §2.1).
-const SIDEBAR_HEADER: f32 = 46.;
+const SIDEBAR_HEADER: f32 = 40.;
 /// Height of an unread button outside the scrollable tree.
 const PILL_ROOM: f32 = 30.;
 
@@ -2338,7 +2338,7 @@ impl SidebarView {
             )
             .children(tabs.map(|tabs| {
                 crate::chrome::exclude_from_drag(div())
-                    .pb(theme.space(2.5))
+                    .pb(theme.space(1.5))
                     .child(tabs)
             }))
     }
@@ -2461,6 +2461,46 @@ impl SidebarView {
                 crate::actions::tooltip_text(&t!("sidebar-show-unread-only"), "Unreads filter"),
                 filter,
             ))
+    }
+
+    /// The drawer's top row: room for the window controls, then Close.
+    fn drawer_top(&self, window: &mut Window, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+        let theme = UiTheme::read(cx).clone();
+        let close = Button::new("sidebar.drawer-close")
+            .variant(ButtonVariant::Sidebar)
+            .size(ButtonSize::IconSm)
+            .w(scaled(&theme, 28.))
+            .h(scaled(&theme, 28.))
+            .aria_label(t!("sidebar-close-drawer"))
+            .on_click(|_, window, cx| {
+                window.dispatch_action(Box::new(crate::actions::ToggleSidebar), cx)
+            })
+            .child(
+                lucide(LucideIcon::X)
+                    .size(scaled(&theme, metrics::ICON))
+                    .text_color(theme.colors.sidebar_muted_foreground()),
+            );
+        crate::ui::title_bar::window_drag_area(
+            "sidebar.drawer-top.drag",
+            div()
+                .id("sidebar.drawer-top")
+                .h(scaled(&theme, metrics::HEADER_HEIGHT))
+                .w_full()
+                .flex()
+                .items_center()
+                .justify_end()
+                .pr(theme.space(2.))
+                .border_b(style::hairline())
+                .border_color(theme.colors.sidebar_border)
+                .child(crate::chrome::exclude_from_drag(div()).child(style::tipped(
+                    "sidebar.drawer-close.tip",
+                    t!("sidebar-close-drawer"),
+                    close,
+                ))),
+            window,
+            cx,
+        )
+        .into_any_element()
     }
 
     /// The account button and Settings
@@ -3761,11 +3801,17 @@ impl Render for SidebarView {
                 cx,
             )
         });
+        // As a narrow window's drawer: a top row that clears the macOS
+        // window controls and holds an explicit Close (#2161).
+        let drawer_top =
+            (!self.floating && self.navigation.sidebar_hidden && !gpui_kit::is_mobile())
+                .then(|| self.drawer_top(window, cx));
         let header = div().id("sidebar.header").child(self.header(cx));
         let top = div()
             .flex()
             .flex_col()
             .children(strip)
+            .children(drawer_top)
             .child(header)
             .child(self.jump_row(cx))
             .when(!self.model.loading, |top| top.child(self.fixed_entries(cx)));
@@ -3889,6 +3935,8 @@ impl Render for SidebarView {
 /// in `hidden` shows only while open or mentioning the user (#1676).
 /// The Unreads filter's top group's id; no server category has it.
 const IMPORTANT_ID: &str = "matty-important";
+/// The Unreads filter's group of mentions in muted channels (#2168).
+const MUTED_MENTIONS_ID: &str = "matty-muted-mentions";
 
 /// A row that asks for the user: a mention, or an unread direct or group
 /// message, which is written to them whether it names them or not.
@@ -4283,6 +4331,12 @@ mod tests {
             model("b").unreads().neighbor(Step::Next, false),
             Some("e".into())
         );
+        // A mention in muted c waits in a group of its own, last (#2168).
+        let mut mentioned = model("a");
+        mentioned.row_mut("c").unwrap().mentions = 1;
+        let unreads = mentioned.unreads();
+        assert_eq!(ids(&unreads), [vec!["e"], vec!["a", "b"], vec!["c"]]);
+        assert_eq!(unreads.categories[2].id, MUTED_MENTIONS_ID);
     }
 
     #[test]
@@ -4370,17 +4424,6 @@ mod tests {
         fresh.selected = None;
         assert_eq!(fresh.unread_ahead(Step::Next).as_deref(), Some("b"));
         assert_eq!(fresh.unread_ahead(Step::Previous).as_deref(), Some("e"));
-    }
-
-    #[test]
-    fn the_end_of_a_channel_points_on_then_back() {
-        let id = |model: SidebarModel| model.next_unread().map(|(id, _, _)| id);
-        assert_eq!(id(model("a")).as_deref(), Some("b"));
-        // Past the last unread, round to the first from the top.
-        assert_eq!(id(model("e")).as_deref(), Some("b"));
-        let mut read = model("a");
-        read.mark_all_read();
-        assert_eq!(id(read), None);
     }
 
     /// #124: the Threads entry shows its mentions as channel rows do,

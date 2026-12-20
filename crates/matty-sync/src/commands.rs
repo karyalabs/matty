@@ -340,6 +340,9 @@ pub(crate) enum Write {
     TeamRoles,
     Search {
         team_id: String,
+        /// The search as typed, which the results answer; `query` holds
+        /// it tidied for the server (#2186).
+        asked: String,
         query: Box<SearchQuery>,
         /// Every team the user is on, not just `team_id`.
         all_teams: bool,
@@ -1575,6 +1578,7 @@ pub(crate) async fn run(
             }
             Write::Search {
                 team_id,
+                asked,
                 query,
                 all_teams,
                 cached,
@@ -1638,7 +1642,7 @@ pub(crate) async fn run(
                     channels,
                     more: posts.len() >= query.per_page as usize,
                     posts,
-                    terms: query.terms,
+                    terms: asked,
                     page: query.page,
                     files,
                 })
