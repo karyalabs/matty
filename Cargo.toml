@@ -110,6 +110,8 @@ gpui_scheduler = { path = "vendor/gpui/crates/gpui_scheduler" }
 gpui_shared_string = { path = "vendor/gpui/crates/gpui_shared_string" }
 gpui_sum_tree = { path = "vendor/gpui/crates/sum_tree" }
 gpui_util = { path = "vendor/gpui/crates/gpui_util" }
+# GPUI Kit's text crate with patches/gpui-base (scripts/prepare-gpui.py).
+gpui-base = { path = "vendor/gpui-base" }
 
 [workspace.lints.rust]
 missing_docs = "warn"

@@ -1,0 +1,39 @@
+diff --git a/crates/gpui/src/text_system/line_wrapper.rs b/crates/gpui/src/text_system/line_wrapper.rs
+index d66919a..e7ef163 100644
+--- a/crates/gpui/src/text_system/line_wrapper.rs
++++ b/crates/gpui/src/text_system/line_wrapper.rs
+@@ -513,8 +513,11 @@ impl LineWrapper {
+ 
+     /// The byte offsets in `text` at which a line break is allowed.
+     pub(crate) fn break_indices(text: &str) -> impl Iterator<Item = usize> {
++        // A link's scheme stays with the rest of it: Unicode allows a break
++        // after "https://", which leaves the scheme alone at a line's end.
+         icu_segmenter::LineSegmenter::new_for_non_complex_scripts(Default::default())
+             .segment_str(text)
++            .filter(move |&ix| !text[..ix].ends_with("://"))
+     }
+ 
+     #[inline(always)]
+@@ -777,6 +780,22 @@ mod tests {
+         assert!(failures.is_empty(), "{}", failures.join("\n"));
+     }
+ 
++    #[test]
++    fn test_no_break_right_after_a_url_scheme() {
++        let mut wrapper = build_wrapper();
++        wrapper.char_widths.ascii.fill(Some(px(1.)));
++        let text = "too: https://example.com/changelog";
++        let fragments = [LineFragment::text(text)];
++        let boundaries: Vec<_> = wrapper
++            .wrap_line(&fragments, px(16.), IndentAdjustment::NoIndent)
++            .collect();
++        assert_eq!(
++            boundaries.first().map(|boundary| boundary.ix),
++            text.find("https"),
++            "{boundaries:?}"
++        );
++    }
++
+     #[test]
+     fn test_emergency_wrap_preserves_graphemes() {
+         assert_emergency_wrap_preserves_graphemes(&mut build_wrapper());

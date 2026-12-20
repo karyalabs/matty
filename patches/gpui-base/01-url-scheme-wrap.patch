@@ -1,0 +1,17 @@
+diff --git a/src/text/inline_flow.rs b/src/text/inline_flow.rs
+index 55e195b..5d9f0f2 100644
+--- a/src/text/inline_flow.rs
++++ b/src/text/inline_flow.rs
+@@ -1977,9 +1977,12 @@ impl<'a> WrapFragments<'a> {
+             .grapheme_indices(true)
+             .map(|(ix, grapheme)| ix + grapheme.len())
+             .collect();
++        // A link's scheme stays with the rest of it: Unicode allows a break
++        // after "https://", which leaves the scheme alone at a line's end.
+         unicode_linebreak::linebreaks(&text)
+             .map(|(ix, _)| ix)
+             .filter(|&ix| ix < text.len() && ends.binary_search(&ix).is_ok())
++            .filter(|&ix| !text[..ix].ends_with("://"))
+             .collect()
+     }
+ 

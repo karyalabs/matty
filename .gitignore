@@ -11,3 +11,5 @@ site/.wrangler/
 
 # Recreated from the pinned upstream and patches/gpui.
 /vendor/gpui/
+# Recreated from crates.io and patches/gpui-base.
+/vendor/gpui-base/
