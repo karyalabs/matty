@@ -33,8 +33,9 @@ Matty should feel like a quiet native app, not a web page in a frame:
   first pane header leads with Toggle sidebar, Back and Forward; on Windows
   and client-decorated Linux the last one ends in the window controls; on
   macOS the traffic lights sit over a 28px strip at the top of the sidebar.
-  Headers and the sidebar header drag the window. Sign in, Settings and
-  pop-outs keep a title bar. Windows follow the OS theme by default.
+  Headers and the sidebar header drag the window. Sign in and pop-outs
+  keep a title bar; Settings is a modal panel over the main window, not a
+  window of its own (see Settings below). Windows follow the OS theme by default.
 - **Motion is confirmation, not decoration.** 120 to 180ms eases on hover,
   disclosure and pane collapse; nothing moves on its own. Reduced motion
   turns it all off.

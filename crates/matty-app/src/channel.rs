@@ -245,12 +245,13 @@ pub fn edited_hint(
 ) -> gpui_kit::AnyElement {
     let id = id.into();
     let line = theme.text(style::META.line);
-    // A hint, not a reading: below muted text, still about 3:1 or more,
-    // unless it is news since the last read.
+    // Metadata, like the time beside the name: the muted color, which
+    // reaches 4.5:1 (#2146; at 70% it fell to about 2.9:1), or the link
+    // color when it is news since the last read.
     let quiet = if since_read {
         theme.colors.link()
     } else {
-        theme.colors.muted_foreground.opacity(0.7)
+        theme.colors.muted_foreground
     };
     let marker = div()
         .flex()
