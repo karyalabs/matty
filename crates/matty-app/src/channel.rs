@@ -11108,7 +11108,7 @@ impl ChannelView {
                     .icon(glyph)
                     .on_click(move |_, window, cx| window.dispatch_action(action.boxed_clone(), cx))
             };
-        if compact && self.chrome.destinations {
+        if compact && self.chrome.destinations && gpui_kit::is_mobile() {
             items.extend([
                 MenuItem::separator(),
                 command(

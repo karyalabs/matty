@@ -13,6 +13,15 @@ teams-elsewhere-mentions = { $server }, { $count ->
         [one] { $count } mention on other servers
        *[other] { $count } mentions on other servers
     }
+# The header button's tooltip while other servers have something waiting.
+teams-switch-mentions = { $count ->
+        [one] { $count } mention
+       *[other] { $count } mentions
+    } on { $servers ->
+        [one] { $servers } other server
+       *[other] { $servers } other servers
+    }. Switch server
+teams-switch-unread = Unread messages on other servers. Switch server
 # The team tabs, the More tab for teams that do not fit, and its menu.
 teams-tabs = Teams
 teams-more-tab = More

@@ -49,6 +49,8 @@ sidebar-sort-manual = Manually
 sidebar-team-menu = Team menu
 sidebar-new = New
 sidebar-new-label = New…
+# Close on the sidebar when it slides in as a narrow window's drawer.
+sidebar-close-drawer = Close sidebar
 sidebar-unreads-filter = Unreads filter
 sidebar-show-all = Show all channels
 sidebar-show-unreads = Show unreads only

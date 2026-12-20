@@ -2011,6 +2011,9 @@ impl Render for ThreadsView {
             crate::chrome::PaneChrome {
                 controls: self.chrome.controls,
                 drag: self.chrome.drag,
+                // Mentions and Saved at the window's edge, as beside a
+                // channel (#2162).
+                destinations: self.chrome.destinations,
                 ..Default::default()
             }
         };
@@ -2101,6 +2104,7 @@ impl Render for ThreadsView {
                 // row, at the window's edge, thread open or not.
                 if !self.compact {
                     chrome.controls = false;
+                    chrome.destinations = false;
                 }
                 crate::chrome::frame("threads.header", chrome, header, window, cx)
             })

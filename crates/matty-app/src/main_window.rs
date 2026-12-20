@@ -378,6 +378,12 @@ pub struct MainWindow {
     window_title: SharedString,
     /// Cmd+Shift+D hides the sidebar for this session.
     sidebar_visible: bool,
+    /// The pinned sidebar stepped aside this frame so the right pane docks
+    /// beside the channel (#2161).
+    sidebar_aside: bool,
+    /// The user brought the sidebar back while it stepped aside; it stays
+    /// until the right pane closes.
+    keep_sidebar: bool,
     /// Focus mode (#1602): whether the sidebar and the right pane were
     /// open before it hid them, to bring them back.
     focus_saved: Option<(bool, bool)>,
@@ -2471,6 +2477,8 @@ impl MainWindow {
             selected_channel,
             window_title: SharedString::default(),
             sidebar_visible: true,
+            sidebar_aside: false,
+            keep_sidebar: false,
             focus_saved: None,
             dialogs: None,
             settings_host: Default::default(),
@@ -8603,6 +8611,11 @@ impl MainWindow {
         cx.stop_propagation();
     }
 
+    /// The sidebar is pinned and hasn't stepped aside for the right pane.
+    pub(super) fn sidebar_shown(&self) -> bool {
+        self.sidebar_visible && !self.sidebar_aside
+    }
+
     /// Keeps the narrow-window drawers in step with their open flags, and
     /// lets a dismissal from a drawer (Escape, the backdrop) clear the flag.
     fn sync_drawers(&mut self, layout: Layout, window: &mut Window, cx: &mut Context<Self>) {
@@ -8762,7 +8775,7 @@ impl MainWindow {
         }
         if self.peek_hover.any() {
             self.peek_hide = None;
-            if !self.sidebar_visible && !self.sidebar_peek {
+            if !self.sidebar_shown() && !self.sidebar_peek {
                 self.sidebar_peek = true;
                 cx.notify();
             }
@@ -8818,7 +8831,7 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<gpui_kit::AnyElement> {
-        if self.sidebar_visible || narrow || self.login.is_some() {
+        if self.sidebar_shown() || narrow || self.login.is_some() {
             self.end_peek();
             self.sidebar
                 .update(cx, |sidebar, cx| sidebar.set_floating(false, cx));
@@ -12444,18 +12457,38 @@ impl Render for MainWindow {
         style::set_reduced_motion(reduce_motion, cx);
         let theme = UiTheme::read(cx).clone();
         let prefs = self.settings.read(cx).get();
-        let layout = Layout::fit(
-            f32::from(crate::chrome::content_width(window)),
-            theme.text_scale,
-            prefs.sidebar_width,
-            self.sidebar_visible,
-            (self.right_pane_open
-                && !self.right_pane_expanded()
-                && !self.threads_open
-                && !self.drafts_open)
-                .then_some(prefs.right_pane_width),
-            self.shown_split().is_some() && !self.right_pane_expanded(),
-        );
+        let right = (self.right_pane_open
+            && !self.right_pane_expanded()
+            && !self.threads_open
+            && !self.drafts_open)
+            .then_some(prefs.right_pane_width);
+        let split = self.shown_split().is_some() && !self.right_pane_expanded();
+        let width = f32::from(crate::chrome::content_width(window));
+        let fit = |pinned| {
+            Layout::fit(
+                width,
+                theme.text_scale,
+                prefs.sidebar_width,
+                pinned,
+                right,
+                split,
+            )
+        };
+        let mut layout = fit(self.sidebar_visible);
+        // A right pane that can't dock beside the pinned sidebar but can
+        // without it: the sidebar steps aside into its peek instead of the
+        // pane covering all but a sliver of the channel (#2161).
+        if right.is_none() {
+            self.keep_sidebar = false;
+        }
+        self.sidebar_aside = self.sidebar_visible
+            && !self.keep_sidebar
+            && !layout.docked
+            && !layout.sidebar_drawer
+            && fit(false).docked;
+        if self.sidebar_aside {
+            layout = fit(false);
+        }
         // A channel or thread opened, left, or folded out of sight: its
         // draft mark follows what this frame draws.
         let shown = self.shown_drafts(layout.split, cx);
@@ -12497,7 +12530,7 @@ impl Render for MainWindow {
         self.expect_channel_width(layout, cx);
         self.sync_title(window, cx);
         let content = self.content(layout, cx);
-        let frame = if self.sidebar_visible && !narrow_sidebar {
+        let frame = if self.sidebar_shown() && !narrow_sidebar {
             Resizable::new("main.sidebar-split", "Resize sidebar", sidebar_width)
                 .first(cached_pane(&self.sidebar))
                 .second(content)
@@ -12539,6 +12572,10 @@ impl Render for MainWindow {
                 this.focus_saved = None;
                 if narrow_sidebar {
                     this.sidebar_drawer_open = !this.sidebar_drawer_open;
+                } else if this.sidebar_aside {
+                    // Asked back while it stepped aside: it stays, and the
+                    // right pane goes back to a drawer.
+                    this.keep_sidebar = true;
                 } else {
                     this.sidebar_visible = !this.sidebar_visible;
                 }

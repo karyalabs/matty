@@ -803,7 +803,7 @@ const PEEK_OPEN_DELAY: std::time::Duration = std::time::Duration::from_millis(38
 const PEEK_CLOSE_DELAY: std::time::Duration = std::time::Duration::from_millis(220);
 
 /// The sidebar header's height (spec §2.1).
-const SIDEBAR_HEADER: f32 = 46.;
+const SIDEBAR_HEADER: f32 = 40.;
 /// Height of an unread button outside the scrollable tree.
 const PILL_ROOM: f32 = 30.;
 
@@ -2338,7 +2338,7 @@ impl SidebarView {
             )
             .children(tabs.map(|tabs| {
                 crate::chrome::exclude_from_drag(div())
-                    .pb(theme.space(2.5))
+                    .pb(theme.space(1.5))
                     .child(tabs)
             }))
     }
@@ -2461,6 +2461,46 @@ impl SidebarView {
                 crate::actions::tooltip_text(&t!("sidebar-show-unread-only"), "Unreads filter"),
                 filter,
             ))
+    }
+
+    /// The drawer's top row: room for the window controls, then Close.
+    fn drawer_top(&self, window: &mut Window, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+        let theme = UiTheme::read(cx).clone();
+        let close = Button::new("sidebar.drawer-close")
+            .variant(ButtonVariant::Sidebar)
+            .size(ButtonSize::IconSm)
+            .w(scaled(&theme, 28.))
+            .h(scaled(&theme, 28.))
+            .aria_label(t!("sidebar-close-drawer"))
+            .on_click(|_, window, cx| {
+                window.dispatch_action(Box::new(crate::actions::ToggleSidebar), cx)
+            })
+            .child(
+                lucide(LucideIcon::X)
+                    .size(scaled(&theme, metrics::ICON))
+                    .text_color(theme.colors.sidebar_muted_foreground()),
+            );
+        crate::ui::title_bar::window_drag_area(
+            "sidebar.drawer-top.drag",
+            div()
+                .id("sidebar.drawer-top")
+                .h(scaled(&theme, metrics::HEADER_HEIGHT))
+                .w_full()
+                .flex()
+                .items_center()
+                .justify_end()
+                .pr(theme.space(2.))
+                .border_b(style::hairline())
+                .border_color(theme.colors.sidebar_border)
+                .child(crate::chrome::exclude_from_drag(div()).child(style::tipped(
+                    "sidebar.drawer-close.tip",
+                    t!("sidebar-close-drawer"),
+                    close,
+                ))),
+            window,
+            cx,
+        )
+        .into_any_element()
     }
 
     /// The account button and Settings
@@ -3761,11 +3801,17 @@ impl Render for SidebarView {
                 cx,
             )
         });
+        // As a narrow window's drawer: a top row that clears the macOS
+        // window controls and holds an explicit Close (#2161).
+        let drawer_top =
+            (!self.floating && self.navigation.sidebar_hidden && !gpui_kit::is_mobile())
+                .then(|| self.drawer_top(window, cx));
         let header = div().id("sidebar.header").child(self.header(cx));
         let top = div()
             .flex()
             .flex_col()
             .children(strip)
+            .children(drawer_top)
             .child(header)
             .child(self.jump_row(cx))
             .when(!self.model.loading, |top| top.child(self.fixed_entries(cx)));

@@ -490,8 +490,9 @@ fn toggle(chrome: PaneChrome, cx: &App) -> impl IntoElement {
                 .border_2()
                 .border_color(ring)
                 .absolute()
-                .top(px(-3.))
-                .right(px(-5.))
+                // Past the icon's corner, so the count never covers it (#2161).
+                .top(px(-5.))
+                .right(px(-9.))
                 .into_any_element(),
         )
     } else if chrome.hidden_unread {
@@ -642,9 +643,13 @@ fn frame_inner(
             navigation(chrome, cx)
         })
     });
-    // Keep the destinations at the window edge, outside Expand and Close.
-    let panels = if compact {
+    // Keep the destinations at the window edge, outside Expand and Close,
+    // at every width: a narrow header truncates its title first (#2162).
+    // A phone keeps them in the channel's menu.
+    let panels = if compact && gpui_kit::is_mobile() {
         chrome.destinations.then(|| downloads(cx)).flatten()
+    } else if compact {
+        panels(chrome, false, cx)
     } else {
         let separated = !stacked && matches!(id, "channel.header" | "pane.header");
         panels(chrome, separated, cx)
