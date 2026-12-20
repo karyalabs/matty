@@ -3554,6 +3554,9 @@ enum LightboxItem {
 pub struct ChannelView {
     /// Its part in the window's chrome (`crate::chrome`).
     chrome: crate::chrome::PaneChrome,
+    /// A split view pane without focus: its header and composer recede so
+    /// the focused one stands out (#2160).
+    dimmed: bool,
     /// Redraws now and then while times show as "5 min" (#1805).
     relative_tick: Option<gpui_kit::Task<()>>,
     /// The "Check where others can read" setting the menu was built
@@ -4555,6 +4558,7 @@ impl ChannelView {
         .detach();
         let mut this = Self {
             chrome: Default::default(),
+            dimmed: false,
             relative_tick: None,
             guard_outside: false,
             menu_selection: String::new(),
@@ -10954,6 +10958,14 @@ impl ChannelView {
         }
     }
 
+    /// Dims the header and composer while another split pane has focus.
+    pub fn set_dimmed(&mut self, dimmed: bool, cx: &mut Context<Self>) {
+        if self.dimmed != dimmed {
+            self.dimmed = dimmed;
+            cx.notify();
+        }
+    }
+
     /// The width the window is about to give the view. The frame that
     /// changes it, as when the right pane opens, then lays the channel out
     /// for that width (a compact header, narrower images) instead of the
@@ -13402,6 +13414,20 @@ impl ChannelView {
     }
 }
 
+/// `element` faded while its split pane lacks focus (#2160).
+fn dim(dimmed: bool, element: impl IntoElement) -> gpui_kit::AnyElement {
+    if dimmed {
+        div()
+            .flex_shrink_0()
+            .w_full()
+            .opacity(0.55)
+            .child(element)
+            .into_any_element()
+    } else {
+        element.into_any_element()
+    }
+}
+
 /// What the view says with no channel open: that none is picked once a
 /// server's sidebar is up, else that Matty is not connected yet.
 fn empty_text(connected: bool) -> (SharedString, SharedString) {
@@ -13417,7 +13443,7 @@ fn empty_text(connected: bool) -> (SharedString, SharedString) {
 }
 
 impl ChannelView {
-    fn any_dialog_open(&self, cx: &gpui_kit::App) -> bool {
+    pub(crate) fn any_dialog_open(&self, cx: &gpui_kit::App) -> bool {
         self.delete.is_open()
             || self.source.is_open()
             || self.edit.read(cx).handle().is_open()
@@ -13578,7 +13604,9 @@ impl Render for ChannelView {
             }))
             .child({
                 let header = self.header(&channel, compact, cx);
-                crate::chrome::conversation_frame(self.chrome, header, compact, window, cx)
+                let frame =
+                    crate::chrome::conversation_frame(self.chrome, header, compact, window, cx);
+                dim(self.dimmed, frame)
             })
             .children(Self::banner(&channel, cx))
             .when(
@@ -13621,9 +13649,12 @@ impl Render for ChannelView {
                                     .children(self.written_meanwhile_hint(cx)),
                             ),
                         None => view
-                            .child(centered_row(
-                                centered_width(cx),
-                                self.composer(cx).into_any_element(),
+                            .child(dim(
+                                self.dimmed,
+                                centered_row(
+                                    centered_width(cx),
+                                    self.composer(cx).into_any_element(),
+                                ),
                             ))
                             .child(centered_row(
                                 centered_width(cx),

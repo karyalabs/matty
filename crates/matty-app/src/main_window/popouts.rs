@@ -51,10 +51,26 @@ impl MainWindow {
             },
             other => Target::Listing(other),
         };
-        self.leave_thread();
-        self.right_pane_open = false;
-        cx.notify();
-        crate::popout::open(self.live.as_ref(), target, cx);
+        // The listing leaves the right pane once its window opened, and only
+        // if the pane still shows it (#2166).
+        let main = cx.entity().downgrade();
+        crate::popout::open_then(self.live.as_ref(), target, cx, move |cx| {
+            main.update(cx, |this, cx| {
+                let shows = this.right_pane_open
+                    && this
+                        .right_pane
+                        .read(cx)
+                        .content()
+                        .and_then(RightPaneContent::popped_listing)
+                        == Some(listing);
+                if shows {
+                    this.leave_thread();
+                    this.right_pane_open = false;
+                    cx.notify();
+                }
+            })
+            .ok();
+        });
     }
 
     /// The thread pane's "Open in new window": the thread moves out of the
@@ -69,29 +85,67 @@ impl MainWindow {
             Some(RightPaneContent::Thread(thread)) => Some(thread.channel_id.clone()),
             _ => None,
         };
-        if *pane == self.right_pane {
-            self.leave_thread();
-            self.right_pane_open = false;
-            cx.notify();
-        }
-        self.pop_out_thread(root.clone(), channel, cx);
+        let Some(channel) = channel.or_else(|| self.shown_channel(cx)) else {
+            return;
+        };
+        let from_pane = *pane == self.right_pane;
+        let main = cx.entity().downgrade();
+        let moved = root.clone();
+        let target = Target::Thread {
+            root: root.clone(),
+            channel,
+        };
+        // The thread leaves the right pane once its window opened, and only
+        // if the pane still shows it (#2166).
+        crate::popout::open_then(self.live.as_ref(), target, cx, move |cx| {
+            if !from_pane {
+                return;
+            }
+            main.update(cx, |this, cx| {
+                let shows = this.right_pane_open
+                    && matches!(
+                        this.right_pane.read(cx).content(),
+                        Some(RightPaneContent::Thread(thread)) if thread.root.id == moved
+                    );
+                if shows {
+                    this.leave_thread();
+                    this.right_pane_open = false;
+                    cx.notify();
+                }
+            })
+            .ok();
+        });
     }
 
-    /// Cmd/Ctrl+Shift+O: the thread when focus is in the thread pane, else
-    /// the open channel.
+    /// Cmd/Ctrl+Shift+O: what has focus. The thread, search results or
+    /// listing when focus is in the right pane, the second channel when its
+    /// split pane has focus, else the open channel (#2160).
     pub(super) fn open_in_new_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let pane = self.right_pane.clone();
         if self.right_pane_open && pane.focus_handle(cx).contains_focused(window, cx) {
-            let root = match pane.read(cx).content() {
+            let content = pane.read(cx).content();
+            let root = match content {
                 Some(RightPaneContent::Thread(thread)) => Some(thread.root.id.clone()),
                 _ => None,
             };
+            let listing = content.and_then(RightPaneContent::popped_listing);
             if let Some(root) = root {
                 return self.pop_out_pane_thread(&pane, &root, cx);
+            }
+            if let Some(listing) = listing {
+                return self.pop_out_listing(listing, cx);
             }
         }
         if self.threads_open || self.drafts_open {
             return;
+        }
+        if self.second_focused() {
+            let second = self
+                .shown_split()
+                .map(|pane| pane.read(cx).channel_id().clone());
+            if let Some(id) = second {
+                return self.pop_out_channel(id, cx);
+            }
         }
         if let Some(id) = self.shown_channel(cx) {
             self.pop_out_channel(id, cx);

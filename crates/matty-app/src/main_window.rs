@@ -218,7 +218,7 @@ struct Seen {
     focused: bool,
     /// The channel is on screen, not Threads or Drafts.
     channel_shown: bool,
-    /// A drawer covers the channel.
+    /// A drawer or a blocking dialog covers the channel.
     covered: bool,
     /// The list is at its newest post.
     at_newest: bool,
@@ -347,6 +347,8 @@ pub struct MainWindow {
     dialogs: Option<Entity<crate::dialog_layer::DialogLayer<Self>>>,
     /// Settings, while open (#732).
     settings_host: settings_view::SettingsHost,
+    /// Something covered the transcripts last frame (#2164).
+    was_covered: bool,
     /// This window, for what Settings' pages do in it.
     window_handle: gpui_kit::AnyWindowHandle,
     /// The cache limit last sent to sync.
@@ -2434,6 +2436,7 @@ impl MainWindow {
             focus_saved: None,
             dialogs: None,
             settings_host: Default::default(),
+            was_covered: false,
             window_handle: window.window_handle(),
             cache_limit_sent: None,
             keywords,
@@ -8189,15 +8192,16 @@ impl MainWindow {
 
     /// Cmd+F: back to the search field, keeping a search that is open.
     fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let current = match self.right_pane.read(cx).content() {
-            Some(RightPaneContent::Search(model)) if self.right_pane_open => Some(model.clone()),
-            _ => None,
-        };
-        match current {
-            Some(model) => self
-                .right_pane
-                .update(cx, |pane, cx| pane.set_search(model, window, cx)),
-            None => self.search("".into(), window, cx),
+        let open = self.right_pane_open
+            && matches!(
+                self.right_pane.read(cx).content(),
+                Some(RightPaneContent::Search(_))
+            );
+        if open {
+            self.right_pane
+                .update(cx, |pane, cx| pane.focus_search_field(window, cx));
+        } else {
+            self.search("".into(), window, cx);
         }
     }
 
@@ -10051,11 +10055,24 @@ impl MainWindow {
             // In split view, only while the main pane has focus (#222).
             focused: window.is_window_active() && self.split.main_focused(),
             channel_shown: !self.threads_open && !self.drafts_open && !self.right_pane_expanded(),
-            covered: self.right_drawer_shown || self.sidebar_drawer_shown,
+            covered: self.transcript_covered(cx),
             at_newest: self.channel.read(cx).at_newest(cx),
             unread: self.sidebar.read(cx).is_unread(id),
             kept_unread: self.kept_unread.as_ref() == Some(id),
         }
+    }
+
+    /// A drawer or a dialog that blocks the window sits over the
+    /// transcripts, so a post arriving now isn't read yet (#2164).
+    fn transcript_covered(&self, cx: &gpui_kit::App) -> bool {
+        self.right_drawer_shown
+            || self.sidebar_drawer_shown
+            || self.settings_host.dialog.is_open()
+            || self.interactive_dialog.read(cx).is_open()
+            || self.recent_dialog.is_some()
+            || self.any_dialog_open(cx)
+            || self.channel.read(cx).any_dialog_open(cx)
+            || self.right_pane.read(cx).any_dialog_open(cx)
     }
 
     fn view_if_seen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -12412,6 +12429,11 @@ impl Render for MainWindow {
             .is_some_and(|id| self.seen(&id, window, cx).shows_channel());
         if self.channel.read(cx).in_view() != in_view {
             self.channel.update(cx, |view, _| view.set_in_view(in_view));
+        }
+        // A drawer or dialog closed over unread posts: they are seen now.
+        let covered = self.transcript_covered(cx);
+        if std::mem::replace(&mut self.was_covered, covered) && !covered {
+            self.view_later(window, cx);
         }
         self.file_preview
             .update(cx, |preview, cx| preview.open_pending(window, cx));

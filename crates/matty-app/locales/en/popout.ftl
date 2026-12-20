@@ -106,3 +106,6 @@ paused-summary-other = { $count ->
 paused-summary-two = { $first } and { $second }
 paused-summary-three = { $first }, { $second } and { $third }
 paused-summary-in = { $what } in { $count } channels
+# A pop-out's title when more than one server is signed in to: the
+# channel or listing, then the server's name.
+popout-on-server = { $title } · { $server }

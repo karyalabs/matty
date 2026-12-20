@@ -440,7 +440,7 @@ impl MainWindow {
         let seen = Seen {
             focused: window.is_window_active() && self.split.focused == Pane::Second,
             channel_shown: !self.threads_open && !self.drafts_open,
-            covered: self.right_drawer_shown || self.sidebar_drawer_shown,
+            covered: self.transcript_covered(cx) || pane.any_dialog_open(cx),
             at_newest: pane.at_newest(cx),
             unread: self.sidebar.read(cx).is_unread(&id),
             kept_unread: pane.kept_unread(),
@@ -1010,10 +1010,19 @@ impl MainWindow {
             .update(cx, |channel, cx| channel.set_chrome(main, cx));
         self.right_pane
             .update(cx, |right, cx| right.set_chrome(pane, cx));
+        // Side by side, the pane without focus recedes (#2160).
+        let both = layout.split && split.is_some() && !full && !self.right_pane_expanded();
+        let focused = self.split.focused;
+        self.channel.update(cx, |channel, cx| {
+            channel.set_dimmed(both && focused == Pane::Second, cx)
+        });
         if let Some(split) = split
             && let Some(channel) = split.read(cx).channel_view().cloned()
         {
-            channel.update(cx, |channel, cx| channel.set_chrome(second, cx));
+            channel.update(cx, |channel, cx| {
+                channel.set_chrome(second, cx);
+                channel.set_dimmed(both && focused == Pane::Main, cx);
+            });
         }
     }
 }

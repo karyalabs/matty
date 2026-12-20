@@ -702,6 +702,20 @@ pub enum RightPaneContent {
     EditHistory(Vec<ListedPost>),
 }
 
+impl RightPaneContent {
+    /// The listing this is, when it can move to a window of its own.
+    pub fn popped_listing(&self) -> Option<PoppedListing> {
+        match self {
+            Self::Saved(_) => Some(PoppedListing::Saved),
+            Self::Mentions(_) => Some(PoppedListing::Mentions),
+            Self::Pinned { .. } => Some(PoppedListing::Pinned),
+            Self::ChannelFiles { .. } => Some(PoppedListing::Files),
+            Self::Search(model) if !model.query.is_empty() => Some(PoppedListing::Search),
+            _ => None,
+        }
+    }
+}
+
 /// A listing that can move to a window of its own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PoppedListing {
@@ -4224,6 +4238,16 @@ impl RightPaneView {
         }
     }
 
+    /// Cmd+F on an open search: back to its field with the query selected,
+    /// keeping the results and anything typed but not yet searched (#2165).
+    pub fn focus_search_field(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.search.update(cx, |input, cx| {
+            input.select_all(window, cx);
+            input.focus(window, cx);
+        });
+        cx.notify();
+    }
+
     /// Shows a search: the field takes the query and focus, the listing the
     /// results. Sync calls this again when results arrive.
     pub fn set_search(&mut self, model: SearchModel, window: &mut Window, cx: &mut Context<Self>) {
@@ -6194,14 +6218,8 @@ impl RightPaneView {
         };
         let listing = match &self.content {
             _ if self.popped_out || gpui_kit::is_mobile() => None,
-            Some(RightPaneContent::Saved(_)) => Some(PoppedListing::Saved),
-            Some(RightPaneContent::Mentions(_)) => Some(PoppedListing::Mentions),
-            Some(RightPaneContent::Pinned { .. }) => Some(PoppedListing::Pinned),
-            Some(RightPaneContent::ChannelFiles { .. }) => Some(PoppedListing::Files),
-            Some(RightPaneContent::Search(model)) if !model.query.is_empty() => {
-                Some(PoppedListing::Search)
-            }
-            _ => None,
+            Some(content) => content.popped_listing(),
+            None => None,
         };
         let has_back = self.back.is_some()
             && matches!(&self.content, Some(RightPaneContent::Thread(_)) | None);
@@ -11732,7 +11750,7 @@ impl Render for ThreadTranscript {
 }
 
 impl RightPaneView {
-    fn any_dialog_open(&self, cx: &gpui_kit::App) -> bool {
+    pub(crate) fn any_dialog_open(&self, cx: &gpui_kit::App) -> bool {
         self.leave.is_open()
             || self.link_check.is_open()
             || self.source.is_open()

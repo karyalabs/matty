@@ -28,7 +28,7 @@ use std::collections::HashSet;
 
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, EventEmitter, FocusHandle,
-    Global, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
+    Global, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, SharedString,
     Styled as _, Task, Window, WindowBounds, WindowHandle, WindowOptions, div, point, px, size,
 };
 
@@ -325,17 +325,31 @@ fn activate(server: &str, target: &Target, cx: &mut App) -> bool {
 /// already shows it. `live` is the main window's sync; without one only
 /// the preview's fixtures can pop out.
 pub fn open(live: Option<&Live>, target: Target, cx: &mut App) {
+    open_then(live, target, cx, |_| {});
+}
+
+/// [`open`], then `shown` once a window shows `target`: what moves out of
+/// the main window leaves it only when its window opened (#2166).
+pub fn open_then(
+    live: Option<&Live>,
+    target: Target,
+    cx: &mut App,
+    shown: impl FnOnce(&mut App) + 'static,
+) {
     if live.is_none() && !crate::preview::enabled() {
         return;
     }
     let server = live
         .map(|live| live.server().to_owned())
         .unwrap_or_default();
-    if activate(&server, &target, cx) || is_opening(&server, &target, cx) {
+    if activate(&server, &target, cx) {
+        return shown(cx);
+    }
+    if is_opening(&server, &target, cx) {
         return;
     }
     let fork = live.map(Live::fork);
-    cx.defer(move |cx| open_window(fork, server, target, None, cx));
+    cx.defer(move |cx| open_window(fork, server, target, None, Box::new(shown), cx));
 }
 
 /// Opens again the pop-outs saved for `live`'s server, once a run, when
@@ -360,7 +374,16 @@ pub fn restore(live: &Live, cx: &mut App) {
         }
         let fork = live.fork();
         let server = server.clone();
-        cx.defer(move |cx| open_window(Some(fork), server, target, Some(place.bounds), cx));
+        cx.defer(move |cx| {
+            open_window(
+                Some(fork),
+                server,
+                target,
+                Some(place.bounds),
+                Box::new(|_| {}),
+                cx,
+            )
+        });
     }
 }
 
@@ -440,6 +463,23 @@ fn close_with_main_window(cx: &mut App) {
     }
 }
 
+/// `bounds` moved and shrunk onto a display when its title bar is on
+/// none of `displays`, as when the display it was saved on is gone
+/// (#2166). The first display is the primary one.
+fn on_a_display(bounds: Bounds<Pixels>, displays: &[Bounds<Pixels>]) -> Bounds<Pixels> {
+    // The middle of the title bar, which the user drags the window by.
+    let grip = point(bounds.center().x, bounds.origin.y + px(16.));
+    if displays.is_empty() || displays.iter().any(|display| display.contains(&grip)) {
+        return bounds;
+    }
+    let display = displays[0];
+    let size = size(
+        bounds.size.width.min(display.size.width),
+        bounds.size.height.min(display.size.height),
+    );
+    Bounds::centered_at(display.center(), size)
+}
+
 fn window_options(saved: Option<WindowGeometry>, cx: &App) -> WindowOptions {
     let bounds = match saved {
         Some(geometry) => {
@@ -450,6 +490,15 @@ fn window_options(saved: Option<WindowGeometry>, cx: &App) -> WindowOptions {
                     px(geometry.height.max(MIN_SIZE.1)),
                 ),
             );
+            let mut displays: Vec<_> = cx
+                .displays()
+                .iter()
+                .map(|display| display.bounds())
+                .collect();
+            if let Some(primary) = cx.primary_display() {
+                displays.insert(0, primary.bounds());
+            }
+            let bounds = on_a_display(bounds, &displays);
             if geometry.maximized {
                 WindowBounds::Maximized(bounds)
             } else {
@@ -475,6 +524,7 @@ fn open_window(
     server: String,
     target: Target,
     saved: Option<WindowGeometry>,
+    done: Box<dyn FnOnce(&mut App)>,
     cx: &mut App,
 ) {
     let options = window_options(saved, cx);
@@ -497,6 +547,7 @@ fn open_window(
                 .filter(|window| window.read(cx).is_ok())
                 .collect();
             pop_outs(cx).windows = open;
+            done(cx);
         }),
         Err(error) => {
             cx.update(|cx| pop_outs(cx).opening.retain(|opening| *opening != request));
@@ -858,8 +909,27 @@ impl PopOutView {
         self.set_title(window, cx);
     }
 
-    /// The window's title: the channel's name, or the thread's channel.
+    /// The window's title, followed by its server's name when more than
+    /// one server is signed in to, so two servers' `#general` differ
+    /// (#2166).
     fn title(&self, cx: &App) -> SharedString {
+        let title = self.place_title(cx);
+        let Some(store) = SettingsStore::try_global(cx) else {
+            return title;
+        };
+        let servers = &store.read(cx).get().servers;
+        match servers.iter().find(|saved| saved.server == self.server) {
+            Some(saved) if servers.len() > 1 => t!(
+                "popout-on-server",
+                title = title.to_string(),
+                server = saved.label().to_owned()
+            ),
+            _ => title,
+        }
+    }
+
+    /// The channel's name, or the thread's channel.
+    fn place_title(&self, cx: &App) -> SharedString {
         let channel = self.target.channel();
         let name = self
             .live
@@ -2410,6 +2480,15 @@ impl PopOutView {
     }
 
     /// The channel view.
+    /// A dialog of this pane blocks its transcript (#2164).
+    pub fn any_dialog_open(&self, cx: &gpui_kit::App) -> bool {
+        self.interactive_dialog.read(cx).is_open()
+            || match &self.content {
+                Content::Channel(view) => view.read(cx).any_dialog_open(cx),
+                Content::Thread(pane) => pane.read(cx).any_dialog_open(cx),
+            }
+    }
+
     pub fn channel_view(&self) -> Option<&Entity<ChannelView>> {
         match &self.content {
             Content::Channel(view) => Some(view),
@@ -2518,6 +2597,23 @@ pub(crate) fn reminder_notice(at: crate::channel::RemindAt, cx: &App) -> SharedS
 mod tests {
     use super::*;
     use gpui_kit::TestAppContext;
+
+    #[test]
+    fn a_saved_place_off_every_display_comes_back_onto_the_primary_one() {
+        let primary = Bounds::new(point(px(0.), px(0.)), size(px(1440.), px(900.)));
+        let side = Bounds::new(point(px(1440.), px(0.)), size(px(1920.), px(1080.)));
+        let on_side = Bounds::new(point(px(2000.), px(100.)), size(px(720.), px(760.)));
+        assert_eq!(on_a_display(on_side, &[primary, side]), on_side);
+        // The side display is gone: the window opens centred on the primary,
+        // no larger than it.
+        let gone = Bounds::new(point(px(2000.), px(100.)), size(px(1600.), px(1000.)));
+        let moved = on_a_display(gone, &[primary]);
+        assert_eq!(moved.size, size(px(1440.), px(900.)));
+        assert_eq!(moved.center(), primary.center());
+        // A title bar above the display's top edge can't be dragged either.
+        let above = Bounds::new(point(px(100.), px(-400.)), size(px(720.), px(760.)));
+        assert!(primary.contains(&on_a_display(above, &[primary]).origin));
+    }
 
     #[test]
     fn a_saved_place_names_its_target() {
