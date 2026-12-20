@@ -117,6 +117,30 @@ impl PendingPage {
         }
     }
 
+    /// The page a link pasted as the server address points to, past
+    /// `server`, the installation's address the sign-in card made of it
+    /// (#2172): `None` for an address with no page in it.
+    pub fn pasted(typed: &str, server: &str) -> Option<Self> {
+        let typed = typed.trim();
+        let typed = if typed.contains("://") {
+            typed.to_owned()
+        } else {
+            format!("https://{typed}")
+        };
+        let url = url::Url::parse(&typed).ok()?;
+        let base = url::Url::parse(server).ok()?;
+        let page = url.path().trim_end_matches('/');
+        let root = base.path().trim_end_matches('/');
+        if url.host_str() != base.host_str() || page.len() <= root.len() {
+            return None;
+        }
+        let host = match url.port() {
+            Some(port) => format!("{}:{port}", url.host_str()?),
+            None => url.host_str()?.to_owned(),
+        };
+        Some(Self::new(&host, page))
+    }
+
     /// The page's address on `server`, the one just signed in to; `None`
     /// when the person added another server than the link's, so the link
     /// is dropped rather than opened somewhere it does not belong.
@@ -276,6 +300,31 @@ mod tests {
 
     /// A link that offered to add its server opens there after sign-in,
     /// under the server's subpath; signed in elsewhere, it does not.
+    /// #2172: a channel or message link pasted as the server address is
+    /// kept for after sign-in; a bare address keeps nothing.
+    #[test]
+    fn a_pasted_page_link_is_kept() {
+        let server = "https://chat.example.com";
+        let page = PendingPage::pasted("chat.example.com/eng/channels/town-square", server)
+            .expect("a page");
+        assert_eq!(
+            page.url_on(server).as_deref(),
+            Some("https://chat.example.com/eng/channels/town-square")
+        );
+        assert_eq!(
+            PendingPage::pasted("https://chat.example.com/", server),
+            None
+        );
+        assert_eq!(PendingPage::pasted("chat.example.com", server), None);
+        let sub = "http://intranet.example.net:8065/mm";
+        let page = PendingPage::pasted("http://intranet.example.net:8065/mm/eng/pl/abc", sub)
+            .expect("a page under the subpath");
+        assert!(
+            page.url_on(sub)
+                .is_some_and(|url| url.ends_with("/mm/eng/pl/abc"))
+        );
+    }
+
     #[test]
     fn a_pending_page_opens_on_the_server_it_names() {
         let page = match DeepLink::parse("mattermost://new.example.com:8065/eng/pl/abc") {

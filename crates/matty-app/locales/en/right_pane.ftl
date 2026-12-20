@@ -360,6 +360,11 @@ pane-mentions-later-label = Answer { $author }'s mention later
 pane-mentions-wake = Bring back
 pane-mentions-wake-label = Bring { $author }'s mention back now
 pane-mentions-handle-all = Mark all handled
+# The mentions the filters show, marked handled.
+pane-mentions-handle-shown = { $count ->
+    [one] Handle 1 shown
+   *[other] Handle { $count } shown
+}
 pane-mentions-handled-all = { $count ->
     [one] 1 mention marked handled
    *[other] { $count } mentions marked handled

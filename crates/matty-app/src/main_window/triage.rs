@@ -7,22 +7,27 @@
 use gpui_kit::{Context, SharedString, Window};
 
 use super::MainWindow;
+use crate::channel::{NextUnread, UnreadPlace};
 use crate::right_pane::RightPaneContent;
 use crate::sidebar::Step;
 
 impl MainWindow {
-    /// The next unread channel in `step`'s direction: in this team, then in
-    /// the nearest team on the rail with unreads, then on the nearest
-    /// server with unreads, then wrapping round this team's own.
+    /// The next unread channel in `step`'s direction, where
+    /// [`Self::unread_destination`] says: in this team, then in the
+    /// nearest team on the rail with unreads, then on the nearest server
+    /// with unreads, then wrapping round this team's own.
     pub(super) fn step_unread(&mut self, step: Step, window: &mut Window, cx: &mut Context<Self>) {
-        let ahead = self.sidebar.read(cx).shown().unread_ahead(step);
-        if let Some(id) = ahead {
+        let mut destination = self.unread_destination(step, cx);
+        if let Some(Destination::Channel(id)) = destination {
             return self.triage_to(id, window, cx);
         }
-        if self.triage_other_team(step, window, cx) {
-            return;
+        if let Some(Destination::Team(..)) = destination {
+            if self.triage_other_team(step, window, cx) {
+                return;
+            }
+            destination = self.unread_server(step, cx).map(Destination::Server);
         }
-        if let Some(index) = self.unread_server(step, cx) {
+        if let Some(Destination::Server(index)) = destination {
             self.switch_server(index, window, cx);
             // A server whose session is gone asks to sign in instead.
             if self.settings.read(cx).get().current_server() == Some(index) {
@@ -33,6 +38,69 @@ impl MainWindow {
         let wrapped = self.sidebar.read(cx).shown().neighbor(step, true);
         if let Some(id) = wrapped {
             self.triage_to(id, window, cx);
+        }
+    }
+
+    /// Where the next (or previous) unread step goes, in the one order the
+    /// shortcut and the end of the channel's Next unread button share
+    /// (#2168): the nearest unread channel ahead in this team, the nearest
+    /// other team with unreads, the nearest other server with unreads,
+    /// then this team's own unreads from the other end.
+    pub(super) fn unread_destination(&self, step: Step, cx: &gpui_kit::App) -> Option<Destination> {
+        let sidebar = self.sidebar.read(cx);
+        if let Some(id) = sidebar.shown().unread_ahead(step) {
+            return Some(Destination::Channel(id));
+        }
+        if let Some(team) = self.unread_team(step, cx) {
+            return Some(Destination::Team(team));
+        }
+        if let Some(index) = self.unread_server(step, cx) {
+            return Some(Destination::Server(index));
+        }
+        sidebar
+            .shown()
+            .neighbor(step, true)
+            .map(Destination::Channel)
+    }
+
+    /// Passes [`Self::next_unread_offer`] to the open channel.
+    pub(super) fn offer_next_unread(&mut self, cx: &mut Context<Self>) {
+        let next = self.next_unread_offer(cx);
+        self.channel
+            .update(cx, |view, cx| view.set_next_unread(next, cx));
+    }
+
+    /// What the end of the open channel offers as the next unread (#1857,
+    /// #2168): where Alt+Shift+Down goes, named. Never the open channel.
+    pub(super) fn next_unread_offer(&self, cx: &gpui_kit::App) -> Option<NextUnread> {
+        let shown = self.sidebar.read(cx).shown();
+        match self.unread_destination(Step::Next, cx)? {
+            Destination::Channel(id) => {
+                let row = shown.row(&id)?;
+                (shown.selected.as_ref() != Some(&id)).then(|| NextUnread {
+                    name: row.name.clone(),
+                    mentions: row.mentions,
+                    place: UnreadPlace::Channel,
+                })
+            }
+            Destination::Team(id) => {
+                let rail = self.teams_model.read(cx);
+                let team = rail.teams().iter().find(|team| team.id == id)?;
+                Some(NextUnread {
+                    name: team.name.clone(),
+                    mentions: team.mentions,
+                    place: UnreadPlace::Team,
+                })
+            }
+            Destination::Server(index) => {
+                let rail = self.teams_model.read(cx);
+                let server = rail.servers().get(index)?;
+                Some(NextUnread {
+                    name: server.name.clone(),
+                    mentions: server.mentions,
+                    place: UnreadPlace::Server,
+                })
+            }
         }
     }
 
@@ -132,6 +200,15 @@ impl MainWindow {
             step,
         )
     }
+}
+
+/// Where an unread step goes: a channel in the team on screen, another
+/// team, or another server.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) enum Destination {
+    Channel(SharedString),
+    Team(SharedString),
+    Server(usize),
 }
 
 /// From `teams` (or servers) in rail order with their unread flags, the

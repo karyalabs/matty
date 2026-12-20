@@ -29,10 +29,20 @@ switcher-keyword-team = team
 switcher-keyword-unread = unread
 # A direct message whose person was deactivated, as the row's description.
 switcher-deactivated = Deactivated
+# The key hints under the switcher's list (#2170).
+switcher-hint-open = Open
+switcher-hint-split = Split
+switcher-hint-window = Window
+# Typed as is: a name, a colon, then a message.
+switcher-hint-send-keys = name: message
+switcher-hint-send = Quick send
 
 ## Command palette (Cmd/Ctrl+Shift+P)
 palette-placeholder = Run a command…
 palette-recent = Recent
+palette-search-detail = New search of all messages
+palette-focus-search-detail = Back to the open search
+palette-find-detail = Find text in this channel
 # A submenu's command in the palette, such as "Mute channel: For 1 hour".
 palette-submenu = { $menu }: { $item }
 # The heading over the open channel's commands.

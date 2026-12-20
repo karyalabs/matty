@@ -111,6 +111,11 @@ chan-next-unread-mentions = Next unread: { $channel } · { $count ->
     [one] 1 mention
    *[other] { $count } mentions
 }
+chan-next-unread-elsewhere = Next unread in { $place }
+chan-next-unread-elsewhere-mentions = Next unread in { $place } · { $count ->
+    [one] 1 mention
+   *[other] { $count } mentions
+}
 chan-copy-code = { $count ->
     [one] Copy code
    *[other] Copy code ({ $count } blocks)

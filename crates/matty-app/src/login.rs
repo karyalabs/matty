@@ -18,7 +18,8 @@ use crate::ui::{
     alert::{Alert, AlertVariant},
     button::{Button, ButtonSize, ButtonVariant, style_button},
     field::{Field, field_title},
-    input::{InputEvent, InputState},
+    input::{Input, InputEvent, InputState},
+    input_group::{InputGroup, InputGroupAddon, InputGroupAddonAlignment, InputGroupButton},
     otp_field::{OtpEvent, OtpField, OtpState},
     spinner::Spinner,
     theme::UiTheme,
@@ -362,6 +363,13 @@ pub struct LoginView {
     password: Entity<InputState>,
     token: Entity<InputState>,
     code: Entity<OtpState>,
+    /// The password shows as typed (#2172).
+    show_password: bool,
+    /// The last sign-in failed on what was typed: its error sits under the
+    /// password, which is marked invalid until edited (#2172).
+    wrong_password: bool,
+    /// The request in flight is a password sign-in.
+    password_sent: bool,
     show_token: bool,
     /// Another app that opens `mattermost://` links, named while the
     /// browser step waits, so the hand-off may never reach Matty (#489).
@@ -421,6 +429,19 @@ impl LoginView {
                 },
             ));
         }
+        // Typing a new password takes back its complaint (#2172).
+        subscriptions.push(cx.subscribe_in(
+            &password,
+            window,
+            |this, _, event: &InputEvent, _, cx| {
+                if let InputEvent::Change = event
+                    && std::mem::take(&mut this.wrong_password)
+                {
+                    this.model.error = None;
+                    cx.notify();
+                }
+            },
+        ));
         // Typing clears a complaint about the address; leaving the field
         // says what is wrong with it before anything is sent.
         subscriptions.push(cx.subscribe_in(
@@ -435,6 +456,9 @@ impl LoginView {
         let recent = SettingsStore::try_global(cx)
             .map(|store| store.read(cx).get().recent_servers.clone())
             .unwrap_or_default();
+        // A card that opens on a refused sign-in marks the password.
+        let wrong_password = model.error.is_some()
+            && matches!(&model.step, LoginStep::Methods { methods, .. } if methods.password || methods.ldap);
         let view = Self {
             model,
             server,
@@ -443,6 +467,9 @@ impl LoginView {
             token,
             code,
             show_token: false,
+            show_password: false,
+            wrong_password,
+            password_sent: false,
             scheme_owner: None,
             offer_token: false,
             picked_ldap: false,
@@ -483,7 +510,32 @@ impl LoginView {
             }
         }
         let step_changed = model.step != self.model.step;
+        // A password sign-in came back with an error, on the same form:
+        // the password is what to fix, so it is marked and selected for
+        // typing again (#2172).
+        let refused = self.password_sent
+            && !model.busy
+            && !step_changed
+            && model.error.is_some()
+            && matches!(&model.step, LoginStep::Methods { methods, .. } if methods.password || methods.ldap);
+        if !model.busy {
+            self.password_sent = false;
+        }
+        if refused {
+            self.wrong_password = true;
+        } else if model.busy || model.error.is_none() || step_changed {
+            self.wrong_password = false;
+        }
         self.model = model;
+        if refused {
+            let password = self.password.clone();
+            window.on_next_frame(move |window, cx| {
+                password.update(cx, |field, cx| {
+                    window.focus(&field.focus_handle(cx), cx);
+                    field.select_all(window, cx);
+                });
+            });
+        }
         if step_changed && self.model.step == LoginStep::Server {
             // Keep credentials for MFA retries, never across server changes.
             // set_value also clears each field's undo history.
@@ -499,6 +551,8 @@ impl LoginView {
         }
         if step_changed {
             self.show_token = false;
+            self.show_password = false;
+            self.wrong_password = false;
             self.scheme_owner = None;
             self.offer_token = false;
             self.focus_step(window, cx);
@@ -618,6 +672,7 @@ impl LoginView {
         if self.model.busy {
             return;
         }
+        self.password_sent = false;
         match submit {
             Submit::Server => {
                 let typed = self.server.read(cx).value().to_string();
@@ -636,6 +691,7 @@ impl LoginView {
                     self.model.error = Some(t!("login-password-missing"));
                 } else {
                     self.model.error = None;
+                    self.password_sent = true;
                     cx.emit(LoginEvent::SignIn(sign_in));
                 }
             }
@@ -687,6 +743,38 @@ impl LoginView {
             .child(label)
     }
 
+    /// The password, with Show and Hide at its end (#2172).
+    fn password_input(&self, cx: &mut Context<Self>) -> InputGroup {
+        let theme = UiTheme::read(cx).clone();
+        let shown = self.show_password;
+        let (icon, label) = if shown {
+            (LucideIcon::EyeOff, t!("login-password-hide"))
+        } else {
+            (LucideIcon::Eye, t!("login-password-show"))
+        };
+        InputGroup::new("login.password.group", Input::new(&self.password))
+            .invalid(self.wrong_password)
+            .addon(
+                InputGroupAddon::new("login.password.addon")
+                    .align(InputGroupAddonAlignment::InlineEnd)
+                    .button(
+                        InputGroupButton::new("login.password.reveal")
+                            .aria_label(label)
+                            .child(
+                                lucide(icon)
+                                    .size(scaled(&theme, 14.))
+                                    .text_color(theme.colors.muted_foreground),
+                            )
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.show_password = !shown;
+                                this.password
+                                    .update(cx, |field, cx| field.set_masked(shown, window, cx));
+                                cx.notify();
+                            })),
+                    ),
+            )
+    }
+
     fn error_line(&self, cx: &App) -> Option<impl IntoElement + use<>> {
         let theme = UiTheme::read(cx).clone();
         self.model.error.clone().map(|error| {
@@ -714,11 +802,7 @@ impl LoginView {
             .flex()
             .flex_col()
             .gap(theme.space(4.))
-            .child(
-                Field::new("login.server", &self.server)
-                    .label(t!("login-address"))
-                    .required(true),
-            )
+            .child(Field::new("login.server", &self.server).label(t!("login-address")))
             // Keep Continue and Cancel in place for a one-line URL error.
             // Longer errors still wrap and grow with the card.
             .child(
@@ -857,10 +941,15 @@ impl LoginView {
                         .flex_col()
                         .gap(theme.space(3.))
                         .child(Field::new("login.login-id", &self.login_id).label(login_label))
-                        .child(
-                            Field::new("login.password", &self.password)
-                                .label(t!("login-password")),
-                        )
+                        .child({
+                            let field =
+                                Field::from_control("login.password", self.password_input(cx))
+                                    .label(t!("login-password"));
+                            match self.model.error.clone().filter(|_| self.wrong_password) {
+                                Some(error) => field.error(error),
+                                None => field,
+                            }
+                        })
                         .children(
                             methods
                                 .forgot_password
@@ -877,7 +966,7 @@ impl LoginView {
                                 }),
                         ),
                 )
-                .children(self.error_line(cx))
+                .children(self.error_line(cx).filter(|_| !self.wrong_password))
                 .child(self.primary("login.sign-in", t!("login-sign-in"), Submit::Password, cx));
         } else {
             card = card.children(self.error_line(cx));

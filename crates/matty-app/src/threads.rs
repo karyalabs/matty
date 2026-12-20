@@ -1266,7 +1266,7 @@ impl ThreadsView {
                 cx,
             )
             .content(gpuicn::empty::EmptyContent::new().child(Self::search_button(cx)))
-        } else if unread == 0 || self.unread_only {
+        } else if unread == 0 {
             style::empty_state(
                 LucideIcon::MessageSquareText,
                 t!("threads-pick"),
@@ -1274,6 +1274,34 @@ impl ThreadsView {
                 cx,
             )
         } else {
+            // The next step, one click on (#2171): the first unread thread
+            // in the list's order, and, from All, only the unread ones.
+            let first = indices
+                .iter()
+                .map(|&ix| &self.model.threads[ix])
+                .find(|row| row.summary.unread())
+                .map(|row| row.id().clone());
+            let open = first.map(|root| {
+                Button::new("threads.open-first-unread")
+                    .variant(ButtonVariant::Default)
+                    .size(ButtonSize::Sm)
+                    .label(t!("threads-open-first-unread"))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.left_unread = false;
+                        this.select(Some(root.clone()), cx);
+                    }))
+            });
+            let show = (!self.unread_only).then(|| {
+                Button::new("threads.show-unread")
+                    .variant(ButtonVariant::Outline)
+                    .size(ButtonSize::Sm)
+                    .label(t!("threads-show-unread"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.unread_only = true;
+                        cx.notify();
+                    }))
+            });
+            let theme = UiTheme::read(cx).clone();
             style::empty_state(
                 LucideIcon::MessageSquareText,
                 t!("threads-catch-up"),
@@ -1282,14 +1310,26 @@ impl ThreadsView {
             )
             .content(
                 gpuicn::empty::EmptyContent::new().child(
-                    Button::new("threads.show-unread")
-                        .variant(ButtonVariant::Outline)
-                        .size(ButtonSize::Sm)
-                        .label(t!("threads-show-unread"))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.unread_only = true;
-                            cx.notify();
-                        })),
+                    div()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .gap(theme.space(3.))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .justify_center()
+                                .gap(theme.space(2.))
+                                .children(open)
+                                .children(show),
+                        )
+                        .child(
+                            div()
+                                .type_style(style::META, &theme)
+                                .text_color(theme.colors.muted_foreground)
+                                .child(t!("threads-pick-hint")),
+                        ),
                 ),
             )
         };
@@ -1680,6 +1720,25 @@ impl ThreadsView {
                             .text_color(theme.colors.muted_foreground)
                             .child(root_preview(root, preview, &theme)),
                     )
+                    // What is new, when the thread's replies are here
+                    // (#2171): the latest one, on a line.
+                    .children(latest_reply(row).map(|(author, text)| {
+                        div()
+                            .debug_selector(|| "threads.row.latest".into())
+                            .flex()
+                            .gap(theme.space(1.))
+                            .min_w_0()
+                            .type_style(style::META, &theme)
+                            .text_color(theme.colors.muted_foreground)
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .font_weight(gpui_kit::FontWeight::MEDIUM)
+                                    .text_color(theme.colors.foreground)
+                                    .child(t!("threads-latest-by", name = author.to_string())),
+                            )
+                            .child(div().flex_1().min_w_0().truncate().child(text))
+                    }))
                     .child(
                         div()
                             .flex()
@@ -1987,6 +2046,17 @@ fn matches_filter(haystack: &str, query: &str) -> bool {
 }
 
 /// The first line of a Markdown body as plain text, for a list row.
+/// An unread thread's newest reply, when its replies are cached: who
+/// wrote it and its first plain line (#2171).
+fn latest_reply(row: &ThreadRow) -> Option<(SharedString, String)> {
+    if !row.summary.unread() {
+        return None;
+    }
+    let reply = row.thread.replies.last()?;
+    let text = snippet(&reply.body);
+    (!text.is_empty()).then(|| (reply.author.clone(), text))
+}
+
 fn snippet(body: &str) -> String {
     let line = body
         .lines()

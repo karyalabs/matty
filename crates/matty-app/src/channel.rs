@@ -3068,6 +3068,24 @@ pub struct ChannelCommand {
     pub run: CommandRun,
 }
 
+/// The unread place the end of a channel offers (#1857, #2168): where
+/// Alt+Shift+Down goes next, with its name and mentions.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NextUnread {
+    pub name: SharedString,
+    pub mentions: usize,
+    pub place: UnreadPlace,
+}
+
+/// Whether the next unread step stays in the team on screen or goes to
+/// another team or server.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum UnreadPlace {
+    Channel,
+    Team,
+    Server,
+}
+
 /// What the channel view asks the window to do.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ChannelEvent {
@@ -3352,8 +3370,9 @@ pub enum ChannelEvent {
     NotifyOnly(SharedString, SharedString),
     /// "Remind me about this channel" (#1835): the channel's id and name.
     RemindAbout(SharedString, SharedString),
-    /// "Next unread" at the end of the channel (#1857): the channel to open.
-    OpenNextUnread(SharedString),
+    /// "Next unread" at the end of the channel (#1857): go where
+    /// Alt+Shift+Down goes (#2168).
+    OpenNextUnread,
     /// The user wants to report `post` to the team's content reviewers.
     Flag(crate::flag::FlagTarget),
     /// The user pressed an interactive message's button or picked from its
@@ -3647,9 +3666,8 @@ pub struct ChannelView {
     /// `held_send` and the handle typed and meant in `mistyped`.
     mistyped_check: DialogHandle,
     mistyped: Option<(String, String)>,
-    /// The unread channel offered at the end of this one (#1857): its
-    /// id, name and mentions.
-    next_unread: Option<(SharedString, SharedString, usize)>,
+    /// The unread place offered at the end of this one (#1857).
+    next_unread: Option<NextUnread>,
     /// Asks before a link whose text names another site opens (#1644).
     link_check: crate::link_check::LinkCheck,
     /// Asks before a message that looks like it holds a secret goes
@@ -5569,18 +5587,25 @@ impl ChannelView {
             let shown = SettingsStore::try_global(cx)
                 .is_none_or(|store| store.read(cx).get().next_unread_link);
             let end = div().debug_selector(|| "channel.end".into());
-            let Some((id, name, mentions)) = self.next_unread.clone().filter(|_| shown) else {
+            let Some(next) = self.next_unread.clone().filter(|_| shown) else {
                 return end.into_any_element();
             };
-            let label = if mentions > 0 {
-                t!(
-                    "chan-next-unread-mentions",
-                    channel = name.to_string(),
-                    count = mentions
-                )
-            } else {
-                t!("chan-next-unread", channel = name.to_string())
+            let name = next.name.to_string();
+            let label = match (next.place, next.mentions) {
+                (UnreadPlace::Channel, 0) => t!("chan-next-unread", channel = name),
+                (UnreadPlace::Channel, count) => {
+                    t!("chan-next-unread-mentions", channel = name, count = count)
+                }
+                (_, 0) => t!("chan-next-unread-elsewhere", place = name),
+                (_, count) => {
+                    t!(
+                        "chan-next-unread-elsewhere-mentions",
+                        place = name,
+                        count = count
+                    )
+                }
             };
+            let keys = crate::actions::shortcut_for("Next unread channel"); // i18n-ignore: a keymap label
             return end
                 .flex()
                 .justify_center()
@@ -5588,11 +5613,20 @@ impl ChannelView {
                 .pt(theme.space(2.))
                 .child(
                     Button::new("channel.next-unread")
-                        .variant(ButtonVariant::Ghost)
+                        .variant(ButtonVariant::Outline)
                         .size(ButtonSize::Sm)
-                        .label(label)
-                        .on_click(cx.listener(move |_, _, _, cx| {
-                            cx.emit(ChannelEvent::OpenNextUnread(id.clone()));
+                        .aria_label(label.clone())
+                        .child(
+                            lucide(LucideIcon::ArrowDown)
+                                .size(scaled(&theme, metrics::ICON_SMALL))
+                                .text_color(theme.colors.muted_foreground),
+                        )
+                        .child(label)
+                        .when_some(keys.filter(|_| !gpui_kit::is_mobile()), |button, keys| {
+                            button.child(crate::ui::kbd::Kbd::new(keys))
+                        })
+                        .on_click(cx.listener(|_, _, _, cx| {
+                            cx.emit(ChannelEvent::OpenNextUnread);
                         })),
                 )
                 .into_any_element();
@@ -6229,11 +6263,7 @@ impl ChannelView {
     /// The channel's admins, once its full member list loaded (#208).
     /// The unread channel to offer at the end of this one (#1857); the
     /// window passes it as the sidebar changes.
-    pub fn set_next_unread(
-        &mut self,
-        next: Option<(SharedString, SharedString, usize)>,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn set_next_unread(&mut self, next: Option<NextUnread>, cx: &mut Context<Self>) {
         if self.next_unread != next {
             self.next_unread = next;
             let last = self.rows.len();
@@ -15147,7 +15177,14 @@ mod tests {
         assert_eq!(end(cx), px(0.), "nothing unread, nothing offered");
         cx.update(|_, cx| {
             view.update(cx, |view, cx| {
-                view.set_next_unread(Some(("random".into(), "random".into(), 0)), cx)
+                view.set_next_unread(
+                    Some(NextUnread {
+                        name: "random".into(),
+                        mentions: 0,
+                        place: UnreadPlace::Channel,
+                    }),
+                    cx,
+                )
             })
         });
         assert!(end(cx) > px(20.), "the link");

@@ -548,20 +548,6 @@ impl SidebarModel {
         .map(|row| row.id.clone())
     }
 
-    /// The unread channel the end of the open channel points to (#1857):
-    /// the next one after it in sidebar order, else the first from the
-    /// top, as triage wraps round, with its name and mentions. Never the
-    /// open channel.
-    pub fn next_unread(&self) -> Option<(SharedString, SharedString, usize)> {
-        let row = match self.unread_ahead(Step::Next) {
-            Some(id) => self.rows().find(|row| row.id == id)?,
-            None => self
-                .rows()
-                .find(|row| row.unread && !row.muted && self.selected.as_ref() != Some(&row.id))?,
-        };
-        Some((row.id.clone(), row.name.clone(), row.mentions))
-    }
-
     /// What the Unreads filter shows (PLAN §4.4): rows with unread posts
     /// (muted ones only for a mention) and the open channel, in their
     /// categories; categories left empty drop out. Rows that ask for the
@@ -570,17 +556,22 @@ impl SidebarModel {
     pub fn unreads(&self) -> SidebarModel {
         let mut model = self.clone();
         let mut important = Vec::new();
+        let mut muted = Vec::new();
         for category in &mut model.categories {
             category.rows.retain(|row| {
                 (row.unread && !row.muted)
                     || row.mentions > 0
                     || self.selected.as_ref() == Some(&row.id)
             });
-            let (asks, rest) = std::mem::take(&mut category.rows)
+            let (asks, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut category.rows)
                 .into_iter()
                 .partition(asks_for_user);
             category.rows = rest;
-            important.extend(asks);
+            // A mention in a muted channel waits apart, under the rest
+            // (#2168): the user chose not to be pulled there.
+            let (quiet, loud): (Vec<_>, Vec<_>) = asks.into_iter().partition(|row| row.muted);
+            important.extend(loud);
+            muted.extend(quiet);
         }
         model
             .categories
@@ -589,6 +580,15 @@ impl SidebarModel {
             let mut group = Category::new(IMPORTANT_ID, crate::t!("sidebar-important"), important);
             group.kind = CategoryKind::Unreads;
             model.categories.insert(0, group);
+        }
+        if !muted.is_empty() {
+            let mut group = Category::new(
+                MUTED_MENTIONS_ID,
+                crate::t!("sidebar-muted-mentions"),
+                muted,
+            );
+            group.kind = CategoryKind::Unreads;
+            model.categories.push(group);
         }
         model
     }
@@ -3882,6 +3882,8 @@ impl Render for SidebarView {
 /// in `hidden` shows only while open or mentioning the user (#1676).
 /// The Unreads filter's top group's id; no server category has it.
 const IMPORTANT_ID: &str = "matty-important";
+/// The Unreads filter's group of mentions in muted channels (#2168).
+const MUTED_MENTIONS_ID: &str = "matty-muted-mentions";
 
 /// A row that asks for the user: a mention, or an unread direct or group
 /// message, which is written to them whether it names them or not.
@@ -4276,6 +4278,12 @@ mod tests {
             model("b").unreads().neighbor(Step::Next, false),
             Some("e".into())
         );
+        // A mention in muted c waits in a group of its own, last (#2168).
+        let mut mentioned = model("a");
+        mentioned.row_mut("c").unwrap().mentions = 1;
+        let unreads = mentioned.unreads();
+        assert_eq!(ids(&unreads), [vec!["e"], vec!["a", "b"], vec!["c"]]);
+        assert_eq!(unreads.categories[2].id, MUTED_MENTIONS_ID);
     }
 
     #[test]
@@ -4363,17 +4371,6 @@ mod tests {
         fresh.selected = None;
         assert_eq!(fresh.unread_ahead(Step::Next).as_deref(), Some("b"));
         assert_eq!(fresh.unread_ahead(Step::Previous).as_deref(), Some("e"));
-    }
-
-    #[test]
-    fn the_end_of_a_channel_points_on_then_back() {
-        let id = |model: SidebarModel| model.next_unread().map(|(id, _, _)| id);
-        assert_eq!(id(model("a")).as_deref(), Some("b"));
-        // Past the last unread, round to the first from the top.
-        assert_eq!(id(model("e")).as_deref(), Some("b"));
-        let mut read = model("a");
-        read.mark_all_read();
-        assert_eq!(id(read), None);
     }
 
     /// #124: the Threads entry shows its mentions as channel rows do,

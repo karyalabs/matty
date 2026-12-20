@@ -305,6 +305,20 @@ struct DialogField {
 }
 
 impl DialogField {
+    /// What takes focus for this field: `None` for a checkbox or radios,
+    /// whose focus their group keeps.
+    fn focus_handle(&self, cx: &App) -> Option<gpui_kit::FocusHandle> {
+        match &self.control {
+            Control::Text(state) => Some(state.read(cx).focus_handle(cx)),
+            Control::Textarea(state) => Some(state.read(cx).focus_handle(cx)),
+            Control::Select(state, _) => Some(state.read(cx).focus_handle(cx)),
+            Control::Lookup(lookup) => Some(lookup.state.read(cx).focus_handle(cx)),
+            Control::Date(state) => Some(state.read(cx).focus_handle(cx)),
+            Control::DateTime(state) => Some(state.read(cx).focus_handle(cx)),
+            Control::Bool(_) | Control::Radio(_) => None,
+        }
+    }
+
     fn new(
         element: DialogElement,
         sources: &MenuSources,
@@ -438,6 +452,9 @@ pub struct InteractiveDialogView {
     handle: DialogHandle,
     shown: Option<Shown>,
     focus_first: bool,
+    /// The fields came back with errors: the first wrong one takes focus
+    /// on the next render (#2173).
+    focus_invalid: bool,
 }
 
 impl EventEmitter<InteractiveDialogEvent> for InteractiveDialogView {}
@@ -454,6 +471,7 @@ impl InteractiveDialogView {
             handle: DialogHandle::new(false),
             shown: None,
             focus_first: false,
+            focus_invalid: false,
         }
     }
 
@@ -608,6 +626,7 @@ impl InteractiveDialogView {
                 .map(|(name, error)| (name, error.into()))
                 .collect();
             shown.error = (!answer.error.is_empty()).then(|| answer.error.into());
+            self.focus_invalid = true;
         }
         cx.notify();
     }
@@ -640,6 +659,7 @@ impl InteractiveDialogView {
         submission.extend(step.clone());
         shown.error = None;
         shown.errors = errors;
+        self.focus_invalid = !shown.errors.is_empty();
         if shown.errors.is_empty() {
             shown.submitting = true;
             shown.sent = step;
@@ -977,23 +997,36 @@ impl InteractiveDialogView {
             .find(|field| field.element.name == name)
     }
 
-    /// Focuses the first text field once it is on screen.
+    /// Focuses, once it is on screen, the dialog's first control as it
+    /// opens, or after a submission came back with errors, the first
+    /// field that has one (#2173). Menus, dates and text take focus; a
+    /// checkbox or radio first leaves it on the dialog, so Tab reaches it
+    /// before anything after it.
     fn focus_first_field(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !std::mem::take(&mut self.focus_first) {
+        let first = std::mem::take(&mut self.focus_first);
+        let invalid = std::mem::take(&mut self.focus_invalid);
+        let Some(shown) = &self.shown else {
             return;
-        }
-        let focus =
-            self.shown
-                .iter()
-                .flat_map(|shown| &shown.fields)
-                .find_map(|field| match &field.control {
-                    Control::Text(state) => Some(state.read(cx).focus_handle(cx)),
-                    Control::Textarea(state) => Some(state.read(cx).focus_handle(cx)),
-                    _ => None,
-                });
+        };
+        let focus = focus_target(shown, first, invalid).and_then(|field| field.focus_handle(cx));
         if let Some(focus) = focus {
             window.on_next_frame(move |window, cx| window.focus(&focus, cx));
         }
+    }
+}
+
+/// The field to focus: the first with an error after a refused
+/// submission, else, as the dialog opens, its first field.
+fn focus_target(shown: &Shown, first: bool, invalid: bool) -> Option<&DialogField> {
+    if invalid {
+        shown
+            .fields
+            .iter()
+            .find(|field| shown.errors.contains_key(&field.element.name))
+    } else if first {
+        shown.fields.first()
+    } else {
+        None
     }
 }
 
@@ -1051,15 +1084,20 @@ impl Render for InteractiveDialogView {
                                 )
                             }),
                     )
-                    .children(error.enumerate().map(|(index, error)| {
-                        div()
-                            .debug_selector(|| "interactive-dialog-error".into())
-                            .child(
-                                Alert::new(("interactive-dialog.error", index))
-                                    .variant(AlertVariant::Destructive)
-                                    .description(error),
-                            )
-                    }))
+                    // One alert, however many errors stand outside the
+                    // fields (#2173).
+                    .children({
+                        let errors: Vec<SharedString> = error.collect();
+                        (!errors.is_empty()).then(|| {
+                            div()
+                                .debug_selector(|| "interactive-dialog-error".into())
+                                .child(
+                                    Alert::new("interactive-dialog.error")
+                                        .variant(AlertVariant::Destructive)
+                                        .description(errors.join("\n")),
+                                )
+                        })
+                    })
                     .child(
                         div()
                             .flex()
@@ -1293,6 +1331,57 @@ mod tests {
                 ..Default::default()
             },
         })
+    }
+
+    /// #2173: a menu first takes focus as the dialog opens, not the text
+    /// field after it; a refused submission goes to the first wrong field.
+    #[gpui_kit::test]
+    fn focus_goes_to_the_first_control_then_the_first_error(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| {
+            crate::ui::theme::init(cx);
+            crate::settings::SettingsStore::init(None, cx);
+        });
+        let mut ask = (*request()).clone();
+        ask.dialog.elements.insert(
+            0,
+            DialogElement {
+                name: "env".into(),
+                display_name: "Environment".into(),
+                kind: "select".into(),
+                options: vec![matty_api::models::PostActionOption {
+                    text: "Production".into(),
+                    value: "prod".into(),
+                }],
+                ..DialogElement::default()
+            },
+        );
+        let ask = Arc::new(ask);
+        let window = cx.add_window(move |window, cx| {
+            let dialog = cx.new(|_| InteractiveDialogView::new());
+            dialog.update(cx, |dialog, cx| {
+                dialog.open(ask, &MenuSources::default(), window, cx)
+            });
+            Host { dialog }
+        });
+        let mut cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+        let dialog = window
+            .read_with(&cx, |host, _| host.dialog.clone())
+            .unwrap();
+        dialog.read_with(&cx, |dialog, _| {
+            let shown = dialog.shown.as_ref().unwrap();
+            let target = focus_target(shown, true, false).map(|f| f.element.name.as_str());
+            assert_eq!(target, Some("env"));
+            assert!(matches!(shown.fields[0].control, Control::Select(..)));
+        });
+        dialog.update(&mut cx, |dialog, _| {
+            let shown = dialog.shown.as_mut().unwrap();
+            shown
+                .errors
+                .insert("reason".into(), "This field is required.".into());
+            let target = focus_target(shown, false, true).map(|f| f.element.name.as_str());
+            assert_eq!(target, Some("reason"));
+            assert!(focus_target(shown, false, false).is_none());
+        });
     }
 
     /// Submit checks the fields first; the integration's own complaint

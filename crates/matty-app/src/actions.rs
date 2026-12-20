@@ -482,6 +482,72 @@ pub fn shortcut_for(label: &str) -> Option<gpui_kit::SharedString> {
         .map(|keys| format_shortcut(keys, platform.os()))
 }
 
+/// The command palette's icon for the row labelled `label` (#2170), so
+/// rows of one group don't all share the group's; `None` keeps the
+/// group's.
+pub fn palette_icon(label: &str) -> Option<gpui_icons::LucideIcon> {
+    use gpui_icons::LucideIcon as I;
+    Some(match label {
+        "Quick switcher" => I::Command,
+        "Direct messages" => I::MessageSquarePlus,
+        "Browse channels" => I::Hash,
+        "Create channel" => I::Plus,
+        "Search" => I::TextSearch,
+        "Focus search" => I::Search,
+        "Find in channel" => I::ScanSearch,
+        "Previous channel" | "Previous team" | "Previous server" => I::ChevronUp,
+        "Next channel" | "Next team" | "Next server" => I::ChevronDown,
+        "Previous unread channel" => I::ChevronsUp,
+        "Next unread channel" => I::ChevronsDown,
+        "Back" => I::ArrowLeft,
+        "Forward" => I::ArrowRight,
+        "Unreads filter" => I::ListFilter,
+        "Channel info" => I::Info,
+        "Toggle right pane" | "Close right pane" => I::PanelRight,
+        "Expand right pane" => I::Maximize2,
+        "Recent mentions" => I::AtSign,
+        "All unreads" => I::Inbox,
+        "Saved messages" => I::Bookmark,
+        "Note to self" => I::NotebookPen,
+        "Upload files" => I::Paperclip,
+        "Bold" | "Italic" | "Strikethrough" | "Formatting bar" => I::Type,
+        "Preview message" => I::Eye,
+        "Paste as plain text" => I::ClipboardPaste,
+        "Paste as quote" | "Quote" => I::TextQuote,
+        "Link" => I::Link,
+        "Inline code" => I::Code,
+        "Code block" => I::SquareCode,
+        "Bulleted list" => I::List,
+        "Numbered list" => I::ListOrdered,
+        "Emoji picker" | "React to last message" => I::Sticker,
+        "Edit last message" => I::Pencil,
+        "Undo edit" => I::Undo2,
+        "Reply to last message" => I::Reply,
+        "Previous sent message" | "Next sent message" => I::ArrowUpDown,
+        "Open result in new window" | "Open in new window" => I::ExternalLink,
+        "Open result in split view" | "Open in split view" => I::Columns2,
+        "Go to my last message" => I::MessageSquareReply,
+        "Jump to new messages" => I::ArrowDownToLine,
+        "Focus composer" => I::SquarePen,
+        "Mark channel read" => I::Check,
+        "Mark all read" => I::CheckCheck,
+        "Toggle sidebar" => I::PanelLeft,
+        "Focus mode" => I::Focus,
+        "Reopen closed thread" => I::RotateCcw,
+        "Zoom in" => I::ZoomIn,
+        "Zoom out" => I::ZoomOut,
+        "Reset zoom" => I::RefreshCw,
+        "Toggle full screen" => I::Maximize,
+        "Toggle dark mode" => I::Moon,
+        "Settings" => I::Settings,
+        "Keyboard shortcuts" => I::Keyboard,
+        "Close window" | "Close pane" => I::X,
+        "Focus other pane" | "Swap panes" => I::ArrowLeftRight,
+        "Quit Matty" => I::Power,
+        _ => return None,
+    })
+}
+
 /// The keys bound to the row labelled `label` on this platform, written
 /// as a binding (`ctrl-,`) for a menu item to show, or `None` when the
 /// keymap has no such row or the browser keeps its keys.

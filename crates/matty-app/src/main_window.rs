@@ -1627,7 +1627,9 @@ impl MainWindow {
                             });
                         }
                     }
-                    ChannelEvent::OpenNextUnread(id) => this.triage_to(id.clone(), window, cx),
+                    ChannelEvent::OpenNextUnread => {
+                        this.step_unread(crate::sidebar::Step::Next, window, cx)
+                    }
                     ChannelEvent::SuggestPeople(term) => {
                         // The mistyped mention check (#1853) needs the whole
                         // member list: ask for it once as a mention is typed.
@@ -2644,13 +2646,14 @@ impl MainWindow {
                 .collect();
             crate::profile::TalkedAt::set(talked, cx);
             // The end of the open channel offers the next unread (#1857).
-            let next = this.sidebar.read(cx).shown().next_unread();
-            this.channel
-                .update(cx, |view, cx| view.set_next_unread(next, cx));
+            this.offer_next_unread(cx);
         })
         .detach();
-        cx.observe(&this.teams_model, |this, _, cx| this.update_badge(cx))
-            .detach();
+        cx.observe(&this.teams_model, |this, _, cx| {
+            this.update_badge(cx);
+            this.offer_next_unread(cx);
+        })
+        .detach();
         this.update_badge(cx);
         #[cfg(not(target_family = "wasm"))]
         cx.on_app_quit(|this: &mut Self, _| this.clear_badge_on_quit())
@@ -5860,6 +5863,12 @@ impl MainWindow {
         match event {
             LoginEvent::CheckServer(url) => {
                 model.busy = true;
+                // A pasted channel or message link opens once signed in,
+                // as one clicked elsewhere does (#2172).
+                let typed = view.read(cx).server_url(cx);
+                if let Some(page) = crate::server_links::PendingPage::pasted(&typed, url) {
+                    this.pending_page = Some(page);
+                }
                 let url = url.clone();
                 let view = view.downgrade();
                 cx.spawn_in(window, async move |_, cx| {

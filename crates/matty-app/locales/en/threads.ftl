@@ -74,6 +74,9 @@ threads-catch-up-hint = { $count ->
    *[other] You have { $count } threads with unread replies.
 }
 threads-show-unread = Show unread threads
+threads-open-first-unread = Open first unread
+# Before the newest reply's first line on an unread thread's row.
+threads-latest-by = { $name }:
 threads-end = That's the end of the list
 threads-search = Search messages
 threads-search-title = Looking for another conversation?

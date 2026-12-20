@@ -5,6 +5,7 @@
 
 use gpui_icons::LucideIcon;
 use gpui_kit::InteractiveElement as _;
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, AppContext as _, Context, Entity, EventEmitter, IntoElement, ParentElement as _,
     SharedString, Styled as _, Subscription, Window, div,
@@ -182,7 +183,9 @@ fn create_item(query: &str, model: &SidebarModel) -> Option<CommandItem> {
     // "~" and "#" only say a channel is meant (#1840).
     let name = query.trim().trim_start_matches(['~', '#']).trim_start();
     // "@" looks for people only (#1840): no channel to make.
-    if name.is_empty()
+    // One or two letters are a search for a channel, not a name for one
+    // (#2170).
+    if name.chars().count() < 3
         || name.starts_with('@')
         || name.chars().count() > crate::directory::CHANNEL_NAME_MAX
         || crate::links::looks_like_link(name)
@@ -224,6 +227,46 @@ fn only_channels(model: &SidebarModel, items: &mut Vec<CommandItem>) {
         .map(|row| &row.id)
         .collect();
     items.retain(|item| channels.contains(&item.value));
+}
+
+/// The row of keys under the switcher's list (#2170): what Enter and its
+/// modified forms do, and the "name: message" quick send.
+fn key_hints(theme: &UiTheme) -> impl IntoElement {
+    let hint = |keys: SharedString, what: SharedString| {
+        div()
+            .flex()
+            .items_center()
+            .gap(theme.space(1.))
+            .child(crate::ui::kbd::Kbd::new(keys))
+            .child(what)
+    };
+    let mut hints = vec![hint("↵".into(), t!("switcher-hint-open"))]; // i18n-ignore
+    let split = "Open result in split view"; // i18n-ignore: a keymap label
+    if let Some(keys) = crate::actions::shortcut_for(split) {
+        hints.push(hint(keys, t!("switcher-hint-split")));
+    }
+    let window = "Open result in new window"; // i18n-ignore: a keymap label
+    if let Some(keys) = crate::actions::shortcut_for(window) {
+        hints.push(hint(keys, t!("switcher-hint-window")));
+    }
+    hints.push(hint(
+        t!("switcher-hint-send-keys"),
+        t!("switcher-hint-send"),
+    ));
+    div()
+        .debug_selector(|| "switcher.hints".into())
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap_x(theme.space(3.))
+        .gap_y(theme.space(1.))
+        .px(theme.space(3.))
+        .py(theme.space(2.))
+        .border_t_1()
+        .border_color(theme.colors.border)
+        .text_size(theme.text(12.))
+        .text_color(theme.colors.muted_foreground)
+        .children(hints)
 }
 
 /// A channel the switcher picks for something other than opening it.
@@ -1005,7 +1048,11 @@ impl Switcher {
                 }),
             )
             .max_w(style::scaled(&theme, style::metrics::SWITCHER_MAX_WIDTH))
-            .type_style(style::UI, &theme);
+            .type_style(style::UI, &theme)
+            .when(
+                self.forwarding.is_none() && !gpui_kit::is_mobile(),
+                |popup| popup.child(key_hints(&theme)),
+            );
         // Building the dialog moves focus onto it as it opens; the field
         // takes it from there in the same frame.
         let element = dialog("switcher", &self.handle, popup, window, cx);
@@ -1095,6 +1142,10 @@ mod tests {
         assert!(create_item("Town-Square", &model).is_none());
         assert!(create_item("  ", &model).is_none());
         assert!(create_item("https://example.com/x", &model).is_none());
+        // #2170: one or two letters look for a channel; no Create row.
+        assert!(create_item("la", &model).is_none());
+        assert!(create_item("#ab", &model).is_none());
+        assert!(create_item("lab", &model).is_some());
         assert!(create_item(&"x".repeat(65), &model).is_none());
     }
 
