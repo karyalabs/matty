@@ -102,29 +102,28 @@ preview fixtures (`MATTY_PREVIEW=1`, see [Building](#building)).
 
 ## Why it is fast
 
-Measured on 9 November 2026 with the tools in [bench/](bench/README.md):
-Matty 0.1.0-beta.16 and Mattermost Desktop 6.3.2 ran the same scripted
-journey against the same local server holding 480,000 posts, on a MacBook
-Pro (M4 Max).
+Measured with the tools in [bench/](bench/README.md): the same scripted
+journey against the same local server holding 480,000 posts. Matty
+1.0.0-rc.7 ran on 21 December 2026 on a Mac mini (M4, 24 GB). Mattermost
+Desktop 6.3.2 ran on 9 November 2026 on a MacBook Pro (M4 Max), a faster
+machine.
 
 | | Matty | Mattermost Desktop |
 | --- | ---: | ---: |
-| First window paint | 217 ms | 483 ms |
-| Memory after start | 199 MB | 832 MB |
+| First window paint | 133 ms | 483 ms |
+| Memory after start | 181 MB | 832 MB |
 | Processes | 1 | 10 |
-| CPU while idle | 0.0 % | 2.9 % |
-| Switch channel (Alt+Up/Down, median) | 50 ms | 117 ms |
-| Open a thread with 3,000 replies | 117 ms | 300 ms |
-| CPU while scrolling 100,000 posts, both near 60 fps | 59 % | 110 % |
-| Memory after that scroll | 699 MB | 1,651 MB |
-| CPU at rest after the whole run | 0.8 % | 22.4 % |
+| CPU while idle | 0.1 % | 2.9 % |
+| Switch channel (Alt+Up/Down, median) | 75 ms | 117 ms |
+| Open a thread with 3,000 replies | 100 ms | 300 ms |
+| CPU while scrolling 100,000 posts, both near 60 fps | 45 % | 110 % |
+| Memory after that scroll | 445 MB | 1,651 MB |
+| Keypress to glyph (median) | 17 ms | 17 ms |
+| CPU at rest after the whole run | 0.6 % | 22.4 % |
 
-Of the measurements that differed by 10% or more, Matty was ahead on 29 and
-Mattermost Desktop on 9. Mattermost was ahead on typing latency in that run
-(17 ms against 33 ms from keypress to glyph) and uses less GPU memory. The
-move to the latest GPUI in beta.17 has since brought Matty's typing latency
-to 17 ms. This is one machine and one run, and the benchmark is in the
-repository so you can run it on yours.
+Mattermost Desktop uses less GPU memory. These are single runs on two
+machines, and the benchmark is in the repository so you can run both apps
+on yours.
 
 What happens if you send a message with no connection?
 [Building a native Mattermost client in Rust with GPUI](https://aryak.dev/blog/matty-native-mattermost-rust-gpui/)
