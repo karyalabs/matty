@@ -510,6 +510,7 @@ pub struct MainWindow {
     queued: usize,
     /// Every unsent message, oldest first, for the banner's list (#2158).
     outbox: Vec<matty_sync::Outgoing>,
+    outbox_menu: Entity<crate::ui::menu::MenuState>,
     /// The system console's announcement banner, when an admin set one.
     announcement: Option<matty_api::capabilities::Announcement>,
     /// The banner text the user closed, so it stays closed until an admin
@@ -2530,6 +2531,11 @@ impl MainWindow {
             asked_public_link: None,
             queued: crate::preview::queued(),
             outbox: Vec::new(),
+            outbox_menu: cx.new(|cx| {
+                crate::ui::menu::MenuState::new([], cx)
+                    .compact()
+                    .consume_dismissing_press()
+            }),
             history,
             history_at: 0,
             live: None,

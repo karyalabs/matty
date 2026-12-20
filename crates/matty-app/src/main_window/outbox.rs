@@ -3,16 +3,15 @@
 //! wait for the connection, which for their files and which failed.
 
 use gpui_icons::{LucideIcon, lucide};
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, Context, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
 };
 
 use super::MainWindow;
-use crate::style::{self, TypeStyleExt as _, metrics, scaled};
+use crate::style::{metrics, scaled};
 use crate::t;
-use crate::ui::button::{Button, ButtonSize, ButtonVariant};
+use crate::ui::menu::MenuItem;
 use crate::ui::theme::UiTheme;
 
 /// Where an unsent message stands.
@@ -186,169 +185,105 @@ impl MainWindow {
             return None;
         }
         let label = t!("outbox-count", count = self.queued);
-        let theme = UiTheme::read(cx).clone();
+        let theme = UiTheme::read(cx);
         if self.outbox.is_empty() {
             return Some(div().flex_shrink_0().child(label).into_any_element());
         }
-        let rows: Vec<(matty_sync::Outgoing, SharedString)> = self
-            .outbox
-            .iter()
-            .map(|send| (send.clone(), self.outbox_place(&send.channel_id, cx)))
-            .collect();
-        let view = cx.weak_entity();
         // The banner's own color: red while offline.
         let color = if self.banner == super::ConnectionState::Offline {
             theme.colors.destructive
         } else {
             theme.colors.foreground
         };
-        let trigger_theme = theme.clone();
-        let trigger_label = label.clone();
-        let popover = crate::ui::popover::popover("banner.outbox")
-            .anchor(gpui_kit::Anchor::TopLeft)
-            .offset(px(6.))
-            .trigger_with(move |open, _, _| {
-                let theme = trigger_theme;
-                div()
-                    .id("banner.outbox.open")
-                    .flex()
-                    .items_center()
-                    .gap(theme.space(1.))
-                    .cursor_pointer()
-                    .underline()
-                    .child(trigger_label)
-                    .child(
-                        lucide(if open {
-                            LucideIcon::ChevronUp
-                        } else {
-                            LucideIcon::ChevronDown
-                        })
-                        .size(scaled(&theme, metrics::ICON_TINY))
+        Some(
+            div()
+                .id("banner.outbox.open")
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .gap(theme.space(1.))
+                .cursor_pointer()
+                // On the words alone: the menu inside takes the text style.
+                .child(div().underline().child(label))
+                .child(
+                    lucide(LucideIcon::ChevronDown)
+                        .size(scaled(theme, metrics::ICON_TINY))
                         .text_color(color),
-                    )
-                    .into_any_element()
-            })
-            .content(move |_, _, cx| {
-                let popup = cx.entity().downgrade();
-                let theme = UiTheme::read(cx).clone();
-                let list = rows.into_iter().enumerate().map(|(index, (send, place))| {
-                    let stage = Stage::of(&send);
-                    let action = |name: &'static str,
-                                  label: SharedString,
-                                  icon: LucideIcon,
-                                  run: fn(
-                        &mut MainWindow,
-                        &matty_sync::Outgoing,
-                        &mut Window,
-                        &mut Context<MainWindow>,
-                    )| {
-                        let (view, popup, send) = (view.clone(), popup.clone(), send.clone());
-                        style::tipped(
-                            SharedString::from(format!("banner.outbox.{index}.{name}.tip")),
-                            label.clone(),
-                            Button::new(SharedString::from(format!(
-                                "banner.outbox.{index}.{name}"
-                            )))
-                            .variant(ButtonVariant::Ghost)
-                            .size(ButtonSize::IconSm)
-                            .aria_label(label)
-                            .on_click(move |_, window, cx| {
-                                popup.update(cx, |popup, cx| popup.dismiss(window, cx)).ok();
-                                view.update(cx, |this, cx| run(this, &send, window, cx))
-                                    .ok();
-                            })
-                            .child(
-                                lucide(icon)
-                                    .size(scaled(&theme, metrics::ICON_SMALL))
-                                    .text_color(theme.colors.muted_foreground),
-                            ),
-                        )
-                    };
-                    let jump = action(
-                        "jump",
-                        t!("outbox-jump"),
-                        LucideIcon::CornerDownRight,
-                        |this, send, window, cx| this.outbox_jump(send, window, cx),
-                    );
-                    let edit = editable(&send).then(|| {
-                        action(
-                            "edit",
-                            t!("outbox-edit"),
-                            LucideIcon::Pencil,
-                            |this, send, window, cx| this.outbox_edit(send, window, cx),
-                        )
-                    });
-                    let discard = action(
-                        "discard",
-                        t!("outbox-discard"),
-                        LucideIcon::Trash2,
-                        |this, send, window, cx| this.outbox_discard(send, window, cx),
-                    );
-                    div()
-                        .id(SharedString::from(format!("banner.outbox.{index}")))
-                        .flex()
-                        .items_center()
-                        .gap(theme.space(2.))
-                        .px(theme.space(2.))
-                        .py(theme.space(1.5))
-                        .rounded(theme.radius.md)
-                        .hover(|row| row.bg(theme.colors.accent))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .flex()
-                                .flex_col()
-                                .child(
-                                    div()
-                                        .truncate()
-                                        .type_style(style::UI, &theme)
-                                        .text_color(theme.colors.popover_foreground)
-                                        .child(summary(&send)),
-                                )
-                                .child(
-                                    div()
-                                        .flex()
-                                        .gap(theme.space(1.))
-                                        .min_w_0()
-                                        .type_style(style::META, &theme)
-                                        .text_color(theme.colors.muted_foreground)
-                                        .child(div().min_w_0().truncate().child(place))
-                                        .child("·") // i18n-ignore: a separator
-                                        .child(
-                                            div()
-                                                .flex_shrink_0()
-                                                .when(stage == Stage::Failed, |state| {
-                                                    state.text_color(theme.colors.destructive)
-                                                })
-                                                .child(stage.label()),
-                                        ),
-                                ),
-                        )
-                        .child(jump)
-                        .children(edit)
-                        .child(discard)
-                });
-                let title = t!("outbox-title");
-                crate::ui::popover::popover_popup("banner.outbox.popup", title.clone(), cx)
-                    .w(scaled(&theme, 380.))
-                    .gap(theme.space(1.))
-                    .child(
-                        div()
-                            .px(theme.space(2.))
-                            .child(crate::ui::popover::popover_title(cx).child(title)),
-                    )
-                    .child(
-                        div()
-                            .id("banner.outbox.list")
-                            .max_h(scaled(&theme, 320.))
-                            .overflow_y_scroll()
-                            .flex()
-                            .flex_col()
-                            .children(list),
-                    )
-            });
-        Some(popover.flex_shrink_0().into_any_element())
+                )
+                .on_click(
+                    cx.listener(|this, event: &gpui_kit::ClickEvent, window, cx| {
+                        this.open_outbox_menu(event.position(), window, cx)
+                    }),
+                )
+                .child(crate::pointer_menu::host(
+                    &self.outbox_menu,
+                    t!("outbox-title"),
+                ))
+                .into_any_element(),
+        )
+    }
+
+    /// The unsent messages as a menu: each opens to Jump, Take back to
+    /// edit and Discard, under where it is and what it waits for.
+    fn open_outbox_menu(
+        &mut self,
+        at: gpui_kit::Point<gpui_kit::Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let view = cx.weak_entity();
+        let mut items = vec![MenuItem::label("outbox.title", t!("outbox-title"))];
+        for (index, send) in self.outbox.iter().enumerate() {
+            let stage = Stage::of(send);
+            let item = |name: &str, label: SharedString, icon: LucideIcon| {
+                MenuItem::new(SharedString::from(format!("outbox.{index}.{name}")), label)
+                    .icon(icon)
+            };
+            let on = |run: fn(
+                &mut MainWindow,
+                &matty_sync::Outgoing,
+                &mut Window,
+                &mut Context<MainWindow>,
+            )| {
+                let (view, send) = (view.clone(), send.clone());
+                move |_: &gpui_kit::ClickEvent, window: &mut Window, cx: &mut App| {
+                    view.update(cx, |this, cx| run(this, &send, window, cx))
+                        .ok();
+                }
+            };
+            let mut actions = vec![
+                item("jump", t!("outbox-jump"), LucideIcon::CornerDownRight).on_click(on(
+                    |this, send, window, cx| this.outbox_jump(send, window, cx),
+                )),
+            ];
+            if editable(send) {
+                actions.push(
+                    item("edit", t!("outbox-edit"), LucideIcon::Pencil).on_click(on(
+                        |this, send, window, cx| this.outbox_edit(send, window, cx),
+                    )),
+                );
+            }
+            actions.push(
+                item("discard", t!("outbox-discard"), LucideIcon::Trash2)
+                    .destructive()
+                    .on_click(on(|this, send, window, cx| {
+                        this.outbox_discard(send, window, cx)
+                    })),
+            );
+            items.push(
+                MenuItem::submenu(
+                    SharedString::from(format!("outbox.{index}")),
+                    summary(send),
+                    actions,
+                )
+                .description(format!(
+                    "{} · {}", // i18n-ignore: a place and a state
+                    self.outbox_place(&send.channel_id, cx),
+                    stage.label()
+                )),
+            );
+        }
+        crate::pointer_menu::open_at(&self.outbox_menu, "outbox", items, at, window, cx);
     }
 }
 
