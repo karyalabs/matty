@@ -181,12 +181,13 @@ fn the_formatting_bar_sits_under_the_text_and_aa_or_its_keys_hide_it(cx: &mut Te
         ((text.top() - frame.top()) - (frame.bottom() - text.bottom())).abs() <= px(1.),
         "as much room over the text as under it: {text:?} in {frame:?}"
     );
-    // Help keeps clear of the window's bottom edge.
-    let help = bounds(&mut cx, "Messaging help");
-    let window = cx.update(|window, _| window.viewport_size().height);
+    // Help is in the bar (#2156): nothing sits under the box but the
+    // typing line.
     assert!(
-        help.top() >= frame.bottom() && help.bottom() + px(8.) <= window + px(0.5),
-        "Help sits under the box with room below it: {help:?} in a window {window:?} tall"
+        all(&mut cx, "Messaging help")
+            .iter()
+            .all(|help| help.bounds().bottom() <= frame.bottom()),
+        "no Help row under the box"
     );
 
     // Two short lines still share the row: the box grows up, Send stays
@@ -316,6 +317,9 @@ fn pressing_a_format_button_keeps_the_ring(cx: &mut TestAppContext) {
 fn the_reply_box_has_the_bar_and_help_opens_the_messaging_help(cx: &mut TestAppContext) {
     let (main, mut cx) = open_main(cx, 1400.);
     click(&mut cx, "Message");
+    // Help is the bar's last tool (#2156), the first to fold into More.
+    let help = bounds(&mut cx, "Messaging help").center();
+
     // Shift+Up in an empty composer replies to the newest message.
     cx.simulate_keystrokes("shift-up");
     settle(&mut cx);
@@ -324,21 +328,13 @@ fn the_reply_box_has_the_bar_and_help_opens_the_messaging_help(cx: &mut TestAppC
         2,
         "both boxes have Aa"
     );
-    assert_eq!(
-        all(&mut cx, "Messaging help").len(),
-        2,
-        "and Help under them"
-    );
-
     // The thread pane is narrower: its bar folds, its buttons stay.
     let reply_more = all(&mut cx, "More formatting options");
     assert!(!reply_more.is_empty());
 
-    let help = all(&mut cx, "Messaging help")
-        .into_iter()
-        .map(|help| help.bounds().center())
-        .max_by(|a, b| f32::from(a.x).total_cmp(&f32::from(b.x)))
-        .unwrap();
+    cx.simulate_keystrokes("escape");
+    settle(&mut cx);
+    let help = find(&mut cx, "Messaging help").map_or(help, |help| help.bounds().center());
     click_at(&mut cx, help);
     assert!(cx.update(|_, cx| matty_app::test_support::messaging_help_open(&main, cx)));
 }

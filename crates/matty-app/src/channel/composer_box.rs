@@ -88,6 +88,30 @@ pub(crate) fn preview_tool(previewing: bool) -> Tool {
     })
 }
 
+/// Help, last of what Matty adds and the first to fold into "More
+/// formatting": the messaging help, which had a row of its own under the
+/// box (#2156).
+pub(crate) fn help_tool() -> Tool {
+    Tool::new(EXTRAS, 20, |_, cx| {
+        Some(
+            style::tipped(
+                "composer.help.tip",
+                t!("help-label"),
+                super::format_bar::tool(
+                    "composer.help",
+                    t!("help-label"),
+                    LucideIcon::CircleQuestionMark,
+                    UiTheme::read(cx),
+                )
+                .on_click(|_, window, cx| {
+                    window.dispatch_action(Box::new(crate::messaging_help::ShowMessagingHelp), cx)
+                }),
+            )
+            .into_any_element(),
+        )
+    })
+}
+
 /// The bar's spacing: each tool's width, the gap between items, and a
 /// divider's width with its margins.
 #[derive(Clone, Copy)]
@@ -250,6 +274,7 @@ pub(crate) struct ComposerBox {
     tools: Vec<Tool>,
     attach: Option<Attach>,
     trailing: Vec<AnyElement>,
+    header: Vec<AnyElement>,
 }
 
 impl ComposerBox {
@@ -267,7 +292,17 @@ impl ComposerBox {
             tools: Vec::new(),
             attach: None,
             trailing: Vec::new(),
+            header: Vec::new(),
         }
+    }
+
+    /// What the draft will go with, such as its priority, as chips at the
+    /// top of the box: they belong to this message, not to the channel
+    /// (#2157).
+    pub(crate) fn header(mut self, element: Option<impl IntoElement>) -> Self {
+        self.header
+            .extend(element.map(IntoElement::into_any_element));
+        self
     }
 
     /// The formatting bar's controls, in their order.
@@ -437,6 +472,20 @@ impl RenderOnce for ComposerBox {
                 }
             });
 
+        // The draft's chips take a row of their own at the top of the box,
+        // in both layouts.
+        let frame = frame.when(!self.header.is_empty(), |frame| {
+            frame.child(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_wrap()
+                    .gap(theme.space(1.5))
+                    .px(inset)
+                    .pt(inset)
+                    .children(self.header),
+            )
+        });
         let rows = window.use_keyed_state(
             SharedString::from(format!("{}.box.rows", self.id)),
             cx,

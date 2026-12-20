@@ -384,7 +384,6 @@ chan-preview = Preview
 chan-mention = Mention someone
 chan-send = Send
 # Under the composer, at its right end: opens the messaging help.
-chan-help = Help
 chan-drop = Files go into the message you are writing.
 chan-typing-one = { $name } is typing…
 chan-typing-two = { $first } and { $second } are typing…

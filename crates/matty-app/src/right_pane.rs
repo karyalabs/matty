@@ -7393,6 +7393,7 @@ impl RightPaneView {
                                         },
                                     )
                                 },
+                                crate::channel::composer_box::help_tool(),
                             ])
                             .attach(
                                 cx.listener(|this, _, window, cx| this.choose_files(window, cx)),

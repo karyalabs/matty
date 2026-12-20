@@ -13148,15 +13148,18 @@ impl ChannelView {
             .flex_shrink_0()
             .px(scaled(&theme, metrics::GUTTER))
             .pt(theme.space(1.))
-            .children(self.edit_undo_status(cx))
-            .children(self.scheduled_hint(cx))
-            .children(self.held_hint(cx))
-            .children(self.old_draft_hint(cx))
-            .children(self.note_hint(cx))
-            .children(self.reach_hint(cx))
-            .children(self.time_hint(cx))
-            .children(self.priority_tag(cx))
-            .children(self.burn_tag(cx))
+            .child(status_header(
+                [
+                    self.edit_undo_status(cx),
+                    self.scheduled_hint(cx),
+                    self.held_hint(cx),
+                    self.old_draft_hint(cx),
+                    self.note_hint(cx),
+                    self.reach_hint(cx),
+                    self.time_hint(cx),
+                ],
+                cx,
+            ))
             .children(link_preview)
             .children(tray)
             .children(format_bar::preview_box(
@@ -13268,7 +13271,10 @@ impl ChannelView {
                             composer_box::preview_tool(self.previewing),
                             extra(14, Self::saved_replies_button),
                             mention,
+                            composer_box::help_tool(),
                         ])
+                        .header(self.priority_tag(cx))
+                        .header(self.burn_tag(cx))
                         .attach(cx.listener(|this, _, window, cx| this.choose_files(window, cx)))
                         .trailing(emoji)
                         .trailing(self.schedule_button(cx))
@@ -14453,48 +14459,42 @@ pub(crate) fn typing_line(names: &[SharedString], cx: &App) -> gpui_kit::Div {
         )
 }
 
-/// The line under a composer: who is typing, then `trailing` and Help at
-/// the right end, which opens the messaging help, as the web app's footer
-/// has its Help link.
+/// The line under a composer: who is typing, then `trailing` at the right
+/// end. Help moved into the formatting bar (#2156), so the line is only as
+/// tall as the typing line it extends.
 pub(crate) fn composer_footer(
     names: &[SharedString],
     trailing: Vec<gpui_kit::AnyElement>,
     cx: &App,
 ) -> gpui_kit::Div {
     let theme = UiTheme::read(cx);
-    let line = scaled(theme, metrics::TYPING_LINE);
-    // Room under the line, as the web app leaves between Help and the
-    // window's edge.
-    typing_line(names, cx)
-        .h(line + theme.space(2.))
-        .pb(theme.space(2.))
-        .child(
-            div()
-                .ml_auto()
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap(theme.space(2.))
-                .children(trailing)
-                .child(
-                    Button::new("composer.help")
-                        .variant(ButtonVariant::Link)
-                        .size(ButtonSize::Xs)
-                        .h(line)
-                        .px_0()
-                        .text_size(theme.text(11.5))
-                        .font_weight(gpui_kit::FontWeight::NORMAL)
-                        .text_color(theme.colors.muted_foreground)
-                        .aria_label(t!("help-label"))
-                        .label(t!("chan-help"))
-                        .on_click(|_, window, cx| {
-                            window.dispatch_action(
-                                Box::new(crate::messaging_help::ShowMessagingHelp),
-                                cx,
-                            )
-                        }),
-                ),
-        )
+    typing_line(names, cx).child(
+        div()
+            .ml_auto()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(theme.space(2.))
+            .children(trailing),
+    )
+}
+
+/// The notices about the channel above a composer (scheduled messages,
+/// a held send, an old draft, a note, who it reaches, their time) as one
+/// header: they share a line while they fit and wrap when they don't,
+/// instead of a strip each (#2156).
+fn status_header(
+    notices: impl IntoIterator<Item = Option<gpui_kit::AnyElement>>,
+    cx: &App,
+) -> gpui_kit::Div {
+    let theme = UiTheme::read(cx);
+    div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap_x(theme.space(4.))
+        .min_w_0()
+        .children(notices.into_iter().flatten())
 }
 
 /// `@` suggestions from `profiles` for `query` (lowercase): a person
