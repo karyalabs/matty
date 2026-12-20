@@ -5236,11 +5236,15 @@ impl MainWindow {
         // Only while the pane still shows that kind of listing.
         if let Some(files) = update.channel_files
             && self.right_pane_open
-            && let Some(RightPaneContent::ChannelFiles { channel_name, .. }) =
-                self.right_pane.read(cx).content()
+            && let Some(RightPaneContent::ChannelFiles {
+                channel_name,
+                direct,
+                ..
+            }) = self.right_pane.read(cx).content()
         {
             let content = RightPaneContent::ChannelFiles {
                 channel_name: channel_name.clone(),
+                direct: *direct,
                 files: Some(files),
             };
             self.right_pane
@@ -8223,6 +8227,7 @@ impl MainWindow {
         self.show_listing(
             RightPaneContent::Pinned {
                 channel_name: channel.name.clone(),
+                direct: channel.kind.is_direct(),
                 posts,
             },
             cx,
@@ -8252,6 +8257,7 @@ impl MainWindow {
         self.show_listing(
             RightPaneContent::ChannelFiles {
                 channel_name: channel.name.clone(),
+                direct: channel.kind.is_direct(),
                 files,
             },
             cx,
@@ -8267,7 +8273,7 @@ impl MainWindow {
             .live
             .as_ref()
             .and_then(|live| live.row_on_any_team(channel).0)
-            .map(|row| row.name.clone())
+            .map(|row| crate::right_pane::place_label(&row.name, row.kind.is_direct()))
             .unwrap_or_default();
         self.show_saved(cx);
         let channel = channel.clone();

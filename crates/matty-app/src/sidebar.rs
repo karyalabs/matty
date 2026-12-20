@@ -87,6 +87,13 @@ pub enum ChannelKind {
     Group { members: usize },
 }
 
+impl ChannelKind {
+    /// A direct or group message, named by its people rather than `#name`.
+    pub fn is_direct(&self) -> bool {
+        matches!(self, Self::Direct { .. } | Self::Group { .. })
+    }
+}
+
 /// One row in a category.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ChannelRow {
@@ -2494,7 +2501,7 @@ impl SidebarView {
             )
             .child(style::tipped(
                 "sidebar.settings.tip",
-                crate::actions::tooltip_text("Settings", &t!("sidebar-settings")),
+                crate::actions::tooltip_text(&t!("sidebar-settings"), "Settings"),
                 settings,
             ))
     }

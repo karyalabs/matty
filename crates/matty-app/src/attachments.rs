@@ -1310,8 +1310,8 @@ pub fn drop_overlay(
 }
 
 /// "Drop to upload to #general", or to a conversation by its name.
-pub fn drop_title(channel: &str) -> String {
-    if channel.contains(' ') {
+pub fn drop_title(channel: &str, direct: bool) -> String {
+    if direct {
         t!(
             "attachments-drop-conversation",
             channel = channel.to_string()
@@ -1909,8 +1909,11 @@ mod tests {
         assert_eq!(tray.gate(true), SendGate::Now);
         assert_eq!(tray.request_send(false), SendGate::Blocked);
         assert!(!tray.is_queued());
-        assert_eq!(drop_title("general"), "Drop to upload to #general");
-        assert_eq!(drop_title("Priya Nair"), "Drop to upload to Priya Nair");
+        assert_eq!(drop_title("general", false), "Drop to upload to #general");
+        assert_eq!(
+            drop_title("Priya Nair", true),
+            "Drop to upload to Priya Nair"
+        );
     }
 
     struct DropProbe {

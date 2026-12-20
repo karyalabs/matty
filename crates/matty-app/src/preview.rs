@@ -1972,6 +1972,7 @@ pub fn channel_files(channel: &ChannelModel) -> Vec<crate::right_pane::FoundFile
                 file: file.clone(),
                 channel_id: channel.id.clone(),
                 channel_name: channel.name.clone(),
+                direct: channel.kind.is_direct(),
                 post_id: post.id.clone(),
                 author: post.author.clone(),
                 day: post.day.clone(),

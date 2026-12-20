@@ -533,13 +533,14 @@ fn first_content(target: &Target, preview: bool, live: Option<&Live>) -> Option<
         }
         Target::Pinned(channel) => {
             let model = crate::preview::channel(channel).filter(|_| preview);
-            let channel_name = match (live.and_then(|live| live.row(channel)), &model) {
-                (Some(row), _) => row.name.clone(),
-                (None, Some(model)) => model.name.clone(),
-                (None, None) => SharedString::default(),
+            let (channel_name, direct) = match (live.and_then(|live| live.row(channel)), &model) {
+                (Some(row), _) => (row.name.clone(), row.kind.is_direct()),
+                (None, Some(model)) => (model.name.clone(), model.kind.is_direct()),
+                (None, None) => (SharedString::default(), false),
             };
             Some(RightPaneContent::Pinned {
                 channel_name,
+                direct,
                 posts: model
                     .map(|model| crate::preview::pinned(&model))
                     .unwrap_or_default(),
@@ -547,12 +548,14 @@ fn first_content(target: &Target, preview: bool, live: Option<&Live>) -> Option<
         }
         Target::Files(channel) => {
             let model = crate::preview::channel(channel).filter(|_| preview);
+            let (channel_name, direct) = match (live.and_then(|live| live.row(channel)), &model) {
+                (Some(row), _) => (row.name.clone(), row.kind.is_direct()),
+                (None, Some(model)) => (model.name.clone(), model.kind.is_direct()),
+                (None, None) => (SharedString::default(), false),
+            };
             Some(RightPaneContent::ChannelFiles {
-                channel_name: match (live.and_then(|live| live.row(channel)), &model) {
-                    (Some(row), _) => row.name.clone(),
-                    (None, Some(model)) => model.name.clone(),
-                    (None, None) => SharedString::default(),
-                },
+                channel_name,
+                direct,
                 // `None` while they load.
                 files: model.map(|model| crate::preview::channel_files(&model)),
             })
@@ -880,11 +883,19 @@ impl PopOutView {
             Some((name, _)) => format!("#{name}"),
             None => match &self.content {
                 Content::Thread(pane) => match pane.read(cx).content() {
-                    Some(RightPaneContent::Thread(thread)) => format!("#{}", thread.channel_name),
+                    Some(RightPaneContent::Thread(thread)) => thread.place().to_string(),
                     Some(
-                        RightPaneContent::Pinned { channel_name, .. }
-                        | RightPaneContent::ChannelFiles { channel_name, .. },
-                    ) if !channel_name.is_empty() => format!("#{channel_name}"),
+                        RightPaneContent::Pinned {
+                            channel_name,
+                            direct,
+                            ..
+                        }
+                        | RightPaneContent::ChannelFiles {
+                            channel_name,
+                            direct,
+                            ..
+                        },
+                    ) => crate::right_pane::place_label(channel_name, *direct).to_string(),
                     _ => String::new(),
                 },
                 Content::Channel(_) => String::new(),
@@ -1132,11 +1143,15 @@ impl PopOutView {
                     pane.update(cx, |pane, cx| pane.set_content(Some(listing), cx));
                 }
                 if let Some(files) = update.channel_files.take()
-                    && let Some(RightPaneContent::ChannelFiles { channel_name, .. }) =
-                        pane.read(cx).content()
+                    && let Some(RightPaneContent::ChannelFiles {
+                        channel_name,
+                        direct,
+                        ..
+                    }) = pane.read(cx).content()
                 {
                     let content = RightPaneContent::ChannelFiles {
                         channel_name: channel_name.clone(),
+                        direct: *direct,
                         files: Some(files),
                     };
                     pane.update(cx, |pane, cx| pane.set_content(Some(content), cx));

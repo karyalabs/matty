@@ -2942,6 +2942,7 @@ impl Live {
             // One channel's pins, named in the pane's header only.
             matty_sync::Listing::Pinned { channel_id } => RightPaneContent::Pinned {
                 channel_name: self.channel_name(channel_id).unwrap_or_default(),
+                direct: self.is_direct(channel_id),
                 posts: listed
                     .into_iter()
                     .map(|listed| crate::right_pane::ListedPost {
@@ -3577,6 +3578,7 @@ impl Live {
                         .map(|row| crate::t!("listed-archived", name = row.name.to_string()))
                 })
                 .unwrap_or_else(|| crate::t!("listed-another-channel")),
+            direct: self.is_direct(&info.channel_id),
             post_id: info.post_id.clone().into(),
             author: self
                 .users

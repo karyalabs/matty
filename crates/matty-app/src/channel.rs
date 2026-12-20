@@ -8201,10 +8201,21 @@ impl ChannelView {
             .model
             .as_ref()
             .is_some_and(|model| matches!(model.kind, ChannelKind::Public | ChannelKind::Private));
-        composer_suggestions(
+        // Never the user themselves, from the channel's members or the
+        // server's people search (#2144), as the reply box already does.
+        let me = self
+            .model
+            .iter()
+            .flat_map(|model| model.profiles.iter())
+            .find(|profile| profile.own)
+            .map(|profile| format!("@{}", profile.username));
+        let mut suggestions = composer_suggestions(
             trigger,
             query,
-            self.model.iter().flat_map(|model| model.profiles.iter()),
+            self.model
+                .iter()
+                .flat_map(|model| model.profiles.iter())
+                .filter(|profile| !profile.own),
             &self.people,
             &self.directory,
             others,
@@ -8213,7 +8224,11 @@ impl ChannelView {
             frequent,
             custom_emoji,
             clock,
-        )
+        );
+        if let Some(me) = me {
+            suggestions.retain(|suggestion| suggestion.value.as_ref() != me);
+        }
+        suggestions
     }
 
     /// Opens the picker for `target` (a post to react to, or the composer).
@@ -13557,7 +13572,7 @@ impl Render for ChannelView {
         // Files dropped anywhere on the view go to its composer (#150).
         let overlay = crate::attachments::drop_overlay(
             "channel.drop",
-            crate::attachments::drop_title(&channel.name),
+            crate::attachments::drop_title(&channel.name, channel.kind.is_direct()),
             t!("chan-drop"),
             crate::attachments::preview_drop(),
             cx,
@@ -16000,7 +16015,14 @@ mod tests {
             shared: false,
             loading: false,
             max_post_size: DEFAULT_MAX_POST_SIZE,
-            profiles: vec![person("grace")],
+            // The user, "greta", never suggests themselves (#2144).
+            profiles: vec![
+                person("grace"),
+                UserProfile {
+                    own: true,
+                    ..person("greta")
+                },
+            ],
             typing: vec![],
             notifications: ChannelNotifications::default(),
             id: "c".into(),
@@ -16047,7 +16069,11 @@ mod tests {
                 view.ask_people('@', "gr", cx);
                 view.ask_people(':', "gr", cx);
                 assert_eq!(values(view, "gr"), ["@grace"]);
-                view.set_suggested("gr".into(), vec![person("grace"), person("greg")], cx);
+                view.set_suggested(
+                    "gr".into(),
+                    vec![person("grace"), person("greg"), person("greta")],
+                    cx,
+                );
                 assert_eq!(values(view, "gr"), ["@grace", "@greg"]);
                 // A longer query narrows what the server said.
                 assert_eq!(values(view, "gre"), ["@greg"]);

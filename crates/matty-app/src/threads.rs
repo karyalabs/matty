@@ -1673,10 +1673,13 @@ impl ThreadsView {
                             ),
                     )
                     .child(
+                        // Two whole lines, the second ending in an ellipsis
+                        // (#2142): a fixed height cut the second line
+                        // mid-glyph.
                         div()
-                            .max_h(theme.space(9.))
-                            .overflow_hidden()
                             .type_style(style::UI, &theme)
+                            .line_clamp(2)
+                            .text_ellipsis()
                             .text_color(theme.colors.muted_foreground)
                             .child(root_preview(root, preview, &theme)),
                     )

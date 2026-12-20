@@ -115,10 +115,18 @@ impl ThreadModel {
     /// Where the thread is, as its header names it: `#channel`, or a
     /// direct or group message's people as they are.
     pub fn place(&self) -> SharedString {
-        match self.channel_name.as_ref() {
-            name if self.direct || name.contains(' ') => self.channel_name.clone(),
-            name => format!("#{name}").into(),
-        }
+        place_label(&self.channel_name, self.direct)
+    }
+}
+
+/// A conversation's name as text: `#name` for a channel, public or
+/// private, and a direct or group message's people as they are. Decided
+/// by the conversation's kind, never by its name (#2141).
+pub fn place_label(name: &str, direct: bool) -> SharedString {
+    if direct || name.is_empty() {
+        name.to_string().into()
+    } else {
+        format!("#{name}").into()
     }
 }
 
@@ -344,6 +352,8 @@ pub struct FoundFile {
     pub file: crate::attachments::PostFile,
     pub channel_id: SharedString,
     pub channel_name: SharedString,
+    /// Posted in a direct or group message, named without `#`.
+    pub direct: bool,
     pub post_id: SharedString,
     pub author: SharedString,
     pub day: SharedString,
@@ -680,11 +690,15 @@ pub enum RightPaneContent {
     /// they load.
     ChannelFiles {
         channel_name: SharedString,
+        /// A direct or group message's, named without `#`.
+        direct: bool,
         files: Option<Vec<FoundFile>>,
     },
     /// The current channel's pinned posts, newest first.
     Pinned {
         channel_name: SharedString,
+        /// A direct or group message's, named without `#`.
+        direct: bool,
         posts: Vec<ListedPost>,
     },
     /// The user's saved posts across channels, newest first.
@@ -4152,10 +4166,7 @@ impl RightPaneView {
     fn saved_in_chip(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let (_, name) = self.saved_in.as_ref()?;
         let theme = UiTheme::read(cx).clone();
-        let shown = match name.as_ref() {
-            name if name.contains(' ') => name.to_string(),
-            name => format!("#{name}"),
-        };
+        let shown = name.to_string();
         Some(
             div()
                 .px(theme.space(4.))
@@ -7182,7 +7193,7 @@ impl RightPaneView {
         // Files dropped anywhere on the thread go into the reply (#150).
         let overlay = crate::attachments::drop_overlay(
             "right-pane.drop",
-            crate::attachments::drop_title(&thread.channel_name),
+            crate::attachments::drop_title(&thread.channel_name, thread.direct),
             t!("pane-drop"),
             crate::attachments::preview_drop(),
             cx,
@@ -7999,10 +8010,7 @@ impl RightPaneView {
                     };
                     let view = view.clone();
                     let theme = theme.clone();
-                    let channel = match found.channel_name.as_ref() {
-                        name if name.contains(' ') => name.to_string(),
-                        name => format!("#{name}"),
-                    };
+                    let channel = place_label(&found.channel_name, found.direct).to_string();
                     let (jump_channel, jump_post) =
                         (found.channel_id.clone(), found.post_id.clone());
                     let (jump_view, image_view, file_view) =
@@ -11935,29 +11943,25 @@ impl Render for RightPaneView {
                 ),
             Some(RightPaneContent::ChannelFiles {
                 channel_name,
+                direct,
                 files,
             }) => root
                 .child(self.chromed_header(
                     window,
                     t!("pane-files"),
-                    Some(match channel_name.as_ref() {
-                        name if name.contains(' ') => name.to_string().into(),
-                        name => format!("#{name}").into(),
-                    }),
+                    Some(place_label(&channel_name, direct)),
                     cx,
                 ))
                 .child(self.channel_files(files.as_deref(), cx)),
             Some(RightPaneContent::Pinned {
                 channel_name,
+                direct,
                 posts,
             }) => root
                 .child(self.chromed_header(
                     window,
                     t!("pane-pinned"),
-                    Some(match channel_name.as_ref() {
-                        name if name.contains(' ') => name.to_string().into(),
-                        name => format!("#{name}").into(),
-                    }),
+                    Some(place_label(&channel_name, direct)),
                     cx,
                 ))
                 .when(!posts.is_empty(), |root| {
@@ -12564,6 +12568,7 @@ fn thread_files(thread: &ThreadModel) -> Vec<FoundFile> {
                 file: file.clone(),
                 channel_id: thread.channel_id.clone(),
                 channel_name: thread.channel_name.clone(),
+                direct: thread.direct,
                 post_id: post.id.clone(),
                 author: post.author.clone(),
                 day: post.day.clone(),
@@ -12641,6 +12646,21 @@ fn due_menu(post: &str, due: Option<jiff::civil::Date>, today: jiff::civil::Date
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn places_are_named_by_kind_not_by_spaces() {
+        use super::place_label;
+        // A public channel whose name has a space keeps its `#` (#2141).
+        assert_eq!(
+            place_label("Formatting Tour", false).as_ref(),
+            "#Formatting Tour"
+        );
+        assert_eq!(place_label("design", false).as_ref(), "#design");
+        // A one-word group or direct message gets none.
+        assert_eq!(place_label("ada", true).as_ref(), "ada");
+        assert_eq!(place_label("Ada Lovelace", true).as_ref(), "Ada Lovelace");
+        assert_eq!(place_label("", false).as_ref(), "");
+    }
+
     #[test]
     fn the_member_list_is_one_person_a_line() {
         let person = |username: &str, display_name: &str| UserProfile {

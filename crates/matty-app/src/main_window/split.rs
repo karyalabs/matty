@@ -651,6 +651,7 @@ impl MainWindow {
         self.show_listing(
             RightPaneContent::Pinned {
                 channel_name: channel.name.clone(),
+                direct: channel.kind.is_direct(),
                 posts,
             },
             cx,
