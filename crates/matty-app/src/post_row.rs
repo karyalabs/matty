@@ -64,6 +64,11 @@ pub(crate) trait PostHost: Sized + 'static {
     fn may_react(&self) -> bool {
         true
     }
+    /// Whether `post`'s right-click menu is open, which holds the same
+    /// actions as its hover bar: the bar hides meanwhile (#2148).
+    fn context_menu_on(&self, _post: &str, _cx: &App) -> bool {
+        false
+    }
     /// Whether the pane's post menu or a post's reaction picker is open,
     /// which hides the toolbar's tooltips so they don't sit over it.
     fn post_menu_open(&self, cx: &App) -> bool;
@@ -1074,6 +1079,12 @@ pub(crate) fn hover_actions<H: PostHost>(
         .upgrade()
         .is_some_and(|host| host.read(cx).post_menu_open(cx));
     let may_react = view.upgrade().is_none_or(|host| host.read(cx).may_react());
+    if view
+        .upgrade()
+        .is_some_and(|host| host.read(cx).context_menu_on(&id, cx))
+    {
+        return div().into_any_element();
+    }
     let ephemeral = post.status == PostStatus::Ephemeral;
     // A post whose delete waits takes no new reactions, replies or edits:
     // its bar has the only actions (#1542).
