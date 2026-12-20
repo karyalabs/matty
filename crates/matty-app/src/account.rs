@@ -2,10 +2,11 @@
 //! typing": set own status; §4.5: signing out confirms). Presence, a custom
 //! status, Preferences, Add a server and Sign out, nothing else.
 
+use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::{
     App, AppContext as _, Context, Entity, EventEmitter, Focusable as _, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div,
-    prelude::FluentBuilder as _, px,
+    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Subscription, Window, div, prelude::FluentBuilder as _, px,
 };
 
 use gpui_icons::{LucideIcon, lucide};
@@ -708,25 +709,34 @@ impl AccountView {
     }
 
     /// The sidebar footer's account button (spec §2.6): the avatar with
-    /// its presence dot, the name, and under it the custom status or the
-    /// presence word.
+    /// its presence dot, the name, and under it the custom status, its
+    /// emoji before its text as the web app shows it, or the presence
+    /// word. An emoji set alone is the status; before this it left the
+    /// footer on the presence word.
     fn trigger(&self, cx: &App) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
         let initial = self.account.display_name.to_string();
-        let status = self
-            .account
-            .status
-            .as_ref()
-            .map(|status| status.text.clone())
-            .filter(|text| !text.is_empty());
         let offline = style::PresenceStale::read(cx);
         let presence = self.shown_presence(cx);
-        let line: SharedString = match (status, self.until(cx)) {
-            // Others see the user offline while the app is (#2158).
-            _ if offline => presence_label(presence),
-            (Some(text), _) => text,
-            (None, Some(until)) => format!("{} · {until}", presence_label(presence)).into(),
-            (None, None) => presence_label(presence),
+        // Others see the user offline while the app is (#2158), so the
+        // footer shows the presence word alone then.
+        let status = self.account.status.as_ref().filter(|_| !offline);
+        let emoji = status.map(|status| {
+            custom_status::emoji(&status.emoji, scaled(&theme, metrics::ICON_SMALL), cx)
+        });
+        // The line says the status's text, or the presence word without a
+        // status; a lone emoji leaves it empty.
+        let line: SharedString = match status {
+            Some(status) => status.text.clone(),
+            None => match self.until(cx).filter(|_| !offline) {
+                Some(until) => format!("{} · {until}", presence_label(presence)).into(),
+                None => presence_label(presence),
+            },
+        };
+        // What the line reads as: a lone emoji stands for itself.
+        let label: SharedString = match status {
+            Some(status) => status.label().into(),
+            None => line.clone(),
         };
         let avatar = style::with_sidebar_presence(
             crate::avatars::with_picture(
@@ -764,10 +774,20 @@ impl AccountView {
                     )
                     .child(
                         div()
-                            .truncate()
+                            .id("account.status.line")
+                            .role(gpui_kit::Role::Status)
+                            .aria_label(label)
+                            .test_support()
+                            .flex()
+                            .items_center()
+                            .gap(theme.space(1.))
+                            .min_w_0()
                             .type_style(style::META, &theme)
                             .text_color(theme.colors.sidebar_muted_foreground())
-                            .child(line),
+                            .children(emoji)
+                            .when_some((!line.is_empty()).then_some(line), |this, line| {
+                                this.child(div().min_w_0().truncate().child(line))
+                            }),
                     ),
             )
     }
@@ -1235,6 +1255,74 @@ mod tests {
             cx.run_until_parked();
             cx.update(|cx| assert_eq!(view.read(cx).account.presence, presence));
         }
+    }
+
+    /// A status set with its emoji alone left the footer on the presence
+    /// word: the footer drew the text only. The emoji leads the line now.
+    #[gpui_kit::test]
+    fn the_footer_shows_the_status_emoji(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| {
+            crate::ui::theme::init(cx);
+            crate::settings::SettingsStore::init(None, cx);
+        });
+        let status = |emoji: &str, text: &str| StatusLine {
+            emoji: emoji.into(),
+            text: text.into(),
+            until: None,
+            duration: Duration::DontClear,
+        };
+        let window = cx.add_window(|window, cx| {
+            let mut account = shown(Presence::Online, None);
+            account.status = Some(status("anonymous", ""));
+            AccountView::new(account, window, cx)
+        });
+        let view = window.root(cx).unwrap();
+        let mut cx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+        let draw = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+        };
+        // What the footer's line reads as, by its element's path.
+        let line = |cx: &mut gpui_kit::VisualTestContext| {
+            use gpui_kit::test::TestQueryExt as _;
+            cx.update(|window, _| {
+                window
+                    .elements()
+                    .into_iter()
+                    .find(|element| {
+                        element.path().last()
+                            == Some(&gpui_kit::ElementId::Name("account.status.line".into()))
+                    })
+                    .and_then(|element| element.label().map(str::to_owned))
+            })
+        };
+        draw(&mut cx);
+        // A custom emoji reads as its name until its image lands.
+        assert_eq!(line(&mut cx).as_deref(), Some(":anonymous:"));
+        assert_ne!(
+            line(&mut cx).as_deref(),
+            Some(presence_label(Presence::Online).as_ref()),
+            "no presence word under a status"
+        );
+        let set = |cx: &mut gpui_kit::VisualTestContext, status: Option<StatusLine>| {
+            cx.update(|_, cx| {
+                view.update(cx, |this, cx| {
+                    this.account.status = status;
+                    cx.notify();
+                })
+            });
+            draw(cx);
+        };
+        set(&mut cx, Some(status("calendar", "Till Friday")));
+        assert_eq!(
+            line(&mut cx),
+            Some(status("calendar", "Till Friday").label())
+        );
+        set(&mut cx, None);
+        assert_eq!(
+            line(&mut cx),
+            Some(presence_label(Presence::Online).to_string())
+        );
     }
 
     fn shown(presence: Presence, dnd_end: Option<i64>) -> Account {
