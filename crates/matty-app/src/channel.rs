@@ -17919,10 +17919,19 @@ mod tests {
         press("More actions", (0., 0.), MouseButton::Left, cx);
         assert!(open(cx));
         cx.simulate_keystrokes("escape");
-        // On the post's text, left of its hover bar.
-        press("More actions", (-240., 0.), MouseButton::Right, cx);
+        // On the post's text, left of its hover bar, which hides while the
+        // right-click menu is open (#2148).
+        let text = label_center("More actions", cx) - gpui_kit::point(px(240.), px(0.));
+        press_at(text, MouseButton::Right, cx);
         assert!(open(cx));
-        press("More actions", (-240., 0.), MouseButton::Right, cx);
+        assert!(
+            cx.update(|window, _| {
+                use gpui_kit::test::TestQueryExt as _;
+                window.try_find_by_label("More actions").is_none()
+            }),
+            "the menu holds the bar's actions"
+        );
+        press_at(text, MouseButton::Right, cx);
         assert!(!open(cx), "the second right-click closes it");
     }
 
@@ -18016,7 +18025,8 @@ mod tests {
         assert!(!bar_after_leaving(cx), "closed by picking an item");
 
         hover_post(cx);
-        press("More actions", (-240., 0.), MouseButton::Right, cx);
+        let text = label_center("More actions", cx) - gpui_kit::point(px(240.), px(0.));
+        press_at(text, MouseButton::Right, cx);
         cx.simulate_keystrokes("escape");
         assert!(
             !bar_after_leaving(cx),
@@ -18024,8 +18034,9 @@ mod tests {
         );
 
         hover_post(cx);
-        press("More actions", (-240., 0.), MouseButton::Right, cx);
-        press("More actions", (-240., 0.), MouseButton::Right, cx);
+        let text = label_center("More actions", cx) - gpui_kit::point(px(240.), px(0.));
+        press_at(text, MouseButton::Right, cx);
+        press_at(text, MouseButton::Right, cx);
         assert!(
             !bar_after_leaving(cx),
             "a right-click menu closed by another"
@@ -18191,6 +18202,30 @@ mod tests {
 
     /// Presses and lets go of `button` at `offset` from the middle of the
     /// button labelled `label`.
+    /// The middle of the element named `label`, as drawn now.
+    fn label_center(
+        label: &str,
+        cx: &mut gpui_kit::VisualTestContext,
+    ) -> gpui_kit::Point<gpui_kit::Pixels> {
+        use gpui_kit::test::TestQueryExt as _;
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.update(|window, _| window.find_by_label(label).bounds().center())
+    }
+
+    /// Presses and releases `button` at `at`.
+    fn press_at(
+        at: gpui_kit::Point<gpui_kit::Pixels>,
+        button: gpui_kit::MouseButton,
+        cx: &mut gpui_kit::VisualTestContext,
+    ) {
+        cx.simulate_mouse_move(at, None, gpui_kit::Modifiers::none());
+        cx.simulate_mouse_down(at, button, gpui_kit::Modifiers::none());
+        cx.simulate_mouse_up(at, button, gpui_kit::Modifiers::none());
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+    }
+
     fn press(
         label: &str,
         offset: (f32, f32),
