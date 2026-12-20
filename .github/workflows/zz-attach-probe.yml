@@ -1,0 +1,29 @@
+# Temporary probe for matty#2184: can the workflow's own GITHUB_TOKEN upload a
+# PR attachment? Removed before this pull request merges.
+name: attach-probe
+on:
+  pull_request:
+    paths: ['.github/workflows/zz-attach-probe.yml']
+permissions:
+  contents: read
+  pull-requests: write
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Upload a generated test image with GITHUB_TOKEN
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import zlib, struct
+          w, h = 64, 32
+          raw = b''.join(b'\x00' + bytes([40, 120, 200]) * w for _ in range(h))
+          def chunk(t, d): return struct.pack('>I', len(d)) + t + d + struct.pack('>I', zlib.crc32(t + d))
+          png = b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 2, 0, 0, 0)) + chunk(b'IDAT', zlib.compress(raw)) + chunk(b'IEND', b'')
+          open('probe.png', 'wb').write(png)
+          PY
+          curl -sS -w '\nHTTP %{http_code}\n' -X POST \
+            "https://uploads.github.com/user-attachments/assets?name=probe.png&content_type=image/png&repository_id=${{ github.event.repository.id }}" \
+            -H "Authorization: Bearer $GH_TOKEN" -H "Content-Type: application/octet-stream" \
+            -H "Accept: application/vnd.github+json" --data-binary @probe.png
