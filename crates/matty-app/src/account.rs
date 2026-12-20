@@ -697,6 +697,16 @@ impl AccountView {
         dialog("account.dnd.custom", &self.custom, popup, window, cx)
     }
 
+    /// The presence the footer shows: Offline while the app is, whatever
+    /// the user chose (#2158).
+    fn shown_presence(&self, cx: &App) -> Presence {
+        if style::PresenceStale::read(cx) {
+            Presence::Offline
+        } else {
+            self.account.presence
+        }
+    }
+
     /// The sidebar footer's account button (spec §2.6): the avatar with
     /// its presence dot, the name, and under it the custom status or the
     /// presence word.
@@ -709,12 +719,14 @@ impl AccountView {
             .as_ref()
             .map(|status| status.text.clone())
             .filter(|text| !text.is_empty());
+        let offline = style::PresenceStale::read(cx);
+        let presence = self.shown_presence(cx);
         let line: SharedString = match (status, self.until(cx)) {
+            // Others see the user offline while the app is (#2158).
+            _ if offline => presence_label(presence),
             (Some(text), _) => text,
-            (None, Some(until)) => {
-                format!("{} · {until}", presence_label(self.account.presence)).into()
-            }
-            (None, None) => presence_label(self.account.presence),
+            (None, Some(until)) => format!("{} · {until}", presence_label(presence)).into(),
+            (None, None) => presence_label(presence),
         };
         let avatar = style::with_sidebar_presence(
             crate::avatars::with_picture(
@@ -727,7 +739,7 @@ impl AccountView {
                 cx,
             ),
             26.,
-            Some(self.account.presence),
+            Some(presence),
             theme.colors.sidebar,
             cx,
         );
@@ -1133,8 +1145,8 @@ impl Render for AccountView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = UiTheme::read(cx).clone();
         let name = self.account.display_name.to_string();
-        let presence = presence_label(self.account.presence).to_lowercase();
-        let label = match self.until(cx) {
+        let presence = presence_label(self.shown_presence(cx)).to_lowercase();
+        let label = match self.until(cx).filter(|_| !style::PresenceStale::read(cx)) {
             Some(until) => t!(
                 "account-trigger-until",
                 name = name,

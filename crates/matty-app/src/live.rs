@@ -220,6 +220,9 @@ pub struct Live {
     failed: std::collections::HashSet<String>,
     /// Per channel, sends still waiting to go.
     queued: HashMap<String, usize>,
+    /// Per channel, every unsent message, failed ones included, oldest
+    /// first, for the outbox list (#2158).
+    outbox: HashMap<String, Arc<[matty_sync::Outgoing]>>,
     /// The open channel as stored, the user's membership, and its counts
     /// once fetched.
     channel: Option<Arc<Channel>>,
@@ -535,6 +538,10 @@ pub struct Update {
     /// Messages waiting to send across every channel, failed ones left
     /// out, for the connection banner (#195).
     pub queued: Option<usize>,
+    /// Every unsent message across channels, failed ones included, oldest
+    /// first, when that changed: the outbox list behind the banner's count
+    /// (#2158).
+    pub outbox: Option<Vec<matty_sync::Outgoing>>,
     /// The user's own presence from the server, with when Do not disturb
     /// ends if the server said (#190).
     pub own_presence: Option<(Presence, Option<i64>)>,
@@ -1295,6 +1302,7 @@ impl Live {
                 interactive: Default::default(),
                 failed: Default::default(),
                 queued: HashMap::new(),
+                outbox: HashMap::new(),
                 channel: None,
                 member: None,
                 stats: None,
@@ -2473,6 +2481,17 @@ impl Live {
 
     fn typing_names(&self) -> Vec<SharedString> {
         self.names_of(&self.typing)
+    }
+
+    /// Every unsent message, oldest first, whatever its channel.
+    fn outbox_rows(&self) -> Vec<matty_sync::Outgoing> {
+        let mut rows: Vec<matty_sync::Outgoing> = self
+            .outbox
+            .values()
+            .flat_map(|sends| sends.iter().cloned())
+            .collect();
+        rows.sort_by_key(|send| send.created_at);
+        rows
     }
 
     fn thread_typing_names(&self) -> Vec<SharedString> {
@@ -5479,6 +5498,14 @@ impl Live {
                 let now: usize = self.queued.values().sum();
                 if now != before {
                     update.queued = Some(now);
+                }
+                if self.outbox.get(channel_id).map_or(&[][..], |old| &**old) != &**sends {
+                    if sends.is_empty() {
+                        self.outbox.remove(channel_id);
+                    } else {
+                        self.outbox.insert(channel_id.clone(), sends.clone());
+                    }
+                    update.outbox = Some(self.outbox_rows());
                 }
                 if !self.is_open(channel_id) {
                     return update;

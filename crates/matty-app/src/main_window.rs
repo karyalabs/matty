@@ -154,10 +154,10 @@ fn banner_grace(state: &ConnectionState) -> std::time::Duration {
     }
 }
 
-/// What the connection banner says for `state` with `queued` messages
-/// waiting, and whether it is the offline one (with Retry now); `None`
-/// when online (#162).
-fn banner_text(state: &ConnectionState, queued: usize) -> Option<(SharedString, bool)> {
+/// What the connection banner says for `state`, and whether it is the
+/// offline one (with Retry now); `None` when online (#162). The messages
+/// waiting to send follow it as a link to their list (#195, #2158).
+fn banner_text(state: &ConnectionState) -> Option<(SharedString, bool)> {
     let (text, offline): (SharedString, bool) = match state {
         ConnectionState::Online => return None,
         ConnectionState::Reconnecting { attempt } if *attempt <= 1 => {
@@ -181,12 +181,6 @@ fn banner_text(state: &ConnectionState, queued: usize) -> Option<(SharedString, 
                 .into(),
             false,
         ),
-    };
-    // What is waiting goes when the connection is back (#195).
-    let text = match queued {
-        0 => text,
-        1 => format!("{text} 1 message waiting to send.").into(),
-        n => format!("{text} {n} messages waiting to send.").into(),
     };
     Some((text, offline))
 }
@@ -266,6 +260,7 @@ mod font_menus;
 mod layout;
 mod open_items;
 mod other_servers;
+mod outbox;
 mod popouts;
 mod priority;
 mod quick_switch;
@@ -513,6 +508,8 @@ pub struct MainWindow {
     banner_timer: Option<gpui_kit::Task<()>>,
     /// Messages waiting to send, for the banner (#195).
     queued: usize,
+    /// Every unsent message, oldest first, for the banner's list (#2158).
+    outbox: Vec<matty_sync::Outgoing>,
     /// The system console's announcement banner, when an admin set one.
     announcement: Option<matty_api::capabilities::Announcement>,
     /// The banner text the user closed, so it stays closed until an admin
@@ -2532,6 +2529,7 @@ impl MainWindow {
             announcement_closed: None,
             asked_public_link: None,
             queued: crate::preview::queued(),
+            outbox: Vec::new(),
             history,
             history_at: 0,
             live: None,
@@ -5536,6 +5534,9 @@ impl MainWindow {
         if let Some(queued) = update.queued {
             self.queued = queued;
             cx.notify();
+        }
+        if let Some(outbox) = update.outbox {
+            self.set_outbox(outbox, cx);
         }
         if let Some((display_name, username)) = update.me {
             self.renamed(display_name, username, cx);
@@ -9068,6 +9069,23 @@ impl MainWindow {
     /// so) don't slide it down and straight back up. Once open, it follows
     /// the state at once and stays at least `BANNER_SHOWN_AT_LEAST`.
     fn update_banner(&mut self, cx: &mut Context<Self>) {
+        self.update_banner_state(cx);
+        self.mark_presence_stale(cx);
+    }
+
+    /// While the banner says the connection is gone, presence on screen
+    /// is as old as the connection: others' fades and the user's own
+    /// reads Offline (#2158).
+    fn mark_presence_stale(&mut self, cx: &mut Context<Self>) {
+        let stale = !matches!(self.banner, ConnectionState::Online | ConnectionState::Demo);
+        if style::PresenceStale::read(cx) != stale {
+            cx.set_global(style::PresenceStale(stale));
+            self.account.update(cx, |_, cx| cx.notify());
+            cx.refresh_windows();
+        }
+    }
+
+    fn update_banner_state(&mut self, cx: &mut Context<Self>) {
         let now = cx.background_executor().now();
         match (&self.connection, &self.banner) {
             (ConnectionState::Online, ConnectionState::Online) => {
@@ -9128,6 +9146,7 @@ impl MainWindow {
         self.banner_last = self.connection.clone();
         self.banner_at = Some(now);
         self.banner_timer = None;
+        self.mark_presence_stale(cx);
         cx.notify();
     }
 
@@ -9340,7 +9359,7 @@ impl MainWindow {
         } else {
             &self.banner_last
         };
-        let (text, offline) = banner_text(state, self.queued)?;
+        let (text, offline) = banner_text(state)?;
         let icon: gpui_kit::AnyElement = if offline {
             lucide(LucideIcon::WifiOff)
                 .size(scaled(&theme, metrics::ICON_SMALL))
@@ -9383,6 +9402,9 @@ impl MainWindow {
             // In a narrow window the words give way, so the button after
             // them stays on screen.
             .child(div().min_w_0().truncate().child(text))
+            // What is waiting goes when the connection is back (#195); the
+            // count opens the list and never gives way to the words.
+            .children(self.outbox_link(cx))
             .when(matches!(state, ConnectionState::Demo), |row| {
                 row.child(
                     Button::new("banner.connect")
@@ -13206,7 +13228,7 @@ mod banner_tests {
             ConnectionState::Demo,
             "no grace for the demo"
         );
-        let (text, _) = super::banner_text(&ConnectionState::Demo, 0).unwrap();
+        let (text, _) = super::banner_text(&ConnectionState::Demo).unwrap();
         assert!(text.starts_with("This is a demo workspace"));
 
         cx.update(|_, cx| main.update(cx, |main, cx| main.leave_demo(cx)));
@@ -13401,36 +13423,25 @@ mod tests {
 
     #[test]
     fn the_banner_says_what_the_connection_is_doing() {
-        let say = |state, queued| {
-            banner_text(&state, queued).map(|(text, offline)| (text.to_string(), offline))
-        };
-        assert_eq!(say(ConnectionState::Online, 0), None);
+        let say = |state| banner_text(&state).map(|(text, offline)| (text.to_string(), offline));
         assert_eq!(
-            say(ConnectionState::Online, 3),
+            say(ConnectionState::Online),
             None,
             "nothing shows while online"
         );
         assert_eq!(
-            say(ConnectionState::Reconnecting { attempt: 1 }, 0),
+            say(ConnectionState::Reconnecting { attempt: 1 }),
             Some(("Connection lost. Reconnecting…".into(), false))
         );
         assert_eq!(
-            say(ConnectionState::Reconnecting { attempt: 4 }, 0),
+            say(ConnectionState::Reconnecting { attempt: 4 }),
             Some(("Connection lost. Reconnecting (attempt 4)…".into(), false))
         );
         let offline = "You're offline. Matty shows what it has and sends when you're back.";
         assert_eq!(
-            say(ConnectionState::Offline, 0),
+            say(ConnectionState::Offline),
             Some((offline.into(), true)),
             "only the offline banner offers Retry now"
-        );
-        assert_eq!(
-            say(ConnectionState::Offline, 1),
-            Some((format!("{offline} 1 message waiting to send."), true))
-        );
-        assert_eq!(
-            say(ConnectionState::Reconnecting { attempt: 2 }, 5).map(|(text, _)| text),
-            Some("Connection lost. Reconnecting (attempt 2)… 5 messages waiting to send.".into())
         );
     }
 
