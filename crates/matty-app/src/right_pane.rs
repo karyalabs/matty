@@ -44,7 +44,7 @@ use crate::ui::{
     menu::{MenuItem, MenuState},
     message::{MessageHighlight, new_messages_divider},
     message_list::{MessageList, MessageListState},
-    popover::popover,
+    popover::{hover_popover, popover},
     spinner::Spinner,
     theme::UiTheme,
 };
@@ -1366,6 +1366,9 @@ pub struct RightPaneView {
     /// People the thread's authors are looked up in for their presence
     /// dots (#135); the window keeps it in step with the channel's.
     profiles: Vec<UserProfile>,
+    /// Part of every profile card's id: bumping it after a card's action
+    /// closes the card, since a new id starts closed.
+    profile_cards: usize,
     /// What the server said about names typed after `@` in a reply.
     people: crate::channel::PeopleAsk,
     /// The server's people for the name typed after search's `from:`.
@@ -2658,6 +2661,7 @@ impl RightPaneView {
             me: me.into(),
             me_username: SharedString::default(),
             profiles: Vec::new(),
+            profile_cards: 0,
             people: crate::channel::PeopleAsk::default(),
             authors: crate::channel::PeopleAsk::default(),
             directory: std::sync::Arc::default(),
@@ -3816,6 +3820,149 @@ impl RightPaneView {
     fn author_in(view: &gpui_kit::WeakEntity<Self>, author: &str, cx: &App) -> Author {
         view.upgrade()
             .and_then(|pane| pane.read(cx).author_of(author))
+    }
+
+    /// The profile of whoever wrote as `user_id` in the open thread, for
+    /// their avatar's and name's card: among the thread's people first
+    /// (#1847), then the channel's.
+    fn profile_of(&self, user_id: &str) -> Option<UserProfile> {
+        self.thread_people()
+            .into_iter()
+            .chain(self.profiles.iter())
+            .find(|profile| profile.user_id.as_ref() == user_id)
+            .cloned()
+    }
+
+    /// [`Self::profile_of`] with the card count, for a row drawn outside
+    /// the pane's own render; `None` for an author nobody knows.
+    fn author_profile(
+        view: &gpui_kit::WeakEntity<Self>,
+        post: &Post,
+        cx: &App,
+    ) -> Option<(UserProfile, usize)> {
+        view.upgrade().and_then(|pane| {
+            let pane = pane.read(cx);
+            pane.profile_of(&post.author_id)
+                .map(|profile| (profile, pane.profile_cards))
+        })
+    }
+
+    /// `trigger` wrapped in the author's profile card: resting on it opens
+    /// the card, and a click or Enter pins it (gpuicn's hover popover,
+    /// #118), as in the channel. `slot` keeps the avatar's card and the
+    /// name's apart, and `card` is the pane's card count, so an action's
+    /// bump closes it. The click that pins the card must not reach the row
+    /// (#680).
+    fn profile_popover(
+        view: &gpui_kit::WeakEntity<Self>,
+        id: &str,
+        slot: &str,
+        card: usize,
+        label: impl Into<SharedString>,
+        trigger: impl IntoElement,
+        profile: UserProfile,
+    ) -> gpui_kit::AnyElement {
+        let view = view.clone();
+        let card_id: SharedString = format!("thread.{id}.{slot}.{card}").into();
+        let popover = hover_popover(gpui_kit::ElementId::Name(card_id.clone()), label)
+            .trigger(trigger)
+            .content(move |_, cx| {
+                if profile.attributes.is_none() {
+                    let (view, user_id) = (view.clone(), profile.user_id.clone());
+                    cx.defer(move |cx| {
+                        view.update(cx, |_, cx| cx.emit(RightPaneEvent::ProfileShown(user_id)))
+                            .ok();
+                    });
+                }
+                // Each action closes the card by giving it a fresh id.
+                let close = |view: &gpui_kit::WeakEntity<Self>, cx: &mut App| {
+                    view.update(cx, |this, cx| {
+                        this.profile_cards += 1;
+                        cx.notify();
+                    })
+                    .ok();
+                };
+                let (message, mention, view_view, add, status) = (
+                    view.clone(),
+                    view.clone(),
+                    view.clone(),
+                    view.clone(),
+                    view.clone(),
+                );
+                let (message_profile, mention_profile, view_profile, add_profile) = (
+                    profile.clone(),
+                    profile.clone(),
+                    profile.clone(),
+                    profile.clone(),
+                );
+                let own = profile.own;
+                profile_card(
+                    &card_id,
+                    &profile,
+                    ProfileActions {
+                        on_message: Box::new(move |_, cx| {
+                            close(&message, cx);
+                            let event = RightPaneEvent::OpenDirect {
+                                user_id: message_profile.user_id.clone(),
+                                username: message_profile.username.clone(),
+                                display_name: message_profile.display_name.clone(),
+                            };
+                            message.update(cx, |_, cx| cx.emit(event)).ok();
+                        }),
+                        on_mention: Box::new(move |window, cx| {
+                            close(&mention, cx);
+                            if own {
+                                window.dispatch_action(Box::new(crate::profile::EditProfile), cx);
+                                return;
+                            }
+                            let event = RightPaneEvent::Mention(mention_profile.username.clone());
+                            mention.update(cx, |_, cx| cx.emit(event)).ok();
+                        }),
+                        on_view: Some(Box::new(move |_, cx| {
+                            close(&view_view, cx);
+                            let event = RightPaneEvent::ViewProfile(view_profile.clone());
+                            view_view.update(cx, |_, cx| cx.emit(event)).ok();
+                        })),
+                        on_add_to_channel: (!own).then(|| -> crate::profile::ProfileAction {
+                            Box::new(move |_, cx| {
+                                close(&add, cx);
+                                let event = RightPaneEvent::AddToChannel(add_profile.clone());
+                                add.update(cx, |_, cx| cx.emit(event)).ok();
+                            })
+                        }),
+                        on_set_status: own.then(|| -> crate::profile::ProfileAction {
+                            Box::new(move |window, cx| {
+                                close(&status, cx);
+                                window.dispatch_action(Box::new(crate::profile::SetStatus), cx);
+                            })
+                        }),
+                        on_close: Box::new({
+                            let view = view.clone();
+                            move |_, cx| close(&view, cx)
+                        }),
+                        channel: Some(Box::new({
+                            let view = view.clone();
+                            move |cx| match &view.upgrade()?.read(cx).content {
+                                Some(RightPaneContent::ChannelInfo(channel)) => {
+                                    Some(channel.id.clone())
+                                }
+                                Some(RightPaneContent::Thread(thread)) => {
+                                    Some(thread.channel_id.clone())
+                                }
+                                _ => None,
+                            }
+                        })),
+                    },
+                    cx,
+                )
+            });
+        div()
+            .id(gpui_kit::ElementId::Name(
+                format!("thread.{id}.{slot}.click").into(),
+            ))
+            .on_click(|_, _, cx| cx.stop_propagation())
+            .child(popover)
+            .into_any_element()
     }
 
     /// The reply box's key context: a composer, empty while nothing is
@@ -6540,13 +6687,17 @@ impl RightPaneView {
     }
 
     /// A post's avatar, with the author's presence dot when the author is
-    /// a known person (#135).
+    /// a known person (#135), and in the author's profile card when their
+    /// profile is: resting on it opens the card, a click pins it, as in
+    /// the channel.
     fn avatar(
+        view: &gpui_kit::WeakEntity<Self>,
         id: &str,
         post: &Post,
         presence: Option<Presence>,
         initial: String,
-        cx: &App,
+        profile: Option<(UserProfile, usize)>,
+        cx: &mut App,
     ) -> gpui_kit::AnyElement {
         if let Some(webhook) = &post.webhook {
             let id = format!("thread.{id}.avatar").into();
@@ -6561,18 +6712,73 @@ impl RightPaneView {
             &post.author_id,
             cx,
         );
-        let Some(presence) = style::transcript_presence(presence) else {
-            return avatar.aria_label(post.author.clone()).into_any_element();
+        let presence = style::transcript_presence(presence);
+        let avatar = match presence {
+            Some(presence) => style::with_presence(
+                avatar.aria_label(post.author.clone()),
+                32.,
+                Some(presence),
+                UiTheme::read(cx).colors.background,
+                cx,
+            )
+            .into_any_element(),
+            None => avatar.aria_label(post.author.clone()).into_any_element(),
         };
-        let theme = UiTheme::read(cx);
-        style::with_presence(
-            avatar.aria_label(post.author.clone()),
-            32.,
-            Some(presence),
-            theme.colors.background,
-            cx,
+        let Some((profile, card)) = profile else {
+            return avatar;
+        };
+        let label = match presence {
+            Some(presence) => style::presence_name(&post.author, presence),
+            None => post.author.clone(),
+        };
+        Self::profile_popover(view, id, "avatar", card, label, avatar, profile)
+    }
+
+    /// The author's name as a trigger for the same profile card as the
+    /// avatar, reachable with Tab, as in the channel (#212); the row's
+    /// tag, status emoji and AI mark follow it. `None` keeps the row's
+    /// plain name: a webhook's, or an author nobody knows.
+    fn author_name(
+        view: &gpui_kit::WeakEntity<Self>,
+        id: &str,
+        post: &Post,
+        profile: Option<(UserProfile, usize)>,
+        cx: &mut App,
+    ) -> Option<gpui_kit::AnyElement> {
+        if post.webhook.is_some() {
+            return None;
+        }
+        let (profile, card) = profile?;
+        let name = post.author.clone();
+        let popover = Self::profile_popover(
+            view,
+            id,
+            "author",
+            card,
+            name.clone(),
+            div().child(name),
+            profile.clone(),
+        );
+        let tag = post.tag.or(profile.tag);
+        let status = post_row::author_status(Self::PREFIX, post, cx);
+        if tag.is_none() && status.is_none() && post.ai_generated.is_none() {
+            return Some(popover);
+        }
+        Some(
+            div()
+                .flex()
+                .items_center()
+                .gap(UiTheme::read(cx).space(1.5))
+                .child(popover)
+                .children(status)
+                .children(tag.map(|tag| crate::profile::author_tag(tag, cx)))
+                .children(
+                    post.ai_generated
+                        .clone()
+                        .map(|tip| crate::profile::ai_mark(tip, cx)),
+                )
+                .into_any_element(),
         )
-        .into_any_element()
     }
 
     fn post_row(
@@ -6587,9 +6793,13 @@ impl RightPaneView {
             bool,
             f32,
         ),
-        author: Author,
+        // Presence and time zone (#135), and the profile whose card the
+        // avatar and name open: given for the pane's thread alone, so the
+        // listings' rows keep their plain avatars.
+        author: (Author, Option<(UserProfile, usize)>),
         cx: &mut App,
     ) -> impl IntoElement + use<> {
+        let (author, profile) = author;
         let (presence, zone) = author.unzip();
         let (presence, zone) = (presence.flatten(), zone.flatten());
         let theme = UiTheme::read(cx).clone();
@@ -6613,8 +6823,8 @@ impl RightPaneView {
                 away,
                 highlight,
                 continuation: post.continues && !root,
-                avatar: Self::avatar(&id, post, presence, initial, cx),
-                author: None,
+                avatar: Self::avatar(view, &id, post, presence, initial, profile.clone(), cx),
+                author: Self::author_name(view, &id, post, profile, cx),
                 editor,
                 above_body: None,
                 embeds: menus.map(|menus| (menus, collapsed)),
@@ -7096,7 +7306,10 @@ impl RightPaneView {
                         true,
                         image_width,
                     ),
-                    Self::author_in(&view, &model.root.author, cx),
+                    (
+                        Self::author_in(&view, &model.root.author, cx),
+                        Self::author_profile(&view, &model.root, cx),
+                    ),
                     cx,
                 )
                 .into_any_element(),
@@ -7136,7 +7349,10 @@ impl RightPaneView {
                                 true,
                                 image_width,
                             ),
-                            Self::author_in(&view, &reply.author, cx),
+                            (
+                                Self::author_in(&view, &reply.author, cx),
+                                Self::author_profile(&view, reply, cx),
+                            ),
                             cx,
                         );
                         if model.new_from.as_ref() == Some(&reply.id) {
@@ -8319,7 +8535,7 @@ impl RightPaneView {
                                 false,
                                 self.inline_image_width(cx),
                             ),
-                            self.author_of(&item.post.author),
+                            (self.author_of(&item.post.author), None),
                             cx,
                         ))
                     })
@@ -8882,7 +9098,7 @@ impl RightPaneView {
                                     false,
                                     image_width,
                                 ),
-                                this.author_of(&item.post.author),
+                                (this.author_of(&item.post.author), None),
                                 cx,
                             ))
                             .children(
@@ -13300,6 +13516,76 @@ mod tests {
             .expect("hovering shows the add-reaction button");
         cx.simulate_click(react.center(), Default::default());
         assert!(view.read_with(&cx, |pane, _| pane.picker_open));
+    }
+
+    /// The thread's avatar and name open the author's profile card, as in
+    /// the channel (#118, #212): a click pins it, resting on the name opens
+    /// it, and the card asks for the person's attributes.
+    #[gpui_kit::test]
+    fn a_thread_avatar_opens_the_authors_profile_card(cx: &mut gpui_kit::TestAppContext) {
+        let (view, events, mut cx) = pane(cx);
+        let ada = crate::preview::profiles().remove(0);
+        let mut model = thread(0..1, false, false);
+        model.root.author = ada.display_name.clone();
+        model.root.author_id = ada.user_id.clone();
+        model.people = vec![ada.clone()];
+        cx.update(|_, cx| view.update(cx, |pane, cx| pane.set_thread(model, cx)));
+        draw(&mut cx);
+        // The popover's trigger is gpuicn's button: found by the id it gives
+        // the card's, with a card count of zero.
+        let trigger = |cx: &mut gpui_kit::VisualTestContext, slot: &str| {
+            use gpui_kit::test::TestWindowExt as _;
+            let id = gpui_kit::ElementId::NamedChild(
+                std::sync::Arc::new(gpui_kit::ElementId::Name(
+                    format!("thread.root.{slot}.0").into(),
+                )),
+                "trigger".into(),
+            );
+            cx.update(|window, _| window.find(id).bounds())
+        };
+        let open_cards = |cx: &mut gpui_kit::VisualTestContext| {
+            use gpui_kit::test::TestQueryExt as _;
+            cx.update(|window, _| {
+                window
+                    .find_all_by_role(gpui_kit::Role::Dialog)
+                    .into_iter()
+                    .filter(|card| card.label() == Some(ada.display_name.as_ref()))
+                    .count()
+            })
+        };
+        let avatar = trigger(&mut cx, "avatar");
+        let name = trigger(&mut cx, "author");
+        assert_eq!(open_cards(&mut cx), 0, "no card before the pointer comes");
+        cx.simulate_click(avatar.center(), Default::default());
+        draw(&mut cx);
+        cx.run_until_parked();
+        // Asked for on every frame the card draws without them, as the
+        // channel asks; the window dedupes the request.
+        assert!(
+            !events.borrow().is_empty()
+                && events.borrow().iter().all(
+                    |event| matches!(event, RightPaneEvent::ProfileShown(id) if *id == ada.user_id)
+                ),
+            "a click on the avatar opens the card, which asks for the attributes: {:?}",
+            events.borrow()
+        );
+        assert_eq!(open_cards(&mut cx), 1, "the click pins the avatar's card");
+        events.borrow_mut().clear();
+        cx.simulate_mouse_move(name.center(), None, Default::default());
+        // gpuicn opens a hover popover after a rest of half a second.
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        cx.run_until_parked();
+        draw(&mut cx);
+        assert!(
+            events.borrow().iter().any(
+                |event| matches!(event, RightPaneEvent::ProfileShown(id) if *id == ada.user_id)
+            ),
+            "resting on the name opens the card too"
+        );
+        assert_eq!(open_cards(&mut cx), 2, "the avatar's stays pinned");
+        // Someone unknown keeps a plain avatar: no card to open.
+        assert!(view.read_with(&cx, |pane, _| pane.profile_of("nobody").is_none()));
     }
 
     /// #620: a reaction a reply doesn't have yet shows at once and is
