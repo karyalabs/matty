@@ -240,8 +240,9 @@ become zero, and four integration servers become one.
   organization now (D4), so the queue is available; until Arya turns it on,
   merge trains stay, and T2 runs on the train PR.
 - Stacked PRs stay as they are; a stack enters the queue together.
-- Every PR links its issue and follows the template. Screenshots go in the PR
-  body as GitHub attachments (D6, revised 2026-12-20), never in `docs/`.
+- Every PR links its issue and follows the template. Screenshots go on the PR's
+  Artifacts tab (`scripts/pr-screenshots.py`, D6 revised 2026-12-20), never
+  in `docs/`.
 
 ### 5.4 Releases and versioning
 
@@ -304,7 +305,7 @@ Arya decided all of these on 2026-11-06: "go with the recommendations".
 | D3 | Protect `master`/`main`: require `ci`, linear history, squash only, delete merged branches? | Yes, as organization rulesets |
 | D4 | Move the repositories into a GitHub organization, for the merge queue and shared runners? | Yes, `karyalabs` (done 2026-11-06, section 9) |
 | D5 | Release by merging a release PR, or keep pushing tags? | Release PR, in every repository that publishes |
-| D6 | Where do PR screenshots live instead of `docs/screenshots`? | Revised 2026-12-20: GitHub attachments on the PR itself (`gh --attach` or drag and drop). Until then a separate `karyalabs/assets` repository, which now keeps only README, website and release-note images |
+| D6 | Where do PR screenshots live instead of `docs/screenshots`? | Revised 2026-12-20: a pull request artifact on the PR itself (`scripts/pr-screenshots.py`). Until then a separate `karyalabs/assets` repository, which now keeps only README, website and release-note images |
 | D7 | Release cadence: a weekly beta plus hotfixes? | Yes (Matty); libraries release on demand, at most daily |
 | D8 | Deploy matty.jha.sh from the release pipeline instead of from a Mac? | Yes |
 | D9 | Rewrite history to drop the old screenshots? | No: D3 and D6 stop the growth |

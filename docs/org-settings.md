@@ -106,7 +106,7 @@ release, or a manual run of Release with "Publish the release" ticked.
 `karyalabs/assets`, public, default branch `main`. Since 2026-12-20 it holds
 only images with a stable home: the READMEs (`matty/readme/`), the website
 (`matty/site/`) and release notes (`gpuicn/<version>/`). PR screenshots are
-GitHub attachments on the PR itself, and matty's CI rejects new images under
+pull request artifacts on the PR itself (`scripts/pr-screenshots.py`), and matty's CI rejects new images under
 `docs/`. The old `<repo>/<PR number>/` folders stay so past PRs keep their
 pictures.
 
