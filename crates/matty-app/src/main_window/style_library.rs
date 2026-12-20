@@ -51,6 +51,28 @@ pub(super) fn say(text: SharedString, error: bool, cx: &mut App) {
     });
 }
 
+/// Shows `text` as a toast in Settings with an Undo button that runs
+/// `undo` (#2145).
+pub(super) fn say_with_undo(text: SharedString, undo: impl Fn(&mut App) + 'static, cx: &mut App) {
+    let Some(toasts) = cx
+        .try_global::<StyleToasts>()
+        .and_then(|toasts| toasts.0.upgrade())
+    else {
+        return;
+    };
+    toasts.update(cx, |toasts, cx| {
+        let id = SharedString::from("settings.undo");
+        toasts.dismiss(&id, cx);
+        toasts.push(
+            id,
+            Notice::new(text)
+                .action(t!("undo-delete"), move |_, cx| undo(cx))
+                .timeout(crate::main_window::UNDO_DELETE),
+            cx,
+        );
+    });
+}
+
 /// Which card is selected.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Choice {

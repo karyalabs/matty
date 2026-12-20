@@ -5,6 +5,7 @@ palette-saved-reply = Saved reply: { $name }
 saved-replies-none = No saved replies yet
 saved-replies-save = Save message as a reply
 saved-replies-delete = Delete a saved reply
+saved-replies-deleted = Deleted “{ $name }”
 saved-replies-too-long = Longer than { $max } characters
 saved-replies-already = Already saved
 saved-replies-pinned = For this channel

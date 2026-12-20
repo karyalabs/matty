@@ -247,11 +247,23 @@ pub fn add_link(channel_id: &str, label: &str, url: &str, cx: &mut App) {
     write_links(channel_id, &links, cx);
 }
 
-/// Takes `url` off the user's links for `channel_id`.
+/// Takes `url` off the user's links for `channel_id`, with an Undo toast
+/// that puts the list back as it was (#2145).
 pub fn remove_link(channel_id: &str, url: &str, cx: &mut App) {
-    let mut links = my_links(channel_id, cx);
+    let before = my_links(channel_id, cx);
+    let Some((label, _)) = before.iter().find(|(_, kept)| kept == url).cloned() else {
+        return;
+    };
+    let mut links = before.clone();
     links.retain(|(_, kept)| kept != url);
     write_links(channel_id, &links, cx);
+    let channel_id = channel_id.to_string();
+    crate::main_window::offer_undo(
+        "my-links.removed",
+        crate::t!("my-links-removed", name = label),
+        move |cx| write_links(&channel_id, &before, cx),
+        cx,
+    );
 }
 
 fn write_links(channel_id: &str, links: &[(String, String)], cx: &mut App) {

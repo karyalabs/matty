@@ -384,8 +384,54 @@ pub fn change(slot: i64, name: &str, text: &str, cx: &mut App) {
     );
 }
 
-/// Deletes the reply in `slot`.
+/// Deletes the reply in `slot`, with an Undo toast that puts it back
+/// with its pins (#2145).
 pub fn remove(slot: i64, cx: &mut App) {
+    let Some(gone) = replies(cx).iter().find(|reply| reply.slot == slot).cloned() else {
+        return;
+    };
+    let pinned_in: Vec<String> = crate::settings::SettingsStore::try_global(cx)
+        .map(|store| {
+            store
+                .read(cx)
+                .get()
+                .reply_pins
+                .iter()
+                .filter(|(_, pins)| pins.contains(&slot))
+                .map(|(channel, _)| channel.clone())
+                .collect()
+        })
+        .unwrap_or_default();
+    drop_reply(slot, cx);
+    crate::main_window::offer_undo(
+        "saved-replies.deleted",
+        t!("saved-replies-deleted", name = gone.title().to_string()),
+        move |cx| restore(gone.clone(), &pinned_in, cx),
+        cx,
+    );
+}
+
+/// Puts a deleted reply back in its slot and on the channels it was
+/// pinned to.
+fn restore(reply: Reply, pinned_in: &[String], cx: &mut App) {
+    let Some(mut list) = cx.try_global::<SavedReplies>().cloned() else {
+        return;
+    };
+    if list.replies.iter().any(|kept| kept.slot == reply.slot) {
+        return;
+    }
+    let slot = reply.slot;
+    let value = encode(reply.name.as_deref().unwrap_or(""), &reply.text);
+    let mut replies = (*list.replies).clone();
+    replies.push(reply);
+    replies.sort_by_key(|reply| reply.slot);
+    write(&mut list, replies, preference(slot, &value), false, cx);
+    for channel in pinned_in {
+        pin(channel, slot, true, cx);
+    }
+}
+
+fn drop_reply(slot: i64, cx: &mut App) {
     let Some(mut list) = cx.try_global::<SavedReplies>().cloned() else {
         return;
     };
@@ -1070,5 +1116,39 @@ mod tests {
         );
         let long = "word ".repeat(20);
         assert!(reply(0, &long).title().chars().count() <= 49);
+    }
+
+    /// Delete has no confirm, so its Undo brings the reply back in its
+    /// slot and on the channels it was pinned to (#2145).
+    #[gpui_kit::test]
+    fn a_deleted_reply_comes_back_with_its_pins(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| {
+            crate::settings::SettingsStore::init(None, cx);
+            cx.set_global(SavedReplies {
+                replies: Rc::new(vec![reply(1, "One"), reply(2, "Two")]),
+                save: None,
+            });
+            pin("town", 2, true, cx);
+            let gone = replies(cx)[1].clone();
+            drop_reply(2, cx);
+            assert_eq!(replies(cx).len(), 1);
+            assert!(
+                crate::settings::SettingsStore::global(cx)
+                    .read(cx)
+                    .get()
+                    .reply_pins("town")
+                    .is_empty()
+            );
+            restore(gone, &["town".to_string()], cx);
+            let back: Vec<i64> = replies(cx).iter().map(|reply| reply.slot).collect();
+            assert_eq!(back, [1, 2]);
+            assert_eq!(
+                crate::settings::SettingsStore::global(cx)
+                    .read(cx)
+                    .get()
+                    .reply_pins("town"),
+                [2]
+            );
+        });
     }
 }

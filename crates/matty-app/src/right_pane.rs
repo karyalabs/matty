@@ -3760,6 +3760,17 @@ impl RightPaneView {
         if sent && self.refused_offline("delete", cx) {
             return;
         }
+        // Undo delete's hold already takes back the user's own reply, so
+        // it isn't asked about as well (#2145).
+        let held = sent
+            && self
+                .reply_post(&id)
+                .is_some_and(|post| post.mine && crate::channel::Remote::of(post).is_none())
+            && crate::held_deletes::waits(true, cx);
+        if held {
+            self.discard(id, cx);
+            return;
+        }
         self.discarding = Some(id);
         self.discard.open(window, cx);
         cx.notify();

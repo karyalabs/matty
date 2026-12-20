@@ -4623,8 +4623,25 @@ impl MainWindow {
                             .size(ButtonSize::Sm)
                             .label(t!("prefs-reset-button"))
                             .on_click(cx.listener(|this, _, _, cx| {
+                                // At once, with Undo (#2145).
+                                let before = this.settings.read(cx).get().clone();
                                 this.settings
-                                    .update(cx, |store, cx| store.update(cx, reset_appearance))
+                                    .update(cx, |store, cx| store.update(cx, reset_appearance));
+                                let settings = this.settings.downgrade();
+                                super::style_library::say_with_undo(
+                                    t!("prefs-reset-appearance-done"),
+                                    move |cx| {
+                                        let before = before.clone();
+                                        settings
+                                            .update(cx, |store, cx| {
+                                                store.update(cx, |settings| {
+                                                    restore_appearance(settings, &before)
+                                                })
+                                            })
+                                            .ok();
+                                    },
+                                    cx,
+                                );
                             })),
                     ),
             )
@@ -5082,6 +5099,16 @@ pub(super) fn reset_appearance(settings: &mut Settings) {
     settings.code_font = None;
     settings.text_scale = defaults.text_scale;
     settings.theme_source = defaults.theme_source;
+}
+
+/// Undo for [`reset_appearance`]: the appearance `before` it.
+fn restore_appearance(settings: &mut Settings, before: &Settings) {
+    settings.custom_style = before.custom_style;
+    settings.selected_style = before.selected_style.clone();
+    settings.ui_font = before.ui_font.clone();
+    settings.code_font = before.code_font.clone();
+    settings.text_scale = before.text_scale;
+    settings.theme_source = before.theme_source;
 }
 
 /// Every local setting back to its default, keeping the accounts, saved

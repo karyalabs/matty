@@ -629,6 +629,7 @@ prefs-color-tags-gone = A channel you're no longer in ({ $color })
 prefs-reset = Reset
 prefs-reset-appearance = Reset appearance to defaults
 prefs-reset-appearance-detail = The theme, fonts and text size. Your saved themes stay.
+prefs-reset-appearance-done = Appearance reset to defaults
 prefs-reset-button = Reset
 prefs-reset-all = Reset all local settings
 prefs-reset-all-detail = Everything on this computer except your servers, saved themes and window places.

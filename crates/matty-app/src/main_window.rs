@@ -103,6 +103,43 @@ pub enum ConnectionState {
 /// An announcement's words for the banner, with where its links are: the
 /// banner is one line in the server's colors, so it keeps Markdown's links
 /// and drops the rest of the markup.
+/// The main window's toasts, for an Undo offered from code that has no
+/// window of its own, such as a menu row (#2145).
+struct UndoToasts(gpui_kit::WeakEntity<ToastState>);
+
+impl gpui_kit::Global for UndoToasts {}
+
+/// How long an Undo toast for a local delete stays (#2145).
+pub(crate) const UNDO_DELETE: std::time::Duration = std::time::Duration::from_secs(8);
+
+/// Says `text` in the main window with an Undo button that runs `undo`:
+/// a delete that only the user's own data loses happens at once and can
+/// be taken back, rather than asking first (#2145). A new one with the
+/// same `id` replaces the last.
+pub(crate) fn offer_undo(
+    id: &'static str,
+    text: SharedString,
+    undo: impl Fn(&mut gpui_kit::App) + 'static,
+    cx: &mut gpui_kit::App,
+) {
+    let Some(toasts) = cx
+        .try_global::<UndoToasts>()
+        .and_then(|toasts| toasts.0.upgrade())
+    else {
+        return;
+    };
+    toasts.update(cx, |toasts, cx| {
+        toasts.dismiss(&SharedString::from(id), cx);
+        toasts.push(
+            id,
+            Notice::new(text)
+                .action(crate::t!("undo-delete"), move |_, cx| undo(cx))
+                .timeout(UNDO_DELETE),
+            cx,
+        );
+    });
+}
+
 pub(crate) fn announcement_text(text: &str) -> (String, Vec<(std::ops::Range<usize>, String)>) {
     static LINK: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(r"\[([^\]]+)\]\(([^)\s]+)\)|<?(https?://[^\s>]+[^\s>.,;:!?)])>?")
@@ -1166,6 +1203,7 @@ impl MainWindow {
             }
             toasts
         });
+        cx.set_global(UndoToasts(toasts.downgrade()));
         let updater = crate::updater::UpdatePrompt::start(toasts.clone(), window, cx);
         let updates_itself = !matches!(
             updater.read(cx).status(),

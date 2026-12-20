@@ -12867,6 +12867,22 @@ impl ChannelView {
         if sent && self.refused_offline("delete", cx) {
             return;
         }
+        // With Undo delete on, the user's own message without replies goes
+        // straight into the hold, whose Undo takes it back: asking first as
+        // well is two steps for one choice (#2145).
+        let held =
+            sent && self.shown_post(&id).is_some_and(|post| {
+                post.mine
+                    && Remote::of(post).is_none()
+                    && post
+                        .replies
+                        .as_ref()
+                        .is_none_or(|summary| summary.count == 0)
+            }) && crate::held_deletes::waits(true, cx);
+        if held {
+            self.delete_post(id, window, cx);
+            return;
+        }
         self.deleting = Some(id);
         self.deleting_picked.clear();
         self.delete.open(window, cx);

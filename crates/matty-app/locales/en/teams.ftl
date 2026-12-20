@@ -288,6 +288,8 @@ integrations-trusted-hint = Skip asking people to allow the app when they sign i
 integrations-app-made = Client ID: { $id }. The client secret:
 integrations-app-made-text = Keep the secret private. Your app needs both the client ID and the secret.
 integrations-new-secret = New secret
+integrations-new-secret-ask = The current secret stops working right away.
+integrations-new-secret-confirm = Replace secret
 integrations-new-secret-text = The old secret stops working. Update your app with the new one.
 integrations-secret-created = The app's new client secret:
 

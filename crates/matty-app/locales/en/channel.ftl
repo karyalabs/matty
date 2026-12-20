@@ -589,6 +589,8 @@ palette-read-except = { $count ->
        *[other] Mark read except mentions ({ $count } channels)
     }
 undo-read-undo = Undo
+undo-delete = Undo
+my-links-removed = Removed “{ $name }” from your links
 chan-deleting = Deleting…
 chan-deleting-undo = Undo
 chan-deleting-now = Delete now

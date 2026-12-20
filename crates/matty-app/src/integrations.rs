@@ -201,6 +201,9 @@ pub struct IntegrationsView {
     loaded: Option<Integrations>,
     error: Option<SharedString>,
     confirm_delete: Option<String>,
+    /// The app whose New secret was pressed once: the row asks before the
+    /// old secret stops working (#2145).
+    confirm_secret: Option<String>,
     copied: bool,
     tried: bool,
     name: Entity<InputState>,
@@ -372,6 +375,7 @@ impl IntegrationsView {
             loaded: None,
             error: None,
             confirm_delete: None,
+            confirm_secret: None,
             copied: false,
             tried: false,
             name,
@@ -457,6 +461,7 @@ impl IntegrationsView {
         self.mode = Mode::List;
         self.error = None;
         self.confirm_delete = None;
+        self.confirm_secret = None;
         self.handle.open(window, cx);
         cx.notify();
     }
@@ -635,6 +640,7 @@ impl IntegrationsView {
         self.tried = false;
         self.error = None;
         self.confirm_delete = None;
+        self.confirm_secret = None;
         self.mode = Mode::Form;
         self.focus_first = true;
         cx.notify();
@@ -729,7 +735,16 @@ impl IntegrationsView {
 
     /// Asks for a new secret for the app with `app_id`; the old one stops
     /// working.
+    /// The first press only asks (#2145): the server drops the old secret at
+    /// once, and nothing can bring it back.
     fn regenerate_secret(&mut self, app_id: String, cx: &mut Context<Self>) {
+        if self.confirm_secret.as_deref() != Some(app_id.as_str()) {
+            self.confirm_secret = Some(app_id);
+            self.confirm_delete = None;
+            cx.notify();
+            return;
+        }
+        self.confirm_secret = None;
         self.mode = Mode::Saving;
         self.making_token = true;
         self.error = None;
@@ -1004,6 +1019,7 @@ impl IntegrationsView {
     fn delete(&mut self, id: String, cx: &mut Context<Self>) {
         if self.confirm_delete.as_deref() != Some(id.as_str()) {
             self.confirm_delete = Some(id);
+            self.confirm_secret = None;
             cx.notify();
             return;
         }
@@ -1067,6 +1083,13 @@ impl IntegrationsView {
         let confirming = self.confirm_delete.as_deref() == Some(id.as_str());
         let bot = self.kind == Kind::Bots;
         let app = self.kind == Kind::Apps;
+        let renewing = app && self.confirm_secret.as_deref() == Some(id.as_str());
+        let detail = if renewing {
+            t!("integrations-new-secret-ask")
+        } else {
+            detail
+        };
+        let kept = id.clone();
         let secreted = id.clone();
         let deleted = id.clone();
         let edited = id.clone();
@@ -1150,20 +1173,42 @@ impl IntegrationsView {
                     ),
                 )
             })
+            .when(renewing, |row| {
+                row.child(
+                    Button::new(gpui_kit::ElementId::Name(
+                        format!("integrations.keep-secret.{kept}").into(),
+                    ))
+                    .variant(ButtonVariant::Ghost)
+                    .size(ButtonSize::Sm)
+                    .label(t!("integrations-keep"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.confirm_secret = None;
+                        cx.notify();
+                    })),
+                )
+            })
             .when(app && !confirming, |row| {
                 row.child(
                     Button::new(gpui_kit::ElementId::Name(
                         format!("integrations.secret.{id}").into(),
                     ))
-                    .variant(ButtonVariant::Ghost)
+                    .variant(if renewing {
+                        ButtonVariant::Destructive
+                    } else {
+                        ButtonVariant::Ghost
+                    })
                     .size(ButtonSize::Sm)
-                    .label(t!("integrations-new-secret"))
+                    .label(if renewing {
+                        t!("integrations-new-secret-confirm")
+                    } else {
+                        t!("integrations-new-secret")
+                    })
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.regenerate_secret(secreted.clone(), cx)
                     })),
                 )
             })
-            .when(!disabled && !confirming, |row| {
+            .when(!disabled && !confirming && !renewing, |row| {
                 row.child(
                     Button::new(gpui_kit::ElementId::Name(
                         format!("integrations.edit.{id}").into(),
@@ -1190,7 +1235,7 @@ impl IntegrationsView {
                     })),
                 )
             })
-            .when(!disabled, |row| {
+            .when(!disabled && !renewing, |row| {
                 row.child(
                     Button::new(gpui_kit::ElementId::Name(
                         format!("integrations.delete.{id}").into(),
@@ -2041,6 +2086,7 @@ impl Render for IntegrationsView {
                             _ => Kind::Webhooks,
                         };
                         this.confirm_delete = None;
+                        this.confirm_secret = None;
                         cx.notify();
                     })
                     .ok();
@@ -2089,5 +2135,41 @@ mod tests {
         assert!(callbacks_problem(&split_list("")).is_some());
         assert!(callbacks_problem(&split_list("https://a.example https://b.example")).is_none());
         assert!(callbacks_problem(&split_list("https://a.example b.example")).is_some());
+    }
+
+    /// New secret asks first: the old secret dies at once (#2145).
+    #[gpui_kit::test]
+    fn a_new_secret_is_asked_for_twice(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| {
+            crate::ui::theme::init(cx);
+            crate::settings::SettingsStore::init(None, cx);
+        });
+        let window = cx.add_window(IntegrationsView::new);
+        let view = window.root(cx).unwrap();
+        let asked = std::rc::Rc::new(std::cell::Cell::new(0));
+        cx.update(|cx| {
+            let asked = asked.clone();
+            cx.subscribe(&view, move |_, event: &IntegrationsEvent, _| {
+                if let IntegrationsEvent::Change(IntegrationChange::RegenerateAppSecret {
+                    ..
+                }) = event
+                {
+                    asked.set(asked.get() + 1);
+                }
+            })
+            .detach();
+        });
+        cx.update(|cx| {
+            view.update(cx, |view, cx| {
+                view.kind = Kind::Apps;
+                view.regenerate_secret("app".into(), cx);
+                assert_eq!(view.confirm_secret.as_deref(), Some("app"));
+            })
+        });
+        assert_eq!(asked.get(), 0, "one press only asks");
+        cx.update(|cx| {
+            view.update(cx, |view, cx| view.regenerate_secret("app".into(), cx));
+        });
+        assert_eq!(asked.get(), 1);
     }
 }
