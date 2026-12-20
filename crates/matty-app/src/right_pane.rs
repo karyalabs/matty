@@ -616,7 +616,7 @@ fn suggestions(query: &str, hints: &SearchHints) -> Vec<Suggestion> {
     } else if let Some(typed) = word.strip_prefix("in:") {
         (
             "in:",
-            typed.trim_start_matches('~'),
+            typed.trim_start_matches(['~', '#']),
             hints
                 .channels
                 .iter()
@@ -12851,6 +12851,7 @@ mod tests {
         assert_eq!(inserts("deploy from:a"), ["from:ada", "from:alan"]);
         assert_eq!(inserts("from:@tur"), ["from:alan"]);
         assert_eq!(inserts("in:squ"), ["in:town-square"]);
+        assert_eq!(inserts("in:#squ"), ["in:town-square"]);
         assert_eq!(inserts("in:"), ["in:town-square", "in:random"]);
         // A finished word, a plain word and an exact match suggest nothing.
         assert!(inserts("from:ada ").is_empty());

@@ -3694,14 +3694,24 @@ impl Engine {
                     page,
                     all_teams,
                 }) => {
+                    // `in:#channel`, `from:@person` and `from:Ada` read
+                    // the way they were meant (#2186).
+                    let people = sidebar::all_users(&tx)?;
+                    let tidied = crate::search_terms::tidy(&terms, |name| {
+                        crate::search_terms::username_for(name, &people)
+                    });
                     if !connected(self.session.as_ref()) {
                         // `matty --offline` and the web demo: the cache
                         // answers, the way the server would.
                         let team = (!all_teams).then_some(team_id.as_str());
-                        dirty.direct.push(cached_search(&tx, team, terms, page)?);
+                        let mut found = cached_search(&tx, team, tidied, page)?;
+                        if let ChangeSet::Search { terms: asked, .. } = &mut found {
+                            *asked = terms;
+                        }
+                        dirty.direct.push(found);
                         continue;
                     }
-                    let mut query = matty_api::SearchQuery::new(terms);
+                    let mut query = matty_api::SearchQuery::new(tidied);
                     query.time_zone_offset = time_zone_offset;
                     query.page = page;
                     query.per_page = SEARCH_PAGE;
@@ -3710,6 +3720,7 @@ impl Engine {
                     query.include_deleted_channels = true;
                     writes.push(Write::Search {
                         team_id,
+                        asked: terms,
                         query: Box::new(query),
                         all_teams,
                         cached: Arc::new(sidebar::channel_ids(&tx)?),

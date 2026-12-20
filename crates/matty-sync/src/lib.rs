@@ -26,6 +26,7 @@ mod netwatch;
 mod outbox;
 mod presence;
 mod priority;
+mod search_terms;
 mod typing;
 #[cfg(not(target_family = "wasm"))]
 mod wake;
