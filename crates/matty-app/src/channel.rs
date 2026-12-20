@@ -5018,29 +5018,40 @@ impl ChannelView {
             let seen = seen.borrow();
             hops.iter().any(|hop| !seen.contains(hop))
         };
+        // One set with Jump to latest (#2149): the same pill, centred, and
+        // just above it while it shows.
+        let jump_shows = !self.history.at_end || self.list.read(cx).is_scrolled_up();
+        let bottom = if jump_shows {
+            theme.space(3.) + theme.space(7.) + theme.space(2.)
+        } else {
+            theme.space(3.)
+        };
         Some(PaintWhen::new(
             off_screen,
             div()
                 .absolute()
-                .bottom(theme.space(3.))
-                .right(theme.space(4.))
+                .bottom(bottom)
+                .left_0()
+                .right_0()
+                .flex()
+                .justify_center()
                 .child(
                     Button::new("channel.next-mention")
-                        .variant(ButtonVariant::Default)
+                        .variant(ButtonVariant::Secondary)
                         .size(ButtonSize::Sm)
                         .rounded_full()
                         .shadow_md()
                         .aria_label(t!("chan-mentions-pill-label", count = count))
-                        .child(t!("chan-mentions-pill", count = count))
                         .child(
                             lucide(if above {
                                 LucideIcon::ArrowUp
                             } else {
                                 LucideIcon::ArrowDown
                             })
-                            .size(scaled(&theme, metrics::ICON_SMALL))
-                            .text_color(theme.colors.primary_foreground),
+                            .size(theme.space(3.5))
+                            .text_color(theme.colors.secondary_foreground),
                         )
+                        .child(t!("chan-mentions-pill", count = count))
                         .on_click(cx.listener(|this, _, _, cx| this.next_mention(cx))),
                 ),
         ))
@@ -13805,46 +13816,72 @@ impl ChannelView {
         }
         let label = day_above(&self.rows, top.item_ix, top.offset_in_item > px(0.))?;
         let theme = UiTheme::read(cx).clone();
+        let background = theme.colors.background;
+        // A band of the page's color behind the pill, fading out below it,
+        // so the pill never sits on code or quotes (#2149). It takes no
+        // pointer: the rows under it still hover.
         Some(
             div()
                 .absolute()
-                .top(theme.space(2.))
+                .top_0()
                 .left_0()
                 .right_0()
                 .flex()
-                .justify_center()
+                .flex_col()
                 .child(
                     div()
-                        .id("channel.floating-day")
-                        // The message under it neither hovers nor opens.
-                        .occlude()
-                        .role(gpui_kit::Role::Button)
-                        .aria_label(t!("chan-day-jump", day = label.to_string()))
-                        .cursor_pointer()
-                        // It stays while the pointer is on it, to be clicked.
-                        .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
-                            this.day_hovered = *hovered;
-                            this.notify_transcript(cx);
-                        }))
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            cx.stop_propagation();
-                            this.day_hovered = false;
-                            this.open_jump_date(window, cx);
-                        }))
-                        .px(theme.space(3.))
-                        .h(theme.space(6.))
+                        .h(theme.space(9.))
+                        .bg(background)
                         .flex()
-                        .items_center()
-                        .rounded_full()
-                        .border_1()
-                        .border_color(theme.colors.border)
-                        .bg(theme.colors.background)
-                        .shadow_md()
-                        .text_size(theme.text(12.))
-                        .font_weight(gpui_kit::FontWeight::MEDIUM)
-                        .text_color(theme.colors.foreground)
-                        .child(label),
-                ),
+                        .justify_center()
+                        .pt(theme.space(1.5))
+                        .child(self.floating_day_pill(label, &theme, cx)),
+                )
+                .child(div().h(theme.space(3.)).bg(gpui_kit::linear_gradient(
+                    180.,
+                    gpui_kit::linear_color_stop(background, 0.),
+                    gpui_kit::linear_color_stop(background.opacity(0.), 1.),
+                ))),
+        )
+    }
+
+    /// The floating date itself: a click opens Jump to date.
+    fn floating_day_pill(
+        &self,
+        label: SharedString,
+        theme: &UiTheme,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        div().child(
+            div()
+                .id("channel.floating-day")
+                // The message under it neither hovers nor opens.
+                .occlude()
+                .role(gpui_kit::Role::Button)
+                .aria_label(t!("chan-day-jump", day = label.to_string()))
+                .cursor_pointer()
+                // It stays while the pointer is on it, to be clicked.
+                .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                    this.day_hovered = *hovered;
+                    this.notify_transcript(cx);
+                }))
+                .on_click(cx.listener(|this, _, window, cx| {
+                    cx.stop_propagation();
+                    this.day_hovered = false;
+                    this.open_jump_date(window, cx);
+                }))
+                .px(theme.space(3.))
+                .h(theme.space(6.))
+                .flex()
+                .items_center()
+                .rounded_full()
+                .border_1()
+                .border_color(theme.colors.border)
+                .bg(theme.colors.background)
+                .text_size(theme.text(12.))
+                .font_weight(gpui_kit::FontWeight::MEDIUM)
+                .text_color(theme.colors.foreground)
+                .child(label),
         )
     }
 
