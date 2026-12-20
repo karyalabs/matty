@@ -6192,7 +6192,7 @@ impl Live {
 /// category, most recently active first (#966); `None` when there are none.
 /// A favorite keeps its star there. A channel filed under two categories
 /// leaves both and shows once.
-fn unreads_section(categories: &mut [Category], kept: Option<&str>) -> Option<Category> {
+pub(crate) fn unreads_section(categories: &mut [Category], kept: Option<&str>) -> Option<Category> {
     let mut rows = Vec::new();
     let mut seen = std::collections::HashSet::new();
     for category in categories.iter_mut() {
