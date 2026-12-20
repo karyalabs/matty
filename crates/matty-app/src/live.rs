@@ -6231,19 +6231,26 @@ impl Live {
 
 /// Takes the unread rows, and `kept`, out of `categories` into an Unreads
 /// category, most recently active first (#966); `None` when there are none.
-/// A favorite keeps its star there.
+/// A favorite keeps its star there. A channel filed under two categories
+/// leaves both and shows once.
 fn unreads_section(categories: &mut [Category], kept: Option<&str>) -> Option<Category> {
     let mut rows = Vec::new();
+    let mut seen = std::collections::HashSet::new();
     for category in categories.iter_mut() {
         let favorites = category.kind == crate::sidebar::CategoryKind::Favorites;
         let (unread, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut category.rows)
             .into_iter()
             .partition(|row| row.unread || row.mentions > 0 || kept == Some(row.id.as_ref()));
         category.rows = rest;
-        rows.extend(unread.into_iter().map(|mut row| {
-            row.favorite = favorites;
-            row
-        }));
+        rows.extend(
+            unread
+                .into_iter()
+                .map(|mut row| {
+                    row.favorite = favorites;
+                    row
+                })
+                .filter(|row| seen.insert(row.id.clone())),
+        );
     }
     if rows.is_empty() {
         return None;
@@ -7711,6 +7718,44 @@ pub(crate) mod tests {
         let row = live.row("quiet").expect("quiet has a row");
         live.open(row);
         assert_eq!(ids(&live), [vec!["starred"], vec![], vec!["quiet", "busy"]]);
+    }
+
+    /// A channel the user filed under two custom categories, which the web
+    /// app allows, showed twice in Unreads.
+    #[test]
+    fn a_channel_in_two_categories_shows_once_in_unreads() {
+        let mut live = live();
+        live.unread_section = true;
+        let filed = || SidebarChannel {
+            active_at: 20,
+            ..channel("filed", "P", 3, 1)
+        };
+        live.sections.insert(
+            "t1".into(),
+            Arc::from(vec![
+                section("qa", vec![filed()]),
+                section("mine", vec![filed()]),
+            ]),
+        );
+        live.team = Some("t1".into());
+        let ids = |live: &Live| {
+            live.sidebar()
+                .categories
+                .unwrap()
+                .iter()
+                .map(|category| {
+                    category
+                        .rows
+                        .iter()
+                        .map(|row| row.id.to_string())
+                        .collect::<Vec<_>>()
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(&live), [vec!["filed"], vec![], vec![]]);
+        live.unread_section = false;
+        // Without the section, each category keeps its row, as in the web app.
+        assert_eq!(ids(&live), [vec!["filed"], vec!["filed"]]);
     }
 
     /// New message on a direct message past the sidebar's limit opened

@@ -24,17 +24,14 @@ pub fn dock_badge(
     if sidebar.loading {
         return Badge::Clear;
     }
-    let rows = sidebar
-        .categories
-        .iter()
-        .flat_map(|category| category.rows.iter());
+    // One row per channel: a channel under two categories counts once.
     let mut mentions = sidebar.thread_mentions;
     let mut unread = sidebar.unread_threads > 0;
     // A team the user muted for themself (#1855) counts its mentions alone.
     let muted = teams
         .iter()
         .any(|team| Some(&team.id) == current && team.muted);
-    for row in rows {
+    for row in sidebar.channels() {
         mentions += row_mentions(row, count_wide);
         unread |= row.unread && !row.muted && !muted;
     }
@@ -94,10 +91,9 @@ pub fn sources(
     if sidebar.loading {
         return sources;
     }
+    // A channel under two categories has two rows and one badge.
     let mut channels: Vec<Source> = sidebar
-        .categories
-        .iter()
-        .flat_map(|category| category.rows.iter())
+        .channels()
         .filter_map(|row| {
             let mentions = row_mentions(row, count_wide);
             (mentions > 0).then(|| Source::Channel {
@@ -411,6 +407,21 @@ mod tests {
             "the tooltip names the place"
         );
         assert!(sources(&SidebarModel::loading(), &[], None, &[], None, false).is_empty());
+    }
+
+    /// A channel under two categories has two rows; its mentions count once.
+    #[test]
+    fn a_channel_in_two_categories_counts_its_mentions_once() {
+        let twice = SidebarModel {
+            categories: vec![
+                Category::new("one", "One", vec![row("a").mentions(2)]),
+                Category::new("two", "Two", vec![row("a").mentions(2)]),
+            ],
+            ..SidebarModel::default()
+        };
+        let found = sources(&twice, &[], None, &[], None, false);
+        assert_eq!(found.iter().map(Source::mentions).sum::<usize>(), 2);
+        assert_eq!(dock_badge(&twice, &[], None, false), Badge::Mentions(2));
     }
 
     #[test]

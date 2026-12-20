@@ -498,6 +498,14 @@ impl SidebarModel {
             .flat_map(|category| category.rows.iter())
     }
 
+    /// Every row, one per channel: a channel the user put in two of their
+    /// categories has a row in each, as in the web app, but counts and
+    /// lists of channels name it once, where it comes first.
+    pub fn channels(&self) -> impl Iterator<Item = &ChannelRow> {
+        let mut seen = std::collections::HashSet::new();
+        self.rows().filter(move |row| seen.insert(row.id.clone()))
+    }
+
     /// The row one `step` away from the selection, wrapping at the ends;
     /// with `unread_only`, the nearest unread row in that direction, or
     /// `None` when nothing is unread. Muted channels never count as unread.
@@ -564,11 +572,14 @@ impl SidebarModel {
         let mut model = self.clone();
         let mut important = Vec::new();
         let mut muted = Vec::new();
+        // A channel in two categories shows in the first alone.
+        let mut seen = std::collections::HashSet::new();
         for category in &mut model.categories {
             category.rows.retain(|row| {
-                (row.unread && !row.muted)
+                ((row.unread && !row.muted)
                     || row.mentions > 0
-                    || self.selected.as_ref() == Some(&row.id)
+                    || self.selected.as_ref() == Some(&row.id))
+                    && seen.insert(row.id.clone())
             });
             let (asks, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut category.rows)
                 .into_iter()
@@ -693,7 +704,7 @@ impl SidebarModel {
     /// The channels with unread messages or mentions, in sidebar order,
     /// for Mark all read to view on the server.
     pub fn unread_ids(&self) -> Vec<SharedString> {
-        self.rows()
+        self.channels()
             .filter(|row| row.unread || row.mentions > 0)
             .map(|row| row.id.clone())
             .collect()
@@ -701,13 +712,15 @@ impl SidebarModel {
 
     /// Unread channels that are not muted: the Unreads row's count.
     pub fn unread_count(&self) -> usize {
-        self.rows().filter(|row| row.unread && !row.muted).count()
+        self.channels()
+            .filter(|row| row.unread && !row.muted)
+            .count()
     }
 
     /// The channels the unread digest lists, in sidebar order: unread
     /// ones that are not muted, and any with a mention (#223).
     pub fn digest_ids(&self) -> Vec<SharedString> {
-        self.rows()
+        self.channels()
             .filter(|row| (row.unread && !row.muted) || row.mentions > 0)
             .map(|row| row.id.clone())
             .collect()
@@ -4337,6 +4350,32 @@ mod tests {
         let unreads = mentioned.unreads();
         assert_eq!(ids(&unreads), [vec!["e"], vec!["a", "b"], vec!["c"]]);
         assert_eq!(unreads.categories[2].id, MUTED_MENTIONS_ID);
+    }
+
+    /// A channel the user filed under two custom categories has a row in
+    /// each, as in the web app; the lists and counts name it once.
+    #[test]
+    fn a_channel_in_two_categories_counts_once() {
+        let twice = ChannelRow::new("b", "b", ChannelKind::Public)
+            .unread()
+            .mentions(1);
+        let model = SidebarModel {
+            categories: vec![
+                Category::new("one", "One", vec![twice.clone()]),
+                Category::new("two", "Two", vec![twice]),
+            ],
+            ..SidebarModel::default()
+        };
+        assert_eq!(model.unread_ids(), ["b"]);
+        assert_eq!(model.digest_ids(), ["b"]);
+        assert_eq!(model.unread_count(), 1);
+        assert_eq!(
+            model.unread_without_mentions(&Default::default()),
+            Vec::<SharedString>::new()
+        );
+        assert_eq!(ids(&model.unreads()), [vec!["b"]]);
+        // Both rows stay in the whole sidebar, one under each category.
+        assert_eq!(ids(&model), [vec!["b"], vec!["b"]]);
     }
 
     #[test]
