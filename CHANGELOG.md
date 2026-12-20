@@ -9,6 +9,34 @@ Fixed, Removed.
 
 ## [Unreleased]
 
+## [1.0.0-rc.7] - 2026-12-20
+
+This is the seventh release candidate for Matty 1.0.
+
+### Added
+
+- Right-click an image for a menu, and copy images on Linux.
+- Press Up in a thread's reply box to edit your latest reply there.
+
+### Changed
+
+- Matty is faster and lighter throughout: channels, threads and long lists scroll with less work per frame, text and images are laid out and drawn more efficiently, and the local store and sync do less work.
+- "Show more" looks as it does in Mattermost, keeps a message expanded, and folds a long message from the first frame instead of after it appears.
+- The message edit box is laid out like the composer.
+- The connection banner waits a few seconds before it opens, so a brief drop no longer flashes it.
+- A channel's messages show in the same frame that opens it.
+- Avatars and emoji drawn smaller than their pictures look smooth.
+
+### Fixed
+
+- A file name cut off on its card shows in full on hover.
+- The first click after closing the right-pane drawer lands.
+- A code fence of four or more backticks reads as CommonMark does.
+- A ~name links only when it names a channel you know.
+- Tab reaches a message's author and avatar again.
+
+Thanks to @francislavoie for many of these improvements.
+
 ## [1.0.0-rc.6] - 2026-12-17
 
 This is the sixth release candidate for Matty 1.0.
@@ -1172,7 +1200,8 @@ karyalabs organization.
 The beta 3 review fixes (#612). Earlier betas: see the
 [GitHub releases](https://github.com/karyalabs/matty/releases).
 
-[Unreleased]: https://github.com/karyalabs/matty/compare/v1.0.0-rc.6...HEAD
+[Unreleased]: https://github.com/karyalabs/matty/compare/v1.0.0-rc.7...HEAD
+[1.0.0-rc.7]: https://github.com/karyalabs/matty/releases/tag/v1.0.0-rc.7
 [1.0.0-rc.6]: https://github.com/karyalabs/matty/releases/tag/v1.0.0-rc.6
 [1.0.0-rc.5]: https://github.com/karyalabs/matty/releases/tag/v1.0.0-rc.5
 [1.0.0-rc.4]: https://github.com/karyalabs/matty/releases/tag/v1.0.0-rc.4
