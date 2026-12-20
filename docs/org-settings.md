@@ -101,12 +101,14 @@ same token works if it covers both zones. The DNS records the routes need
 are in [web.md](web.md#deploying). Claude checks it with the next
 release, or a manual run of Release with "Publish the release" ticked.
 
-## 7. The assets repository for screenshots (D6)
+## 7. The assets repository (D6)
 
-New repository `karyalabs/assets`, public, with a README, default branch
-`main`; add it to the Claude app's repositories. PR screenshots go there
-under `<repo>/<PR number>/`, and matty's CI rejects new images under
-`docs/`.
+`karyalabs/assets`, public, default branch `main`. Since 2026-12-20 it holds
+only images with a stable home: the READMEs (`matty/readme/`), the website
+(`matty/site/`) and release notes (`gpuicn/<version>/`). PR screenshots are
+GitHub attachments on the PR itself, and matty's CI rejects new images under
+`docs/`. The old `<repo>/<PR number>/` folders stay so past PRs keep their
+pictures.
 
 ## 8. Later, when convenient
 

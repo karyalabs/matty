@@ -847,7 +847,7 @@ machine falls back to Plex, and Settings says so.
 
 The reference screenshots live in `docs/screenshots/`; the `design-*`
 files are the reference for each pull request in this series. New
-screenshots go to `karyalabs/assets`, not here (AGENTS.md). A change that moves away
+screenshots are attached to their pull request, not added here (AGENTS.md). A change that moves away
 from them needs a reason in its pull request.
 
 To look at the design before sync exists, run the app with

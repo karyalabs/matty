@@ -327,7 +327,7 @@ title's row at 320px width, stacked puts it under).
 
 Stack order; each item is one PR with before/after screenshots (light and dark, same
 view and window size; `cargo build -p matty`, Xvfb at 1200×800 and the Settings
-window at 880×640) pushed to `karyalabs/assets` under `matty/<PR>/`.
+window at 880×640) attached to the PR (AGENTS.md).
 
 1. gpuicn: rich `MenuItem` (§3.1).
 2. gpuicn: `Item` + `ItemGroup` (§3.2). Release gpuicn.

@@ -185,7 +185,7 @@ opens while a menu or drag is active.
 ## 4. Order of work
 
 Each item is one PR with before and after screenshots, light and dark, same view, same
-window size (1200×800), pushed to `karyalabs/assets` under `matty/<PR>/`; a short video for
+window size (1200×800), attached to the PR (AGENTS.md); a short video for
 the edge peek and the pill.
 
 1. **Sidebar, title bar still present:** header tiles (§2.1), jump row (§2.2), fixed rows
