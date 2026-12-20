@@ -797,6 +797,7 @@ fn markdown_from_source(
                     on_link_menu.clone(),
                     &own,
                     image_width,
+                    cx,
                 )
             })
     };
@@ -809,7 +810,23 @@ fn markdown_from_source(
         ));
     // Mattermost does not render HTML in a message: `<b>` shows as the
     // text it is written as.
-    with_message_plugins(body, image_sizes, on_link, on_link_menu, own, image_width)
+    with_message_plugins(
+        body,
+        image_sizes,
+        on_link,
+        on_link_menu,
+        own,
+        image_width,
+        cx,
+    )
+}
+
+/// The fill and text of a search hit in a message: a pale wash of the
+/// theme's `info` blue under the body text, which reads in light and dark
+/// and is never the amber of a mention.
+pub fn search_hit_colors(cx: &App) -> (gpui_kit::Rgba, gpui_kit::Rgba) {
+    let colors = UiTheme::read(cx).colors;
+    (colors.info.opacity(0.22), colors.foreground)
 }
 
 /// `view` with a message's emoji, images, entity chips and link handling.
@@ -821,7 +838,9 @@ fn with_message_plugins(
     on_link_menu: Option<LinkMenu>,
     own: &OwnMentions,
     image_width: f32,
+    cx: &App,
 ) -> MarkdownView {
+    let (hit_fill, hit_text) = search_hit_colors(cx);
     let chip = on_link.clone();
     let own = own.clone();
     let image_link = on_link.clone();
@@ -848,8 +867,13 @@ fn with_message_plugins(
                 .placeholder(|url, _, cx| crate::remote_images::placeholder(url, cx))
                 .on_click(move |url, window, cx| image_link(url, window, cx)),
         )
-        // Highlighted words: plain text with the mention fill, no link.
-        .plugin(EntityLinks::new("mark").highlight(|_| true))
+        // Search hits: plain text on their own wash, no link. Amber is
+        // kept for mentions of you, so a hit never reads as one (#2153).
+        .plugin(
+            EntityLinks::new("mark")
+                .highlight(|_| true)
+                .highlight_colors(hit_fill, hit_text),
+        )
         .plugin(
             EntityLinks::new("matty")
                 .on_click(move |target, window, cx| {

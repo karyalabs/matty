@@ -555,12 +555,16 @@ pub fn tokens(colors: &StyleColors, mode: ThemeMode) -> Tokens {
     let (dnd, side_dnd) = dot(0.58, 0.68, 0.20, 27.);
     // A mention of you is amber whatever the accent is, so it is never
     // mistaken for a link or a hovered row.
-    let mention = if light {
-        lch(0.82, 0.155, 82.)
+    // In dark mode a solid amber chip glared off the page (#2153), so the
+    // fill is amber at a quarter over the page and the name is gold on it.
+    let amber = |l, c| lch(l, c, 82.).rgba();
+    let (mention, mention_label) = if light {
+        (amber(0.82, 0.155), amber(0.22, 0.03))
     } else {
-        lch(0.80, 0.14, 82.)
+        let mut fill = amber(0.80, 0.14);
+        fill.a = 0.26;
+        (page_rgb.blend(fill), amber(0.88, 0.12))
     };
-    let mention_label = lch(0.22, 0.03, 82.);
 
     let chart_1 = if !ink {
         primary
@@ -621,8 +625,8 @@ pub fn tokens(colors: &StyleColors, mode: ThemeMode) -> Tokens {
         ("sidebar-badge", badge.rgba()),
         ("sidebar-badge-foreground", badge_label.rgba()),
         ("link", link.rgba()),
-        ("mention-highlight", mention.rgba()),
-        ("mention-highlight-foreground", mention_label.rgba()),
+        ("mention-highlight", mention),
+        ("mention-highlight-foreground", mention_label),
         ("new-messages", destructive.rgba()),
         ("online", online.rgba()),
         ("away", away.rgba()),

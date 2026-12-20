@@ -40,7 +40,9 @@ unic-langid.workspace = true
 skrifa.workspace = true
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
-# Syntax-highlighted code blocks; gpuicn has no highlighter on the web.
+# Syntax-highlighted code blocks with syntect. The web build has no syntect
+# (its grammars cost megabytes); gpuicn's own small highlighter covers the
+# common languages there (#2155).
 gpuicn = { workspace = true, features = ["syntect"] }
 matty-spell.workspace = true
 tracing-appender.workspace = true

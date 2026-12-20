@@ -137,7 +137,10 @@ Graphite's tokens, as an example of what the rules give:
 | `link` | `#345fb2` | `#91b7fe` | Links, people and channel mentions |
 | `destructive` | `#cc2827` | `#ff6459` | Errors, delete, the "New messages" line |
 | `success` / `warning` / `info` | `#007f38` / `#966400` / `#116bb5` | `#5ac576` / `#eeb154` / `#60b0ff` | Status text and icons |
-| `mention-highlight` / its foreground | `#f6b933` / `#221909` | `#eab444` / `#221909` | A mention of you |
+| `mention-highlight` / its foreground | `#f6b933` / `#221909` | `#4f4126` / `#ffd077` | A mention of you: solid amber in light; in dark, amber at a quarter over the page with gold text, which does not glare |
+
+Amber means a mention of you and nothing else. A search hit in a message is a
+pale wash of `info` (22%) under the body text.
 
 Hairline borders are decorative and have no minimum. In Standard contrast a
 field's outline is about 1.8:1 on the page (it was 1.4:1); the field is
