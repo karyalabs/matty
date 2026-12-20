@@ -232,27 +232,14 @@ fn only_channels(model: &SidebarModel, items: &mut Vec<CommandItem>) {
 /// The row of keys under the switcher's list (#2170): what Enter and its
 /// modified forms do, and the "name: message" quick send.
 fn key_hints(theme: &UiTheme) -> impl IntoElement {
-    let hint = |keys: SharedString, what: SharedString| {
-        div()
-            .flex()
-            .items_center()
-            .gap(theme.space(1.))
-            .child(crate::ui::kbd::Kbd::new(keys))
-            .child(what)
-    };
-    let mut hints = vec![hint("↵".into(), t!("switcher-hint-open"))]; // i18n-ignore
     let split = "Open result in split view"; // i18n-ignore: a keymap label
-    if let Some(keys) = crate::actions::shortcut_for(split) {
-        hints.push(hint(keys, t!("switcher-hint-split")));
-    }
     let window = "Open result in new window"; // i18n-ignore: a keymap label
-    if let Some(keys) = crate::actions::shortcut_for(window) {
-        hints.push(hint(keys, t!("switcher-hint-window")));
-    }
-    hints.push(hint(
-        t!("switcher-hint-send-keys"),
-        t!("switcher-hint-send"),
-    ));
+    let hints = [
+        Some(("↵".into(), t!("switcher-hint-open"))), // i18n-ignore
+        crate::actions::shortcut_for(split).map(|keys| (keys, t!("switcher-hint-split"))),
+        crate::actions::shortcut_for(window).map(|keys| (keys, t!("switcher-hint-window"))),
+        Some((t!("switcher-hint-send-keys"), t!("switcher-hint-send"))),
+    ];
     div()
         .debug_selector(|| "switcher.hints".into())
         .flex()
@@ -266,7 +253,25 @@ fn key_hints(theme: &UiTheme) -> impl IntoElement {
         .border_color(theme.colors.border)
         .text_size(theme.text(12.))
         .text_color(theme.colors.muted_foreground)
-        .children(hints)
+        .children(
+            hints
+                .into_iter()
+                .flatten()
+                .map(|(keys, what)| key_hint(keys, what, theme)),
+        )
+}
+
+/// One key and what it does, in the switcher's key row. Not inlined: the
+/// web build counts every byte (#2170).
+#[inline(never)]
+fn key_hint(keys: SharedString, what: SharedString, theme: &UiTheme) -> gpui_kit::AnyElement {
+    div()
+        .flex()
+        .items_center()
+        .gap(theme.space(1.))
+        .child(crate::ui::kbd::Kbd::new(keys))
+        .child(what)
+        .into_any_element()
 }
 
 /// A channel the switcher picks for something other than opening it.
