@@ -63,7 +63,11 @@ jobs:
           scripts/ci/fetch-tool wasm-opt 132 \
             https://github.com/WebAssembly/binaryen/releases/download/version_132/binaryen-version_132-x86_64-linux.tar.gz - \
             binaryen-version_132/bin/wasm-opt 2
+      # Fails with less than 100 KiB to spare, so master turns red while a
+      # release can still deploy.
       - run: scripts/web build
+        env:
+          MATTY_WEB_MARGIN: "102400"
       - uses: actions/upload-artifact@v4
         with:
           name: matty-web

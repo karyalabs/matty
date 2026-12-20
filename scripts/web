@@ -8,7 +8,10 @@
 #   scripts/web serve [--dev]    build, then serve on http://127.0.0.1:8080/matty/app/
 #   scripts/web deploy           release build, then `wrangler deploy`
 #
-# Environment: MATTY_WEB_PORT (serve, default 8080).
+# Environment: MATTY_WEB_PORT (serve, default 8080); MATTY_WEB_MARGIN, bytes
+# the release wasm must stay under Cloudflare's limit by (build, default 0;
+# CI's after-merge build sets 100 KiB so master turns red before a release
+# can't deploy).
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -167,6 +170,11 @@ build() {
     echo "wasm: $bytes bytes of $limit allowed"
     if [[ "$profile" == web ]] && (( remaining >= 0 && remaining <= 256 * 1024 )); then
         echo "::warning::WebAssembly has $remaining bytes left under Cloudflare's 25 MiB file limit (#1540)."
+    fi
+    local margin="${MATTY_WEB_MARGIN:-0}"
+    if [[ "$profile" == web ]] && (( remaining >= 0 && remaining < margin )); then
+        echo "error: WebAssembly has $remaining bytes left under Cloudflare's 25 MiB file limit, less than the $margin bytes MATTY_WEB_MARGIN keeps free; make room (docs/web.md)" >&2
+        exit 1
     fi
     largest="$(find "$dist" -type f -size "+${limit}c")"
     if [[ -n "$largest" ]]; then

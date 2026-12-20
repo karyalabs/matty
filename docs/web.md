@@ -119,6 +119,12 @@ and runs `npx wrangler@4 deploy`. The first run opens a browser to sign in
 to Cloudflare; on a machine without one, set `CLOUDFLARE_API_TOKEN` and
 `CLOUDFLARE_ACCOUNT_ID`.
 
+The after-merge web build is stricter: with `MATTY_WEB_MARGIN=102400` it
+fails once the wasm has less than 100 KiB to spare, so master turns red
+(and opens its "master is failing" issue) while a release can still deploy.
+Make room before merging more web code: move data out of the wasm the way
+the IBM Plex files are, or build a crate for size in `[profile.web.package]`.
+
 Once, in the Cloudflare dashboard:
 
 1. The `karyalabs.dev` zone is on the account that deploys (and `jha.sh`,
