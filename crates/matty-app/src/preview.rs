@@ -2370,7 +2370,14 @@ pub fn account() -> Account {
         display_name: "Arya".into(),
         username: "arya".into(),
         presence: Presence::Online,
-        status: None,
+        // `MATTY_PREVIEW=status`: a status with its emoji, as the footer
+        // shows it (#2175).
+        status: (value().as_deref() == Some("status")).then(|| crate::custom_status::StatusLine {
+            emoji: "headphones".into(),
+            text: "Focusing".into(),
+            until: None,
+            duration: crate::custom_status::Duration::DontClear,
+        }),
         dnd_end: None,
     }
 }
