@@ -965,7 +965,7 @@ impl Switcher {
                         people.iter().find(|(id, ..)| *id == item.value)?;
                     let theme = UiTheme::read(cx);
                     let slot = style::scaled(theme, 18.);
-                    let initial: String = name.chars().take(1).collect();
+                    let initial = name.to_string();
                     Some(
                         div()
                             .relative()
@@ -977,7 +977,7 @@ impl Switcher {
                                         format!("switcher.avatar.{id}").into(),
                                     ))
                                     .size(AvatarSize::Sm)
-                                    .fallback(initial)
+                                    .initials(initial)
                                     .aria_label(name.clone()),
                                     person,
                                     cx,

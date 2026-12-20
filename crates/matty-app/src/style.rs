@@ -754,17 +754,25 @@ pub fn shown_presence(
     (tag != Some(crate::profile::AuthorTag::Bot)).then_some(presence)
 }
 
+/// The presence to show beside a message: none for offline. In a busy
+/// transcript a hollow ring on most faces is noise; Direct Messages, Members
+/// and the profile still show it.
+pub fn transcript_presence(
+    presence: Option<crate::sidebar::Presence>,
+) -> Option<crate::sidebar::Presence> {
+    presence.filter(|presence| *presence != crate::sidebar::Presence::Offline)
+}
+
 /// A presence badge's width, ring included, and its ring's on an avatar
-/// `avatar` design px wide. The ring is gpuicn's for that width.
+/// `avatar` design px wide. The ring is gpuicn's for that width. Small
+/// enough to leave two-letter initials whole (#2152).
 fn badge_size(avatar: f32) -> (f32, f32) {
-    if avatar < 24. {
-        (11., 1.)
-    } else if avatar < 32. {
-        (12., 1.5)
+    if avatar < 32. {
+        (10., 1.)
     } else if avatar < 40. {
-        (14., 2.)
+        (11., 1.5)
     } else {
-        (16., 2.)
+        (14., 2.)
     }
 }
 
@@ -815,10 +823,11 @@ fn badged(
             // line. Sized so that is the dot, the circle falls on the ring,
             // in its color, and leaves only the mark.
             let dot = outer - px(ring * 2.);
+            let offset = crate::ui::avatar::status_offset(outer);
             div()
                 .absolute()
-                .right(px(-1.))
-                .bottom(px(-1.))
+                .right(offset)
+                .bottom(offset)
                 .size(outer)
                 .flex()
                 .items_center()

@@ -712,7 +712,7 @@ impl AccountView {
     /// presence word.
     fn trigger(&self, cx: &App) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
-        let initial: String = self.account.display_name.chars().take(1).collect();
+        let initial = self.account.display_name.to_string();
         let status = self
             .account
             .status
@@ -734,7 +734,7 @@ impl AccountView {
                     .size(AvatarSize::Sm)
                     .w(scaled(&theme, 26.))
                     .h(scaled(&theme, 26.))
-                    .fallback(initial),
+                    .initials(initial),
                 &self.account.user_id,
                 cx,
             ),

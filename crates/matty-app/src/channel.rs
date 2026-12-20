@@ -1029,7 +1029,7 @@ fn suggestion_leading(
         if suggestion.icon.is_some() {
             None
         } else if let Some(username) = suggestion.value.strip_prefix('@') {
-            let initial: String = suggestion.label.chars().take(1).collect();
+            let initial = suggestion.label.to_string();
             let user_id = people
                 .upgrade()
                 .and_then(|view| {
@@ -1047,7 +1047,7 @@ fn suggestion_leading(
                         format!("suggest.{username}").into(),
                     ))
                     .size(AvatarSize::Sm)
-                    .fallback(initial),
+                    .initials(initial),
                     &user_id,
                     cx,
                 )
@@ -5887,7 +5887,7 @@ impl ChannelView {
                         .size(AvatarSize::Lg)
                         .w(scaled(&theme, 72.))
                         .h(scaled(&theme, 72.))
-                        .fallback(person.display_name.chars().take(1).collect::<String>())
+                        .initials(person.display_name.clone())
                         .aria_label(person.display_name.clone()),
                     &person.user_id,
                     cx,
@@ -11215,7 +11215,7 @@ impl ChannelView {
                 crate::avatars::with_picture(
                     Avatar::new(gpui_kit::ElementId::Name("channel.header.avatar".into()))
                         .size(AvatarSize::Sm)
-                        .fallback(person.display_name.chars().take(1).collect::<String>()),
+                        .initials(person.display_name.clone()),
                     &person.user_id,
                     cx,
                 ),
@@ -11620,13 +11620,13 @@ impl ChannelView {
                 None => avatar,
             };
         }
-        let initial: String = post.author.chars().take(1).collect();
+        let initial = post.author.to_string();
         let avatar = crate::avatars::with_picture(
             Avatar::new(gpui_kit::ElementId::Name(
                 format!("post.{id}.avatar").into(),
             ))
             .size(AvatarSize::Default)
-            .fallback(initial),
+            .initials(initial),
             &post.author_id,
             cx,
         );
@@ -11638,7 +11638,8 @@ impl ChannelView {
         let theme = UiTheme::read(cx);
         let shows_status = crate::settings::SettingsStore::try_global(cx)
             .is_none_or(|store| store.read(cx).get().avatar_status);
-        let presence = style::shown_presence(profile.presence, profile.tag);
+        let presence =
+            style::transcript_presence(style::shown_presence(profile.presence, profile.tag));
         let avatar = style::with_presence(
             avatar.aria_label(post.author.clone()),
             32.,

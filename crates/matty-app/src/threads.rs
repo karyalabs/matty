@@ -1538,7 +1538,7 @@ impl ThreadsView {
         let (menu_id, context_id) = (id.clone(), id.clone());
         let (press_id, release_id) = (id.clone(), id.clone());
         let thread_channel = row.channel_id.clone();
-        let initial: String = root.author.chars().take(1).collect();
+        let initial = root.author.to_string();
         // The row's own name and color tag, as the sidebar shows them
         // (#1845).
         let channel =
@@ -1653,7 +1653,7 @@ impl ThreadsView {
                     format!("threads.{}.avatar", row.id()).into(),
                 ))
                 .size(AvatarSize::Default)
-                .fallback(initial)
+                .initials(initial)
                 .aria_label(root.author.clone()),
                 &root.author_id,
                 cx,

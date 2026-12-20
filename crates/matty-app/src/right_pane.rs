@@ -6557,11 +6557,11 @@ impl RightPaneView {
                 format!("thread.{id}.avatar").into(),
             ))
             .size(AvatarSize::Default)
-            .fallback(initial),
+            .initials(initial),
             &post.author_id,
             cx,
         );
-        let Some(presence) = presence else {
+        let Some(presence) = style::transcript_presence(presence) else {
             return avatar.aria_label(post.author.clone()).into_any_element();
         };
         let theme = UiTheme::read(cx);
@@ -6594,7 +6594,7 @@ impl RightPaneView {
         let (presence, zone) = (presence.flatten(), zone.flatten());
         let theme = UiTheme::read(cx).clone();
         let id = post.id.clone();
-        let initial: String = post.author.chars().take(1).collect();
+        let initial = post.author.to_string();
         // The thread's posts get the hover toolbar, as in the channel
         // (#620). Listings' don't: their posts are not the pane's thread.
         // Both show cards when given menus.
@@ -9681,15 +9681,14 @@ impl RightPaneView {
                                 .gap(theme.space(2.))
                                 .min_w_0()
                                 .when_some(suggestion.user_id.clone(), |row, user_id| {
-                                    let initial: String =
-                                        suggestion.label.chars().take(1).collect();
+                                    let initial = suggestion.label.to_string();
                                     row.child(crate::avatars::with_picture(
                                         Avatar::new(gpui_kit::ElementId::Name(
                                             format!("right-pane.search.suggestion.{index}.avatar")
                                                 .into(),
                                         ))
                                         .size(AvatarSize::Sm)
-                                        .fallback(initial)
+                                        .initials(initial)
                                         .aria_label(suggestion.label.clone()),
                                         &user_id,
                                         cx,
@@ -10276,7 +10275,7 @@ impl RightPaneView {
             .flex_col()
             .gap(theme.space(2.))
             .children(person.map(|person| {
-                let initial: String = person.display_name.chars().take(1).collect();
+                let initial = person.display_name.to_string();
                 div()
                     .flex()
                     .items_center()
@@ -10285,7 +10284,7 @@ impl RightPaneView {
                         crate::avatars::with_picture(
                             Avatar::new("info.person.avatar")
                                 .size(AvatarSize::Lg)
-                                .fallback(initial)
+                                .initials(initial)
                                 .aria_label(person.display_name.clone()),
                             &person.user_id,
                             cx,
@@ -11239,7 +11238,7 @@ impl RightPaneView {
         let menu_profile = profile.clone();
         let menu_channel = channel_id.clone();
         let theme = UiTheme::read(cx).clone();
-        let initial: String = profile.display_name.chars().take(1).collect();
+        let initial = profile.display_name.to_string();
         let username = profile.username.clone();
         let (row_profile, card_profile) = (profile.clone(), profile.clone());
         let (message_view, mention_view) = (view.clone(), view.clone());
@@ -11295,7 +11294,7 @@ impl RightPaneView {
                             format!("info.member.{}.avatar", row_profile.username).into(),
                         ))
                         .size(AvatarSize::Sm)
-                        .fallback(initial.clone())
+                        .initials(initial.clone())
                         .aria_label(row_profile.display_name.clone()),
                         &row_profile.user_id,
                         cx,

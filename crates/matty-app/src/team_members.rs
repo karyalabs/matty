@@ -206,7 +206,7 @@ impl TeamMembersView {
         let theme = UiTheme::read(cx).clone();
         let profile = &person.profile;
         let username = profile.username.clone();
-        let initial: String = profile.display_name.chars().take(1).collect();
+        let initial = profile.display_name.to_string();
         let chosen = profile.clone();
         let (team_id, user_id, admin) =
             (self.team_id.clone(), profile.user_id.clone(), person.admin);
@@ -240,7 +240,7 @@ impl TeamMembersView {
                         format!("team-members.{username}.avatar").into(),
                     ))
                     .size(AvatarSize::Sm)
-                    .fallback(initial)
+                    .initials(initial)
                     .aria_label(profile.display_name.clone()),
                     &profile.user_id,
                     cx,

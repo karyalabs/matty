@@ -755,7 +755,7 @@ fn identity(
     cx: &App,
 ) -> gpui_kit::Div {
     let theme = UiTheme::read(cx).clone();
-    let initial: String = profile.display_name.chars().take(1).collect();
+    let initial = profile.display_name.to_string();
     div()
         .flex()
         .items_center()
@@ -766,7 +766,7 @@ fn identity(
                     format!("profile.{id}.avatar").into(),
                 ))
                 .size(AvatarSize::Lg)
-                .fallback(initial)
+                .initials(initial)
                 .aria_label(profile.display_name.clone()),
                 &profile.user_id,
                 cx,

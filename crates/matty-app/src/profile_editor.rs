@@ -482,17 +482,14 @@ impl ProfileEditor {
         let theme = UiTheme::read(cx).clone();
         let typed = self.typed(cx);
         let name = format!("{} {}", typed.first_name.trim(), typed.last_name.trim());
-        let initial: String = name
-            .trim()
-            .chars()
-            .next()
-            .or_else(|| typed.username.chars().next())
-            .map(|c| c.to_uppercase().collect())
-            .unwrap_or_default();
+        let initial = match name.trim() {
+            "" => typed.username.to_string(),
+            name => name.to_owned(),
+        };
         let avatar = crate::avatars::with_picture(
             Avatar::new("profile.edit.avatar")
                 .size(AvatarSize::Lg)
-                .fallback(initial)
+                .initials(initial)
                 .aria_label(t!("profile-picture")),
             &self.before.user_id,
             cx,

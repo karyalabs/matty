@@ -830,7 +830,7 @@ impl GroupEditorView {
     fn person_row(&self, person: &UserProfile, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
         let username = person.username.clone();
-        let initial: String = person.display_name.chars().take(1).collect();
+        let initial = person.display_name.to_string();
         let checked = self.is_picked(&person.user_id);
         let (clicked, ticked) = (person.clone(), person.clone());
         let view = cx.weak_entity();
@@ -874,7 +874,7 @@ impl GroupEditorView {
                         format!("group-editor.{username}.avatar").into(),
                     ))
                     .size(AvatarSize::Sm)
-                    .fallback(initial)
+                    .initials(initial)
                     .aria_label(person.display_name.clone()),
                     &person.user_id,
                     cx,

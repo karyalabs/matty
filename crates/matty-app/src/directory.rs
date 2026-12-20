@@ -1190,7 +1190,7 @@ impl NewMessageView {
             Presence::Dnd => palette.dnd,
             Presence::Offline | Presence::OutOfOffice => theme.colors.muted_foreground,
         };
-        let initial: String = profile.display_name.chars().take(1).collect();
+        let initial = profile.display_name.to_string();
         let username = profile.username.clone();
         let chosen = profile.clone();
         let ticked = profile.clone();
@@ -1248,7 +1248,7 @@ impl NewMessageView {
                             format!("new-message.{username}.avatar").into(),
                         ))
                         .size(AvatarSize::Sm)
-                        .fallback(initial)
+                        .initials(initial)
                         .aria_label(profile.display_name.clone()),
                         &profile.user_id,
                         cx,
@@ -2530,7 +2530,7 @@ impl AddMembersView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
-        let initial: String = profile.display_name.chars().take(1).collect();
+        let initial = profile.display_name.to_string();
         let username = profile.username.clone();
         div()
             .id(gpui_kit::ElementId::Name(
@@ -2565,7 +2565,7 @@ impl AddMembersView {
                             format!("add-members.member.{username}.avatar").into(),
                         ))
                         .size(AvatarSize::Sm)
-                        .fallback(initial)
+                        .initials(initial)
                         .aria_label(profile.display_name.clone()),
                         &profile.user_id,
                         cx,
@@ -2599,7 +2599,7 @@ impl AddMembersView {
     fn row(&self, profile: &UserProfile, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = UiTheme::read(cx).clone();
         let checked = self.selected.contains(&profile.user_id);
-        let initial: String = profile.display_name.chars().take(1).collect();
+        let initial = profile.display_name.to_string();
         let username = profile.username.clone();
         let (row_id, box_id) = (profile.user_id.clone(), profile.user_id.clone());
         let box_view = cx.weak_entity();
@@ -2642,7 +2642,7 @@ impl AddMembersView {
                     format!("add-members.{username}.avatar").into(),
                 ))
                 .size(AvatarSize::Sm)
-                .fallback(initial)
+                .initials(initial)
                 .aria_label(profile.display_name.clone()),
                 &profile.user_id,
                 cx,

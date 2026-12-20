@@ -282,9 +282,9 @@ pub fn group<'a>(
     people.into_iter().enumerate().fold(
         AvatarGroup::new(ElementId::Name(id.to_owned().into())),
         |group, (index, (name, user_id))| {
-            let initial: String = name.chars().take(1).collect();
+            let initial = name.to_string();
             let face = Avatar::new(ElementId::Name(format!("{id}.{index}").into()))
-                .fallback(initial)
+                .initials(initial)
                 .aria_label(name.clone());
             group.person(name.clone(), with_picture(face, user_id, cx))
         },

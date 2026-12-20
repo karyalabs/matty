@@ -2718,7 +2718,7 @@ impl SidebarView {
                     .child(note),
             );
         let posts = posts.iter().map(|post| {
-            let initial: String = post.author.chars().take(1).collect();
+            let initial = post.author.to_string();
             div()
                 .flex()
                 .gap(theme.space(2.))
@@ -2727,7 +2727,7 @@ impl SidebarView {
                         .size(AvatarSize::Sm)
                         .w(scaled(&theme, 20.))
                         .h(scaled(&theme, 20.))
-                        .fallback(initial);
+                        .initials(initial);
                     if pictured.contains(&post.author_id) {
                         crate::avatars::with_picture(face, &post.author_id, cx)
                     } else {
@@ -2969,7 +2969,7 @@ impl SidebarView {
                     .into_any_element(),
             ),
             ChannelKind::Direct { presence } => {
-                let initial: String = row.name.chars().take(1).collect();
+                let initial = row.name.to_string();
                 div()
                     .relative()
                     .size(slot)
@@ -2979,7 +2979,7 @@ impl SidebarView {
                         crate::avatars::with_picture(
                             Avatar::new(element_id("sidebar.avatar", &row.id))
                                 .size(AvatarSize::Sm)
-                                .fallback(initial)
+                                .initials(initial)
                                 .aria_label(row.name.clone()),
                             row.person.as_deref().unwrap_or_default(),
                             cx,
