@@ -168,6 +168,9 @@ static AT_LOGIN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::
 
 static DEMO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static DEMO_SNAPSHOT: std::sync::OnceLock<&'static [u8]> = std::sync::OnceLock::new();
+/// The IBM Plex files the web page downloaded beside the app (`fonts::plex`).
+#[cfg(target_family = "wasm")]
+static WEB_FONTS: std::sync::OnceLock<Vec<&'static [u8]>> = std::sync::OnceLock::new();
 #[cfg(target_family = "wasm")]
 static DEMO_CONNECT_URL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
@@ -283,7 +286,8 @@ pub fn run_with_links(links: Vec<String>) {
 ///
 /// `demo` is a sample workspace `matty-demo` wrote; it opens instead of the
 /// sign-in card while no account is saved. `connect_url` is the page its
-/// "Connect your server" opens instead of the sign-in card.
+/// "Connect your server" opens instead of the sign-in card. `fonts` are the
+/// IBM Plex files the page downloaded beside the app.
 ///
 /// `threads` runs GPUI's background tasks on web workers. It is off by
 /// default: the main thread may not block in the browser, so when it meets a
@@ -295,7 +299,9 @@ pub fn run_web(
     threads: bool,
     demo: Option<&'static [u8]>,
     connect_url: Option<String>,
+    fonts: Vec<&'static [u8]>,
 ) {
+    let _ = WEB_FONTS.set(fonts);
     if let Some(demo) = demo {
         let _ = DEMO_SNAPSHOT.set(demo);
     }

@@ -9,7 +9,8 @@
 //! by `scripts/demo/run`) while no account is signed in. `web/index.html`
 //! decides that (by default only on a `demo.` host and locally), downloads
 //! the file next to the app, in parallel, and hands it over as
-//! `window.mattyDemo`, so the app's own download stays small. On a `demo.`
+//! `window.mattyDemo`, so the app's own download stays small. IBM Plex
+//! comes the same way, as `window.mattyFonts`. On a `demo.`
 //! host it also sets `window.mattyConnectUrl`, where the demo's "Connect
 //! your server" goes. Off the web this binary does nothing.
 
@@ -46,7 +47,7 @@ fn main() {
         }
         let webgl = get("backend").as_deref() == Some("webgl");
         let threads = get("threads").as_deref() == Some("1");
-        matty_app::run_web(webgl, threads, demo_snapshot(), connect_url());
+        matty_app::run_web(webgl, threads, demo_snapshot(), connect_url(), fonts());
     }
 }
 
@@ -58,6 +59,27 @@ fn demo_snapshot() -> Option<&'static [u8]> {
     let value = js_sys::Reflect::get(&window, &"mattyDemo".into()).ok()?;
     let bytes = value.dyn_into::<js_sys::ArrayBuffer>().ok()?;
     Some(js_sys::Uint8Array::new(&bytes).to_vec().leak())
+}
+
+/// The IBM Plex files the page downloaded (`window.mattyFonts`), kept for
+/// the life of the page.
+#[cfg(target_family = "wasm")]
+fn fonts() -> Vec<&'static [u8]> {
+    use wasm_bindgen::JsCast as _;
+    let Some(window) = web_sys::window() else {
+        return Vec::new();
+    };
+    let Ok(fonts) = js_sys::Reflect::get(&window, &"mattyFonts".into()) else {
+        return Vec::new();
+    };
+    let Ok(fonts) = fonts.dyn_into::<js_sys::Array>() else {
+        return Vec::new();
+    };
+    fonts
+        .iter()
+        .filter_map(|font| font.dyn_into::<js_sys::ArrayBuffer>().ok())
+        .map(|font| &*js_sys::Uint8Array::new(&font).to_vec().leak())
+        .collect()
 }
 
 /// Where the demo's "Connect your server" goes, when the page set one.

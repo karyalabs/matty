@@ -12,7 +12,7 @@ const SHELL_PATH = new URL(SHELL).pathname;
 const CACHE = `matty-shell:${SHELL_PATH}`;
 // Before the app moved to /matty/app/, every copy shared this one.
 const OLD_CACHE = "matty-shell-v1";
-const APP_FILE = /matty-web[^"'\/]*\.(?:js|wasm)/g;
+const APP_FILE = /matty-web[^"'\/]*\.(?:js|wasm|ttf)/g;
 const WAIT = 1500;
 
 self.addEventListener("install", (event) => {
@@ -39,7 +39,7 @@ self.addEventListener("fetch", (event) => {
   const path = new URL(request.url).pathname;
   if (request.mode === "navigate" && (path === SHELL_PATH || path === SHELL_PATH + "index.html")) {
     event.respondWith(shell(event));
-  } else if (/\/matty-web[^/]*\.(?:js|wasm)$/.test(path)) {
+  } else if (/\/matty-web[^/]*\.(?:js|wasm|ttf)$/.test(path)) {
     event.respondWith(appFile(request.url));
   }
 });

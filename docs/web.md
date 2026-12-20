@@ -199,7 +199,10 @@ wheel scrolling, hovering, typing, with the main-thread time of every frame.
   page's event loop (`matty_api::rt`). Timers go through `matty_api::rt`
   too, since tokio's have no driver in the browser.
 - **Fonts.** GPUI's web text system has no system fonts and falls back to
-  IBM Plex Sans, which the page bundles; Matty's own text is Plex too.
+  IBM Plex Sans; Matty's own text is Plex too. The wasm doesn't carry the
+  Plex files: `index.html` downloads them beside it (hashed names, kept by
+  `sw.js`) and hands them over as `window.mattyFonts`, which keeps the app
+  about 1.1 MB further under Cloudflare's 25 MiB file limit.
 - **Notifications.** The browser's Notification API, asked for on the first
   click or key press (`matty-notify` `web.rs`). When the browser blocks them,
   Settings → Notifications says so and where to allow them again.

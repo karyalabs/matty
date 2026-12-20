@@ -140,7 +140,17 @@ build() {
     sed -i.bak -e "s|\./matty-web_bg\.wasm|./matty-web_bg-$hash.wasm|" \
         -e "s|\./matty-web\.js|./matty-web-$hash.js|" "$app/index.html"
     rm "$app/index.html.bak"
-    if grep -q 'matty-web\.js\|matty-web_bg\.wasm' "$app/index.html"; then
+    # IBM Plex, which index.html downloads beside the app instead of the app
+    # carrying it (Cloudflare's 25 MiB file limit), named the same way.
+    local font name font_hash
+    for font in crates/matty-app/assets/fonts/IBMPlex*.ttf; do
+        name="$(basename "$font" .ttf)"
+        font_hash="$(shasum -a 256 < "$font" | cut -c1-16)"
+        cp "$font" "$app/matty-web-$name-$font_hash.ttf"
+        sed -i.bak -e "s|\./matty-web-$name\.ttf|./matty-web-$name-$font_hash.ttf|" "$app/index.html"
+        rm "$app/index.html.bak"
+    done
+    if grep -q 'matty-web\.js\|matty-web_bg\.wasm\|matty-web-IBMPlex[A-Za-z]*-[A-Za-z]*\.ttf' "$app/index.html"; then
         echo "error: index.html still names an unhashed app file" >&2
         exit 1
     fi

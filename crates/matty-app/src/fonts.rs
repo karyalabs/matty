@@ -42,20 +42,37 @@ fn match_mattermost_text_rendering() {
         .setInteger_forKey(0, &NSString::from_str("AppleFontSmoothing"));
 }
 
+/// IBM Plex, carried in the app.
+#[cfg(not(target_family = "wasm"))]
+fn plex() -> Vec<Cow<'static, [u8]>> {
+    vec![
+        Cow::Borrowed(include_bytes!("../assets/fonts/IBMPlexSans-Regular.ttf")),
+        Cow::Borrowed(include_bytes!("../assets/fonts/IBMPlexSans-Italic.ttf")),
+        Cow::Borrowed(include_bytes!("../assets/fonts/IBMPlexSans-Medium.ttf")),
+        Cow::Borrowed(include_bytes!("../assets/fonts/IBMPlexSans-SemiBold.ttf")),
+        Cow::Borrowed(include_bytes!("../assets/fonts/IBMPlexMono-Regular.ttf")),
+        Cow::Borrowed(include_bytes!("../assets/fonts/IBMPlexMono-Medium.ttf")),
+    ]
+}
+
+/// IBM Plex in the browser: the page downloads the same files beside the
+/// app (`scripts/web`) and hands them to [`crate::run_web`], since carrying
+/// them would put the app over Cloudflare's 25 MiB file limit.
+#[cfg(target_family = "wasm")]
+fn plex() -> Vec<Cow<'static, [u8]>> {
+    crate::WEB_FONTS
+        .get()
+        .map(|fonts| fonts.iter().map(|font| Cow::Borrowed(*font)).collect())
+        .unwrap_or_default()
+}
+
 /// Loads IBM Plex and the person's own font files. The families this
 /// machine has are listed later, off the UI thread, by [`scan`] (#791).
 pub fn load(cx: &mut App) {
     #[cfg(target_os = "macos")]
     match_mattermost_text_rendering();
     cx.text_system()
-        .add_fonts(vec![
-            Cow::Borrowed(include_bytes!("../assets/fonts/IBMPlexSans-Regular.ttf")),
-            Cow::Borrowed(include_bytes!("../assets/fonts/IBMPlexSans-Italic.ttf")),
-            Cow::Borrowed(include_bytes!("../assets/fonts/IBMPlexSans-Medium.ttf")),
-            Cow::Borrowed(include_bytes!("../assets/fonts/IBMPlexSans-SemiBold.ttf")),
-            Cow::Borrowed(include_bytes!("../assets/fonts/IBMPlexMono-Regular.ttf")),
-            Cow::Borrowed(include_bytes!("../assets/fonts/IBMPlexMono-Medium.ttf")),
-        ])
+        .add_fonts(plex())
         .expect("load bundled IBM Plex fonts");
     let own = dir()
         .and_then(|dir| std::fs::read_dir(dir).ok())

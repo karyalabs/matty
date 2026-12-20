@@ -97,14 +97,33 @@
             }))),
           };
         })();
+        // IBM Plex, which the app draws with, downloads beside it too
+        // rather than inside it: Cloudflare serves files up to 25 MiB.
+        // scripts/web names these files by their content.
+        const fonts = Promise.all(
+          [
+            "./matty-web-IBMPlexSans-Regular.ttf",
+            "./matty-web-IBMPlexSans-Italic.ttf",
+            "./matty-web-IBMPlexSans-Medium.ttf",
+            "./matty-web-IBMPlexSans-SemiBold.ttf",
+            "./matty-web-IBMPlexMono-Regular.ttf",
+            "./matty-web-IBMPlexMono-Medium.ttf",
+          ].map((font) =>
+            fetch(font).then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(`${font}: ${r.status}`)))),
+          ),
+        );
         const restored = window.mattyKept.restore();
         const demo = !showDemo
           ? Promise.resolve(null)
           : fetch("./demo.sqlite.gz")
               .then((r) => (r.ok ? new Response(r.body.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer() : null))
               .catch(() => null);
-        Promise.all([demo, restored])
-          .then(([bytes]) => { window.mattyDemo = bytes; return init({ module_or_path: app }); })
+        Promise.all([demo, fonts, restored])
+          .then(([bytes, plex]) => {
+            window.mattyDemo = bytes;
+            window.mattyFonts = plex;
+            return init({ module_or_path: app });
+          })
           .then(() => {
             loading.hidden = !graphicsFailed;
             // sw.js keeps the app's files in the browser, so the next launch
