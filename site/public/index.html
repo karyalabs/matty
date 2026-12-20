@@ -70,16 +70,16 @@
 <section class="speed" id="speed">
   <div class="wrap">
     <h2>Light on your machine.</h2>
-    <p class="section-lede">Matty is written in Rust on GPUI, the GPU-accelerated framework behind the Zed editor. Measured against Mattermost Desktop 6.3.2 on the same server and the same MacBook Pro.</p>
+    <p class="section-lede">Matty is written in Rust on GPUI, the GPU-accelerated framework behind the Zed editor. Measured against Mattermost Desktop 6.3.2 on the same server, with Matty on the slower Mac.</p>
     <dl class="stats">
-      <div><dt>First window</dt><dd><b>217 ms</b><span>vs 483 ms</span></dd></div>
-      <div><dt>Memory after start</dt><dd><b>199 MB</b><span>vs 832 MB</span></dd></div>
+      <div><dt>First window</dt><dd><b>133 ms</b><span>vs 483 ms</span></dd></div>
+      <div><dt>Memory after start</dt><dd><b>181 MB</b><span>vs 832 MB</span></dd></div>
       <div><dt>Processes</dt><dd><b>1</b><span>vs 10</span></dd></div>
-      <div><dt>CPU while idle</dt><dd><b>0.0%</b><span>vs 2.9%</span></dd></div>
-      <div><dt>Switch channel</dt><dd><b>50 ms</b><span>vs 117 ms</span></dd></div>
-      <div><dt>Open a 3,000-reply thread</dt><dd><b>117 ms</b><span>vs 300 ms</span></dd></div>
+      <div><dt>CPU while idle</dt><dd><b>0.1%</b><span>vs 2.9%</span></dd></div>
+      <div><dt>Switch channel</dt><dd><b>75 ms</b><span>vs 117 ms</span></dd></div>
+      <div><dt>Open a 3,000-reply thread</dt><dd><b>100 ms</b><span>vs 300 ms</span></dd></div>
     </dl>
-    <p class="fine">One machine (M4 Max), one run, Matty 0.1.0-beta.16, 480,000 posts. The benchmark is in the repository, so you can <a href="https://github.com/karyalabs/matty/tree/master/bench">run it on yours</a>.</p>
+    <p class="fine">One run each, 480,000 posts: Matty 1.0.0-rc.7 on a Mac mini (M4), Mattermost Desktop on a MacBook Pro (M4 Max). The benchmark is in the repository, so you can <a href="https://github.com/karyalabs/matty/tree/master/bench">run it on yours</a>.</p>
   </div>
 </section>
 
