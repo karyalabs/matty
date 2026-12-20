@@ -17,7 +17,9 @@ app region did after it:
 - scrolling: during the scroll input, the share of captured frames in which
   the picture moved (frames per second actually shown), the longest freeze
   and the number of hitches (freezes of 50ms or more).
-- typing: keypress to the first change in the composer band.
+- typing: keypress to the first change in the composer band. A change in
+  the frame that shows the key's marker counts as one frame: the glyph was
+  drawn within the frame the key was sent in.
 
 CPU and memory come from the process samples (the app and every helper
 process it started; Electron runs several). CPU% is per core, so 100% is one
@@ -291,7 +293,7 @@ def analyze_app(d: Path) -> dict:
             res["markers_seen"] = f"{sum(1 for e in ordered if at[e['seq']][1])}/{len(evs)}"
             nexts = {e["seq"]: (vt[ordered[i + 1]["seq"]] if i + 1 < len(ordered) else rows[-1][0])
                      for i, e in enumerate(ordered)}
-            navs, keys = [], []
+            navs, keys, key_list = [], [], []
             for e in ordered:
                 t0 = vt[e["seq"]]
                 if e["name"] == "launch":
@@ -303,12 +305,20 @@ def analyze_app(d: Path) -> dict:
                 elif e["name"] == "key":
                     lat = None
                     for t, _, _, comp, _ in rows:
+                        # The input driver shows the marker and sends the key
+                        # together, so an app that draws the glyph within the
+                        # same captured frame changes the composer in the
+                        # marker's own frame. That is one frame or less.
+                        if abs(t - t0) <= 1e-4 and comp > 6:
+                            lat = 1000 / fps
+                            break
                         if t > t0 + 1e-4 and t < t0 + 0.6 and comp > 6:
                             lat = (t - t0) * 1000
                             break
                         if t >= t0 + 0.6:
                             break
                     keys.append(lat)
+                    key_list.append({"ch": e.get("ch"), "ms": round(lat) if lat is not None else None})
                 elif e["name"].endswith("-start"):
                     tag = e["name"][:-6]
                     end = next((x for x in ordered if x["name"] == f"{tag}-end" and x["seq"] > e["seq"]), None)
@@ -338,6 +348,7 @@ def analyze_app(d: Path) -> dict:
                 res["key_ms_median"] = med(keys)
                 res["key_ms_p95"] = p95(keys)
                 res["keys_missed"] = sum(1 for k in keys if k is None)
+                res["keys"] = key_list
             if name in ("idle", "idle-events", "settle") and t_begin and t_end and t_begin in mono.values():
                 b = next(e for e in ordered if e["name"] == "begin")
                 en = next((e for e in ordered if e["name"] == "end"), None)
