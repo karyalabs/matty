@@ -49,11 +49,7 @@ impl Live {
                 error,
                 ..
             }) => {
-                // The server's words without its id and status.
-                let said = error
-                    .rsplit_once(" (")
-                    .map_or(error.as_str(), |(said, _)| said)
-                    .to_owned();
+                let said = error.as_str();
                 update.refused = Some(match *action {
                     "join team" => crate::t!("teams-join-failed", error = said),
                     "create team" => crate::t!("teams-create-failed", error = said),
@@ -441,11 +437,11 @@ mod tests {
         let update = live.apply(&ChangeSet::Failed(CommandError::Server {
             action: "join team",
             target: "t9".into(),
-            error: "You do not have the appropriate permissions. (api.context.permissions.app_error, 403)".into(),
+            error: "You don't have permission to do that.".into(),
         }));
         assert_eq!(
             update.refused.as_deref(),
-            Some("Couldn't join the team: You do not have the appropriate permissions.")
+            Some("Couldn't join the team: You don't have permission to do that.")
         );
 
         let update = live.apply(&ChangeSet::TeamJoined {

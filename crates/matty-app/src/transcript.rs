@@ -477,6 +477,7 @@ fn display_post(
         } else {
             PostStatus::Sent
         },
+        not_sent: None,
         replies: None,
         follow_message: None,
         root_id: post.root_id.clone().into(),
@@ -606,6 +607,7 @@ fn system_post(
         saved: false,
         pinned: false,
         status: PostStatus::Sent,
+        not_sent: None,
         replies: None,
         follow_message: None,
         root_id: "".into(),

@@ -95,14 +95,18 @@ pub fn init() -> &'static str {
 
 /// Hands gpuicn's built-in strings ("Close", "Search emoji"…) to the
 /// current locale. English is the only language so far, so only the
-/// pseudo-locale changes them; a translation would look up
-/// `UiText::key()` here.
+/// pseudo-locale changes them all; a translation would look up
+/// `UiText::key()` here. A message that failed reads "Not sent." as
+/// everywhere else in Matty, with the reason under it (`post_row`).
 pub fn install_builtin(cx: &mut gpui_kit::App) {
     let pseudo = STRINGS.with(|cell| cell.borrow().as_ref().is_some_and(|s| s.pseudo));
     if pseudo {
         gpuicn::locale::set_strings(cx, |text| Some(self::pseudo(&text.english()).into()));
     } else {
-        gpuicn::locale::clear_strings(cx);
+        gpuicn::locale::set_strings(cx, |text| {
+            matches!(text, gpuicn::locale::UiText::MessageFailed)
+                .then(|| crate::t!("chan-not-sent-row"))
+        });
     }
 }
 

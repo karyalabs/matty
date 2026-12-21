@@ -15,6 +15,9 @@ attachments-upload-failed = Not sent: an upload failed. Retry it or remove it, t
 attachments-downloading-percent = Downloading… { $percent }%
 attachments-downloading-size = Downloading… { $size }
 attachments-downloaded = Downloaded · { $meta }
+# $reason is a sentence, such as "It's no longer there."
+attachments-download-refused = Couldn't download { $name }. { $reason }
+attachments-the-file = the file
 attachments-download-failed = Download failed · Click to retry
 # An image attachment that would not load; $meta is "PNG · 1.2 MB".
 attachments-image-unavailable = Image didn't load · { $meta }

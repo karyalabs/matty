@@ -4,8 +4,10 @@
 
 use std::sync::Arc;
 
-use gpui_kit::{AppContext as _, Entity, TestAppContext, VisualTestContext, WindowHandle};
-use matty_sync::{ChangeSet, Command};
+use gpui_kit::{
+    AppContext as _, Entity, SharedString, TestAppContext, VisualTestContext, WindowHandle,
+};
+use matty_sync::{ChangeSet, Command, CommandError};
 
 use super::MainWindow;
 use super::switch_tests::{launch_with_engine, posts};
@@ -474,4 +476,126 @@ fn scheduling_on_a_server_that_cannot_waits_here(cx: &mut TestAppContext) {
     assert_eq!(held[0].account, account(ELSEWHERE).data_key());
     assert_eq!(held[0].channel_id, "general");
     assert_eq!(held[0].due_ms, Some(4_000_000_000_000));
+}
+
+/// The server refused `action` on a message.
+fn refusal(action: &'static str) -> ChangeSet {
+    ChangeSet::Failed(CommandError::Server {
+        action,
+        target: "p1".into(),
+        error: "You don't have permission to do that.".into(),
+    })
+}
+
+/// Every window hears that the server refused something; the user reads it
+/// once, in the window where they asked, and not at all for what Matty
+/// does by itself.
+#[gpui_kit::test]
+fn a_refusal_is_said_once_where_the_user_acted(cx: &mut TestAppContext) {
+    let (main, cx) = in_town(cx);
+    // A second pane and a pop-out over the main window's own sync, each with
+    // the change stream sync would send it.
+    let (to_pane, pane_changes) = async_channel::unbounded();
+    let (to_pop_out, pop_out_changes) = async_channel::unbounded();
+    let pane = main.update_in(cx, |this, window, cx| {
+        let (live, _) = this.live.as_ref().unwrap().fork();
+        let pane = cx.new(|cx| {
+            PopOutView::for_tests(
+                Target::Channel("general".into()),
+                HERE.into(),
+                Some((live, pane_changes)),
+                Host::Split,
+                window,
+                cx,
+            )
+        });
+        this.split.pane = Some(pane.clone());
+        pane
+    });
+    let (live, _) = main.read_with(cx, |this, _| this.live.as_ref().unwrap().fork());
+    let popped = cx.cx.add_window(|window, cx| {
+        PopOutView::for_tests(
+            Target::Channel("general".into()),
+            HERE.into(),
+            Some((live, pop_out_changes)),
+            Host::Window,
+            window,
+            cx,
+        )
+    });
+    cx.run_until_parked();
+    let in_pop_out = popped
+        .update(&mut cx.cx, |pop_out, _, _| {
+            pop_out.channel_view().unwrap().clone()
+        })
+        .unwrap();
+    let in_pane = pane.read_with(cx, |pane, _| pane.channel_view().unwrap().clone());
+    let in_main = main.read_with(cx, |this, _| this.channel.clone());
+
+    let said = |change: ChangeSet, text: &str, cx: &mut VisualTestContext| {
+        to_pane.try_send(change.clone()).unwrap();
+        to_pop_out.try_send(change.clone()).unwrap();
+        main.update_in(cx, |this, window, cx| this.apply(&change, window, cx));
+        cx.run_until_parked();
+        let id = SharedString::from(format!("error.{text}"));
+        let mut said = Vec::new();
+        main.update(cx, |this, cx| {
+            this.toasts.update(cx, |toasts, cx| {
+                if toasts.contains(&id) {
+                    said.push("main");
+                    toasts.dismiss(&id, cx);
+                }
+            })
+        });
+        let refused = SharedString::from("pop-out.refused");
+        pane.update(cx, |pane, cx| {
+            pane.toasts().clone().update(cx, |toasts, cx| {
+                if toasts.contains(&refused) {
+                    said.push("second pane");
+                    toasts.dismiss(&refused, cx);
+                }
+            })
+        });
+        popped
+            .update(&mut cx.cx, |pop_out, _, cx| {
+                pop_out.toasts().clone().update(cx, |toasts, cx| {
+                    if toasts.contains(&refused) {
+                        said.push("pop-out");
+                        toasts.dismiss(&refused, cx);
+                    }
+                })
+            })
+            .unwrap();
+        said
+    };
+    for (view, place) in [
+        (&in_pane, "second pane"),
+        (&in_main, "main"),
+        (&in_pop_out, "pop-out"),
+    ] {
+        for (action, what) in [
+            ("edit", "Couldn't save your edit."),
+            ("delete", "Couldn't delete the message."),
+            ("pin message", "Couldn't pin the message."),
+        ] {
+            emit(view, ChannelEvent::Retry("p1".into()), cx);
+            let text = format!("{what} You don't have permission to do that.");
+            assert_eq!(said(refusal(action), &text, cx), [place], "{action}");
+        }
+        let nothing: [&str; 0] = [];
+        for quiet in ["view", "save draft", "save preferences"] {
+            assert_eq!(said(refusal(quiet), "", cx), nothing, "{quiet}");
+        }
+    }
+
+    // A pop-out that closed leaves the rest to the main window.
+    popped
+        .update(&mut cx.cx, |_, window, _| window.remove_window())
+        .unwrap();
+    cx.run_until_parked();
+    let text = "Couldn't save your edit. You don't have permission to do that.";
+    main.update_in(cx, |this, window, cx| {
+        this.apply(&refusal("edit"), window, cx);
+        assert!(this.toasts.read(cx).contains(&format!("error.{text}")));
+    });
 }

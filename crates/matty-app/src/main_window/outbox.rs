@@ -15,20 +15,20 @@ use crate::ui::menu::MenuItem;
 use crate::ui::theme::UiTheme;
 
 /// Where an unsent message stands.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Stage {
     /// Waits for the connection.
     Waiting,
     /// Waits for its files to upload first.
     Uploading(usize),
-    /// The server refused it; it waits for Retry or Discard.
-    Failed,
+    /// The server refused it, and why; it waits for Retry or Discard.
+    Failed(Option<SharedString>),
 }
 
 impl Stage {
     pub(super) fn of(send: &matty_sync::Outgoing) -> Self {
-        if send.last_error.is_some() {
-            Self::Failed
+        if let Some(error) = &send.last_error {
+            Self::Failed(crate::offline::not_sent_reason(error))
         } else if !send.local_files.is_empty() {
             Self::Uploading(send.local_files.len())
         } else {
@@ -36,11 +36,11 @@ impl Stage {
         }
     }
 
-    fn label(self) -> SharedString {
+    fn label(&self) -> SharedString {
         match self {
             Self::Waiting => t!("outbox-waiting"),
-            Self::Uploading(count) => t!("outbox-uploading", count = count),
-            Self::Failed => t!("outbox-failed"),
+            Self::Uploading(count) => t!("outbox-uploading", count = *count),
+            Self::Failed(reason) => crate::offline::not_sent(reason.as_ref()),
         }
     }
 }
@@ -307,11 +307,11 @@ mod tests {
         files.local_files = vec!["/tmp/a.png".into(), "/tmp/b.png".into()];
         assert_eq!(Stage::of(&files), Stage::Uploading(2));
         let mut failed = files.clone();
-        failed.last_error = Some("413".into());
+        failed.last_error = Some("This channel is archived.".into());
         assert_eq!(
-            Stage::of(&failed),
-            Stage::Failed,
-            "a failure outranks files"
+            Stage::of(&failed).label(),
+            "Not sent. This channel is archived.",
+            "a failure outranks files and says why"
         );
     }
 

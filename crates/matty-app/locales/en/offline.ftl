@@ -5,6 +5,8 @@ offline-title = You're offline
 offline-load-failed = Can't load your channels. Trying again…
 # A refused action's toast: what did not happen, then when it can work again.
 offline-notice = { $refused } Try again when you're back online.
+# The same when the server refused it: what did not happen, then why.
+refused-notice = { $refused } { $reason }
 
 offline-add-reaction = Couldn't add the reaction.
 offline-remove-reaction = Couldn't remove the reaction.
@@ -46,6 +48,23 @@ offline-set-status = Couldn't change your status.
 offline-save-your-profile = Couldn't save your profile.
 offline-change-your-picture = Couldn't change your picture.
 offline-remove-your-picture = Couldn't remove your picture.
+offline-move-thread = Couldn't move the thread.
+offline-report-message = Couldn't report the message.
+offline-reveal-message = Couldn't show the message.
+offline-jump-to-date = Couldn't go to that date.
+offline-channel-admin = Couldn't change the member's role.
+offline-add-to-team = Couldn't add people to the team.
+offline-invite-by-email = Couldn't send the invites.
+offline-mark-threads-read = Couldn't mark the threads as read.
+offline-change-sidebar = Couldn't change your sidebar.
+offline-notification-settings = Couldn't save your notification settings.
+offline-sign-out-session = Couldn't sign out that session.
+offline-deauthorize-app = Couldn't remove that app's access.
+offline-add-emoji = Couldn't add the emoji.
+offline-delete-emoji = Couldn't delete the emoji.
+offline-add-bookmark = Couldn't add the bookmark.
+offline-change-bookmark = Couldn't change the bookmark.
+offline-delete-bookmark = Couldn't delete the bookmark.
 
 # The right pane while offline, by what it lists.
 offline-empty-search = Search runs on the server. Try again when you're back online.
@@ -68,7 +87,6 @@ outbox-uploading = { $count ->
     [one] Waiting to upload 1 file
    *[other] Waiting to upload { $count } files
 }
-outbox-failed = Couldn't send
 outbox-files = { $count ->
     [one] 1 file
    *[other] { $count } files

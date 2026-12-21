@@ -5,9 +5,10 @@
 //! asked for it, before the view changes, with one toast that says so: the
 //! action stays where it was, so the user tries again once back online. A
 //! command that the network dropped on its way comes back from sync as
-//! [`matty_sync::CommandError::Offline`] and reads the same way.
+//! [`matty_sync::CommandError::Offline`] and reads the same way. One the
+//! server refused says the same first sentence, then why ([`refused`]).
 
-use gpui_kit::SharedString;
+use gpui_kit::{App, Entity, SharedString};
 
 use crate::t;
 
@@ -17,10 +18,28 @@ use crate::t;
 /// draft, and loads whose pane already says it is offline.
 pub fn refusal(action: &str) -> Option<SharedString> {
     Some(match action {
+        "move the thread" => t!("offline-move-thread"),
+        "report the message" => t!("offline-report-message"),
+        "reveal the message" => t!("offline-reveal-message"),
+        "jump to a date" => t!("offline-jump-to-date"),
+        "make channel admin" | "remove channel admin" => t!("offline-channel-admin"),
+        "add people to the team" => t!("offline-add-to-team"),
+        "send email invites" => t!("offline-invite-by-email"),
+        "mark threads read" => t!("offline-mark-threads-read"),
+        "create category" | "change category" => t!("offline-change-sidebar"),
+        "reorder categories" | "delete category" => t!("offline-change-sidebar"),
+        "save notification preferences" => t!("offline-notification-settings"),
+        "sign out a session" => t!("offline-sign-out-session"),
+        "deauthorize an app" => t!("offline-deauthorize-app"),
+        "add emoji" => t!("offline-add-emoji"),
+        "delete emoji" => t!("offline-delete-emoji"),
+        "add bookmark" => t!("offline-add-bookmark"),
+        "edit bookmark" | "move bookmark" => t!("offline-change-bookmark"),
+        "delete bookmark" => t!("offline-delete-bookmark"),
         "add reaction" => t!("offline-add-reaction"),
         "remove reaction" => t!("offline-remove-reaction"),
         "edit" => t!("offline-edit"),
-        "delete" => t!("offline-delete"),
+        "delete" | "delete the message" => t!("offline-delete"),
         "remove link preview" => t!("offline-remove-link-preview"),
         "save message" => t!("offline-save-message"),
         "unsave message" => t!("offline-unsave-message"),
@@ -46,6 +65,7 @@ pub fn refusal(action: &str) -> Option<SharedString> {
         "archive channel" => t!("offline-archive-channel"),
         "unarchive channel" => t!("offline-unarchive-channel"),
         "change team settings" | "regenerate the invite link" => t!("offline-team-settings"),
+        "change the team icon" | "remove the team icon" => t!("offline-team-settings"),
         "make team admin" | "remove team admin" | "remove from team" => t!("offline-team-members"),
         "create channel" => t!("offline-create-channel"),
         "change channel" => t!("offline-change-channel"),
@@ -53,8 +73,8 @@ pub fn refusal(action: &str) -> Option<SharedString> {
         "change notifications" => t!("offline-change-notifications"),
         "add members" => t!("offline-add-members"),
         "remove member" => t!("offline-remove-member"),
-        "set status" => t!("offline-set-status"),
-        "save your profile" => t!("offline-save-your-profile"),
+        "set status" | "set your status" | "clear your status" => t!("offline-set-status"),
+        "save your profile" | "save your profile attributes" => t!("offline-save-your-profile"),
         "change your picture" => t!("offline-change-your-picture"),
         "remove your picture" => t!("offline-remove-your-picture"),
         _ => return None,
@@ -69,6 +89,54 @@ pub fn notice(action: &str) -> Option<(SharedString, SharedString)> {
         t!("offline-title"),
         t!("offline-notice", refused = refused.to_string()),
     ))
+}
+
+/// The toast for an action the server refused: what did not happen, then
+/// `reason`, a sentence from sync. `None` for one the user did not ask for.
+pub fn refused(action: &str, reason: &str) -> Option<SharedString> {
+    let refused = refusal(action)?;
+    Some(t!(
+        "refused-notice",
+        refused = refused.to_string(),
+        reason = reason
+    ))
+}
+
+/// Moving a thread and reporting a message say they are done before the
+/// server answers; a refusal takes that toast back.
+pub fn take_back(
+    change: &matty_sync::ChangeSet,
+    toasts: &Entity<crate::ui::toast::ToastState>,
+    cx: &mut App,
+) {
+    use matty_sync::{ChangeSet, CommandError};
+    let ChangeSet::Failed(CommandError::Server { action, .. } | CommandError::Offline { action }) =
+        change
+    else {
+        return;
+    };
+    let id = match *action {
+        "move the thread" => "move-thread", // i18n-ignore: an action key
+        "report the message" => "flag",     // i18n-ignore: an action key
+        _ => return,
+    };
+    toasts.update(cx, |toasts, cx| toasts.dismiss(&id.into(), cx));
+}
+
+/// Why a send failed, for its "Not sent" row. Sync stores a sentence;
+/// a send that failed under Matty 1.0 stored the raw error, which is left out.
+pub fn not_sent_reason(error: &str) -> Option<SharedString> {
+    error
+        .ends_with(['.', '!', '?'])
+        .then(|| error.to_owned().into())
+}
+
+/// "Not sent", and why when that is known.
+pub fn not_sent(reason: Option<&SharedString>) -> SharedString {
+    match reason {
+        Some(reason) => t!("chan-not-sent-why", reason = reason.to_string()),
+        None => t!("chan-not-sent"),
+    }
 }
 
 /// The right pane's empty state while offline, by what it lists: a
@@ -119,6 +187,24 @@ mod tests {
                 "{action}"
             );
         }
+    }
+
+    #[test]
+    fn a_refusal_says_what_and_why() {
+        assert_eq!(
+            refused("delete", "You don't have permission to do that.").as_deref(),
+            Some("Couldn't delete the message. You don't have permission to do that.")
+        );
+        for quiet in ["view", "save preferences", "save a setting", "save draft"] {
+            assert_eq!(refused(quiet, "No."), None, "{quiet}");
+        }
+        assert_eq!(not_sent(None), "Not sent");
+        let reason = not_sent_reason("This channel is archived.");
+        assert_eq!(
+            not_sent(reason.as_ref()),
+            "Not sent. This channel is archived."
+        );
+        assert_eq!(not_sent_reason("Forbidden (api.x, HTTP 403)"), None);
     }
 
     #[test]

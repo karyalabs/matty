@@ -49,16 +49,16 @@ scheduled-send-at = { $day ->
     [tomorrow] Send tomorrow at { $time }
    *[other] Send on { $date } at { $time }
 }
-scheduled-failed = Could not send
+scheduled-failed = Couldn't send
 # Why the server could not post it, as Mattermost names it.
-scheduled-error-archived = Channel archived
-scheduled-error-removed = Channel removed
-scheduled-error-user-deleted = User deleted
-scheduled-error-permission = Missing permission
-scheduled-error-not-member = Not in channel
-scheduled-error-thread-deleted = Thread deleted
-scheduled-error-unable = Unable to send
-scheduled-error-invalid = Invalid post
+scheduled-error-archived = The channel is archived.
+scheduled-error-removed = The channel was deleted.
+scheduled-error-user-deleted = That account was deleted.
+scheduled-error-permission = You don't have permission to post there.
+scheduled-error-not-member = You're no longer in the channel.
+scheduled-error-thread-deleted = The thread was deleted.
+scheduled-error-unable = The server couldn't post it.
+scheduled-error-invalid = The server couldn't post it.
 scheduled-options = Scheduled message options
 scheduled-delete = Delete
 scheduled-open = Open conversation

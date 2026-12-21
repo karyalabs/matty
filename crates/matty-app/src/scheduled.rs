@@ -1113,9 +1113,15 @@ mod tests {
 
     #[test]
     fn a_failure_names_why() {
-        assert_eq!(failure("channel_archived").as_ref(), "Channel archived");
-        assert_eq!(failure("no_channel_member").as_ref(), "Not in channel");
-        assert_eq!(failure("something_new").as_ref(), "Could not send");
+        assert_eq!(
+            failure("channel_archived").as_ref(),
+            "The channel is archived."
+        );
+        assert_eq!(
+            failure("no_channel_member").as_ref(),
+            "You're no longer in the channel."
+        );
+        assert_eq!(failure("something_new").as_ref(), "Couldn't send");
     }
 
     #[test]

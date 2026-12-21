@@ -37,6 +37,10 @@ chan-edited-since-read = Edited since you last read it
 chan-pending-offline = Will send when back online
 chan-sending = Sending…
 chan-not-sent = Not sent
+# On the message, with Retry and Delete after it and the reason below.
+chan-not-sent-row = Not sent.
+# In the list of unsent messages. $reason is a sentence, such as "This channel is archived."
+chan-not-sent-why = Not sent. { $reason }
 chan-sent-at = { $date } at { $time }
 chan-move-mine = Move to another channel…
 chan-moved-mine = Message moved

@@ -181,6 +181,9 @@ impl MainWindow {
         let toasts = from.map(|from| from.read(cx).toasts().clone());
         let own = toasts.map(|toasts| std::mem::replace(&mut self.toasts, toasts));
         self.answer_ask(request.ask.clone(), window, cx);
+        if let Some(from) = request.from.upgrade() {
+            from.read(cx).claim_refusals();
+        }
         if let Some(own) = own {
             self.toasts = own;
         }

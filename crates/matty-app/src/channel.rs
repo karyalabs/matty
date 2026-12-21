@@ -1615,6 +1615,8 @@ pub struct Post {
     pub saved: bool,
     pub pinned: bool,
     pub status: PostStatus,
+    /// Why a send failed, as a sentence, when that is known.
+    pub not_sent: Option<SharedString>,
     /// The thread under this post, when it has one, for the reply footer
     /// (Collapsed Reply Threads, PLAN §4.4).
     pub replies: Option<ReplySummary>,
@@ -8049,6 +8051,7 @@ impl ChannelView {
             saved: false,
             pinned: false,
             status: PostStatus::outgoing(),
+            not_sent: None,
             replies: None,
             follow_message: None,
             root_id: "".into(),
@@ -16365,6 +16368,7 @@ mod tests {
             saved: false,
             pinned: false,
             status: PostStatus::Sent,
+            not_sent: None,
             replies: None,
             follow_message: None,
             root_id: "".into(),

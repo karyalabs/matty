@@ -180,6 +180,10 @@ pub fn login() -> Option<LoginModel> {
     };
     let server_name: gpui_kit::SharedString = "chat.example.com".into();
     let wrong_code = "That code is not right. Enter the current code from your authenticator app.";
+    let error_at = match value.as_str() {
+        "login-error" => crate::login::ErrorAt::Password,
+        _ => crate::login::ErrorAt::Form,
+    };
     let (step, error) = match value.as_str() {
         "login" | "login-ldap" | "login-sso" => (
             LoginStep::Methods {
@@ -193,7 +197,7 @@ pub fn login() -> Option<LoginModel> {
                 server_name,
                 methods,
             },
-            Some("That password is not right. Check it and try again.".into()),
+            Some("Wrong email, username or password.".into()),
         ),
         "login-mfa" => (
             LoginStep::Mfa {
@@ -233,6 +237,7 @@ pub fn login() -> Option<LoginModel> {
         step,
         busy: false,
         error,
+        error_at,
         notice: None,
         adding: value == "add-server",
     })
@@ -1144,6 +1149,7 @@ pub fn channel(id: &str) -> Option<ChannelModel> {
         saved: false,
         pinned: false,
         status: PostStatus::Sent,
+        not_sent: None,
         replies: None,
         follow_message: None,
         root_id: "".into(),
@@ -2084,6 +2090,7 @@ pub fn incoming(channel_id: &str) -> Vec<Post> {
         saved: false,
         pinned: false,
         status: PostStatus::Sent,
+        not_sent: None,
         replies: None,
         follow_message: None,
         root_id: "".into(),
@@ -2697,6 +2704,7 @@ pub(crate) fn thread_in(channel: &ChannelModel, post_id: &str) -> Option<ThreadM
         saved: false,
         pinned: false,
         status: PostStatus::Sent,
+        not_sent: None,
         replies: None,
         follow_message: None,
         root_id: "".into(),

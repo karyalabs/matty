@@ -559,6 +559,17 @@ pub(crate) fn post_message<H: PostHost>(
             with(&view, cx, |this, cx| this.pick_reaction(id.clone(), at, cx))
         });
     }
+    // Under the row's own "Not sent." with Retry and Delete.
+    if status == PostStatus::Failed
+        && let Some(reason) = &post.not_sent
+    {
+        row = row.footer(
+            gpui_kit::div()
+                .type_style(style::META, &theme)
+                .text_color(theme.colors.muted_foreground)
+                .child(reason.clone()),
+        );
+    }
     // A meeting link gets a Join button (#1706), opened the way a click
     // on the link opens it.
     if status == PostStatus::Sent

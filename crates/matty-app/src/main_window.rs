@@ -2777,8 +2777,15 @@ impl MainWindow {
                 tracing::warn!(%error, %file_id, "download failed");
                 self.set_download(file_id.clone(), FileDownload::Failed, cx);
                 let view = cx.entity().downgrade();
+                let name = crate::attachments::RecentDownloads::list(cx)
+                    .into_iter()
+                    .find(|(id, ..)| *id == file_id)
+                    .map_or_else(
+                        || crate::t!("attachments-the-file").to_string(),
+                        |(_, name, _)| name.to_string(),
+                    );
                 self.push_error_with(
-                    format!("Couldn't download the file: {error}"),
+                    crate::t!("attachments-download-refused", name = name, reason = error),
                     Some(Box::new(move |_, cx| {
                         view.update(cx, |this, cx| this.download_file(&file_id, cx))
                             .ok();
@@ -4388,6 +4395,7 @@ impl MainWindow {
             return;
         };
         let update = live.apply(change);
+        crate::offline::take_back(change, &self.toasts, cx);
         self.apply_update(update, window, cx);
         self.slash_change(change, window, cx);
     }

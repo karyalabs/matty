@@ -220,8 +220,8 @@ pub struct Live {
     /// Ephemeral messages and interactive messages' waiting actions (#211).
     interactive: crate::interactive::Session,
     /// The open channel's sends that failed and wait for Retry or Delete;
-    /// their rows read "Not sent".
-    failed: std::collections::HashSet<String>,
+    /// their rows read "Not sent" and why.
+    failed: HashMap<String, Option<SharedString>>,
     /// Per channel, sends still waiting to go.
     queued: HashMap<String, usize>,
     /// Per channel, every unsent message, failed ones included, oldest
@@ -1357,6 +1357,7 @@ impl Live {
     pub fn send(&self, command: Command) {
         #[cfg(test)]
         self.sent.borrow_mut().push(command.clone());
+        self.views.acted(&command);
         if self.views.allows(&command) {
             self.sync.send(command);
         }
@@ -1729,6 +1730,29 @@ impl Live {
         Some(update.unwrap_or_else(|| ChannelUpdate::Replace(Box::new(model))))
     }
 
+    /// Sends the open channel's row for `post_id` again as sync holds it,
+    /// over the change its view showed (`gone`: took away) before the
+    /// server refused it. The store never had the change, so comparing with
+    /// what was sent before finds nothing to do.
+    fn show_again(&mut self, post_id: &str, gone: bool, update: &mut Update) {
+        if !self.views.speaks() {
+            return;
+        }
+        let Some(shown) = &mut self.shown else {
+            return;
+        };
+        let Some(at) = shown.iter().position(|post| post.id == post_id) else {
+            return;
+        };
+        if gone {
+            shown.remove(at);
+        } else {
+            shown[at].edited = !shown[at].edited;
+        }
+        update.channel = self.channel_update();
+        update.details = self.shown_details();
+    }
+
     /// Takes the user's own `notify_props` from `user`. Other fetches of
     /// the user leave the map out, so an empty one changes nothing.
     fn take_me(&mut self, user: &User, update: &mut Update) {
@@ -1864,8 +1888,9 @@ impl Live {
             post.continues = false;
         }
         for post in &mut model.posts {
-            if self.failed.contains(post.id.as_ref()) {
+            if let Some(reason) = self.failed.get(post.id.as_ref()) {
                 post.status = crate::channel::PostStatus::Failed;
+                post.not_sent = reason.clone();
             }
         }
         for file in model.posts.iter_mut().flat_map(|post| {
@@ -3577,8 +3602,9 @@ impl Live {
             first.continues = false;
         }
         for post in std::iter::once(&mut model.root).chain(model.replies.iter_mut()) {
-            if self.failed.contains(post.id.as_ref()) {
+            if let Some(reason) = self.failed.get(post.id.as_ref()) {
                 post.status = crate::channel::PostStatus::Failed;
+                post.not_sent = reason.clone();
             }
         }
         // Attached images' tiles, as in the channel (#617).
@@ -4323,6 +4349,23 @@ impl Live {
 
     pub fn apply(&mut self, change: &ChangeSet) -> Update {
         let mut update = self.apply_change(change);
+        // Every window hears a failure; the one the user acted in says it.
+        // A message's own buttons know which view pressed them.
+        if let ChangeSet::Failed(failure) = change
+            && !matches!(
+                failure,
+                matty_sync::CommandError::Server {
+                    action: "run action",
+                    ..
+                } | matty_sync::CommandError::Offline {
+                    action: "run action"
+                }
+            )
+            && !self.views.speaks()
+        {
+            update.refused = None;
+            update.offline_refused = None;
+        }
         // While the socket was down, edits and deletes in kept channels and
         // threads went unseen: the next opening waits for sync's posts.
         if let ChangeSet::Connection(Connection::Socket(_) | Connection::Resynced) = change {
@@ -4602,8 +4645,11 @@ impl Live {
             ChangeSet::Failed(matty_sync::CommandError::Server {
                 action: "join channel",
                 target,
-                ..
-            }) => update.join_failed = Some(target.clone().into()),
+                error,
+            }) => {
+                update.join_failed = Some(target.clone().into());
+                update.refused = crate::offline::refused("join channel", error);
+            }
             ChangeSet::Download { file_id, state } => {
                 update.download = Some((file_id.as_str().into(), state.clone()));
             }
@@ -4726,15 +4772,10 @@ impl Live {
                 error,
                 ..
             }) => {
-                // The server's words without its id and status.
-                let said = error
-                    .rsplit_once(" (")
-                    .map_or(error.as_str(), |(said, _)| said)
-                    .to_owned();
                 update.refused = Some(if *action == "create a group" {
-                    crate::t!("group-create-failed", error = said)
+                    crate::t!("group-create-failed", error = error.as_str())
                 } else {
-                    crate::t!("group-change-failed", error = said)
+                    crate::t!("group-change-failed", error = error.as_str())
                 });
             }
             ChangeSet::Integrations {
@@ -4788,10 +4829,7 @@ impl Live {
                 error,
                 ..
             }) => {
-                let said = error
-                    .rsplit_once(" (")
-                    .map_or(error.as_str(), |(said, _)| said);
-                update.integrations = Some(Err(said.to_owned().into()));
+                update.integrations = Some(Err(error.clone().into()));
             }
             ChangeSet::GroupMembers {
                 group_id,
@@ -5196,10 +5234,7 @@ impl Live {
                 error,
                 ..
             }) => {
-                let said = error
-                    .rsplit_once(" (")
-                    .map_or(error.as_str(), |(said, _)| said);
-                update.access_tokens = Some(Err(said.to_owned().into()));
+                update.access_tokens = Some(Err(error.clone().into()));
             }
             ChangeSet::Failed(matty_sync::CommandError::Server {
                 action:
@@ -5209,53 +5244,38 @@ impl Live {
                 error,
                 ..
             }) => {
-                let said = error
-                    .rsplit_once(" (")
-                    .map_or(error.as_str(), |(said, _)| said);
-                update.mfa = Some(Err(said.to_owned().into()));
+                update.mfa = Some(Err(error.clone().into()));
             }
             ChangeSet::Failed(matty_sync::CommandError::Server {
                 action: "deactivate your account",
                 error,
                 ..
             }) => {
-                let said = error
-                    .rsplit_once(" (")
-                    .map_or(error.as_str(), |(said, _)| said);
-                update.deactivated = Some(Err(said.to_owned().into()));
+                update.deactivated = Some(Err(error.clone().into()));
             }
             ChangeSet::Failed(matty_sync::CommandError::Server {
                 action: "change your password",
                 error,
                 ..
             }) => {
-                let said = error
-                    .rsplit_once(" (")
-                    .map_or(error.as_str(), |(said, _)| said);
-                update.password_changed = Some(Err(said.to_owned().into()));
+                update.password_changed = Some(Err(error.clone().into()));
             }
             ChangeSet::Failed(matty_sync::CommandError::Server {
                 action: "make team admin" | "remove team admin" | "remove from team",
                 error,
                 ..
             }) => {
-                let said = error
-                    .rsplit_once(" (")
-                    .map_or(error.as_str(), |(said, _)| said);
-                update.refused = Some(crate::t!("team-members-failed", error = said));
+                update.refused = Some(crate::t!("team-members-failed", error = error.as_str()));
             }
             ChangeSet::Failed(matty_sync::CommandError::Server {
                 action: action @ ("change team settings" | "regenerate the invite link"),
                 error,
                 ..
             }) => {
-                let said = error
-                    .rsplit_once(" (")
-                    .map_or(error.as_str(), |(said, _)| said);
                 update.refused = Some(if *action == "change team settings" {
-                    crate::t!("team-settings-failed", error = said)
+                    crate::t!("team-settings-failed", error = error.as_str())
                 } else {
-                    crate::t!("team-settings-regenerate-failed", error = said)
+                    crate::t!("team-settings-regenerate-failed", error = error.as_str())
                 });
             }
             ChangeSet::FileLink { file_id, link } => {
@@ -5266,20 +5286,17 @@ impl Live {
                 error,
                 ..
             }) => {
-                let said = error
-                    .rsplit_once(" (")
-                    .map_or(error.as_str(), |(said, _)| said);
-                update.refused = Some(crate::t!("chan-public-link-failed", error = said));
+                update.refused = Some(crate::t!("chan-public-link-failed", error = error.as_str()));
             }
             ChangeSet::Failed(matty_sync::CommandError::Server {
                 action: "send a test notification",
                 error,
                 ..
             }) => {
-                let said = error
-                    .rsplit_once(" (")
-                    .map_or(error.as_str(), |(said, _)| said);
-                update.refused = Some(crate::t!("prefs-test-notification-failed", error = said));
+                update.refused = Some(crate::t!(
+                    "prefs-test-notification-failed",
+                    error = error.as_str()
+                ));
             }
             ChangeSet::Failed(matty_sync::CommandError::Server {
                 action: "change channel",
@@ -5288,10 +5305,7 @@ impl Live {
             }) => {
                 // Such as an address another channel has: the sidebar,
                 // header and Rename dialog go back to what the server holds.
-                let said = error
-                    .rsplit_once(" (")
-                    .map_or(error.as_str(), |(said, _)| said);
-                update.refused = Some(crate::t!("chan-change-failed", error = said));
+                update.refused = Some(crate::t!("chan-change-failed", error = error.as_str()));
                 update.categories = self.shown_categories();
                 self.shown = None;
                 update.channel = self.channel_update();
@@ -5301,42 +5315,52 @@ impl Live {
                 error,
                 ..
             }) => {
-                let said = error
-                    .rsplit_once(" (")
-                    .map_or(error.as_str(), |(said, _)| said);
-                update.refused = Some(crate::t!("chan-privacy-failed", error = said));
+                update.refused = Some(crate::t!("chan-privacy-failed", error = error.as_str()));
             }
             ChangeSet::Failed(matty_sync::CommandError::Server {
                 action: "convert the group message",
                 error,
                 ..
             }) => {
-                let said = error
-                    .rsplit_once(" (")
-                    .map_or(error.as_str(), |(said, _)| said);
-                update.refused = Some(crate::t!("chan-convert-group-failed", error = said));
+                update.refused = Some(crate::t!(
+                    "chan-convert-group-failed",
+                    error = error.as_str()
+                ));
             }
             ChangeSet::Failed(matty_sync::CommandError::Server {
                 action: "unarchive channel",
                 error,
                 ..
             }) => {
-                let said = error
-                    .rsplit_once(" (")
-                    .map_or(error.as_str(), |(said, _)| said);
-                update.refused = Some(crate::t!("chan-unarchive-failed", error = said));
+                update.refused = Some(crate::t!("chan-unarchive-failed", error = error.as_str()));
             }
             ChangeSet::Failed(matty_sync::CommandError::Server {
                 action: "save your profile",
                 error,
                 ..
             }) => {
-                // The server's words without its id and status, such as
-                // a wrong password for a new email (#212).
-                let said = error
-                    .rsplit_once(" (")
-                    .map_or(error.as_str(), |(said, _)| said);
-                update.refused = Some(crate::t!("profile-save-failed", error = said));
+                // Such as a wrong password for a new email (#212).
+                update.refused = Some(crate::t!("profile-save-failed", error = error.as_str()));
+            }
+            // Anything else the user asked for: what did not happen and why.
+            // Background writes have no sentence, so they stay in the log.
+            ChangeSet::Failed(matty_sync::CommandError::Server {
+                action,
+                target,
+                error,
+            }) => {
+                update.refused = crate::offline::refused(action, error);
+                match *action {
+                    // These show the change before the server answers.
+                    "remove member" => self.load_members(target),
+                    "edit" | "delete" | "pin message" | "unpin message" | "remove link preview" => {
+                        self.show_again(target, *action == "delete", &mut update);
+                    }
+                    "save notification preferences" if !self.notify_props.is_empty() => {
+                        update.notify_props = Some(self.notify_props.clone());
+                    }
+                    _ => {}
+                }
             }
             ChangeSet::Channel { channel, member } if self.is_open(&channel.id) => {
                 if !channel.team_id.is_empty() && !self.team_admins.contains_key(&channel.team_id) {
@@ -5591,8 +5615,11 @@ impl Live {
                 }
                 let failed = sends
                     .iter()
-                    .filter(|send| send.last_error.is_some())
-                    .map(|send| send.pending_post_id.clone())
+                    .filter_map(|send| {
+                        let error = send.last_error.as_deref()?;
+                        let reason = crate::offline::not_sent_reason(error);
+                        Some((send.pending_post_id.clone(), reason))
+                    })
                     .collect();
                 if failed != self.failed {
                     self.failed = failed;
@@ -6503,6 +6530,12 @@ pub struct Session {
 /// empty: the server only takes a push-notification device there
 /// (PLAN §6.3).
 pub async fn sign_in(url: String, sign_in: PasswordSignIn) -> Result<Session, SignInFailure> {
+    let address = url.clone();
+    let with = if sign_in.ldap_only {
+        SignInWith::Ldap
+    } else {
+        SignInWith::Password
+    };
     let answer = matty_sync::io::run(async move {
         let credentials = matty_api::Credentials {
             login_id: sign_in.login_id,
@@ -6518,13 +6551,14 @@ pub async fn sign_in(url: String, sign_in: PasswordSignIn) -> Result<Session, Si
             client: signed_in.client,
             user: signed_in.user,
         }),
-        Ok(Err(error)) => Err(sign_in_error(&error)),
+        Ok(Err(error)) => Err(sign_in_error(&address, with, &error)),
         Err(_) => Err(SignInFailure::Message(STOPPED.into())),
     }
 }
 
 /// Signs in with a personal access token.
 pub async fn sign_in_with_token(url: String, token: String) -> Result<Session, SignInFailure> {
+    let address = url.clone();
     let answer =
         matty_sync::io::run(
             async move { Client::new(&url)?.login_personal_access_token(&token).await },
@@ -6534,7 +6568,7 @@ pub async fn sign_in_with_token(url: String, token: String) -> Result<Session, S
             client: signed_in.client,
             user: signed_in.user,
         }),
-        Ok(Err(error)) => Err(sign_in_error(&error)),
+        Ok(Err(error)) => Err(sign_in_error(&address, SignInWith::Token, &error)),
         Err(_) => Err(SignInFailure::Message(STOPPED.into())),
     }
 }
@@ -6545,6 +6579,7 @@ pub async fn sign_in_with_desktop_token(
     url: String,
     server_token: String,
 ) -> Result<Session, SignInFailure> {
+    let address = url.clone();
     let answer = matty_sync::io::run(async move {
         Client::new(&url)?
             .login_desktop_token(&server_token, "")
@@ -6555,7 +6590,7 @@ pub async fn sign_in_with_desktop_token(
             client: signed_in.client,
             user: signed_in.user,
         }),
-        Ok(Err(error)) => Err(sign_in_error(&error)),
+        Ok(Err(error)) => Err(sign_in_error(&address, SignInWith::Browser, &error)),
         Err(_) => Err(SignInFailure::Message(STOPPED.into())),
     }
 }
@@ -6710,6 +6745,9 @@ pub fn database_path(account: &SavedAccount) -> PathBuf {
 /// `url`'s host where that helps.
 fn probe_error(url: &str, error: &ProbeError) -> String {
     match error {
+        ProbeError::Ping(error) | ProbeError::Config(error) if having_trouble(error) => {
+            crate::t!("login-server-trouble", server = url_host(url)).to_string()
+        }
         ProbeError::Ping(ApiError::Server { .. } | ApiError::Decode(_)) => format!(
             "{} answered, but it is not a Mattermost server. Check the address.",
             url_host(url)
@@ -6725,6 +6763,12 @@ fn probe_error(url: &str, error: &ProbeError) -> String {
         ),
         ProbeError::Config(error) => server_error(url, error),
     }
+}
+
+/// Whether the server answered but failed on its side. 501 is a feature
+/// that is off, which has words of its own.
+fn having_trouble(error: &ApiError) -> bool {
+    matches!(error, ApiError::Server { status, .. } if *status >= 500 && *status != 501)
 }
 
 /// `chat.example.com` from `https://chat.example.com/sub`.
@@ -6764,7 +6808,17 @@ fn server_error(url: &str, error: &ApiError) -> String {
     }
 }
 
-fn sign_in_error(error: &ApiError) -> SignInFailure {
+/// What was sent to sign in, which is what a 401 is about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SignInWith {
+    Password,
+    Ldap,
+    Token,
+    Browser,
+}
+
+/// Why signing in to `url` failed, and which field to fix, if any.
+fn sign_in_error(url: &str, with: SignInWith, error: &ApiError) -> SignInFailure {
     let message: String = match (error, error.id()) {
         (ApiError::MfaRequired, _) => return SignInFailure::MfaRequired,
         (
@@ -6781,14 +6835,29 @@ fn sign_in_error(error: &ApiError) -> SignInFailure {
             "Verify your email address first, with the link the server sent you.".into()
         }
         (ApiError::Server { status: 401, .. }, _) => {
-            "That login or password is not right. Check them and try again.".into()
+            return match with {
+                SignInWith::Password => {
+                    SignInFailure::WrongPassword(crate::t!("login-wrong-password"))
+                }
+                SignInWith::Ldap => {
+                    SignInFailure::WrongPassword(crate::t!("login-wrong-password-ldap"))
+                }
+                SignInWith::Token => SignInFailure::BadToken(crate::t!("login-token-refused")),
+                SignInWith::Browser => SignInFailure::Message(crate::t!("login-browser-refused")),
+            };
         }
-        (ApiError::Server { message, .. }, _) if !message.is_empty() => message.clone(),
+        (error, _) if having_trouble(error) => {
+            crate::t!("login-server-trouble", server = url_host(url)).to_string()
+        }
+        // A Mattermost error says it in its own words, also with a 403.
+        (ApiError::Server { message, .. }, Some(_)) if !message.is_empty() => message.clone(),
         (ApiError::RateLimited, _) => {
             "Too many tries in a row. Wait a moment and try again.".into()
         }
-        (ApiError::Tls(text), _) => text.clone(),
-        _ => "Matty could not reach the server. Check your connection and try again.".into(),
+        (ApiError::Network(_) | ApiError::Timeout, _) => {
+            crate::t!("login-unreachable", server = url_host(url)).to_string()
+        }
+        (error, _) => error.user_reason(),
     };
     SignInFailure::Message(message.into())
 }
@@ -7278,7 +7347,11 @@ pub(crate) mod tests {
             text
         );
         assert_eq!(
-            sign_in_error(&ApiError::Tls(text.into())),
+            sign_in_error(
+                "https://chat.example.com",
+                SignInWith::Password,
+                &ApiError::Tls(text.into())
+            ),
             SignInFailure::Message(text.into())
         );
     }
@@ -7301,14 +7374,19 @@ pub(crate) mod tests {
             })),
             "That address sends Matty to https://mm.example.org. Enter that address instead."
         );
-        for not_mattermost in [
-            ApiError::Decode("expected value".into()),
-            refused(404, ""),
-            refused(500, ""),
-        ] {
+        for not_mattermost in [ApiError::Decode("expected value".into()), refused(404, "")] {
             assert_eq!(
                 say(ProbeError::Ping(not_mattermost)),
                 "chat.example.com answered, but it is not a Mattermost server. Check the address."
+            );
+        }
+        for trouble in [
+            ProbeError::Ping(refused(502, "")),
+            ProbeError::Config(refused(503, "")),
+        ] {
+            assert_eq!(
+                say(trouble),
+                "chat.example.com is having trouble right now. Try again in a minute."
             );
         }
         assert!(say(ProbeError::Unhealthy("UNHEALTHY".into())).contains("not working right now"));
@@ -7332,21 +7410,55 @@ pub(crate) mod tests {
 
     #[test]
     fn sign_in_errors_are_specific() {
+        let url = "https://chat.example.com";
         assert_eq!(
-            sign_in_error(&ApiError::MfaRequired),
+            sign_in_error(url, SignInWith::Password, &ApiError::MfaRequired),
             SignInFailure::MfaRequired
         );
-        let says = |error: ApiError| match sign_in_error(&error) {
-            SignInFailure::Message(text) => text.to_string(),
-            SignInFailure::MfaRequired => String::new(),
+        // Only a refusal of what was typed is about that field.
+        let wrong = refused(401, "api.user.login.invalid_credentials_email_username");
+        for (with, failure) in [
+            (
+                SignInWith::Password,
+                SignInFailure::WrongPassword("Wrong email, username or password.".into()),
+            ),
+            (
+                SignInWith::Ldap,
+                SignInFailure::WrongPassword("Wrong AD/LDAP username or password.".into()),
+            ),
+            (
+                SignInWith::Token,
+                SignInFailure::BadToken(
+                    "The server didn't accept that token. Check that you copied all of it and that it is still active."
+                        .into(),
+                ),
+            ),
+            (
+                SignInWith::Browser,
+                SignInFailure::Message(
+                    "The server didn't accept the browser sign-in. Try again.".into(),
+                ),
+            ),
+        ] {
+            assert_eq!(sign_in_error(url, with, &wrong), failure);
+        }
+        // Whatever was sent, these are about neither.
+        let says = |error: ApiError| {
+            let failure = sign_in_error(url, SignInWith::Password, &error);
+            assert_eq!(failure, sign_in_error(url, SignInWith::Token, &error));
+            match failure {
+                SignInFailure::Message(text) => text.to_string(),
+                other => panic!("{error:?} is not about a field: {other:?}"),
+            }
         };
-        assert!(
-            says(refused(
-                401,
-                "api.user.login.invalid_credentials_email_username"
-            ))
-            .contains("login or password is not right")
+        let unreachable = "Can't reach chat.example.com. Check your connection and try again.";
+        assert_eq!(says(ApiError::Network("dns error".into())), unreachable);
+        assert_eq!(says(ApiError::Timeout), unreachable);
+        assert_eq!(
+            says(refused(502, "")),
+            "chat.example.com is having trouble right now. Try again in a minute."
         );
+        assert!(says(ApiError::RateLimited).starts_with("Too many tries"));
         assert!(
             says(refused(
                 401,
@@ -8148,11 +8260,109 @@ pub(crate) mod tests {
         let update = live.apply(&ChangeSet::Failed(matty_sync::CommandError::Server {
             action: "save your profile",
             target: "me".into(),
-            error: "Login failed because of invalid password. (api.user.check_user_password.invalid.app_error, HTTP 401)".into(),
+            error: "Login failed because of invalid password.".into(),
         }));
         let said = update.refused.expect("a toast");
-        assert!(said.contains("invalid password."), "{said}");
-        assert!(!said.contains("HTTP 401"), "{said}");
+        assert_eq!(
+            said,
+            "Couldn't save your profile: Login failed because of invalid password."
+        );
+    }
+
+    /// Whatever the user asked for and the server refused says what did not
+    /// happen and why; what Matty writes by itself stays in the log.
+    #[test]
+    fn a_refusal_says_what_did_not_happen_and_why() {
+        let mut live = live();
+        let mut refused = |action| {
+            live.apply(&ChangeSet::Failed(matty_sync::CommandError::Server {
+                action,
+                target: "p1".into(),
+                error: "You don't have permission to do that.".into(),
+            }))
+            .refused
+        };
+        for (action, said) in [
+            ("edit", "Couldn't save your edit."),
+            ("delete", "Couldn't delete the message."),
+            ("pin message", "Couldn't pin the message."),
+            ("save message", "Couldn't save the message."),
+            ("add reaction", "Couldn't add the reaction."),
+            ("mark unread", "Couldn't mark the message unread."),
+            ("set reminder", "Couldn't set the reminder."),
+            ("set your status", "Couldn't change your status."),
+            ("leave channel", "Couldn't leave the channel."),
+            ("archive channel", "Couldn't archive the channel."),
+            ("create channel", "Couldn't create the channel."),
+            ("add members", "Couldn't add the members."),
+            ("remove member", "Couldn't remove the member."),
+            (
+                "change notifications",
+                "Couldn't change the channel's notifications.",
+            ),
+            ("open direct message", "Couldn't open the conversation."),
+            ("move the thread", "Couldn't move the thread."),
+            ("report the message", "Couldn't report the message."),
+        ] {
+            assert_eq!(
+                refused(action).as_deref(),
+                Some(format!("{said} You don't have permission to do that.").as_str()),
+                "{action}"
+            );
+        }
+        for quiet in [
+            "view",
+            "save draft",
+            "delete draft",
+            "save preferences",
+            "delete preferences",
+            "save a setting",
+            "mark thread read",
+            "remove the burned message",
+            "load roles",
+            "suggest people",
+        ] {
+            assert_eq!(refused(quiet), None, "{quiet}");
+        }
+    }
+
+    /// The view shows an edit, a pin or a delete at once; a refusal puts
+    /// back the row sync holds.
+    #[test]
+    fn a_refused_change_puts_the_message_back() {
+        let mut live = live();
+        live.open(ChannelRow::new("c1", "town", ChannelKind::Public));
+        let post = |id: &str, at: i64| matty_api::models::Post {
+            id: id.into(),
+            user_id: "ada".into(),
+            message: "as it was".into(),
+            create_at: at,
+            ..Default::default()
+        };
+        live.apply(&ChangeSet::Posts {
+            channel_id: "c1".into(),
+            posts: Arc::from(vec![post("p0", 0), post("p1", 1), post("p2", 2)]),
+        });
+        let mut refused = |action| {
+            let update = live.apply(&ChangeSet::Failed(matty_sync::CommandError::Server {
+                action,
+                target: "p1".into(),
+                error: "You don't have permission to do that.".into(),
+            }));
+            update.channel
+        };
+        for action in ["edit", "pin message"] {
+            let Some(ChannelUpdate::Patch { updated, .. }) = refused(action) else {
+                panic!("{action}: the row comes again");
+            };
+            assert_eq!(updated.len(), 1, "{action}");
+            assert_eq!(updated[0].body, "as it was", "{action}");
+        }
+        let Some(ChannelUpdate::Replace(model)) = refused("delete") else {
+            panic!("the deleted row comes back in its place");
+        };
+        assert_eq!(model.posts.len(), 3);
+        assert_eq!(refused("add members"), None);
     }
 
     #[test]
@@ -8172,11 +8382,13 @@ pub(crate) mod tests {
         let update = live.apply(&ChangeSet::Failed(matty_sync::CommandError::Server {
             action: "get a public link",
             target: "f1".into(),
-            error: "Public links have been disabled. (api.file.get_public_link.disabled.app_error, HTTP 501)".into(),
+            error: "Public links have been disabled.".into(),
         }));
         let said = update.refused.expect("a toast");
-        assert!(said.contains("Public links have been disabled."), "{said}");
-        assert!(!said.contains("HTTP 501"), "{said}");
+        assert_eq!(
+            said,
+            "Couldn't get a public link: Public links have been disabled."
+        );
     }
 
     /// #163: an action that could not reach the server reaches the window
@@ -8368,6 +8580,7 @@ pub(crate) mod tests {
             saved: false,
             pinned: false,
             status: crate::channel::PostStatus::Sent,
+            not_sent: None,
             replies: None,
             follow_message: None,
             root_id: "".into(),
@@ -9277,17 +9490,19 @@ pub(crate) mod tests {
                 ..Default::default()
             }]),
         };
-        let status = |update: Update| match update.channel {
-            Some(ChannelUpdate::Patch { updated, .. }) => updated.first().map(|post| post.status),
+        let shown = |update: Update| match update.channel {
+            Some(ChannelUpdate::Patch { updated, .. }) => updated.first().cloned(),
             _ => None,
         };
+        let failed = shown(live.apply(&outbox(Some("This channel is archived.")))).unwrap();
+        assert_eq!(failed.status, crate::channel::PostStatus::Failed);
         assert_eq!(
-            status(live.apply(&outbox(Some("refused")))),
-            Some(crate::channel::PostStatus::Failed)
+            failed.not_sent.as_deref(),
+            Some("This channel is archived.")
         );
         // Retry: queued again, so it reads "Sending…".
         assert_eq!(
-            status(live.apply(&outbox(None))),
+            shown(live.apply(&outbox(None))).map(|post| post.status),
             Some(crate::channel::PostStatus::Pending)
         );
     }

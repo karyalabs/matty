@@ -158,7 +158,11 @@ pub enum LoginStep {
 pub enum SignInFailure {
     /// The server wants an MFA code, or the code sent was wrong.
     MfaRequired,
-    /// One sentence to show under the form.
+    /// The login and password do not match: one sentence under the password.
+    WrongPassword(SharedString),
+    /// The server does not take the token: one sentence under it.
+    BadToken(SharedString),
+    /// Anything else, which no field can fix: one sentence under the form.
     Message(SharedString),
 }
 
@@ -195,6 +199,16 @@ impl LoginStep {
     }
 }
 
+/// Where the card shows an error: under the field to fix when the server
+/// said that field is wrong, else above the button.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ErrorAt {
+    #[default]
+    Form,
+    Password,
+    Token,
+}
+
 /// Everything the card draws besides what the person typed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LoginModel {
@@ -203,6 +217,8 @@ pub struct LoginModel {
     pub busy: bool,
     /// One specific sentence under the form, never a dialog.
     pub error: Option<SharedString>,
+    /// Where `error` shows.
+    pub error_at: ErrorAt,
     /// Why the card is up, over the form, when nothing is wrong with what
     /// is in it: the session ended.
     pub notice: Option<SharedString>,
@@ -217,6 +233,11 @@ impl LoginModel {
     /// shown where the person is.
     pub fn sign_in_failed(&mut self, failure: SignInFailure) {
         self.busy = false;
+        self.error_at = match (&failure, &self.step) {
+            (SignInFailure::WrongPassword(_), LoginStep::Methods { .. }) => ErrorAt::Password,
+            (SignInFailure::BadToken(_), LoginStep::Methods { .. }) => ErrorAt::Token,
+            _ => ErrorAt::Form,
+        };
         self.error = match (failure, &self.step) {
             (
                 SignInFailure::MfaRequired,
@@ -235,7 +256,12 @@ impl LoginModel {
             (SignInFailure::MfaRequired, LoginStep::Server | LoginStep::Browser { .. }) => {
                 Some(t!("login-mfa-needed"))
             }
-            (SignInFailure::Message(message), _) => Some(message),
+            (
+                SignInFailure::WrongPassword(message)
+                | SignInFailure::BadToken(message)
+                | SignInFailure::Message(message),
+                _,
+            ) => Some(message),
         };
     }
 
@@ -261,6 +287,7 @@ impl Default for LoginModel {
             step: LoginStep::Server,
             busy: false,
             error: None,
+            error_at: ErrorAt::Form,
             notice: None,
             adding: false,
         }
@@ -369,11 +396,6 @@ pub struct LoginView {
     code: Entity<OtpState>,
     /// The password shows as typed (#2172).
     show_password: bool,
-    /// The last sign-in failed on what was typed: its error sits under the
-    /// password, which is marked invalid until edited (#2172).
-    wrong_password: bool,
-    /// The request in flight is a password sign-in.
-    password_sent: bool,
     show_token: bool,
     /// Another app that opens `mattermost://` links, named while the
     /// browser step waits, so the hand-off may never reach Matty (#489).
@@ -433,19 +455,21 @@ impl LoginView {
                 },
             ));
         }
-        // Typing a new password takes back its complaint (#2172).
-        subscriptions.push(cx.subscribe_in(
-            &password,
-            window,
-            |this, _, event: &InputEvent, _, cx| {
-                if let InputEvent::Change = event
-                    && std::mem::take(&mut this.wrong_password)
-                {
-                    this.model.error = None;
-                    cx.notify();
-                }
-            },
-        ));
+        // Typing a new password or token takes back its complaint (#2172).
+        for (field, at) in [(&password, ErrorAt::Password), (&token, ErrorAt::Token)] {
+            subscriptions.push(cx.subscribe_in(
+                field,
+                window,
+                move |this, _, event: &InputEvent, _, cx| {
+                    if let InputEvent::Change = event
+                        && this.model.error_at == at
+                        && this.model.error.take().is_some()
+                    {
+                        cx.notify();
+                    }
+                },
+            ));
+        }
         // Typing clears a complaint about the address; leaving the field
         // says what is wrong with it before anything is sent.
         subscriptions.push(cx.subscribe_in(
@@ -460,9 +484,6 @@ impl LoginView {
         let recent = SettingsStore::try_global(cx)
             .map(|store| store.read(cx).get().recent_servers.clone())
             .unwrap_or_default();
-        // A card that opens on a refused sign-in marks the password.
-        let wrong_password = model.error.is_some()
-            && matches!(&model.step, LoginStep::Methods { methods, .. } if methods.password || methods.ldap);
         let view = Self {
             model,
             server,
@@ -472,8 +493,6 @@ impl LoginView {
             code,
             show_token: false,
             show_password: false,
-            wrong_password,
-            password_sent: false,
             scheme_owner: None,
             offer_token: false,
             picked_ldap: false,
@@ -514,27 +533,18 @@ impl LoginView {
             }
         }
         let step_changed = model.step != self.model.step;
-        // A password sign-in came back with an error, on the same form:
-        // the password is what to fix, so it is marked and selected for
-        // typing again (#2172).
-        let refused = self.password_sent
-            && !model.busy
-            && !step_changed
-            && model.error.is_some()
-            && matches!(&model.step, LoginStep::Methods { methods, .. } if methods.password || methods.ldap);
-        if !model.busy {
-            self.password_sent = false;
-        }
-        if refused {
-            self.wrong_password = true;
-        } else if model.busy || model.error.is_none() || step_changed {
-            self.wrong_password = false;
-        }
+        // The server said the password or the token is wrong: that field is
+        // what to fix, so it is selected for typing again (#2172).
+        let wrong = match model.error_at {
+            _ if model.busy || step_changed || model.error.is_none() => None,
+            ErrorAt::Form => None,
+            ErrorAt::Password => Some(self.password.clone()),
+            ErrorAt::Token => Some(self.token.clone()),
+        };
         self.model = model;
-        if refused {
-            let password = self.password.clone();
+        if let Some(field) = wrong {
             window.on_next_frame(move |window, cx| {
-                password.update(cx, |field, cx| {
+                field.update(cx, |field, cx| {
                     window.focus(&field.focus_handle(cx), cx);
                     field.select_all(window, cx);
                 });
@@ -556,7 +566,6 @@ impl LoginView {
         if step_changed {
             self.show_token = false;
             self.show_password = false;
-            self.wrong_password = false;
             self.scheme_owner = None;
             self.offer_token = false;
             self.focus_step(window, cx);
@@ -682,7 +691,7 @@ impl LoginView {
         if self.model.busy {
             return;
         }
-        self.password_sent = false;
+        self.model.error_at = ErrorAt::Form;
         match submit {
             Submit::Server => {
                 let typed = self.server.read(cx).value().to_string();
@@ -701,7 +710,6 @@ impl LoginView {
                     self.model.error = Some(t!("login-password-missing"));
                 } else {
                     self.model.error = None;
-                    self.password_sent = true;
                     cx.emit(LoginEvent::SignIn(sign_in));
                 }
             }
@@ -718,6 +726,7 @@ impl LoginView {
                 let token = self.token.read(cx).value().trim().to_string();
                 if token.is_empty() {
                     self.model.error = Some(t!("login-token-missing"));
+                    self.model.error_at = ErrorAt::Token;
                 } else {
                     self.model.error = None;
                     cx.emit(LoginEvent::Token(token));
@@ -763,7 +772,7 @@ impl LoginView {
             (LucideIcon::Eye, t!("login-password-show"))
         };
         InputGroup::new("login.password.group", Input::new(&self.password))
-            .invalid(self.wrong_password)
+            .invalid(self.error_for(ErrorAt::Password).is_some())
             .addon(
                 InputGroupAddon::new("login.password.addon")
                     .align(InputGroupAddonAlignment::InlineEnd)
@@ -785,9 +794,15 @@ impl LoginView {
             )
     }
 
+    /// The error, if it shows at `at`.
+    fn error_for(&self, at: ErrorAt) -> Option<SharedString> {
+        let here = self.model.error_at == at;
+        self.model.error.clone().filter(|_| here)
+    }
+
     fn error_line(&self, cx: &App) -> Option<impl IntoElement + use<>> {
         let theme = UiTheme::read(cx).clone();
-        self.model.error.clone().map(|error| {
+        self.error_for(ErrorAt::Form).map(|error| {
             div()
                 .flex()
                 .items_start()
@@ -955,7 +970,7 @@ impl LoginView {
                             let field =
                                 Field::from_control("login.password", self.password_input(cx))
                                     .label(t!("login-password"));
-                            match self.model.error.clone().filter(|_| self.wrong_password) {
+                            match self.error_for(ErrorAt::Password) {
                                 Some(error) => field.error(error),
                                 None => field,
                             }
@@ -976,7 +991,7 @@ impl LoginView {
                                 }),
                         ),
                 )
-                .children(self.error_line(cx).filter(|_| !self.wrong_password))
+                .children(self.error_line(cx))
                 .child(self.primary("login.sign-in", t!("login-sign-in"), Submit::Password, cx));
         } else {
             card = card.children(self.error_line(cx));
@@ -1079,11 +1094,15 @@ impl LoginView {
                             .flex()
                             .flex_col()
                             .gap(theme.space(3.))
-                            .child(
-                                Field::new("login.token", &self.token)
+                            .child({
+                                let field = Field::new("login.token", &self.token)
                                     .label(t!("login-token"))
-                                    .description(t!("login-token-hint")),
-                            )
+                                    .description(t!("login-token-hint"));
+                                match self.error_for(ErrorAt::Token) {
+                                    Some(error) => field.error(error),
+                                    None => field,
+                                }
+                            })
                             .child(self.primary(
                                 "login.token-sign-in",
                                 t!("login-token-sign-in"),
@@ -1564,6 +1583,7 @@ mod tests {
             },
             busy: true,
             error: None,
+            error_at: ErrorAt::Form,
             notice: None,
             adding: false,
         }
@@ -1638,6 +1658,63 @@ mod tests {
         model.sign_in_failed(SignInFailure::Message("Wrong password.".into()));
         assert!(matches!(model.step, LoginStep::Methods { .. }));
         assert_eq!(model.error, Some("Wrong password.".into()));
+    }
+
+    /// Only a refused password marks the password (#2172); a server that
+    /// could not be reached leaves it alone.
+    #[gpui_kit::test]
+    fn only_wrong_credentials_mark_their_field(cx: &mut gpui_kit::TestAppContext) {
+        let failed = |failure: SignInFailure| {
+            let mut model = at_methods();
+            model.sign_in_failed(failure);
+            model
+        };
+        let mut card = Card::open(
+            cx,
+            LoginModel {
+                busy: false,
+                ..at_methods()
+            },
+        );
+        let view = card.view.clone();
+        let marked = |card: &mut Card, at: ErrorAt| {
+            card.cx
+                .update(|_, cx| view.read(cx).error_for(at).is_some())
+        };
+        card.set_model(failed(SignInFailure::Message(
+            "Can't reach chat.example.com.".into(),
+        )));
+        assert!(marked(&mut card, ErrorAt::Form), "it still says so");
+        assert!(!marked(&mut card, ErrorAt::Password));
+        assert!(!marked(&mut card, ErrorAt::Token));
+
+        // Straight to the view: the harness's `set_model` puts focus back on
+        // the step's first field, and where it goes is the point.
+        let fail = |card: &mut Card, failure| {
+            let model = failed(failure);
+            card.cx
+                .update(|window, cx| view.update(cx, |view, cx| view.set_model(model, window, cx)));
+            // Focus moves on the next frame.
+            card.redraw();
+            card.cx.update(|window, cx| window.simulate_next_frame(cx));
+            card.redraw();
+        };
+        fail(&mut card, SignInFailure::WrongPassword("Wrong.".into()));
+        assert!(marked(&mut card, ErrorAt::Password));
+        assert!(!marked(&mut card, ErrorAt::Form), "said once");
+        // The password has focus, and typing takes the complaint back.
+        card.type_text("x");
+        assert_eq!(card.error(), None);
+
+        card.cx.update(|window, cx| {
+            view.update(cx, |view, cx| view.show_token(window, cx));
+        });
+        card.redraw();
+        fail(&mut card, SignInFailure::BadToken("Not that one.".into()));
+        assert!(marked(&mut card, ErrorAt::Token));
+        assert!(!marked(&mut card, ErrorAt::Password));
+        card.type_text("x");
+        assert_eq!(card.error(), None);
     }
 
     #[test]
@@ -1826,6 +1903,7 @@ mod tests {
             },
             busy: false,
             error: None,
+            error_at: ErrorAt::Form,
             notice: None,
             adding: false,
         }
