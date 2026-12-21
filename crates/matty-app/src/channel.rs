@@ -18535,9 +18535,9 @@ mod tests {
                     cx,
                 );
             });
-            // The view draws again as its transcript scrolls, as for its
+            // The transcript draws again as it scrolls, as for its
             // floating day.
-            view.update(cx, |_, cx| cx.notify());
+            view.update(cx, |this, cx| this.notify_transcript(cx));
         });
         draw(cx);
         assert!(

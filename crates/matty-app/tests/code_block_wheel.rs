@@ -46,28 +46,28 @@ fn wheel(cx: &mut VisualTestContext, at: gpui_kit::Point<Pixels>, x: f32, y: f32
 #[gpui_kit::test]
 fn wheel_over_a_short_code_block_scrolls_the_transcript(cx: &mut gpui_kit::TestAppContext) {
     let mut cx = open(cx, "activity");
-    // The channel opens at its "New messages" line, with the code block in
-    // view and messages below it.
+    // The channel opens with the code block in view.
     let button = copy_button(&mut cx);
     // Inside the block, left of its corner.
     let over_code = gpui_kit::point(button.left() - gpui_kit::px(60.), button.center().y);
 
-    // Down and back up: the transcript moves, the block doesn't move sideways.
-    wheel(&mut cx, over_code, 0., -40.);
-    let down = copy_button(&mut cx);
-    assert_eq!(down.left(), button.left());
-    assert!(down.top() < button.top(), "{down:?} {button:?}");
-
+    // Up and back down: the transcript moves, the block doesn't move
+    // sideways. (Up first: the channel may open with nothing below.)
     wheel(&mut cx, over_code, 0., 40.);
+    let up = copy_button(&mut cx);
+    assert_eq!(up.left(), button.left());
+    assert!(up.top() > button.top(), "{up:?} {button:?}");
+
+    wheel(&mut cx, over_code, 0., -40.);
     assert_eq!(copy_button(&mut cx), button);
 
     // A trackpad swipe is rarely axis-pure: a sideways wobble while
-    // scrolling down still leaves the block where it is.
-    wheel(&mut cx, over_code, -3., -40.);
-    let down = copy_button(&mut cx);
-    assert_eq!(down.left(), button.left());
-    assert!(down.top() < button.top(), "{down:?} {button:?}");
-    wheel(&mut cx, over_code, 0., 40.);
+    // scrolling still leaves the block where it is.
+    wheel(&mut cx, over_code, -3., 40.);
+    let up = copy_button(&mut cx);
+    assert_eq!(up.left(), button.left());
+    assert!(up.top() > button.top(), "{up:?} {button:?}");
+    wheel(&mut cx, over_code, 0., -40.);
     assert_eq!(copy_button(&mut cx), button);
 
     // Its code fits, so a sideways wheel has nothing to scroll either.
