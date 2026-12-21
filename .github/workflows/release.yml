@@ -21,7 +21,7 @@ name: Release
 # Publishing needs the organization secrets KARYA_BOT_APP_ID and
 # KARYA_BOT_PRIVATE_KEY: karya-karta, the Karya bot app, creates the v* tag,
 # since only it may bypass the tag ruleset (docs/org-settings.md), and bumps
-# the Homebrew cask on karyalabs/homebrew-matty for a stable release.
+# the Homebrew cask on karyalabs/homebrew-tap for a stable release.
 # and one repository variable, the public half the app checks against:
 #   MATTY_UPDATE_PUBLIC_KEY     base64 of the 32-byte ed25519 public key
 # Without the key the release carries no update manifest, and without the
@@ -598,7 +598,7 @@ jobs:
           [[ "$PRERELEASE" != true ]] || args+=(--prerelease)
           if [[ "$NOTARIZED" == true ]]; then
             notes="**macOS:** download the DMG, open it and drag Matty to Applications."
-            [[ "$PRERELEASE" == true ]] || notes+=" Or install it with Homebrew: \`brew install --cask karyalabs/matty/matty\`."
+            [[ "$PRERELEASE" == true ]] || notes+=" Or install it with Homebrew: \`brew install --cask karyalabs/tap/matty\`."
           else
             notes="**macOS:** this build is not signed with a Developer ID or notarized. macOS will refuse to open it at first: right-click Matty.app, choose Open, then confirm, or run \`xattr -dr com.apple.quarantine /Applications/Matty.app\`."
           fi
@@ -647,7 +647,7 @@ jobs:
 
   homebrew:
     # Bumps the cask on the tap (#203) for a stable release. karya-karta, the
-    # Karya bot app, opens the pull request on karyalabs/homebrew-matty and
+    # Karya bot app, opens the pull request on karyalabs/homebrew-tap and
     # merges it: the tap has no checks of its own, and the cask is generated
     # from the SHA256SUMS this release just published.
     name: Homebrew cask bump
@@ -662,13 +662,13 @@ jobs:
           app-id: ${{ secrets.KARYA_BOT_APP_ID }}
           private-key: ${{ secrets.KARYA_BOT_PRIVATE_KEY }}
           owner: ${{ github.repository_owner }}
-          repositories: homebrew-matty
+          repositories: homebrew-tap
       - uses: actions/checkout@v4
       - name: Open and merge the bump pull request
         env:
           GH_TOKEN: ${{ steps.bot.outputs.token }}
           VERSION: ${{ needs.plan.outputs.version }}
-          TAP: karyalabs/homebrew-matty
+          TAP: karyalabs/homebrew-tap
         run: |
           gh release download "v$VERSION" --repo "$GITHUB_REPOSITORY" --pattern SHA256SUMS --dir "$RUNNER_TEMP"
           gh repo clone "$TAP" "$RUNNER_TEMP/tap" -- --depth 1

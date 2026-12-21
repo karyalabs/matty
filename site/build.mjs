@@ -118,8 +118,8 @@ const values = {
   STATUS: releaseStatus(release),
   CADENCE: "Choose stable or beta updates in Settings.",
   BREW: release.prerelease
-    ? "Homebrew cask <code>karyalabs/matty/matty</code> arrives with the first stable release."
-    : "Or with Homebrew: <code>brew install --cask karyalabs/matty/matty</code>",
+    ? "Homebrew cask <code>karyalabs/tap/matty</code> arrives with the first stable release."
+    : "Or with Homebrew: <code>brew install --cask karyalabs/tap/matty</code>",
 };
 for (const [kind, file] of Object.entries(release.files)) values[`SIZE_${kind}`] = mb(file.size);
 

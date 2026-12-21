@@ -1,4 +1,4 @@
-# Template for the Matty cask in the karyalabs/homebrew-matty tap (#203).
+# Template for the Matty cask in the karyalabs/tap Homebrew tap (repository karyalabs/homebrew-tap, #203, #2214).
 # scripts/homebrew-cask fills in @VERSION@ and @SHA256@ from a release's
 # SHA256SUMS; the release workflow opens the bump pull request on the tap.
 cask "matty" do

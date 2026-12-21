@@ -21,7 +21,7 @@ green master, plus a hotfix release when a release-blocking fix lands.
    commit, verifies push CI for that commit, then creates the
    tag `v<version>` and the GitHub release with the changelog entry on top,
    signs the update manifest, bumps and merges the Homebrew cask on
-   karyalabs/homebrew-matty (stable versions only), opens a self-merging pull request that points the Nix flake at
+   karyalabs/homebrew-tap (stable versions only), opens a self-merging pull request that points the Nix flake at
    the release ([nix.md](nix.md)) and deploys the web build to karyalabs.dev/matty/app and
    demo.karyalabs.dev/matty.
 3. Nothing else is pushed by hand: no tags.
@@ -120,5 +120,5 @@ a beta before 1.0 stay on the beta channel until they switch.
   ([org-settings.md](org-settings.md) steps 4 and 5).
 - `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` in the `release`
   environment, for the web deploy (karyalabs.dev, [web.md](web.md)).
-- karya-karta must be installed on karyalabs/homebrew-matty too: it
+- karya-karta must be installed on karyalabs/homebrew-tap too: it
   bumps the cask with the same app secrets.

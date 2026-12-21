@@ -23,7 +23,7 @@ GitHub's runners at once, which is the switch for a machine that is down.
 
 ## 2. Merge settings on each repository
 
-For matty, gpuicn, gpui-icons, homebrew-matty and .github: Settings →
+For matty, gpuicn, gpui-icons, homebrew-tap and .github: Settings →
 General → Pull Requests:
 
 - Allow squash merging only (untick merge commits and rebase merging);
@@ -35,7 +35,7 @@ General → Pull Requests:
 
 The organization is on the Free plan, which has no organization rulesets,
 so each repository gets its own copy. In matty, gpuicn, gpui-icons and
-.github (the ones with a `ci` check; homebrew-matty has none): Settings →
+.github (the ones with a `ci` check; homebrew-tap has none): Settings →
 Rules → **Rulesets** → New ruleset → New branch ruleset:
 
 - Name `default branches`, enforcement Active, no bypass list.
@@ -74,7 +74,7 @@ Developer settings → GitHub Apps → New GitHub App:
 - "Only on this account". Create, then Generate a private key (a `.pem`
   downloads) and note the App ID.
 - Install it on the organization for matty, gpuicn, gpui-icons and
-  homebrew-matty.
+  homebrew-tap.
 - Organization secrets (Secrets and variables → Actions → Secrets), access
   "Selected repositories": gpuicn, gpui-icons, matty:
   - `KARYA_BOT_APP_ID`: the App ID;
@@ -118,7 +118,7 @@ pictures.
   `APPLE_TEAM_ID`. Tell Claude when they exist; the workflows then read
   them first, and the per-repository copies can go after a release dry run
   passes. `MATTY_UPDATE_SIGNING_KEY` stays a matty secret.
-- The Homebrew cask bump uses karya-karta, installed on homebrew-matty in
+- The Homebrew cask bump uses karya-karta, installed on homebrew-tap in
   step 5, so no `HOMEBREW_TAP_TOKEN` is needed.
 - **Rename matty's `master` to `main`** (Settings → General → Default
   branch → rename) after Claude's PR that updates the workflows and docs

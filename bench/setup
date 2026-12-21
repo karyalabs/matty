@@ -13,7 +13,7 @@ done
 if [[ "$(uname)" == Darwin ]]; then
     command -v swiftc >/dev/null || missing+=("swiftc (xcode-select --install)")
     [[ -d /Applications/Mattermost.app ]] || echo "note: /Applications/Mattermost.app is missing (brew install --cask mattermost)"
-    [[ -d /Applications/Matty.app ]] || echo "note: /Applications/Matty.app is missing (brew install --cask karyalabs/matty/matty), or pass --app matty=PATH"
+    [[ -d /Applications/Matty.app ]] || echo "note: /Applications/Matty.app is missing (brew install --cask karyalabs/tap/matty), or pass --app matty=PATH"
 else
     for tool in xdotool Xvfb; do command -v "$tool" >/dev/null || missing+=("$tool"); done
 fi

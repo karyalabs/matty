@@ -34,7 +34,7 @@ Matty is an unofficial client. Mattermost, Inc. does not make or endorse it.
 
 | Platform | How |
 | --- | --- |
-| **macOS** 13 or later, Apple silicon and Intel | `Matty-<version>.dmg` from [Releases](https://github.com/karyalabs/matty/releases/latest). Or run `brew install --cask karyalabs/matty/matty`. |
+| **macOS** 13 or later, Apple silicon and Intel | `Matty-<version>.dmg` from [Releases](https://github.com/karyalabs/matty/releases/latest). Or run `brew install --cask karyalabs/tap/matty`. |
 | **Linux** x86_64 | `.deb`, `.rpm`, AppImage or tarball from [Releases](https://github.com/karyalabs/matty/releases/latest). |
 | **Nix, NixOS** x86_64 | `nix run github:karyalabs/matty`, or add the flake to your system ([docs/nix.md](docs/nix.md)). |
 | **Windows** x86_64 (preview) | The `.msi` from [Releases](https://github.com/karyalabs/matty/releases/latest). It installs for you alone, with no administrator prompt. Windows is a preview: it is not code signed, and fewer people have tested it. |
@@ -179,7 +179,7 @@ shasum -a 256 -c SHA256SUMS --ignore-missing
 Releases are signed and notarized, so macOS opens them without a warning,
 and Matty updates itself from signed releases. Your sign-in tokens stay in
 the keychain under "Matty" until you sign out. To install with Homebrew,
-run `brew install --cask karyalabs/matty/matty`. Matty handles updates
+run `brew install --cask karyalabs/tap/matty`. Matty handles updates
 for both installation methods.
 
 **Linux.** Pick the package for your distribution:
