@@ -3262,6 +3262,9 @@ impl SidebarView {
         let menu_id = row.id.clone();
         let context_id = row.id.clone();
         let pop_out_id = row.id.clone();
+        // The Menu key or Shift+F10 on the focused row opens its menu.
+        let place = std::rc::Rc::new(std::cell::Cell::new(gpui_kit::Bounds::default()));
+        let (painted_at, key_id) = (place.clone(), row.id.clone());
         let options = sidebar_menu_action(
             element_id("sidebar.channel.options", &row.id),
             t!("sidebar-row-options", name = row.name.to_string()),
@@ -3286,6 +3289,15 @@ impl SidebarView {
             .group(ROW_GROUP)
             .relative()
             .w_full()
+            .on_prepaint(move |bounds, _, _| painted_at.set(bounds))
+            .on_key_down(
+                cx.listener(move |this, event: &gpui_kit::KeyDownEvent, window, cx| {
+                    if crate::pointer_menu::is_menu_key(&event.keystroke) {
+                        cx.stop_propagation();
+                        this.open_row_menu(&key_id, place.get().bottom_left(), window, cx);
+                    }
+                }),
+            )
             .on_mouse_down(
                 gpui_kit::MouseButton::Right,
                 cx.listener(move |this, event: &gpui_kit::MouseDownEvent, window, cx| {
@@ -3602,10 +3614,7 @@ impl SidebarView {
             .on_prepaint(move |bounds, _, _| painted_at.set(bounds))
             .on_key_down(
                 cx.listener(move |this, event: &gpui_kit::KeyDownEvent, window, cx| {
-                    let keys = &event.keystroke;
-                    let menu_key = keys.key == "menu"
-                        || (keys.key == "f10" && keys.modifiers.shift && !keys.modifiers.control);
-                    if menu_key {
+                    if crate::pointer_menu::is_menu_key(&event.keystroke) {
                         let at = place.get();
                         cx.stop_propagation();
                         this.open_category_menu(&key_id, at.bottom_left(), window, cx);

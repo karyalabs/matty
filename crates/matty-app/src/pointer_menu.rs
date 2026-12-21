@@ -100,6 +100,24 @@ pub(crate) fn open_at(
     });
 }
 
+/// The keys that open the menu of what has focus: the Menu key and
+/// Shift+F10.
+pub(crate) fn is_menu_key(keys: &gpui_kit::Keystroke) -> bool {
+    let mods = &keys.modifiers;
+    if mods.control || mods.alt || mods.platform {
+        return false;
+    }
+    keys.key == "menu" || (keys.key == "f10" && mods.shift)
+}
+
+/// Where a key opens the menu of the row painted at `row`: just under its
+/// first line, in from its edge.
+pub(crate) fn at_row(row: gpui_kit::Bounds<Pixels>, cx: &App) -> Point<Pixels> {
+    let theme = crate::ui::theme::UiTheme::read(cx);
+    let down = theme.space(8.).min(row.size.height);
+    row.origin + gpui_kit::point(theme.space(14.), down)
+}
+
 /// Whether [`open_at`] for `target` now would leave `menu` closed: the
 /// press the pointer is releasing closed it while it was open for `target`.
 pub(crate) fn closes(menu: &Entity<MenuState>, target: &str, window: &Window, cx: &App) -> bool {

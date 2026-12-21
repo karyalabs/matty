@@ -93,6 +93,8 @@ message-key-remind-me-if-no-reply = Remind me if no reply
 message-key-quote = Quote
 message-key-hide-message = Hide message
 message-key-view-images = View images
+message-key-open-its-menu = Open its menu
+message-key-select-the-newest-message = Select the newest message
 
 shortcuts-servers = Switch to server 1–9
 

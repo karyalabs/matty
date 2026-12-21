@@ -3960,6 +3960,8 @@ pub struct ChannelView {
     /// The selection before a post's menu opened on its row and selected
     /// it, given back when the menu closes.
     selection_before_menu: Option<Option<usize>>,
+    /// The part of the selected row that shows, as last painted.
+    selected_at: gpui_kit::Bounds<gpui_kit::Pixels>,
     /// "Select messages" (#1499): the posts picked to copy together, while
     /// the user is picking.
     picking: Option<Vec<SharedString>>,
@@ -4870,6 +4872,7 @@ impl ChannelView {
             jump_asked: None,
             selection: None,
             selection_before_menu: None,
+            selected_at: Default::default(),
             picking: None,
             history: History::default(),
             list_focus: cx.focus_handle(),
@@ -12247,12 +12250,20 @@ impl ChannelView {
             // Under the reactions, as in Mattermost.
             row = row.footer(Self::reply_footer(&id, summary, cx));
         }
+        let at_view = cx.weak_entity();
         // Right-click selects the row and opens the same actions as the
         // toolbar's "More" button, plus reply and react (PLAN §4.2). It
         // opens on release, after a link under the pointer has had the
         // chance to open its own menu instead (#757).
         div()
             .id(gpui_kit::ElementId::Name(format!("post.{id}.row").into()))
+            .when(highlight == MessageHighlight::Selected, |row| {
+                // Where a key opens its menu ([`Self::selection_key`]).
+                row.on_prepaint(move |bounds, window, cx| {
+                    let shown = bounds.intersect(&window.content_mask().bounds);
+                    at_view.update(cx, |this, _| this.selected_at = shown).ok();
+                })
+            })
             .on_mouse_up(
                 gpui_kit::MouseButton::Right,
                 cx.listener(move |this, event: &gpui_kit::MouseUpEvent, window, cx| {
@@ -13092,6 +13103,10 @@ impl ChannelView {
                 self.quote(&id, window, cx);
             }
             "enter" => return self.open_selected_images(id, window, cx),
+            _ if crate::pointer_menu::is_menu_key(keystroke) => {
+                let at = crate::pointer_menu::at_row(self.selected_at, cx);
+                self.open_post_menu(&id, PostMenu::Context, at, window, cx);
+            }
             _ => return false,
         }
         self.notify_transcript(cx);

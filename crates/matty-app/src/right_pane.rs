@@ -9,6 +9,7 @@ mod slash;
 use std::rc::Rc;
 
 use gpui_icons::{LucideIcon, lucide};
+use gpui_kit::base::ElementExt as _;
 use gpui_kit::base::input::{MoveDown, MoveUp};
 use gpui_kit::{
     App, AppContext as _, ClipboardEntry, Context, Entity, EventEmitter, ExternalPaths,
@@ -1354,6 +1355,8 @@ pub struct RightPaneView {
     /// The selection before a post's menu opened on its row and selected
     /// it, given back when the menu closes.
     selection_before_menu: Option<Option<usize>>,
+    /// The part of the selected row that shows, as last painted.
+    selected_at: gpui_kit::Bounds<gpui_kit::Pixels>,
     /// Where the link under the pointer goes.
     link_status: Entity<crate::link_status::LinkStatus>,
     /// Where the thread was scrolled at the last render, to tell a scroll.
@@ -2676,6 +2679,7 @@ impl RightPaneView {
             thread_focus: cx.focus_handle(),
             selection: None,
             selection_before_menu: None,
+            selected_at: Default::default(),
             link_status,
             link_scroll_top: Default::default(),
             picking: None,
@@ -5202,6 +5206,12 @@ impl RightPaneView {
                 self.selection = None;
                 self.quote(&id, window, cx);
             }
+            _ if crate::pointer_menu::is_menu_key(keystroke) => {
+                let items = self.thread_items(row, &post, cx);
+                let at = crate::pointer_menu::at_row(self.selected_at, cx);
+                self.menu_selection = crate::channel::selected_text(window, cx);
+                self.open_menu(id, items, at, window, cx);
+            }
             _ => return false,
         }
         self.notify_thread(cx);
@@ -6889,10 +6899,18 @@ impl RightPaneView {
         // Menus are built when they open, not for every row on every frame
         // (#674).
         let menu_post = std::rc::Rc::new(post.clone());
+        let at_view = view.clone();
         let menu_view = view.clone();
         let selector = format!("thread.{id}");
         div()
             .debug_selector(move || selector.clone())
+            .when(highlight == MessageHighlight::Selected, |row| {
+                // Where a key opens its menu ([`Self::selection_key`]).
+                row.on_prepaint(move |bounds, window, cx| {
+                    let shown = bounds.intersect(&window.content_mask().bounds);
+                    at_view.update(cx, |this, _| this.selected_at = shown).ok();
+                })
+            })
             // On release, after a link under the pointer has had the
             // chance to open its own menu instead (#757).
             .on_mouse_up(
