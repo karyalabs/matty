@@ -148,6 +148,8 @@ impl Live {
             count_muted_wide: self.count_muted_wide,
             channel_words: self.channel_words.clone(),
             offline: self.offline,
+            socket: self.socket.clone(),
+            load_failed: self.load_failed,
             zone: self.zone.clone(),
             shown: None,
             unread_since: None,

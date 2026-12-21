@@ -2231,6 +2231,11 @@ struct Session {
     /// it has. Dropping them left those tiles blank for the whole run (#881).
     waiting_images: Vec<(String, ImageSize)>,
     load: JoinHandle<()>,
+    /// How many times in a row the account has failed to load.
+    load_failures: u32,
+    /// The account did not load and nothing is loading it: it goes again
+    /// after a wait, or at once when the socket connects.
+    load_waiting: bool,
     /// The load stopped at the server's multi-factor requirement; it runs
     /// again once the user turns MFA on.
     mfa_blocked: bool,
@@ -2250,6 +2255,17 @@ struct Session {
     /// changed in them while Matty was closed (a delete leaves no trace in
     /// the latest page), so the first load ends with a catch-up.
     catch_up_cache: bool,
+}
+
+impl Session {
+    /// Loads the account again now, if it failed to load and no load is
+    /// running.
+    fn load_again(&mut self, loaded: &mpsc::UnboundedSender<Loaded>) {
+        if std::mem::take(&mut self.load_waiting) {
+            self.load.abort();
+            self.load = matty_api::rt::spawn(load::run(self.client.clone(), loaded.clone()));
+        }
+    }
 }
 
 pub(crate) struct Engine {
@@ -2556,6 +2572,8 @@ impl Engine {
                         prefetch: None,
                         waiting_images: Vec::new(),
                         load,
+                        load_failures: 0,
+                        load_waiting: false,
                         mfa_blocked: false,
                         socket,
                         was_connected: false,
@@ -2821,8 +2839,9 @@ impl Engine {
                 }
                 Message::Command(Command::Resync) => dirty.resync = true,
                 Message::Command(Command::Reconnect) => {
-                    if let Some(session) = &self.session {
+                    if let Some(session) = &mut self.session {
                         session.socket.reconnect_now();
+                        session.load_again(&self.loaded);
                     }
                 }
                 Message::Command(Command::SendPost {
@@ -5154,6 +5173,8 @@ impl Engine {
                 tx.commit()?;
                 if let Some(session) = &mut self.session {
                     session.user_id = me.id.clone();
+                    session.load_failures = 0;
+                    session.load_waiting = false;
                     session.collapsed_threads = crt;
                 }
                 dirty.direct.push(ChangeSet::CollapsedThreads(crt));
@@ -5224,8 +5245,23 @@ impl Engine {
                     dirty.direct.push(ChangeSet::Users(Arc::from(group_users)));
                 }
             }
-            Loaded::TeamFailed { team_id, error } => {
-                tracing::warn!(%team_id, %error, "a team did not load");
+            Loaded::TeamFailed {
+                team_id,
+                error,
+                attempt,
+            } => {
+                tracing::warn!(%team_id, %error, attempt, "a team did not load");
+                if attempt < load::TEAM_TRIES
+                    && let Some(session) = self.session.as_ref().filter(|s| !s.user_id.is_empty())
+                {
+                    matty_api::rt::spawn(load::retry_team(
+                        session.client.clone(),
+                        session.user_id.clone(),
+                        team_id.clone(),
+                        attempt,
+                        self.loaded.clone(),
+                    ));
+                }
                 dirty
                     .direct
                     .push(ChangeSet::Connection(Connection::TeamFailed {
@@ -5241,9 +5277,26 @@ impl Engine {
             }
             Loaded::Failed(error) => {
                 tracing::warn!(%error, "the account did not load");
+                if let Some(session) = &mut self.session {
+                    session.load_failures = session.load_failures.saturating_add(1);
+                    session.load_waiting = true;
+                    let failures = session.load_failures;
+                    let loaded = self.loaded.clone();
+                    matty_api::rt::spawn(async move {
+                        matty_api::rt::sleep(load::retry_wait(failures)).await;
+                        let _ = loaded.send(Loaded::LoadDue { failures });
+                    });
+                }
                 dirty
                     .direct
                     .push(ChangeSet::Connection(Connection::Failed { error }));
+            }
+            Loaded::LoadDue { failures } => {
+                if let Some(session) = &mut self.session
+                    && session.load_failures == failures
+                {
+                    session.load_again(&self.loaded);
+                }
             }
             Loaded::Emoji(emoji) => {
                 if !emoji.is_empty() {
@@ -5989,6 +6042,9 @@ impl Engine {
                             dirty.resync = true;
                         }
                         session.was_connected = true;
+                        // The server answers now, so an account that did
+                        // not load does not wait out its pause.
+                        session.load_again(&self.loaded);
                         self.refresh_statuses();
                         self.poll_statuses();
                         // What was written while offline, or before a
@@ -8016,5 +8072,51 @@ mod tests {
         db.pragma_update(None, "query_only", false).unwrap();
         try_again(&mut engine);
         assert_eq!(engine.sending["town"], "me:1");
+    }
+
+    /// The account loads again when its wait ends, when the socket
+    /// connects, or on Retry now, and only ever once at a time.
+    #[tokio::test]
+    async fn a_failed_load_goes_again_once() {
+        let waiting = |engine: &Engine| engine.session.as_ref().unwrap().load_waiting;
+        let task = |engine: &Engine| engine.session.as_ref().unwrap().load.id();
+        let mut engine = Engine::new(Store::open_in_memory().unwrap());
+        let client = Client::new("http://localhost:8065").unwrap();
+        let connect = Message::Command(Command::Connect { client });
+        let mut dirty = Dirty::default();
+        engine.apply(std::iter::once(connect), &mut dirty).unwrap();
+        let connected = || {
+            Loaded::Ws(WsSignal::State(ConnectionState::Connected {
+                connection_id: "session".into(),
+            }))
+        };
+        // The first load is still running: connecting starts no other.
+        let first = task(&engine);
+        engine.write_loaded(connected(), &mut dirty).unwrap();
+        assert_eq!(task(&engine), first);
+
+        let failed = || Loaded::Failed("down".into());
+        engine.write_loaded(failed(), &mut dirty).unwrap();
+        assert!(waiting(&engine));
+        engine.write_loaded(connected(), &mut dirty).unwrap();
+        let second = task(&engine);
+        assert!(!waiting(&engine) && second != first);
+        // The wait that the reconnect cut short ends: nothing more starts.
+        let due = |failures| Loaded::LoadDue { failures };
+        engine.write_loaded(due(1), &mut dirty).unwrap();
+        assert_eq!(task(&engine), second);
+
+        engine.write_loaded(failed(), &mut dirty).unwrap();
+        engine.write_loaded(due(1), &mut dirty).unwrap();
+        assert_eq!(task(&engine), second, "an old wait is not this one's");
+        engine.write_loaded(due(2), &mut dirty).unwrap();
+        let third = task(&engine);
+        assert_ne!(third, second);
+
+        engine.write_loaded(failed(), &mut dirty).unwrap();
+        let retry = Message::Command(Command::Reconnect);
+        engine.apply(std::iter::once(retry), &mut dirty).unwrap();
+        assert_ne!(task(&engine), third);
+        assert!(!waiting(&engine));
     }
 }

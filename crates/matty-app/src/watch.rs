@@ -43,6 +43,8 @@ pub struct ServerWatch {
     users: HashMap<String, User>,
     presence: HashMap<String, Status>,
     socket: Option<Socket>,
+    /// Why the account last failed to load.
+    load_failed: Option<String>,
 }
 
 /// What a change set meant for the rail and notifications.
@@ -84,6 +86,7 @@ impl ServerWatch {
                 users: HashMap::new(),
                 presence: HashMap::new(),
                 socket: None,
+                load_failed: None,
             },
             changes,
         )
@@ -248,6 +251,7 @@ impl ServerWatch {
                     self.started = true;
                     self.socket = Some(state.clone());
                 }
+                Connection::Failed { error } => self.load_failed = Some(error.clone()),
                 Connection::Loading | Connection::Loaded | Connection::Resynced => {
                     self.started = true;
                 }
@@ -304,6 +308,15 @@ impl ServerWatch {
             changes.push(ChangeSet::Presence(
                 self.presence.values().cloned().collect(),
             ));
+        }
+        // An account that has not loaded must not read as online.
+        if self.started && self.me_user.is_none() {
+            changes.push(ChangeSet::Connection(Connection::Loading));
+            if let Some(error) = &self.load_failed {
+                changes.push(ChangeSet::Connection(Connection::Failed {
+                    error: error.clone(),
+                }));
+            }
         }
         if let Some(state) = &self.socket {
             changes.push(ChangeSet::Connection(Connection::Socket(state.clone())));
@@ -479,6 +492,25 @@ mod tests {
                 Socket::Unauthorized
             ))),
             Heard::Ended
+        );
+    }
+
+    /// Switching to a server whose account never loaded must not show it
+    /// as online.
+    #[test]
+    fn a_failed_load_replays_for_the_window() {
+        let mut watch = watch();
+        let failed = Connection::Failed {
+            error: "down".into(),
+        };
+        watch.apply(&ChangeSet::Connection(Connection::Loading));
+        watch.apply(&ChangeSet::Connection(failed.clone()));
+        assert_eq!(
+            watch.replay(),
+            [
+                ChangeSet::Connection(Connection::Loading),
+                ChangeSet::Connection(failed)
+            ]
         );
     }
 

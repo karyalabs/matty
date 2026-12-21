@@ -123,6 +123,8 @@ fn server_dnd_end(shown: &Account, presence: Presence, reported: Option<i64>) ->
 
 pub struct AccountView {
     account: Account,
+    /// The account is still loading, so its presence is not known yet.
+    loading: bool,
     menu: Entity<MenuState>,
     status: DialogHandle,
     status_input: Entity<InputState>,
@@ -209,6 +211,7 @@ impl AccountView {
         ];
         let mut this = Self {
             account,
+            loading: false,
             menu,
             status: DialogHandle::new(false),
             status_input,
@@ -240,6 +243,15 @@ impl AccountView {
         if self.account != account {
             self.account = account;
             self.refresh_items(cx);
+            cx.notify();
+        }
+    }
+
+    /// Whether the footer waits for the account to load before it names a
+    /// presence.
+    pub fn set_loading(&mut self, loading: bool, cx: &mut Context<Self>) {
+        if self.loading != loading {
+            self.loading = loading;
             cx.notify();
         }
     }
@@ -699,13 +711,18 @@ impl AccountView {
     }
 
     /// The presence the footer shows: Offline while the app is, whatever
-    /// the user chose (#2158).
-    fn shown_presence(&self, cx: &App) -> Presence {
+    /// the user chose (#2158), and none until the account has loaded.
+    fn shown_presence(&self, cx: &App) -> Option<Presence> {
         if style::PresenceStale::read(cx) {
-            Presence::Offline
+            Some(Presence::Offline)
         } else {
-            self.account.presence
+            (!self.loading).then_some(self.account.presence)
         }
+    }
+
+    fn shown_label(&self, cx: &App) -> SharedString {
+        self.shown_presence(cx)
+            .map_or_else(|| t!("presence-connecting"), presence_label)
     }
 
     /// The sidebar footer's account button (spec §2.6): the avatar with
@@ -718,9 +735,10 @@ impl AccountView {
         let initial = self.account.display_name.to_string();
         let offline = style::PresenceStale::read(cx);
         let presence = self.shown_presence(cx);
+        let known = presence.is_some() && !offline;
         // Others see the user offline while the app is (#2158), so the
         // footer shows the presence word alone then.
-        let status = self.account.status.as_ref().filter(|_| !offline);
+        let status = self.account.status.as_ref().filter(|_| known);
         let emoji = status.map(|status| {
             custom_status::emoji(&status.emoji, scaled(&theme, metrics::ICON_SMALL), cx)
         });
@@ -728,9 +746,9 @@ impl AccountView {
         // status; a lone emoji leaves it empty.
         let line: SharedString = match status {
             Some(status) => status.text.clone(),
-            None => match self.until(cx).filter(|_| !offline) {
-                Some(until) => format!("{} · {until}", presence_label(presence)).into(),
-                None => presence_label(presence),
+            None => match self.until(cx).filter(|_| known) {
+                Some(until) => format!("{} · {until}", self.shown_label(cx)).into(),
+                None => self.shown_label(cx),
             },
         };
         // What the line reads as: a lone emoji stands for itself.
@@ -749,7 +767,7 @@ impl AccountView {
                 cx,
             ),
             26.,
-            Some(presence),
+            presence,
             theme.colors.sidebar,
             cx,
         );
@@ -1165,7 +1183,7 @@ impl Render for AccountView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = UiTheme::read(cx).clone();
         let name = self.account.display_name.to_string();
-        let presence = presence_label(self.shown_presence(cx)).to_lowercase();
+        let presence = self.shown_label(cx).to_lowercase();
         let label = match self.until(cx).filter(|_| !style::PresenceStale::read(cx)) {
             Some(until) => t!(
                 "account-trigger-until",

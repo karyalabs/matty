@@ -5,6 +5,8 @@ presence-away = Away
 presence-dnd = Do not disturb
 presence-offline = Offline
 presence-out-of-office = Out of office
+# In place of the user's presence until their account has loaded.
+presence-connecting = Connecting…
 # The account button's accessible name: the user and their presence.
 account-trigger = { $name }, { $presence }
 account-trigger-until = { $name }, { $presence }, { $until }

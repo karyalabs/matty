@@ -794,7 +794,7 @@ pub enum Connection {
         /// What went wrong, for the log and a retry banner.
         error: String,
     },
-    /// The account could not load at all.
+    /// The account could not load at all; sync tries again by itself.
     Failed {
         /// What went wrong.
         error: String,

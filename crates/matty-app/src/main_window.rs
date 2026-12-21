@@ -96,6 +96,9 @@ pub enum ConnectionState {
     Reconnecting { attempt: u32 },
     /// Gave up until asked; cached content stays usable.
     Offline,
+    /// The server answers, but the account has not loaded from it; sync
+    /// tries again on its own.
+    LoadFailed,
     /// The web demo's sample workspace: no server, nothing leaves the page.
     Demo,
 }
@@ -187,7 +190,7 @@ fn banner_grace(state: &ConnectionState) -> std::time::Duration {
     match state {
         ConnectionState::Online | ConnectionState::Demo => std::time::Duration::ZERO,
         ConnectionState::Offline => OFFLINE_GRACE,
-        ConnectionState::Reconnecting { .. } => RECONNECTING_GRACE,
+        ConnectionState::Reconnecting { .. } | ConnectionState::LoadFailed => RECONNECTING_GRACE,
     }
 }
 
@@ -208,6 +211,7 @@ fn banner_text(state: &ConnectionState) -> Option<(SharedString, bool)> {
             "You're offline. Matty shows what it has and sends when you're back.".into(),
             true,
         ),
+        ConnectionState::LoadFailed => (crate::t!("offline-load-failed"), true),
         ConnectionState::Demo if cfg!(target_family = "wasm") => (
             "This is a demo workspace with sample data. Nothing you do here leaves your browser."
                 .into(),
@@ -3211,6 +3215,8 @@ impl MainWindow {
         self.cache_limit_sent = None;
         self.send_cache_limit(cx);
         self.account.update(cx, |view, cx| {
+            // Sync says when it starts to load.
+            view.set_loading(false, cx);
             view.set_account(
                 Account {
                     user_id: account.user_id.clone().into(),
@@ -5771,6 +5777,10 @@ impl MainWindow {
                 cx.notify();
             }
             None => {}
+        }
+        if let Some(loading) = update.account_loading {
+            self.account
+                .update(cx, |account, cx| account.set_loading(loading, cx));
         }
         if let Some(state) = update.connection {
             self.set_connection(state, cx);

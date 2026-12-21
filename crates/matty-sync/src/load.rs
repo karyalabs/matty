@@ -51,6 +51,8 @@ pub(crate) enum Loaded {
     TeamFailed {
         team_id: String,
         error: String,
+        /// How many times it has failed in a row.
+        attempt: u32,
     },
     /// A channel the user opened or joined, to store and switch to.
     Ready {
@@ -63,6 +65,10 @@ pub(crate) enum Loaded {
     },
     /// The account itself could not load.
     Failed(String),
+    /// Time to load the account again after that many failures in a row.
+    LoadDue {
+        failures: u32,
+    },
     /// The server refused the session token.
     Expired,
     /// The server requires multi-factor authentication and the user has
@@ -618,6 +624,7 @@ pub(crate) async fn run(client: Client, results: UnboundedSender<Loaded>) {
                 Ok((team_id, Err(error))) => Loaded::TeamFailed {
                     team_id,
                     error: error.to_string(),
+                    attempt: 1,
                 },
                 Err(error) => {
                     tracing::error!(%error, "a team load task failed");
@@ -686,6 +693,44 @@ pub(crate) async fn run(client: Client, results: UnboundedSender<Loaded>) {
     };
     futures_util::future::join5(teams, drafts, scheduled, emoji, groups).await;
     let _ = results.send(Loaded::Done);
+}
+
+/// How often a team that fails to load is asked for before it is left to
+/// the next reconnect's catch-up.
+pub(crate) const TEAM_TRIES: u32 = 6;
+
+/// How long to wait before loading again after `failures` in a row: about
+/// 2, 4, 8 seconds and so on up to a minute, spread out so the clients a
+/// server's restart cut off don't all come back at once.
+pub(crate) fn retry_wait(failures: u32) -> std::time::Duration {
+    let ceiling = matty_api::ws::Backoff {
+        base: std::time::Duration::from_secs(2),
+        factor: 2.0,
+        cap: std::time::Duration::from_secs(60),
+    }
+    .ceiling(failures);
+    // The clock's own noise is jitter enough here.
+    let nanos = web_time::SystemTime::now()
+        .duration_since(web_time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.subsec_nanos());
+    ceiling.mul_f64(0.5 + f64::from(nanos % 1_000_000) / 2_000_000.0)
+}
+
+/// Loads a team that failed again, once its wait is over.
+pub(crate) async fn retry_team(
+    client: Client,
+    user_id: String,
+    team_id: String,
+    failures: u32,
+    results: UnboundedSender<Loaded>,
+) {
+    matty_api::rt::sleep(retry_wait(failures)).await;
+    let loaded = team(&client, &user_id, &team_id).await;
+    let _ = results.send(loaded.unwrap_or_else(|error| Loaded::TeamFailed {
+        team_id,
+        error: error.to_string(),
+        attempt: failures + 1,
+    }));
 }
 
 /// Lists the user's scheduled messages in every team, direct and group
@@ -880,6 +925,7 @@ pub(crate) async fn resync(client: Client, plan: ResyncPlan, results: UnboundedS
                 let _ = results.send(Loaded::TeamFailed {
                     team_id,
                     error: error.to_string(),
+                    attempt: 1,
                 });
             }
         }

@@ -198,6 +198,10 @@ pub struct Live {
     /// Not connected: an open channel with no posts may just not be saved
     /// here yet (#163).
     offline: bool,
+    /// The WebSocket's last state.
+    socket: Option<matty_api::ws::ConnectionState>,
+    /// The account did not load, and sync is trying again.
+    load_failed: bool,
     zone: jiff::tz::TimeZone,
     /// The posts the channel view shows now, to send it only what changed.
     shown: Option<Vec<Post>>,
@@ -461,6 +465,8 @@ pub struct Update {
     /// screen (#89).
     pub teams: Option<(Vec<crate::teams::Team>, Option<SharedString>)>,
     pub connection: Option<ConnectionState>,
+    /// The account started loading, or has loaded.
+    pub account_loading: Option<bool>,
     /// What changed in the open channel's view.
     pub channel: Option<ChannelUpdate>,
     /// The open channel's header and counts.
@@ -1294,6 +1300,8 @@ impl Live {
                 count_muted_wide: false,
                 channel_words: Vec::new(),
                 offline: crate::offline(),
+                socket: None,
+                load_failed: false,
                 zone: crate::clock::zone(),
                 shown: None,
                 unread_since: None,
@@ -1382,6 +1390,18 @@ impl Live {
     /// instead of failing to upload (#194).
     pub fn is_offline(&self) -> bool {
         self.offline || crate::offline()
+    }
+
+    /// What the window shows of the connection: the socket's state, unless
+    /// the socket is up and the account still has not loaded over it.
+    fn connection(&self) -> ConnectionState {
+        use matty_api::ws::ConnectionState as Ws;
+        match &self.socket {
+            Some(Ws::Connected { .. }) if self.load_failed => ConnectionState::LoadFailed,
+            None | Some(Ws::Connecting) if self.load_failed => ConnectionState::Offline,
+            Some(state) => connection_state(state),
+            None => ConnectionState::Online,
+        }
     }
 
     /// Keeps a tray file on this computer until the post goes or the
@@ -5627,6 +5647,10 @@ impl Live {
                 });
             }
             ChangeSet::Me(user) => {
+                update.account_loading = Some(false);
+                if std::mem::take(&mut self.load_failed) {
+                    update.connection = Some(self.connection());
+                }
                 self.avatars.learn(&user.id, user.last_picture_update);
                 self.take_me(user, &mut update);
                 // Whether the user is a guest changes what they may send.
@@ -5909,9 +5933,14 @@ impl Live {
                         self.emoji_images.retry_failed();
                         self.team_icons.retry_failed();
                     }
-                    update.connection = Some(connection_state(state));
+                    self.socket = Some(state.clone());
+                    update.connection = Some(self.connection());
                 }
-                Connection::Failed { .. } => update.connection = Some(ConnectionState::Offline),
+                Connection::Loading => update.account_loading = Some(true),
+                Connection::Failed { .. } => {
+                    self.load_failed = true;
+                    update.connection = Some(self.connection());
+                }
                 Connection::MfaRequired => update.mfa_required = true,
                 Connection::SignedOut => update.signed_out = true,
                 _ => {}
@@ -8156,6 +8185,34 @@ pub(crate) mod tests {
             live.apply(&ChangeSet::Connection(Connection::SignedOut))
                 .signed_out
         );
+    }
+
+    #[test]
+    fn a_connected_socket_is_not_online_until_the_account_loads() {
+        let mut live = live();
+        let connected = ChangeSet::Connection(Connection::Socket(
+            matty_api::ws::ConnectionState::Connected {
+                connection_id: "c".into(),
+            },
+        ));
+        let failed = ChangeSet::Connection(Connection::Failed {
+            error: "down (x, HTTP 503)".into(),
+        });
+        let update = live.apply(&ChangeSet::Connection(Connection::Loading));
+        assert_eq!(update.account_loading, Some(true));
+        live.apply(&connected);
+        let update = live.apply(&failed);
+        assert_eq!(update.connection, Some(ConnectionState::LoadFailed));
+        // A reconnect does not hide it either.
+        let update = live.apply(&connected);
+        assert_eq!(update.connection, Some(ConnectionState::LoadFailed));
+        let me = User {
+            id: live.me.0.clone(),
+            ..User::default()
+        };
+        let update = live.apply(&ChangeSet::Me(Arc::new(me)));
+        assert_eq!(update.connection, Some(ConnectionState::Online));
+        assert_eq!(update.account_loading, Some(false));
     }
 
     /// #194: a file added offline waits by its path, goes with its post

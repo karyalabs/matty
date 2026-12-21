@@ -1,6 +1,8 @@
 ## Offline refusals and empty panes (offline.rs)
 
 offline-title = You're offline
+# The server answers but the account did not load; Matty tries again by itself.
+offline-load-failed = Can't load your channels. Trying again…
 # A refused action's toast: what did not happen, then when it can work again.
 offline-notice = { $refused } Try again when you're back online.
 

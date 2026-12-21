@@ -409,3 +409,76 @@ async fn a_deleted_draft_stays_deleted_after_restart_with_sync_off() {
         "startup restored a discarded draft from the server"
     );
 }
+
+/// Answers `route` with a 503 the first `times` times, ahead of the rest.
+fn down(route: &str, times: u64) -> Mock {
+    Mock::given(method("GET"))
+        .and(path(format!("/api/v4/{route}")))
+        .respond_with(ResponseTemplate::new(503).set_body_json(json!({
+            "id": "down", "message": "Down for a moment.", "status_code": 503
+        })))
+        .up_to_n_times(times)
+}
+
+/// The next change `stop` accepts, within a few retries' time.
+async fn wait_for(
+    changes: &async_channel::Receiver<ChangeSet>,
+    stop: impl Fn(&ChangeSet) -> bool,
+) -> ChangeSet {
+    tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            let change = changes.recv().await.unwrap();
+            if stop(&change) {
+                return change;
+            }
+        }
+    })
+    .await
+    .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_account_that_did_not_load_loads_without_a_restart() {
+    let server = server_with(Duration::ZERO, Some(down("users/me/preferences", 2))).await;
+    let sync = matty_sync::spawn(Store::open_in_memory().unwrap()).unwrap();
+    let changes = sync.subscribe();
+    sync.send(Command::Connect {
+        client: Client::new(server.uri()).unwrap().with_token("token"),
+    });
+    for _ in 0..2 {
+        wait_for(&changes, |c| {
+            matches!(c, ChangeSet::Connection(Connection::Failed { .. }))
+        })
+        .await;
+    }
+    wait_for(&changes, |c| {
+        matches!(c, ChangeSet::Connection(Connection::Loaded))
+    })
+    .await;
+    // Nothing loads it again after that.
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    let asked = server.received_requests().await.unwrap();
+    let asked = asked
+        .iter()
+        .filter(|r| r.url.path() == "/api/v4/users/me/preferences");
+    assert_eq!(asked.count(), 3);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_team_that_did_not_load_is_asked_for_again() {
+    let server = server_with(Duration::ZERO, Some(down("users/me/teams/t1/channels", 1))).await;
+    let sync = matty_sync::spawn(Store::open_in_memory().unwrap()).unwrap();
+    let changes = sync.subscribe();
+    sync.send(Command::Connect {
+        client: Client::new(server.uri()).unwrap().with_token("token"),
+    });
+    wait_for(&changes, |c| {
+        matches!(c, ChangeSet::Connection(Connection::TeamFailed { team_id, .. }) if team_id == "t1")
+    })
+    .await;
+    wait_for(&changes, |c| {
+        matches!(c, ChangeSet::Sidebar { team_id, sections }
+            if team_id == "t1" && sections.iter().any(|s| !s.channels.is_empty()))
+    })
+    .await;
+}
