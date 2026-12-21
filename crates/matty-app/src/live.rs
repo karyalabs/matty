@@ -3682,7 +3682,7 @@ impl Live {
                     .iter()
                     .rev()
                     .chain(std::iter::once(root))
-                    .filter(|post| post.user_id != self.me.0 && seen.insert(post.user_id.clone()))
+                    .filter(|post| seen.insert(post.user_id.as_str()))
                     .filter_map(|post| self.users.get(&post.user_id))
                     .map(|user| self.profile(user))
                     .collect()
@@ -4616,6 +4616,11 @@ impl Live {
                 }
                 if self.shown.is_some() && self.profiles_include(&changed) {
                     update.profiles = Some(self.profiles());
+                }
+                // The open thread's people come with it: from the Threads
+                // view no channel is open to bring them (#2225).
+                if self.thread_includes(&changed) {
+                    update.thread = self.thread_model();
                 }
             }
             ChangeSet::ChannelReady { channel_id } => {
@@ -6199,6 +6204,17 @@ impl Live {
             .iter()
             .flat_map(|posts| posts.iter())
             .any(|post| users.contains(post.user_id.as_str()))
+    }
+
+    /// Whether any of `users` wrote in the open thread.
+    fn thread_includes(&self, users: &std::collections::HashSet<&str>) -> bool {
+        !users.is_empty()
+            && self
+                .thread
+                .iter()
+                .filter_map(|(_, posts)| posts.as_ref())
+                .flat_map(|posts| posts.iter())
+                .any(|post| users.contains(post.user_id.as_str()))
     }
 
     /// The shown team's sidebar as it is now, for a view that just opened
@@ -8971,6 +8987,67 @@ pub(crate) mod tests {
         assert_eq!(live.apply(&thread("other")).thread, None);
         live.close_thread();
         assert_eq!(live.apply(&thread("root")).thread, None, "closed");
+    }
+
+    /// #2225: a thread opened from the Threads view, with no channel open,
+    /// brings its authors' presence itself, the user's own too, and a
+    /// change of it while the thread is open.
+    #[test]
+    fn a_thread_brings_its_authors_presence() {
+        let mut live = live();
+        let user = |id: &str| matty_api::models::User {
+            id: id.into(),
+            username: id.into(),
+            ..Default::default()
+        };
+        live.apply(&ChangeSet::Users(Arc::from(vec![user("ada"), user("me")])));
+        let status = |id: &str, status: &str| {
+            ChangeSet::Presence(Arc::from(vec![Status {
+                user_id: id.into(),
+                status: status.into(),
+                ..Status::default()
+            }]))
+        };
+        live.apply(&status("ada", "online"));
+        live.open_thread("root");
+        let post = |id: &str, author: &str, root: &str| matty_api::models::Post {
+            id: id.into(),
+            channel_id: "c1".into(),
+            user_id: author.into(),
+            message: id.into(),
+            root_id: root.into(),
+            ..Default::default()
+        };
+        let presence = |model: crate::right_pane::ThreadModel| -> Vec<(String, Presence)> {
+            model
+                .people
+                .iter()
+                .map(|person| (person.username.to_string(), person.presence))
+                .collect()
+        };
+        let model = live
+            .apply(&ChangeSet::Thread {
+                root_id: "root".into(),
+                posts: Arc::from(vec![post("root", "ada", ""), post("r1", "me", "root")]),
+                older: false,
+                failed: false,
+            })
+            .thread
+            .unwrap();
+        assert_eq!(
+            presence(model),
+            [
+                ("me".into(), Presence::Offline),
+                ("ada".into(), Presence::Online)
+            ]
+        );
+        let update = live.apply(&status("ada", "away"));
+        assert_eq!(
+            presence(update.thread.unwrap())[1],
+            ("ada".into(), Presence::Away)
+        );
+        // Someone who never wrote in it changes nothing there.
+        assert!(live.apply(&status("sam", "online")).thread.is_none());
     }
 
     /// A thread opened again comes back with its replies from what it
