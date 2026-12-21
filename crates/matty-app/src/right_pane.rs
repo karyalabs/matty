@@ -3117,7 +3117,14 @@ impl RightPaneView {
         // Unsent replies sit at the bottom.
         let recent = &replies[replies.len().saturating_sub(50)..];
         self.send_grace
-            .watch(recent, cx, |this| &mut this.send_grace, Self::watch_sends);
+            .watch(recent, cx, |this| &mut this.send_grace, Self::send_is_slow);
+    }
+
+    /// A reply ran out of its grace: the thread, drawn on its own, shows
+    /// it pending.
+    fn send_is_slow(&mut self, cx: &mut Context<Self>) {
+        self.watch_sends(cx);
+        self.notify_thread(cx);
     }
 
     fn thread_mut(&mut self) -> Option<&mut ThreadModel> {

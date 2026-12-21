@@ -8155,7 +8155,14 @@ impl ChannelView {
         // Unsent posts sit at the bottom.
         let recent = &posts[posts.len().saturating_sub(50)..];
         self.send_grace
-            .watch(recent, cx, |this| &mut this.send_grace, Self::watch_sends);
+            .watch(recent, cx, |this| &mut this.send_grace, Self::send_is_slow);
+    }
+
+    /// A send ran out of its grace: the messages, drawn on their own, show
+    /// it pending.
+    fn send_is_slow(&mut self, cx: &mut Context<Self>) {
+        self.watch_sends(cx);
+        self.notify_transcript(cx);
     }
 
     fn last_own_post(&self) -> Option<SharedString> {
@@ -17997,10 +18004,16 @@ mod tests {
             .advance_clock(std::time::Duration::from_millis(grace - 200));
         cx.run_until_parked();
         assert!(last(cx).1);
+        let drawn = cx.update(|_, cx| view.read(cx).transcript_gen);
         cx.executor()
             .advance_clock(std::time::Duration::from_millis(400));
         cx.run_until_parked();
         assert!(!last(cx).1, "past the grace it reads Sending…");
+        assert_ne!(
+            cx.update(|_, cx| view.read(cx).transcript_gen),
+            drawn,
+            "the messages draw again to say so"
+        );
     }
 
     /// #188: the draft's link is asked about once typing pauses, once per
