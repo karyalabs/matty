@@ -137,7 +137,11 @@ mod platform {
     use super::{Owner, SCHEME, decide};
 
     /// The desktop file `packaging/linux` installs.
-    const DESKTOP_ID: &str = "dev.arya.matty.desktop";
+    const DESKTOP_ID: &str = "dev.karyalabs.Matty.desktop";
+
+    /// The desktop file before the Linux app id changed. Packages no
+    /// longer install it, so a default naming it opens nothing.
+    const OLD_DESKTOP_ID: &str = "dev.arya.matty.desktop";
 
     fn mime() -> String {
         format!("x-scheme-handler/{SCHEME}")
@@ -150,6 +154,11 @@ mod platform {
             .ok()
             .filter(|out| out.status.success())
             .map(|out| String::from_utf8_lossy(&out.stdout).into_owned());
+        // The person chose Matty under its old id; keep that choice.
+        if handler.as_deref().map(str::trim) == Some(OLD_DESKTOP_ID) {
+            claim();
+            return Owner::Matty;
+        }
         decide(handler.as_deref(), &[DESKTOP_ID])
     }
 
@@ -229,9 +238,12 @@ mod tests {
 
     #[test]
     fn no_handler_is_nobody() {
-        assert_eq!(decide(None, &["dev.arya.matty.desktop"]), Owner::Nobody);
         assert_eq!(
-            decide(Some("  \n"), &["dev.arya.matty.desktop"]),
+            decide(None, &["dev.karyalabs.Matty.desktop"]),
+            Owner::Nobody
+        );
+        assert_eq!(
+            decide(Some("  \n"), &["dev.karyalabs.Matty.desktop"]),
             Owner::Nobody
         );
     }
@@ -240,8 +252,8 @@ mod tests {
     fn matty_holding_the_scheme_needs_no_notice() {
         assert_eq!(
             decide(
-                Some("dev.arya.matty.desktop\n"),
-                &["dev.arya.matty.desktop"]
+                Some("dev.karyalabs.Matty.desktop\n"),
+                &["dev.karyalabs.Matty.desktop"]
             ),
             Owner::Matty
         );
@@ -271,13 +283,16 @@ mod tests {
             Owner::Other("Mattermost".into())
         );
         assert_eq!(
-            decide(Some("Mattermost.desktop\n"), &["dev.arya.matty.desktop"]),
+            decide(
+                Some("Mattermost.desktop\n"),
+                &["dev.karyalabs.Matty.desktop"]
+            ),
             Owner::Other("Mattermost".into())
         );
         assert_eq!(
             decide(
                 Some("com.mattermost.Desktop.desktop"),
-                &["dev.arya.matty.desktop"]
+                &["dev.karyalabs.Matty.desktop"]
             ),
             Owner::Other("Desktop".into())
         );

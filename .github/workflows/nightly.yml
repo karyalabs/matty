@@ -161,8 +161,8 @@ jobs:
           key: linux-release
       - name: The desktop entry and AppStream data are valid
         run: |
-          desktop-file-validate packaging/linux/dev.arya.matty.desktop
-          appstreamcli validate --no-net --explain packaging/linux/dev.arya.matty.metainfo.xml
+          desktop-file-validate packaging/linux/dev.karyalabs.Matty.desktop
+          appstreamcli validate --no-net --explain packaging/linux/dev.karyalabs.Matty.metainfo.xml
       - name: Build the packages
         run: scripts/linux-package "$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "matty") | .version')"
       - name: The packages hold the app and it runs

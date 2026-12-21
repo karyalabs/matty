@@ -1,0 +1,145 @@
+#!/usr/bin/env bash
+# Builds Matty's own Flatpak repository (docs/flatpak.md) from a release
+# binary, with packaging/linux/flatpak/dev.karyalabs.Matty.yml, into
+# target/dist/flatpak/repo. The commit is unsigned; `scripts/flatpak-repo
+# publish` signs it and uploads it.
+#
+#   scripts/flatpak-repo build VERSION [BINARY]   # BINARY: target/release/matty
+#   scripts/flatpak-repo sign REPO                # MATTY_FLATPAK_GPG_KEY
+#   scripts/flatpak-repo upload REPO              # Cloudflare variables below
+#
+# build needs flatpak and flatpak-builder, and installs the runtime from
+# Flathub for the current user. sign needs gpg and the armored private key
+# in MATTY_FLATPAK_GPG_KEY; it also writes the .flatpakref and .flatpakrepo
+# next to REPO. upload needs npx and CLOUDFLARE_API_TOKEN (with R2 write
+# access) and CLOUDFLARE_ACCOUNT_ID; MATTY_FLATPAK_BUCKET defaults to
+# matty-flatpak.
+set -euo pipefail
+
+app="dev.karyalabs.Matty"
+branch="stable"
+url="https://flatpak.karyalabs.dev"
+root="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$root"
+
+build() {
+	local version="${1:?usage: scripts/flatpak-repo build VERSION [BINARY]}"
+	local binary="${2:-target/release/matty}"
+	[[ -x "$binary" ]] || { echo "no binary at $binary" >&2; exit 1; }
+	local out="target/dist/flatpak"
+	rm -rf "$out"
+	mkdir -p "$out/src"
+	# The manifest's sources, with the binary and a metainfo that names
+	# this release, side by side in one folder.
+	local linux="packaging/linux"
+	cp "$binary" "$out/src/matty"
+	cp "$linux/$app.desktop" "$linux/$app.svg" LICENSE NOTICE \
+		crates/matty-notify/assets/sounds/LICENSE-Apache-2.0.txt \
+		crates/matty-app/assets/fonts/OFL.txt "$out/src/"
+	sed -E "s|<release version=\"[^\"]*\" date=\"[^\"]*\"/>|<release version=\"$version\" date=\"$(date -u +%F)\"/>|" \
+		"$linux/$app.metainfo.xml" >"$out/src/$app.metainfo.xml"
+	grep -qF "<release version=\"$version\"" "$out/src/$app.metainfo.xml"
+	sed -E 's|^( +path: ).*/([^/]+)$|\1\2|' "$linux/flatpak/$app.yml" >"$out/src/$app.yml"
+
+	flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+	local runtime
+	runtime="$(sed -nE 's/^runtime-version: "?([^"]*)"?$/\1/p' "$out/src/$app.yml")"
+	flatpak install --user -y --noninteractive flathub \
+		"org.freedesktop.Platform//$runtime" "org.freedesktop.Sdk//$runtime"
+	# A binary linked against a newer glibc than the runtime's installs
+	# fine and then fails to start.
+	local need have
+	need="$(objdump -T "$binary" | grep -o 'GLIBC_[0-9.]*' | sed 's/GLIBC_//' | sort -uV | tail -1)"
+	have="$(flatpak run --user --command=ldd "org.freedesktop.Platform//$runtime" --version | sed -nE '1s/.* ([0-9.]+)$/\1/p')"
+	if [[ "$(printf '%s\n%s\n' "$need" "$have" | sort -V | tail -1)" != "$have" ]]; then
+		echo "$binary needs glibc $need; the $runtime runtime has $have" >&2
+		exit 1
+	fi
+	echo "$binary needs glibc $need; the $runtime runtime has $have"
+	flatpak-builder --user --install-deps-from=flathub --force-clean --disable-rofiles-fuse \
+		--state-dir=target/flatpak-builder \
+		--default-branch="$branch" --subject="Matty $version" \
+		--repo="$out/repo" "$out/build" "$out/src/$app.yml"
+	rm -rf "$out/build" target/flatpak-builder/build
+	flatpak build-update-repo --title=Matty --default-branch="$branch" \
+		--homepage=https://karyalabs.dev/matty/ "$out/repo"
+	echo "Built $app $version into $out/repo"
+}
+
+sign() {
+	local repo="${1:?usage: scripts/flatpak-repo sign REPO}"
+	: "${MATTY_FLATPAK_GPG_KEY:?the signing key is not set}"
+	local gnupg
+	gnupg="$(mktemp -d)"
+	trap 'rm -rf "$gnupg"' RETURN
+	gpg --homedir "$gnupg" --batch --import <<<"$MATTY_FLATPAK_GPG_KEY"
+	local key
+	key="$(gpg --homedir "$gnupg" --batch --with-colons --list-secret-keys | awk -F: '$1 == "fpr" { print $10; exit }')"
+	flatpak build-sign --gpg-homedir="$gnupg" --gpg-sign="$key" "$repo" "$app" "$branch"
+	flatpak build-update-repo --gpg-homedir="$gnupg" --gpg-sign="$key" --title=Matty \
+		--default-branch="$branch" --homepage=https://karyalabs.dev/matty/ "$repo"
+
+	# What a person opens to install, and the remote it adds.
+	local public
+	public="$(gpg --homedir "$gnupg" --batch --export "$key" | base64 -w0)"
+	cat >"$repo/../$app.flatpakref" <<-EOF
+		[Flatpak Ref]
+		Name=$app
+		Branch=$branch
+		Title=Matty
+		Url=$url/repo/
+		SuggestRemoteName=karyalabs
+		Homepage=https://karyalabs.dev/matty/
+		Icon=$url/$app.svg
+		RuntimeRepo=https://dl.flathub.org/repo/flathub.flatpakrepo
+		IsRuntime=false
+		GPGKey=$public
+	EOF
+	cat >"$repo/../karyalabs.flatpakrepo" <<-EOF
+		[Flatpak Repo]
+		Title=Karya Labs
+		Url=$url/repo/
+		Homepage=https://karyalabs.dev/
+		DefaultBranch=$branch
+		GPGKey=$public
+	EOF
+	echo "Signed $repo with $key"
+}
+
+upload() {
+	local repo="${1:?usage: scripts/flatpak-repo upload REPO}"
+	local bucket="${MATTY_FLATPAK_BUCKET:-matty-flatpak}"
+	[[ -f "$repo/summary.sig" ]] || { echo "$repo is not signed" >&2; exit 1; }
+
+	# Content-addressed files first, so a client that sees the new summary
+	# finds everything it names. Everything else is fetched fresh.
+	put() {
+		npx --yes wrangler@4 r2 object put "$bucket/$1" --remote --file "$2" \
+			--content-type "${3:-application/octet-stream}" --cache-control "$4" >/dev/null
+		echo "uploaded $1"
+	}
+	local file
+	(cd "$repo" && find objects deltas -type f 2>/dev/null | sort) | while read -r file; do
+		put "repo/$file" "$repo/$file" "" "public, max-age=31536000, immutable"
+	done
+	(cd "$repo" && find summaries -type f 2>/dev/null | sort) | while read -r file; do
+		put "repo/$file" "$repo/$file" "" "public, max-age=31536000, immutable"
+	done
+	(cd "$repo" && find refs -type f | sort; echo config) | while read -r file; do
+		put "repo/$file" "$repo/$file" "" "no-cache"
+	done
+	put "$app.svg" "packaging/linux/$app.svg" image/svg+xml "public, max-age=3600"
+	put "$app.flatpakref" "$repo/../$app.flatpakref" application/vnd.flatpak.ref "no-cache"
+	put karyalabs.flatpakrepo "$repo/../karyalabs.flatpakrepo" application/vnd.flatpak.repo "no-cache"
+	for file in summary.idx summary.idx.sig summary summary.sig; do
+		[[ -f "$repo/$file" ]] && put "repo/$file" "$repo/$file" "" "no-cache"
+	done
+	echo "Published $app to $url/repo/"
+}
+
+case "${1:-}" in
+	build) shift; build "$@" ;;
+	sign) shift; sign "$@" ;;
+	upload) shift; upload "$@" ;;
+	*) echo "usage: scripts/flatpak-repo build VERSION [BINARY] | sign REPO | upload REPO" >&2; exit 1 ;;
+esac

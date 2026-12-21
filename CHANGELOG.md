@@ -9,6 +9,10 @@ Fixed, Removed.
 
 ## [Unreleased]
 
+### Changed
+
+- Linux: the app ID is now `dev.karyalabs.Matty` (was `dev.arya.matty`), so the desktop file, icon and metainfo have new names. Open at login and the `mattermost://` link handler move to the new name on their own. Packagers who copy these files by name need to update their scripts.
+
 ## [1.0.1] - 2026-12-21
 
 Fixes the Linux packages of 1.0.0, which needed glibc 2.43 and would not start on Ubuntu 24.04, Debian 13 or similar distributions ("GLIBC_2.43 not found").

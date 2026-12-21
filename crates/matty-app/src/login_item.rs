@@ -7,8 +7,11 @@
 
 use std::path::Path;
 
-/// The file name, the Run value and the LaunchAgent label.
+/// The LaunchAgent label and file name on macOS.
 const LABEL: &str = "dev.arya.matty";
+
+/// The autostart file name and icon on Linux, the app id.
+const LINUX_ID: &str = crate::APP_ID;
 
 /// What the login item passes, so the launch knows it came at login and
 /// may start minimized.
@@ -42,7 +45,7 @@ pub fn launch_agent(exe: &Path) -> String {
 /// The XDG autostart entry that runs `exec` at login.
 pub fn autostart_entry(exec: &str) -> String {
     format!(
-        "[Desktop Entry]\nType=Application\nName=Matty\nComment=Start Matty when you sign in\nExec={exec} {AT_LOGIN}\nIcon={LABEL}\nTerminal=false\nX-GNOME-Autostart-enabled=true\n"
+        "[Desktop Entry]\nType=Application\nName=Matty\nComment=Start Matty when you sign in\nExec={exec} {AT_LOGIN}\nIcon={LINUX_ID}\nTerminal=false\nX-GNOME-Autostart-enabled=true\n"
     )
 }
 
@@ -134,18 +137,20 @@ mod platform {
 mod platform {
     use std::io;
 
-    use super::{LABEL, autostart_entry, linux_exec};
+    use super::{LINUX_ID, autostart_entry, linux_exec};
+
+    /// The autostart file releases before the Linux app id changed wrote.
+    const OLD_LINUX_ID: &str = "dev.arya.matty";
 
     pub fn apply(enabled: bool) -> io::Result<()> {
         let dir = dirs::config_dir()
             .ok_or_else(|| io::Error::other("no config folder"))?
             .join("autostart");
-        let entry = dir.join(format!("{LABEL}.desktop"));
+        // An entry under the old id would start a second copy at login.
+        remove(&dir.join(format!("{OLD_LINUX_ID}.desktop")))?;
+        let entry = dir.join(format!("{LINUX_ID}.desktop"));
         if !enabled {
-            return match std::fs::remove_file(&entry) {
-                Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-                other => other,
-            };
+            return remove(&entry);
         }
         let exe = std::env::current_exe()?;
         let exec = linux_exec(
@@ -155,6 +160,13 @@ mod platform {
         );
         std::fs::create_dir_all(&dir)?;
         std::fs::write(&entry, autostart_entry(&exec))
+    }
+
+    fn remove(path: &std::path::Path) -> io::Result<()> {
+        match std::fs::remove_file(path) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            other => other,
+        }
     }
 }
 
@@ -228,8 +240,8 @@ mod tests {
     fn linux_starts_the_flatpak_then_the_appimage_then_the_binary() {
         let exe = Path::new("/tmp/.mount_Matty/usr/bin/matty");
         assert_eq!(
-            linux_exec(Some("dev.arya.matty"), Some("/x.AppImage"), exe),
-            "flatpak run dev.arya.matty"
+            linux_exec(Some("dev.karyalabs.Matty"), Some("/x.AppImage"), exe),
+            "flatpak run dev.karyalabs.Matty"
         );
         assert_eq!(
             linux_exec(None, Some("/home/ada/Apps/Matty.AppImage"), exe),

@@ -39,9 +39,9 @@ jobs:
           python3 packaging/linux/flathub/prepare.py
       - name: Check install metadata and expand the manifest
         run: |
-          desktop-file-validate packaging/linux/dev.arya.matty.desktop
-          appstreamcli validate --no-net --explain target/flathub/dev.arya.matty.metainfo.xml
-          flatpak-builder --show-manifest target/flathub/dev.arya.matty.yml > /dev/null
+          desktop-file-validate packaging/linux/dev.karyalabs.Matty.desktop
+          appstreamcli validate --no-net --explain target/flathub/dev.karyalabs.Matty.metainfo.xml
+          flatpak-builder --show-manifest target/flathub/dev.karyalabs.Matty.yml > /dev/null
       - uses: actions/upload-artifact@v4
         with:
           name: flathub-candidate-${{ github.sha }}

@@ -26,7 +26,7 @@ pub enum TrayEvent {
 /// The icon's width and height, in pixels.
 const ICON_SIZE: u32 = 64;
 
-/// The app icon (`packaging/linux/dev.arya.matty.svg`) at 64 pixels, as
+/// The app icon (`packaging/linux/dev.karyalabs.Matty.svg`) at 64 pixels, as
 /// RGBA with straight alpha.
 const ICON_RGBA: &[u8] = include_bytes!("../assets/tray/icon-64.rgba");
 

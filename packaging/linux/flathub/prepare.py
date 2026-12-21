@@ -13,7 +13,7 @@ import yaml
 
 linux = Path("packaging/linux")
 out = Path("target/flathub")
-app = "dev.arya.matty"
+app = "dev.karyalabs.Matty"
 version = tomllib.loads(Path("Cargo.toml").read_text())["workspace"]["package"]["version"]
 commit = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
 source = {"type": "git", "url": "https://github.com/karyalabs/matty.git", "commit": commit}

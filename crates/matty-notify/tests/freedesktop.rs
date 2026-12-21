@@ -272,7 +272,7 @@ fn notifications_post_open_and_close_through_the_service() {
         .unwrap();
         let (app_uri, properties): (String, HashMap<String, OwnedValue>) =
             message.body().deserialize().unwrap();
-        assert_eq!(app_uri, "application://dev.arya.matty.desktop");
+        assert_eq!(app_uri, "application://dev.karyalabs.Matty.desktop");
         assert_eq!(i64::try_from(&properties["count"]).unwrap(), 3);
         assert!(bool::try_from(&properties["count-visible"]).unwrap());
     });

@@ -411,6 +411,39 @@ jobs:
           path: target/dist/linux/
           if-no-files-found: error
 
+  flatpak:
+    # Matty's own Flatpak repository (#216, docs/flatpak.md), built from the
+    # Linux job's binary. It never holds up the release; flatpak-publish
+    # signs and uploads it once the stable release is out.
+    name: flatpak x86_64
+    needs: [plan, linux]
+    if: needs.linux.result == 'success'
+    runs-on: ${{ needs.plan.outputs.publish == 'true' && 'ubuntu-latest' || fromJSON(vars.KARYA_LINUX_RUNNER || vars.MATTY_LINUX_RUNNER || '"ubuntu-latest"') }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          clean: ${{ runner.environment != 'self-hosted' }}
+      - uses: karyalabs/.github/actions/gpui-deps@v1
+        with:
+          extra: flatpak flatpak-builder binutils
+      - uses: actions/download-artifact@v4
+        with:
+          name: matty-release-linux
+          path: ${{ runner.temp }}/linux
+      - name: Build the repository
+        env:
+          MATTY_VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          tar -xzf "$RUNNER_TEMP"/linux/Matty-*-linux-x86_64.tar.gz -C "$RUNNER_TEMP/linux" usr/bin/matty
+          scripts/flatpak-repo build "$MATTY_VERSION" "$RUNNER_TEMP/linux/usr/bin/matty"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: flatpak-repo
+          path: target/dist/flatpak/repo/
+          if-no-files-found: error
+
   windows:
     # The Windows MSI and zip (#215), unsigned. The update manifest names
     # the MSI, so this job runs before publish signs it.
@@ -689,6 +722,51 @@ jobs:
               --body "Bumps the cask to [Matty $VERSION](https://github.com/$GITHUB_REPOSITORY/releases/tag/v$VERSION). The Release workflow generated it from that release's SHA256SUMS.")"
           fi
           gh pr merge "$url" --squash --delete-branch
+
+  flatpak-publish:
+    # Signs the stable release's Flatpak repository and uploads it to the
+    # matty-flatpak R2 bucket, served at flatpak.karyalabs.dev
+    # (docs/flatpak.md). Betas don't move it, as with Homebrew and Nix.
+    name: Flatpak repository
+    needs: [plan, publish, flatpak]
+    if: "!cancelled() && needs.publish.result == 'success' && needs.flatpak.result == 'success' && needs.plan.outputs.prerelease == 'false'"
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: release
+    env:
+      READY: ${{ secrets.MATTY_FLATPAK_GPG_KEY != '' && secrets.CLOUDFLARE_API_TOKEN != '' && secrets.CLOUDFLARE_ACCOUNT_ID != '' }}
+    steps:
+      - if: env.READY != 'true'
+        run: echo "::warning::MATTY_FLATPAK_GPG_KEY or the Cloudflare secrets are not set in the release environment; the Flatpak repository was not updated (docs/flatpak.md)"
+      - if: env.READY == 'true'
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          sparse-checkout: |
+            scripts
+            packaging/linux
+      - if: env.READY == 'true'
+        uses: karyalabs/.github/actions/gpui-deps@v1
+        with:
+          extra: flatpak gnupg
+      - if: env.READY == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: flatpak-repo
+          path: target/dist/flatpak/repo
+      - if: env.READY == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Sign and upload
+        if: env.READY == 'true'
+        env:
+          MATTY_FLATPAK_GPG_KEY: ${{ secrets.MATTY_FLATPAK_GPG_KEY }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          scripts/flatpak-repo sign target/dist/flatpak/repo
+          scripts/flatpak-repo upload target/dist/flatpak/repo
 
   nix:
     # Points the Nix flake (docs/nix.md) at the stable release just

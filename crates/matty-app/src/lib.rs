@@ -895,9 +895,11 @@ fn follow_close_to_tray(settings: &Entity<SettingsStore>, cx: &mut App) {
     .detach();
 }
 
-/// The app's id: the macOS bundle id, and on Linux the Wayland app id and
-/// X11 class that desktops match to `packaging/linux/dev.arya.matty.desktop`.
-pub const APP_ID: &str = "dev.arya.matty";
+/// The Linux app id: the Wayland app id and X11 class that desktops match
+/// to `packaging/linux/dev.karyalabs.Matty.desktop`, and the Flatpak id.
+/// Releases up to 1.0.1 used `dev.arya.matty`, which macOS and Windows
+/// still use (the bundle id and the notification app id).
+pub const APP_ID: &str = "dev.karyalabs.Matty";
 
 fn window_options(cx: &App) -> WindowOptions {
     let saved = SettingsStore::global(cx).read(cx).get().window;

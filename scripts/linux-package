@@ -2,7 +2,7 @@
 # Packages a Linux release build of Matty (#216): a tarball, a .deb, an
 # .rpm when rpmbuild is installed, and an AppImage, with SHA256SUMS, in
 # target/dist/linux. The Flatpak builds from the same binary with
-# packaging/linux/flatpak/dev.arya.matty.yml. Nothing is signed or
+# packaging/linux/flatpak/dev.karyalabs.Matty.yml. Nothing is signed or
 # published here.
 #
 #   scripts/linux-package 0.0.1            # builds target/release/matty first
@@ -31,7 +31,7 @@ case "$(uname -m)" in
 	*) echo "unsupported architecture $(uname -m)" >&2; exit 1 ;;
 esac
 
-id="dev.arya.matty"
+id="dev.karyalabs.Matty"
 linux="packaging/linux"
 out="target/dist/linux"
 rm -rf "$out"
