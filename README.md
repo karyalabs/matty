@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/karyalabs/matty/releases"><b>Download</b></a> ·
+  <a href="https://github.com/karyalabs/matty/releases/latest"><b>Download</b></a> ·
   <a href="https://karyalabs.dev/matty/app/"><b>Open in your browser</b></a> ·
   <a href="https://demo.karyalabs.dev/matty/"><b>Try the demo</b></a> ·
   <a href="CHANGELOG.md">Changelog</a>
@@ -23,21 +23,21 @@ UI framework behind Zed, with the
 process with no browser engine inside. It opens in a fraction of a second,
 switches channels without a spinner, and keeps working offline.
 
-> **Status: pre-release.** For everyday use, pick the newest beta on
-> [Releases](https://github.com/karyalabs/matty/releases). An alpha may
-> appear above it if there's a newer build to try. The plan of record is
-> [docs/PLAN.md](docs/PLAN.md), and work is tracked in
-> [GitHub issues](https://github.com/karyalabs/matty/issues). Matty is an
-> unofficial client, not made or endorsed by Mattermost, Inc.
+Download the [latest stable release](https://github.com/karyalabs/matty/releases/latest)
+for everyday use. You can also [try a preview](https://github.com/karyalabs/matty/releases)
+or follow development in the [project plan](docs/PLAN.md) and
+[GitHub issues](https://github.com/karyalabs/matty/issues).
+
+Matty is an unofficial client. Mattermost, Inc. does not make or endorse it.
 
 ## Get Matty
 
 | Platform | How |
 | --- | --- |
-| **macOS** 13 or later, Apple silicon and Intel | `Matty-<version>.dmg` from [Releases](https://github.com/karyalabs/matty/releases). Signed and notarized, and it updates itself. |
-| **Linux** x86_64 | `.deb`, `.rpm`, AppImage or tarball from [Releases](https://github.com/karyalabs/matty/releases). |
+| **macOS** 13 or later, Apple silicon and Intel | `Matty-<version>.dmg` from [Releases](https://github.com/karyalabs/matty/releases/latest). Or run `brew install --cask karyalabs/matty/matty`. |
+| **Linux** x86_64 | `.deb`, `.rpm`, AppImage or tarball from [Releases](https://github.com/karyalabs/matty/releases/latest). |
 | **Nix, NixOS** x86_64 | `nix run github:karyalabs/matty`, or add the flake to your system ([docs/nix.md](docs/nix.md)). |
-| **Windows** x86_64 (preview) | The `.msi` from [Releases](https://github.com/karyalabs/matty/releases). It installs for you alone, with no administrator prompt. Windows is a preview: it is not code signed, and fewer people have tested it. |
+| **Windows** x86_64 (preview) | The `.msi` from [Releases](https://github.com/karyalabs/matty/releases/latest). It installs for you alone, with no administrator prompt. Windows is a preview: it is not code signed, and fewer people have tested it. |
 | **Web** | <https://karyalabs.dev/matty/app/> for your own server, after a one-time [server setting](docs/web.md#what-the-server-needs). |
 | **Just looking** | <https://demo.karyalabs.dev/matty/> opens a sample workspace in your browser. No account, no server. |
 
@@ -102,28 +102,29 @@ preview fixtures (`MATTY_PREVIEW=1`, see [Building](#building)).
 
 ## Why it is fast
 
-Measured with the tools in [bench/](bench/README.md): the same scripted
-journey against the same local server holding 480,000 posts. Matty
-1.0.0-rc.7 ran on 21 December 2026 on a Mac mini (M4, 24 GB). Mattermost
-Desktop 6.3.2 ran on 9 November 2026 on a MacBook Pro (M4 Max), a faster
-machine.
+Measured on 9 November 2026 with the tools in [bench/](bench/README.md):
+Matty 0.1.0-beta.16 and Mattermost Desktop 6.3.2 ran the same scripted
+journey against the same local server holding 480,000 posts, on a MacBook
+Pro (M4 Max).
 
 | | Matty | Mattermost Desktop |
 | --- | ---: | ---: |
-| First window paint | 133 ms | 483 ms |
-| Memory after start | 181 MB | 832 MB |
+| First window paint | 217 ms | 483 ms |
+| Memory after start | 199 MB | 832 MB |
 | Processes | 1 | 10 |
-| CPU while idle | 0.1 % | 2.9 % |
-| Switch channel (Alt+Up/Down, median) | 75 ms | 117 ms |
-| Open a thread with 3,000 replies | 100 ms | 300 ms |
-| CPU while scrolling 100,000 posts, both near 60 fps | 45 % | 110 % |
-| Memory after that scroll | 445 MB | 1,651 MB |
-| Keypress to glyph (median) | 17 ms | 17 ms |
-| CPU at rest after the whole run | 0.6 % | 22.4 % |
+| CPU while idle | 0.0 % | 2.9 % |
+| Switch channel (Alt+Up/Down, median) | 50 ms | 117 ms |
+| Open a thread with 3,000 replies | 117 ms | 300 ms |
+| CPU while scrolling 100,000 posts, both near 60 fps | 59 % | 110 % |
+| Memory after that scroll | 699 MB | 1,651 MB |
+| CPU at rest after the whole run | 0.8 % | 22.4 % |
 
-Mattermost Desktop uses less GPU memory. These are single runs on two
-machines, and the benchmark is in the repository so you can run both apps
-on yours.
+Of the measurements that differed by 10% or more, Matty was ahead on 29 and
+Mattermost Desktop on 9. Mattermost was ahead on typing latency in that run
+(17 ms against 33 ms from keypress to glyph) and uses less GPU memory. The
+move to the latest GPUI in beta.17 has since brought Matty's typing latency
+to 17 ms. This is one machine and one run, and the benchmark is in the
+repository so you can run it on yours.
 
 What happens if you send a message with no connection?
 [Building a native Mattermost client in Rust with GPUI](https://aryak.dev/blog/matty-native-mattermost-rust-gpui/)
@@ -177,9 +178,9 @@ shasum -a 256 -c SHA256SUMS --ignore-missing
 **macOS.** Open `Matty-<version>.dmg` and drag Matty to Applications.
 Releases are signed and notarized, so macOS opens them without a warning,
 and Matty updates itself from signed releases. Your sign-in tokens stay in
-the keychain under "Matty" until you sign out. A Homebrew cask
-(`karyalabs/matty/matty`) arrives with the first stable release; it is not
-published for pre-releases.
+the keychain under "Matty" until you sign out. To install with Homebrew,
+run `brew install --cask karyalabs/matty/matty`. Matty handles updates
+for both installation methods.
 
 **Linux.** Pick the package for your distribution:
 
@@ -192,13 +193,13 @@ chmod +x Matty-<version>-x86_64.AppImage && ./Matty-<version>-x86_64.AppImage
 There is a plain tarball too. To update, install the newer package.
 
 **Arch Linux.** [`matty-bin`](https://aur.archlinux.org/packages/matty-bin) in
-the AUR repackages the release tarball, checks it against `SHA256SUMS`, and
-follows new betas within a day (`paru -S matty-bin` or `yay -S matty-bin`).
+the AUR repackages the release tarball and checks it against `SHA256SUMS`.
+Install with `paru -S matty-bin` or `yay -S matty-bin`.
 It is maintained by the community at
 [adriadam10/matty-bin](https://github.com/adriadam10/matty-bin).
 
 **Nix and NixOS.** `nix run github:karyalabs/matty` runs the latest
-release; [docs/nix.md](docs/nix.md) covers installing it with
+stable release. [docs/nix.md](docs/nix.md) covers installing it with
 `nix profile` or a NixOS or Home Manager flake, and how updates work there.
 
 **Windows (preview).** Run `Matty-<version>-x86_64.msi`. Windows builds are a
@@ -242,12 +243,9 @@ message text by default, but look before you attach one.
 ## Building
 
 Matty builds with the Rust toolchain pinned in `rust-toolchain.toml`
-(rustup installs it on first build). With Git and Python 3 installed, prepare
-GPUI once per checkout and again when the patch series changes. On Windows
-use `python` for Python 3.
+(rustup installs it on first build).
 
 ```sh
-python3 scripts/prepare-gpui.py
 cargo run -p matty
 ```
 
@@ -263,9 +261,7 @@ MATTY_PREVIEW=1 cargo run -p matty
 The demo opens at the latest message in #general. Use
 `MATTY_PREVIEW=activity` to show the unread divider, simulated typing and new arrivals.
 Use `MATTY_PREVIEW=failures` to try Retry all in #general. Use
-`MATTY_PREVIEW=loading` to inspect loading states in #gpui and Threads. Use
-`MATTY_PREVIEW=expires` to have the session expire 30 seconds after launch. Use
-`MATTY_PREVIEW=long-names` for a group message named after its eight members.
+`MATTY_PREVIEW=loading` to inspect loading states in #gpui and Threads.
 
 On macOS, notifications only show from an app bundle. `scripts/dev-bundle`
 builds an ad-hoc signed `target/Matty Dev.app` with its own bundle id and
