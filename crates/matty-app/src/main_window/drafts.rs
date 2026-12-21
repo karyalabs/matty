@@ -442,61 +442,6 @@ impl MainWindow {
         self.drop_draft(draft, window, cx);
     }
 
-    /// The composer's "Set draft aside" (#1886): its text waits in Drafts.
-    pub(super) fn set_draft_aside(&mut self, text: &SharedString, cx: &mut Context<Self>) {
-        // The text is the composer's on screen, whose channel a held switch
-        // can leave behind the selected one.
-        let (Some(channel), Some(account)) = (self.shown_channel(cx), self.nudge_account(cx))
-        else {
-            return;
-        };
-        self.put_aside(account, channel.to_string(), text.to_string(), cx);
-        self.toasts.update(cx, |toasts, cx| {
-            toasts.push(
-                "draft-aside",
-                Notice::new(crate::t!("drafts-aside-done"))
-                    .timeout(std::time::Duration::from_secs(4)),
-                cx,
-            );
-        });
-        self.refresh_drafts(cx);
-    }
-
-    fn put_aside(
-        &mut self,
-        account: String,
-        channel_id: String,
-        message: String,
-        cx: &mut Context<Self>,
-    ) {
-        // Two set aside in the same millisecond still get their own ids.
-        let latest = self
-            .settings
-            .read(cx)
-            .get()
-            .drafts_aside
-            .iter()
-            .map(|draft| draft.at)
-            .max();
-        let at = crate::clock::now()
-            .timestamp()
-            .as_millisecond()
-            .max(latest.map_or(0, |latest| latest + 1));
-        crate::settings::SettingsStore::global(cx).update(cx, |store, cx| {
-            store.update(cx, |settings| {
-                crate::drafts::set_aside(
-                    &mut settings.drafts_aside,
-                    crate::drafts::AsideDraft {
-                        account,
-                        channel_id,
-                        message,
-                        at,
-                    },
-                )
-            })
-        });
-    }
-
     /// Open on a draft set aside (#1886): its channel opens with the text
     /// back in the composer, and whatever the composer held by then is set
     /// aside in its place.
@@ -539,7 +484,7 @@ impl MainWindow {
         if let Some(current) = DraftBook::get(cx, &key)
             && !current.text.trim().is_empty()
         {
-            self.put_aside(
+            crate::drafts::put_aside(
                 taken.account.clone(),
                 taken.channel_id.clone(),
                 current.text.to_string(),

@@ -225,10 +225,15 @@ impl MainWindow {
                 channel,
                 name,
             } => {
-                if self.selected_channel.as_ref() == Some(from) {
+                let asked = self.also_from.take().and_then(|view| view.upgrade());
+                if let Some(view) = asked.filter(|view| {
+                    let shown = view.read(cx).model().map(|model| &model.id);
+                    shown == Some(from)
+                }) {
                     let (channel, name) = (channel.clone(), name.clone());
-                    self.channel
-                        .update(cx, |view, cx| view.send_also(channel, name, window, cx));
+                    crate::popout::in_its_window(&view, window, cx, |window, cx| {
+                        view.update(cx, |view, cx| view.send_also(channel, name, window, cx))
+                    });
                 }
             }
             SwitcherEvent::Reopen(user) => self.open_direct(user.clone(), window, cx),

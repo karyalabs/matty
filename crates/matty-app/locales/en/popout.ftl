@@ -109,3 +109,8 @@ paused-summary-in = { $what } in { $count } channels
 # A pop-out's title when more than one server is signed in to: the
 # channel or listing, then the server's name.
 popout-on-server = { $title } · { $server }
+# A pop-out of a server other than the one the main window shows asked for
+# something only the main window can do.
+popout-other-server = Show { $server } in the main window first, then try again.
+# Text could not be held, scheduled on this computer or set aside.
+notice-text-not-kept = Couldn't keep your message for later. It's back in the message box.

@@ -29,7 +29,8 @@ use std::collections::HashSet;
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, EventEmitter, FocusHandle,
     Global, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, SharedString,
-    Styled as _, Task, Window, WindowBounds, WindowHandle, WindowOptions, div, point, px, size,
+    Styled as _, Task, WeakEntity, Window, WindowBounds, WindowHandle, WindowOptions, div, point,
+    px, size,
 };
 
 use crate::actions::{self, CloseWindow};
@@ -37,6 +38,7 @@ use crate::channel::{ChannelEvent, ChannelView};
 use crate::live::{ChannelUpdate, Live};
 use crate::profile::UserProfile;
 use crate::right_pane::{PoppedListing, RightPaneContent, RightPaneEvent, RightPaneView};
+use crate::send_online::Keep;
 use crate::settings::{PopOutPlace, SettingsChanged, SettingsStore, WindowGeometry};
 use crate::sidebar::ChannelKind;
 use crate::style::{self, TypeStyleExt as _};
@@ -131,6 +133,8 @@ impl Target {
 pub struct Request {
     pub server: String,
     pub ask: Ask,
+    /// The pop-out that asks, whose window says how it went.
+    pub from: WeakEntity<PopOutView>,
 }
 
 #[derive(Clone, Debug)]
@@ -203,6 +207,76 @@ pub enum Ask {
     /// A slash command for the main window: search, sign out, or a
     /// preference (#210).
     Slash(crate::slash::Request),
+    /// What a channel view asks that only the main window does, for that
+    /// view's channel.
+    Channel {
+        view: Entity<ChannelView>,
+        event: Box<ChannelEvent>,
+    },
+    /// The same for a thread or listing.
+    Pane {
+        pane: Entity<RightPaneView>,
+        event: Box<RightPaneEvent>,
+    },
+    /// Text typed here was held or set aside in the settings, whichever
+    /// server is shown: its timer and the Drafts list follow.
+    TextKept,
+}
+
+impl Ask {
+    /// Whether it takes the user to the main window: somewhere to go or a
+    /// dialog there. The rest leaves them in the window they are in.
+    pub(crate) fn brings_forward(&self) -> bool {
+        use crate::burn::BurnRequest;
+        match self {
+            Self::Show { .. }
+            | Self::OpenLink(_)
+            | Self::OpenDirect(_)
+            | Self::ReplyPrivately { .. }
+            | Self::ContinueInChannel { .. }
+            | Self::SaveMentionList { .. }
+            | Self::ViewProfile(_)
+            | Self::Pinned(_)
+            | Self::Info(_)
+            | Self::SearchIn(_)
+            | Self::SearchMineIn(_)
+            | Self::SearchMentionsIn(_)
+            | Self::ThreadsIn(_)
+            | Self::SavedIn(_)
+            | Self::SearchDay(..)
+            | Self::Files(_)
+            | Self::Forward { .. }
+            | Self::ForwardMany { .. }
+            | Self::Leave(_)
+            | Self::Archive(_)
+            | Self::MoveThread(_)
+            | Self::MoveMine(_)
+            | Self::Burn(BurnRequest::Now { .. }) => true,
+            Self::Burn(BurnRequest::Reveal(_) | BurnRequest::Expired(_))
+            | Self::MoveIntoThread { .. }
+            | Self::Offline(_)
+            | Self::TextKept => false,
+            Self::Slash(request) => !matches!(request, crate::slash::Request::CollapsePreviews(_)),
+            Self::Channel { event, .. } => !matches!(
+                **event,
+                ChannelEvent::SetMuted(_)
+                    | ChannelEvent::MuteFor(_)
+                    | ChannelEvent::NotifyOnly(..)
+                    | ChannelEvent::AlsoSend { .. }
+                    | ChannelEvent::WantChannels
+            ),
+            Self::Pane { event, .. } => !matches!(**event, RightPaneEvent::SaveResults(_)),
+        }
+    }
+
+    /// Whether a view asks by itself, so nobody waits for an answer.
+    pub(crate) fn unasked(&self) -> bool {
+        match self {
+            Self::Burn(request) => matches!(request, crate::burn::BurnRequest::Expired(_)),
+            Self::Channel { event, .. } => matches!(**event, ChannelEvent::WantChannels),
+            _ => false,
+        }
+    }
 }
 
 /// Where a [`PopOutView`] lives.
@@ -305,6 +379,27 @@ fn open_windows(cx: &App) -> Vec<(WindowHandle<PopOutView>, String, Target)> {
             Some((*handle, view.server.clone(), view.target.clone()))
         })
         .collect()
+}
+
+/// Runs `act` in the window `view` is in: its pop-out's, else `window`, the
+/// main one.
+pub(crate) fn in_its_window(
+    view: &Entity<ChannelView>,
+    window: &mut Window,
+    cx: &mut App,
+    act: impl FnOnce(&mut Window, &mut App),
+) {
+    let popped = open_windows(cx).into_iter().find(|(handle, ..)| {
+        handle
+            .read(cx)
+            .is_ok_and(|pop_out| pop_out.channel_view() == Some(view))
+    });
+    match popped {
+        Some((handle, ..)) => {
+            handle.update(cx, |_, window, cx| act(window, cx)).ok();
+        }
+        None => act(window, cx),
+    }
 }
 
 /// Brings forward the pop-out showing `target` on `server`; `false` when
@@ -1352,6 +1447,13 @@ impl PopOutView {
             if let Some(post) = update.date_jump.take() {
                 view.date_found(post, window, cx);
             }
+            if let Some(people) = update.addable.take() {
+                view.set_addable(people, cx);
+            }
+            if let Some((group_id, people, _)) = update.group_members.take() {
+                let ids: Vec<_> = people.into_iter().map(|person| person.user_id).collect();
+                view.set_group_members(&group_id, &ids, window, cx);
+            }
             if let Some(teams) = update.convert_teams.take() {
                 view.set_convert_teams(teams, None, cx);
             }
@@ -1471,6 +1573,7 @@ impl PopOutView {
         let request = Request {
             server: self.server.clone(),
             ask,
+            from: cx.weak_entity(),
         };
         requests(cx).update(cx, |_, cx| cx.emit(request));
     }
@@ -1479,6 +1582,53 @@ impl PopOutView {
         let notice = Notice::new(text).timeout(std::time::Duration::from_secs(4));
         self.toasts
             .update(cx, |toasts, cx| toasts.push(id, notice, cx));
+    }
+
+    /// Where this window's toasts go.
+    pub(crate) fn toasts(&self) -> &Entity<ToastState> {
+        &self.toasts
+    }
+
+    /// The main window shows another server, so it can't do what was asked
+    /// here.
+    pub(crate) fn say_other_server(&self, cx: &mut Context<Self>) {
+        let server = SettingsStore::global(cx)
+            .read(cx)
+            .get()
+            .servers
+            .iter()
+            .find(|saved| saved.server == self.server)
+            .map_or_else(|| self.server.clone(), |saved| saved.label().to_owned());
+        let text = t!("popout-other-server", server = server);
+        self.toast("pop-out.other-server", text, cx);
+    }
+
+    /// The account signed in here, whichever server the main window shows.
+    fn account(&self, cx: &App) -> Option<String> {
+        let me = self.live.as_ref()?.my_id();
+        let settings = SettingsStore::global(cx).read(cx).get();
+        let mut saved = settings.account.iter().chain(&settings.servers);
+        saved
+            .find(|saved| saved.server == self.server && saved.user_id == me)
+            .map(|saved| saved.data_key())
+    }
+
+    /// Keeps text the composer let go of, for this window's account and
+    /// channel, or puts it back.
+    fn keep_text(
+        &mut self,
+        view: &Entity<ChannelView>,
+        text: &SharedString,
+        how: Keep,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let account = self.account(cx);
+        let live = self.live.as_ref();
+        if let Some(notice) = crate::send_online::keep(view, text, how, account, live, window, cx) {
+            self.toast("kept-text", notice, cx);
+        }
+        self.ask(Ask::TextKept, cx);
     }
 
     /// A post's permalink, from the channel or thread on screen.
@@ -1499,7 +1649,12 @@ impl PopOutView {
     }
 
     fn copy_link(&mut self, post_id: &str, cx: &mut Context<Self>) {
-        match self.permalink(post_id) {
+        let link = self.permalink(post_id);
+        self.copy_found_link(link, cx);
+    }
+
+    fn copy_found_link(&self, link: Option<String>, cx: &mut Context<Self>) {
+        match link {
             Some(link) => {
                 cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(link));
                 self.toast("copy-link", t!("notice-link-copied"), cx);
@@ -1747,6 +1902,19 @@ impl PopOutView {
             }
             ChannelEvent::SwapPanes => return cx.emit(PaneEvent::Swap),
             ChannelEvent::Slash(request) => return self.slash(request, cx),
+            ChannelEvent::HoldForOnline(text) => {
+                return self.keep_text(view, text, Keep::Online, window, cx);
+            }
+            ChannelEvent::HoldUntil { text, at } => {
+                return self.keep_text(view, text, Keep::Until(*at), window, cx);
+            }
+            ChannelEvent::SetDraftAside(text) => {
+                return self.keep_text(view, text, Keep::Aside, window, cx);
+            }
+            ChannelEvent::CancelHeld => {
+                return crate::send_online::drop_newest(&channel, cx);
+            }
+            ChannelEvent::ReachedNewest => return self.view_later(window, cx),
             ChannelEvent::ClosePane => return cx.emit(PaneEvent::ClosePane),
             _ => {}
         }
@@ -1794,6 +1962,26 @@ impl PopOutView {
             ChannelEvent::Burn(request) => Some(Ask::Burn(request.clone())),
             ChannelEvent::Leave => Some(Ask::Leave(channel.clone())),
             ChannelEvent::Archive => Some(Ask::Archive(channel.clone())),
+            ChannelEvent::CreateLike
+            | ChannelEvent::ManageMembers
+            | ChannelEvent::SetMuted(_)
+            | ChannelEvent::MuteFor(_)
+            | ChannelEvent::NewCategory
+            | ChannelEvent::AddToChannel(_)
+            | ChannelEvent::PickAlsoSend
+            | ChannelEvent::AlsoSend { .. }
+            | ChannelEvent::OpenScheduled
+            | ChannelEvent::OpenEditHistory(_)
+            | ChannelEvent::InvitePeople
+            | ChannelEvent::ExtendGroup(_)
+            | ChannelEvent::NotifyOnly(..)
+            | ChannelEvent::RemindAbout(..)
+            | ChannelEvent::Flag(_)
+            | ChannelEvent::OpenNextUnread
+            | ChannelEvent::WantChannels => Some(Ask::Channel {
+                view: view.clone(),
+                event: Box::new(event.clone()),
+            }),
             _ => None,
         };
         if let Some(ask) = ask {
@@ -1806,6 +1994,24 @@ impl PopOutView {
             }
             ChannelEvent::CopyTitledLinks(links) => return self.copy_titled_links(links, cx),
             ChannelEvent::CopyQuote(quote) => return self.copy_quote(quote, cx),
+            ChannelEvent::CopyChannelLink => {
+                let link = match &self.live {
+                    Some(live) => live.channel_link(&channel),
+                    None => Some(format!(
+                        "{}/matty/channels/{channel}",
+                        crate::main_window::PREVIEW_SERVER
+                    )),
+                };
+                return self.copy_found_link(link, cx);
+            }
+            ChannelEvent::OpenIssue { post, text } => {
+                let template = SettingsStore::global(cx).read(cx).get().issue_link.clone();
+                let link = self.permalink(post).unwrap_or_default();
+                if let Some(url) = crate::issue_link::new_issue_url(&template, text, &link) {
+                    cx.open_url(&url);
+                }
+                return;
+            }
             ChannelEvent::OpenInBrowser(post) => {
                 if let Some(link) = self.permalink(post) {
                     cx.open_url(&link);
@@ -1835,6 +2041,12 @@ impl PopOutView {
             }
             ChannelEvent::Remind { post, at } => return self.remind(post, *at, cx),
             ChannelEvent::OpenFile(id) => return self.download_file(id, cx),
+            ChannelEvent::SaveFile(id) => {
+                if crate::main_window::starts_save(id, cx) {
+                    self.download_file(id, cx);
+                }
+                return;
+            }
             ChannelEvent::CopyPublicLink(id) => return self.copy_public_link(id, cx),
             ChannelEvent::CopyImage { file, .. } => return self.copy_file_image(file, cx),
             ChannelEvent::CopyLoadedImage(image) => return self.copy_image(image, cx),
@@ -1881,6 +2093,8 @@ impl PopOutView {
             _ => {}
         }
         let channel_id = channel.to_string();
+        // No `_` arm: a new event is decided here before it builds.
+        #[deny(clippy::wildcard_enum_match_arm)]
         let command = match event {
             ChannelEvent::Schedule {
                 text,
@@ -2107,7 +2321,103 @@ impl PopOutView {
             },
             ChannelEvent::Close => matty_sync::Command::CloseDirect { channel_id },
             ChannelEvent::FindCommonTeams => matty_sync::Command::CommonTeams { channel_id },
-            _ => return,
+            ChannelEvent::SendHeldNow => {
+                for held in crate::send_online::take_held(|held| held.channel_id == channel_id, cx)
+                {
+                    let text = &held.message;
+                    live.send(crate::send_online::send_command(&channel_id, text));
+                }
+                return;
+            }
+            ChannelEvent::MoveToCategory(category) => matty_sync::Command::MoveToCategory {
+                channel_ids: vec![channel_id],
+                category_id: category.to_string(),
+            },
+            ChannelEvent::Unarchive => matty_sync::Command::UnarchiveChannel { channel_id },
+            ChannelEvent::RemoveLinkPreview(post) => matty_sync::Command::RemoveLinkPreview {
+                post_id: post.to_string(),
+            },
+            ChannelEvent::GroupMembers(group_id) => matty_sync::Command::GroupMembers {
+                group_id: group_id.clone(),
+            },
+            ChannelEvent::FindNonMembers => return live.find_non_members(&channel_id),
+            ChannelEvent::ProfileShown(user_id) => return live.want_profile_attributes(user_id),
+            // Answered above, with or without sync.
+            ChannelEvent::OpenThread(_)
+            | ChannelEvent::OpenThreadWindow(_)
+            | ChannelEvent::ReplyWith { .. }
+            | ChannelEvent::SwapPanes
+            | ChannelEvent::ClosePane
+            | ChannelEvent::Slash(_)
+            | ChannelEvent::Offline(_)
+            | ChannelEvent::OpenLink(_)
+            | ChannelEvent::OpenPinned
+            | ChannelEvent::OpenFiles
+            | ChannelEvent::OpenInfo
+            | ChannelEvent::SearchHere
+            | ChannelEvent::SearchMineHere
+            | ChannelEvent::SearchMentionsHere
+            | ChannelEvent::ThreadsHere
+            | ChannelEvent::SavedHere
+            | ChannelEvent::SearchDay(_)
+            | ChannelEvent::OpenDirect { .. }
+            | ChannelEvent::ReplyPrivately { .. }
+            | ChannelEvent::ViewProfile(_)
+            | ChannelEvent::OpenPermalink { .. }
+            | ChannelEvent::Forward(_)
+            | ChannelEvent::ForwardMany(_)
+            | ChannelEvent::MoveThread(_)
+            | ChannelEvent::MoveMine(_)
+            | ChannelEvent::MoveIntoThread { .. }
+            | ChannelEvent::Burn(_)
+            | ChannelEvent::Leave
+            | ChannelEvent::Archive
+            | ChannelEvent::CreateLike
+            | ChannelEvent::ManageMembers
+            | ChannelEvent::SetMuted(_)
+            | ChannelEvent::MuteFor(_)
+            | ChannelEvent::NewCategory
+            | ChannelEvent::AddToChannel(_)
+            | ChannelEvent::PickAlsoSend
+            | ChannelEvent::AlsoSend { .. }
+            | ChannelEvent::OpenScheduled
+            | ChannelEvent::OpenEditHistory(_)
+            | ChannelEvent::InvitePeople
+            | ChannelEvent::ExtendGroup(_)
+            | ChannelEvent::NotifyOnly(..)
+            | ChannelEvent::RemindAbout(..)
+            | ChannelEvent::Flag(_)
+            | ChannelEvent::OpenNextUnread
+            | ChannelEvent::WantChannels
+            | ChannelEvent::HoldForOnline(_)
+            | ChannelEvent::HoldUntil { .. }
+            | ChannelEvent::SetDraftAside(_)
+            | ChannelEvent::CancelHeld
+            | ChannelEvent::CopyLink(_)
+            | ChannelEvent::CopyTitledLink { .. }
+            | ChannelEvent::CopyTitledLinks(_)
+            | ChannelEvent::CopyQuote(_)
+            | ChannelEvent::CopyChannelLink
+            | ChannelEvent::OpenIssue { .. }
+            | ChannelEvent::OpenInBrowser(_)
+            | ChannelEvent::MarkUnread(_)
+            | ChannelEvent::MarkRead
+            | ChannelEvent::ReachedNewest
+            | ChannelEvent::Notice(_)
+            | ChannelEvent::Remind { .. }
+            | ChannelEvent::OpenFile(_)
+            | ChannelEvent::SaveFile(_)
+            | ChannelEvent::CopyPublicLink(_)
+            | ChannelEvent::CopyImage { .. }
+            | ChannelEvent::CopyLoadedImage(_)
+            | ChannelEvent::Upload { .. }
+            | ChannelEvent::RetryUpload(_)
+            | ChannelEvent::PostAction(_)
+            | ChannelEvent::DismissEphemeral(_)
+            | ChannelEvent::Bookmark(_)
+            | ChannelEvent::App(_) => return,
+            // The server makes no previews.
+            ChannelEvent::PreviewLink(_) => return,
         };
         live.send(command);
     }
@@ -2301,6 +2611,21 @@ impl PopOutView {
                 ids: ids.clone(),
                 partial: *partial,
             }),
+            // On a thread it goes into the reply; a listing has no composer.
+            RightPaneEvent::Mention(username)
+                if matches!(pane.read(cx).content(), Some(RightPaneContent::Thread(_))) =>
+            {
+                let text = format!("@{username}");
+                return pane.update(cx, |pane, cx| pane.append_to_reply(&text, window, cx));
+            }
+            RightPaneEvent::Mention(_)
+            | RightPaneEvent::OpenScheduled
+            | RightPaneEvent::OpenEditHistory(_)
+            | RightPaneEvent::AddToChannel(_)
+            | RightPaneEvent::SaveResults(_) => Some(Ask::Pane {
+                pane: pane.clone(),
+                event: Box::new(event.clone()),
+            }),
             _ => None,
         };
         if let Some(ask) = ask {
@@ -2358,6 +2683,8 @@ impl PopOutView {
             }
             return;
         };
+        // No `_` arm: a new event is decided here before it builds.
+        #[deny(clippy::wildcard_enum_match_arm)]
         let command = match event {
             RightPaneEvent::Reply {
                 root,
@@ -2461,6 +2788,11 @@ impl PopOutView {
                 return live.follow_thread(root, *following);
             }
             RightPaneEvent::LoadOlderReplies(root) => return live.load_older_replies(root),
+            RightPaneEvent::ReadThread(root) => return live.read_thread(root),
+            RightPaneEvent::ProfileShown(user_id) => return live.want_profile_attributes(user_id),
+            RightPaneEvent::RemoveLinkPreview(post) => matty_sync::Command::RemoveLinkPreview {
+                post_id: post.to_string(),
+            },
             RightPaneEvent::PostAction(choice) => {
                 let update = live.run_post_action(choice);
                 return self.apply_update(update, window, cx);
@@ -2501,7 +2833,72 @@ impl PopOutView {
                     pending_post_id: post.to_string(),
                 }
             }
-            _ => return,
+            // Answered above, with or without sync.
+            RightPaneEvent::OpenThread(_)
+            | RightPaneEvent::Back
+            | RightPaneEvent::Search(_)
+            | RightPaneEvent::SearchMine
+            | RightPaneEvent::SearchScope { .. }
+            | RightPaneEvent::SearchMore
+            | RightPaneEvent::WaitingPutAway(_)
+            | RightPaneEvent::MentionsHandled(_)
+            | RightPaneEvent::Notice(_)
+            | RightPaneEvent::CopyThreadEmails { .. }
+            | RightPaneEvent::MentionPeople { .. }
+            | RightPaneEvent::Close
+            | RightPaneEvent::Slash(_)
+            | RightPaneEvent::Offline(_)
+            | RightPaneEvent::OpenLink(_)
+            | RightPaneEvent::OpenDirect { .. }
+            | RightPaneEvent::ReplyPrivately { .. }
+            | RightPaneEvent::ViewProfile(_)
+            | RightPaneEvent::Forward(_)
+            | RightPaneEvent::Jump { .. }
+            | RightPaneEvent::Burn(_)
+            | RightPaneEvent::ContinueInChannel { .. }
+            | RightPaneEvent::SaveMentionList { .. }
+            | RightPaneEvent::OpenScheduled
+            | RightPaneEvent::OpenEditHistory(_)
+            | RightPaneEvent::AddToChannel(_)
+            | RightPaneEvent::Mention(_)
+            | RightPaneEvent::SaveResults(_)
+            | RightPaneEvent::CopyLink(_)
+            | RightPaneEvent::CopyTitledLink { .. }
+            | RightPaneEvent::CopyTitledLinks(_)
+            | RightPaneEvent::CopyChecklist(_)
+            | RightPaneEvent::CopyQuote(_)
+            | RightPaneEvent::OpenInBrowser(_)
+            | RightPaneEvent::MarkUnread(_)
+            | RightPaneEvent::Remind { .. }
+            | RightPaneEvent::OpenFile(_)
+            | RightPaneEvent::CopyPublicLink(_)
+            | RightPaneEvent::CopyImage { .. }
+            | RightPaneEvent::CopyLoadedImage(_)
+            | RightPaneEvent::Upload { .. }
+            | RightPaneEvent::RetryUpload(_) => return,
+            // The server makes no previews.
+            RightPaneEvent::PreviewLink(_) => return,
+            // The pane is in a window of its own already: nothing to expand
+            // over, and it opens no second one.
+            RightPaneEvent::ToggleExpand
+            | RightPaneEvent::PopOut(_)
+            | RightPaneEvent::PopOutListing(_) => return,
+            // Channel info and the edit history open in the main window's
+            // right pane, never here, so what they ask never comes.
+            RightPaneEvent::RestoreVersion { .. }
+            | RightPaneEvent::OpenPinned(_)
+            | RightPaneEvent::OpenChannelFiles(_)
+            | RightPaneEvent::CopyChannelLink(_)
+            | RightPaneEvent::OpenChannelNotifications(_)
+            | RightPaneEvent::AddMembers(_)
+            | RightPaneEvent::EditChannel(..)
+            | RightPaneEvent::Unarchive(_)
+            | RightPaneEvent::RemoveMember { .. }
+            | RightPaneEvent::SetChannelAdmin { .. }
+            | RightPaneEvent::LoadMembers(_)
+            | RightPaneEvent::ToggleFavorite { .. }
+            | RightPaneEvent::ToggleMute { .. }
+            | RightPaneEvent::Leave(_) => return,
         };
         live.send(command);
     }

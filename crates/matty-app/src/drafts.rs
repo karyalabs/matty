@@ -63,6 +63,37 @@ pub fn set_aside(aside: &mut Vec<AsideDraft>, draft: AsideDraft) {
     aside.drain(..over);
 }
 
+/// Sets `message` aside in the settings, for `channel_id` on `account`.
+pub(crate) fn put_aside(
+    account: String,
+    channel_id: String,
+    message: String,
+    cx: &mut gpui_kit::App,
+) {
+    let store = crate::settings::SettingsStore::global(cx);
+    // Two set aside in the same millisecond still get their own ids.
+    let latest = store
+        .read(cx)
+        .get()
+        .drafts_aside
+        .iter()
+        .map(|draft| draft.at)
+        .max();
+    let at = crate::clock::now()
+        .timestamp()
+        .as_millisecond()
+        .max(latest.map_or(0, |latest| latest + 1));
+    let draft = AsideDraft {
+        account,
+        channel_id,
+        message,
+        at,
+    };
+    store.update(cx, |store, cx| {
+        store.update(cx, |settings| set_aside(&mut settings.drafts_aside, draft))
+    });
+}
+
 /// Takes the draft set aside at `at` back out.
 pub fn take_aside(aside: &mut Vec<AsideDraft>, at: i64) -> Option<AsideDraft> {
     let index = aside.iter().position(|draft| draft.at == at)?;

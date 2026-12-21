@@ -153,7 +153,8 @@ impl MainWindow {
     }
 
     /// What a pop-out asks of the main window: going somewhere else in
-    /// Matty brings this window forward there.
+    /// Matty brings this window forward there; the rest is done from here,
+    /// and its toasts show in the pop-out.
     pub(super) fn popout_request(
         &mut self,
         _: &Entity<Requests>,
@@ -161,19 +162,28 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let from = request.from.upgrade();
+        // These are the same whichever server is shown.
+        let anywhere = matches!(request.ask, Ask::Offline(_) | Ask::TextKept);
         let shown = self.live.as_ref().map(|live| live.server().to_owned());
-        if shown.unwrap_or_default() != request.server {
+        if !anywhere && shown.unwrap_or_default() != request.server {
             tracing::info!("a pop-out of a server not shown asked the main window");
+            if let Some(from) = from.filter(|_| !request.ask.unasked()) {
+                from.update(cx, |from, cx| from.say_other_server(cx));
+            }
             return;
         }
-        if !matches!(
-            request.ask,
-            Ask::Offline(_) | Ask::Slash(crate::slash::Request::CollapsePreviews(_))
-        ) {
+        if request.ask.brings_forward() {
             cx.activate(true);
             window.activate_window();
+            return self.answer_ask(request.ask.clone(), window, cx);
         }
+        let toasts = from.map(|from| from.read(cx).toasts().clone());
+        let own = toasts.map(|toasts| std::mem::replace(&mut self.toasts, toasts));
         self.answer_ask(request.ask.clone(), window, cx);
+        if let Some(own) = own {
+            self.toasts = own;
+        }
     }
 
     /// Does what a pop-out or split view's second pane asks of the main
@@ -237,6 +247,9 @@ impl MainWindow {
             Ask::Archive(channel) => self.archive_channel(channel, window, cx),
             Ask::Offline(action) => self.say_offline(action, cx),
             Ask::Slash(request) => self.slash(&request, window, cx),
+            Ask::Channel { view, event } => self.channel_event(&view, &event, window, cx),
+            Ask::Pane { pane, event } => self.pane_event(&pane, &event, window, cx),
+            Ask::TextKept => self.text_kept(cx),
         }
     }
 }

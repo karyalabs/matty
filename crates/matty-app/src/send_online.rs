@@ -5,9 +5,11 @@
 //! settings ([`Settings::held_for_online`](crate::settings::Settings)),
 //! and go while Matty runs and sees the person come online.
 
-use gpui_kit::App;
+use gpui_kit::{App, Entity, SharedString, Window};
 use serde::{Deserialize, Serialize};
 
+use crate::channel::ChannelView;
+use crate::live::Live;
 use crate::settings::SettingsStore;
 
 /// One message waiting for its reader to come online.
@@ -41,6 +43,116 @@ pub fn take(held: &mut Vec<HeldMessage>, go: impl Fn(&HeldMessage) -> bool) -> V
     let (taken, kept): (Vec<_>, Vec<_>) = held.drain(..).partition(|message| go(message));
     *held = kept;
     taken
+}
+
+/// How text a composer let go of waits.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Keep {
+    /// Until the direct message's other person comes online (#1641).
+    Online,
+    /// Until this time (ms), on a server that can't schedule (#1890).
+    Until(i64),
+    /// As a draft of its own (#1886).
+    Aside,
+}
+
+/// Keeps `text`, which `view`'s composer has cleared, for `view`'s channel
+/// on `account`, or sends it over `live` when who it waits for is online.
+/// Text that can't be kept goes back into the composer. Returns what to
+/// tell the user, if anything; `window` is the one `view` is in.
+pub(crate) fn keep(
+    view: &Entity<ChannelView>,
+    text: &str,
+    how: Keep,
+    account: Option<String>,
+    live: Option<&Live>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<SharedString> {
+    let place = view.read(cx).model().map(|model| {
+        let person = model.person.as_ref().map(|person| &person.user_id);
+        (model.id.to_string(), person.map(ToString::to_string))
+    });
+    let (user_id, due_ms) = match (how, &place) {
+        (Keep::Online, Some((_, person))) => (person.clone(), None),
+        (Keep::Until(at), _) => (Some(String::new()), Some(at)),
+        (Keep::Aside, _) => (Some(String::new()), None),
+        (Keep::Online, None) => (None, None),
+    };
+    let (Some(account), Some((channel_id, _)), Some(user_id)) = (account, place, user_id) else {
+        view.update(cx, |view, cx| view.put_back(text, window, cx));
+        return Some(crate::t!("notice-text-not-kept"));
+    };
+    if matches!(how, Keep::Aside) {
+        crate::drafts::put_aside(account, channel_id, text.to_string(), cx);
+        return Some(crate::t!("drafts-aside-done"));
+    }
+    if matches!(how, Keep::Online)
+        && let Some(live) = live
+    {
+        if live.presence_of(&user_id) == Some(crate::sidebar::Presence::Online) {
+            live.send(send_command(&channel_id, text));
+            return None;
+        }
+        live.send(matty_sync::Command::WatchUsers {
+            ids: vec![user_id.clone()],
+        });
+    }
+    let held = HeldMessage {
+        account,
+        channel_id,
+        user_id,
+        message: text.to_string(),
+        held_ms: jiff::Timestamp::now().as_millisecond(),
+        due_ms,
+    };
+    SettingsStore::global(cx).update(cx, |store, cx| {
+        store.update(cx, |settings| add(&mut settings.held_for_online, held))
+    });
+    None
+}
+
+/// [`take`] from the settings, which are written only when something goes.
+pub(crate) fn take_held(go: impl Fn(&HeldMessage) -> bool, cx: &mut App) -> Vec<HeldMessage> {
+    let store = SettingsStore::global(cx);
+    if !store.read(cx).get().held_for_online.iter().any(&go) {
+        return Vec::new();
+    }
+    let mut taken = Vec::new();
+    store.update(cx, |store, cx| {
+        store.update(cx, |settings| {
+            taken = take(&mut settings.held_for_online, &go)
+        })
+    });
+    taken
+}
+
+/// Drops the newest message held in `channel_id`, which the composer took
+/// back.
+pub(crate) fn drop_newest(channel_id: &str, cx: &mut App) {
+    SettingsStore::global(cx).update(cx, |store, cx| {
+        store.update(cx, |settings| {
+            let held = &mut settings.held_for_online;
+            if let Some(newest) = held.iter().rposition(|held| held.channel_id == channel_id) {
+                held.remove(newest);
+            }
+        })
+    });
+}
+
+/// Sends plain `text` to `channel_id`, as the composer would.
+pub(crate) fn send_command(channel_id: &str, text: &str) -> matty_sync::Command {
+    matty_sync::Command::SendPost {
+        pending_post_id: String::new(),
+        channel_id: channel_id.to_string(),
+        root_id: String::new(),
+        message: text.to_string(),
+        file_ids: Vec::new(),
+        local_files: Vec::new(),
+        props: crate::embeds::send_props(true),
+        kind: String::new(),
+        priority: None,
+    }
 }
 
 /// The messages waiting in `channel_id`, oldest first.
