@@ -9,6 +9,35 @@ Fixed, Removed.
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-21
+
+Matty's first stable release brings channels, direct messages and threads from all your Mattermost servers into one fast native window on macOS, Linux and Windows, and in your browser. Open the quick switcher with Cmd+K on Mac or Ctrl+K on Windows and Linux. It has everything from the eight release candidates, plus the changes below.
+
+### Added
+
+- A stable update channel. New installs of 1.0 follow stable releases; the beta channel in Settings > Advanced gets betas of the next version as well as every stable release.
+- A Homebrew cask for macOS: `brew install --cask karyalabs/matty/matty`. The Nix flake also follows stable releases.
+- A hovered link's address shows under the composer, as browsers show it, instead of in a tooltip by the pointer.
+- A thread's avatars and author names open the author's profile card, as in the channel.
+
+### Changed
+
+- Selecting text works like a browser: names and times are part of a selection, a press past a line's end selects from the nearest text, a triple click selects one line, and a selection stays in the pane it started in. Copying whole messages gives their Markdown.
+- The account footer shows your custom status's emoji.
+
+### Fixed
+
+- Code blocks no longer move sideways when you scroll past them.
+- A channel filed under two categories shows and counts once in Unreads.
+
+### Upgrading from a release candidate or beta
+
+- Install 1.0 over your current build; your servers, settings and cache stay. Builds from before 1.0 stay on the beta channel until you switch it in Settings > Advanced.
+- On Windows, if you have 0.1.0-beta.35 or earlier, run the 1.0 installer once. Windows remains an unsigned preview.
+- The [guide](https://karyalabs.dev/matty/guide/) covers signing in, servers and shortcuts. Calls, plugins and server administration are not in Matty yet.
+
+Thanks to Francis Lavoie and Sereja for their contributions to this release.
+
 ## [1.0.0-rc.8] - 2026-12-21
 
 This is the eighth release candidate for Matty 1.0. It fixes the bugs and rough edges found in a review of rc.7, with no new features.
@@ -1243,7 +1272,8 @@ karyalabs organization.
 The beta 3 review fixes (#612). Earlier betas: see the
 [GitHub releases](https://github.com/karyalabs/matty/releases).
 
-[Unreleased]: https://github.com/karyalabs/matty/compare/v1.0.0-rc.8...HEAD
+[Unreleased]: https://github.com/karyalabs/matty/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/karyalabs/matty/releases/tag/v1.0.0
 [1.0.0-rc.8]: https://github.com/karyalabs/matty/releases/tag/v1.0.0-rc.8
 [1.0.0-rc.7]: https://github.com/karyalabs/matty/releases/tag/v1.0.0-rc.7
 [1.0.0-rc.6]: https://github.com/karyalabs/matty/releases/tag/v1.0.0-rc.6
