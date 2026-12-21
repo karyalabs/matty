@@ -9,6 +9,49 @@ Fixed, Removed.
 
 ## [Unreleased]
 
+## [1.0.0-rc.8] - 2026-12-21
+
+This is the eighth release candidate for Matty 1.0. It fixes the bugs and rough edges found in a review of rc.7, with no new features.
+
+### Added
+
+- The menu bar has Focus mode, Note to self, Reopen closed thread, Previous and Next server, and Find in channel.
+- The quick switcher shows its keys at the bottom, and palette commands have their own icons.
+- Deleting a saved reply, a link, a style or your appearance settings shows Undo for a few seconds. Deleting your own message has no confirm step when held deletes are on.
+- Threads offers "Open first unread" in its empty pane.
+
+### Changed
+
+- Search understands `in:#channel`, `from:@person` and a plain first name such as `from:Margaret`, suggests channels after `in:#`, and lists its filters when empty.
+- New secret on an integration asks before the old secret stops working.
+- In split view the pane without focus dims, and Cmd/Ctrl+Shift+O opens whatever has focus.
+- In narrow windows the sidebar steps aside so the right pane can dock, and Mentions and Saved stay at the top right.
+- The sidebar header is shorter, and the other-servers badge says what it counts.
+- The composer folds its strips: priority sits inside the box, notices share one header, and Help is in the formatting bar.
+- Next unread at the end of a channel is a button, and it and its shortcut go to the same place.
+- Mentions in dark mode are a soft amber, search hits have their own color, text fields have one crisp focus ring, and code blocks are highlighted on the web.
+- Avatars without a picture show up to two initials on a soft color, and presence badges no longer cover them.
+- The floating day sits on a band, and the jump pills match.
+- When the day starts with New messages, one line carries both.
+- The Edited marker is easier to read.
+- The web app downloads its fonts beside the app, so the app file is about 1 MB smaller.
+
+### Fixed
+
+- Channel names with a space keep their #, and direct messages never get one.
+- The Threads list shows both lines of a reply preview.
+- @ suggestions no longer offer yourself, and the list no longer covers the message you are answering.
+- The hover bar no longer covers the New messages label or the edge of a code block.
+- Links no longer break right after `https://`.
+- While offline the footer says Offline, and the waiting messages open from the banner.
+- Posts are no longer marked read behind a dialog.
+- Cmd/Ctrl+F puts the caret back in a finished search.
+- A pop-out that fails to open loses nothing, pop-out titles name their server, and windows restored off screen come back on screen.
+- "Mark all handled" in Mentions follows the filters, and panes keep their state when you go Back.
+- A channel or message link pasted at sign-in opens after you sign in, and a wrong password is shown on the password field.
+- Interactive dialogs focus their first control and show the first error.
+- The sidebar Settings tooltip reads correctly.
+
 ## [1.0.0-rc.7] - 2026-12-20
 
 This is the seventh release candidate for Matty 1.0.
@@ -1200,7 +1243,8 @@ karyalabs organization.
 The beta 3 review fixes (#612). Earlier betas: see the
 [GitHub releases](https://github.com/karyalabs/matty/releases).
 
-[Unreleased]: https://github.com/karyalabs/matty/compare/v1.0.0-rc.7...HEAD
+[Unreleased]: https://github.com/karyalabs/matty/compare/v1.0.0-rc.8...HEAD
+[1.0.0-rc.8]: https://github.com/karyalabs/matty/releases/tag/v1.0.0-rc.8
 [1.0.0-rc.7]: https://github.com/karyalabs/matty/releases/tag/v1.0.0-rc.7
 [1.0.0-rc.6]: https://github.com/karyalabs/matty/releases/tag/v1.0.0-rc.6
 [1.0.0-rc.5]: https://github.com/karyalabs/matty/releases/tag/v1.0.0-rc.5
