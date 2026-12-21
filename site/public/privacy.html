@@ -20,7 +20,7 @@
   <p>The download buttons send you to the file on GitHub Releases. On the way, the site adds one to a counter for that day, file and Matty version, and notes whether the request looked automated (a link preview or a crawler), judged from the browser's name without keeping it. That is all it keeps: no IP address, no browser details, no referrer, nothing that tells one visitor from another. The counts are public on <a href="/matty/stats">the download stats page</a>.</p>
   <p>GitHub keeps its own count of how many times each release file is downloaded, which is public too.</p>
   <h2>The app</h2>
-  <p>Matty talks to the Mattermost servers you sign in to, to GitHub to check for updates, and once a day to this site for an anonymous count (below). Your sign-in tokens stay on your computer, in the system keychain on macOS. Your messages, channels, teams and the people in them never leave Matty for anywhere but your own servers.</p>
+  <p>Matty talks to the Mattermost servers you sign in to, to GitHub to check for updates, to GIPHY while you browse its GIFs tab (only if your server turns GIFs on), and once a day to this site for an anonymous count (below). Your sign-in tokens stay on your computer, in the system keychain on macOS. Your messages, channels, teams and the people in them never leave Matty for anywhere but your own servers.</p>
   <h2 id="usage-count">The anonymous usage count</h2>
   <p>So that we know how many copies of Matty are in use, a running Matty sends this site one request a day, like this:</p>
   <pre><code>POST https://karyalabs.dev/matty/api/ping?v=1.0.1&amp;os=linux&amp;signed_in=1&amp;week=1</code></pre>

@@ -12,39 +12,87 @@
   <a href="https://github.com/karyalabs/matty/releases/latest"><b>Download</b></a> ·
   <a href="https://karyalabs.dev/matty/app/"><b>Open in your browser</b></a> ·
   <a href="https://demo.karyalabs.dev/matty/"><b>Try the demo</b></a> ·
+  <a href="https://karyalabs.dev/matty/guide/">Guide</a> ·
   <a href="CHANGELOG.md">Changelog</a>
 </p>
 
 <a href="https://raw.githubusercontent.com/karyalabs/assets/main/matty/readme/channel-light.png"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/karyalabs/assets/main/matty/readme/channel-dark.png"><img src="https://raw.githubusercontent.com/karyalabs/assets/main/matty/readme/channel-light.png" alt="Matty showing the #general channel" width="100%"></picture></a>
 
-Matty is written in Rust on [GPUI](https://www.gpui.rs), the GPU-accelerated
-UI framework behind Zed, with the
-[gpuicn](https://github.com/karyalabs/gpuicn) component library. It is one
-process with no browser engine inside. It opens in a fraction of a second,
-switches channels without a spinner, and keeps working offline.
+Matty brings the channels, direct messages and threads from all your
+Mattermost servers into one native window. It is written in Rust on
+[GPUI](https://www.gpui.rs), the GPU-accelerated UI framework behind the Zed
+editor, with the [gpuicn](https://github.com/karyalabs/gpuicn) component
+library. It runs as one process with no browser engine inside, opens in a
+fraction of a second, switches channels without a spinner and keeps working
+offline.
 
-Download the [latest stable release](https://github.com/karyalabs/matty/releases/latest)
-for everyday use. You can also [try a preview](https://github.com/karyalabs/matty/releases)
-or follow development in the [project plan](docs/PLAN.md) and
-[GitHub issues](https://github.com/karyalabs/matty/issues).
+Matty 1.0 is out. It is free and open source under the MIT license.
+Matty is an unofficial client: Mattermost, Inc. does not make or endorse it.
 
-Matty is an unofficial client. Mattermost, Inc. does not make or endorse it.
+## Install
 
-## Get Matty
-
-| Platform | How |
+| Platform | Get it |
 | --- | --- |
-| **macOS** 13 or later, Apple silicon and Intel | `Matty-<version>.dmg` from [Releases](https://github.com/karyalabs/matty/releases/latest). Or run `brew install --cask karyalabs/tap/matty`. |
-| **Linux** x86_64 | `.deb`, `.rpm`, AppImage or tarball from [Releases](https://github.com/karyalabs/matty/releases/latest). |
-| **Nix, NixOS** x86_64 | `nix run github:karyalabs/matty`, or add the flake to your system ([docs/nix.md](docs/nix.md)). |
-| **Windows** x86_64 (preview) | The `.msi` from [Releases](https://github.com/karyalabs/matty/releases/latest). It installs for you alone, with no administrator prompt. Windows is a preview: it is not code signed, and fewer people have tested it. |
-| **Web** | <https://karyalabs.dev/matty/app/> for your own server, after a one-time [server setting](docs/web.md#what-the-server-needs). |
-| **Just looking** | <https://demo.karyalabs.dev/matty/> opens a sample workspace in your browser. No account, no server. |
+| **macOS** 13 or later, Apple silicon and Intel | `brew install --cask karyalabs/tap/matty`, or the `.dmg` from [Releases](https://github.com/karyalabs/matty/releases/latest). |
+| **Linux** x86_64 | `.deb`, `.rpm`, AppImage or `.tar.gz` from [Releases](https://github.com/karyalabs/matty/releases/latest). |
+| **Arch Linux** | [`matty-bin`](https://aur.archlinux.org/packages/matty-bin) from the AUR. |
+| **Nix, NixOS** | `nix run github:karyalabs/matty` ([docs/nix.md](docs/nix.md)). |
+| **Windows** x86_64 (preview) | `.msi` or portable `.zip` from [Releases](https://github.com/karyalabs/matty/releases/latest). Not code signed yet. |
+| **Web** | <https://karyalabs.dev/matty/app/>, after a one-time [server setting](docs/web.md#what-the-server-needs). |
+| **Just looking** | <https://demo.karyalabs.dev/matty/> opens a sample workspace. No account, no server. |
 
-More on each, including checksums, is under [Install](#install).
-The [getting started guide](https://karyalabs.dev/matty/guide/) walks you
-through signing in. Once you're in, try the
+Then follow the [getting started guide](https://karyalabs.dev/matty/guide/)
+to sign in, and learn the
 [keyboard shortcuts](https://karyalabs.dev/matty/guide/keyboard/).
+
+<details>
+<summary><b>Notes for each platform</b></summary>
+
+**macOS.** Open the `.dmg` and drag Matty to Applications. Releases are
+signed and notarized, and Matty updates itself from signed releases, also
+when Homebrew installed it. Your sign-in tokens stay in the keychain until
+you sign out.
+
+**Linux.** Install the package for your distribution:
+
+```sh
+sudo apt install ./matty_<version>_amd64.deb     # Debian, Ubuntu
+sudo dnf install ./matty-<version>-1.x86_64.rpm  # Fedora, RHEL
+chmod +x Matty-<version>-x86_64.AppImage && ./Matty-<version>-x86_64.AppImage
+```
+
+The packages need glibc 2.39 or later (Ubuntu 24.04, Debian 13 and newer).
+To update, install the newer package. Tokens are kept by the Secret Service
+(GNOME Keyring, KWallet).
+
+**Arch Linux.** `paru -S matty-bin` or `yay -S matty-bin`. The package
+repackages the release tarball, checks it against `SHA256SUMS` and is
+maintained by the community at
+[adriadam10/matty-bin](https://github.com/adriadam10/matty-bin).
+
+**Nix and NixOS.** `nix run github:karyalabs/matty` runs the latest stable
+release. [docs/nix.md](docs/nix.md) covers `nix profile`, NixOS and Home
+Manager flakes, and how updates work there.
+
+**Windows (preview).** Run the `.msi`. It installs for you alone, with no
+administrator prompt, and Matty then updates itself. The builds are not code
+signed yet, so SmartScreen may warn: choose **More info**, then **Run
+anyway**. Windows gets less testing than macOS and Linux, so please
+[report anything that breaks](https://github.com/karyalabs/matty/issues/new/choose).
+If you installed 0.1.0-beta.35 or earlier, run the newer installer once.
+
+**Web.** <https://karyalabs.dev/matty/app/> is the same app compiled to
+WebAssembly. A server admin allows that address once, as
+[docs/web.md](docs/web.md) explains.
+
+**Checksums.** Every release lists the SHA-256 of its files in
+`SHA256SUMS`:
+
+```sh
+shasum -a 256 -c SHA256SUMS --ignore-missing
+```
+
+</details>
 
 ## A tour
 
@@ -97,175 +145,148 @@ paste.
 </p>
 
 The screenshots follow your GitHub theme, light or dark, and open at full
-size when clicked. They come from the
-preview fixtures (`MATTY_PREVIEW=1`, see [Building](#building)).
+size when clicked. They show the sample workspace from the preview fixtures
+(`MATTY_PREVIEW=1`, see [Building from source](#building-from-source)).
+
+## Features
+
+- **Sign in** with a password, MFA or single sign-on (GitLab, Google,
+  Office 365, OpenID, SAML). Use several servers and teams at once: the
+  sidebar header switches servers, and each team is a tab with its own
+  mention count.
+- **Sidebar:** Threads and Drafts up top, your own categories with
+  favorites, sorting and unread and mention badges, a "Show unread only"
+  filter, and a peek card on unread rows.
+- **Messages:** Markdown with highlighted code and tables, reactions, the
+  full emoji set and GIFs, files and images with a lightbox, edit, delete,
+  pin and save, message priority, scheduled messages, saved replies and
+  "Mark as unread".
+- **Conversations:** direct and group messages, @user and @group mentions,
+  collapsed reply threads with following, snoozing and reminders, split
+  view, and pop-out windows for threads, search and files.
+- **Finding things:** search with `in:` and `from:` filters, the quick
+  switcher (Ctrl K, ⌘K on a Mac), a command palette (Ctrl Shift P), recent
+  mentions, saved and pinned messages, channel files and drafts.
+- **Offline first:** channels you have opened read from a local cache, and
+  messages you send offline wait in an outbox and go out in order when you
+  reconnect.
+- **Notifications** that follow your Mattermost settings, Do not disturb,
+  custom status, and a tray icon on Linux and Windows.
+- **Teams and channels:** browse, join, leave, create and archive channels,
+  user groups, and incoming and outgoing webhooks and slash commands.
+- **Make it yours:** seven themes plus a theme editor, your own fonts, text
+  size, compact messages, a 12 or 24-hour clock and Enter or Ctrl+Enter to
+  send. Settings are searchable.
+- **Keyboard and screen readers:** Mattermost's shortcuts, one tab stop per
+  list and an accessible name on every control.
+
+The [guide](https://karyalabs.dev/matty/guide/) explains each of these, and
+the [changelog](CHANGELOG.md) lists what every release added.
+
+### Not in Matty yet
+
+For these, Matty hands you over to Mattermost's own web interface on your
+server:
+
+- **Calls.** A call post opens the call in your browser.
+- **Plugin screens** such as Boards and Playbooks. Their posts show a card
+  with "Open in browser".
+- **The System Console.** Matty has no admin screens.
 
 ## Why it is fast
 
-Measured on 9 November 2026 with the tools in [bench/](bench/README.md):
-Matty 0.1.0-beta.16 and Mattermost Desktop 6.3.2 ran the same scripted
-journey against the same local server holding 480,000 posts, on a MacBook
-Pro (M4 Max).
+Measured with the tools in [bench/](bench/README.md): the same scripted
+journey against the same local server holding 480,000 posts. Matty
+1.0.0-rc.7 ran on 21 December 2026 on a Mac mini (M4, 24 GB). Mattermost
+Desktop 6.3.2 ran on 9 November 2026 on a MacBook Pro (M4 Max), a faster
+machine.
 
 | | Matty | Mattermost Desktop |
 | --- | ---: | ---: |
-| First window paint | 217 ms | 483 ms |
-| Memory after start | 199 MB | 832 MB |
+| First window paint | 133 ms | 483 ms |
+| Memory after start | 181 MB | 832 MB |
 | Processes | 1 | 10 |
-| CPU while idle | 0.0 % | 2.9 % |
-| Switch channel (Alt+Up/Down, median) | 50 ms | 117 ms |
-| Open a thread with 3,000 replies | 117 ms | 300 ms |
-| CPU while scrolling 100,000 posts, both near 60 fps | 59 % | 110 % |
-| Memory after that scroll | 699 MB | 1,651 MB |
-| CPU at rest after the whole run | 0.8 % | 22.4 % |
+| CPU while idle | 0.1 % | 2.9 % |
+| Switch channel (Alt+Up/Down, median) | 75 ms | 117 ms |
+| Open a thread with 3,000 replies | 100 ms | 300 ms |
+| CPU while scrolling 100,000 posts, both near 60 fps | 45 % | 110 % |
+| Memory after that scroll | 445 MB | 1,651 MB |
+| Keypress to glyph (median) | 17 ms | 17 ms |
+| CPU at rest after the whole run | 0.6 % | 22.4 % |
 
-Of the measurements that differed by 10% or more, Matty was ahead on 29 and
-Mattermost Desktop on 9. Mattermost was ahead on typing latency in that run
-(17 ms against 33 ms from keypress to glyph) and uses less GPU memory. The
-move to the latest GPUI in beta.17 has since brought Matty's typing latency
-to 17 ms. This is one machine and one run, and the benchmark is in the
-repository so you can run it on yours.
+Mattermost Desktop uses less GPU memory. These are single runs on two
+machines, and the benchmark is in the repository so you can run both apps
+on yours.
 
-What happens if you send a message with no connection?
+What happens to a message you send with no connection?
 [Building a native Mattermost client in Rust with GPUI](https://aryak.dev/blog/matty-native-mattermost-rust-gpui/)
-follows one message from the local queue to the server and back.
+follows one from the local queue to the server and back.
 
-## What works today
+## Privacy
 
-- **Sign in** with a password, MFA or single sign-on (GitLab, Google,
-  Office 365, OpenID, SAML). Use several servers and teams: the sidebar
-  header switches servers, and each team is a tab under it with its own
-  mention count.
-- **Sidebar:** Threads (and Drafts while you have some) up top, then your
-  own categories with favorites, unread and mention badges, a "Show unread
-  only" filter, pills that point at unread channels above and below, and a
-  peek card on unread rows. Recent mentions and Saved messages open beside
-  the channel from buttons in its header. The window is full height with no title bar,
-  and a hidden sidebar slides in from the left edge.
-- **Messages:** Markdown with highlighted code blocks and tables, reactions,
-  image and file attachments with a lightbox, uploads and downloads, edit
-  and delete, pin and save, copy text or a link, scheduled messages and
-  "Mark as unread". A "New messages" line marks where you left off.
-- **Threads:** collapsed reply threads, the Threads view, following, and a
-  thread pane beside the channel.
-- **Finding things:** search, the quick switcher, recent mentions, saved and
-  pinned messages, channel files and drafts.
-- **Offline first:** channels you have opened read from a local cache, and
-  messages you send while offline wait in an outbox and go out in order
-  when you reconnect.
-- **Status:** online, away, offline, custom status, and Do not disturb for a
-  while or until a time.
-- **Settings** in its own window, with search: appearance, text size, 12 or
-  24-hour clock, Enter or Ctrl+Enter to send, standard or compact messages,
-  notifications, servers and keyboard shortcuts.
-- **Keyboard and screen readers:** Mattermost's shortcuts for navigation and
-  message actions, one tab stop per list, and an accessible name on every
-  control.
+Your messages, channels and the people in them stay between Matty and your
+Mattermost servers. Besides those servers, Matty connects to:
 
-The full scope by milestone is in [docs/PLAN.md](docs/PLAN.md), and each
-release is described in the [changelog](CHANGELOG.md).
+- **GitHub,** to check for updates. Turn automatic checks off in
+  **Settings › Advanced**.
+- **GIPHY,** only when you open the GIFs tab, and only if your server turns
+  GIFs on.
+- **An anonymous usage count,** once a day. It sends Matty's version and
+  platform, with no ID, cookie or body, so we can see how many copies are in
+  use, and the totals are public on the
+  [stats page](https://karyalabs.dev/matty/stats#usage). Turn it off in
+  **Settings › General › Privacy**, or for a whole team with
+  `MATTY_NO_USAGE_COUNT=1` (or `DO_NOT_TRACK=1`) in Matty's environment.
+  Development builds, the preview fixtures and the web demo never send it.
+  [docs/usage-count.md](docs/usage-count.md) shows the exact request and the
+  code.
 
-## Install
+Sign-in tokens stay in your system's keychain where it has one, and logs stay on your
+computer without tokens or message text. The
+[privacy page](https://karyalabs.dev/matty/privacy) has the details.
 
-Every build is on
-[GitHub Releases](https://github.com/karyalabs/matty/releases). Each release lists its
-files' SHA-256 checksums in `SHA256SUMS`:
+## Supported servers
 
-```sh
-shasum -a 256 -c SHA256SUMS --ignore-missing
-```
+The current Mattermost release and the extended support releases that
+still get patches. CI tests against Mattermost 12.0, 11.7, 10.11 and 10.5.
 
-**macOS.** Open `Matty-<version>.dmg` and drag Matty to Applications.
-Releases are signed and notarized, so macOS opens them without a warning,
-and Matty updates itself from signed releases. Your sign-in tokens stay in
-the keychain under "Matty" until you sign out. To install with Homebrew,
-run `brew install --cask karyalabs/tap/matty`. Matty handles updates
-for both installation methods.
+## Getting help
 
-**Linux.** Pick the package for your distribution:
+- The [guide](https://karyalabs.dev/matty/guide/) covers signing in, teams
+  and servers, notifications and
+  [troubleshooting](https://karyalabs.dev/matty/guide/troubleshooting/).
+- To report a bug, choose **Help › Report a problem** in Matty. It opens an
+  [issue form](https://github.com/karyalabs/matty/issues/new/choose) with
+  your Matty version, platform and recent log lines filled in, with
+  server names, people and paths removed. Read it before you send it.
+- Ideas and feature requests are welcome as
+  [issues](https://github.com/karyalabs/matty/issues/new/choose) too.
 
-```sh
-sudo apt install ./matty_<version>_amd64.deb     # Debian, Ubuntu
-sudo dnf install ./matty-<version>.x86_64.rpm    # Fedora, RHEL
-chmod +x Matty-<version>-x86_64.AppImage && ./Matty-<version>-x86_64.AppImage
-```
-
-There is a plain tarball too. To update, install the newer package.
-
-**Arch Linux.** [`matty-bin`](https://aur.archlinux.org/packages/matty-bin) in
-the AUR repackages the release tarball and checks it against `SHA256SUMS`.
-Install with `paru -S matty-bin` or `yay -S matty-bin`.
-It is maintained by the community at
-[adriadam10/matty-bin](https://github.com/adriadam10/matty-bin).
-
-**Nix and NixOS.** `nix run github:karyalabs/matty` runs the latest
-stable release. [docs/nix.md](docs/nix.md) covers installing it with
-`nix profile` or a NixOS or Home Manager flake, and how updates work there.
-
-**Windows (preview).** Run `Matty-<version>-x86_64.msi`. Windows builds are a
-preview: they are not code signed, so SmartScreen may warn (choose **More
-info**, then **Run anyway**), and they get less testing than macOS and Linux.
-Installed from the MSI, Matty updates itself like the Mac app does; from
-0.1.0-beta.35 or earlier, run the newer installer once. Please
-[report anything that breaks](https://github.com/karyalabs/matty/issues/new).
-
-**Web.** <https://karyalabs.dev/matty/app/> is the same app compiled to
-WebAssembly. A server admin has to allow that origin once, as
-[docs/web.md](docs/web.md) explains. <https://demo.karyalabs.dev/matty/> is
-a sample workspace that talks to no server.
-
-### Supported servers
-
-The current Mattermost release and the extended support releases still
-getting patches. CI tests against Mattermost 12.0, 11.7, 10.11 and 10.5.
-
-### Known limitations
-
-These parts of Mattermost are not in Matty yet. For each, Matty hands you
-over to Mattermost's own web interface on your server.
-
-- **Plugin screens** such as Boards and Playbooks. Their posts show a card
-  with "Open in browser", which opens that post on your Mattermost server.
-- **Calls.** A call post opens the call on your Mattermost server in the
-  browser.
-- **The System Console,** where admins manage the server. Matty has no admin
-  screens, so open your server's address in a browser and use Mattermost's
-  System Console there.
-
-### Reporting problems
-
-[Open an issue](https://github.com/karyalabs/matty/issues/new) with your
-Matty version (Settings → General shows it, and so does `matty --version`),
-your operating system and your Mattermost server version. Settings →
-Advanced has a button that opens the logs folder. Logs leave out tokens and
-message text by default, but look before you attach one.
-
-## Building
+## Building from source
 
 Matty builds with the Rust toolchain pinned in `rust-toolchain.toml`
-(rustup installs it on first build).
+(rustup installs it on the first build).
 
 ```sh
 cargo run -p matty
 ```
 
-Linux needs the X11, Wayland and fontconfig headers (on Debian or Ubuntu:
-`libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libfontconfig-dev`).
+Linux needs the X11, Wayland and fontconfig headers. On Debian or Ubuntu:
+`libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libfontconfig-dev`.
 
-To try the interface without a server, run it with the preview fixtures:
+To try the interface without a server, use the preview fixtures:
 
 ```sh
 MATTY_PREVIEW=1 cargo run -p matty
 ```
 
-The demo opens at the latest message in #general. Use
-`MATTY_PREVIEW=activity` to show the unread divider, simulated typing and new arrivals.
-Use `MATTY_PREVIEW=failures` to try Retry all in #general. Use
-`MATTY_PREVIEW=loading` to inspect loading states in #gpui and Threads.
+`MATTY_PREVIEW=activity` adds an unread divider, typing and new arrivals,
+`MATTY_PREVIEW=failures` shows unsent messages to retry, and
+`MATTY_PREVIEW=loading` shows loading states.
 
 On macOS, notifications only show from an app bundle. `scripts/dev-bundle`
-builds an ad-hoc signed `target/Matty Dev.app` with its own bundle id and
-URL schemes, so it can sit next to a release install:
+builds an ad-hoc signed `target/Matty Dev.app` with its own bundle ID, so it
+can sit next to a release install:
 
 ```sh
 scripts/dev-bundle && open "target/Matty Dev.app"
@@ -273,22 +294,36 @@ scripts/dev-bundle && open "target/Matty Dev.app"
 
 The web build is `scripts/web serve`; see [docs/web.md](docs/web.md).
 
-## Development
+## Contributing
+
+Read [CONTRIBUTING.md](CONTRIBUTING.md) first: it covers how pull requests
+work here, including screenshots for visible changes. Then:
 
 - [docs/PLAN.md](docs/PLAN.md): goals, milestones and architecture.
 - [docs/DESIGN.md](docs/DESIGN.md): the visual design and its rules.
-- [docs/engineering-process.md](docs/engineering-process.md): how CI,
-  releases and the Karya Labs repositories fit together.
 - [docs/dev-server.md](docs/dev-server.md): a local Mattermost server in
   Docker for development and integration tests.
-- [CONTRIBUTING.md](CONTRIBUTING.md): how pull requests work here, including
-  the screenshot rule for visible changes.
+- [docs/engineering-process.md](docs/engineering-process.md): how CI,
+  releases and the Karya Labs repositories fit together.
 
-The workspace is split into crates: `matty-api` (REST and WebSocket client),
-`matty-store` (SQLite cache), `matty-sync` (the sync engine, with no GPUI
-dependency), `matty-markdown`, `matty-notify` (notification policy and
-platform backends), `matty-update` (the updater), `matty-app` (the GPUI
-interface) and `matty-web` (the browser build). `matty` is the binary.
+The workspace is split into crates under `crates/`:
+
+| Crate | What it does |
+| --- | --- |
+| `matty` | The binary. |
+| `matty-app` | The GPUI interface: windows, views, actions, keymap and settings. |
+| `matty-api` | Mattermost REST and WebSocket client. |
+| `matty-sync` | Sync engine that merges REST and WebSocket data into the store. |
+| `matty-store` | SQLite cache. |
+| `matty-markdown` | Mattermost's Markdown flavor, parsed for the view. |
+| `matty-notify` | Notifications, badges and sounds per platform. |
+| `matty-spell` | Spell checking for the composer. |
+| `matty-update` | The in-app updater and the usage count. |
+| `matty-web` | Matty in the browser. |
+| `matty-demo` | Builds the web demo's sample workspace. |
+
+`matty-api`, `matty-sync`, `matty-store` and `matty-markdown` don't depend
+on GPUI.
 
 ## Star History
 
@@ -304,3 +339,4 @@ interface) and `matty-web` (the browser build). `matty` is the binary.
 
 [MIT](LICENSE). Matty is a [Karya Labs](https://github.com/karyalabs)
 project and is not affiliated with or endorsed by Mattermost, Inc.
+Mattermost is a trademark of Mattermost, Inc.
