@@ -10,7 +10,7 @@ use std::future::Future;
 use futures_util::{SinkExt, StreamExt};
 use matty_api::{
     ApiError, Client,
-    ws::{DisconnectReason, WsConnection, WsMessage},
+    ws::{ClientDialer, Dialer as _, DisconnectReason, WsConfig, WsConnection, WsMessage},
 };
 use serde_json::{Value, json};
 use tokio::net::{TcpListener, TcpStream};
@@ -254,6 +254,102 @@ async fn a_rejected_token_fails_connect() {
     );
     assert!(!error.to_string().contains(TOKEN));
     server.await.unwrap();
+}
+
+/// A close before `hello`, as a restarting server sends, says nothing about
+/// the token.
+#[tokio::test]
+async fn a_close_before_hello_is_a_network_error() {
+    let (client, server) = mock(|mut socket| async move {
+        recv_json(&mut socket).await;
+        close_restarting(&mut socket).await;
+    })
+    .await;
+    let error = WsConnection::connect(&client).await.unwrap_err();
+    assert!(matches!(error, ApiError::Network(_)), "{error:?}");
+    server.await.unwrap();
+}
+
+async fn close_restarting(socket: &mut Server) {
+    let _ = socket
+        .close(Some(CloseFrame {
+            code: CloseCode::Restart,
+            reason: "service restart".into(),
+        }))
+        .await;
+}
+
+/// Dials a server whose socket ends with `script` and whose `users/me`
+/// then answers `status`.
+async fn dial_then_me<F, Fut>(script: F, status: &'static str) -> ApiError
+where
+    F: FnOnce(Server) -> Fut + Send + 'static,
+    Fut: Future<Output = ()> + Send,
+{
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        script(tokio_tungstenite::accept_async(stream).await.unwrap()).await;
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let mut request = [0; 4096];
+        let read = stream.read(&mut request).await.unwrap();
+        assert!(request[..read].starts_with(b"GET /api/v4/users/me "));
+        let body = r#"{"id": "me", "username": "me"}"#;
+        let answer = format!(
+            "HTTP/1.1 {status}\r\nContent-Type: application/json\r\n\
+             Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        stream.write_all(answer.as_bytes()).await.unwrap();
+    });
+    let client = Client::new(format!("http://{addr}"))
+        .unwrap()
+        .with_token(TOKEN);
+    let dialer = ClientDialer {
+        client,
+        config: WsConfig::default(),
+    };
+    let error = dialer.dial(None).await.map(|_| ()).unwrap_err();
+    server.await.unwrap();
+    error
+}
+
+async fn refuse_token(mut socket: Server) {
+    recv_json(&mut socket).await;
+    send_json(
+        &mut socket,
+        json!({"status": "FAIL", "seq_reply": 1, "error": {"id": "x", "message": "no"}}),
+    )
+    .await;
+}
+
+/// The socket alone never ends a session: `users/me` has to refuse it too.
+#[tokio::test]
+async fn a_refused_socket_is_checked_against_users_me() {
+    let close = |mut socket: Server| async move {
+        recv_json(&mut socket).await;
+        close_restarting(&mut socket).await;
+    };
+    let ok = "200 OK";
+    for error in [
+        dial_then_me(refuse_token, ok).await,
+        dial_then_me(close, ok).await,
+        dial_then_me(refuse_token, "503 Service Unavailable").await,
+    ] {
+        assert!(matches!(error, ApiError::Network(_)), "{error:?}");
+    }
+    let refused = "401 Unauthorized";
+    for error in [
+        dial_then_me(refuse_token, refused).await,
+        dial_then_me(close, refused).await,
+    ] {
+        assert!(
+            matches!(error, ApiError::Server { status: 401, .. }),
+            "{error:?}"
+        );
+    }
 }
 
 #[tokio::test]

@@ -13,6 +13,8 @@ login-token-missing = Paste a personal access token.
 login-add-title = Add a Mattermost server
 login-connect-title = Connect to Mattermost
 login-address-hint = Enter your server address or paste a Mattermost channel or message link.
+# The session on { $server } ended; the card goes straight to its sign-in.
+login-signed-out = You were signed out of { $server }. Sign in to continue.
 login-address = Server address
 login-continue = Continue
 login-connect-to = Connect to { $server }

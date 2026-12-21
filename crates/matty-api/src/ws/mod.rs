@@ -50,6 +50,8 @@ pub struct Resume {
 /// How long [`WsConnection::connect`] waits for the upgrade, the
 /// authentication reply and `hello`, together.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+/// How a socket the server closed before its `hello` reads.
+const CLOSED_EARLY: &str = "the server closed the WebSocket";
 /// How long [`WsConnection::send`] waits for a reply.
 const REPLY_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -327,7 +329,7 @@ impl WsConnection {
             let frame = socket
                 .next()
                 .await
-                .ok_or_else(|| ApiError::Network("the server closed the WebSocket".into()))?
+                .ok_or_else(|| ApiError::Network(CLOSED_EARLY.into()))?
                 .map_err(from_tungstenite)?;
             match parse(&frame) {
                 Some(Incoming::Reply(reply)) if reply.seq_reply == 1 && !reply.is_ok() => {
@@ -340,14 +342,11 @@ impl WsConnection {
                 }
                 Some(Incoming::Event(event)) => early.push(event),
             }
+            // A server or proxy closes like this while it restarts, so it
+            // says nothing about the token.
             if let Message::Close(close) = frame {
                 let reason = close.map(|c| c.reason.to_string()).unwrap_or_default();
-                return Err(ApiError::Server {
-                    status: 401,
-                    id: String::new(),
-                    message: format!("the server closed the WebSocket: {reason}"),
-                    request_id: None,
-                });
+                return Err(ApiError::Network(format!("{CLOSED_EARLY}: {reason}")));
             }
         };
 

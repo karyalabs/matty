@@ -203,6 +203,9 @@ pub struct LoginModel {
     pub busy: bool,
     /// One specific sentence under the form, never a dialog.
     pub error: Option<SharedString>,
+    /// Why the card is up, over the form, when nothing is wrong with what
+    /// is in it: the session ended.
+    pub notice: Option<SharedString>,
     /// Signed in already and adding another server (#206): the card
     /// offers Cancel, back to the server shown before.
     pub adding: bool,
@@ -258,6 +261,7 @@ impl Default for LoginModel {
             step: LoginStep::Server,
             busy: false,
             error: None,
+            notice: None,
             adding: false,
         }
     }
@@ -661,6 +665,12 @@ impl LoginView {
                 field.set_value(address.to_owned(), window, cx)
             });
         }
+    }
+
+    /// Fills in `address` and checks it, as Continue does.
+    pub fn check_server(&mut self, address: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.prefill_server(address, window, cx);
+        self.submit(Submit::Server, window, cx);
     }
 
     /// The URL as typed, for the window to keep across steps.
@@ -1319,6 +1329,19 @@ impl LoginView {
         )
     }
 
+    /// Why the card is up, on the steps where the person starts.
+    fn notice(&self) -> Option<impl IntoElement + use<>> {
+        let starting = matches!(
+            self.model.step,
+            LoginStep::Server | LoginStep::Methods { .. }
+        );
+        self.model
+            .notice
+            .clone()
+            .filter(|_| starting)
+            .map(|notice| Alert::new("login.notice").description(notice))
+    }
+
     /// A single heading for the current step, including a server-provided title.
     fn hero_text(&self) -> (SharedString, SharedString) {
         match &self.model.step {
@@ -1445,6 +1468,7 @@ impl Render for LoginView {
                         )
                     }),
             )
+            .children(self.notice())
             .child(body);
         let card = div()
             .w_full()
@@ -1540,6 +1564,7 @@ mod tests {
             },
             busy: true,
             error: None,
+            notice: None,
             adding: false,
         }
     }
@@ -1801,6 +1826,7 @@ mod tests {
             },
             busy: false,
             error: None,
+            notice: None,
             adding: false,
         }
     }

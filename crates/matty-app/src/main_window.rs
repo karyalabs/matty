@@ -5959,6 +5959,7 @@ impl MainWindow {
             }
             LoginEvent::ChangeServer => {
                 model.step = LoginStep::Server;
+                model.notice = None;
                 this.login_server = None;
             }
             LoginEvent::SignIn(sign_in) => {
@@ -9069,10 +9070,11 @@ impl MainWindow {
     }
 
     /// The server refused the saved session: forget it and ask the user to
-    /// sign in again, saying why.
+    /// sign in to that server again, saying why.
     fn session_expired(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(account) = self.settings.read(cx).get().account.clone() {
-            crate::secrets::delete(&account);
+        let account = self.settings.read(cx).get().account.clone();
+        if let Some(account) = &account {
+            crate::secrets::delete(account);
         }
         self.live = None;
         self.forget_server_about(cx);
@@ -9110,12 +9112,23 @@ impl MainWindow {
             });
         }
         let model = LoginModel {
-            error: Some("Your session expired. Sign in again.".into()),
+            error: account
+                .is_none()
+                .then(|| "Your session expired. Sign in again.".into()),
+            notice: account
+                .as_ref()
+                .map(|account| crate::t!("login-signed-out", server = account.label().to_owned())),
             ..LoginModel::default()
         };
         let view = cx.new(|cx| LoginView::new(model, window, cx));
         cx.subscribe_in(&view, window, Self::on_login_event)
             .detach();
+        // The server is known, so the card goes on to its sign-in.
+        if let Some(account) = &account {
+            view.update(cx, |view, cx| {
+                view.check_server(&account.server, window, cx)
+            });
+        }
         self.login = Some(view);
         self.right_pane_open = false;
         cx.notify();

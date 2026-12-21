@@ -233,6 +233,7 @@ pub fn login() -> Option<LoginModel> {
         step,
         busy: false,
         error,
+        notice: None,
         adding: value == "add-server",
     })
 }
