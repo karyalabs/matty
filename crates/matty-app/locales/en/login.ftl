@@ -9,6 +9,7 @@ login-wrong-password-ldap = Wrong AD/LDAP username or password.
 login-token-refused = The server didn't accept that token. Check that you copied all of it and that it is still active.
 login-browser-refused = The server didn't accept the browser sign-in. Try again.
 login-server-trouble = { $server } is having trouble right now. Try again in a minute.
+login-refused = { $server } didn't accept the sign-in. Check the address and try again.
 login-unreachable = Can't reach { $server }. Check your connection and try again.
 login-address-empty = Enter your server's address, like chat.example.com.
 login-address-invalid = That does not look like a server address.

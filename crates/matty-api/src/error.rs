@@ -146,7 +146,11 @@ impl ApiError {
                     .ok()
                     .and_then(|status| status.canonical_reason())
                     .is_some_and(|name| name == message);
-                if message.is_empty() || bare {
+                // A plugin's own failure, a proxy's page: not for reading.
+                let raw = message.contains("://")
+                    || message.contains('<')
+                    || message.chars().count() > 200;
+                if message.is_empty() || bare || raw {
                     "The server refused it.".into()
                 } else if message.ends_with(['.', '!', '?']) {
                     message.to_owned()
@@ -163,7 +167,9 @@ impl ApiError {
             ApiError::MfaRequired => "Enter the code from your authenticator app.".into(),
             ApiError::Tls(text) => text.clone(),
             ApiError::InvalidUrl(_) => "That does not look like a server address.".into(),
-            ApiError::Io(_) => "Check there is room in your Downloads folder.".into(),
+            ApiError::Io(_) => {
+                "Check that the folder has room and that Matty may write to it.".into()
+            }
         }
     }
 
@@ -233,10 +239,12 @@ fn describe_tls(error: &rustls::Error) -> String {
         Error::InvalidCertificate(
             CertificateError::NotValidForName | CertificateError::NotValidForNameContext { .. },
         ) => "The server's certificate is for a different address. Check the server URL.".into(),
-        Error::InvalidCertificate(other) => {
-            format!("The server's certificate could not be verified ({other:?}).")
+        Error::InvalidCertificate(_) => {
+            "Matty couldn't verify this server's certificate. Ask its administrator to check it.".into()
         }
-        other => format!("A secure connection to the server could not be set up ({other})."),
+        _ => {
+            "Couldn't make a secure connection to this server. Ask its administrator to check its HTTPS settings.".into()
+        }
     }
 }
 
@@ -325,6 +333,10 @@ mod tests {
             ),
             (server(400, "", "Bad Request"), "The server refused it."),
             (server(400, "a.b", " "), "The server refused it."),
+            (
+                server(400, "a.b", "Post \"http://localhost:8065/x\": dial tcp"),
+                "The server refused it.",
+            ),
             // What stops a send has words of its own.
             (
                 server(
@@ -344,7 +356,7 @@ mod tests {
             ),
             (
                 ApiError::Io("No space left on device (os error 28)".into()),
-                "Check there is room in your Downloads folder.",
+                "Check that the folder has room and that Matty may write to it.",
             ),
         ] {
             assert_eq!(error.user_reason(), reason, "{error:?}");

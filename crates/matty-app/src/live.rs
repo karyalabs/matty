@@ -529,6 +529,8 @@ pub struct Update {
     pub group_members: Option<(String, Vec<UserProfile>, i64)>,
     /// Something the server or an App refused, for a toast (#226).
     pub refused: Option<SharedString>,
+    /// The text of an edit the server refused, to copy from that toast.
+    pub unsaved_edit: Option<SharedString>,
     /// A file's public link arrived, by the file's id, for the window
     /// that asked to copy it.
     pub public_link: Option<(String, String)>,
@@ -1735,9 +1737,10 @@ impl Live {
     /// server refused it. The store never had the change, so comparing with
     /// what was sent before finds nothing to do.
     fn show_again(&mut self, post_id: &str, gone: bool, update: &mut Update) {
-        if !self.views.speaks() {
+        let Some(text) = self.views.take_changed(post_id) else {
             return;
-        }
+        };
+        update.unsaved_edit = text.map(Into::into);
         let Some(shown) = &mut self.shown else {
             return;
         };
@@ -4348,6 +4351,7 @@ impl Live {
     }
 
     pub fn apply(&mut self, change: &ChangeSet) -> Update {
+        let speaks = self.views.speaks();
         let mut update = self.apply_change(change);
         // Every window hears a failure; the one the user acted in says it.
         // A message's own buttons know which view pressed them.
@@ -4361,10 +4365,11 @@ impl Live {
                     action: "run action"
                 }
             )
-            && !self.views.speaks()
+            && !speaks
         {
             update.refused = None;
             update.offline_refused = None;
+            update.unsaved_edit = None;
         }
         // While the socket was down, edits and deletes in kept channels and
         // threads went unseen: the next opening waits for sync's posts.
@@ -6817,6 +6822,15 @@ enum SignInWith {
     Browser,
 }
 
+/// Whether a 401's error id is about the name or password, not one such as
+/// guest accounts being off.
+fn wrong_credentials(id: &str) -> bool {
+    id.contains("invalid_credentials")
+        || id.contains("check_user_password")
+        || id.contains("invalid_password")
+        || id.contains("do_login")
+}
+
 /// Why signing in to `url` failed, and which field to fix, if any.
 fn sign_in_error(url: &str, with: SignInWith, error: &ApiError) -> SignInFailure {
     let message: String = match (error, error.id()) {
@@ -6834,7 +6848,10 @@ fn sign_in_error(url: &str, with: SignInWith, error: &ApiError) -> SignInFailure
         (_, Some("api.user.login.not_verified.app_error")) => {
             "Verify your email address first, with the link the server sent you.".into()
         }
-        (ApiError::Server { status: 401, .. }, _) => {
+        (ApiError::Server { status: 401, .. }, id)
+            if !matches!(with, SignInWith::Password | SignInWith::Ldap)
+                || id.is_none_or(wrong_credentials) =>
+        {
             return match with {
                 SignInWith::Password => {
                     SignInFailure::WrongPassword(crate::t!("login-wrong-password"))
@@ -6856,6 +6873,9 @@ fn sign_in_error(url: &str, with: SignInWith, error: &ApiError) -> SignInFailure
         }
         (ApiError::Network(_) | ApiError::Timeout, _) => {
             crate::t!("login-unreachable", server = url_host(url)).to_string()
+        }
+        (ApiError::Server { .. }, None) => {
+            crate::t!("login-refused", server = url_host(url)).to_string()
         }
         (error, _) => error.user_reason(),
     };
@@ -7442,6 +7462,15 @@ pub(crate) mod tests {
         ] {
             assert_eq!(sign_in_error(url, with, &wrong), failure);
         }
+        // A 401 about the account is not a wrong password.
+        assert_eq!(
+            sign_in_error(
+                url,
+                SignInWith::Password,
+                &refused(401, "api.user.login.guest_accounts.disabled.error")
+            ),
+            SignInFailure::Message("Server words.".into())
+        );
         // Whatever was sent, these are about neither.
         let says = |error: ApiError| {
             let failure = sign_in_error(url, SignInWith::Password, &error);
@@ -8343,26 +8372,48 @@ pub(crate) mod tests {
             channel_id: "c1".into(),
             posts: Arc::from(vec![post("p0", 0), post("p1", 1), post("p2", 2)]),
         });
-        let mut refused = |action| {
+        let edit = Command::EditPost {
+            post_id: "p1".into(),
+            message: "as I wrote it".into(),
+            file_ids: None,
+        };
+        let pin = Command::SetPinned {
+            post_id: "p1".into(),
+            pinned: true,
+        };
+        let delete = Command::DeletePost {
+            post_id: "p1".into(),
+        };
+        let mut refused = |action, command: Option<Command>| {
+            if let Some(command) = command {
+                live.send(command);
+                // What the app sends by itself doesn't move the notice.
+                live.fork().0.send(Command::WatchUsers { ids: Vec::new() });
+            }
             let update = live.apply(&ChangeSet::Failed(matty_sync::CommandError::Server {
                 action,
                 target: "p1".into(),
                 error: "You don't have permission to do that.".into(),
             }));
+            assert!(update.refused.is_some(), "{action}");
+            assert_eq!(
+                update.unsaved_edit.as_deref(),
+                (action == "edit").then_some("as I wrote it")
+            );
             update.channel
         };
-        for action in ["edit", "pin message"] {
-            let Some(ChannelUpdate::Patch { updated, .. }) = refused(action) else {
+        for (action, command) in [("edit", edit), ("pin message", pin)] {
+            let Some(ChannelUpdate::Patch { updated, .. }) = refused(action, Some(command)) else {
                 panic!("{action}: the row comes again");
             };
             assert_eq!(updated.len(), 1, "{action}");
             assert_eq!(updated[0].body, "as it was", "{action}");
         }
-        let Some(ChannelUpdate::Replace(model)) = refused("delete") else {
+        let Some(ChannelUpdate::Replace(model)) = refused("delete", Some(delete)) else {
             panic!("the deleted row comes back in its place");
         };
         assert_eq!(model.posts.len(), 3);
-        assert_eq!(refused("add members"), None);
+        assert_eq!(refused("add members", None), None);
     }
 
     #[test]

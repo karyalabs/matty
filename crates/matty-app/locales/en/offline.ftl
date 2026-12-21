@@ -7,6 +7,9 @@ offline-load-failed = Can't load your channels. Trying again…
 offline-notice = { $refused } Try again when you're back online.
 # The same when the server refused it: what did not happen, then why.
 refused-notice = { $refused } { $reason }
+# On the notice for an edit the server refused: copies what the user wrote.
+refused-copy-text = Copy my text
+refused-dismiss = Dismiss
 
 offline-add-reaction = Couldn't add the reaction.
 offline-remove-reaction = Couldn't remove the reaction.

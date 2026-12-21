@@ -6307,6 +6307,13 @@ impl Engine {
                     }
                     dirty.saved = true;
                 }
+                // So does following a thread.
+                if matches!(action, "follow thread" | "unfollow thread") {
+                    posts::set_following(self.store.conn(), &target, action == "unfollow thread")?;
+                    dirty
+                        .thread_lists
+                        .extend(self.open_thread_lists.iter().cloned());
+                }
                 // An edit or delete the view already showed goes back to
                 // what the cache holds.
                 if matches!(action, "edit" | "delete")

@@ -11,6 +11,7 @@
 use gpui_kit::{App, Entity, SharedString};
 
 use crate::t;
+use crate::ui::toast::Notice;
 
 /// The toast's first sentence for a refused action, named as sync names
 /// it (`CommandError::Offline::action`), or `None` for one the user did not
@@ -100,6 +101,21 @@ pub fn refused(action: &str, reason: &str) -> Option<SharedString> {
         refused = refused.to_string(),
         reason = reason
     ))
+}
+
+/// The toast for [`refused`]. What failed and why takes longer to read than
+/// a confirmation, and a refused edit offers what the user wrote.
+pub fn refused_toast(text: SharedString, unsaved: Option<SharedString>) -> Notice {
+    let notice = Notice::new(text).timeout(std::time::Duration::from_secs(8));
+    match unsaved {
+        Some(unsaved) => notice.timeout(std::time::Duration::from_secs(20)).action(
+            t!("refused-copy-text"),
+            move |_, cx| {
+                cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(unsaved.to_string()));
+            },
+        ),
+        None => notice.cancel(t!("refused-dismiss")),
+    }
 }
 
 /// Moving a thread and reporting a message say they are done before the

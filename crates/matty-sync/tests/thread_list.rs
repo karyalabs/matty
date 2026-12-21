@@ -89,6 +89,47 @@ async fn the_thread_list_loads_reads_and_unfollows() {
     tokio::time::sleep(std::time::Duration::from_millis(200)).await;
 }
 
+/// An unfollow the server refuses puts the thread back in the list.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_unfollow_is_undone() {
+    let server = server().await;
+    let root = json!({"id": "root1", "channel_id": "c1", "user_id": "ada", "root_id": "",
+                      "create_at": 100, "update_at": 100, "message": "Plan?"});
+    let thread = json!({"id": "root1", "reply_count": 2, "last_reply_at": 300,
+                        "last_viewed_at": 300, "participants": [], "post": root,
+                        "unread_replies": 0, "unread_mentions": 0});
+    Mock::given(method("GET"))
+        .and(path(format!("/api/v4/users/{ME}/teams/t1/threads")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "threads": [thread], "total": 1,
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("DELETE"))
+        .and(path(format!(
+            "/api/v4/users/{ME}/teams/t1/threads/root1/following"
+        )))
+        .respond_with(ResponseTemplate::new(403).set_body_json(json!({
+            "id": "api.context.permissions.app_error", "message": "No permission.",
+            "status_code": 403
+        })))
+        .mount(&server)
+        .await;
+    let (sync, changes) = connected(&server).await;
+    let listed = |change: &ChangeSet, count: usize| matches!(change, ChangeSet::ThreadList { threads, .. } if threads.len() == count);
+    sync.send(Command::OpenThreadList {
+        team_id: "t1".into(),
+    });
+    next(&changes, |c| listed(c, 1)).await;
+    sync.send(Command::FollowThread {
+        team_id: "t1".into(),
+        root_id: "root1".into(),
+        follow: false,
+    });
+    next(&changes, |c| listed(c, 0)).await;
+    next(&changes, |c| listed(c, 1)).await;
+}
+
 /// "Mark as unread" reads the thread up to just before its newest reply,
 /// as the web app does, and shows it unread at once (#1106).
 #[tokio::test(flavor = "multi_thread")]

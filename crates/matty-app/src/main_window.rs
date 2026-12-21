@@ -5104,7 +5104,10 @@ impl MainWindow {
             );
         }
         if let Some(text) = update.refused.take() {
-            self.push_error(text, cx);
+            let notice = crate::offline::refused_toast(text.clone(), update.unsaved_edit.take());
+            self.toasts.update(cx, |toasts, cx| {
+                toasts.push(format!("error.{text}"), notice, cx);
+            });
         }
         if let Some((file_id, link)) = update.public_link.take()
             && self.asked_public_link.as_deref() == Some(file_id.as_str())

@@ -35,6 +35,9 @@ pub(crate) struct OpenViews {
     /// The view the user last asked for something in; the first one, the
     /// main window's, until then.
     acted: Rc<Cell<u64>>,
+    /// The posts this view changed ahead of the server's answer, with an
+    /// edit's text.
+    changed: RefCell<HashMap<String, Option<String>>>,
 }
 
 impl OpenViews {
@@ -47,6 +50,7 @@ impl OpenViews {
             next: self.next.clone(),
             held: self.held.clone(),
             acted: self.acted.clone(),
+            changed: RefCell::default(),
         }
     }
 
@@ -54,6 +58,19 @@ impl OpenViews {
     /// that views send by themselves. One missing from this list only shows
     /// a refusal in another window.
     pub(super) fn acted(&self, command: &Command) {
+        let changed = match command {
+            Command::EditPost {
+                post_id, message, ..
+            } => Some((post_id, Some(message.clone()))),
+            Command::DeletePost { post_id }
+            | Command::HoldDelete { post_id, .. }
+            | Command::SetPinned { post_id, .. }
+            | Command::RemoveLinkPreview { post_id } => Some((post_id, None)),
+            _ => None,
+        };
+        if let Some((post_id, text)) = changed {
+            self.changed.borrow_mut().insert(post_id.clone(), text);
+        }
         if !matches!(
             command,
             Command::OpenChannel { .. }
@@ -62,7 +79,20 @@ impl OpenViews {
                 | Command::CloseThread { .. }
                 | Command::OpenThreadList { .. }
                 | Command::CloseThreadList { .. }
+                | Command::LoadOlder { .. }
+                | Command::LoadNewer { .. }
+                | Command::LoadLatest { .. }
+                | Command::LoadAround { .. }
+                | Command::LoadOlderReplies { .. }
+                | Command::LoadMoreThreads { .. }
                 | Command::ViewChannel { .. }
+                | Command::WatchUsers { .. }
+                | Command::Peek { .. }
+                | Command::Prefetch { .. }
+                | Command::KeepPost { .. }
+                | Command::CheckTerms { .. }
+                | Command::ChannelMembers { .. }
+                | Command::SuggestPeople { .. }
                 | Command::ReadThread { .. }
                 | Command::Typing { .. }
                 | Command::Activity { .. }
@@ -93,6 +123,12 @@ impl OpenViews {
     /// a failure, and exactly one says it: where the user acted.
     pub(super) fn speaks(&self) -> bool {
         self.acted.get() == self.me
+    }
+
+    /// Whether this view changed the post ahead of the server, with an
+    /// edit's text; asked once, when the server refuses it.
+    pub(super) fn take_changed(&self, post_id: &str) -> Option<Option<String>> {
+        self.changed.borrow_mut().remove(post_id)
     }
 
     /// The view closed: what it asked for is the main window's to say.

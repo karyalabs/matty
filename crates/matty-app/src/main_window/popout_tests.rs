@@ -547,21 +547,20 @@ fn a_refusal_is_said_once_where_the_user_acted(cx: &mut TestAppContext) {
                 }
             })
         });
-        let refused = SharedString::from("pop-out.refused");
         pane.update(cx, |pane, cx| {
             pane.toasts().clone().update(cx, |toasts, cx| {
-                if toasts.contains(&refused) {
+                if toasts.contains(&id) {
                     said.push("second pane");
-                    toasts.dismiss(&refused, cx);
+                    toasts.dismiss(&id, cx);
                 }
             })
         });
         popped
             .update(&mut cx.cx, |pop_out, _, cx| {
                 pop_out.toasts().clone().update(cx, |toasts, cx| {
-                    if toasts.contains(&refused) {
+                    if toasts.contains(&id) {
                         said.push("pop-out");
-                        toasts.dismiss(&refused, cx);
+                        toasts.dismiss(&id, cx);
                     }
                 })
             })
