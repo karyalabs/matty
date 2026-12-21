@@ -6084,10 +6084,11 @@ impl Engine {
                 pending_post_id,
                 post,
             } => {
+                // First, so a failed write cannot hold the channel's queue.
+                self.sent(&pending_post_id);
                 let tx = self.store.write()?;
                 outbox::confirm(&tx, &pending_post_id, &post, self.me.as_deref(), dirty)?;
                 tx.commit()?;
-                self.sent(&pending_post_id);
                 self.drain(&post.channel_id, dirty)?;
             }
             Loaded::FileUp {
@@ -7871,5 +7872,66 @@ mod tests {
         // A reconnect the server couldn't resume comes with a new id.
         engine.write_all(std::iter::once(connected("second")), &mut dirty);
         assert_eq!(named(&engine).as_deref(), Some("second"));
+    }
+
+    /// An engine whose socket is up, with sends "me:1" and "me:2" queued in
+    /// one channel and the first on its way.
+    fn sending() -> Engine {
+        let mut engine = Engine::new(Store::open_in_memory().unwrap());
+        let client = Client::new("http://localhost:8065").unwrap();
+        let connect = Message::Command(Command::Connect { client });
+        engine
+            .apply(std::iter::once(connect), &mut Dirty::default())
+            .unwrap();
+        for (at, id) in [(1, "me:1"), (2, "me:2")] {
+            let send = Outgoing {
+                channel_id: "town".into(),
+                pending_post_id: id.into(),
+                created_at: at,
+                ..Outgoing::default()
+            };
+            queue::push(engine.store.conn(), &send).unwrap();
+        }
+        let connected = ConnectionState::Connected {
+            connection_id: "session".into(),
+        };
+        let connected = Loaded::Ws(WsSignal::State(connected));
+        engine
+            .write_loaded(connected, &mut Dirty::default())
+            .unwrap();
+        assert_eq!(engine.sending["town"], "me:1");
+        engine
+    }
+
+    /// The pause after a failed try is over.
+    fn try_again(engine: &mut Engine) {
+        let drain = Loaded::Drain {
+            channel_id: "town".into(),
+        };
+        engine.write_loaded(drain, &mut Dirty::default()).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_confirmation_that_cannot_be_stored_frees_the_queue() {
+        let mut engine = sending();
+        let db = engine.store.conn();
+        db.pragma_update(None, "query_only", true).unwrap();
+        let sent = || Loaded::Sent {
+            pending_post_id: "me:1".into(),
+            post: Box::new(matty_api::models::Post {
+                id: "p1".into(),
+                channel_id: "town".into(),
+                pending_post_id: "me:1".into(),
+                ..Default::default()
+            }),
+        };
+        let mut dirty = Dirty::default();
+        assert!(engine.write_loaded(sent(), &mut dirty).is_err());
+        assert!(engine.sending.is_empty());
+        // The store works again: the channel goes on.
+        let db = engine.store.conn();
+        db.pragma_update(None, "query_only", false).unwrap();
+        try_again(&mut engine);
+        assert_eq!(engine.sending["town"], "me:1");
     }
 }
