@@ -144,8 +144,10 @@ mod tests {
 
     #[test]
     fn importing_settings_never_turns_the_count_back_on() {
-        let mut here = Settings::default();
-        here.usage_count = false;
+        let mut here = Settings {
+            usage_count: false,
+            ..Settings::default()
+        };
         let elsewhere = Settings::default();
         assert!(!here.with_imported(elsewhere.clone()).usage_count);
         here.usage_count = true;
