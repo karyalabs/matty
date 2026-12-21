@@ -9,13 +9,13 @@ use std::rc::Rc;
 
 use gpui_icons::{LucideIcon, lucide};
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, RenderOnce, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Window, div,
+    App, AppContext as _, Context, Entity, InteractiveElement, IntoElement, ParentElement as _,
+    RenderOnce, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
 };
 
 use super::composer_box::Tool;
-use super::unwrap_selection;
+use super::{ChannelCommand, unwrap_selection};
+use crate::menu_commands;
 use crate::settings::SettingsStore;
 use crate::style::{self, metrics, scaled};
 use crate::t;
@@ -1176,6 +1176,16 @@ pub(crate) fn change_case(text: &str, case: Case) -> String {
 /// setting the lines under `composer`'s selection, then the case changes,
 /// which do nothing without a selection (the menu is built once).
 pub(crate) fn heading_menu(composer: &Entity<ComposerState>, cx: &mut App) -> Entity<MenuState> {
+    let items = heading_items(composer);
+    cx.new(|cx| {
+        MenuState::new(items, cx)
+            .compact()
+            .consume_dismissing_press()
+    })
+}
+
+fn heading_items(composer: &Entity<ComposerState>) -> Vec<MenuItem> {
+    let menu = t!("format-text-style");
     let items = (0..=6usize).map(|level| {
         let composer = composer.clone();
         let label = if level == 0 {
@@ -1183,11 +1193,8 @@ pub(crate) fn heading_menu(composer: &Entity<ComposerState>, cx: &mut App) -> En
         } else {
             t!("format-heading-level", level = level)
         };
-        MenuItem::new(
-            gpui_kit::ElementId::Name(format!("composer.format.style.{level}").into()),
-            label,
-        )
-        .on_click(move |_, window, cx| {
+        let id = format!("composer.format.style.{level}");
+        menu_commands::act_in(&menu, id, label, move |_, window, cx| {
             composer.update(cx, |composer, cx| {
                 let value = composer.value(cx);
                 let (range, text, selection) = heading_lines(&value, composer.selection(cx), level);
@@ -1221,28 +1228,116 @@ pub(crate) fn heading_menu(composer: &Entity<ComposerState>, cx: &mut App) -> En
         ),
     ] {
         let composer = composer.clone();
-        items.push(MenuItem::new(id, label).on_click(move |_, window, cx| {
-            composer.update(cx, |composer, cx| {
-                let value = composer.value(cx);
-                let range = composer.selection(cx);
-                if let Some(selected) = value.get(range.clone()).filter(|text| !text.is_empty()) {
-                    let text = change_case(selected, case);
-                    let end = range.start + text.len();
-                    composer.input().update(cx, |input, cx| {
-                        input.set_selected_range(range.clone(), cx);
-                        input.replace(text, window, cx);
-                        input.set_selected_range(range.start..end, cx);
-                    });
-                }
-                composer.focus(window, cx);
-            })
-        }));
+        items.push(menu_commands::act_in(
+            &menu,
+            id,
+            label,
+            move |_, window, cx| {
+                composer.update(cx, |composer, cx| {
+                    let value = composer.value(cx);
+                    let range = composer.selection(cx);
+                    if let Some(selected) = value.get(range.clone()).filter(|text| !text.is_empty())
+                    {
+                        let text = change_case(selected, case);
+                        let end = range.start + text.len();
+                        composer.input().update(cx, |input, cx| {
+                            input.set_selected_range(range.clone(), cx);
+                            input.replace(text, window, cx);
+                            input.set_selected_range(range.start..end, cx);
+                        });
+                    }
+                    composer.focus(window, cx);
+                })
+            },
+        ));
     }
-    cx.new(|cx| {
-        MenuState::new(items, cx)
-            .compact()
-            .consume_dismissing_press()
-    })
+    items
+}
+
+/// What the formatting bar adds to `composer`, for the command palette:
+/// a table, a checklist and the text styles. The rest of the bar has keymap
+/// rows ([`on_format_actions`]).
+pub(crate) fn commands(composer: &Entity<ComposerState>, cx: &App) -> Vec<ChannelCommand> {
+    let state = composer.read(cx);
+    let (value, selection) = (state.value(cx), state.selection(cx));
+    let table = if tidy_table(&value, selection.end).is_some() {
+        t!("format-tidy-table")
+    } else {
+        t!("format-table")
+    };
+    let tasks = |composer: &mut ComposerState, window: &mut Window, cx: &mut Context<_>| {
+        toggle_lines(composer, LineFormat::Tasks, window, cx)
+    };
+    let edits: [(&str, SharedString, Edit); 2] = [
+        ("composer.format.table", table, Rc::new(insert_table)),
+        ("composer.format.tasks", t!("format-tasks"), Rc::new(tasks)),
+    ];
+    let mut commands: Vec<ChannelCommand> = edits
+        .into_iter()
+        .map(|(id, label, edit)| {
+            let composer = composer.clone();
+            ChannelCommand {
+                id: id.into(),
+                label,
+                run: Rc::new(move |window, cx| {
+                    composer.update(cx, |composer, cx| {
+                        edit(composer, window, cx);
+                        composer.focus(window, cx);
+                    })
+                }),
+            }
+        })
+        .collect();
+    commands.extend(menu_commands::record(|| heading_items(composer)));
+    // Changing case needs words selected.
+    if selection.is_empty() {
+        commands.retain(|command| !command.id.starts_with("composer.format.case."));
+    }
+    commands
+}
+
+/// The keymap's format rows on `element`, which holds `composer`, so the
+/// palette can run them; the same toggles as the keys and the bar. The
+/// composer still reads Mattermost's and Slack's other keys for them itself
+/// ([`super::apply_format`]).
+pub(crate) fn on_format_actions<E: InteractiveElement>(
+    element: E,
+    composer: &Entity<ComposerState>,
+) -> E {
+    fn inline<A>(
+        composer: &Entity<ComposerState>,
+        before: &'static str,
+        after: &'static str,
+    ) -> impl Fn(&A, &mut Window, &mut App) + 'static + use<A> {
+        let composer = composer.clone();
+        move |_, window, cx| {
+            composer.update(cx, |composer, cx| {
+                toggle_format(composer, before, after, window, cx)
+            })
+        }
+    }
+    fn lines<A>(
+        composer: &Entity<ComposerState>,
+        format: LineFormat,
+    ) -> impl Fn(&A, &mut Window, &mut App) + 'static + use<A> {
+        let composer = composer.clone();
+        move |_, window, cx| {
+            composer.update(cx, |composer, cx| {
+                toggle_lines(composer, format, window, cx)
+            })
+        }
+    }
+    use crate::actions::*;
+    element
+        .on_action(inline::<FormatBold>(composer, "**", "**"))
+        .on_action(inline::<FormatItalic>(composer, "_", "_"))
+        .on_action(inline::<FormatStrike>(composer, "~~", "~~"))
+        .on_action(inline::<FormatCode>(composer, "`", "`"))
+        .on_action(inline::<FormatCodeBlock>(composer, FENCE_OPEN, FENCE_CLOSE))
+        .on_action(inline::<InsertLink>(composer, "[", "](url)"))
+        .on_action(lines::<FormatQuote>(composer, LineFormat::Quote))
+        .on_action(lines::<FormatBullets>(composer, LineFormat::Bullets))
+        .on_action(lines::<FormatNumbers>(composer, LineFormat::Numbers))
 }
 
 /// Marks or unmarks the lines the composer's selection touches.

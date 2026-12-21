@@ -5,7 +5,7 @@
 pub(crate) mod composer_box;
 mod find;
 pub(crate) mod format_bar;
-mod jump_date;
+pub(crate) mod jump_date;
 pub(crate) mod links_dialog;
 pub(crate) mod outgoing;
 mod tick_tasks;
@@ -37,6 +37,7 @@ use crate::channel_settings::{
     ChannelEditEvent, ChannelEditView, ChannelField, NotificationsEvent, NotificationsView,
 };
 use crate::directory::{AddMembersEvent, AddMembersView};
+use crate::menu_commands;
 use crate::post_row::{self, PostHost, RowParts, extra_action, post_message};
 use crate::profile::{ProfileActions, UserProfile, profile_card};
 use crate::settings::{ClockFormat, MessageDisplay, SendKey, SettingsChanged, SettingsStore};
@@ -546,6 +547,31 @@ pub(crate) fn menu_key(name: &str) -> Option<&'static str> {
     })
 }
 
+/// A selected message's `commands` with the ones used most in front, about
+/// as its menu has them; they were kept as the menu was put together, its
+/// submenus first.
+pub(crate) fn in_menu_order(mut commands: Vec<ChannelCommand>) -> Vec<ChannelCommand> {
+    const FIRST: [&str; 9] = [
+        "reply",
+        "react",
+        "edit",
+        "forward",
+        "unread",
+        "save",
+        "pin",
+        "copy",
+        "copy-link",
+    ];
+    commands.sort_by_key(|command| {
+        let name = command.id.rsplit('.').next().unwrap_or_default();
+        FIRST
+            .iter()
+            .position(|first| *first == name)
+            .unwrap_or(FIRST.len())
+    });
+    commands
+}
+
 /// The icon beside a message menu item, as the web app's menu shows one
 /// beside each action; the same as the hover bar's where it has the
 /// action. Items whose icon follows a state (save, pin, follow) set theirs.
@@ -603,7 +629,7 @@ pub(crate) fn menu_icon(name: &str) -> Option<LucideIcon> {
 }
 
 /// The icon beside a channel menu item, after Mattermost's channel menu.
-fn header_menu_icon(id: &str) -> Option<LucideIcon> {
+pub(crate) fn header_menu_icon(id: &str) -> Option<LucideIcon> {
     Some(match id.strip_prefix("channel.menu.")? {
         "info" => LucideIcon::Info,
         "favorite" => LucideIcon::Star,
@@ -1006,18 +1032,18 @@ pub(crate) fn waiting_items(
     }
     vec![
         MenuItem::separator(),
-        MenuItem::new(
-            gpui_kit::ElementId::Name(format!("{prefix}.edit").into()),
+        menu_commands::act(
+            format!("{prefix}.edit"),
             t!("chan-edit"),
+            move |_, window, cx| edit(window, cx),
         )
-        .icon(LucideIcon::Pencil)
-        .on_click(move |_, window, cx| edit(window, cx)),
-        MenuItem::new(
-            gpui_kit::ElementId::Name(format!("{prefix}.discard").into()),
+        .icon(LucideIcon::Pencil),
+        menu_commands::act(
+            format!("{prefix}.discard"),
             t!("chan-discard-menu"),
+            move |_, window, cx| discard(window, cx),
         )
-        .icon(LucideIcon::Trash2)
-        .on_click(move |_, window, cx| discard(window, cx)),
+        .icon(LucideIcon::Trash2),
     ]
 }
 
@@ -2433,11 +2459,10 @@ fn zoned_time_item(post: &Post, cx: &App) -> Option<MenuItem> {
     };
     let label = t!("chan-zoned-time", written = written, mine = mine.clone());
     Some(
-        MenuItem::new("post.menu.zoned-time", label)
-            .icon(LucideIcon::Clock)
-            .on_click(move |_, _, cx| {
-                cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(mine.clone()))
-            }),
+        menu_commands::act("post.menu.zoned-time", label, move |_, _, cx| {
+            cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(mine.clone()))
+        })
+        .icon(LucideIcon::Clock),
     )
 }
 
@@ -7990,6 +8015,16 @@ impl ChannelView {
 
     /// Ctrl+Up or Ctrl+Down: the composer shows an older or newer sent
     /// message, unless it holds text the user typed.
+    /// The Previous and Next sent message rows: in a draft of the user's
+    /// own the key stays the editor's.
+    fn sent_message_key(&mut self, older: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.sent.claims(self.draft_len == 0) {
+            self.browse_history(older, window, cx);
+        } else {
+            cx.propagate();
+        }
+    }
+
     fn browse_history(&mut self, older: bool, window: &mut Window, cx: &mut Context<Self>) {
         let draft = self.composer.read(cx).value(cx);
         if let Some(text) = self.sent.step(&draft, older, cx) {
@@ -9127,14 +9162,36 @@ impl ChannelView {
         };
         self.menu_selection = crate::channel::selected_text(window, cx);
         self.context_post = matches!(menu, PostMenu::Context).then(|| post.id.clone());
-        let delete_others = self.post_rights_for(&post);
         let mut items = match menu {
-            PostMenu::More => Self::more_items_for(&post, self.away, delete_others, cx),
-            PostMenu::Context => Self::context_items_for(&post, self.away, delete_others, cx),
+            PostMenu::More => {
+                Self::more_items_for(&post, self.away, self.post_rights_for(&post), cx)
+            }
+            PostMenu::Context => self.post_items(&post, cx),
         };
+        if let Some((query, shown)) = selection_search(&self.menu_selection) {
+            items.insert(
+                0,
+                MenuItem::new(
+                    "post.menu.search-selection",
+                    t!("chan-search-selection", text = shown),
+                )
+                .icon(LucideIcon::Search)
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    cx.emit(ChannelEvent::Slash(crate::slash::Request::Search(
+                        query.clone(),
+                    )))
+                })),
+            );
+        }
+        self.open_menu(post.id.clone(), items, at, window, cx);
+    }
+
+    /// The right-click menu of `post`: what can be done with the message
+    /// itself, which the palette lists while it is selected.
+    fn post_items(&self, post: &Post, cx: &mut Context<Self>) -> Vec<MenuItem> {
+        let mut items = Self::context_items_for(post, self.away, self.post_rights_for(post), cx);
         // Right after "Reply in thread" (#1727).
-        if matches!(menu, PostMenu::Context)
-            && post.status == PostStatus::Sent
+        if post.status == PostStatus::Sent
             && let Some(model) = self.model.as_ref()
         {
             let place = crate::saved_replies::Place {
@@ -9157,27 +9214,10 @@ impl ChannelView {
             }
         }
         // A time written with its zone, in the user's (#2037).
-        if matches!(menu, PostMenu::Context)
-            && let Some(item) = zoned_time_item(&post, cx)
-        {
+        if let Some(item) = zoned_time_item(post, cx) {
             items.insert(0, item);
         }
-        if let Some((query, shown)) = selection_search(&self.menu_selection) {
-            items.insert(
-                0,
-                MenuItem::new(
-                    "post.menu.search-selection",
-                    t!("chan-search-selection", text = shown),
-                )
-                .icon(LucideIcon::Search)
-                .on_click(cx.listener(move |_, _, _, cx| {
-                    cx.emit(ChannelEvent::Slash(crate::slash::Request::Search(
-                        query.clone(),
-                    )))
-                })),
-            );
-        }
-        self.open_menu(post.id.clone(), items, at, window, cx);
+        items
     }
 
     /// The "More" menu. A post the server does not have yet only offers
@@ -9188,35 +9228,14 @@ impl ChannelView {
         rights: PostRights,
         cx: &Context<Self>,
     ) -> Vec<MenuItem> {
-        Self::more_items_recording(post, away, rights, None, cx)
-    }
-
-    /// The "More" menu's items, each also kept in `record` (when given)
-    /// for the command palette to run.
-    fn more_items_recording(
-        post: &Post,
-        away: bool,
-        rights: PostRights,
-        record: Option<&std::cell::RefCell<Vec<ChannelCommand>>>,
-        cx: &Context<Self>,
-    ) -> Vec<MenuItem> {
         let view = cx.entity().downgrade();
         let id = post.id.clone();
         let act = |name: &'static str, label: SharedString, run: MenuAction| {
-            let run: Rc<MenuAction> = Rc::new(run);
-            let item_id: SharedString = format!("post.menu.{name}").into();
-            if let Some(record) = record {
-                let (view, run) = (view.clone(), run.clone());
-                record.borrow_mut().push(ChannelCommand {
-                    id: item_id.clone(),
-                    label: label.clone(),
-                    run: Rc::new(move |window: &mut Window, cx: &mut App| {
-                        view.update(cx, |this, cx| run(this, window, cx)).ok();
-                    }),
-                });
-            }
             let view = view.clone();
-            let item = MenuItem::new(gpui_kit::ElementId::Name(item_id), label);
+            let item =
+                menu_commands::act(format!("post.menu.{name}"), label, move |_, window, cx| {
+                    view.update(cx, |this, cx| run(this, window, cx)).ok();
+                });
             let item = match menu_icon(name) {
                 Some(icon) => item.icon(icon),
                 None => item,
@@ -9225,9 +9244,6 @@ impl ChannelView {
                 Some(key) => item.shortcut(key),
                 None => item,
             }
-            .on_click(move |_, window, cx| {
-                view.update(cx, |this, cx| run(this, window, cx)).ok();
-            })
         };
         let body = post.body.clone();
         let plain_body = post.body.clone();
@@ -9341,14 +9357,17 @@ impl ChannelView {
             items.extend(copy_items);
             items.push(MenuItem::separator());
             items.push(
-                MenuItem::new("post.menu.dismiss", t!("chan-dismiss"))
-                    .icon(LucideIcon::X)
-                    .on_click(move |_, window, cx| {
+                menu_commands::act(
+                    "post.menu.dismiss",
+                    t!("chan-dismiss"),
+                    move |_, window, cx| {
                         let id = dismiss_id.clone();
                         dismiss_view
                             .update(cx, |this, cx| this.delete_post(id, window, cx))
                             .ok();
-                    }),
+                    },
+                )
+                .icon(LucideIcon::X),
             );
             return items;
         }
@@ -9377,8 +9396,7 @@ impl ChannelView {
             return items;
         }
         // As Mattermost's menu: the common actions, then copying, then
-        // editing and deleting; everything else waits under More. The
-        // palette records each command through act whatever its group.
+        // editing and deleting; everything else waits under More.
         let mut items = Vec::new();
         let reply_root = post.thread_root();
         let reply = act(
@@ -9550,30 +9568,35 @@ impl ChannelView {
                 }),
             ));
         }
+        let remind_label = t!("chan-remind");
         let remind = MenuItem::submenu(
             gpui_kit::ElementId::Name("post.menu.remind".into()),
-            t!("chan-remind"),
+            remind_label.clone(),
             RemindAt::ALL
                 .map(|at| {
                     let id = id.clone();
                     let view = view.clone();
-                    MenuItem::new(
-                        gpui_kit::ElementId::Name(format!("post.menu.remind.{at:?}").into()),
+                    menu_commands::act_in(
+                        &remind_label,
+                        format!("post.menu.remind.{at:?}"),
                         at.label(),
+                        move |_, _, cx| {
+                            let event = ChannelEvent::Remind {
+                                post: id.clone(),
+                                at,
+                            };
+                            view.update(cx, |_, cx| cx.emit(event)).ok();
+                        },
                     )
-                    .on_click(move |_, _, cx| {
-                        let event = ChannelEvent::Remind {
-                            post: id.clone(),
-                            at,
-                        };
-                        view.update(cx, |_, cx| cx.emit(event)).ok();
-                    })
                 })
                 .into_iter()
                 .chain([{
                     let id = id.clone();
                     let view = view.clone();
-                    MenuItem::new("post.menu.remind.custom", t!("chan-remind-custom")).on_click(
+                    menu_commands::act_in(
+                        &remind_label,
+                        "post.menu.remind.custom",
+                        t!("chan-remind-custom"),
                         move |_, window, cx| {
                             view.update(cx, |this, cx| this.pick_reminder(id.clone(), window, cx))
                                 .ok();
@@ -9791,13 +9814,16 @@ impl ChannelView {
             let react_id = post.id.clone();
             items.insert(
                 1.min(items.len()),
-                MenuItem::new("post.context.react", t!("chan-add-reaction-menu"))
-                    .icon(LucideIcon::FaceSlightlySmilingPlus)
-                    .on_click(move |event, _, cx| {
+                menu_commands::act(
+                    "post.menu.react",
+                    t!("chan-add-reaction-menu"),
+                    move |event, _, cx| {
                         let at = crate::post_row::pointer(event);
                         view.update(cx, |this, cx| this.pick_reaction(react_id.clone(), at, cx))
                             .ok();
-                    }),
+                    },
+                )
+                .icon(LucideIcon::FaceSlightlySmilingPlus),
             );
         }
         items
@@ -9918,12 +9944,11 @@ impl ChannelView {
         }
     }
 
-    /// What the channel name menu offers now, for the command palette.
-    /// The keyboard-selected message's "More" menu, for the command
-    /// palette, under its own heading.
+    /// The keyboard-selected message's menu, for the command palette,
+    /// under its own heading.
     pub fn selected_commands(
         &mut self,
-        cx: &Context<Self>,
+        cx: &mut Context<Self>,
     ) -> Option<(SharedString, Vec<ChannelCommand>)> {
         // Words picked for an earlier menu are not this message's quote.
         self.menu_selection.clear();
@@ -9931,19 +9956,13 @@ impl ChannelView {
         else {
             return None;
         };
-        let post = self.model.as_ref()?.posts.get(index)?;
-        let record = std::cell::RefCell::new(Vec::new());
-        Self::more_items_recording(
-            post,
-            self.away,
-            self.post_rights_for(post),
-            Some(&record),
-            cx,
-        );
-        Some((t!("palette-group-message"), record.into_inner()))
+        let post = self.model.as_ref()?.posts.get(index)?.clone();
+        let commands = menu_commands::record(|| self.post_items(&post, cx));
+        Some((t!("palette-group-message"), in_menu_order(commands)))
     }
 
-    /// Under a heading naming what kind of place this is.
+    /// What the channel name menu offers now, for the command palette,
+    /// under a heading naming what kind of place this is.
     pub fn commands(&mut self, cx: &mut Context<Self>) -> (SharedString, Vec<ChannelCommand>) {
         let channel = self
             .model
@@ -9979,6 +9998,10 @@ impl ChannelView {
                 },
             );
         }
+        // The header's Apps menu, which is not the name's.
+        commands.extend(menu_commands::record(|| {
+            crate::apps::header_items(&self.apps, &cx.weak_entity())
+        }));
         // Each saved reply, found by typing its name (#2033).
         if let Some(model) = self.model.as_ref() {
             let place = crate::saved_replies::Place {
@@ -10033,9 +10056,10 @@ impl ChannelView {
     /// the sidebar row's menu offers them.
     fn move_to_menu(&self, model: &ChannelModel, cx: &mut Context<Self>) -> Option<MenuItem> {
         let view = cx.weak_entity();
+        let menu = t!("sidebar-move-to");
         let emit = |id: String, label: SharedString, event: ChannelEvent| {
             let view = view.clone();
-            MenuItem::new(SharedString::from(id), label).on_click(move |_, _, cx| {
+            menu_commands::act_in(&menu, id, label, move |_, _, cx| {
                 view.update(cx, |_, cx| cx.emit(event.clone())).ok();
             })
         };
@@ -10062,10 +10086,7 @@ impl ChannelView {
             t!("sidebar-new-category"),
             ChannelEvent::NewCategory,
         ));
-        Some(
-            MenuItem::submenu("channel.menu.move", t!("sidebar-move-to"), items)
-                .icon(LucideIcon::FolderInput),
-        )
+        Some(MenuItem::submenu("channel.menu.move", menu, items).icon(LucideIcon::FolderInput))
     }
 
     /// "Add to my links here" on a web link's menu (#1685), named for
@@ -10099,77 +10120,62 @@ impl ChannelView {
         if links.is_empty() {
             return None;
         }
+        let (menu, remove) = (t!("chan-my-links"), t!("chan-my-links-remove"));
         let mut items: Vec<MenuItem> = links
             .iter()
             .enumerate()
             .map(|(at, (label, url))| {
                 let url = SharedString::from(url.clone());
                 let weak = view.clone();
-                MenuItem::new(
-                    gpui_kit::ElementId::Name(format!("channel.menu.my-links.{at}").into()),
+                let host = SharedString::from(link_host(&url));
+                menu_commands::act_in(
+                    &menu,
+                    format!("channel.menu.my-links.{at}"),
                     SharedString::from(label.clone()),
+                    move |_, _, cx| {
+                        let url = url.clone();
+                        weak.update(cx, |_, cx| cx.emit(ChannelEvent::OpenLink(url)))
+                            .ok();
+                    },
                 )
                 .icon(LucideIcon::Link)
-                .description(SharedString::from(link_host(&url)))
-                .on_click(move |_, _, cx| {
-                    let url = url.clone();
-                    weak.update(cx, |_, cx| cx.emit(ChannelEvent::OpenLink(url)))
-                        .ok();
-                })
+                .description(host)
             })
             .collect();
         items.push(MenuItem::separator());
         items.push(
             MenuItem::submenu(
                 "channel.menu.my-links.remove",
-                t!("chan-my-links-remove"),
+                remove.clone(),
                 links
                     .iter()
                     .enumerate()
                     .map(|(at, (label, url))| {
                         let (channel, url) = (channel.clone(), url.clone());
-                        MenuItem::new(
-                            gpui_kit::ElementId::Name(
-                                format!("channel.menu.my-links.remove.{at}").into(),
-                            ),
+                        menu_commands::act_in(
+                            &remove,
+                            format!("channel.menu.my-links.remove.{at}"),
                             SharedString::from(label.clone()),
+                            move |_, _, cx| crate::user_notes::remove_link(&channel, &url, cx),
                         )
                         .destructive()
-                        .on_click(move |_, _, cx| {
-                            crate::user_notes::remove_link(&channel, &url, cx)
-                        })
                     })
                     .collect::<Vec<_>>(),
             )
             .icon(LucideIcon::Trash2),
         );
-        Some(MenuItem::submenu(
-            "channel.menu.my-links",
-            t!("chan-my-links"),
-            items,
-        ))
+        Some(MenuItem::submenu("channel.menu.my-links", menu, items))
     }
 
     fn refresh_header_menu(&mut self, model: Option<&ChannelModel>, cx: &mut Context<Self>) {
         let view = cx.weak_entity();
-        // Each item the palette can also run is kept with its handler;
-        // the menu takes no handler back out.
-        let commands = std::cell::RefCell::new(Vec::<ChannelCommand>::new());
-        let act = |id: SharedString,
-                   label: SharedString,
-                   palette: Option<SharedString>,
-                   run: CommandRun| {
-            if let Some(palette) = palette {
-                commands.borrow_mut().push(ChannelCommand {
-                    id: id.clone(),
-                    label: palette,
-                    run: run.clone(),
-                });
-            }
-            MenuItem::new(id, label).on_click(move |_, window, cx| run(window, cx))
+        // The palette runs what the menu offers.
+        let recording = menu_commands::Recording::start();
+        let act = |menu: &str, id: SharedString, label: SharedString, run: CommandRun| {
+            menu_commands::act_in(menu, id, label, move |_, window, cx| run(window, cx))
         };
         let listed = |id: &'static str, label: SharedString, run: CommandRun| {
-            let item = act(id.into(), label.clone(), Some(label), run);
+            let item = menu_commands::act(id, label, move |_, window, cx| run(window, cx));
             match header_menu_icon(id) {
                 Some(icon) => item.icon(icon),
                 None => item,
@@ -10251,13 +10257,9 @@ impl ChannelView {
                     mute.clone(),
                     crate::timed_mute::MuteFor::ALL.map(|choice| {
                         act(
+                            &mute,
                             choice.id("channel.menu.mute"),
                             choice.label(),
-                            Some(t!(
-                                "palette-submenu",
-                                menu = mute.to_string(),
-                                item = choice.label().to_string()
-                            )),
                             emitting(ChannelEvent::MuteFor(choice)),
                         )
                     }),
@@ -10427,13 +10429,9 @@ impl ChannelView {
                     .map(|(name, choice, item)| {
                         let view = view.clone();
                         act(
+                            &label,
                             format!("channel.menu.opens-at.{name}").into(),
-                            item.clone(),
-                            Some(t!(
-                                "palette-submenu",
-                                menu = label.to_string(),
-                                item = item.to_string()
-                            )),
+                            item,
                             Rc::new(move |_: &mut Window, cx: &mut App| {
                                 view.update(cx, |this, cx| this.set_opens_at(choice, cx))
                                     .ok();
@@ -10469,13 +10467,9 @@ impl ChannelView {
                     .map(|(name, choice, item)| {
                         let view = view.clone();
                         act(
+                            &label,
                             format!("channel.menu.display.{name}").into(),
-                            item.clone(),
-                            Some(t!(
-                                "palette-submenu",
-                                menu = label.to_string(),
-                                item = item.to_string()
-                            )),
+                            item,
                             Rc::new(move |_: &mut Window, cx: &mut App| {
                                 view.update(cx, |this, cx| this.set_display_here(choice, cx))
                                     .ok();
@@ -10655,7 +10649,7 @@ impl ChannelView {
                 );
             }
         }
-        self.commands = commands.into_inner();
+        self.commands = recording.finish();
         self.header_menu
             .update(cx, |menu, cx| menu.set_items(items, cx));
     }
@@ -13367,6 +13361,16 @@ impl ChannelView {
                     } else {
                         this.open_picker(None, cx);
                     }
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &actions::PreviousSentMessage, window, cx| {
+                    this.sent_message_key(true, window, cx)
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &actions::NextSentMessage, window, cx| {
+                    this.sent_message_key(false, window, cx)
                 }),
             )
             .on_action(|_: &actions::ToggleFormatting, _, cx| composer_box::toggle_format_bar(cx))

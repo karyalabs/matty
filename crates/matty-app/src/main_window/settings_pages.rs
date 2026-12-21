@@ -118,7 +118,7 @@ impl Section {
         Self::ALL.iter().position(|s| *s == self).unwrap_or(0)
     }
 
-    fn id(self) -> &'static str {
+    pub(crate) fn id(self) -> &'static str {
         match self {
             Self::General => "preferences.section.general",
             Self::Appearance => "preferences.section.appearance",

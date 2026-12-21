@@ -13,6 +13,7 @@ use gpui_kit::{App, Global, SharedString};
 use serde::{Deserialize, Serialize};
 
 use crate::channel::{Post, PostStatus};
+use crate::menu_commands;
 use crate::settings::SettingsStore;
 use crate::t;
 use crate::ui::menu::MenuItem;
@@ -341,16 +342,17 @@ pub fn menu_item(prefix: &str, post: &Post, channel: &SharedString, cx: &App) ->
     if armed(&post.id, cx) {
         let id = post.id.clone();
         return Some(
-            MenuItem::new(
-                gpui_kit::ElementId::Name(format!("{prefix}.nudge.cancel").into()),
+            menu_commands::act(
+                format!("{prefix}.nudge.cancel"),
                 t!("nudge-cancel"),
+                move |_, _, cx| cancel(&id, cx),
             )
-            .icon(gpui_icons::LucideIcon::BellOff)
-            .on_click(move |_, _, cx| cancel(&id, cx)),
+            .icon(gpui_icons::LucideIcon::BellOff),
         );
     }
     let arm = cx.try_global::<Nudges>()?.arm.clone()?;
     let now = crate::clock::now();
+    let menu = t!("nudge-menu");
     let items = After::offered(&now).into_iter().map(|after| {
         let (arm, id, root, body, channel) = (
             arm.clone(),
@@ -359,25 +361,26 @@ pub fn menu_item(prefix: &str, post: &Post, channel: &SharedString, cx: &App) ->
             post.body.clone(),
             channel.clone(),
         );
-        MenuItem::new(
-            gpui_kit::ElementId::Name(format!("{prefix}.nudge.{after:?}").into()),
+        menu_commands::act_in(
+            &menu,
+            format!("{prefix}.nudge.{after:?}"),
             after.label(&now),
+            move |_, _, cx| {
+                let request = Request {
+                    post: id.clone(),
+                    root: root.clone(),
+                    channel: channel.clone(),
+                    body: body.clone(),
+                    due_ms: after.due_ms(&crate::clock::now()),
+                };
+                arm(request, cx)
+            },
         )
-        .on_click(move |_, _, cx| {
-            let request = Request {
-                post: id.clone(),
-                root: root.clone(),
-                channel: channel.clone(),
-                body: body.clone(),
-                due_ms: after.due_ms(&crate::clock::now()),
-            };
-            arm(request, cx)
-        })
     });
     Some(
         MenuItem::submenu(
             gpui_kit::ElementId::Name(format!("{prefix}.nudge").into()),
-            t!("nudge-menu"),
+            menu.clone(),
             items,
         )
         .icon(gpui_icons::LucideIcon::BellRing),

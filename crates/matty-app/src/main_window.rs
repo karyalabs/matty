@@ -3804,6 +3804,7 @@ impl MainWindow {
         let (group, mut commands) = self
             .account_commands(cx)
             .unwrap_or_else(|| (crate::t!("palette-group-matty"), Vec::new()));
+        commands.extend(self.menu_commands(cx));
         let run: crate::channel::CommandRun = std::rc::Rc::new(|window, cx| {
             window.dispatch_action(Box::new(crate::about::ShowAbout), cx)
         });
@@ -3813,6 +3814,93 @@ impl MainWindow {
             run,
         });
         Some((group, commands))
+    }
+
+    /// The palette's rows for where focus is: the selected message's, then
+    /// its channel's and composer's, which lead the list with a message
+    /// selected and follow the keymap without.
+    fn palette_groups(
+        &mut self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> (
+        Vec<crate::palette::CommandGroup>,
+        Vec<crate::palette::CommandGroup>,
+    ) {
+        // In the thread pane, its selected message's commands (#1589).
+        let pane = self.right_pane.clone();
+        let in_pane = self.right_pane_open
+            && gpui_kit::Focusable::focus_handle(pane.read(cx), cx).contains_focused(window, cx);
+        // The split's pane has a channel of its own, which the rows would
+        // not act on.
+        let view = (self.selected_channel.is_some()
+            && !self.threads_open
+            && !self.drafts_open
+            && !self.second_focused())
+        .then(|| self.channel.clone());
+        let selected = if in_pane {
+            pane.update(cx, |pane, cx| pane.selected_commands(cx))
+        } else {
+            view.as_ref()
+                .and_then(|view| view.update(cx, |view, cx| view.selected_commands(cx)))
+        };
+        let mut composer = None;
+        if in_pane {
+            composer = pane.update(cx, |pane, cx| pane.composer_commands(window, cx));
+        }
+        let mut groups = Vec::new();
+        if let Some(view) = view {
+            let (group, mut commands) = view.update(cx, |view, cx| view.commands(cx));
+            if let Some(id) = view.read(cx).model().map(|model| model.id.clone()) {
+                let main = cx.weak_entity();
+                commands.push(crate::channel::ChannelCommand {
+                    id: "channel.mark-read".into(),
+                    label: crate::t!("palette-mark-read"),
+                    run: std::rc::Rc::new(move |_, cx| {
+                        main.update(cx, |this, cx| this.mark_open_channel_read(cx))
+                            .ok();
+                    }),
+                });
+                commands.extend(
+                    self.sidebar
+                        .update(cx, |sidebar, cx| sidebar.row_commands(&id, cx)),
+                );
+            }
+            groups.push((group, commands));
+            if composer.is_none() {
+                composer = view.update(cx, |view, cx| view.composer_commands(window, cx));
+            }
+        }
+        groups.extend(composer);
+        match selected {
+            Some(selected) => {
+                groups.insert(0, selected);
+                (groups, Vec::new())
+            }
+            None => (Vec::new(), groups),
+        }
+    }
+
+    /// What the account menu and the server menu offer, and each page of
+    /// Settings.
+    fn menu_commands(&self, cx: &mut Context<Self>) -> Vec<crate::channel::ChannelCommand> {
+        if self.login.is_some() {
+            return Vec::new();
+        }
+        let mut commands = self.account.read(cx).commands().to_vec();
+        commands.extend_from_slice(self.teams_model.read(cx).commands());
+        commands.extend(settings_pages::Section::ALL.map(|section| {
+            let main = cx.weak_entity();
+            crate::channel::ChannelCommand {
+                id: section.id().into(),
+                label: crate::t!("palette-settings-page", page = section.label().to_string()),
+                run: std::rc::Rc::new(move |window, cx| {
+                    main.update(cx, |this, cx| this.open_settings(section, window, cx))
+                        .ok();
+                }),
+            }
+        }));
+        commands
     }
 
     fn account_commands(
@@ -12759,34 +12847,10 @@ impl Render for MainWindow {
                 cx.listener(|this, _: &QuickSwitcher, window, cx| this.open_switcher(window, cx)),
             )
             .on_action(cx.listener(|this, _: &CommandPalette, window, cx| {
-                let mut groups = Vec::new();
-                // In the thread pane, its selected message's commands
-                // (#1589).
-                let pane = this.right_pane.clone();
-                let in_pane = this.right_pane_open
-                    && gpui_kit::Focusable::focus_handle(pane.read(cx), cx)
-                        .contains_focused(window, cx);
-                if in_pane {
-                    groups.extend(pane.update(cx, |pane, cx| pane.selected_commands(cx)));
-                }
-                // The split's pane has a channel of its own, which the rows
-                // would not act on.
-                if this.selected_channel.is_some()
-                    && !this.threads_open
-                    && !this.drafts_open
-                    && !this.second_focused()
-                {
-                    if !in_pane {
-                        groups.extend(
-                            this.channel
-                                .update(cx, |channel, cx| channel.selected_commands(cx)),
-                        );
-                    }
-                    groups.push(this.channel.update(cx, |channel, cx| channel.commands(cx)));
-                }
+                let (first, mut groups) = this.palette_groups(window, cx);
                 groups.extend(this.app_commands(cx));
                 this.palette
-                    .update(cx, |palette, cx| palette.open(groups, window, cx))
+                    .update(cx, |palette, cx| palette.open(first, groups, window, cx))
             }))
             .on_action(cx.listener(|this, _: &ToggleRightPane, _, cx| {
                 this.focus_saved = None;

@@ -45,6 +45,12 @@ palette-focus-search-detail = Back to the open search
 palette-find-detail = Find text in this channel
 # A submenu's command in the palette, such as "Mute channel: For 1 hour".
 palette-submenu = { $menu }: { $item }
+# The menu's name before each presence, such as "Status: Away".
+palette-status = Status
+palette-row-up = Move up in the sidebar
+palette-row-down = Move down in the sidebar
+palette-settings-page = Settings: { $page }
+palette-mark-read = Mark channel read
 # The heading over the open channel's commands.
 palette-group-channel = This channel
 palette-group-matty = Matty
@@ -89,6 +95,10 @@ palette-plate-snoozed = { $count ->
     [one] 1 snoozed thread
    *[other] { $count } snoozed threads
 }
+# The heading over the open composer's commands: a table, a priority.
+palette-group-composer = Your message
+palette-burn-on = Turn on burn-on-read
+palette-burn-off = Turn off burn-on-read
 palette-group-conversation = This conversation
 palette-group-message = Selected message
 # "ada: running late" in the switcher sends it there without going there.

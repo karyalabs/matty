@@ -2,18 +2,21 @@
 //! at the first message of a day, as Slack's and Teams' do. The server's
 //! date search finds it (`in:<channel> on:<day>`), trying the next days
 //! when the day picked has none, so a quiet weekend lands on Monday.
+//!
+//! The command palette's Insert a date asks for its day here too.
 
 use gpui_kit::{
     AppContext as _, Context, Entity, EventEmitter, IntoElement, ParentElement as _, Render,
     SharedString, Styled as _, Window, div, prelude::FluentBuilder as _,
 };
 
-use super::{ChannelEvent, ChannelView};
+use super::{ChannelCommand, ChannelEvent, ChannelView};
 use crate::style::{self, TypeStyleExt as _};
 use crate::t;
 use crate::ui::{
     button::{Button, ButtonVariant},
     calendar::{Calendar, CalendarDate, CalendarState},
+    composer::ComposerState,
     dialog::{DialogHandle, dialog, dialog_description, dialog_popup, dialog_title},
     theme::UiTheme,
 };
@@ -38,6 +41,8 @@ pub struct JumpDateDialog {
     handle: DialogHandle,
     calendar: Entity<CalendarState>,
     status: Status,
+    /// Where the day goes when it is picked to be written, not jumped to.
+    into: Option<Entity<ComposerState>>,
 }
 
 impl EventEmitter<JumpDateEvent> for JumpDateDialog {}
@@ -48,12 +53,26 @@ impl JumpDateDialog {
             handle: DialogHandle::new(false),
             calendar: cx.new(CalendarState::new),
             status: Status::Picking,
+            into: None,
         }
     }
 
     /// Opens on the current month, with days after today off.
     pub fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.show(None, window, cx);
+    }
+
+    /// Opens on the current month for a day to write into `into`, if any,
+    /// or to jump to.
+    fn show(
+        &mut self,
+        into: Option<Entity<ComposerState>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let today = today();
+        let latest = into.is_none().then_some(today);
+        self.into = into;
         self.calendar.update(cx, |calendar, cx| {
             calendar.set_today(today, cx);
             calendar.set_first_weekday(
@@ -62,13 +81,18 @@ impl JumpDateDialog {
             );
             calendar.set_selected(None, cx);
             calendar.set_cursor(today, cx);
-            calendar.set_limits(None, Some(today), cx);
+            calendar.set_limits(None, latest, cx);
         });
         self.status = Status::Picking;
         self.handle.open(window, cx);
-        self.calendar
-            .update(cx, |calendar, cx| calendar.focus(window, cx));
+        // Once the dialog is up, which takes the focus as it opens.
+        let calendar = self.calendar.clone();
+        window.on_next_frame(move |window, cx| calendar.read(cx).focus.clone().focus(window, cx));
         cx.notify();
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.handle.is_open()
     }
 
     /// Whether a pick is waiting for the server's answer.
@@ -91,8 +115,22 @@ impl JumpDateDialog {
         cx.notify();
     }
 
-    fn pick(&mut self, day: Option<CalendarDate>, cx: &mut Context<Self>) {
+    fn pick(&mut self, day: Option<CalendarDate>, window: &mut Window, cx: &mut Context<Self>) {
         if self.looking() {
+            return;
+        }
+        if let (Some(composer), Some(day)) = (self.into.take(), day) {
+            let text = crate::ui::theme::locale::text(cx, day.long_text());
+            self.handle.close(window, cx);
+            // After the dialog hands focus back.
+            window.defer(cx, move |window, cx| {
+                composer.update(cx, |composer, cx| {
+                    composer
+                        .input()
+                        .update(cx, |input, cx| input.replace(text.to_string(), window, cx));
+                    composer.focus(window, cx);
+                });
+            });
             return;
         }
         self.status = Status::Looking(day);
@@ -139,16 +177,25 @@ impl Render for JumpDateDialog {
             Status::Nothing(None) => Some((t!("chan-jump-date-empty"), true)),
         };
         let view = cx.weak_entity();
-        let popup = dialog_popup("jump-date.popup", t!("chan-jump-date-title"), cx)
-            .child(dialog_title("jump-date.title", cx).child(t!("chan-jump-date-title")))
-            .child(
-                dialog_description("jump-date.description", cx)
-                    .child(t!("chan-jump-date-description")),
-            )
+        let jumping = self.into.is_none();
+        let title = if jumping {
+            t!("chan-jump-date-title")
+        } else {
+            t!("format-date")
+        };
+        let popup = dialog_popup("jump-date.popup", title.clone(), cx)
+            .child(dialog_title("jump-date.title", cx).child(title))
+            .when(jumping, |popup| {
+                popup.child(
+                    dialog_description("jump-date.description", cx)
+                        .child(t!("chan-jump-date-description")),
+                )
+            })
             .child(div().pt(theme.space(2.)).flex().justify_center().child(
-                Calendar::new(&self.calendar).on_select(move |day, _, cx| {
+                Calendar::new(&self.calendar).on_select(move |day, window, cx| {
                     let day = *day;
-                    view.update(cx, |this, cx| this.pick(Some(day), cx)).ok();
+                    view.update(cx, |this, cx| this.pick(Some(day), window, cx))
+                        .ok();
                 }),
             ))
             .when_some(status, |popup, (text, nothing)| {
@@ -166,15 +213,19 @@ impl Render for JumpDateDialog {
             .child(
                 div()
                     .flex()
-                    .justify_between()
+                    .justify_end()
                     .gap(theme.space(2.))
                     .pt(theme.space(2.))
-                    .child(
-                        Button::new("jump-date.first")
-                            .variant(ButtonVariant::Ghost)
-                            .label(t!("chan-jump-date-first"))
-                            .on_click(cx.listener(|this, _, _, cx| this.pick(None, cx))),
-                    )
+                    .when(jumping, |buttons| {
+                        buttons.justify_between().child(
+                            Button::new("jump-date.first")
+                                .variant(ButtonVariant::Ghost)
+                                .label(t!("chan-jump-date-first"))
+                                .on_click(
+                                    cx.listener(|this, _, window, cx| this.pick(None, window, cx)),
+                                ),
+                        )
+                    })
                     .child(
                         Button::new("jump-date.cancel")
                             .variant(ButtonVariant::Outline)
@@ -186,6 +237,22 @@ impl Render for JumpDateDialog {
                     ),
             );
         dialog("jump-date", &self.handle, popup, window, cx)
+    }
+}
+
+/// "Insert a date" on `composer`, for the command palette.
+pub(crate) fn insert_command(
+    dialog: &Entity<JumpDateDialog>,
+    composer: &Entity<ComposerState>,
+) -> ChannelCommand {
+    let (dialog, composer) = (dialog.clone(), composer.clone());
+    ChannelCommand {
+        id: "composer.format.date".into(),
+        label: t!("format-date"),
+        run: std::rc::Rc::new(move |window, cx| {
+            let composer = composer.clone();
+            dialog.update(cx, |dialog, cx| dialog.show(Some(composer), window, cx));
+        }),
     }
 }
 

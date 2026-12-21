@@ -433,7 +433,8 @@ impl RenderOnce for ComposerBox {
             .children(attach)
             .children(self.trailing);
 
-        let frame = div()
+        let frame = div();
+        let frame = super::format_bar::on_format_actions(frame, &self.composer)
             .id(SharedString::from(format!("{}.box", self.id)))
             .track_focus(&focus)
             .w_full()

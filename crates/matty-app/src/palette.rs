@@ -61,6 +61,9 @@ pub enum PaletteEvent {
     Run(&'static str),
 }
 
+/// Menu commands under one heading.
+pub type CommandGroup = (SharedString, Vec<ChannelCommand>);
+
 pub struct Palette {
     handle: DialogHandle,
     command: Entity<CommandState>,
@@ -120,21 +123,88 @@ fn channel_items(group: &SharedString, commands: &[ChannelCommand]) -> Vec<Comma
     commands
         .iter()
         .map(|command| {
-            CommandItem::new(command.id.clone(), command.label.clone())
+            let item = CommandItem::new(command.id.clone(), command.label.clone())
                 .group(group.clone())
-                .icon(if command.id.starts_with("post.") {
-                    LucideIcon::MessageSquare
-                } else if command.id == "app.recent-notifications" {
-                    LucideIcon::Bell
-                } else if command.id == "app.about" {
-                    LucideIcon::Info
-                } else if command.id.starts_with("app.") {
-                    LucideIcon::AlarmClock
-                } else {
-                    LucideIcon::Hash
-                })
+                .icon(command_icon(&command.id));
+            // The key a selected message answers to, as its menu shows.
+            let key = message_item(&command.id).and_then(|item| match item {
+                // Its menu cannot show "+" as a key of its own.
+                "react" => (!gpui_kit::is_mobile()).then_some("+"),
+                item => crate::channel::menu_key(item),
+            });
+            match key {
+                Some(key) => item.shortcut(key),
+                None => item,
+            }
         })
         .collect()
+}
+
+/// The part of a message menu's id that names its action.
+fn message_item(id: &str) -> Option<&str> {
+    id.strip_prefix("post.menu.")
+        .or_else(|| id.strip_prefix("thread.context."))
+}
+
+/// The icon the command has in its menu; a submenu's choice has the
+/// submenu's.
+fn command_icon(id: &str) -> LucideIcon {
+    let mut item = id;
+    loop {
+        let icon = message_item(item)
+            .and_then(crate::channel::menu_icon)
+            .or_else(|| crate::channel::header_menu_icon(item))
+            .or_else(|| crate::sidebar::SidebarView::menu_icon(item));
+        if let Some(icon) = icon {
+            return icon;
+        }
+        let Some((menu, _)) = item.rsplit_once('.') else {
+            break;
+        };
+        item = menu;
+    }
+    // Their menu items' icons follow what they would do.
+    match message_item(id) {
+        Some("save") => return crate::channel::save_icon(false),
+        Some("pin") => return crate::channel::pin_icon(false),
+        Some("follow") => return LucideIcon::Bell,
+        _ => {}
+    }
+    match id {
+        "app.recent-notifications" => LucideIcon::Bell,
+        "app.about" => LucideIcon::Info,
+        "channel.mark-read" => LucideIcon::Check,
+        "composer.format.table" => LucideIcon::Table,
+        "composer.format.tasks" => LucideIcon::ListChecks,
+        "composer.format.date" => LucideIcon::CalendarDays,
+        "composer.burn" => LucideIcon::Flame,
+        _ => match id.split('.').next().unwrap_or_default() {
+            "post" | "thread" => LucideIcon::MessageSquare,
+            "composer" => LucideIcon::Type,
+            "priority" => LucideIcon::CircleExclamationPoint,
+            "account" => LucideIcon::User,
+            "teams" => LucideIcon::Server,
+            "preferences" => LucideIcon::Settings,
+            "app" => LucideIcon::AlarmClock,
+            _ => LucideIcon::Hash,
+        },
+    }
+}
+
+/// Drops the rows another row already covers
+/// ([`crate::menu_commands::same_as`]).
+fn drop_repeats(lead: &mut Vec<CommandItem>, rows: &mut Vec<CommandItem>) {
+    let listed: std::collections::HashSet<SharedString> = lead
+        .iter()
+        .chain(rows.iter())
+        .map(|row| row.value.clone())
+        .collect();
+    for rows in [lead, rows] {
+        rows.retain(|row| {
+            crate::menu_commands::same_as(&row.value)
+                .is_none_or(|same| !listed.contains(same.as_str()))
+        });
+    }
 }
 
 fn group_name(group: KeyGroup) -> SharedString {
@@ -224,12 +294,13 @@ impl Palette {
         }
     }
 
-    /// Opens on what the focused view can run now, then each group of
-    /// menu commands (the selected message's, the channel's) under its
-    /// heading.
+    /// Opens on what the focused view can run now, then each of `groups`,
+    /// menu commands under their heading. `first`, a selected message's and
+    /// its channel's, come before all of it.
     pub fn open(
         &mut self,
-        groups: Vec<(SharedString, Vec<ChannelCommand>)>,
+        first: Vec<CommandGroup>,
+        groups: Vec<CommandGroup>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -243,17 +314,27 @@ impl Palette {
         let mut rows = items(&bindings, Platform::current(), |action| {
             window.is_action_available(action, cx)
         });
-        self.channel.clear();
-        for (group, commands) in groups {
-            rows.extend(channel_items(&group, &commands));
-            self.channel.extend(commands);
-        }
+        let mut lead: Vec<CommandItem> = first
+            .iter()
+            .flat_map(|(group, commands)| channel_items(group, commands))
+            .collect();
+        rows.extend(
+            groups
+                .iter()
+                .flat_map(|(group, commands)| channel_items(group, commands)),
+        );
+        drop_repeats(&mut lead, &mut rows);
+        self.channel = first
+            .into_iter()
+            .chain(groups)
+            .flat_map(|(_, commands)| commands)
+            .collect();
         let recent = crate::settings::SettingsStore::try_global(cx)
             .map(|store| store.read(cx).get().recent_commands.clone())
             .unwrap_or_default();
-        let rows = recent_first(rows, &recent, &t!("palette-recent"));
+        lead.extend(recent_first(rows, &recent, &t!("palette-recent")));
         self.command
-            .update(cx, |state, cx| state.set_items(rows, cx));
+            .update(cx, |state, cx| state.set_items(lead, cx));
         self.handle.open(window, cx);
         self.focus_field = true;
         cx.notify();
@@ -312,6 +393,36 @@ mod tests {
             .find(|row| row.value.as_ref() == "Quick switcher")
             .expect("the switcher row");
         assert_eq!(switcher.shortcut.as_deref(), Some("ctrl-k"));
+    }
+
+    /// A message's rows show the key they answer to and the icon they have
+    /// in its menu, a submenu's choice its menu's.
+    #[test]
+    fn message_commands_show_their_keys_and_icons() {
+        let run: crate::channel::CommandRun = std::rc::Rc::new(|_, _| {});
+        let commands = ["post.menu.copy", "post.menu.remind.custom"].map(|id| ChannelCommand {
+            id: id.into(),
+            label: id.into(),
+            run: run.clone(),
+        });
+        let rows = channel_items(&"Selected message".into(), &commands);
+        assert_eq!(rows[0].shortcut.as_deref(), Some("c"));
+        assert_eq!(rows[0].icon, Some(LucideIcon::Copy));
+        assert!(rows[1].shortcut.is_none());
+        assert_eq!(rows[1].icon, Some(LucideIcon::Clock));
+    }
+
+    /// A row goes only while the one that does the same is listed.
+    #[test]
+    fn a_repeat_goes_only_with_its_row_there() {
+        let rows = |ids: &[&'static str]| -> Vec<CommandItem> {
+            ids.iter().map(|id| CommandItem::new(*id, *id)).collect()
+        };
+        let mut lead = rows(&["channel.menu.leave"]);
+        let mut rest = rows(&["sidebar.row.leave", "sidebar.row.close", "Settings"]);
+        drop_repeats(&mut lead, &mut rest);
+        let left: Vec<_> = rest.iter().map(|row| row.value.as_ref()).collect();
+        assert_eq!(left, ["sidebar.row.close", "Settings"]);
     }
 
     /// #2170: commands show their own icons, and the three find rows say

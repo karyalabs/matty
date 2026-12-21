@@ -16,6 +16,7 @@ use gpui_kit::{App, EntityId, Global, SharedString, WeakEntity};
 use matty_api::models::{AppBinding, location};
 
 use crate::channel::{ChannelEvent, ChannelView};
+use crate::menu_commands;
 use crate::ui::menu::MenuItem;
 
 /// One binding as a menu item or button: its label, where it is (the full
@@ -155,16 +156,17 @@ fn menu_items(
     view: &WeakEntity<ChannelView>,
     ask: &AppAsk,
     prefix: &str,
+    menu: Option<&SharedString>,
 ) -> Vec<MenuItem> {
     items
         .iter()
         .map(|item| {
-            let id = gpui_kit::ElementId::Name(format!("{prefix}{}", item.location).into());
+            let id = SharedString::from(format!("{prefix}{}", item.location));
             if !item.children.is_empty() {
                 return MenuItem::submenu(
                     id,
                     item.label.clone(),
-                    menu_items(&item.children, view, ask, prefix),
+                    menu_items(&item.children, view, ask, prefix, Some(&item.label)),
                 );
             }
             let view = view.clone();
@@ -172,10 +174,14 @@ fn menu_items(
                 location: item.location.clone(),
                 ..ask.clone()
             };
-            MenuItem::new(id, item.label.clone()).on_click(move |_, _, cx| {
+            let run = move |_: &gpui_kit::ClickEvent, _: &mut gpui_kit::Window, cx: &mut App| {
                 let event = ChannelEvent::App(ask.clone());
                 view.update(cx, |_, cx| cx.emit(event)).ok();
-            })
+            };
+            match menu {
+                Some(menu) => menu_commands::act_in(menu, id, item.label.clone(), run),
+                None => menu_commands::act(id, item.label.clone(), run),
+            }
         })
         .collect()
 }
@@ -207,6 +213,7 @@ pub fn post_menu_items(
         view,
         &ask,
         &format!("post.menu.app.{post_id}"),
+        None,
     ));
     out
 }
@@ -219,7 +226,7 @@ pub fn header_items(apps: &ChannelApps, view: &WeakEntity<ChannelView>) -> Vec<M
         post_id: None,
         root_id: None,
     };
-    menu_items(&apps.channel_header, view, &ask, "channel.apps.")
+    menu_items(&apps.channel_header, view, &ask, "channel.apps.", None)
 }
 
 #[cfg(test)]

@@ -15,6 +15,7 @@ use gpui_kit::{
     prelude::FluentBuilder as _, px,
 };
 
+use crate::menu_commands::{self, Recording};
 use crate::style::{self, TypeStyleExt as _, metrics, scaled};
 use crate::t;
 use crate::ui::{
@@ -324,6 +325,8 @@ pub struct TeamsModel {
     servers: Vec<Server>,
     current_server: Option<usize>,
     menu: Entity<MenuState>,
+    /// What the server menu offers, for the command palette.
+    commands: Vec<crate::channel::ChannelCommand>,
     /// A team tab's right-click menu (spec §7).
     team_menu: Entity<MenuState>,
     /// The teams whose tabs did not fit, and their menu.
@@ -371,6 +374,7 @@ impl TeamsModel {
             servers: Vec::new(),
             current_server: None,
             menu,
+            commands: Vec::new(),
             team_menu,
             more,
             hidden: Vec::new(),
@@ -388,6 +392,11 @@ impl TeamsModel {
             self.updates_itself = updates_itself;
             self.refresh_menu(cx);
         }
+    }
+
+    /// The server menu's items, for the command palette.
+    pub fn commands(&self) -> &[crate::channel::ChannelCommand] {
+        &self.commands
     }
 
     pub fn servers(&self) -> &[Server] {
@@ -637,6 +646,7 @@ impl TeamsModel {
     /// own items ([`app_items`]); the More menu lists the teams whose tabs
     /// do not fit (spec §7).
     pub fn refresh_menu(&mut self, cx: &mut Context<Self>) {
+        let recording = Recording::start();
         let view = cx.entity().downgrade();
         let emit = move |event: TeamsEvent| {
             let view = view.clone();
@@ -648,13 +658,14 @@ impl TeamsModel {
         for (index, server) in self.servers.iter().enumerate() {
             let current = self.current_server == Some(index);
             let name = server.name.clone();
-            let mut item = MenuItem::new(
-                gpui_kit::ElementId::Name(format!("teams.server.{}", server.key).into()),
+            let mut item = menu_commands::act_in(
+                &t!("teams-switch"),
+                format!("teams.server.{}", server.key),
                 server.name.clone(),
+                emit(TeamsEvent::SelectServer(index)),
             )
             .leading(move |_, cx| server_tile(&name, MENU_TILE, current, cx))
-            .radio(current)
-            .on_click(emit(TeamsEvent::SelectServer(index)));
+            .radio(current);
             if server.host != server.name {
                 item = item.description(server.host.clone());
             }
@@ -673,62 +684,78 @@ impl TeamsModel {
         {
             if team.rights.invite {
                 items.push(
-                    MenuItem::new(
+                    menu_commands::act(
                         "teams.invite",
                         t!("teams-invite-to", team = team.name.to_string()),
+                        emit(TeamsEvent::Invite {
+                            id: team.id.clone(),
+                            name: team.name.clone(),
+                        }),
                     )
-                    .icon(LucideIcon::UserPlus)
-                    .on_click(emit(TeamsEvent::Invite {
-                        id: team.id.clone(),
-                        name: team.name.clone(),
-                    })),
+                    .icon(LucideIcon::UserPlus),
                 );
             }
             // The team's own pages under one item, as the server menu
             // gathers more below.
             let mut pages = Vec::new();
             pages.push(
-                MenuItem::new("teams.members", members_label(team.manage))
-                    .icon(LucideIcon::Users)
-                    .on_click(emit(TeamsEvent::Members {
+                menu_commands::act_in(
+                    &team.name,
+                    "teams.members",
+                    members_label(team.manage),
+                    emit(TeamsEvent::Members {
                         id: team.id.clone(),
                         name: team.name.clone(),
                         manage: team.manage,
-                    })),
+                    }),
+                )
+                .icon(LucideIcon::Users),
             );
             if team.manage {
                 pages.push(
-                    MenuItem::new("teams.settings", t!("teams-settings"))
-                        .icon(LucideIcon::Settings)
-                        .on_click(emit(TeamsEvent::Settings {
+                    menu_commands::act_in(
+                        &team.name,
+                        "teams.settings",
+                        t!("teams-settings"),
+                        emit(TeamsEvent::Settings {
                             id: team.id.clone(),
-                        })),
+                        }),
+                    )
+                    .icon(LucideIcon::Settings),
                 );
             }
             if team.integrations && crate::priority::Features::read(cx).integrations {
                 pages.push(
-                    MenuItem::new("teams.integrations", t!("teams-integrations"))
-                        .icon(LucideIcon::Webhook)
-                        .on_click(emit(TeamsEvent::Integrations {
+                    menu_commands::act_in(
+                        &team.name,
+                        "teams.integrations",
+                        t!("teams-integrations"),
+                        emit(TeamsEvent::Integrations {
                             id: team.id.clone(),
-                        })),
+                        }),
+                    )
+                    .icon(LucideIcon::Webhook),
                 );
             }
             if let Some(console) = team.console.clone() {
                 pages.push(
-                    MenuItem::new("teams.console", t!("teams-console"))
-                        .icon(LucideIcon::ShieldCheck)
-                        .trailing(|_, cx| {
-                            let theme = UiTheme::read(cx);
-                            gpui_icons::lucide(LucideIcon::ExternalLink)
-                                .size(crate::style::scaled(
-                                    theme,
-                                    crate::style::metrics::ICON_SMALL,
-                                ))
-                                .text_color(theme.colors.muted_foreground)
-                                .into_any_element()
-                        })
-                        .on_click(move |_, _, cx| cx.open_url(&console)),
+                    menu_commands::act_in(
+                        &team.name,
+                        "teams.console",
+                        t!("teams-console"),
+                        move |_, _, cx| cx.open_url(&console),
+                    )
+                    .icon(LucideIcon::ShieldCheck)
+                    .trailing(|_, cx| {
+                        let theme = UiTheme::read(cx);
+                        gpui_icons::lucide(LucideIcon::ExternalLink)
+                            .size(crate::style::scaled(
+                                theme,
+                                crate::style::metrics::ICON_SMALL,
+                            ))
+                            .text_color(theme.colors.muted_foreground)
+                            .into_any_element()
+                    }),
                 );
             }
             if pages.len() > 1 {
@@ -741,9 +768,12 @@ impl TeamsModel {
             }
         }
         items.push(
-            MenuItem::new("teams.add-server", t!("teams-add-server"))
-                .icon(LucideIcon::Plus)
-                .on_click(emit(TeamsEvent::AddServer)),
+            menu_commands::act(
+                "teams.add-server",
+                t!("teams-add-server"),
+                emit(TeamsEvent::AddServer),
+            )
+            .icon(LucideIcon::Plus),
         );
         if self.teams.len() < 2 && may_join(&self.teams) {
             let label = match self.server_name() {
@@ -751,19 +781,22 @@ impl TeamsModel {
                 None => t!("teams-join"),
             };
             items.push(
-                MenuItem::new("teams.join", label)
-                    .icon(LucideIcon::Users)
-                    .on_click(emit(TeamsEvent::Join)),
+                menu_commands::act("teams.join", label, emit(TeamsEvent::Join))
+                    .icon(LucideIcon::Users),
             );
         }
         items.push(
-            MenuItem::new("teams.manage", t!("teams-manage"))
-                .icon(LucideIcon::Server)
-                .on_click(emit(TeamsEvent::ManageServers)),
+            menu_commands::act(
+                "teams.manage",
+                t!("teams-manage"),
+                emit(TeamsEvent::ManageServers),
+            )
+            .icon(LucideIcon::Server),
         );
         if !cfg!(target_os = "macos") {
             items.extend(app_items(self.updates_itself));
         }
+        self.commands = recording.finish();
         self.menu.update(cx, |menu, cx| menu.set_items(items, cx));
         self.refresh_more(cx);
     }
@@ -1076,42 +1109,57 @@ fn app_items(updates_itself: bool) -> Vec<MenuItem> {
     // About and Settings stay in sight; help and troubleshooting go under
     // Help, as in the account menu, to keep the server menu short.
     let mut help = vec![keys(
-        MenuItem::new("teams.app.shortcuts", t!("keymap-keyboard-shortcuts"))
-            .icon(LucideIcon::Keyboard)
-            .on_click(run(|| Box::new(actions::ShowShortcuts))),
+        menu_commands::act(
+            "teams.app.shortcuts",
+            t!("keymap-keyboard-shortcuts"),
+            run(|| Box::new(actions::ShowShortcuts)),
+        )
+        .icon(LucideIcon::Keyboard),
         "Keyboard shortcuts", // i18n-ignore: a keymap row's label
     )];
     if desktop {
         help.push(
-            MenuItem::new("teams.app.logs", t!("menu-open-logs"))
-                .icon(LucideIcon::FolderOpen)
-                .on_click(run(|| Box::new(crate::menu::OpenLogs))),
+            menu_commands::act(
+                "teams.app.logs",
+                t!("menu-open-logs"),
+                run(|| Box::new(crate::menu::OpenLogs)),
+            )
+            .icon(LucideIcon::FolderOpen),
         );
     }
     help.push(
-        MenuItem::new("teams.app.report", t!("menu-report-problem"))
-            .icon(LucideIcon::Bug)
-            .on_click(run(|| Box::new(crate::menu::ReportProblem))),
+        menu_commands::act(
+            "teams.app.report",
+            t!("menu-report-problem"),
+            run(|| Box::new(crate::menu::ReportProblem)),
+        )
+        .icon(LucideIcon::Bug),
     );
     if updates_itself && desktop {
         help.push(
-            MenuItem::new("teams.app.check-updates", t!("menu-check-updates"))
-                .icon(LucideIcon::RefreshCw)
-                .on_click(run(|| Box::new(crate::menu::CheckForUpdates))),
+            menu_commands::act(
+                "teams.app.check-updates",
+                t!("menu-check-updates"),
+                run(|| Box::new(crate::menu::CheckForUpdates)),
+            )
+            .icon(LucideIcon::RefreshCw),
         );
     }
     let mut items = vec![
         MenuItem::separator(),
-        MenuItem::new("teams.app.about", t!("about-menu"))
-            .icon(LucideIcon::Info)
-            .on_click(run(|| Box::new(crate::about::ShowAbout))),
+        menu_commands::act(
+            "teams.app.about",
+            t!("about-menu"),
+            run(|| Box::new(crate::about::ShowAbout)),
+        )
+        .icon(LucideIcon::Info),
         keys(
-            MenuItem::new(
+            menu_commands::act(
                 "teams.app.settings",
                 t!("menu-dialog-item", name = t!("keymap-settings").to_string()),
+                run(|| Box::new(actions::OpenSettings)),
             )
-            .icon(LucideIcon::Settings2)
-            .on_click(run(|| Box::new(actions::OpenSettings))),
+            .icon(LucideIcon::Settings2),
             "Settings", // i18n-ignore: a keymap row's label
         ),
         MenuItem::submenu("teams.app.help", t!("menu-help"), help)
@@ -1120,9 +1168,12 @@ fn app_items(updates_itself: bool) -> Vec<MenuItem> {
     if desktop {
         items.push(MenuItem::separator());
         items.push(keys(
-            MenuItem::new("teams.app.quit", t!("menu-quit"))
-                .icon(LucideIcon::Power)
-                .on_click(run(|| Box::new(crate::menu::Quit))),
+            menu_commands::act(
+                "teams.app.quit",
+                t!("menu-quit"),
+                run(|| Box::new(crate::menu::Quit)),
+            )
+            .icon(LucideIcon::Power),
             "Quit Matty", // i18n-ignore: a keymap row's label
         ));
     }

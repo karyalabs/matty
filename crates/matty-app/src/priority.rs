@@ -13,6 +13,7 @@ use gpui_kit::{
 };
 use matty_api::models::{PostMetadata, PostPriority};
 
+use crate::menu_commands;
 use crate::style::{self, TypeStyleExt as _, metrics, scaled};
 use crate::t;
 use crate::ui::{
@@ -638,36 +639,40 @@ pub type OnChoice = Rc<dyn Fn(Choice, &mut Window, &mut App)>;
 /// The priority menu: the three labels, then the requests the server
 /// allows. Picking one keeps the others.
 pub fn menu_items(choice: Choice, features: Features, on_choice: OnChoice) -> Vec<MenuItem> {
-    let mut items = vec![MenuItem::label("priority.heading", t!("priority-heading"))];
+    let heading = t!("priority-heading");
+    let mut items = vec![MenuItem::label("priority.heading", heading.clone())];
     for level in Level::ALL {
         let on_choice = on_choice.clone();
         items.push(
-            MenuItem::new(
-                gpui_kit::ElementId::Name(format!("priority.{}", level.key()).into()),
+            menu_commands::act_in(
+                &heading,
+                format!("priority.{}", level.key()),
                 level.label(),
+                move |_, window, cx| {
+                    let persistent = choice.persistent && level == Level::Urgent;
+                    on_choice(
+                        Choice {
+                            level,
+                            persistent,
+                            ..choice
+                        },
+                        window,
+                        cx,
+                    )
+                },
             )
-            .radio(choice.level == level)
-            .on_click(move |_, window, cx| {
-                let persistent = choice.persistent && level == Level::Urgent;
-                on_choice(
-                    Choice {
-                        level,
-                        persistent,
-                        ..choice
-                    },
-                    window,
-                    cx,
-                )
-            }),
+            .radio(choice.level == level),
         );
     }
     if features.acks {
         items.push(MenuItem::separator());
         let ack_choice = on_choice.clone();
         items.push(
-            MenuItem::new("priority.ack", t!("priority-request-ack"))
-                .checked(choice.ack)
-                .on_click(move |_, window, cx| {
+            menu_commands::act_in(
+                &heading,
+                "priority.ack",
+                t!("priority-request-ack"),
+                move |_, window, cx| {
                     ack_choice(
                         Choice {
                             ack: !choice.ack,
@@ -676,14 +681,15 @@ pub fn menu_items(choice: Choice, features: Features, on_choice: OnChoice) -> Ve
                         window,
                         cx,
                     )
-                }),
+                },
+            )
+            .checked(choice.ack),
         );
         if features.persistent {
+            let (id, label) = ("priority.persistent", t!("priority-send-persistent"));
             items.push(
-                MenuItem::new("priority.persistent", t!("priority-send-persistent"))
-                    .checked(choice.persistent)
-                    .disabled(choice.level != Level::Urgent)
-                    .on_click(move |_, window, cx| {
+                if choice.level == Level::Urgent {
+                    menu_commands::act_in(&heading, id, label, move |_, window, cx| {
                         on_choice(
                             Choice {
                                 persistent: !choice.persistent,
@@ -692,7 +698,11 @@ pub fn menu_items(choice: Choice, features: Features, on_choice: OnChoice) -> Ve
                             window,
                             cx,
                         )
-                    }),
+                    })
+                } else {
+                    MenuItem::new(id, label).disabled(true)
+                }
+                .checked(choice.persistent),
             );
         }
     }

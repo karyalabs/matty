@@ -3,10 +3,15 @@
 
 use gpui_kit::{AnyElement, AppContext as _, Context, Entity, SharedString, Window};
 
-use super::{ChannelEvent, ChannelView, Post, PostKind, PostStatus};
+use super::{
+    ChannelCommand, ChannelEvent, ChannelView, Post, PostKind, PostStatus, format_bar, jump_date,
+};
 use crate::attachments::{PostFile, SendGate};
+use crate::menu_commands;
 use crate::priority::{Choice, Features};
 use crate::scheduled::{ScheduleDialog, ScheduleDialogEvent};
+use crate::t;
+use crate::ui::menu::MenuItem;
 
 /// The schedule dialog for a channel composer, already wired to it.
 pub(super) fn schedule_dialog(
@@ -351,7 +356,7 @@ static SECRET: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         | \beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}
         ",
     )
-    .expect("valid secret pattern")
+    .expect("valid secret pattern") // i18n-ignore: a bug, never shown
 });
 
 /// Whether `text` looks like it holds a secret (#1504).
@@ -1147,30 +1152,78 @@ impl ChannelView {
     /// The composer's priority button.
     pub(super) fn priority_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let view = cx.entity().downgrade();
-        let choice = self.priority;
         crate::priority::composer_button(
             "composer.priority",
-            choice,
+            self.priority,
             move |at, window, cx| {
-                let pick = view.clone();
-                let items = crate::priority::menu_items(
-                    choice,
-                    Features::read(cx),
-                    std::rc::Rc::new(move |choice, _, cx| {
-                        pick.update(cx, |this, cx| {
-                            this.priority = choice;
-                            cx.notify();
-                        })
-                        .ok();
-                    }),
-                );
                 view.update(cx, |this, cx| {
+                    let items = this.priority_items(cx);
                     this.open_menu("composer.priority", items, at, window, cx)
                 })
                 .ok();
             },
             cx,
         )
+    }
+
+    pub(super) fn priority_items(&self, cx: &mut Context<Self>) -> Vec<MenuItem> {
+        let view = cx.entity().downgrade();
+        crate::priority::menu_items(
+            self.priority,
+            Features::read(cx),
+            std::rc::Rc::new(move |choice, _, cx| {
+                view.update(cx, |this, cx| {
+                    this.priority = choice;
+                    cx.notify();
+                })
+                .ok();
+            }),
+        )
+    }
+
+    /// What the composer's own controls do, for the command palette: the
+    /// formatting bar's, a date, the priority and burn-on-read. An open edit
+    /// box with focus takes the text ones.
+    pub fn composer_commands(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<(SharedString, Vec<ChannelCommand>)> {
+        // Nothing can be written where nothing can be quoted.
+        if !self.post_rights().quote {
+            return None;
+        }
+        let editing = self.editing.as_ref().map(|editing| &editing.composer);
+        let editing = editing.filter(|editor| {
+            gpui_kit::Focusable::focus_handle(editor.read(cx), cx).contains_focused(window, cx)
+        });
+        let composer = editing.unwrap_or(&self.composer);
+        let mut commands = format_bar::commands(composer, cx);
+        commands.push(jump_date::insert_command(&self.jump_date, composer));
+        if editing.is_none() {
+            if Features::read(cx).labels {
+                commands.extend(menu_commands::record(|| self.priority_items(cx)));
+            }
+            if self.may_burn(cx) {
+                let view = cx.weak_entity();
+                commands.push(ChannelCommand {
+                    id: "composer.burn".into(),
+                    label: if self.burn {
+                        t!("palette-burn-off")
+                    } else {
+                        t!("palette-burn-on")
+                    },
+                    run: std::rc::Rc::new(move |_, cx| {
+                        view.update(cx, |this, cx| {
+                            this.burn = !this.burn;
+                            cx.notify();
+                        })
+                        .ok();
+                    }),
+                });
+            }
+        }
+        Some((t!("palette-group-composer"), commands))
     }
 
     /// Whether the next message here may be burn-on-read: the server has
@@ -2013,7 +2066,8 @@ impl ChannelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.refused_offline("schedule message", cx) {
+        let action = "schedule message"; // i18n-ignore: an action id
+        if self.refused_offline(action, cx) {
             return;
         }
         let text = self.composer.read(cx).value(cx);

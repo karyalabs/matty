@@ -14,6 +14,7 @@ use gpui_icons::{LucideIcon, lucide};
 use crate::actions::{AddServer, OpenSettings};
 use crate::custom_status::{self, Duration, StatusLine};
 use crate::dnd::{self, DURATIONS, DndDuration};
+use crate::menu_commands::{self, Recording};
 use crate::settings::ClockFormat;
 use crate::sidebar::Presence;
 use crate::style::{self, Palette, TypeStyleExt as _, metrics, scaled};
@@ -126,6 +127,8 @@ pub struct AccountView {
     /// The account is still loading, so its presence is not known yet.
     loading: bool,
     menu: Entity<MenuState>,
+    /// What the menu offers, for the command palette.
+    commands: Vec<crate::channel::ChannelCommand>,
     status: DialogHandle,
     status_input: Entity<InputState>,
     /// The emoji the status dialog will set, and its picker.
@@ -213,6 +216,7 @@ impl AccountView {
             account,
             loading: false,
             menu,
+            commands: Vec::new(),
             status: DialogHandle::new(false),
             status_input,
             status_emoji: DEFAULT_EMOJI.into(),
@@ -493,6 +497,7 @@ impl AccountView {
     /// groups, so they are rebuilt when either changes rather than on every
     /// frame.
     pub fn refresh_items(&mut self, cx: &mut Context<Self>) {
+        let recording = Recording::start();
         let view = cx.entity().downgrade();
         let account = self.account.clone();
         let mut items = vec![MenuItem::label(
@@ -504,18 +509,21 @@ impl AccountView {
         if account.presence == Presence::OutOfOffice {
             let view = view.clone();
             items.push(
-                MenuItem::new("account.auto-reply-off", t!("account-auto-reply-off"))
-                    .icon(LucideIcon::MessageSquareOff)
-                    .on_click(move |_, _, cx| {
+                menu_commands::act(
+                    "account.auto-reply-off",
+                    t!("account-auto-reply-off"),
+                    move |_, _, cx| {
                         view.update(cx, |_, cx| cx.emit(AccountEvent::TurnOffAutoReply))
                             .ok();
-                    }),
+                    },
+                )
+                .icon(LucideIcon::MessageSquareOff),
             );
             items.push(MenuItem::separator());
         }
         for (presence, name) in PRESENCES {
             let label = presence_label(presence);
-            let id = gpui_kit::ElementId::Name(format!("account.presence.{name}").into());
+            let id = SharedString::from(format!("account.presence.{name}"));
             if presence == Presence::Dnd {
                 items.push(with_presence_mark(
                     self.dnd_submenu(id, &label, cx)
@@ -526,12 +534,11 @@ impl AccountView {
             }
             let view = view.clone();
             items.push(with_presence_mark(
-                MenuItem::new(id, label)
-                    .radio(account.presence == presence)
-                    .on_click(move |_, _, cx| {
-                        view.update(cx, |this, cx| this.set_presence(presence, None, cx))
-                            .ok();
-                    }),
+                menu_commands::act_in(&t!("palette-status"), id, label, move |_, _, cx| {
+                    view.update(cx, |this, cx| this.set_presence(presence, None, cx))
+                        .ok();
+                })
+                .radio(account.presence == presence),
                 presence,
             ));
         }
@@ -539,130 +546,157 @@ impl AccountView {
         if !crate::priority::Features::read(cx).no_custom_status {
             let status_view = view.clone();
             items.push(
-                MenuItem::new(
+                menu_commands::act(
                     "account.status",
                     match &account.status {
                         Some(status) => t!("account-status-item", status = status.label()),
                         None => t!("account-set-status-item"),
                     },
+                    move |_, window, cx| {
+                        status_view
+                            .update(cx, |this, cx| this.open_status(window, cx))
+                            .ok();
+                    },
                 )
-                .icon(LucideIcon::FaceSlightlySmiling)
-                .on_click(move |_, window, cx| {
-                    status_view
-                        .update(cx, |this, cx| this.open_status(window, cx))
-                        .ok();
-                }),
+                .icon(LucideIcon::FaceSlightlySmiling),
             );
             items.push(MenuItem::separator());
         }
         let profile_view = view.clone();
         items.push(
-            MenuItem::new("account.profile", t!("account-edit-profile"))
-                .icon(LucideIcon::User)
-                .on_click(move |_, _, cx| {
+            menu_commands::act(
+                "account.profile",
+                t!("account-edit-profile"),
+                move |_, _, cx| {
                     profile_view
                         .update(cx, |_, cx| cx.emit(AccountEvent::EditProfile))
                         .ok();
-                }),
+                },
+            )
+            .icon(LucideIcon::User),
         );
         let security_view = view.clone();
         items.push(
-            MenuItem::new("account.security", t!("account-security"))
-                .icon(LucideIcon::Lock)
-                .on_click(move |_, _, cx| {
+            menu_commands::act(
+                "account.security",
+                t!("account-security"),
+                move |_, _, cx| {
                     security_view
                         .update(cx, |_, cx| cx.emit(AccountEvent::Security))
                         .ok();
-                }),
+                },
+            )
+            .icon(LucideIcon::Lock),
         );
         let emoji_view = view.clone();
         items.push(
-            MenuItem::new("account.emoji", t!("account-custom-emoji"))
-                .icon(LucideIcon::FaceSlightlySmilingPlus)
-                .on_click(move |_, _, cx| {
+            menu_commands::act(
+                "account.emoji",
+                t!("account-custom-emoji"),
+                move |_, _, cx| {
                     emoji_view
                         .update(cx, |_, cx| cx.emit(AccountEvent::CustomEmoji))
                         .ok();
-                }),
+                },
+            )
+            .icon(LucideIcon::FaceSlightlySmilingPlus),
         );
         if crate::user_groups::UserGroups::available(cx) {
             let groups_view = view.clone();
             items.push(
-                MenuItem::new("account.user-groups", t!("account-user-groups"))
-                    .icon(LucideIcon::Users)
-                    .on_click(move |_, _, cx| {
+                menu_commands::act(
+                    "account.user-groups",
+                    t!("account-user-groups"),
+                    move |_, _, cx| {
                         groups_view
                             .update(cx, |_, cx| cx.emit(AccountEvent::UserGroups))
                             .ok();
-                    }),
+                    },
+                )
+                .icon(LucideIcon::Users),
             );
         }
         items.push(
-            MenuItem::new("account.preferences", t!("account-preferences"))
-                .icon(LucideIcon::Settings)
-                .on_click(|_, window, cx| {
+            menu_commands::act(
+                "account.preferences",
+                t!("account-preferences"),
+                |_, window, cx| {
                     window.dispatch_action(Box::new(OpenSettings), cx);
-                }),
+                },
+            )
+            .icon(LucideIcon::Settings),
         );
         items.push(MenuItem::separator());
         items.push(
-            MenuItem::new("account.add-server", t!("account-add-server"))
-                .icon(LucideIcon::ServerPlus)
-                .on_click(|_, window, cx| {
+            menu_commands::act(
+                "account.add-server",
+                t!("account-add-server"),
+                |_, window, cx| {
                     window.dispatch_action(Box::new(AddServer), cx);
-                }),
+                },
+            )
+            .icon(LucideIcon::ServerPlus),
         );
         // Help left the sidebar footer for this menu
         // (docs/specs/sidebar-places-and-switching.md §5).
         items.push(help_item(cx));
         let sign_out = self.sign_out.clone();
         items.push(
-            MenuItem::new("account.sign-out", t!("account-sign-out-item"))
-                .icon(LucideIcon::LogOut)
-                .on_click(move |_, window, cx| sign_out.open(window, cx)),
+            menu_commands::act(
+                "account.sign-out",
+                t!("account-sign-out-item"),
+                move |_, window, cx| sign_out.open(window, cx),
+            )
+            .icon(LucideIcon::LogOut),
         );
         // A menu item's click runs while the menu itself is being updated,
         // so rebuilding it then would lease it twice and panic (#613).
+        self.commands = recording.finish();
         let menu = self.menu.clone();
         cx.defer(move |cx| menu.update(cx, |menu, cx| menu.set_items(items, cx)));
     }
 
+    /// The account menu's items, for the command palette.
+    pub fn commands(&self) -> &[crate::channel::ChannelCommand] {
+        &self.commands
+    }
+
     /// Do not disturb opens its durations; the label carries the end.
-    fn dnd_submenu(
-        &self,
-        id: gpui_kit::ElementId,
-        label: &str,
-        cx: &mut Context<Self>,
-    ) -> MenuItem {
+    fn dnd_submenu(&self, id: SharedString, label: &str, cx: &mut Context<Self>) -> MenuItem {
         let view = cx.entity().downgrade();
         let mut durations: Vec<MenuItem> = DURATIONS
             .iter()
             .map(|(duration, name)| {
                 let (view, duration) = (view.clone(), *duration);
-                MenuItem::new(
-                    gpui_kit::ElementId::Name(format!("account.dnd.{name}").into()),
+                menu_commands::act_in(
+                    label,
+                    format!("account.dnd.{name}"),
                     duration.label(),
+                    move |_, _, cx| {
+                        view.update(cx, |this, cx| this.set_dnd(duration, cx)).ok();
+                    },
                 )
-                .on_click(move |_, _, cx| {
-                    view.update(cx, |this, cx| this.set_dnd(duration, cx)).ok();
-                })
             })
             .collect();
         durations.push(MenuItem::separator());
-        durations.push(
-            MenuItem::new("account.dnd.custom", t!("dnd-custom")).on_click(move |_, window, cx| {
+        durations.push(menu_commands::act_in(
+            label,
+            "account.dnd.custom",
+            t!("dnd-custom"),
+            move |_, window, cx| {
                 let view = view.clone();
                 window.defer(cx, move |window, cx| {
                     view.update(cx, |this, cx| this.open_custom(window, cx))
                         .ok();
                 });
-            }),
-        );
+            },
+        ));
         let label = match self.until(cx) {
             Some(until) => format!("{label} · {until}"),
             None => label.to_string(),
         };
-        MenuItem::submenu(id, label, durations).radio(self.account.presence == Presence::Dnd)
+        MenuItem::submenu(gpui_kit::ElementId::Name(id), label, durations)
+            .radio(self.account.presence == Presence::Dnd)
     }
 
     fn custom_dialog(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1386,11 +1420,10 @@ impl gpui_kit::Global for ServerHelp {}
 /// as the official client's Help menu offers them.
 fn help_item(cx: &App) -> MenuItem {
     let shortcuts = |id: &'static str, label: SharedString| {
-        MenuItem::new(id, label)
-            .icon(LucideIcon::Keyboard)
-            .on_click(|_, window, cx| {
-                window.dispatch_action(Box::new(crate::actions::ShowShortcuts), cx);
-            })
+        menu_commands::act(id, label, |_, window, cx| {
+            window.dispatch_action(Box::new(crate::actions::ShowShortcuts), cx);
+        })
+        .icon(LucideIcon::Keyboard)
     };
     let links = cx
         .try_global::<ServerHelp>()
@@ -1398,27 +1431,39 @@ fn help_item(cx: &App) -> MenuItem {
         .unwrap_or_default();
     let any_link = links.any();
     let mut items = vec![
-        MenuItem::new("account.help.messaging", t!("help-label"))
-            .icon(LucideIcon::BookOpen)
-            .on_click(|_, window, cx| {
+        menu_commands::act(
+            "account.help.messaging",
+            t!("help-label"),
+            |_, window, cx| {
                 window.dispatch_action(Box::new(crate::messaging_help::ShowMessagingHelp), cx);
-            }),
+            },
+        )
+        .icon(LucideIcon::BookOpen),
         shortcuts("account.help.shortcuts", t!("account-help-shortcuts")),
-        MenuItem::new("account.help.welcome", t!("account-help-welcome"))
-            .icon(LucideIcon::Sparkles)
-            .on_click(|_, window, cx| {
+        menu_commands::act(
+            "account.help.welcome",
+            t!("account-help-welcome"),
+            |_, window, cx| {
                 window.dispatch_action(Box::new(crate::welcome::ShowWelcome), cx);
-            }),
-        MenuItem::new("account.help.guide", t!("account-help-guide"))
-            .icon(LucideIcon::ExternalLink)
-            .on_click(|_, _, cx| {
+            },
+        )
+        .icon(LucideIcon::Sparkles),
+        menu_commands::act(
+            "account.help.guide",
+            t!("account-help-guide"),
+            |_, _, cx| {
                 cx.open_url(crate::welcome::GUIDE_URL);
-            }),
-        MenuItem::new("account.help.report-matty", t!("account-help-report-matty"))
-            .icon(LucideIcon::Bug)
-            .on_click(|_, window, cx| {
+            },
+        )
+        .icon(LucideIcon::ExternalLink),
+        menu_commands::act(
+            "account.help.report-matty",
+            t!("account-help-report-matty"),
+            |_, window, cx| {
                 window.dispatch_action(Box::new(crate::menu::ReportProblem), cx);
-            }),
+            },
+        )
+        .icon(LucideIcon::Bug),
     ];
     if any_link {
         items.push(MenuItem::separator());
@@ -1443,20 +1488,21 @@ fn help_item(cx: &App) -> MenuItem {
     ] {
         if let Some(link) = link {
             items.push(
-                MenuItem::new(id, label)
-                    .icon(LucideIcon::ExternalLink)
-                    .on_click(move |_, _, cx| cx.open_url(&link)),
+                menu_commands::act(id, label, move |_, _, cx| cx.open_url(&link))
+                    .icon(LucideIcon::ExternalLink),
             );
         }
     }
     // About Matty covers this build and every server, so it needs no
     // server to have answered first.
     items.push(MenuItem::separator());
-    items.push(
-        MenuItem::new("account.help.about", t!("about-menu")).on_click(|_, window, cx| {
+    items.push(menu_commands::act(
+        "account.help.about",
+        t!("about-menu"),
+        |_, window, cx| {
             window.dispatch_action(Box::new(crate::about::ShowAbout), cx);
-        }),
-    );
+        },
+    ));
     MenuItem::submenu("account.help", t!("account-help-menu"), items)
         .icon(LucideIcon::CircleQuestionMark)
 }

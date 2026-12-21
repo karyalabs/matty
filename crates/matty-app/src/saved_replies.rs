@@ -819,30 +819,26 @@ pub fn reply_with_menu(
     }
     let pins = pinned(&place.channel, &replies, cx);
     let (first, rest) = ordered(&replies, &pins);
+    let menu = t!("saved-replies-reply-with");
     let items: Vec<MenuItem> = first
         .iter()
         .chain(&rest)
         .map(|reply| {
             let (pick, text, place) = (pick.clone(), reply.text.clone(), place.clone());
-            MenuItem::new(
-                gpui_kit::ElementId::Name(
-                    format!("saved-replies.reply-with.{}", reply.slot).into(),
-                ),
+            crate::menu_commands::act_in(
+                &menu,
+                format!("saved-replies.reply-with.{}", reply.slot),
                 reply.title(),
+                move |_, window, cx| {
+                    let text = fill(&text, &place, &today_text(cx));
+                    pick(text.into(), window, cx)
+                },
             )
-            .on_click(move |_, window, cx| {
-                let text = fill(&text, &place, &today_text(cx));
-                pick(text.into(), window, cx)
-            })
         })
         .collect();
     Some(
-        MenuItem::submenu(
-            "saved-replies.reply-with",
-            t!("saved-replies-reply-with"),
-            items,
-        )
-        .icon(LucideIcon::MessageSquareText),
+        MenuItem::submenu("saved-replies.reply-with", menu, items)
+            .icon(LucideIcon::MessageSquareText),
     )
 }
 
