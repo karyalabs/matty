@@ -107,6 +107,66 @@ impl ApiError {
         matches!(self, ApiError::Server { status: 403, .. })
     }
 
+    /// Why it failed, in one or two plain sentences for the person who
+    /// asked: no error ids, status codes or transport words. The full error
+    /// ([`Display`](std::fmt::Display)) is for the log.
+    pub fn user_reason(&self) -> String {
+        match self {
+            ApiError::Server { id, .. }
+                if id == "api.post.create_post.can_not_post_to_deleted.error" =>
+            {
+                "This channel is archived.".into()
+            }
+            ApiError::Server { id, .. }
+                if matches!(
+                    id.as_str(),
+                    "model.post.is_valid.msg.app_error"
+                        | "model.post.is_valid.message_length.app_error"
+                ) =>
+            {
+                "The message is too long for this server.".into()
+            }
+            ApiError::Server { status: 403, .. } => "You don't have permission to do that.".into(),
+            ApiError::Server { status: 404, .. } => "It's no longer there.".into(),
+            ApiError::Server { status: 413, .. } => "The file is too big for this server.".into(),
+            ApiError::Server { status: 429, .. } | ApiError::RateLimited => {
+                "The server is busy. Wait a moment and try again.".into()
+            }
+            // 501 is how Mattermost says a feature is off, in its own words.
+            ApiError::Server { status, .. } if *status >= 500 && *status != 501 => {
+                "The server had a problem. Try again in a minute.".into()
+            }
+            ApiError::Server {
+                status, message, ..
+            } => {
+                let message = message.trim();
+                // Without a Mattermost error the message is only the
+                // status's name, as `from_response` fills it in.
+                let bare = StatusCode::from_u16(*status)
+                    .ok()
+                    .and_then(|status| status.canonical_reason())
+                    .is_some_and(|name| name == message);
+                if message.is_empty() || bare {
+                    "The server refused it.".into()
+                } else if message.ends_with(['.', '!', '?']) {
+                    message.to_owned()
+                } else {
+                    format!("{message}.")
+                }
+            }
+            ApiError::Timeout | ApiError::Network(_) => {
+                "Check your connection and try again.".into()
+            }
+            ApiError::Decode(_) | ApiError::Redirected { .. } => {
+                "The server sent something Matty couldn't read.".into()
+            }
+            ApiError::MfaRequired => "Enter the code from your authenticator app.".into(),
+            ApiError::Tls(text) => text.clone(),
+            ApiError::InvalidUrl(_) => "That does not look like a server address.".into(),
+            ApiError::Io(_) => "Check there is room in your Downloads folder.".into(),
+        }
+    }
+
     /// Maps a transport error, pulling out certificate problems.
     pub(crate) fn from_transport(error: reqwest::Error) -> Self {
         if error.is_timeout() {
@@ -217,5 +277,77 @@ mod tests {
             }
         );
         assert_eq!(error.id(), None);
+    }
+
+    #[test]
+    fn every_failure_has_a_plain_reason() {
+        let server = |status: u16, id: &str, message: &str| ApiError::Server {
+            status,
+            id: id.into(),
+            message: message.into(),
+            request_id: Some("req-1".into()),
+        };
+        let permission = "You don't have permission to do that.";
+        let busy = "The server is busy. Wait a moment and try again.";
+        let problem = "The server had a problem. Try again in a minute.";
+        let connection = "Check your connection and try again.";
+        let unreadable = "The server sent something Matty couldn't read.";
+        for (error, reason) in [
+            (
+                server(403, "api.context.permissions.app_error", "x"),
+                permission,
+            ),
+            (
+                server(404, "app.post.get.app_error", "x"),
+                "It's no longer there.",
+            ),
+            (server(413, "", "x"), "The file is too big for this server."),
+            (server(429, "", "x"), busy),
+            (ApiError::RateLimited, busy),
+            (server(500, "app.post.save.app_error", "x"), problem),
+            (server(502, "", "Bad Gateway"), problem),
+            (server(503, "", "x"), problem),
+            (ApiError::Timeout, connection),
+            (ApiError::Network("dns error".into()), connection),
+            (ApiError::Decode("expected value".into()), unreadable),
+            (
+                ApiError::Redirected {
+                    location: "https://x".into(),
+                },
+                unreadable,
+            ),
+            // The server's own words, without the id and status.
+            (server(400, "a.b", "Name is taken."), "Name is taken."),
+            (server(401, "a.b", "Wrong code"), "Wrong code."),
+            (
+                server(501, "a.b", "Public links have been disabled."),
+                "Public links have been disabled.",
+            ),
+            (server(400, "", "Bad Request"), "The server refused it."),
+            (server(400, "a.b", " "), "The server refused it."),
+            // What stops a send has words of its own.
+            (
+                server(
+                    400,
+                    "api.post.create_post.can_not_post_to_deleted.error",
+                    "Can not post to deleted channel.",
+                ),
+                "This channel is archived.",
+            ),
+            (
+                server(
+                    400,
+                    "model.post.is_valid.message_length.app_error",
+                    "Post Message property is longer than the maximum permitted length.",
+                ),
+                "The message is too long for this server.",
+            ),
+            (
+                ApiError::Io("No space left on device (os error 28)".into()),
+                "Check there is room in your Downloads folder.",
+            ),
+        ] {
+            assert_eq!(error.user_reason(), reason, "{error:?}");
+        }
     }
 }
