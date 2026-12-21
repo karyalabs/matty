@@ -15,28 +15,71 @@
   <a class="brand" href="/matty/"><img src="/matty/matty-icon.svg" width="28" height="28" alt=""><span>Matty</span></a>
   <nav aria-label="Main"><a href="/matty/#download">Download</a><a class="gh" href="https://github.com/karyalabs/matty">GitHub</a></nav>
 </div></header>
-<main class="page"><div class="wrap">
+<main class="page stats-page"><div class="wrap">
   <h1>Stats</h1>
-  <p>Three counts, none of which knows who you are.</p>
+  <p class="stats-lede">How many copies of Matty are in use and how often it is downloaded. None of these counts knows who you are.</p>
+  <nav class="stats-jump" aria-label="On this page">
+    <a href="#usage">Installs in use</a><a href="#site">Downloads from this site</a><a href="#github">Downloads from GitHub</a>
+  </nav>
 
-  <h2 id="usage">Installs in use</h2>
-  <p>Once a day a running copy of Matty sends its version, its platform, whether a server is signed in, and whether this is its first count ever, this week or this month. It sends no ID, so these are totals of those days and flags, nothing more. Copies turned off in Settings or by an IT department, that never sign in, or that never get online are not counted. <a href="/matty/privacy#usage-count">What exactly is sent</a>.</p>
-  <p class="total" data-usage-total>Loading…</p>
-  <div data-usage-months></div>
-  <div data-usage-days></div>
-  <div data-usage-versions></div>
+  <section class="stat-section" id="usage" aria-labelledby="usage-h">
+    <header class="stat-head">
+      <h2 id="usage-h">Installs in use</h2>
+      <p>Copies of Matty that counted themselves, once a day. Days are UTC.</p>
+    </header>
+    <p class="stat-status" data-usage-status>Loading…</p>
+    <div class="stat-body" data-usage hidden>
+      <dl class="stats" data-usage-tiles></dl>
+      <div class="stat-grid">
+        <figure class="card wide"><figcaption>Installs used each day <span>last 30 days</span></figcaption><div data-usage-chart></div></figure>
+        <div class="card"><h3>By platform <span>this month</span></h3><div data-usage-platforms></div></div>
+        <div class="card"><h3>By version <span data-usage-version-day></span></h3><div data-usage-versions></div></div>
+      </div>
+      <details class="how"><summary>Every number as a table</summary><div data-usage-tables></div></details>
+    </div>
+    <details class="how"><summary>How this is counted</summary>
+      <p>Once a day a running copy of Matty sends its version, its platform, whether a server is signed in, and whether this is its first count ever, this week or this month. It sends no ID, so these are totals of those days and flags, nothing more. "This week" starts on Monday. Copies turned off in Settings or by an IT department, that never sign in, or that never get online are not counted. <a href="/matty/privacy#usage-count">What exactly is sent</a>.</p>
+    </details>
+  </section>
 
-  <h2>Downloads from this site</h2>
-  <p>Each click on a download button here adds one to a counter for that day, file and version. Requests that look automated (link previews, crawlers, scripts) still get the file but are counted apart.</p>
-  <p class="total" data-site-total>Loading…</p>
-  <div data-site-platforms></div>
-  <div data-site-days></div>
+  <section class="stat-section" id="site" aria-labelledby="site-h">
+    <header class="stat-head">
+      <h2 id="site-h">Downloads from this site</h2>
+      <p>Clicks on the download buttons on this site. Days are UTC.</p>
+    </header>
+    <p class="stat-status" data-site-status>Loading…</p>
+    <div class="stat-body" data-site hidden>
+      <dl class="stats" data-site-tiles></dl>
+      <div class="stat-grid">
+        <figure class="card wide"><figcaption>Downloads each day <span>last 30 days</span></figcaption><div data-site-chart></div></figure>
+        <div class="card"><h3>By platform <span>all time</span></h3><div data-site-platforms></div></div>
+        <div class="card"><h3>By version <span>newest five</span></h3><div data-site-versions></div></div>
+      </div>
+      <details class="how"><summary>Every number as a table</summary><div data-site-tables></div></details>
+    </div>
+    <details class="how"><summary>How this is counted</summary>
+      <p>Each click on a download button here adds one to a counter for that day, file and version. Requests that look automated (link previews, crawlers, scripts) still get the file but are counted apart and left out of every number above except "Automated". Checksum files are left out too.</p>
+    </details>
+  </section>
 
-  <h2>Downloads from all of GitHub</h2>
-  <p>GitHub's own download counter for each release file, read live from the GitHub API by your browser. It includes downloads that never came through this site, and every file of every release gets about one automated download soon after it is published.</p>
-  <p class="total" data-total>Loading…</p>
-  <div data-table></div>
-  <p class="fine">Installers are the .dmg, .msi, portable .zip, .deb, .rpm, AppImage and .tar.gz. "macOS updates" counts the .zip that Matty's updater fetches on a Mac, so it is roughly how many times a Mac updated to that version.</p>
+  <section class="stat-section" id="github" aria-labelledby="github-h">
+    <header class="stat-head">
+      <h2 id="github-h">Downloads from GitHub</h2>
+      <p>GitHub's own counter for each release file, read live by your browser.</p>
+    </header>
+    <p class="stat-status" data-github-status>Loading…</p>
+    <div class="stat-body" data-github hidden>
+      <dl class="stats" data-github-tiles></dl>
+      <div class="stat-grid">
+        <div class="card"><h3>Installers by platform <span>all releases</span></h3><div data-github-platforms></div></div>
+        <div class="card"><h3>Installers by release <span>newest five</span></h3><div data-github-releases></div></div>
+      </div>
+      <details class="how"><summary>Every release as a table</summary><div data-github-table></div></details>
+    </div>
+    <details class="how"><summary>How this is counted</summary>
+      <p>It includes downloads that never came through this site, and every file of every release gets about one automated download soon after it is published. Installers are the .dmg, .msi, portable .zip, .deb, .rpm, AppImage and .tar.gz. "Mac updates" counts the .zip that Matty's updater fetches on a Mac, so it is roughly how many times a Mac updated to that version.</p>
+    </details>
+  </section>
 </div></main>
 <footer class="foot"><div class="wrap foot-row">
   <a class="karya" href="https://github.com/karyalabs" aria-label="Karya Labs">{{KARYA_LOCKUP}}</a>
