@@ -9,6 +9,10 @@ Fixed, Removed.
 
 ## [Unreleased]
 
+## [1.0.3] - 2026-12-22
+
+Matty now recovers by itself when channels don't load, a server restarts or a message keeps failing, and pictures stay sharp when you zoom in.
+
 ### Fixed
 
 - When your channels don't load at launch or sign-in, Matty tries again by itself instead of staying empty until a restart. Until they load it no longer says you're online, and after a few seconds it says what is wrong, with **Retry now**.
@@ -16,6 +20,9 @@ Fixed, Removed.
 - A message the server keeps failing on is marked as not sent, with **Retry**, and the messages after it go through. A slow send also shows as sending in time.
 - Going back to an earlier version keeps your settings and servers: only a setting that version doesn't know is left out. A settings file that can't be read is no longer replaced.
 - **Reset all local settings** keeps your held messages, set-aside drafts, reminders, mention lists, status presets, dictionary and hidden messages, and leaves the usage count off if you turned it off.
+- The password box no longer turns solid black, or grey in dark mode, while you type in it. Other boxes with a button inside them had the same problem.
+- Pictures stay sharp when you zoom in on them in the image viewer, and when you zoom the whole app.
+- In the web demo, messages you send, reactions and saved messages work on the page.
 
 ## [1.0.2] - 2026-12-21
 
@@ -1298,7 +1305,8 @@ karyalabs organization.
 The beta 3 review fixes (#612). Earlier betas: see the
 [GitHub releases](https://github.com/karyalabs/matty/releases).
 
-[Unreleased]: https://github.com/karyalabs/matty/compare/v1.0.2...HEAD
+[Unreleased]: https://github.com/karyalabs/matty/compare/v1.0.3...HEAD
+[1.0.3]: https://github.com/karyalabs/matty/releases/tag/v1.0.3
 [1.0.2]: https://github.com/karyalabs/matty/releases/tag/v1.0.2
 [1.0.1]: https://github.com/karyalabs/matty/releases/tag/v1.0.1
 [1.0.0]: https://github.com/karyalabs/matty/releases/tag/v1.0.0
