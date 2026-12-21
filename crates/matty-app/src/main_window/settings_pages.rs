@@ -2136,7 +2136,7 @@ impl MainWindow {
                 )),
         );
         let blocked_by = matty_update::usage::opted_out_by_env();
-        let privacy = Group::new("preferences.privacy", t!("prefs-privacy"))
+        let privacy = Group::new("preferences.usage", t!("prefs-privacy"))
             .row(
                 Row::new("preferences.usage-count", t!("prefs-usage-count"))
                     .description(match blocked_by {

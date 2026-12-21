@@ -566,7 +566,6 @@ prefs-check-updates-button = Check now
 prefs-update-status-manual = Matty checks only when you press Check now.
 prefs-auto-updates = Check for updates automatically
 prefs-auto-updates-detail = Every few hours, Matty looks for a new version and downloads it, then asks before restarting.
-prefs-privacy = Privacy
 prefs-usage-count = Send an anonymous usage count
 prefs-usage-count-detail = Once a day: Matty's version, your platform and whether a server is signed in. No ID, names, servers or messages.
 prefs-usage-count-env = Turned off by { $variable } on this computer.
