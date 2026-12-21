@@ -9,6 +9,14 @@ Fixed, Removed.
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-21
+
+Fixes the Linux packages of 1.0.0, which needed glibc 2.43 and would not start on Ubuntu 24.04, Debian 13 or similar distributions ("GLIBC_2.43 not found").
+
+### Fixed
+
+- The Linux tarball, .deb, .rpm and AppImage start again on distributions with glibc 2.39 or later, such as Ubuntu 24.04 and Debian 13. The .deb now says it needs libc6 2.39 or later.
+
 ## [1.0.0] - 2026-12-21
 
 Matty's first stable release brings channels, direct messages and threads from all your Mattermost servers into one fast native window on macOS, Linux and Windows, and in your browser. Open the quick switcher with Cmd+K on Mac or Ctrl+K on Windows and Linux. It has everything from the eight release candidates, plus the changes below.
@@ -1272,7 +1280,8 @@ karyalabs organization.
 The beta 3 review fixes (#612). Earlier betas: see the
 [GitHub releases](https://github.com/karyalabs/matty/releases).
 
-[Unreleased]: https://github.com/karyalabs/matty/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/karyalabs/matty/compare/v1.0.1...HEAD
+[1.0.1]: https://github.com/karyalabs/matty/releases/tag/v1.0.1
 [1.0.0]: https://github.com/karyalabs/matty/releases/tag/v1.0.0
 [1.0.0-rc.8]: https://github.com/karyalabs/matty/releases/tag/v1.0.0-rc.8
 [1.0.0-rc.7]: https://github.com/karyalabs/matty/releases/tag/v1.0.0-rc.7
