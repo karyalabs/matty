@@ -363,7 +363,10 @@ jobs:
     name: linux x86_64
     needs: plan
     if: needs.plan.outputs.build == 'true'
-    runs-on: ${{ needs.plan.outputs.publish == 'true' && 'ubuntu-latest' || fromJSON(vars.KARYA_LINUX_RUNNER || vars.MATTY_LINUX_RUNNER || '"ubuntu-latest"') }}
+    # Pinned, not ubuntu-latest: the binary links against the builder's
+    # glibc, and a newer image (glibc 2.43) made rc.4 to 1.0.0 need it,
+    # so they would not start on Ubuntu 24.04 or Debian 13.
+    runs-on: ${{ needs.plan.outputs.publish == 'true' && 'ubuntu-24.04' || fromJSON(vars.KARYA_LINUX_RUNNER || vars.MATTY_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -400,6 +403,8 @@ jobs:
           dpkg-deb --contents matty_*_amd64.deb | grep -q './usr/bin/matty'
           rpm -qlp matty-*.rpm | grep -q '^/usr/bin/matty$'
           APPIMAGE_EXTRACT_AND_RUN=1 ./Matty-*-x86_64.AppImage --version
+      - name: The app needs no newer glibc than the .deb declares
+        run: scripts/ci/check-glibc target/release/matty 2.39
       - uses: actions/upload-artifact@v4
         with:
           name: matty-release-linux

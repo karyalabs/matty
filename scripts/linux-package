@@ -61,7 +61,7 @@ tarball="$out/Matty-$version-linux-$arch.tar.gz"
 tar -C "$tree" -czf "$tarball" usr
 
 # The libraries GPUI links or opens at run time.
-deb_depends="libc6 (>= 2.35), libxcb1, libxkbcommon0, libxkbcommon-x11-0, libx11-xcb1, libwayland-client0, libfontconfig1, libvulkan1"
+deb_depends="libc6 (>= 2.39), libxcb1, libxkbcommon0, libxkbcommon-x11-0, libx11-xcb1, libwayland-client0, libfontconfig1, libvulkan1"
 rpm_requires="libxcb, libxkbcommon, libxkbcommon-x11, libX11-xcb, libwayland-client, fontconfig, vulkan-loader"
 
 # Both package managers sort 1.0.0~rc.1 before 1.0.0. Debian treats

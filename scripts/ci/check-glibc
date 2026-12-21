@@ -1,0 +1,37 @@
+#!/usr/bin/env python3
+"""Fail when a Linux binary needs a newer glibc than the packages declare.
+
+    scripts/ci/check-glibc target/release/matty 2.39
+
+A binary links against the builder's glibc, so a newer build image raises
+the floor silently: rc.4 to 1.0.0 needed 2.43 and would not start on
+Ubuntu 24.04 (2.39) or Debian 13 (2.41).
+"""
+import re
+import subprocess
+import sys
+
+
+def version(text):
+    return tuple(int(part) for part in text.split("."))
+
+
+def main():
+    binary, limit = sys.argv[1], sys.argv[2]
+    symbols = subprocess.check_output(["objdump", "-T", binary], text=True)
+    needed = {}
+    for line in symbols.splitlines():
+        match = re.search(r"\(GLIBC_([0-9.]+)\)\s+(\S+)$", line)
+        if match:
+            needed.setdefault(match.group(1), []).append(match.group(2))
+    too_new = {v: names for v, names in needed.items() if version(v) > version(limit)}
+    highest = max(needed, key=version) if needed else "none"
+    if too_new:
+        for v, names in sorted(too_new.items(), key=lambda item: version(item[0])):
+            print(f"::error::{binary} needs GLIBC_{v} (> {limit}) for {', '.join(sorted(names))}")
+        sys.exit(1)
+    print(f"{binary}: highest glibc symbol version {highest}, within {limit}")
+
+
+if __name__ == "__main__":
+    main()
