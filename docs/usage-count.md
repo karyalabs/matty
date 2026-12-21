@@ -70,8 +70,8 @@ Cloudflare carries the request and handles it under
   department can set either for everyone, for example in
   `/etc/environment` on Linux, as a system environment variable on Windows,
   or with `launchctl setenv` on macOS.
-- The person hasn't seen the notice yet. The first count waits at least an
-  hour after it, which leaves time to turn it off.
+- The notice hasn't shown yet, or showed less than an hour ago. Matty saves
+  the time it showed, so quitting and reopening doesn't shorten that hour.
 - Debug builds, `MATTY_PREVIEW` runs, `matty --offline` and the web demo.
 
 A count that fails (no network, a firewall) is not queued; it is tried again
@@ -79,7 +79,8 @@ an hour later, and a missed day only makes the count smaller.
 
 ## Where the code is
 
-- `crates/matty-update/src/usage.rs`: the request, the flags and the dates.
+- `crates/matty-update/src/usage.rs`: the request, the flags, the dates and
+  the hour after the notice.
 - `crates/matty-app/src/usage.rs`: when it is sent, the notice.
 - `site/worker.js` (`UsageCounter`) and `site/public/stats.js`: the counter
   and the public page.

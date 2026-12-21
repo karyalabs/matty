@@ -15,7 +15,7 @@ use std::time::Duration;
 use gpui_kit::{App, Entity};
 use matty_update::usage::{self, Ping};
 
-use crate::settings::SettingsStore;
+use crate::settings::{Settings, SettingsStore};
 use crate::t;
 use crate::ui::toast::{Notice, ToastState};
 
@@ -33,12 +33,11 @@ fn build_counts() -> bool {
     !cfg!(debug_assertions) && !crate::preview::enabled() && !crate::offline()
 }
 
-/// Today's day number in UTC.
-fn today() -> i64 {
-    let now = web_time::SystemTime::now()
+/// Now, in Unix seconds.
+fn now() -> u64 {
+    web_time::SystemTime::now()
         .duration_since(web_time::UNIX_EPOCH)
-        .map_or(0, |since| since.as_secs());
-    usage::day_of(now)
+        .map_or(0, |since| since.as_secs())
 }
 
 /// Starts counting for the life of the app. Call before the main window
@@ -60,7 +59,7 @@ pub(crate) fn start(cx: &mut App) {
     });
     cx.spawn(async move |cx| {
         loop {
-            if let Some((today, ping)) = cx.update(|cx| due(&store, cx)) {
+            if let Some((now, ping)) = cx.update(|cx| due(store.read(cx).get(), now())) {
                 let sent =
                     matty_sync::io::run(async move { usage::send(usage::PING_URL, &ping).await })
                         .recv()
@@ -68,7 +67,7 @@ pub(crate) fn start(cx: &mut App) {
                 match sent {
                     Ok(Ok(())) => cx.update(|cx| {
                         store.update(cx, |store, cx| {
-                            store.update(cx, |settings| settings.usage.sent(today))
+                            store.update(cx, |settings| settings.usage.sent(now))
                         })
                     }),
                     // Tried again on the next look; a missed day is only a
@@ -83,16 +82,16 @@ pub(crate) fn start(cx: &mut App) {
     .detach();
 }
 
-/// The count to send now, with its day, if one is due and allowed.
-fn due(store: &Entity<SettingsStore>, cx: &App) -> Option<(i64, Ping)> {
-    let settings = store.read(cx).get();
-    if !settings.usage_count || !settings.usage.told || usage::opted_out_by_env().is_some() {
+/// The count to send at `now`, if one is due and allowed: the setting is
+/// on, no environment variable turns it off, and the notice showed at
+/// least `usage::GRACE` ago.
+fn due(settings: &Settings, now: u64) -> Option<(u64, Ping)> {
+    if !settings.usage_count || usage::opted_out_by_env().is_some() {
         return None;
     }
-    let today = today();
-    let (new, week, month) = settings.usage.due(today)?;
+    let (new, week, month) = settings.usage.due(now)?;
     Some((
-        today,
+        now,
         Ping {
             version: crate::VERSION.to_owned(),
             os: usage::os(),
@@ -112,7 +111,7 @@ pub(crate) fn tell(toasts: &Entity<ToastState>, cx: &mut App) {
     let settings = store.read(cx).get();
     let needed = build_counts()
         && settings.usage_count
-        && !settings.usage.told
+        && !settings.usage.was_told()
         && usage::opted_out_by_env().is_none();
     if !preview && !needed {
         return;
@@ -130,7 +129,28 @@ pub(crate) fn tell(toasts: &Entity<ToastState>, cx: &mut App) {
     toasts.update(cx, |toasts, cx| toasts.push(NOTICE, notice, cx));
     if !preview {
         store.update(cx, |store, cx| {
-            store.update(cx, |settings| settings.usage.told = true)
+            store.update(cx, |settings| settings.usage.told(now()))
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn turning_it_off_blocks_the_count_after_the_hour_too() {
+        let shown = 1_797_811_200;
+        let mut settings = Settings::default();
+        settings.usage.launched(false);
+        settings.usage.told(shown);
+        assert!(
+            due(&settings, shown + 300).is_none(),
+            "a restart in the hour"
+        );
+        assert!(due(&settings, shown + usage::GRACE).is_some());
+        settings.usage_count = false;
+        assert!(due(&settings, shown + usage::GRACE).is_none());
+        assert!(due(&settings, shown + 3 * 86_400).is_none());
     }
 }

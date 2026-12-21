@@ -47,10 +47,15 @@ pub struct UsageState {
     /// install that updates into counting is not taken for a new one.
     /// Decided once, on the first launch that counts ([`Self::launched`]).
     pub from_before: Option<bool>,
-    /// The person has been told about the count, in the app; the first
-    /// count waits for that.
-    pub told: bool,
+    /// When the in-app notice about the count was shown, plus
+    /// [`GRACE`], in Unix seconds: no count goes out before then, across
+    /// restarts too. `None` until the notice has shown.
+    pub send_after: Option<u64>,
 }
+
+/// How long after the notice shows the first count waits, so the person
+/// can turn it off first.
+pub const GRACE: u64 = 60 * 60;
 
 /// One day's count, as the Worker receives it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -81,10 +86,26 @@ impl UsageState {
         true
     }
 
-    /// The flags for the count to send on `today`: whether it is this
+    /// Records that the notice showed at `now` (Unix seconds). Only the
+    /// first time counts.
+    pub fn told(&mut self, now: u64) {
+        self.send_after.get_or_insert(now.saturating_add(GRACE));
+    }
+
+    /// Whether the notice has shown.
+    pub fn was_told(&self) -> bool {
+        self.send_after.is_some()
+    }
+
+    /// The flags for the count to send at `now` (Unix seconds): whether it is this
     /// install's first ever, its first this week and its first this month.
-    /// `None` when this install already counted itself today.
-    pub fn due(&self, today: i64) -> Option<(bool, bool, bool)> {
+    /// `None` before the notice has shown and [`GRACE`] has passed, and
+    /// when this install already counted itself today.
+    pub fn due(&self, now: u64) -> Option<(bool, bool, bool)> {
+        if self.send_after.is_none_or(|after| now < after) {
+            return None;
+        }
+        let today = day_of(now);
         if self.last_day == Some(today) {
             return None;
         }
@@ -94,8 +115,9 @@ impl UsageState {
         Some((new, week, month))
     }
 
-    /// Records that the count for `today` went out.
-    pub fn sent(&mut self, today: i64) {
+    /// Records that the count for `now` (Unix seconds) went out.
+    pub fn sent(&mut self, now: u64) {
+        let today = day_of(now);
         self.first_day.get_or_insert(today);
         self.last_day = Some(today);
     }
@@ -202,32 +224,60 @@ mod tests {
         assert_eq!(day_of(1_797_811_200 + 3_600), MONDAY);
     }
 
+    /// Noon UTC on `day`.
+    fn at(day: i64) -> u64 {
+        day as u64 * 86_400 + 12 * 3_600
+    }
+
+    /// A state whose notice showed long before `MONDAY`.
+    fn told(ran_before: bool) -> UsageState {
+        let mut state = UsageState::default();
+        state.launched(ran_before);
+        state.told(at(MONDAY - 30));
+        state
+    }
+
     #[test]
     fn a_new_install_counts_once_a_day_and_flags_its_firsts() {
-        let mut state = UsageState::default();
-        assert!(state.launched(false));
-        assert_eq!(state.due(MONDAY), Some((true, true, true)));
-        state.sent(MONDAY);
-        assert_eq!(state.due(MONDAY), None);
-        assert_eq!(state.due(MONDAY + 1), Some((false, false, false)));
-        state.sent(MONDAY + 1);
-        assert_eq!(state.due(MONDAY + 7), Some((false, true, false)));
-        state.sent(MONDAY + 7);
-        assert_eq!(state.due(MONDAY + 11), Some((false, false, true)));
+        let mut state = told(false);
+        assert_eq!(state.due(at(MONDAY)), Some((true, true, true)));
+        state.sent(at(MONDAY));
+        assert_eq!(state.due(at(MONDAY) + 3_600), None);
+        assert_eq!(state.due(at(MONDAY + 1)), Some((false, false, false)));
+        state.sent(at(MONDAY + 1));
+        assert_eq!(state.due(at(MONDAY + 7)), Some((false, true, false)));
+        state.sent(at(MONDAY + 7));
+        assert_eq!(state.due(at(MONDAY + 11)), Some((false, false, true)));
         assert_eq!(state.first_day, Some(MONDAY));
     }
 
     #[test]
+    fn nothing_goes_out_until_an_hour_after_the_notice_even_across_restarts() {
+        let shown = at(MONDAY);
+        let mut state = UsageState::default();
+        state.launched(false);
+        assert_eq!(state.due(shown), None, "not before the notice");
+        state.told(shown);
+        // A restart five minutes later reads the saved state again: still
+        // nothing, and showing the notice again does not move the time.
+        let restarted: UsageState =
+            serde_json::from_str(&serde_json::to_string(&state).unwrap()).unwrap();
+        let mut restarted = restarted;
+        restarted.told(shown + 300);
+        assert_eq!(restarted.due(shown + 300), None);
+        assert_eq!(restarted.due(shown + GRACE - 1), None);
+        assert_eq!(restarted.due(shown + GRACE), Some((true, true, true)));
+    }
+
+    #[test]
     fn only_the_first_launch_decides_whether_an_install_is_new() {
-        let mut updated = UsageState::default();
-        assert!(updated.launched(true));
-        assert_eq!(updated.due(MONDAY), Some((false, true, true)));
+        let updated = told(true);
+        assert_eq!(updated.due(at(MONDAY)), Some((false, true, true)));
         // A new install that could not count on its first launch is still
         // new on its second, though Matty has run here by then.
-        let mut fresh = UsageState::default();
-        fresh.launched(false);
+        let mut fresh = told(false);
         assert!(!fresh.launched(true));
-        assert_eq!(fresh.due(MONDAY), Some((true, true, true)));
+        assert_eq!(fresh.due(at(MONDAY)), Some((true, true, true)));
     }
 
     #[test]
