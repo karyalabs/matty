@@ -3818,7 +3818,8 @@ impl MainWindow {
 
     /// The palette's rows for where focus is: the selected message's, then
     /// its channel's and composer's, which lead the list with a message
-    /// selected and follow the keymap without.
+    /// selected and follow the keymap without. In split view they are the
+    /// focused pane's.
     fn palette_groups(
         &mut self,
         window: &Window,
@@ -3831,13 +3832,14 @@ impl MainWindow {
         let pane = self.right_pane.clone();
         let in_pane = self.right_pane_open
             && gpui_kit::Focusable::focus_handle(pane.read(cx), cx).contains_focused(window, cx);
-        // The split's pane has a channel of its own, which the rows would
-        // not act on.
-        let view = (self.selected_channel.is_some()
-            && !self.threads_open
-            && !self.drafts_open
-            && !self.second_focused())
-        .then(|| self.channel.clone());
+        let second = self.second_focused();
+        let view = if second {
+            self.shown_split()
+                .and_then(|split| split.read(cx).channel_view().cloned())
+        } else {
+            (self.selected_channel.is_some() && !self.threads_open && !self.drafts_open)
+                .then(|| self.channel.clone())
+        };
         let selected = if in_pane {
             pane.update(cx, |pane, cx| pane.selected_commands(cx))
         } else {
@@ -3852,13 +3854,19 @@ impl MainWindow {
         if let Some(view) = view {
             let (group, mut commands) = view.update(cx, |view, cx| view.commands(cx));
             if let Some(id) = view.read(cx).model().map(|model| model.id.clone()) {
-                let main = cx.weak_entity();
+                let (main, channel) = (cx.weak_entity(), id.clone());
                 commands.push(crate::channel::ChannelCommand {
                     id: "channel.mark-read".into(),
                     label: crate::t!("palette-mark-read"),
                     run: std::rc::Rc::new(move |_, cx| {
-                        main.update(cx, |this, cx| this.mark_open_channel_read(cx))
-                            .ok();
+                        main.update(cx, |this, cx| {
+                            if second {
+                                this.mark_pane_read(&channel, cx);
+                            } else {
+                                this.mark_open_channel_read(cx);
+                            }
+                        })
+                        .ok();
                     }),
                 });
                 commands.extend(

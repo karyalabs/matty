@@ -591,11 +591,16 @@ impl MainWindow {
                     self.right_pane_open = false;
                     return cx.notify();
                 }
-                self.view_channels(std::slice::from_ref(&channel));
-                self.sidebar
-                    .update(cx, |sidebar, cx| sidebar.mark_read(&channel, cx));
+                self.mark_pane_read(&channel, cx);
             }
         }
+    }
+
+    /// Marks the second pane's `channel` read.
+    pub(super) fn mark_pane_read(&mut self, channel: &SharedString, cx: &mut Context<Self>) {
+        self.view_channels(std::slice::from_ref(channel));
+        self.sidebar
+            .update(cx, |sidebar, cx| sidebar.mark_read(channel, cx));
     }
 
     /// The thread under `root` from the second pane, in the right pane.
