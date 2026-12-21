@@ -396,6 +396,8 @@ pub(crate) enum Loaded {
         /// The network or the server failed rather than the post: it stays
         /// queued and goes again later.
         transient: bool,
+        /// The server answered, with a fault of its own (5xx).
+        server_fault: bool,
     },
     /// Time to try a channel's queued sends again after a transient
     /// failure.

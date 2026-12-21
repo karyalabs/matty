@@ -147,10 +147,15 @@ pub(crate) async fn send(client: Client, mut outgoing: Outgoing, results: Unboun
                 });
                 outgoing.file_ids.push(file_id);
             }
-            Err((error, transient)) => {
+            Err(UploadFailed {
+                error,
+                transient,
+                server_fault,
+            }) => {
                 let _ = results.send(Loaded::SendFailed {
                     pending_post_id: outgoing.pending_post_id,
                     transient,
+                    server_fault,
                     error,
                 });
                 return;
@@ -178,9 +183,27 @@ pub(crate) async fn send(client: Client, mut outgoing: Outgoing, results: Unboun
         Err(error) => Loaded::SendFailed {
             pending_post_id: outgoing.pending_post_id,
             transient: transient(&error),
+            server_fault: server_fault(&error),
             error: error.to_string(),
         },
     });
+}
+
+/// Why an offline file did not go up, as [`Loaded::SendFailed`] says it.
+struct UploadFailed {
+    error: String,
+    transient: bool,
+    server_fault: bool,
+}
+
+impl UploadFailed {
+    fn here(error: String, transient: bool) -> Self {
+        Self {
+            error,
+            transient,
+            server_fault: false,
+        }
+    }
 }
 
 /// Reads and uploads one file attached while offline. A file no longer on
@@ -190,7 +213,7 @@ async fn upload_local(
     client: &Client,
     outgoing: &Outgoing,
     path: &str,
-) -> Result<String, (String, bool)> {
+) -> Result<String, UploadFailed> {
     let file_name = local_file_name(path);
     let read = {
         let path = path.to_owned();
@@ -199,9 +222,12 @@ async fn upload_local(
     let bytes = match read {
         Ok(Ok(bytes)) => bytes,
         Ok(Err(error)) => {
-            return Err((format!("could not read {file_name}: {error}"), false));
+            return Err(UploadFailed::here(
+                format!("could not read {file_name}: {error}"),
+                false,
+            ));
         }
-        Err(error) => return Err((error.to_string(), true)),
+        Err(error) => return Err(UploadFailed::here(error.to_string(), true)),
     };
     let upload = matty_api::Upload {
         channel_id: outgoing.channel_id.clone(),
@@ -213,9 +239,13 @@ async fn upload_local(
     match client.upload_file(upload, progress).await {
         Ok(uploaded) => match uploaded.file_infos.into_iter().next() {
             Some(file) => Ok(file.id),
-            None => Err(("the server kept no file".into(), false)),
+            None => Err(UploadFailed::here("the server kept no file".into(), false)),
         },
-        Err(error) => Err((error.to_string(), transient(&error))),
+        Err(error) => Err(UploadFailed {
+            transient: transient(&error),
+            server_fault: server_fault(&error),
+            error: error.to_string(),
+        }),
     }
 }
 
@@ -232,9 +262,20 @@ pub(crate) fn local_file_name(path: &str) -> String {
 pub(crate) fn transient(error: &ApiError) -> bool {
     match error {
         ApiError::Network(_) | ApiError::Timeout | ApiError::RateLimited => true,
-        ApiError::Server { status, .. } => *status >= 500,
-        _ => false,
+        _ => server_fault(error),
     }
+}
+
+/// How often a post goes to a connected server that answers with a fault
+/// of its own before it reads as not sent, so the ones after it can go.
+pub(crate) const SERVER_FAULT_TRIES: u32 = 4;
+/// And for how long: writing on tries the queue again at once, which must
+/// not spend every try on a fault of a second or two.
+pub(crate) const SERVER_FAULT_FOR: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Whether the server answered, but failed on its side.
+fn server_fault(error: &ApiError) -> bool {
+    matches!(error, ApiError::Server { status, .. } if *status >= 500)
 }
 
 /// How long to wait before trying again after `attempts` tries: doubling

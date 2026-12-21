@@ -2319,6 +2319,9 @@ pub(crate) struct Engine {
     /// Per channel, the queued send on its way. A channel sends one at a
     /// time so its posts reach the server in order (#194).
     sending: std::collections::HashMap<String, String>,
+    /// How many times in a row the connected server answered a queued send
+    /// with a fault of its own, by pending id, and when it first did.
+    server_faults: std::collections::HashMap<String, (u32, Instant)>,
     /// Per channel, the creation time at or before which stored posts are
     /// left over from a jump into the past that was given up (Jump to
     /// latest, or leaving the channel) and may not join the latest posts;
@@ -2385,6 +2388,7 @@ impl Engine {
             giphy_api: giphy_api(),
             history: std::collections::HashMap::new(),
             sending: std::collections::HashMap::new(),
+            server_faults: std::collections::HashMap::new(),
             floors: std::collections::HashMap::new(),
             thread_pages: std::collections::HashMap::new(),
             thread_list_pages: std::collections::HashMap::new(),
@@ -6086,6 +6090,7 @@ impl Engine {
             } => {
                 // First, so a failed write cannot hold the channel's queue.
                 self.sent(&pending_post_id);
+                self.server_faults.remove(&pending_post_id);
                 let tx = self.store.write()?;
                 outbox::confirm(&tx, &pending_post_id, &post, self.me.as_deref(), dirty)?;
                 tx.commit()?;
@@ -6102,9 +6107,30 @@ impl Engine {
                 pending_post_id,
                 error,
                 transient,
+                server_fault,
             } => {
                 tracing::warn!(%pending_post_id, %error, transient, "a send failed");
                 let channel_id = self.sent(&pending_post_id);
+                // A restarting server also answers with faults, but it
+                // drops the socket, and then nothing gives up.
+                let connected = self
+                    .session
+                    .as_ref()
+                    .is_some_and(|session| session.online && session.was_connected);
+                let transient = if server_fault && connected {
+                    let (faults, since) = self
+                        .server_faults
+                        .entry(pending_post_id.clone())
+                        .or_insert_with(|| (0, Instant::now()));
+                    *faults += 1;
+                    *faults < outbox::SERVER_FAULT_TRIES
+                        || since.elapsed() < outbox::SERVER_FAULT_FOR
+                } else {
+                    transient
+                };
+                if !(transient && server_fault) {
+                    self.server_faults.remove(&pending_post_id);
+                }
                 let queued = queue::get(self.store.conn(), &pending_post_id)?;
                 match (queued, channel_id) {
                     // Still queued, first in line: it goes again after a
@@ -7903,12 +7929,69 @@ mod tests {
         engine
     }
 
+    /// The send on its way fails: `fault` as a 5xx, else as a network error.
+    fn fail_send(engine: &mut Engine, fault: bool) {
+        let failed = Loaded::SendFailed {
+            pending_post_id: engine.sending["town"].clone(),
+            error: "failed".into(),
+            transient: true,
+            server_fault: fault,
+        };
+        engine.write_loaded(failed, &mut Dirty::default()).unwrap();
+    }
+
     /// The pause after a failed try is over.
     fn try_again(engine: &mut Engine) {
         let drain = Loaded::Drain {
             channel_id: "town".into(),
         };
         engine.write_loaded(drain, &mut Dirty::default()).unwrap();
+    }
+
+    fn last_error(engine: &Engine, id: &str) -> Option<String> {
+        let send = queue::get(engine.store.conn(), id).unwrap();
+        send.and_then(|send| send.last_error)
+    }
+
+    #[tokio::test]
+    async fn a_post_the_server_keeps_failing_lets_the_next_one_go() {
+        let mut engine = sending();
+        // A network error between them starts the count over.
+        fail_send(&mut engine, true);
+        try_again(&mut engine);
+        fail_send(&mut engine, false);
+        // Tries that each new message brings on don't use up the time.
+        for _ in 0..outbox::SERVER_FAULT_TRIES {
+            try_again(&mut engine);
+            fail_send(&mut engine, true);
+            assert_eq!(last_error(&engine, "me:1"), None);
+        }
+        engine.server_faults.get_mut("me:1").unwrap().1 -= outbox::SERVER_FAULT_FOR;
+        try_again(&mut engine);
+        fail_send(&mut engine, true);
+        assert_eq!(last_error(&engine, "me:1").as_deref(), Some("failed"));
+        assert_eq!(engine.sending["town"], "me:2");
+    }
+
+    #[tokio::test]
+    async fn network_errors_and_faults_without_a_socket_never_give_up() {
+        let mut engine = sending();
+        for _ in 0..10 {
+            fail_send(&mut engine, false);
+            try_again(&mut engine);
+        }
+        let lost = ConnectionState::Reconnecting {
+            attempt: 1,
+            reason: "restart".into(),
+        };
+        engine
+            .write_loaded(Loaded::Ws(WsSignal::State(lost)), &mut Dirty::default())
+            .unwrap();
+        for _ in 0..10 {
+            engine.sending.insert("town".into(), "me:1".into());
+            fail_send(&mut engine, true);
+        }
+        assert_eq!(last_error(&engine, "me:1"), None);
     }
 
     #[tokio::test]
