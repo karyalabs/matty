@@ -26,6 +26,8 @@ prefs-cancel = Cancel
 
 settings-search = Search settings
 settings-search-results = Search results
+# Over a search result's card: the page it is on, then the card's name.
+settings-search-place = { $section } › { $card }
 settings-search-none = No settings match “{ $query }”
 settings-search-none-detail = Try another word, or press Esc to go back.
 settings-signed-in-as = Signed in as { $name } on { $host }
@@ -47,6 +49,19 @@ prefs-download-folder-default = Your Downloads folder
 prefs-download-folder-change = Change…
 prefs-download-folder-change-label = Change download folder
 prefs-download-folder-choose = Choose
+
+## Other words the search finds settings by, never shown: what people in
+## this language call them, in lower case, apart by spaces.
+prefs-words-style = theme themes colors colours color scheme skin look
+prefs-words-mode = theme color scheme colors colours appearance night dark mode light mode
+prefs-words-font = font fonts typeface
+prefs-words-text-size = font size zoom bigger smaller larger
+prefs-words-clock = time format am pm 12h 24h
+prefs-words-usage = telemetry analytics tracking statistics privacy
+prefs-words-format-bar = toolbar markdown
+prefs-words-spelling = language spellcheck spell check dictionary
+prefs-words-motion = animation animations
+prefs-words-launch = autostart startup boot start
 
 ## Appearance
 
@@ -649,6 +664,7 @@ prefs-reset-all-confirm = Reset
 
 prefs-keys-navigation = Navigation
 prefs-keys-messages = Messages
+prefs-keys-selected = With a message selected
 prefs-keys-teams = Teams and servers
 prefs-keys-window = Window
 prefs-keys-teams-by-number = Team 1 to 9

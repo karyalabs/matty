@@ -199,6 +199,49 @@ pub(super) enum GroupTag {
     Note(SharedString),
 }
 
+thread_local! {
+    /// What each control's choices say, in lower case, by its id, which is
+    /// its row's: the controls themselves cannot be asked.
+    static OPTIONS: std::cell::RefCell<std::collections::HashMap<&'static str, String>> =
+        std::cell::RefCell::default();
+}
+
+/// Keeps what the choices of the control `id` say, for [`Row::matches`].
+pub(super) fn note_options(id: &'static str, options: &[(&'static str, SharedString)]) {
+    OPTIONS.with_borrow_mut(|kept| {
+        kept.entry(id).or_insert_with(|| {
+            let labels: Vec<&str> = options.iter().map(|(_, label)| label.as_ref()).collect();
+            labels.join("\n").to_lowercase()
+        });
+    });
+}
+
+/// "Ctrl+K", "ctrl k" and "ctrl-k" as one text.
+fn plain_keys(keys: &str) -> String {
+    keys.to_lowercase()
+        .replace("control", "ctrl")
+        .replace(['+', '-', ' '], "")
+}
+
+/// Other words people search for a row or a card by, in lower case.
+fn words(id: &str) -> Option<SharedString> {
+    Some(match id {
+        "preferences.style" => t!("prefs-words-style"),
+        "preferences.theme" => t!("prefs-words-mode"),
+        "preferences.font-interface" | "preferences.font-code" => t!("prefs-words-font"),
+        "preferences.text-size" => t!("prefs-words-text-size"),
+        "preferences.clock" => t!("prefs-words-clock"),
+        "preferences.usage-count" => t!("prefs-words-usage"),
+        "preferences.format-bar" => t!("prefs-words-format-bar"),
+        "preferences.check-spelling" | "preferences.spelling-language" => {
+            t!("prefs-words-spelling")
+        }
+        "preferences.reduce-motion" => t!("prefs-words-motion"),
+        "preferences.launch-at-login" => t!("prefs-words-launch"),
+        _ => return None,
+    })
+}
+
 /// One row: a title, an optional description and its control.
 pub(super) struct Row {
     pub(super) id: SharedString,
@@ -211,6 +254,8 @@ pub(super) struct Row {
     pub(super) stacked: bool,
     /// A compact row, as in the shortcut table.
     pub(super) small: bool,
+    /// The key it shows, for the search: "ctrl-k".
+    keys: SharedString,
 }
 
 impl Row {
@@ -223,7 +268,14 @@ impl Row {
             control: None,
             stacked: false,
             small: false,
+            keys: SharedString::default(),
         }
+    }
+
+    /// A shortcut, drawn as `kbd` and found by `keys`.
+    fn shortcut(mut self, keys: impl Into<SharedString>, kbd: Kbd) -> Self {
+        self.keys = keys.into();
+        self.small().control(kbd)
     }
 
     pub(super) fn small(mut self) -> Self {
@@ -251,12 +303,25 @@ impl Row {
         self
     }
 
+    /// Whether the search `query`, in lower case, is for this row: by what
+    /// it says, what its choices say, the key it shows, or another word for
+    /// it ([`words`]).
     fn matches(&self, query: &str) -> bool {
         self.title.to_lowercase().contains(query)
             || self
                 .description
                 .as_ref()
                 .is_some_and(|d| d.to_lowercase().contains(query))
+            || OPTIONS.with_borrow(|options| {
+                options
+                    .get(self.id.as_ref())
+                    .is_some_and(|options| options.contains(query))
+            })
+            || words(&self.id).is_some_and(|words| words.contains(query))
+            || {
+                let query = plain_keys(query);
+                !query.is_empty() && plain_keys(&self.keys).contains(&query)
+            }
     }
 
     fn render(self) -> Item {
@@ -1077,7 +1142,8 @@ impl MainWindow {
         .into_any_element()
     }
 
-    /// Group matching rows by section so repeated matches share a heading.
+    /// The cards with a matching row, each headed by its section and its own
+    /// name, so a result says where it is kept.
     pub(super) fn settings_search(
         &mut self,
         query: &str,
@@ -1092,18 +1158,26 @@ impl MainWindow {
         for section in Section::ALL {
             let label = section.label();
             let whole = label.to_lowercase().contains(&query);
-            let mut results = Group::new(section.id(), label);
-            for group in self.settings_groups(section, selects, window, cx) {
-                let group_hit = whole || group.label.to_lowercase().contains(&query);
-                results.rows.extend(
-                    group
-                        .rows
-                        .into_iter()
-                        .filter(|row| group_hit || row.matches(&query)),
+            for mut group in self.settings_groups(section, selects, window, cx) {
+                // A card that matches shows whole, with what is under it,
+                // such as the themes to pick from.
+                if !(whole
+                    || group.label.to_lowercase().contains(&query)
+                    || words(&group.id).is_some_and(|words| words.contains(&query)))
+                {
+                    group.rows.retain(|row| row.matches(&query));
+                    group.after = None;
+                    group.reorder = None;
+                }
+                if group.rows.is_empty() && group.after.is_none() {
+                    continue;
+                }
+                group.label = t!(
+                    "settings-search-place",
+                    section = label.to_string(),
+                    card = group.label.to_string()
                 );
-            }
-            if !results.rows.is_empty() {
-                cards.push(render_group(results, narrow, &theme));
+                cards.push(render_group(group, narrow, &theme));
             }
         }
         let dialogs = self.settings_dialogs(selects, window, cx);
@@ -5220,7 +5294,8 @@ fn skin_tones(chosen: Option<usize>, theme: &UiTheme) -> gpui_kit::Stateful<Div>
     row
 }
 
-/// The Keyboard page: every binding, in four groups, read only.
+/// The Keyboard page: every binding, in four groups, and a selected
+/// message's keys in one of their own; read only.
 fn keyboard() -> Vec<Group> {
     let platform = Platform::current();
     let mut navigation = Group::new("preferences.keys.navigation", t!("prefs-keys-navigation"));
@@ -5232,9 +5307,8 @@ fn keyboard() -> Vec<Group> {
         if actions::browser_keeps(binding.keys(platform)) {
             continue;
         }
-        let row = Row::new(binding.label, binding.name())
-            .small()
-            .control(Kbd::shortcut(binding.keys(platform)));
+        let keys = binding.keys(platform);
+        let row = Row::new(binding.label, binding.name()).shortcut(keys, Kbd::shortcut(keys));
         match binding.group() {
             actions::KeyGroup::Navigation => navigation = navigation.row(row),
             actions::KeyGroup::Messages => messages = messages.row(row),
@@ -5246,8 +5320,7 @@ fn keyboard() -> Vec<Group> {
     let first_server = actions::format_keys("cmd-1", "ctrl-1");
     teams = teams.row(
         Row::new("keys.teams-1-9", t!("prefs-keys-teams-by-number"))
-            .small()
-            .control(Kbd::new(format!("{first_team}–9"))),
+            .shortcut(first_team.clone(), Kbd::new(format!("{first_team}–9"))),
     );
     let server_keys = match platform {
         Platform::MacOs => "cmd-1",
@@ -5256,18 +5329,15 @@ fn keyboard() -> Vec<Group> {
     if !actions::browser_keeps(server_keys) {
         teams = teams.row(
             Row::new("keys.servers-1-9", t!("shortcuts-servers"))
-                .small()
-                .control(Kbd::new(format!("{first_server}–9"))),
+                .shortcut(first_server.clone(), Kbd::new(format!("{first_server}–9"))),
         );
     }
+    let mut selected = Group::new("preferences.keys.selected", t!("prefs-keys-selected"));
     for (key, label) in actions::MESSAGE_KEYS {
-        messages = messages.row(
-            Row::new(label, actions::message_key_name(label))
-                .small()
-                .control(Kbd::new(key)),
-        );
+        selected = selected
+            .row(Row::new(label, actions::message_key_name(label)).shortcut(key, Kbd::new(key)));
     }
-    vec![navigation, messages, teams, windows]
+    vec![navigation, messages, selected, teams, windows]
 }
 
 /// A joined toggle group of `options` (value, text) with `value` chosen,
@@ -5279,6 +5349,7 @@ pub(super) fn choices(
     options: &[(&'static str, SharedString)],
     change: impl Fn(&str, &mut App) + 'static,
 ) -> ToggleGroup {
+    note_options(id, options);
     let mut group = ToggleGroup::new(id)
         .aria_label(label)
         .segmented(true)
@@ -6538,6 +6609,39 @@ mod tests {
                 ),
             ]
         );
+    }
+
+    #[test]
+    fn a_shortcut_is_found_by_its_key_however_it_is_written() {
+        let find = |query: &str| -> Vec<String> {
+            keyboard()
+                .into_iter()
+                .flat_map(|group| group.rows)
+                .filter(|row| row.matches(query))
+                .map(|row| row.id.to_string())
+                .collect()
+        };
+        let platform = Platform::current();
+        let bindings = actions::bindings();
+        let switcher = bindings
+            .iter()
+            .find(|binding| binding.label == "Quick switcher")
+            .unwrap()
+            .keys(platform);
+        for query in [switcher.to_string(), switcher.replace('-', "+")] {
+            assert_eq!(find(&query), ["Quick switcher"], "{query}");
+        }
+        assert_eq!(find(&switcher.replace('-', " ")), ["Quick switcher"]);
+        assert!(find("shift+f10").contains(&"Open its menu".to_string()));
+        assert!(find("+").len() < bindings.len(), "a sign alone is no key");
+    }
+
+    #[test]
+    fn a_row_is_found_by_its_choices() {
+        note_options("test.clock", &[("24", "24-Hour".into())]);
+        let row = Row::new("test.clock", "Clock".into());
+        assert!(row.matches("24-hour"));
+        assert!(!row.matches("12"));
     }
 
     #[test]

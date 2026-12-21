@@ -176,6 +176,7 @@ impl PageSelects {
         window: &mut Window,
         cx: &mut Context<MainWindow>,
     ) -> Entity<SelectState> {
+        super::settings_pages::note_options(id, options);
         let on_change: OnChange = Rc::new(on_change);
         let entry = self.selects.entry(id).or_insert_with(|| {
             let items: Vec<SelectItem> = options
