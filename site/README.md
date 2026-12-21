@@ -42,6 +42,13 @@ one local preference and adds `?count=0` to download links. Open /matty/#include
 to reset it. Storage-disabled browsers honor the fragment on the current page.
 GitHub and Cloudflare keep their own counts.
 
+`POST /matty/api/ping` is the app's anonymous usage count
+([docs/usage-count.md](../docs/usage-count.md)). It adds the query's flags to
+one row per day, platform, version and signed-in in the `UsageCounter`
+Durable Object and reads nothing else about the request; a query the app
+wouldn't send gets 400. `/matty/api/usage` returns the rows, and
+`/matty/stats#usage` shows them.
+
 The site has no cookies, no analytics and no third-party requests (`/matty/stats`
 also reads the public GitHub releases API from the browser).
 

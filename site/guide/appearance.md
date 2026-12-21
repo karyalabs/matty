@@ -35,4 +35,4 @@ Your Mattermost theme is there too, so Matty can look like your Mattermost.
 
 ## Starting up
 
-**Settings › General** opens Matty when you log in to your computer (and then, if you like, starts it minimized), keeps it running when closed (Linux and Windows), and sets the download folder.
+**Settings › General** opens Matty when you log in to your computer (and then, if you like, starts it minimized), keeps it running when closed (Linux and Windows), sets the download folder, and has the switch for the [anonymous usage count](/matty/privacy#usage-count) under **Privacy**.

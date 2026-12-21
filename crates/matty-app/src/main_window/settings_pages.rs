@@ -2135,7 +2135,37 @@ impl MainWindow {
                     &self.theme_of(cx),
                 )),
         );
-        vec![startup, files, updates]
+        let blocked_by = matty_update::usage::opted_out_by_env();
+        let privacy = Group::new("preferences.privacy", t!("prefs-privacy"))
+            .row(
+                Row::new("preferences.usage-count", t!("prefs-usage-count"))
+                    .description(match blocked_by {
+                        Some(variable) => t!("prefs-usage-count-env", variable = variable),
+                        None => t!("prefs-usage-count-detail"),
+                    })
+                    .control(
+                        self.local_switch(
+                            "preferences.usage-count.switch",
+                            t!("prefs-usage-count"),
+                            settings.usage_count && blocked_by.is_none(),
+                            |s, v| s.usage_count = v,
+                        )
+                        .disabled(blocked_by.is_some()),
+                    ),
+            )
+            .row(
+                Row::new("preferences.usage-what", t!("prefs-usage-what"))
+                    .description(t!("prefs-usage-what-detail"))
+                    .control(
+                        Button::new("preferences.usage-what.button")
+                            .variant(ButtonVariant::Outline)
+                            .size(ButtonSize::Sm)
+                            .aria_label(t!("prefs-usage-what-label"))
+                            .label(t!("prefs-usage-what-button"))
+                            .on_click(|_, _, cx| cx.open_url(crate::usage::PRIVACY_URL)),
+                    ),
+            );
+        vec![startup, files, updates, privacy]
     }
 
     fn theme_of(&self, cx: &App) -> UiTheme {

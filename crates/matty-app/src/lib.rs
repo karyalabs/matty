@@ -131,6 +131,7 @@ mod updater;
 #[path = "updater_web.rs"]
 mod updater;
 pub mod url_handler;
+mod usage;
 pub mod user_groups;
 pub mod user_notes;
 pub mod vip;
@@ -368,6 +369,8 @@ fn launch(links: async_channel::Receiver<String>, cx: &mut App) {
     follow_close_to_tray(&settings, cx);
     actions::bind(cx);
     report::init(cx);
+    // Before the main window records this version as the last to run.
+    usage::start(cx);
     welcome::init(cx);
     #[cfg(not(target_family = "wasm"))]
     menu::init(cx);

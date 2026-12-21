@@ -15,10 +15,12 @@
 //!
 //! Plain Rust with no GPUI; the app drives [`Updater`] from its I/O thread.
 //! The web build has no updater (the page is the latest build); it uses only
-//! the version and channel.
+//! the version and channel. [`usage`] is the anonymous usage count, which
+//! runs on every platform.
 
 #[cfg(not(target_family = "wasm"))]
 pub mod install;
+pub mod usage;
 
 use std::collections::BTreeMap;
 #[cfg(not(target_family = "wasm"))]

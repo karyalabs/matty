@@ -1212,6 +1212,7 @@ impl MainWindow {
         });
         cx.set_global(UndoToasts(toasts.downgrade()));
         let updater = crate::updater::UpdatePrompt::start(toasts.clone(), window, cx);
+        crate::usage::tell(&toasts, cx);
         let updates_itself = !matches!(
             updater.read(cx).status(),
             crate::updater::UpdateStatus::Unsupported

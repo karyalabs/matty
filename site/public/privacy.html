@@ -15,12 +15,23 @@
 </div></header>
 <main class="page"><div class="wrap">
   <h1>Privacy</h1>
-  <p>This site sets no cookies, runs no analytics and loads nothing from anyone else: the fonts and images come from this site. The one thing it counts is downloads.</p>
+  <p>This site sets no cookies, runs no analytics and loads nothing from anyone else: the fonts and images come from this site. It counts two things, downloads and the app's daily usage count, and neither knows who you are.</p>
   <h2>Downloads</h2>
   <p>The download buttons send you to the file on GitHub Releases. On the way, the site adds one to a counter for that day, file and Matty version, and notes whether the request looked automated (a link preview or a crawler), judged from the browser's name without keeping it. That is all it keeps: no IP address, no browser details, no referrer, nothing that tells one visitor from another. The counts are public on <a href="/matty/stats">the download stats page</a>.</p>
   <p>GitHub keeps its own count of how many times each release file is downloaded, which is public too.</p>
   <h2>The app</h2>
-  <p>Matty talks to the Mattermost servers you sign in to, and to GitHub to check for updates. It has no telemetry. Your sign-in tokens stay on your computer, in the system keychain on macOS.</p>
+  <p>Matty talks to the Mattermost servers you sign in to, to GitHub to check for updates, and once a day to this site to be counted (below). Your sign-in tokens stay on your computer, in the system keychain on macOS. Your messages, channels, teams and the people in them never leave Matty for anywhere but your own servers.</p>
+  <h2 id="usage-count">The anonymous usage count</h2>
+  <p>So that we know how many copies of Matty are in use, a running Matty sends this site one request a day, like this:</p>
+  <pre><code>POST https://karyalabs.dev/matty/api/ping?v=1.0.1&amp;os=linux&amp;signed_in=1&amp;week=1</code></pre>
+  <ul>
+    <li><b>v</b>: Matty's version.</li>
+    <li><b>os</b>: macOS, Windows, Linux, web or iOS.</li>
+    <li><b>signed_in</b>: there when at least one server is signed in.</li>
+    <li><b>new</b>, <b>week</b>, <b>month</b>: there when it is this copy's first count ever, this week or this month.</li>
+  </ul>
+  <p>That is all. There is no ID of any kind (not an account, not a server, not a random install number), no cookie and no body. The first and last day it counted stay on your computer, which is how it works out those three flags. The site adds each request to that day's totals for the platform and version, and reads nothing else about it: no IP address, no browser details, no logs. The totals are public on <a href="/matty/stats#usage">the stats page</a>.</p>
+  <p>Matty says so in a notice before it counts for the first time. To turn it off, switch off <b>Settings › General › Privacy › Send an anonymous usage count</b>, or press <b>Turn off</b> on that notice. To turn it off for a whole team, set <code>MATTY_NO_USAGE_COUNT=1</code> (or <code>DO_NOT_TRACK=1</code>) in Matty's environment. Development builds never send it. The details and the code are in <a href="https://github.com/karyalabs/matty/blob/master/docs/usage-count.md">docs/usage-count.md</a>.</p>
   <h2>Hosting</h2>
   <p>The site runs on Cloudflare, which handles requests on our behalf under <a href="https://www.cloudflare.com/privacypolicy/">its own privacy policy</a>.</p>
 </div></main>

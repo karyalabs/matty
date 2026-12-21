@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Download stats · Matty</title>
+<title>Stats · Matty</title>
 <meta name="robots" content="noindex">
 <meta name="color-scheme" content="light dark">
 <link rel="icon" href="/matty/matty-icon.svg" type="image/svg+xml">
@@ -16,16 +16,23 @@
   <nav aria-label="Main"><a href="/matty/#download">Download</a><a class="gh" href="https://github.com/karyalabs/matty">GitHub</a></nav>
 </div></header>
 <main class="page"><div class="wrap">
-  <h1>Downloads</h1>
-  <p>Two counts, neither of which knows who you are.</p>
+  <h1>Stats</h1>
+  <p>Three counts, none of which knows who you are.</p>
 
-  <h2>From this site</h2>
+  <h2 id="usage">Installs in use</h2>
+  <p>Once a day a running copy of Matty sends its version, its platform, whether a server is signed in, and whether this is its first count ever, this week or this month. It sends no ID, so these are totals of those days and flags, nothing more. Copies turned off in Settings, by an IT department, or that never get online are not counted. <a href="/matty/privacy#usage-count">What exactly is sent</a>.</p>
+  <p class="total" data-usage-total>Loading…</p>
+  <div data-usage-months></div>
+  <div data-usage-days></div>
+  <div data-usage-versions></div>
+
+  <h2>Downloads from this site</h2>
   <p>Each click on a download button here adds one to a counter for that day, file and version. Requests that look automated (link previews, crawlers, scripts) still get the file but are counted apart.</p>
   <p class="total" data-site-total>Loading…</p>
   <div data-site-platforms></div>
   <div data-site-days></div>
 
-  <h2>All of GitHub</h2>
+  <h2>Downloads from all of GitHub</h2>
   <p>GitHub's own download counter for each release file, read live from the GitHub API by your browser. It includes downloads that never came through this site, and every file of every release gets about one automated download soon after it is published.</p>
   <p class="total" data-total>Loading…</p>
   <div data-table></div>

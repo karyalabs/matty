@@ -5,6 +5,7 @@
 // addresses into release.json. Each download adds one to a counter for that
 // day, file kind, version and whether the request looked automated. Nothing
 // about the person (address, browser, referrer) is read or kept.
+// /matty/api/ping is the app's anonymous usage count (UsageCounter below).
 import { DurableObject } from "cloudflare:workers";
 
 // Link previews, crawlers and scripts. They still get the file; they are
@@ -39,6 +40,60 @@ export class DownloadCounter extends DurableObject {
 
 const counter = (env) => env.DOWNLOADS.get(env.DOWNLOADS.idFromName("all"));
 
+// The app's anonymous usage count (docs/usage-count.md). Once a UTC day a
+// running Matty posts its version, platform, whether a server is signed in,
+// and whether this is its first count ever, this week or this month. It
+// sends no identifier, so the counter keeps only per-day totals: summing
+// `daily` gives daily active installs, `weekly` over a week the weekly
+// ones, `monthly` over a month the monthly ones, `new` the new installs.
+// As for downloads, nothing about the request (address, browser) is read.
+export class UsageCounter extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    ctx.blockConcurrencyWhile(async () => {
+      this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS usage (
+        day TEXT NOT NULL, os TEXT NOT NULL, version TEXT NOT NULL, signed_in INTEGER NOT NULL,
+        daily INTEGER NOT NULL DEFAULT 0, new INTEGER NOT NULL DEFAULT 0,
+        weekly INTEGER NOT NULL DEFAULT 0, monthly INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (day, os, version, signed_in))`);
+    });
+  }
+
+  add(day, ping) {
+    this.ctx.storage.sql.exec(
+      `INSERT INTO usage (day, os, version, signed_in, daily, new, weekly, monthly)
+       VALUES (?, ?, ?, ?, 1, ?, ?, ?)
+       ON CONFLICT (day, os, version, signed_in) DO UPDATE SET daily = daily + 1,
+         new = new + excluded.new, weekly = weekly + excluded.weekly, monthly = monthly + excluded.monthly`,
+      day, ping.os, ping.version, ping.signed_in, ping.new, ping.week, ping.month,
+    );
+  }
+
+  rows() {
+    return this.ctx.storage.sql
+      .exec("SELECT day, os, version, signed_in, daily, new, weekly, monthly FROM usage ORDER BY day")
+      .toArray();
+  }
+}
+
+const usage = (env) => env.USAGE.get(env.USAGE.idFromName("all"));
+
+const OSES = new Set(["macos", "windows", "linux", "web", "ios"]);
+const VERSION = /^\d{1,4}\.\d{1,4}\.\d{1,4}(-[0-9A-Za-z.]{1,24})?$/;
+
+// The app's query, or null when it isn't one the app sends.
+export function parsePing(params) {
+  const os = params.get("os");
+  const version = params.get("v");
+  if (!OSES.has(os) || !VERSION.test(version || "")) return null;
+  const flag = (name) => (params.get(name) === "1" ? 1 : 0);
+  return { os, version, signed_in: flag("signed_in"), new: flag("new"), week: flag("week"), month: flag("month") };
+}
+
+// Any page may post the count (a Matty web build can be hosted anywhere),
+// and none may read anything back.
+const OPEN = { "Access-Control-Allow-Origin": "*", "Cache-Control": "no-store" };
+
 const OLD_HOST = "matty.karyalabs.dev";
 const HOME = "https://karyalabs.dev/matty";
 
@@ -67,6 +122,22 @@ export default {
     }
     if (url.pathname === "/matty/download" || url.pathname === "/matty/download/") {
       return Response.redirect(new URL("/matty/#download", url), 301);
+    }
+    if (url.pathname === "/matty/api/ping") {
+      if (request.method === "OPTIONS") {
+        return new Response(null, { status: 204, headers: { ...OPEN, "Access-Control-Allow-Methods": "POST" } });
+      }
+      if (request.method !== "POST") return new Response(null, { status: 405, headers: { ...OPEN, Allow: "POST" } });
+      const ping = parsePing(url.searchParams);
+      if (!ping) return new Response(null, { status: 400, headers: OPEN });
+      const day = new Date().toISOString().slice(0, 10);
+      ctx.waitUntil(usage(env).add(day, ping));
+      return new Response(null, { status: 204, headers: OPEN });
+    }
+    if (url.pathname === "/matty/api/usage") {
+      return Response.json(await usage(env).rows(), {
+        headers: { "Cache-Control": "public, max-age=300" },
+      });
     }
     if (url.pathname === "/matty/api/downloads") {
       return Response.json(await counter(env).rows(), {

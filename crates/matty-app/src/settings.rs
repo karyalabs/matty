@@ -765,6 +765,12 @@ pub struct Settings {
     /// Checks for updates on its own every few hours, as the desktop
     /// app's "Automatically check for updates". Off, only Check now does.
     pub check_updates_automatically: bool,
+    /// Sends the anonymous usage count once a day (docs/usage-count.md,
+    /// `matty_update::usage`).
+    pub usage_count: bool,
+    /// The two dates the usage count keeps, and whether the person was
+    /// told about it. On this computer.
+    pub usage: matty_update::usage::UsageState,
     pub log_level: LogLevel,
     pub load_remote_images: RemoteImages,
     pub clock: ClockFormat,
@@ -1146,6 +1152,8 @@ impl Default for Settings {
             vip_sound: None,
             mattermost_sounds: false,
             check_updates_automatically: true,
+            usage_count: true,
+            usage: matty_update::usage::UsageState::default(),
             log_level: LogLevel::Info,
             load_remote_images: RemoteImages::Always,
             clock: ClockFormat::TwentyFourHour,
@@ -1699,6 +1707,7 @@ impl Settings {
         self.opens_at = from.opens_at.clone();
         self.display_here = from.display_here.clone();
         self.last_version = from.last_version.clone();
+        self.usage = from.usage;
         self.status_everywhere = from.status_everywhere;
         self.direct_sound = from.direct_sound.clone();
         self.vip_sound = from.vip_sound.clone();

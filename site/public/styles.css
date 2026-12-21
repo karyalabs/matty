@@ -193,6 +193,8 @@ section { padding: 96px 0; }
 .page th { color: var(--muted); font-weight: 500; }
 .page td.n, .page th.n { text-align: right; }
 .page .total b { font-size: 48px; letter-spacing: -0.03em; }
+.page pre { margin-top: 12px; overflow-x: auto; }
+.page pre code { display: block; padding: 10px 12px; white-space: pre; }
 .pkgs .btn { margin-top: 0; }
 [data-primary].web .i { display: none; }
 

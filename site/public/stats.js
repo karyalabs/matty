@@ -1,5 +1,6 @@
-// The site's own counter (/api/downloads, see worker.js), then GitHub's
-// per-file download counters for every Matty release.
+// The app's usage count (/api/usage), the site's own download counter
+// (/api/downloads, see worker.js for both), then GitHub's per-file download
+// counters for every Matty release.
 const fmt = (n) => n.toLocaleString("en");
 const PLATFORM = {
   mac: "macOS", "mac-zip": "macOS", windows: "Windows", "windows-zip": "Windows",
@@ -10,6 +11,64 @@ const table = (head, rows, foot) =>
   `<tbody>${rows.map((r) => `<tr>${r.map((c, i) => `<td${i ? ' class="n"' : ""}>${c}</td>`).join("")}</tr>`).join("")}</tbody>` +
   (foot ? `<tfoot><tr>${foot.map((c, i) => `<th${i ? ' class="n"' : ""}>${c}</th>`).join("")}</tr></tfoot>` : "") +
   `</table>`;
+
+// Rows are per day, platform, version and signed-in: `daily` installs used
+// that day, of which `new` were new, `weekly` the first this week (Monday,
+// UTC) and `monthly` the first this month.
+(async () => {
+  const total = document.querySelector("[data-usage-total]");
+  const OS = { macos: "macOS", windows: "Windows", linux: "Linux", web: "Web", ios: "iOS" };
+  const sum = (rows, key) => rows.reduce((s, r) => s + r[key], 0);
+  const monday = (day) => {
+    const d = new Date(day + "T00:00:00Z");
+    d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7));
+    return d.toISOString().slice(0, 10);
+  };
+  try {
+    const res = await fetch("/matty/api/usage");
+    if (!res.ok) throw new Error(`the counter answered ${res.status}`);
+    const rows = await res.json();
+    if (!rows.length) {
+      total.textContent = "No counts yet.";
+      return;
+    }
+    const today = new Date().toISOString().slice(0, 10);
+    const yesterday = new Date(Date.now() - 864e5).toISOString().slice(0, 10);
+    const on = (day) => rows.filter((r) => r.day === day);
+    const week = rows.filter((r) => monday(r.day) === monday(today));
+    const month = rows.filter((r) => r.day.slice(0, 7) === today.slice(0, 7));
+    total.innerHTML = `<b>${fmt(sum(on(yesterday), "daily"))}</b> installs used yesterday` +
+      ` · <b>${fmt(sum(week, "weekly"))}</b> this week · <b>${fmt(sum(month, "monthly"))}</b> this month` +
+      ` <span class="fine">(${fmt(sum(on(today), "daily"))} so far today, UTC)</span>`;
+
+    const platforms = [...new Set(rows.map((r) => OS[r.os] || r.os))].sort();
+    const months = [...new Set(rows.map((r) => r.day.slice(0, 7)))].sort().reverse();
+    document.querySelector("[data-usage-months]").innerHTML = table(
+      ["Month", "Installs used", "Signed in", ...platforms, "New"],
+      months.map((m) => {
+        const these = rows.filter((r) => r.day.startsWith(m));
+        return [m, fmt(sum(these, "monthly")), fmt(sum(these.filter((r) => r.signed_in), "monthly")),
+          ...platforms.map((p) => fmt(sum(these.filter((r) => (OS[r.os] || r.os) === p), "monthly"))),
+          fmt(sum(these, "new"))];
+      }),
+    );
+    const days = [...new Set(rows.map((r) => r.day))].sort().reverse().slice(0, 30);
+    document.querySelector("[data-usage-days]").innerHTML = table(
+      ["Day", "Installs used", "Signed in", "New"],
+      days.map((d) => [d, fmt(sum(on(d), "daily")), fmt(sum(on(d).filter((r) => r.signed_in), "daily")), fmt(sum(on(d), "new"))]),
+    );
+    const latest = days.find((d) => d !== today) || today;
+    const byVersion = new Map();
+    for (const r of on(latest)) byVersion.set(r.version, (byVersion.get(r.version) || 0) + r.daily);
+    const versions = [...byVersion.keys()].sort((a, b) => b.localeCompare(a, "en", { numeric: true }));
+    document.querySelector("[data-usage-versions]").innerHTML = table(
+      [`Version (${latest})`, "Installs used"],
+      versions.map((v) => [v, fmt(byVersion.get(v))]),
+    );
+  } catch (e) {
+    total.textContent = `Could not load the usage count (${e.message}).`;
+  }
+})();
 
 (async () => {
   const total = document.querySelector("[data-site-total]");
