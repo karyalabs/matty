@@ -753,12 +753,69 @@ jobs:
           fi
           gh pr merge "$url" --auto --squash
 
+  # A web-only run of a master commit takes the browser build that After
+  # merge made of the same commit (waiting for it while it still builds)
+  # instead of building it a second time, which takes about 20 minutes.
+  # Without one that succeeded, web-build builds it.
+  web-reuse:
+    name: find the After merge web build
+    needs: plan
+    if: needs.plan.outputs.web_only == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      actions: read
+    outputs:
+      run_id: ${{ steps.find.outputs.run_id }}
+    steps:
+      - id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ needs.plan.outputs.sha }}
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          for _ in $(seq 1 70); do
+            read -r run status < <(gh api "$repo/actions/workflows/after-merge.yml/runs?head_sha=$SHA&event=push&per_page=1" \
+              --jq '.workflow_runs[0] // {} | "\(.id // "") \(.status // "")"') || true
+            if [[ -z "$run" ]]; then
+              echo "After merge has no run for ${SHA::7}; web build builds it."
+              exit 0
+            fi
+            web=$(gh api "$repo/actions/runs/$run/jobs?per_page=50" \
+              --jq '[.jobs[] | select(.name == "web")][0] // {} | "\(.status) \(.conclusion)"')
+            # A run still waiting its turn has no jobs yet.
+            [[ "$web" == "null null" && "$status" != completed ]] && web="waiting null"
+            case "$web" in
+              "completed success")
+                artifact=$(gh api "$repo/actions/runs/$run/artifacts?name=matty-web" \
+                  --jq '[.artifacts[] | select(.expired | not)][0].id // empty')
+                if [[ -n "$artifact" ]]; then
+                  echo "Using the web build of After merge run $run"
+                  echo "run_id=$run" >> "$GITHUB_OUTPUT"
+                else
+                  echo "After merge run $run kept no web build; web build builds it."
+                fi
+                exit 0 ;;
+              completed*|"null null")
+                # Failed, cancelled, or the run ended without a web job.
+                echo "After merge run $run has no usable web build ($web); web build builds it."
+                exit 0 ;;
+            esac
+            echo "After merge run $run: web is $web; waiting"
+            sleep 30
+          done
+          echo "After merge's web build is taking too long; web build builds it."
+
   # The browser build (docs/web.md) from the release commit, built while the
   # platforms build so the deploy after publishing only uploads it.
   web-build:
     name: web build
-    needs: plan
-    if: needs.plan.outputs.build == 'true' || needs.plan.outputs.web_only == 'true'
+    needs: [plan, web-reuse]
+    if: >-
+      always() && needs.plan.result == 'success' &&
+      (needs.plan.outputs.build == 'true' ||
+       (needs.plan.outputs.web_only == 'true' && needs.web-reuse.outputs.run_id == ''))
     runs-on: ${{ needs.plan.outputs.publish == 'true' && 'ubuntu-latest' || fromJSON(vars.KARYA_LINUX_RUNNER || vars.MATTY_LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 45
     steps:
@@ -795,11 +852,16 @@ jobs:
   # release is out (or straight away for a web-only run).
   web:
     name: deploy karyalabs.dev/matty/app
-    needs: [plan, publish, web-build]
-    if: always() && needs.web-build.result == 'success' && (needs.publish.result == 'success' || needs.plan.outputs.web_only == 'true')
+    needs: [plan, publish, web-reuse, web-build]
+    if: >-
+      always() && (needs.publish.result == 'success' || needs.plan.outputs.web_only == 'true') &&
+      (needs.web-build.result == 'success' || needs.web-reuse.outputs.run_id != '')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: release
+    permissions:
+      contents: read
+      actions: read
     env:
       HAS_CLOUDFLARE: ${{ secrets.CLOUDFLARE_API_TOKEN != '' && secrets.CLOUDFLARE_ACCOUNT_ID != '' }}
     steps:
@@ -810,11 +872,18 @@ jobs:
         with:
           ref: ${{ needs.plan.outputs.sha }}
           sparse-checkout: crates/matty-web
-      - if: env.HAS_CLOUDFLARE == 'true'
+      - if: env.HAS_CLOUDFLARE == 'true' && needs.web-reuse.outputs.run_id == ''
         uses: actions/download-artifact@v4
         with:
           name: web-dist
           path: crates/matty-web/dist
+      - if: env.HAS_CLOUDFLARE == 'true' && needs.web-reuse.outputs.run_id != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: matty-web
+          path: crates/matty-web/dist
+          run-id: ${{ needs.web-reuse.outputs.run_id }}
+          github-token: ${{ github.token }}
       - if: env.HAS_CLOUDFLARE == 'true'
         uses: actions/setup-node@v4
         with:

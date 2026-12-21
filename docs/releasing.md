@@ -52,6 +52,13 @@ Before publishing, Release checks the latest `after-merge.yml` run on
 master for the exact release SHA and the `check` job in its current
 attempt. Both must have completed successfully. If After merge is still
 running, use **Re-run failed jobs** in Release once it passes. This keeps the built packages.
+A commit that only changes `site/`, `docs/` or Markdown has no After merge
+run ([CI.md](CI.md)), so publish a commit that changed more; a release
+train's own commit always does, since it bumps `Cargo.toml`.
+
+A web-only run of a master commit deploys the browser build After merge
+made of that commit, waiting for it if it is still building, and builds
+its own only when there is none.
 If code needs fixing, merge the fix and run **Release** on master with
 **Publish the release** checked. The manual hosted desktop option still
 routes both Mac and Windows builds to GitHub.

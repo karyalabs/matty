@@ -29,7 +29,7 @@ What runs where with all three platforms configured:
 | --- | --- |
 | Check `linux` (pull requests and after merge), After merge `web`, Nightly `linux`, `linux packages` | OVH box |
 | Check `macos`, Nightly `macos`, `macos universal bundle` | Mac mini, `jarvis-ci-1` and `jarvis-ci-2` (the `ci` user) |
-| Check `deny`, `check`, After merge `integration`, Nightly `integration`, `deny` | GitHub's Ubuntu: on the box the live server could not reach the tests' integrations on the host |
+| Check `deny`, `check`, After merge `integration`, Nightly `integration`, `deny`, Site `build` and `deploy` | GitHub's Ubuntu: on the box the live server could not reach the tests' integrations on the host |
 | Nightly `windows`, `windows installer` | Organization Windows runner (scheduled and manual runs only) |
 | Nightly `windows-tray`, `windows installer smoke test` | GitHub-hosted Windows (an interactive desktop and a fresh user profile) |
 | Pull requests from forks | GitHub's runners for every job |

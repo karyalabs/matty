@@ -9,6 +9,16 @@ name: After merge
 on:
   push:
     branches: [master]
+    # A push that only touches the site or the docs builds nothing here
+    # (site.yml deploys the site). Later patterns win: the two docs that
+    # tests read still count.
+    paths:
+      - '**'
+      - '!site/**'
+      - '!docs/**'
+      - '!**/*.md'
+      - 'docs/accessibility/contrast.md'
+      - 'docs/markdown-deviations.md'
   workflow_dispatch:
 
 # Merges in quick succession: a running check finishes, and only the

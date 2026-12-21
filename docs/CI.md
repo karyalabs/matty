@@ -5,7 +5,7 @@ Three workflows, one required check, no merge queue and no CI labels.
 | Workflow | When | What | Blocks |
 | --- | --- | --- | --- |
 | `check.yml` | every pull request | Linux fmt, clippy and the plain-Rust checks; macOS clippy, the app icon and the workspace tests; cargo-deny; a release-train PR's plan | yes: `check` is the required check |
-| `after-merge.yml` | every push to master | `check` again on the merged commit, now with the Linux workspace tests; the web build; the live tests against Mattermost 12.0 | no: a failure opens or comments on "Master is failing" |
+| `after-merge.yml` | every push to master that touches more than `site/`, `docs/` and Markdown | `check` again on the merged commit, now with the Linux workspace tests; the web build; the live tests against Mattermost 12.0 | no: a failure opens or comments on "Master is failing" |
 | `nightly.yml` | 02:23 UTC and by hand | Linux and macOS workspace tests, the macOS release build and dev bundle, the universal bundle, the Linux packages, Windows (clippy, tests, release build, tray test, installer and its smoke test), live tests on every supported Mattermost, cargo-deny | no: a failure opens or comments on "Nightly is failing" |
 
 ## From pull request to master
@@ -22,6 +22,14 @@ Three workflows, one required check, no merge queue and no CI labels.
 Every pull request runs the same jobs: there are no tiers, labels or path
 filters, so a docs-only change takes the same few minutes. A new push to a
 pull request cancels its older run.
+
+A push that only changes `site/`, `docs/` or Markdown files skips After
+merge: it would hold both Linux runners for about 25 minutes (the web build
+and the Linux tests) while the site deploy waited behind them. The two docs
+that tests read (`docs/accessibility/contrast.md`,
+`docs/markdown-deviations.md`) still start it. `site.yml` builds and deploys
+the website on GitHub's machines, so a site change is live about a minute
+after merge.
 
 Release checks `after-merge.yml` for the exact commit it releases
 ([releasing.md](releasing.md)), and the release train verifies its own PRs

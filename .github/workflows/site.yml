@@ -27,7 +27,9 @@ jobs:
   build:
     name: build
     if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
-    runs-on: ${{ fromJSON(vars.KARYA_LINUX_RUNNER || '"ubuntu-latest"') }}
+    # Node only, no Rust: GitHub's machines start it at once, where ours
+    # can be busy for 20 minutes with the wasm build and tests after a merge.
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
@@ -54,7 +56,7 @@ jobs:
     name: deploy karyalabs.dev/matty
     needs: build
     if: github.event_name != 'pull_request'
-    runs-on: ${{ fromJSON(vars.KARYA_LINUX_RUNNER || '"ubuntu-latest"') }}
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: release
     env:
