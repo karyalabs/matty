@@ -2279,6 +2279,10 @@ pub(crate) struct Engine {
     /// their way.
     peeking: Option<String>,
     session: Option<Session>,
+    /// The web demo's sample workspace: there is no server, so sends,
+    /// reactions, saves and acknowledgements stay on this page and read as
+    /// done, instead of "You're offline".
+    demo: bool,
     loaded: mpsc::UnboundedSender<Loaded>,
     loaded_inbox: Option<mpsc::UnboundedReceiver<Loaded>>,
     typing: TypingThrottle,
@@ -2360,6 +2364,7 @@ impl Engine {
             early_stats: std::collections::BTreeMap::new(),
             peeking: None,
             session: None,
+            demo: false,
             loaded,
             loaded_inbox: Some(loaded_inbox),
             typing: TypingThrottle::default(),
@@ -2385,6 +2390,11 @@ impl Engine {
             thread_list_pages: std::collections::HashMap::new(),
             scheduled: crate::priority::Scheduled::default(),
         }
+    }
+
+    pub(crate) fn with_demo(mut self, demo: bool) -> Self {
+        self.demo = demo;
+        self
     }
 
     pub(crate) fn with_media(mut self, media: Option<matty_store::media::MediaCache>) -> Self {
@@ -3020,8 +3030,10 @@ impl Engine {
                         .iter()
                         .any(|r| r.user_id == me && r.emoji_name == emoji_name);
                     // Offline it would show here and never reach the
-                    // server, so nothing changes (#163).
-                    if me.is_empty() || !connected(self.session.as_ref()) {
+                    // server, so nothing changes (#163). The demo has no
+                    // server to reach: it shows here and stays.
+                    let connected = connected(self.session.as_ref());
+                    if me.is_empty() || !(connected || self.demo) {
                         dirty.direct.push(ChangeSet::Failed(CommandError::Offline {
                             action: reaction_action(add),
                         }));
@@ -3034,7 +3046,9 @@ impl Engine {
                         create_at: posts::now_ms(),
                     };
                     react_locally(&tx, &reaction, add, dirty)?;
-                    writes.push(Write::React { reaction, add });
+                    if connected {
+                        writes.push(Write::React { reaction, add });
+                    }
                 }
                 Message::Command(Command::SaveDraft {
                     channel_id,
@@ -3823,7 +3837,8 @@ impl Engine {
                     }
                 }
                 Message::Command(Command::SetSaved { post_id, saved }) => {
-                    if !connected(self.session.as_ref()) {
+                    let connected = connected(self.session.as_ref());
+                    if !connected && !self.demo {
                         dirty.direct.push(ChangeSet::Failed(CommandError::Offline {
                             action: if saved {
                                 "save message"
@@ -3841,10 +3856,14 @@ impl Engine {
                         let preferences = vec![preference];
                         if saved {
                             sidebar::upsert_preferences(&tx, &preferences)?;
-                            writes.push(Write::Preferences(preferences));
+                            if connected {
+                                writes.push(Write::Preferences(preferences));
+                            }
                         } else {
                             sidebar::delete_preferences(&tx, &preferences)?;
-                            writes.push(Write::DeletePreferences(preferences));
+                            if connected {
+                                writes.push(Write::DeletePreferences(preferences));
+                            }
                         }
                         dirty.saved = true;
                     }
@@ -3857,8 +3876,10 @@ impl Engine {
                     acknowledged,
                 }) => {
                     let me = self.me.clone().unwrap_or_default();
-                    // Offline it would show here and never reach the server.
-                    if me.is_empty() || !connected(self.session.as_ref()) {
+                    // Offline it would show here and never reach the server;
+                    // the demo has none, so it stays.
+                    let connected = connected(self.session.as_ref());
+                    if me.is_empty() || !(connected || self.demo) {
                         dirty.direct.push(ChangeSet::Failed(CommandError::Offline {
                             action: crate::priority::ack_action(acknowledged),
                         }));
@@ -3870,10 +3891,12 @@ impl Engine {
                         acknowledged_at: posts::now_ms(),
                     };
                     crate::priority::acknowledge_locally(&tx, &ack, acknowledged, dirty)?;
-                    writes.push(Write::Acknowledge {
-                        post_id,
-                        acknowledged,
-                    });
+                    if connected {
+                        writes.push(Write::Acknowledge {
+                            post_id,
+                            acknowledged,
+                        });
+                    }
                 }
                 Message::Command(Command::Schedule(post)) => {
                     if !self.cancelling.contains(&post.id) {
@@ -4020,6 +4043,9 @@ impl Engine {
         if self.sending.contains_key(channel_id) {
             return Ok(());
         }
+        if self.demo && self.session.is_none() {
+            return self.send_in_demo(channel_id, dirty);
+        }
         let Some(session) = self.session.as_ref().filter(|session| session.online) else {
             return Ok(());
         };
@@ -4049,6 +4075,35 @@ impl Engine {
             outgoing,
             self.loaded.clone(),
         ));
+        Ok(())
+    }
+
+    /// Sends a channel's queued posts in the web demo, which has no server:
+    /// each is confirmed as it stands, under a new id, the way the server
+    /// would answer. A post with files left on this computer stays queued,
+    /// as there is nowhere to upload them.
+    fn send_in_demo(&mut self, channel_id: &str, dirty: &mut Dirty) -> Result<(), StoreError> {
+        let conn = self.store.conn();
+        while let Some(outgoing) = queue::next(conn, channel_id)? {
+            if !outgoing.local_files.is_empty() {
+                break;
+            }
+            let Some(row) = posts::post(conn, &outgoing.pending_post_id)? else {
+                break;
+            };
+            let post = matty_api::models::Post {
+                id: demo_post_id(&outgoing.pending_post_id),
+                update_at: row.create_at,
+                ..row
+            };
+            outbox::confirm(
+                conn,
+                &outgoing.pending_post_id,
+                &post,
+                self.me.as_deref(),
+                dirty,
+            )?;
+        }
         Ok(())
     }
 
@@ -6763,6 +6818,15 @@ fn reactors(post: &matty_api::models::Post) -> impl Iterator<Item = String> + '_
         .reactions
         .iter()
         .map(|reaction| reaction.user_id.clone())
+}
+
+/// A 26-character id, as the server gives, for a post sent in the web
+/// demo, made from its pending id so a send never gets two.
+fn demo_post_id(pending_post_id: &str) -> String {
+    use std::hash::{Hash as _, Hasher as _};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    pending_post_id.hash(&mut hasher);
+    format!("demo{:022x}", u128::from(hasher.finish()))
 }
 
 /// Whether there is a signed-in session to call the server with.

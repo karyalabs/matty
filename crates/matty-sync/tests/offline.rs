@@ -394,3 +394,75 @@ async fn the_demo_searches_its_snapshot() {
         );
     }
 }
+
+/// The web demo has no server, so what a visitor does stays on the page
+/// and reads as done: a post sends, a reaction and a save show, and none
+/// of them says "You're offline".
+#[tokio::test(flavor = "multi_thread")]
+async fn the_demo_sends_reacts_and_saves_on_the_page() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../matty-web/demo/demo.sqlite");
+    let snapshot = std::fs::read(path).unwrap();
+    let (channel_id, post_id): (String, String) = rusqlite::Connection::open(path)
+        .unwrap()
+        .query_row(
+            "SELECT channel_id, id FROM posts WHERE root_id = '' AND delete_at = 0 \
+             ORDER BY create_at DESC LIMIT 1",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    let (sync, account) = matty_sync::spawn_demo(&snapshot).unwrap().unwrap();
+    let changes = sync.subscribe();
+    sync.send(Command::OpenChannel {
+        channel_id: channel_id.clone(),
+    });
+
+    sync.send(Command::SendPost {
+        pending_post_id: format!("{}:1", account.user_id),
+        channel_id: channel_id.clone(),
+        root_id: String::new(),
+        message: "hello from the demo".into(),
+        file_ids: Vec::new(),
+        local_files: Vec::new(),
+        props: Default::default(),
+        kind: String::new(),
+        priority: None,
+    });
+    let sent = next(&changes, |c| {
+        matches!(c, ChangeSet::Sent { .. } | ChangeSet::Failed(_))
+    })
+    .await;
+    let ChangeSet::Sent { post_id: sent, .. } = sent else {
+        panic!("the send failed: {sent:?}");
+    };
+    assert_eq!(sent.len(), 26, "the post gets an id like the server's");
+
+    sync.send(Command::ToggleReaction {
+        post_id: post_id.clone(),
+        emoji_name: "tada".into(),
+    });
+    next(&changes, |c| match c {
+        ChangeSet::Posts { posts, .. } => posts.iter().any(|post| {
+            post.id == post_id
+                && post
+                    .metadata
+                    .reactions
+                    .iter()
+                    .any(|r| r.user_id == account.user_id && r.emoji_name == "tada")
+        }),
+        ChangeSet::Failed(error) => panic!("the reaction failed: {error:?}"),
+        _ => false,
+    })
+    .await;
+
+    sync.send(Command::SetSaved {
+        post_id: post_id.clone(),
+        saved: true,
+    });
+    next(&changes, |c| match c {
+        ChangeSet::Saved(ids) => ids.contains(&post_id),
+        ChangeSet::Failed(error) => panic!("the save failed: {error:?}"),
+        _ => false,
+    })
+    .await;
+}

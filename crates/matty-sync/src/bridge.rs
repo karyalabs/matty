@@ -45,7 +45,7 @@ impl SyncHandle {
 
 /// Starts the engine on its own thread, owning `store`.
 pub fn spawn(store: Store) -> io::Result<SyncHandle> {
-    start(move || store, None)
+    start(move || store, None, false)
 }
 
 /// [`spawn`] over the database at `path`, opened on the sync thread so the
@@ -67,6 +67,7 @@ pub fn spawn_at(path: PathBuf, media: Option<PathBuf>) -> io::Result<SyncHandle>
             }
         },
         media,
+        false,
     )
 }
 
@@ -81,6 +82,7 @@ pub fn spawn_demo(snapshot: &[u8]) -> io::Result<Option<(SyncHandle, DemoAccount
     let sync = start(
         move || store,
         Some(matty_store::media::MediaCache::in_database()),
+        true,
     )?;
     Ok(Some((sync, account)))
 }
@@ -92,10 +94,15 @@ pub fn spawn_demo(snapshot: &[u8]) -> io::Result<Option<(SyncHandle, DemoAccount
 fn start(
     open: impl FnOnce() -> Store + 'static,
     media: Option<matty_store::media::MediaCache>,
+    demo: bool,
 ) -> io::Result<SyncHandle> {
     let (messages, inbox) = mpsc::unbounded_channel();
     matty_api::rt::run_local(async move {
-        Engine::new(open()).with_media(media).run(inbox).await;
+        Engine::new(open())
+            .with_media(media)
+            .with_demo(demo)
+            .run(inbox)
+            .await;
         tracing::debug!("sync engine stopped");
     });
     Ok(SyncHandle { messages })
@@ -105,6 +112,7 @@ fn start(
 fn start(
     open: impl FnOnce() -> Store + Send + 'static,
     media: Option<matty_store::media::MediaCache>,
+    demo: bool,
 ) -> io::Result<SyncHandle> {
     let (messages, inbox) = mpsc::unbounded_channel();
     let runtime = tokio::runtime::Builder::new_current_thread()
@@ -119,7 +127,12 @@ fn start(
                 // Lives as long as the engine; dropped on this thread.
                 let _wake = crate::wake::WakeWatch::start(messages.clone());
                 runtime.spawn(crate::netwatch::watch(messages));
-                runtime.block_on(Engine::new(open()).with_media(media).run(inbox));
+                runtime.block_on(
+                    Engine::new(open())
+                        .with_media(media)
+                        .with_demo(demo)
+                        .run(inbox),
+                );
                 runtime.shutdown_timeout(SHUTDOWN_GRACE);
                 tracing::debug!("sync engine stopped");
             }
