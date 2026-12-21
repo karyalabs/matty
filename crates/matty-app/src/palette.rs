@@ -340,6 +340,21 @@ impl Palette {
         cx.notify();
     }
 
+    /// The menu commands it last opened with, as id, label and key, before
+    /// repeats are dropped.
+    pub(crate) fn commands_for_tests(&self) -> Vec<(String, String, Option<String>)> {
+        channel_items(&SharedString::default(), &self.channel)
+            .into_iter()
+            .map(|row| {
+                (
+                    row.value.to_string(),
+                    row.label.to_string(),
+                    row.shortcut.map(|key| key.to_string()),
+                )
+            })
+            .collect()
+    }
+
     /// Where the palette opened from, to run its pick there.
     pub fn origin(&self) -> Option<FocusHandle> {
         self.origin.clone()

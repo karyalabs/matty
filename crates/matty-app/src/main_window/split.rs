@@ -100,6 +100,14 @@ impl MainWindow {
         self.messaging_help.read(cx).handle().is_open()
     }
 
+    /// The palette's menu commands ([`crate::palette::Palette`]).
+    pub(crate) fn palette_commands_for_tests(
+        &self,
+        cx: &gpui_kit::App,
+    ) -> Vec<(String, String, Option<String>)> {
+        self.palette.read(cx).commands_for_tests()
+    }
+
     /// Whether the second pane shows and has focus.
     pub(super) fn second_focused(&self) -> bool {
         self.shown_split().is_some() && self.split.focused == Pane::Second

@@ -632,6 +632,11 @@ pub mod test_support {
         main(view).update(cx, |main, cx| main.sync_teams_for_tests(teams, window, cx));
     }
 
+    /// The menu commands the palette last opened with: id, label and key.
+    pub fn palette_commands(view: &AnyView, cx: &App) -> Vec<(String, String, Option<String>)> {
+        main(view).read(cx).palette_commands_for_tests(cx)
+    }
+
     /// The main pane's channel.
     pub fn main_channel(view: &AnyView, cx: &App) -> Option<String> {
         main(view).read(cx).main_channel_for_tests()
