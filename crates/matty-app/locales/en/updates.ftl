@@ -25,8 +25,3 @@ update-updated = Matty updated to { $version }
 update-updated-detail = See what changed in this release.
 update-whats-new = What's new
 
-# The anonymous usage count (docs/usage-count.md), once.
-usage-notice = Matty counts how many copies are in use
-usage-notice-detail = Once a day it sends its version and platform, with no ID, name, server or message. Settings › General › Privacy turns it off.
-usage-notice-off = Turn off
-usage-notice-ok = OK

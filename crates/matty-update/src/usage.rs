@@ -47,7 +47,8 @@ pub struct UsageState {
     /// install that updates into counting is not taken for a new one.
     /// Decided once, on the first launch that counts ([`Self::launched`]).
     pub from_before: Option<bool>,
-    /// When the in-app notice about the count was shown, plus
+    /// When the person was told about the count (the welcome screen, or
+    /// the release notes of the update that brought it), plus
     /// [`GRACE`], in Unix seconds: no count goes out before then, across
     /// restarts too. `None` until the notice has shown.
     pub send_after: Option<u64>,

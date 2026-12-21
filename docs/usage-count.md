@@ -6,9 +6,9 @@ versions. GitHub's download counters can't tell that: they count every
 retry, mirror and bot, and say nothing about whether an install is still
 used a month later.
 
-The count is built so that it can't identify anyone, even if the project
-wanted to. It is on by default, says so in the app before the first count,
-and is one switch to turn off.
+The count carries nothing that identifies anyone. It is on by default, is
+mentioned on the welcome screen and in the release notes, and is one switch
+to turn off.
 
 ## What is sent
 
@@ -61,8 +61,8 @@ Cloudflare carries the request and handles it under
 
 ## When nothing is sent
 
-- **Settings › General › Privacy › Send an anonymous usage count** is off.
-  The notice that shows once on first launch also has a **Turn off** button.
+- **Settings › General › Privacy › Anonymous usage count** is off. Importing
+  a settings file never turns it back on.
 - `MATTY_NO_USAGE_COUNT` is set to anything other than empty or `0` in
   Matty's environment, or `DO_NOT_TRACK` is (the
   [Console Do Not Track](https://consoledonottrack.com) convention). The
@@ -70,8 +70,12 @@ Cloudflare carries the request and handles it under
   department can set either for everyone, for example in
   `/etc/environment` on Linux, as a system environment variable on Windows,
   or with `launchctl setenv` on macOS.
-- The notice hasn't shown yet, or showed less than an hour ago. Matty saves
-  the time it showed, so quitting and reopening doesn't shorten that hour.
+- Less than an hour has passed since the person was told: on the first page
+  of the welcome screen for a new install (shown after the first sign-in),
+  or, for an install that updates into counting, its first launch of the
+  new version, whose release notes say so. Matty saves that time, so
+  quitting and reopening doesn't shorten the hour. An install that never
+  signs in never sees the welcome screen and is never counted.
 - Debug builds, `MATTY_PREVIEW` runs, `matty --offline` and the web demo.
 
 A count that fails (no network, a firewall) is not queued; it is tried again
@@ -80,7 +84,8 @@ an hour later, and a missed day only makes the count smaller.
 ## Where the code is
 
 - `crates/matty-update/src/usage.rs`: the request, the flags, the dates and
-  the hour after the notice.
-- `crates/matty-app/src/usage.rs`: when it is sent, the notice.
+  the hour after being told.
+- `crates/matty-app/src/usage.rs`: when it is sent; `welcome.rs` starts
+  the hour.
 - `site/worker.js` (`UsageCounter`) and `site/public/stats.js`: the counter
   and the public page.

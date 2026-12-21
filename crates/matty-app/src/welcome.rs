@@ -115,6 +115,8 @@ impl WelcomeView {
     /// Opens at the first step.
     pub fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.step = 0;
+        // Its first page mentions the anonymous usage count.
+        crate::usage::told(cx);
         self.handle.open(window, cx);
         cx.notify();
     }

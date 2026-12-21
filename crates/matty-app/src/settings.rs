@@ -1708,6 +1708,8 @@ impl Settings {
         self.display_here = from.display_here.clone();
         self.last_version = from.last_version.clone();
         self.usage = from.usage;
+        // A settings file from elsewhere never turns the count back on.
+        self.usage_count = from.usage_count && self.usage_count;
         self.status_everywhere = from.status_everywhere;
         self.direct_sound = from.direct_sound.clone();
         self.vip_sound = from.vip_sound.clone();

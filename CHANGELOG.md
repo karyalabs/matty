@@ -11,7 +11,7 @@ Fixed, Removed.
 
 ### Added
 
-- An anonymous usage count, so we can tell how many copies of Matty are in use. Once a day Matty sends its version, its platform, whether a server is signed in, and whether it is the copy's first count ever, this week or this month. There is no ID of any kind and nothing about you, your servers or your messages, and the totals are public on [the stats page](https://karyalabs.dev/matty/stats#usage). A notice says so before the first count; turn it off with its **Turn off** button, in **Settings › General › Privacy**, or for a whole team with `MATTY_NO_USAGE_COUNT=1`. [What exactly is sent](https://karyalabs.dev/matty/privacy#usage-count).
+- An anonymous usage count: once a day Matty sends its version and platform, with no ID, so we can see how many copies are in use. Totals are public on [the stats page](https://karyalabs.dev/matty/stats#usage). Turn it off in **Settings › General › Privacy** or with `MATTY_NO_USAGE_COUNT=1`. [What exactly is sent](https://karyalabs.dev/matty/privacy#usage-count).
 
 ### Changed
 

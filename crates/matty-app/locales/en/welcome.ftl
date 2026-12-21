@@ -10,6 +10,8 @@ welcome-try = Try it now
 welcome-guide = Open the guide
 welcome-hello-title = Welcome to Matty
 welcome-hello = Your channels, messages and settings are the same ones you have in Mattermost. Here are four things worth knowing. It takes a minute.
+
+    Matty counts itself anonymously once a day, with no ID, so we know how many copies are in use. You can turn this off in Settings › General.
 welcome-jump-title = Jump anywhere
 welcome-jump = Select **Jump** in the sidebar or press **{ $keys }**. Type a channel or person’s name, or paste a Mattermost link.
 welcome-threads-title = Reply in threads

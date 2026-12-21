@@ -5,25 +5,22 @@
 //! month. Nothing identifies the install; `matty_update::usage` explains
 //! how the totals still come out.
 //!
-//! Nothing is sent before the person has seen the one-time notice
-//! ([`tell`]), and nothing ever from a debug build, a preview, the web demo
-//! or `matty --offline`. `MATTY_NO_USAGE_COUNT` or `DO_NOT_TRACK` in the
+//! Nothing is sent until an hour after the person was told: on the
+//! welcome card for a new install, in the release notes for one that
+//! updates into counting ([`told`]). Nothing ever goes out from a debug
+//! build, a preview, the web demo or `matty --offline`. `MATTY_NO_USAGE_COUNT` or `DO_NOT_TRACK` in the
 //! environment turn it off and grey out the setting.
 
 use std::time::Duration;
 
-use gpui_kit::{App, Entity};
+use gpui_kit::App;
 use matty_update::usage::{self, Ping};
 
 use crate::settings::{Settings, SettingsStore};
-use crate::t;
-use crate::ui::toast::{Notice, ToastState};
 
 /// How often a running app looks whether a new day needs counting. Only
 /// the date is compared; the network is used once a day at most.
 const RECHECK: Duration = Duration::from_secs(60 * 60);
-/// The notice's toast id.
-const NOTICE: &str = "usage.notice";
 /// What the count sends, in words, on the site's privacy page.
 pub(crate) const PRIVACY_URL: &str = "https://karyalabs.dev/matty/privacy#usage-count";
 
@@ -57,9 +54,14 @@ pub(crate) fn start(cx: &mut App) {
             store.update(cx, |settings| settings.usage = state);
         }
     });
+    if store.read(cx).get().usage.from_before == Some(true) {
+        told(cx);
+    }
     cx.spawn(async move |cx| {
         loop {
-            if let Some((now, ping)) = cx.update(|cx| due(store.read(cx).get(), now())) {
+            // The web demo can open after launch, so this is asked each time.
+            let ping = cx.update(|cx| build_counts().then(|| due(store.read(cx).get(), now())));
+            if let Some((now, ping)) = ping.flatten() {
                 let sent =
                     matty_sync::io::run(async move { usage::send(usage::PING_URL, &ping).await })
                         .recv()
@@ -103,35 +105,21 @@ fn due(settings: &Settings, now: u64) -> Option<(u64, Ping)> {
     ))
 }
 
-/// Says once, in a toast, that Matty counts itself and how to turn that
-/// off, before the first count goes out. `MATTY_PREVIEW=usage` shows it.
-pub(crate) fn tell(toasts: &Entity<ToastState>, cx: &mut App) {
-    let preview = std::env::var("MATTY_PREVIEW").as_deref() == Ok("usage");
-    let store = SettingsStore::global(cx);
-    let settings = store.read(cx).get();
-    let needed = build_counts()
-        && settings.usage_count
-        && !settings.usage.was_told()
-        && usage::opted_out_by_env().is_none();
-    if !preview && !needed {
+/// Notes that the person has been told about the count, which starts the
+/// hour before the first one may go out. New installs are told on the
+/// welcome card's first page ([`crate::welcome`]); installs that update
+/// into counting, by the release notes, from their first launch.
+pub(crate) fn told(cx: &mut App) {
+    if !build_counts() {
         return;
     }
-    let turn_off = store.clone();
-    let notice = Notice::new(t!("usage-notice"))
-        .description(t!("usage-notice-detail"))
-        .action(t!("usage-notice-off"), move |_, cx| {
-            turn_off.update(cx, |store, cx| {
-                store.update(cx, |settings| settings.usage_count = false)
-            })
-        })
-        .cancel(t!("usage-notice-ok"))
-        .persistent();
-    toasts.update(cx, |toasts, cx| toasts.push(NOTICE, notice, cx));
-    if !preview {
-        store.update(cx, |store, cx| {
-            store.update(cx, |settings| settings.usage.told(now()))
-        });
+    let store = SettingsStore::global(cx);
+    if store.read(cx).get().usage.was_told() {
+        return;
     }
+    store.update(cx, |store, cx| {
+        store.update(cx, |settings| settings.usage.told(now()))
+    });
 }
 
 #[cfg(test)]
@@ -152,5 +140,17 @@ mod tests {
         settings.usage_count = false;
         assert!(due(&settings, shown + usage::GRACE).is_none());
         assert!(due(&settings, shown + 3 * 86_400).is_none());
+    }
+
+    #[test]
+    fn importing_settings_never_turns_the_count_back_on() {
+        let mut here = Settings::default();
+        here.usage_count = false;
+        let elsewhere = Settings::default();
+        assert!(!here.with_imported(elsewhere.clone()).usage_count);
+        here.usage_count = true;
+        let mut off = elsewhere;
+        off.usage_count = false;
+        assert!(!here.with_imported(off).usage_count);
     }
 }
