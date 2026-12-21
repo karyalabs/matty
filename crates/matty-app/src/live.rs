@@ -5941,7 +5941,13 @@ impl Live {
                     self.load_failed = true;
                     update.connection = Some(self.connection());
                 }
-                Connection::MfaRequired => update.mfa_required = true,
+                Connection::MfaRequired => {
+                    // The server answered; the setup says what it wants.
+                    if std::mem::take(&mut self.load_failed) {
+                        update.connection = Some(self.connection());
+                    }
+                    update.mfa_required = true;
+                }
                 Connection::SignedOut => update.signed_out = true,
                 _ => {}
             },

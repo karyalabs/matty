@@ -6030,6 +6030,10 @@ impl Engine {
                     {
                         session.online = online;
                     }
+                    if !online {
+                        // Faults on either side of a restart don't add up.
+                        self.server_faults.clear();
+                    }
                     // A failed outbox write must not leave the UI reconnecting
                     // after the socket has already come back.
                     dirty
@@ -6043,7 +6047,11 @@ impl Engine {
                         }
                         session.was_connected = true;
                         // The server answers now, so an account that did
-                        // not load does not wait out its pause.
+                        // not load does not wait out its pause, nor a try
+                        // still hanging from before.
+                        if session.load_failures > 0 && !session.mfa_blocked {
+                            session.load_waiting = true;
+                        }
                         session.load_again(&self.loaded);
                         self.refresh_statuses();
                         self.poll_statuses();
@@ -8116,7 +8124,11 @@ mod tests {
         engine.write_loaded(failed(), &mut dirty).unwrap();
         let retry = Message::Command(Command::Reconnect);
         engine.apply(std::iter::once(retry), &mut dirty).unwrap();
-        assert_ne!(task(&engine), third);
+        let fourth = task(&engine);
+        assert_ne!(fourth, third);
         assert!(!waiting(&engine));
+        // A retry that hangs on a dead network does not outlive it.
+        engine.write_loaded(connected(), &mut dirty).unwrap();
+        assert_ne!(task(&engine), fourth);
     }
 }

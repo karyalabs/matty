@@ -183,10 +183,13 @@ pub fn fail(conn: &Connection, pending_post_id: &str, error: &str) -> Result<()>
     Ok(())
 }
 
-/// Clears a failure so the send queues again, for Retry.
+/// Clears a failure so the send queues again, for Retry, with short waits
+/// first.
 pub fn unfail(conn: &Connection, pending_post_id: &str) -> Result<()> {
-    conn.prepare_cached("UPDATE outbox SET last_error = NULL WHERE pending_post_id = ?1")?
-        .execute([pending_post_id])?;
+    conn.prepare_cached(
+        "UPDATE outbox SET last_error = NULL, attempts = 0 WHERE pending_post_id = ?1",
+    )?
+    .execute([pending_post_id])?;
     Ok(())
 }
 
